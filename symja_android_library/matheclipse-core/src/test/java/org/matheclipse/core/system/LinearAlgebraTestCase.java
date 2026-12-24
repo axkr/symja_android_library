@@ -718,9 +718,17 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     // a symbolic argument can't be validated
     check("Cross(a, b)", //
         "a⨯b");
-    // 3 vectors of length 4 are a valid input, but aren't implemented yet (no message)
+    // n-1 vectors of length n; these three are linearly dependent
     check("Cross({1,2,3,4}, {5,6,7,8}, {9,10,11,12})", //
-        "{1,2,3,4}⨯{5,6,7,8}⨯{9,10,11,12}");
+        "{0,0,0,0}");
+    check("Cross({1,0,0,0}, {0,1,0,0}, {0,0,1,0})", //
+        "{0,0,0,1}");
+    check("v=Cross({1,2,0,1}, {0,1,3,-1}, {2,0,1,1})", //
+        "{-9,-2,5,13}");
+    check("{v.{1,2,0,1}, v.{0,1,3,-1}, v.{2,0,1,1}}", //
+        "{0,0,0}");
+    check("Cross({1,0,0,0,0}, {0,1,0,0,0}, {0,0,1,0,0}, {0,0,0,1,0})", //
+        "{0,0,0,0,1}");
     check("Cross({a, b, c}, {x, y, z})", //
         "{-c*y+b*z,c*x-a*z,-b*x+a*y}");
     check("Cross({x, y})", //
@@ -3524,10 +3532,14 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         + "    {0,b1,0,-d1,a,0,-c,0,0},\n" + "    {-b1,0,d1,0,b,0,-d,0,0},\n"
         + "    {0,-a1,0,c1,0,a,0,-c,0},\n" + "    {a1,0,-c1,0,0,b,0,-d,0}\n" + "    },\n"
         + "    ZeroTest->PossibleZeroQ)",
-        "{{1,0,0,0,-b/b1,0,0,0,0},\n" //
-            + " {0,1,0,0,a/b1,0,0,0,0},\n" + " {0,0,1,d/c,0,0,0,0,0},\n"
-            + " {0,0,0,0,a1/b1,1,0,0,0},\n" + " {0,0,0,d1/c,0,0,1,0,0},\n"
-            + " {0,0,0,-c1/c,0,0,0,1,0},\n" + " {0,0,0,0,0,0,0,0,1},\n" + " {0,0,0,0,0,0,0,0,0}}");
+        "{{1,0,0,0,0,b/a1,0,0,0},\n" //
+            + " {0,1,0,0,0,-a/a1,0,0,0},\n" //
+            + " {0,0,1,0,0,0,0,d/c1,0},\n" //
+            + " {0,0,0,1,0,0,0,-c/c1,0},\n" //
+            + " {0,0,0,0,1,b1/a1,0,0,0},\n" //
+            + " {0,0,0,0,0,0,1,d1/c1,0},\n" //
+            + " {0,0,0,0,0,0,0,0,1},\n" //
+            + " {0,0,0,0,0,0,0,0,0}}");
   }
 
   @Test
@@ -3998,6 +4010,21 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
     check("SingularValueDecomposition({1, {2}})", //
         "SingularValueDecomposition({1,{2}})");
+  }
+
+  @Test
+  public void testSingularValueListComplexMachine() {
+    // the real embedding of a complex machine matrix
+    check("SingularValueList({{1.*^-20*I,0},{0,2.*^-20}})", //
+        "{2.*10^-20,1.*10^-20}");
+    check("Norm({{1.*^-20*I,0},{0,2.*^-20}})", //
+        "2.*10^-20");
+    check("SingularValueList({{1.+I,2},{3,4.-I}})", //
+        "{5.62889,0.561794}");
+    check("SingularValueList(N({{1+I,2},{3,4-I}}),Tolerance->0)", //
+        "{5.62889,0.561794}");
+    check("Norm({{1.+I,2},{3,4.-I}})", //
+        "5.62889");
   }
 
   @Test
@@ -4729,5 +4756,67 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         "{1-I,4+I}");
     check("Transpose({{1,2},{3,4}},{2,2})", //
         "Transpose({{1,2},{3,4}},{2,2})");
+  }
+
+  @Test
+  public void testInverseWithSmallPivot() {
+    check("With({p={{0.0027,-0.99999},{0.99999,0.0027}}},Max(Abs(Inverse(p).p-IdentityMatrix(2)))<10^-15)", //
+        "True");
+    check("With({p={{0.0027,-0.99999},{0.99999,0.0027}}},Max(Abs(p.LinearSolve(p,IdentityMatrix(2))-IdentityMatrix(2)))<10^-15)", //
+        "True");
+    check("With({p={{0.0,1.0+I},{1.0*I,2.0}}},Max(Abs(Inverse(p).p-IdentityMatrix(2)))<10^-15)", //
+        "True");
+    check("With({p={{0,1,2,1/2},{3,1/1000,1,1/4},{1,1,I,2},{1/2,4,1,1}}},Abs(Det(N(p))-Det(p))<10^-13)", //
+        "True");
+  }
+
+  @Test
+  public void testPseudoInverseComplexMachine() {
+    check("PseudoInverse({{1.0,2.0*I}})", //
+        "{{0.2},\n" //
+            + " {I*(-0.4)}}");
+    check("With({p={{1,I},{I,-1}}},Max(Abs(PseudoInverse(N(p))-PseudoInverse(p)))<10^-15)", //
+        "True");
+  }
+
+  @Test
+  public void testMatrixFunctionsOfDiagonal() {
+    check("MatrixExp({{I*Pi,0,0,0},{0,-5/2,0,0},{0,0,1,0},{0,0,0,b}})", //
+        "{{-1,0,0,0},{0,1/E^(5/2),0,0},{0,0,E,0},{0,0,0,E^b}}");
+    check("MatrixLog({{2,0,0},{0,3,0},{0,0,b}})", //
+        "{{Log(2),0,0},{0,Log(3),0},{0,0,Log(b)}}");
+  }
+
+  @Test
+  public void testRowReduceMachinePivots() {
+    check("With({p={{-1/3-2*I,0,0,-3/5-2/7*I},{-1-I,0,-2/7*I,-1/6+3*I},{1-2*I,0,-3-I,-1/2-2*I},{1-I,-2+3*I,0,-2-I}}},{RowReduce(p)===IdentityMatrix(4),Max(Abs(RowReduce(N(p))-IdentityMatrix(4)))<10^-15})", //
+        "{True,True}");
+    check("RowReduce({{1.0,2.0,3.0},{2.0,4.0,7.0},{3.0,6.0,10.0}})", //
+        "{{1.0,2.0,0.0},\n" //
+            + " {0.0,0.0,1.0},\n" //
+            + " {0.0,0.0,0.0}}");
+    check("RowReduce({{0.0,0.0,1.0*I},{0.0,2.0,1.0}})", //
+        "{{0.0,1.0,0.0},\n" //
+            + " {0.0,0.0,1.0}}");
+  }
+
+  @Test
+  public void testMatrixFunctionsOfMixedDiagonal() {
+    check("MatrixExp({{1.5,0,0},{0,1/3,0},{0,0,b}})", //
+        "{{4.48169,0.0,0.0},{0.0,1.39561,0.0},{0.0,0.0,E^b}}");
+    check("MatrixLog({{1.5,0},{0,b}})", //
+        "{{0.405465,0.0},{0.0,Log(b)}}");
+  }
+
+  @Test
+  public void testVectorAngleOfMachineVectors() {
+    check("{VectorAngle({1.1,2.3,3.5},{1.1,2.3,3.5}),VectorAngle({1.1,2.3,3.5},-{1.1,2.3,3.5})}", //
+        "{0.0,3.14159}");
+    check("{VectorAngle({1.0*10^160,2.0*10^160},{1.0,2.0}),VectorAngle({1.0*10^(-170),0},{1.0,1.0})}", //
+        "{0.0,0.785398}");
+    check("VectorAngle({1.0,1.0*10^(-9)},{1.0,0})", //
+        "1.*10^-9");
+    check("VectorAngle({0.0,0.0},{1.0,1.0})", //
+        "Indeterminate");
   }
 }

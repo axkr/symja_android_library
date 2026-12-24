@@ -2,14 +2,16 @@ package org.matheclipse.external.apfloat;
 
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatRuntimeException;
+import org.apfloat.Apint;
 import org.apfloat.FixedPrecisionApfloatHelper;
 
 /**
  * The zeros of the Airy functions Ai(<i>x</i>) and Bi(<i>x</i>), which lie on the negative
  * real axis.<p>
  *
- * A zero is started from its asymptotic approximation and refined with Newton's method,
- * which doubles the working precision with every step.
+ * A zero is started from its asymptotic approximation and refined with Newton's method.
+ * The second derivative of the functions, <i>x</i> times the function, is zero there as well: a step
+ * triples the number of correct digits, and the working precision is raised with it.
  *
  * @see <a href="https://dlmf.nist.gov/9.9">DLMF 9.9</a>
  */
@@ -38,7 +40,7 @@ public class ApfloatAiryMath
     {
         checkIndex(k);
         // a(k) = -T(3/8 pi (4k - 1))
-        return newton(false, -asymptoticT(0.375 * Math.PI * (4.0 * k - 1.0)), precision);
+        return newton(false, k, 1, precision);
     }
 
     /**
@@ -59,7 +61,7 @@ public class ApfloatAiryMath
     {
         checkIndex(k);
         // b(k) = -T(3/8 pi (4k - 3))
-        return newton(true, -asymptoticT(0.375 * Math.PI * (4.0 * k - 3.0)), precision);
+        return newton(true, k, 3, precision);
     }
 
     private static void checkIndex(long k)
@@ -70,47 +72,72 @@ public class ApfloatAiryMath
         }
     }
 
-    // The asymptotic approximation T(t), see https://dlmf.nist.gov/9.9#E18
-    private static double asymptoticT(double t)
+    // The asymptotic approximation T(t) of -x, see https://dlmf.nist.gov/9.9#E18
+    private static Apfloat asymptoticT(FixedPrecisionApfloatHelper h, Apfloat t)
     {
-        double t2 = 1.0 / (t * t);
-        return Math.pow(t, 2.0 / 3.0) * (1.0 + t2 * (5.0 / 48.0 + t2 * (-5.0 / 36.0 + t2 * (77125.0 / 82944.0 + t2 * (-108056875.0 / 6967296.0)))));
+        double value = t.doubleValue(),
+               t2 = 1.0 / (value * value),
+               // The coefficients grow: the first zero of Bi has only the first one
+               correction = t2 * (5.0 / 48.0 + (value < 2.0 ? 0.0 : t2 * (-5.0 / 36.0 + t2 * (77125.0 / 82944.0 + t2 * (-108056875.0 / 6967296.0)))));
+        Apfloat root = h.cbrt(t);
+        return h.multiply(h.multiply(root, root), h.add(new Apint(1), new Apfloat(correction, h.precision())));
     }
 
-    private static Apfloat newton(boolean bi, double start, long precision)
+    private static Apfloat newton(boolean bi, long k, int offset, long precision)
     {
-        long workingPrecision = 20;
+        // The digits in front of the decimal point of the phase 2/3 |x|^(3/2), which is about pi k, are no digits of the function
+        long phaseDigits = Long.toString(k).length() + 1,
+             finalPrecision = precision + phaseDigits + 5,
+             workingPrecision = Math.min(finalPrecision, phaseDigits + 20);
         FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
-        Apfloat x = new Apfloat(start, workingPrecision),
-                epsilon = new Apfloat(1.0e-17, workingPrecision);
-        for (int i = 0; i < 50; i++)
+        // 3/8 pi (4k - offset)
+        Apint index = new Apint(k).multiply(new Apint(4)).subtract(new Apint(offset));
+        Apfloat x = asymptoticT(h, h.divide(h.multiply(h.multiply(h.pi(), new Apint(3)), index), new Apint(8))).negate();
+        for (int i = 0; i < 100; i++)
         {
+            ApfloatHelperShim.checkInterrupted();
             Apfloat delta = step(h, bi, x);
             x = h.subtract(x, delta);
-            if (h.abs(delta).compareTo(h.multiply(epsilon, h.abs(x))) <= 0)
+            // The error of x is about x/3 times the third power of the step
+            long correct = workingPrecision - phaseDigits;
+            if (delta.signum() != 0)
             {
-                break;
+                correct = Math.min(correct, Math.max(0, -3 * delta.scale() - 1));
             }
-        }
-        // The number of correct digits is doubled in every Newton step
-        long guardedPrecision = precision + 5;
-        while (workingPrecision < guardedPrecision)
-        {
-            workingPrecision = Math.min(2 * workingPrecision - 4, guardedPrecision);
+            if (workingPrecision == finalPrecision && correct > precision)
+            {
+                return x.precision(precision);
+            }
+            workingPrecision = Math.min(finalPrecision, Math.max(workingPrecision, 3 * correct + phaseDigits));
             h = new FixedPrecisionApfloatHelper(workingPrecision);
             x = x.precision(workingPrecision);
-            x = h.subtract(x, step(h, bi, x));
         }
-        if (precision > 20)
-        {
-            // One more step for safety
-            x = h.subtract(x, step(h, bi, x));
-        }
-        return x.precision(precision);
+        throw new ArithmeticException("Newton's method does not converge to the zero of the Airy function");
     }
 
+    /*
+     * The quotient of the function and its derivative at the negative x, by the Bessel functions of the orders 1/3 and 2/3 of ζ = 2/3 |x|^(3/2):
+     * Ai / Ai' = (J(1/3) + J(-1/3)) / (sqrt|x| (J(2/3) - J(-2/3))) and Bi / Bi' = (J(-1/3) - J(1/3)) / (sqrt|x| (J(2/3) + J(-2/3))),
+     * see https://dlmf.nist.gov/9.6#i. The expansion for a large argument makes them cheap for all but the first zeros.
+     */
     private static Apfloat step(FixedPrecisionApfloatHelper h, boolean bi, Apfloat x)
     {
-        return (bi ? h.divide(h.airyBi(x), h.airyBiPrime(x)) : h.divide(h.airyAi(x), h.airyAiPrime(x)));
+        Apint three = new Apint(3);
+        Apfloat third = h.divide(new Apint(1), three),
+                twoThirds = h.divide(new Apint(2), three),
+                root = h.sqrt(x.negate()),
+                ζ = h.multiply(h.multiply(twoThirds, x.negate()), root),
+                j1 = besselJ(third, ζ),
+                j1Minus = besselJ(third.negate(), ζ),
+                j2 = besselJ(twoThirds, ζ),
+                j2Minus = besselJ(twoThirds.negate(), ζ),
+                f = (bi ? h.subtract(j1Minus, j1) : h.add(j1Minus, j1)),
+                derivative = (bi ? h.add(j2, j2Minus) : h.subtract(j2, j2Minus));
+        return h.divide(f, h.multiply(root, derivative));
+    }
+
+    private static Apfloat besselJ(Apfloat ν, Apfloat ζ)
+    {
+        return ApcomplexBesselMath.besselJ(ν, ζ).real();
     }
 }

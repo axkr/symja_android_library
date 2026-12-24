@@ -287,7 +287,8 @@ final class SearchState {
 
   /**
    * Whether <code>node</code> may be unperformed in some solution: it is not forced active and
-   * each of its disjunctions (it has at least one) has a hard minimum below its number of nodes.
+   * each of its disjunctions has a hard minimum below its number of nodes. Without a disjunction
+   * only a node with an active variable bound to 0 is unperformed.
    */
   boolean isOptional(int node) {
     if (relaxed) {
@@ -298,7 +299,7 @@ final class SearchState {
     }
     int[] ds = p.disjunctionsOfNode[node];
     if (ds.length == 0) {
-      return false;
+      return p.deactivated[node];
     }
     for (int d : ds) {
       if (p.disjunctionMinCardinality[d] >= p.disjunctionNodes[d].length) {
@@ -345,7 +346,7 @@ final class SearchState {
 
   /** Whether <code>node</code> must be performed regardless of disjunctions. */
   boolean hardMandatory(int node) {
-    return p.forcedActive[node] || p.disjunctionsOfNode[node].length == 0;
+    return p.isMandatory(node);
   }
 
   /** Whether <code>node</code> could be activated without exceeding a cardinality. */
@@ -460,8 +461,12 @@ final class SearchState {
    * between empty and non-empty, for the move estimates computed with the raw start to end arc.
    */
   long emptyAdjust(int v, boolean oldEmpty, boolean newEmpty) {
-    if (oldEmpty == newEmpty || p.usedWhenEmpty[v]) {
+    if (oldEmpty == newEmpty) {
       return 0;
+    }
+    if (p.usedWhenEmpty[v]) {
+      // the start to end arc is paid for, only the fixed cost changes
+      return oldEmpty ? p.fixedCost[v] : -p.fixedCost[v];
     }
     long se = sa(v, p.start[v], p.end[v]);
     if (oldEmpty) {
@@ -497,6 +502,8 @@ final class SearchState {
         real = CapOps.capAdd(real, c);
         search = CapOps.capAdd(search, gls ? sa(v, s[k], s[k + 1]) : c);
       }
+    }
+    if (n > 2) {
       real = CapOps.capAdd(real, p.fixedCost[v]);
       search = CapOps.capAdd(search, p.fixedCost[v]);
     }
@@ -826,7 +833,7 @@ final class SearchState {
         if (relaxed) {
           continue;
         }
-        if (p.forcedActive[node]) {
+        if (p.isMandatory(node)) {
           return false;
         }
         for (int d : p.disjunctionsOfNode[node]) {
@@ -834,26 +841,29 @@ final class SearchState {
             return false;
           }
         }
-        if (p.disjunctionsOfNode[node].length == 0) {
-          return false;
-        }
       }
     }
-    if (p.maxActiveVehicles < vehicles) {
-      int used = 0;
-      for (int v = 0; v < vehicles; v++) {
-        if (seq[v].length > 2) {
-          used++;
-        }
-      }
-      if (used > p.maxActiveVehicles) {
-        return false;
-      }
+    if (hasTooManyActiveVehicles()) {
+      return false;
     }
     if (p.sideConstraints != null) {
       return p.sideConstraints.check(seq, status, null);
     }
     return true;
+  }
+
+  /** Whether more routes are not empty than the limit of active vehicles allows. */
+  private boolean hasTooManyActiveVehicles() {
+    if (p.maxActiveVehicles >= vehicles) {
+      return false;
+    }
+    int used = 0;
+    for (int v = 0; v < vehicles; v++) {
+      if (seq[v].length > 2) {
+        used++;
+      }
+    }
+    return used > p.maxActiveVehicles;
   }
 
   private boolean pairsAcrossRoutes(int[] s) {
@@ -878,7 +888,8 @@ final class SearchState {
 
   /**
    * Whether the current solution is complete: no undecided index, every inactive index in a
-   * disjunction, the number of active nodes of every disjunction within its hard bounds.
+   * disjunction, the number of active nodes of every disjunction within its hard bounds, and not
+   * more active vehicles than allowed.
    */
   boolean isCompleteAndFeasible() {
     for (int i = 0; i < size; i++) {
@@ -902,6 +913,9 @@ final class SearchState {
       if (hasPairs && !pairsAcrossRoutes(seq[v])) {
         return false;
       }
+    }
+    if (hasTooManyActiveVehicles()) {
+      return false;
     }
     if (p.sideConstraints != null) {
       return p.sideConstraints.check(seq, status, null);

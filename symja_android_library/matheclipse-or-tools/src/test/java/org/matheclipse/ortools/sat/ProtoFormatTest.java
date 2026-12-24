@@ -422,4 +422,28 @@ public class ProtoFormatTest {
     SatParameters.Builder p = SatParameters.newBuilder();
     assertThrows(UnsupportedOperationException.class, () -> p.getSubsolversList().add("x"));
   }
+
+  @Test
+  public void testRationalPostsolveParameter() throws Exception {
+    SatParameters defaults = SatParameters.getDefaultInstance();
+    assertTrue(defaults.getMipAllowRationalPostsolve());
+    assertFalse(defaults.hasMipAllowRationalPostsolve());
+    SatParameters params = SatParameters.newBuilder().setMipAllowRationalPostsolve(false)
+        .setIsPrimalLpWorker(true).build();
+    // 387, 388
+    byte[] encoded = bytes(0x98, 0x18, 0x01, 0xA0, 0x18, 0x00);
+    assertArrayEquals(encoded, params.toByteArray());
+    SatParameters parsed = SatParameters.parseFrom(encoded);
+    assertEquals(params, parsed);
+    assertEquals(params.hashCode(), parsed.hashCode());
+    assertFalse(parsed.getMipAllowRationalPostsolve());
+    assertEquals("is_primal_lp_worker: true\nmip_allow_rational_postsolve: false\n",
+        params.toString());
+    SatParameters.Builder text = SatParameters.newBuilder();
+    TextFormat.merge("mip_allow_rational_postsolve: false", text);
+    assertTrue(text.build().hasMipAllowRationalPostsolve());
+    assertFalse(SatParameters.newBuilder().mergeFrom(params).build()
+        .getMipAllowRationalPostsolve());
+    assertEquals(defaults, text.clearMipAllowRationalPostsolve().build());
+  }
 }

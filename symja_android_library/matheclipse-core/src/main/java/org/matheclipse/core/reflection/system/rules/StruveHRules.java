@@ -25,10 +25,10 @@ public class StruveHRules {
       C0, true),
     // StruveH(-1/2,z_):=(Sqrt(2/Pi)*Sin(z))/Sqrt(z)
     ISetDelayed(StruveH(CN1D2,z_),
-      Times(CSqrt2DPi,Power(z,CN1D2),Sin(z))),
+      Times(CSqrt2DPi,Sin(z),Power(z,CN1D2))),
     // StruveH(1/2,z_):=(Sqrt(2/Pi)*(1-Cos(z)))/Sqrt(z)
     ISetDelayed(StruveH(C1D2,z_),
-      Times(CSqrt2DPi,Power(z,CN1D2),Subtract(C1,Cos(z)))),
+      Times(CSqrt2DPi,Subtract(C1,Cos(z)),Power(z,CN1D2))),
     // StruveH(Undefined,y_):=Undefined
     ISetDelayed(StruveH(Undefined,y_),
       Undefined),

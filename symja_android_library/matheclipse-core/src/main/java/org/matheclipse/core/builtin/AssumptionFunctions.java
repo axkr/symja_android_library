@@ -158,25 +158,27 @@ public class AssumptionFunctions {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
 
       IExpr oldValue = S.$Assumptions.assignedValue();
-      IExpr value = S.True;
-      if (oldValue == null) {
-        value = ast.arg1().makeList();
-      } else {
-        value = oldValue;
-        if (value.isList()) {
-          value = ((IAST) value).appendClone(ast.arg1());
-        } else {
-          value = F.ListAlloc(value, ast.arg1());
-        }
+      // the assumptions of the inner Assuming() are the first ones of the conjunction
+      IExpr value = OptionArgs.conjunction(ast.arg1(), S.True);
+      if (value.isFalse()) {
+        // Warning: one or more assumptions evaluated to False.
+        Errors.printMessage(S.$Assumptions, "fas", F.CEmptyList, engine);
+      }
+      if (oldValue != null && !oldValue.equals(value)) {
+        value = OptionArgs.conjunction(value, oldValue);
       }
 
+      final IExpr result;
       try {
         S.$Assumptions.assignValue(value);
-        IExpr temp = engine.evaluate(ast.arg2());
-        return temp;
+        result = engine.evaluate(ast.arg2());
       } finally {
         S.$Assumptions.assignValue(oldValue);
       }
+      // without the assumptions the result must not be evaluated again: an integral which diverges
+      // for a<0 has a value for a general a
+      engine.markEvaluated(result);
+      return result;
     }
 
     @Override
@@ -704,9 +706,13 @@ public class AssumptionFunctions {
       IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
       checkWellFormed(S.Refine, assumptionExpr, false, engine);
       if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {
-        assumptions =
-            org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr, engine);
+        assumptions = org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr,
+            ast.size() > 2 ? S.Refine : S.$Assumptions, engine);
       } else {
+        if (assumptionExpr.isFalse() && ast.size() > 2) {
+          // Warning: one or more assumptions evaluated to False.
+          Errors.printMessage(S.Refine, "fas", F.CEmptyList, engine);
+        }
         assumptions = org.matheclipse.core.eval.util.Assumptions.getInstance();
       }
       // Don't wrap the expression in Simplify(): Refine() only applies the assumption driven
@@ -848,9 +854,7 @@ public class AssumptionFunctions {
   public static IExpr refineAssumptions(final IExpr expr, IAssumptions assumptions,
       EvalEngine engine) {
     if (assumptions != null) {
-      IAssumptions oldAssumptions = engine.getAssumptions();
-      try {
-        engine.setAssumptions(assumptions);
+      return IAssumptions.with(assumptions, engine, () -> {
         IExpr result = engine.evalWithoutNumericReset(unevaluatedCopy(expr));
         IAST pointValues = assumptions.pointValues();
         if (pointValues.argSize() > 0) {
@@ -866,9 +870,7 @@ public class AssumptionFunctions {
           result = engine.evalWithoutNumericReset(rooted);
         }
         return decideRelation(result, assumptions, engine).orElse(result);
-      } finally {
-        engine.setAssumptions(oldAssumptions);
-      }
+      });
     }
     return engine.evalWithoutNumericReset(expr);
   }
@@ -979,10 +981,10 @@ public class AssumptionFunctions {
    *
    * @return {@link F#NIL} if the relation isn't decided
    */
-  private static @AllowNIL IExpr decideRelation(IExpr expr, IAssumptions assumptions, EvalEngine engine) {
+  private static @AllowNIL IExpr decideRelation(IExpr expr, IAssumptions assumptions,
+      EvalEngine engine) {
     if (expr.isAST(S.Element, 3) && expr.second() == S.Reals && expr.first().isVariable()) {
-      IExpr x = expr.first();
-      return assumptions.relationalKeys().exists(key -> !key.isFree(x)) ? S.True : F.NIL;
+      return assumptions.isReal(expr.first()) ? S.True : F.NIL;
     }
     if (!expr.isAST2()) {
       return F.NIL;

@@ -438,15 +438,9 @@ public final class ApfloatSchur {
     final FixedPrecisionApcomplexHelper c = new FixedPrecisionApcomplexHelper(digits);
     final Apfloat epsilon = new Apfloat("1e-" + Math.max(1L, digits - 3L), digits);
     final int n = a.length;
-    final Apcomplex[][] t = new Apcomplex[n][n];
-    final Apcomplex[][] p = new Apcomplex[n][n];
-    for (int i = 0; i < n; i++) {
-      for (int j = 0; j < n; j++) {
-        t[i][j] = a[i][j].precision(digits);
-        p[i][j] = i == j ? Apcomplex.ONE : Apcomplex.ZERO;
-      }
-    }
-    complexHessenberg(t, p, c, checkpoint);
+    final Apcomplex[][][] pt = complexHessenberg(a, digits, checkpoint);
+    final Apcomplex[][] p = pt[0];
+    final Apcomplex[][] t = pt[1];
     // the single-shift QR iteration
     Apfloat norm = Apfloat.ZERO;
     for (int i = 0; i < n; i++) {
@@ -576,11 +570,10 @@ public final class ApfloatSchur {
     final FixedPrecisionApcomplexHelper c = new FixedPrecisionApcomplexHelper(digits);
     final int n = a.length;
     final Apcomplex[][] t = new Apcomplex[n][n];
-    final Apcomplex[][] p = new Apcomplex[n][n];
+    final Apcomplex[][] p = ApfloatArrays.identity(n);
     for (int i = 0; i < n; i++) {
       for (int j = 0; j < n; j++) {
         t[i][j] = a[i][j].precision(digits);
-        p[i][j] = i == j ? Apcomplex.ONE : Apcomplex.ZERO;
       }
     }
     complexHessenberg(t, p, c, checkpoint);

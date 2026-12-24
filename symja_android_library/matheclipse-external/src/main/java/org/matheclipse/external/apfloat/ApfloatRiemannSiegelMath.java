@@ -18,8 +18,7 @@ import org.apfloat.InfiniteExpansionException;
  *
  * The formula is a sum of &radic;(<i>t</i>/2&pi;) terms and a correction, an asymptotic series
  * in 1/&radic;(<i>t</i>/2&pi;). It is implemented as described by J. Arias de Reyna, which
- * gives the number of terms of the correction for a precision, and is the way mpmath
- * evaluates the function. The precision that can be reached grows with the argument;
+ * gives the number of terms of the correction for a precision. The precision that can be reached grows with the argument;
  * where the argument is too small for the precision of it, the methods of this class
  * throw an <code>ArithmeticException</code>.
  *
@@ -37,6 +36,9 @@ public class ApfloatRiemannSiegelMath
     // The precision which the bounds of the double version are calculated for
     private static final int DOUBLE_DIGITS = 16;
 
+    // The largest number of terms of the main sum, which are kept in memory: the argument is about 2.5e15
+    private static final double MAX_TERMS = 2.0e7;
+
     // The constants b and c of the bound of the correction terms, and A, for the critical line
     private static final double B = 2.0;
     private static final double C = 3.0 / 4.44288;
@@ -50,9 +52,6 @@ public class ApfloatRiemannSiegelMath
 
     // The Taylor coefficients of the function F of the correction, as last calculated
     private static Coefficients coefficients;
-
-    // The logarithms and inverse square roots of the primes of the main sum, as last calculated
-    private static Primes primes;
 
     private static volatile double[][] doubleCoefficients;
 
@@ -92,6 +91,10 @@ public class ApfloatRiemannSiegelMath
         // The numbers of terms, from bounds which need a few digits only
         double a = Math.sqrt(td / (2.0 * Math.PI)),
                logEps2 = -precision * Math.log(10.0) + Math.log(Math.sqrt(a) / 6.0);
+        if (a > MAX_TERMS)
+        {
+            throw new ArithmeticException("Riemann-Siegel formula has too many terms at this argument");
+        }
         int terms = 1;
         while (Math.log(3.0 * C) + logGamma(0.5 * terms) - terms * Math.log(B * a) >= logEps2)
         {
@@ -118,7 +121,7 @@ public class ApfloatRiemannSiegelMath
                 tw = t.precision(workingPrecision),
                 t2pi = h.divide(tw, h.multiply(two, pi)),
                 aw = h.sqrt(t2pi);
-        long n = aw.truncate().longValue();
+        int n = aw.truncate().intValue();
         // p = 1 - 2 (a - N)
         Apfloat p = h.subtract(one, h.multiply(two, h.subtract(aw, new Apfloat(n, workingPrecision))));
 
@@ -176,34 +179,23 @@ public class ApfloatRiemannSiegelMath
         // S3 = (-1)^(N-1) a^(-1/2) e^(-i (t/2 log(t/(2 pi)) - t/2 - pi/8))
         Apfloat tHalf = h.divide(tw, two),
                 phase = h.subtract(h.subtract(h.multiply(tHalf, h.log(t2pi)), tHalf), h.divide(pi, new Apfloat(8, workingPrecision)));
-        Apcomplex s3 = h.divide(h.exp(new Apcomplex(Apfloat.ZERO, phase.negate())), h.sqrt(aw));
+        Apcomplex s3 = h.divide(ApfloatFastExpLog.exp(new Apcomplex(Apfloat.ZERO, phase.negate()), workingPrecision), h.sqrt(aw));
         if ((n & 1) == 0)
         {
             s3 = s3.negate();
         }
 
-        // The main sum over n^(-1/2 - i t), whose terms are completely multiplicative
-        Primes primes = primes((int) n, workingPrecision);
-        Apcomplex[] power = new Apcomplex[(int) n + 1];
-        Apcomplex sum = Apcomplex.ONE;
-        power[1] = Apcomplex.ONE;
-        for (int k = 2; k <= n; k++)
+        // The main sum over n^(-1/2 - i t)
+        Apcomplex sum = Apcomplex.ZERO;
+        Apcomplex[] power = ApcomplexZetaMath.powers(n, new Apcomplex(new Apfloat("0.5", workingPrecision), tw), workingPrecision);
+        for (int k = 1; k <= n; k++)
         {
-            int q = primes.smallestFactor[k];
-            if (q == k)
-            {
-                power[k] = h.multiply(h.exp(new Apcomplex(Apfloat.ZERO, h.multiply(tw, primes.log[k]).negate())), primes.inverseRoot[k]);
-            }
-            else
-            {
-                power[k] = h.multiply(power[q], power[k / q]);
-            }
             sum = h.add(sum, power[k]);
         }
 
         Apcomplex r = h.add(sum, h.multiply(correction, s3));
         Apfloat theta = ApcomplexZetaMath.riemannSiegelTheta(tw.precision(workingPrecision + GUARD_DIGITS));
-        Apcomplex z = h.multiply(h.exp(new Apcomplex(Apfloat.ZERO, theta)), r);
+        Apcomplex z = h.multiply(ApfloatFastExpLog.exp(new Apcomplex(Apfloat.ZERO, theta), workingPrecision), r);
         return h.multiply(two, z.real()).precision(precision);
     }
 
@@ -389,7 +381,7 @@ public class ApfloatRiemannSiegelMath
     }
 
     // log(Gamma(x)) for x > 0, to the few digits which the bounds need
-    private static double logGamma(double x)
+    static double logGamma(double x)
     {
         double shift = 0.0;
         int steps = (x < 10.0 ? (int) Math.ceil(10.0 - x) : 0);
@@ -555,47 +547,5 @@ public class ApfloatRiemannSiegelMath
         result.c = c;
         coefficients = result;
         return c;
-    }
-
-    private static class Primes
-    {
-        long precision;
-        int[] smallestFactor;
-        Apfloat[] log;
-        Apfloat[] inverseRoot;
-    }
-
-    private static synchronized Primes primes(int n, long precision)
-    {
-        if (primes != null && primes.smallestFactor.length > n && primes.precision >= precision)
-        {
-            return primes;
-        }
-        // Some more than asked for: the next arguments are near this one
-        int size = n + 16;
-        FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(precision);
-        Primes result = new Primes();
-        result.precision = precision;
-        result.smallestFactor = new int[size + 1];
-        result.log = new Apfloat[size + 1];
-        result.inverseRoot = new Apfloat[size + 1];
-        for (int k = 2; k <= size; k++)
-        {
-            if (result.smallestFactor[k] == 0)
-            {
-                for (long m = k; m <= size; m += k)
-                {
-                    if (result.smallestFactor[(int) m] == 0)
-                    {
-                        result.smallestFactor[(int) m] = k;
-                    }
-                }
-                Apfloat q = new Apfloat(k, precision);
-                result.log[k] = h.log(q);
-                result.inverseRoot[k] = h.inverseRoot(q, 2);
-            }
-        }
-        primes = result;
-        return result;
     }
 }

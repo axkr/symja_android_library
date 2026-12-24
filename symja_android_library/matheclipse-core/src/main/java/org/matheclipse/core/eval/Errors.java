@@ -149,6 +149,8 @@ public class Errors {
       "The specified array dimension `1` should be a positive machine integer, Inherited or a "
           + "list of such elements.", //
       "argtu", "`1` called with 1 argument; `2` or `3` arguments are expected.", //
+      "argmu", "`1` called with 1 argument; `2` or more arguments are expected.", //
+      "argbu", "`1` called with 1 argument; between `2` and `3` arguments are expected.", //
       "argtype",
       "Arguments `1` and `2` of `3` should be either non-negative integers or one-character strings.", //
       "arg1", "The first argument `1` is expected to be `2`.", //
@@ -196,12 +198,14 @@ public class Errors {
       "reg", "`1` is not a correctly specified region.", //
       "dupv", "Duplicate variable `1` found in `2`.", //
       "moptxn", "The option `1` of the method `2` is not one of `3`.", //
+      "nprf", "The PerformanceGoal option specification `1` is not supported.", //
       "nsr", "`1` is not a valid specification of an integration strategy or rule.", //
       "bbrac",
-      "`1` is only applicable for univariate real functions and requires two real starting values that bracket the root.", //
+      "`1` is only applicable to univariate real functions and requires two real starting values that bracket the root.", //
       "bdmtd",
       "Value of option `1` is not Automatic, SymbolDefinitionsPresent, OwnValuesPresent or TrialEvaluation.", //
       "bdmtrc", "`1` does not define a metric in `2` dimensions.", //
+      "bdsmtd", "Method `1` for solution stage `2` is not one of `3`.", //
       "bioaa", "`1` is not a letter of the sequence alphabet.", //
       "biocirc", "A sequence of type `1` cannot be made circular.", //
       "biogap", "`1` is not a valid GapPenalty value.", //
@@ -256,6 +260,9 @@ public class Errors {
       "bprm",
       "The parameters of distribution `1` are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.", //
       "bdomv", "Warning: `1` is not a valid domain specification.", //
+      "cdelay",
+      "The method currently implemented for delay differential equations does not support delays that depend directly on the time variable or dependent variables.", //
+      "avars", "Warning: assumptions that involve the variables `1` are ignored.", //
       "bvnc", "The boundary value problem could not be solved by shooting from `1`.", //
       "bvls",
       "Unable to resolve the conditions derived from the given boundary conditions. It is possible there is no solution for the given boundary value problem.", //
@@ -263,7 +270,8 @@ public class Errors {
       "bvfail", "For some branches of the general solution, unable to solve for the conditions", //
       "bvnul",
       "For some branches of the general solution, the given boundary conditions lead to an empty solution.", //
-      "cas", "Warning contradictory assumption(s) `1` encountered.", //
+      "cas", "Warning: contradictory assumption(s) `1` encountered.", //
+      "fas", "Warning: one or more assumptions evaluated to False.", //
       "cfco",
       "Value of option CompilationOptions -> `1` should be Automatic, a rule or a list of rules.", //
       "cfct", "The number of arguments `1` does not match the length `2` of the argument template.", //
@@ -337,6 +345,7 @@ public class Errors {
       "drop", "Cannot drop positions `1` through `2` in `3`.", //
       "dsdelim", "The delimiter specification is not valid.", //
       "dspar", "`1` cannot be used as a parameter.", //
+      "dsvar", "`1` cannot be used as a variable.", //
       "dsdims", "The data has dimensions `1` which `2` does not allow.", //
       "dstype", "`1` is not a known type of data structure.", //
       "dstlms",
@@ -389,6 +398,8 @@ public class Errors {
       "badfile", "The specified argument, `1`, should be a valid string or File object.", //
       "nodir", "Directory `1` not found.", //
       "fitc", "The number of coordinates (`1`) is not equal to the number of variables (`2`).", //
+      "fitm",
+      "Unable to solve for the fit parameters; the design matrix or the response vector `1` is nonrectangular or non-numerical.", //
       "flpar", "Parameter specification `1` in `2` should be a symbol or a list of symbols.", //
       "flrl",
       "Level `1` specified in `2` exceeds the levels, `3`, which can be flattened together in `4`.", //
@@ -449,6 +460,8 @@ public class Errors {
       "invd", "The arguments `1` and `2` in `3` have incompatible dimensions.", //
       "invhash", "`1` is not a valid Hash specification.", //
       "ibase", "Base `1` is not an integer greater than `2`.", //
+      "imxrds",
+      "The mixed radix specification `1` must contain a list of positive machine integers.", //
       "idim", "`1` and `2` must have the same length.", //
       "idir", "Direction vector `1` has zero magnitude.", //
       "idiv", "Integral of `1` does not converge on `2`.", //
@@ -489,9 +502,11 @@ public class Errors {
       "infy", "Infinite expression `1` encountered.", //
       "inhr", "Requested order is too high; order has been reduced to `1`.", //
       "innf", "Non-negative integer or Infinity expected at position `1` in `2`.", //
+      "innfup",
+      "Non-negative integer, Infinity or valid UpTo specification expected instead of `1`.", //
       "inpf", "`1` is not a list of length 2 vectors.", //
       "ins", "Cannot insert at position `1` in `2`.", //
-      "insuff", "Cannot take `1` elements from a list of length `2`.", //
+      "insuff", "Cannot take `1` element(s) from a list of length `2`.", //
       "int", "Integer expected at position `2` in `1`.", //
       "intg", "Integer greater than `1` expected at position `2` in `3`.", //
       "intjava", "Java int value greater equal `1` expected instead of `2`.", //
@@ -577,6 +592,11 @@ public class Errors {
       "checknumeric", "Parameters `1` cannot have non-numeric values.", //
       "checkretparam", "Check return parameters: `1`.", //
       "iopnf", "Value of option `1` should be a non-negative integer or Infinity.", //
+      "ihist",
+      "Conditions given at `1` = `2` will be interpreted as initial history functions for `1`/;`1`<=`2`.", //
+      "iopnm",
+      "The value of the option `1` -> `2` should be a non-negative machine-sized integer.", //
+      "ioppf", "The value of the option `1` should be a positive integer or Infinity.", //
       "ioppfa",
       "The value of the option MaxIterations -> `1` should be a positive integer, Infinity or Automatic.", //
       "ipnf", "Positive integer or Infinity expected at position `1` in `2`.", //
@@ -688,6 +708,14 @@ public class Errors {
       "ndnco",
       "The number of constraints (`1`) (initial conditions) is not equal to the total differential order of the system plus the number of discrete variables (`2`).", //
       "ndnum", "Encountered non-numerical value for a derivative at `1` == `2`.", //
+      "ndsolve",
+      "The equations could not be solved for the highest derivatives of `1`.", //
+      "ndsss",
+      "Value of StartingStepSize -> `1` is not a positive real number or Automatic.", //
+      "ndsvb",
+      "There are multiple solution branches for the equations, but `1` will return only one. Use `2` to get all of the solution branches.", //
+      "ntdvdae",
+      "Cannot solve to find an explicit formula for the derivatives. `1` will try solving the system as differential-algebraic equations.", //
       "ndsz",
       "At `1` == `2`, step size is effectively zero; singularity or stiff system suspected.", //
       "nlim", "`1` = `2` is not a valid limit of integration.", //
@@ -715,6 +743,7 @@ public class Errors {
       "nnintprm",
       "Parameter `1` at position `2` in `3` is expected to be a non-negative integer.", //
       "nnum", "The function value `1` is not a number at `2` = `3`.", //
+      "nlnum", "The function value `1` is not a list of numbers with dimensions `2` at `3` = `4`.", //
       "nnumeq",
       "`1` is expected to be a polynomial equation in the variable `2` with numeric coefficients.", //
       "nocrit", "Argument `1` is not a valid criterion.", //
@@ -813,6 +842,9 @@ public class Errors {
       "nps", "The triangle side `1` should be a positive number.", //
       "nquan",
       "The Quantile specification `1` should be a number or a list of numbers between `2` and `3`.",
+      "notlm",
+      "The objective function for the method LevenbergMarquardt must be in a least-squares form: Sum(f(i)[x]^2,{i,1,n}) or Sum(w(i)*f(i)[x]^2,{i,1,n}) with positive w(i).", //
+      "nrlnum", "The function value `1` is not a list of real numbers with dimensions `2`.", //
       "nrnum", "The Function value `1` is not a real number at `2`=`3`.", //
       "nsol", "There are no points that satisfy the constraints `1`.", //
       "nresbc",
@@ -842,6 +874,7 @@ public class Errors {
       "optnf", "Option name `2` not found in defaults for `1`.", //
       "opttf", "Value of option `1` -> `2` should be True or False.", //
       "opttfa", "Value of option `1` -> `2` should be True, False or Automatic.", //
+      "minmax", "MinRecursion (`1`) is greater than MaxRecursion (`2`).", //
       "moptx", "Method option `1` in `2` is not one of `3`.", //
       "measdur", "The total duration of beats `1` exceeds the allowed number of beats per measure `2`.", //
       "music", "Expecting a valid music object instead of `1`.", //
@@ -901,6 +934,7 @@ public class Errors {
       "pmod",
       "The base and modulus arguments in `1` must be Gaussian integers and the power must be an integer or rational.", //
       "poly", "`1` is not a polynomial.", //
+      "polyi", "`1` is not valid input for `2`.", //
       "polynomial", "Polynomial expected at position `1` in `2`.", //
       "posdefprm",
       "The value `1` at position `2` in `3` is expected to be a symmetric positive definite matrix", //
@@ -920,6 +954,10 @@ public class Errors {
       "preclg",
       "Requested precision `1` is larger than $MaxPrecision. Using current $MaxPrecision of `2` instead. $MaxPrecision = Infinity specifies that any precision should be allowed.", //
       "precsm", "Requested precision `1` is smaller than `2`.", //
+      "precg",
+      "The value of the option `1` is not Automatic, Infinity or a positive machine-sized integer or real.", //
+      "precw",
+      "The precision of the argument function (`1`) is less than WorkingPrecision (`2`).", //
       "stop", "Further output of `1` will be suppressed during this calculation.", //
       "precgt", "Requested precision `1` is greater than `2`.", //
       "prng",
@@ -930,6 +968,7 @@ public class Errors {
       "pspec", "Part specification `1` is neither an integer nor a list of integer.", //
       "psv", "`1` is not a list of nonincreasing positive numbers.", //
       "pts", "`1` should be a non-empty list of points.", //
+      "pvdim", "PrincipalValue can be used for one-dimensional integrals only.", //
       "pvrng",
       "Singular points must be specified in the integration range in order to use PrincipalValue.", //
       "mcell", "`1` is not a valid mesh cell specification.", //
@@ -947,18 +986,20 @@ public class Errors {
       "rank", "The rank `1` is not an integer between `2` and  `3`.", //
       "rankl", "The list `1` of dimensions `3` must have length `2`.", //
       "symm", "Invalid symmetry specification `1`.", //
+      "symmval0", "The value of rule `1` must be zero by symmetry.", //
       "symmcomp", "Symmetry specification `1` is incompatible with expression `2`.", //
       "rctndm1",
       "The argument `1` at position `2` should be a rectangular array of real numbers with length greater than the dimension of the array or two such arrays with of equal dimension.",
       "rctndmln",
       "The argument `1` at position `2` should be a list containing two rectangular arrays of real numbers where each array has length greater than its dimension.", //
+      "realnl", "`1` should be a real-valued point or list of points in dimension `2`.", //
       "realprm", "Parameter `1` at position `2` in `3` is expected to be real.", //
       "readn", "Invalid real number found when reading from `1`.", //
       "realx", "The value `1` is not a real number.", //
       "reclim2", "Recursion depth of `1` exceeded during evaluation of `2`.", //
       "rlpec", "`1` is expected to be a polynomial; an integer n > 1; a pair {n, taps}; or a triple {n, taps, f}.", //
       "rect", "Nonrectangular tensor encountered", //
-      "rectn", "Rectangular array of real numbers is expected at position `1` in `2`.", //
+      "rectn", "A rectangular array of real numbers is expected at position `1` in `2`.", //
       "rectt", "Rectangular array expected at position `1` in `2`.", //
       "reged",
       "The point `1` is at the edge of the search region `2` in coordinate `3` and the computed search direction points outside the region.", //
@@ -1002,7 +1043,7 @@ public class Errors {
       "seq", //
       "Position `1` of `2` must be All, None an integer, or a list of 1,2 or 3 integers, with the third (if present) nonzero.", //
       "seqs", //
-      "Sequence specification (+n,-n,{+n},{-n},{m,n}) or {m,n,s} expected at position `2` in `1`.", //
+      "Sequence specification (+n,-n,{+n},{-n},{m,n} or {m,n,s}) expected at position `2` in `1`.", //
       "seqso", "Sequence specification (+n,-n,{+n},{-n} or {m,n}) expected at position `2` in `1`.", //
       "serlim", "Series order specification `1` is not a machine-sized integer.", //
       "setp", "Part assignment to `1` could not be made", //
@@ -1033,6 +1074,7 @@ public class Errors {
       "steps", "Evaluation steps are switched off in this build (ToggleFeature#SHOW_STEPS).", //
       "sympatt", "Symbol or symbol pattern expected at position `1` in `2`.", //
       "string", "String expected at position `1` in `2`.", //
+      "stringnz", "String of non-zero length expected at position `1` in `2`.", //
       "strse", "String or list of strings expected at position `1` in `2`.", //
       "str", "`1` cannot be interpreted as a degree-minute-second string specification.", //
       "ang", "`1` cannot be interpreted as a degree-minute-second angle specification.", //
@@ -1052,6 +1094,7 @@ public class Errors {
       "toomany", "The length of the output of `1` should be a machine integer.", //
       "tbnval",
       "Values `1` produced by the function `2` cannot be used for numerical sorting because they are not all real.", //
+      "tmplexpr", "The template expression `1` cannot be read.", //
       "tdlen", "Objects of unequal length in `1` cannot be combined.", //
       "usym", "`1` is not a symbol or a valid symbol name.", //
       "tllen", "Lists of unequal length in `1` cannot be added.", //
@@ -1156,7 +1199,7 @@ public class Errors {
   }
 
   /**
-   * argr, argx, argrx, argt messages
+   * argr, argx, argrx, argt, argb, argm messages, and argtu, argbu, argmu for a single argument
    *
    * <p>
    * <b>Example:</b> &quot;`1` called with 1 argument; `2` arguments are expected.&quot;
@@ -1182,6 +1225,16 @@ public class Errors {
       }
       // `1` called with `2` arguments; `3` arguments are expected.
       return printMessage(topHead, "argrx", F.list(head, F.ZZ(argSize), F.ZZ(expected[0])), engine);
+    }
+    if (argSize == 1) {
+      if (expected[1] == Integer.MAX_VALUE) {
+        // `1` called with 1 argument; `2` or more arguments are expected.
+        return printMessage(topHead, "argmu", F.list(head, F.ZZ(expected[0])), engine);
+      }
+      // `1` called with 1 argument; `2` or `3` arguments are expected.
+      // `1` called with 1 argument; between `2` and `3` arguments are expected.
+      return printMessage(topHead, expected[1] == expected[0] + 1 ? "argtu" : "argbu",
+          F.list(head, F.ZZ(expected[0]), F.ZZ(expected[1])), engine);
     }
     if (expected[1] == Integer.MAX_VALUE) {
       // `1` called with `2` arguments; `3` or more arguments are expected.

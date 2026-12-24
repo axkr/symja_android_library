@@ -210,13 +210,15 @@ public final class ApfloatSignificance {
   }
 
   /**
-   * <code>1 - x^2</code> as <code>(1 - x)*(1 + x)</code> from the digits of <code>x</code>: in
-   * <code>double</code> it is 0 within about 1e-16 of +-1, which made the condition number of the
-   * inverse functions there infinite.
+   * <code>Sqrt(Abs(1 - x^2))</code> as <code>Sqrt(Abs(1 - x))*Sqrt(Abs(1 + x))</code> from the
+   * digits of <code>x</code>: in <code>double</code> <code>1 - x^2</code> is 0 within about 1e-16 of
+   * +-1, which made the condition number of the inverse functions there infinite, and it overflows
+   * for a large <code>x</code>.
    */
-  private static double oneMinusSquare(Apfloat x) {
+  private static double sqrtOneMinusSquare(Apfloat x) {
     Apint one = new Apint(1, x.radix());
-    return one.subtract(x).multiply(one.add(x)).doubleValue();
+    return Math.sqrt(Math.abs(one.subtract(x).doubleValue()))
+        * Math.sqrt(Math.abs(one.add(x).doubleValue()));
   }
 
   private static double[] conditionNumbers(Function function, Apfloat[] args, double x,
@@ -252,39 +254,37 @@ public final class ApfloatSignificance {
         break;
       case TAN:
       case COT:
-        // |x/(Sin(x)*Cos(x))| = |x*(1+Tan(x)^2)/Tan(x)|
-        c = new double[] {Math.abs(x) * (1.0 + f * f) / Math.abs(f)};
+        // |x/(Sin(x)*Cos(x))| = |x*(1/Tan(x)+Tan(x))|
+        c = new double[] {Math.abs(x) * (1.0 / Math.abs(f) + Math.abs(f))};
         break;
       case SEC:
       case CSC:
-        // |x*Tan(x)| = |x|*Sqrt(Sec(x)^2-1), and |x*Cot(x)| from Csc(x) alike
-        c = new double[] {Math.abs(x) * Math.sqrt(Math.max(0.0, f * f - 1.0))};
+        // |x*Tan(x)| = |x*Sec(x)|*Sqrt(1-1/Sec(x)^2), and |x*Cot(x)| from Csc(x) alike
+        c = new double[] {Math.abs(x * f) * Math.sqrt(Math.max(0.0, 1.0 - 1.0 / f / f))};
         break;
       case ARCSIN:
-        if (oneMinusSquare(args[0]) == 0.0) {
-          // Pi/2 at the end of the domain, as accurate as the argument
-          c = new double[] {Math.abs(x / f)};
-          break;
-        }
-        c = new double[] {Math.abs(x / (Math.sqrt(Math.max(0.0, oneMinusSquare(args[0]))) * f))};
-        break;
       case ARCCOS:
-        c = new double[] {Math.abs(x / (Math.sqrt(Math.max(0.0, oneMinusSquare(args[0]))) * f))};
+      case ARCCOSH: {
+        final double root = sqrtOneMinusSquare(args[0]);
+        // ArcSin is Pi/2 at the end of the domain, as accurate as the argument
+        c = new double[] {
+            Math.abs(root == 0.0 && function == Function.ARCSIN ? x / f : x / (root * f))};
         break;
+      }
       case ARCTAN:
       case ARCCOT:
-        c = new double[] {Math.abs(x / ((1.0 + x * x) * f))};
-        break;
-      case ARCCSC:
-        if (oneMinusSquare(args[0]) == 0.0) {
-          c = new double[] {Math.abs(1.0 / f)};
-          break;
-        }
-        c = new double[] {Math.abs(1.0 / (Math.sqrt(Math.max(0.0, -oneMinusSquare(args[0]))) * f))};
+        // x/(1+x^2) without an overflow of the square
+        c = new double[] {
+            Math.abs((Math.abs(x) <= 1.0 ? x / (1.0 + x * x) : 1.0 / (x + 1.0 / x)) / f)};
         break;
       case ARCSEC:
-        c = new double[] {Math.abs(1.0 / (Math.sqrt(Math.max(0.0, -oneMinusSquare(args[0]))) * f))};
+      case ARCCSC:
+      case ARCSECH: {
+        final double root = sqrtOneMinusSquare(args[0]);
+        c = new double[] {
+            Math.abs(root == 0.0 && function == Function.ARCCSC ? 1.0 / f : 1.0 / (root * f))};
         break;
+      }
       case SINH:
       case CSCH:
         // |x*Cosh(x)/Sinh(x)| = |x*Coth(x)|, the same for 1/Sinh(x)
@@ -305,20 +305,16 @@ public final class ApfloatSignificance {
         }
         break;
       case ARCSINH:
-        c = new double[] {Math.abs(x / (Math.sqrt(1.0 + x * x) * f))};
-        break;
-      case ARCCOSH:
-        c = new double[] {Math.abs(x / (Math.sqrt(Math.max(0.0, -oneMinusSquare(args[0]))) * f))};
+        c = new double[] {Math.abs(x / (Math.hypot(1.0, x) * f))};
         break;
       case ARCTANH:
-      case ARCCOTH:
-        c = new double[] {Math.abs(x / (oneMinusSquare(args[0]) * f))};
+      case ARCCOTH: {
+        final double root = sqrtOneMinusSquare(args[0]);
+        c = new double[] {Math.abs(x / root / (root * f))};
         break;
-      case ARCSECH:
-        c = new double[] {Math.abs(1.0 / (Math.sqrt(Math.max(0.0, oneMinusSquare(args[0]))) * f))};
-        break;
+      }
       case ARCCSCH:
-        c = new double[] {Math.abs(1.0 / (Math.sqrt(1.0 + x * x) * f))};
+        c = new double[] {Math.abs(1.0 / (Math.hypot(1.0, x) * f))};
         break;
       default:
         return null;
@@ -403,9 +399,9 @@ public final class ApfloatSignificance {
         case COSH:
           return ApfloatMath.cosh(x);
         case TANH:
-          return ApfloatMath.tanh(x);
+          return tanh(x);
         case COTH:
-          return ApfloatMath.inverseRoot(ApfloatMath.tanh(x), 1);
+          return ApfloatMath.inverseRoot(tanh(x), 1);
         case SECH:
           return ApfloatMath.inverseRoot(ApfloatMath.cosh(x), 1);
         case CSCH:
@@ -430,6 +426,24 @@ public final class ApfloatSignificance {
       return null;
     }
   }
+
+  /**
+   * <code>Tanh(x)</code> with enough digits for the distance to <code>1</code>, which are about
+   * <code>0.87*x</code>; from 10^9 on, where these are too many, with the ones of <code>x</code>.
+   */
+  private static Apfloat tanh(Apfloat x) {
+    return x.scale() > MAX_TANH_SCALE ? ApfloatTrigMath.tanh(x, x.precision())
+        : ApfloatMath.tanh(x);
+  }
+
+  /** <code>Tanh(z)</code>, see {@link #tanh(Apfloat)}. */
+  static Apcomplex tanh(Apcomplex z) {
+    return z.real().scale() > MAX_TANH_SCALE ? ApcomplexTrigMath.tanh(z, z.precision())
+        : ApcomplexMath.tanh(z);
+  }
+
+  /** The largest scale of an argument at which the library calculates <code>Tanh</code>. */
+  private static final long MAX_TANH_SCALE = 9L;
 
   /**
    * The value of a function at real arguments, which may be complex, as <code>ArcSin(2)</code> or

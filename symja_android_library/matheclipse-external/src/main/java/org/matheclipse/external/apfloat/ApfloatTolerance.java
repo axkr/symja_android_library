@@ -4,7 +4,7 @@ import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 
 /**
- * Tests for zero and for equality of arbitrary precision numbers within a tolerance.
+ * Tests for zero of arbitrary precision numbers within a tolerance.
  *
  * <p>
  * The test of two numbers of the same precision without a tolerance is
@@ -44,48 +44,6 @@ public final class ApfloatTolerance {
     }
     long digits = Math.max(precision, ApfloatNumbers.MACHINE_PRECISION);
     return new Apfloat("1e-" + digits, digits);
-  }
-
-  /**
-   * Returns {@code true} if the Euclidean distance between the complex Apfloat numbers {@code x}
-   * and {@code y} is less than or equal to the tolerance of its precision, see
-   * {@link #defaultZeroEpsilon(long)}.
-   */
-  public static boolean isFuzzyEquals(Apcomplex x, Apcomplex y) {
-    Apcomplex diff = x.subtract(y);
-    return isZero(diff, defaultZeroEpsilon(diff.precision()));
-  }
-
-  public static boolean isFuzzyEquals(Apcomplex x, Apcomplex y, double tolerance) {
-    return isFuzzyEquals(x, y, new Apfloat(tolerance, x.precision()));
-  }
-
-  /**
-   * Returns {@code true} if the Euclidean distance between the complex Apfloat numbers {@code x}
-   * and {@code y} is less than or equal to {@code tolerance}, i.e. {@code |x - y| <= tolerance}.
-   *
-   * <p>
-   * Implemented via {@code re*re + im*im <= tolerance*tolerance} on the difference, to avoid an
-   * Apfloat square root.
-   */
-  public static boolean isFuzzyEquals(Apcomplex x, Apcomplex y, Apfloat tolerance) {
-    return isZero(x.subtract(y), tolerance);
-  }
-
-  public static boolean isFuzzyEquals(Apfloat x, Apfloat y, double tolerance) {
-    return isFuzzyEquals(x, y, new Apfloat(tolerance, x.precision()));
-  }
-
-  /**
-   * Returns {@code true} if the Euclidean distance between the real Apfloat numbers {@code x} and
-   * {@code y} is less than or equal to {@code tolerance}, i.e. {@code |x - y| <= tolerance}.
-   *
-   * @param x first value
-   * @param y second value
-   * @param tolerance the (non-negative) tolerance
-   */
-  public static boolean isFuzzyEquals(Apfloat x, Apfloat y, Apfloat tolerance) {
-    return isZero(x.subtract(y), tolerance);
   }
 
   /**

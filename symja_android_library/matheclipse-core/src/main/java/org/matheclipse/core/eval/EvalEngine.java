@@ -58,6 +58,7 @@ import org.matheclipse.core.eval.interfaces.ISetValueEvaluator;
 import org.matheclipse.core.eval.steps.StepLevel;
 import org.matheclipse.core.eval.util.AwtSupport;
 import org.matheclipse.core.eval.util.IAssumptions;
+import org.matheclipse.core.expression.AbstractAST;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.expression.ASTRealVector;
@@ -265,11 +266,11 @@ public class EvalEngine implements Serializable {
 
   /**
    * A fixed point stamp is the epoch shifted left by this, with the numeric modes in which the
-   * expression is a fixed point in the low bits. The numeric mode belongs to one engine, the epoch
-   * to all of them, so the mode is recorded in the stamp instead of moving the epoch whenever an
-   * engine switches it.
+   * expression is a fixed point and {@link #STAMP_VARIABLES_KNOWN} in the low bits. The numeric
+   * mode belongs to one engine, the epoch to all of them, so the mode is recorded in the stamp
+   * instead of moving the epoch whenever an engine switches it.
    */
-  private static final int STAMP_EPOCH_SHIFT = 2;
+  private static final int STAMP_EPOCH_SHIFT = 3;
 
   /**
    * The bindings for which the condition of a rule (keyed by its right-hand side) failed during the
@@ -317,6 +318,49 @@ public class EvalEngine implements Serializable {
   private static final long STAMP_SYMBOLIC_MODE = 1L;
 
   private static final long STAMP_NUMERIC_MODE = 2L;
+
+  /**
+   * {@link AbstractAST#getStampedVariables()} are the variables of the expression. The bit is part
+   * of the stamp because every change of the expression clears the stamp.
+   */
+  private static final long STAMP_VARIABLES_KNOWN = 4L;
+
+  /** The smallest list which remembers its variables. */
+  private static final int MIN_STAMPED_VARIABLES_SIZE = 16;
+
+  /** The most variables a list remembers. */
+  private static final int MAX_STAMPED_VARIABLES = 16;
+
+  /** The variables found in an expression, up to {@link #MAX_STAMPED_VARIABLES}. */
+  private static final class VariableCollector {
+    private final ISymbol[] variables = new ISymbol[MAX_STAMPED_VARIABLES];
+
+    private int size = 0;
+
+    private boolean overflow = false;
+
+    private void add(final ISymbol symbol) {
+      if (overflow) {
+        return;
+      }
+      for (int i = 0; i < size; i++) {
+        if (variables[i] == symbol) {
+          return;
+        }
+      }
+      if (size == MAX_STAMPED_VARIABLES) {
+        overflow = true;
+      } else {
+        variables[size++] = symbol;
+      }
+    }
+
+    private void addAll(final ISymbol[] symbols) {
+      for (ISymbol symbol : symbols) {
+        add(symbol);
+      }
+    }
+  }
 
   public static class OptionsResult {
     public IAST result;
@@ -421,15 +465,28 @@ public class EvalEngine implements Serializable {
         || precision == Apfloat.INFINITE) {
       return getApfloat(engine);
     }
-    if (precision < APFLOAT_HELPERS.length) {
-      h = APFLOAT_HELPERS[(int) precision];
-      if (h == null) {
-        h = new FixedPrecisionApfloatHelper(precision);
-        APFLOAT_HELPERS[(int) precision] = h;
-      }
-      return h;
+    return helperOf(precision);
+  }
+
+  private static FixedPrecisionApfloatHelper helperOf(long precision) {
+    if (precision >= APFLOAT_HELPERS.length) {
+      return new FixedPrecisionApfloatHelper(precision);
     }
-    return new FixedPrecisionApfloatHelper(precision);
+    FixedPrecisionApfloatHelper h = APFLOAT_HELPERS[(int) precision];
+    if (h == null) {
+      h = new FixedPrecisionApfloatHelper(precision);
+      APFLOAT_HELPERS[(int) precision] = h;
+    }
+    return h;
+  }
+
+  /**
+   * The helper <code>h</code>, or one of <code>digits</code> digits if that has more.
+   *
+   * @param digits {@link Apfloat#INFINITE} to keep <code>h</code>
+   */
+  public static FixedPrecisionApfloatHelper widened(FixedPrecisionApfloatHelper h, long digits) {
+    return digits == Apfloat.INFINITE || digits <= h.precision() ? h : helperOf(digits);
   }
 
   /**
@@ -806,6 +863,22 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * A unique name like {@link #uniqueName(String)}, but names with the same prefix sort in the
+   * order of their creation. <code>x$10</code> sorts before <code>x$9</code>, so that a result
+   * which depends on the order of the symbols would depend on the number of the evaluations before
+   * it. A number with more than one digit follows a letter for its length:
+   * <code>x$9, x$a10, x$b100</code>.
+   *
+   * @param prefix the prefix of the name
+   * @return the unique name
+   */
+  public static String uniqueOrderedName(String prefix) {
+    String number = Long.toString(MODULE_COUNTER.incrementAndGet());
+    int length = number.length();
+    return length == 1 ? prefix + number : prefix + (char) ('a' + length - 2) + number;
+  }
+
+  /**
    * In computing, memoization or memoisation is an optimization technique used primarily to speed
    * up computer programs by storing the results of expensive function calls and returning the
    * cached result when the same inputs occur again.
@@ -816,7 +889,7 @@ public class EvalEngine implements Serializable {
    * </code> result to indicate that a new evaluation of a function is unnecessary. See:
    * <a href="https://en.wikipedia.org/wiki/Memoization">Wikipedia - Memoization</a>
    */
-  private transient Cache<IAST, IExpr> globalASTCache;
+  private transient Cache<Object, IExpr> globalASTCache;
   // CacheBuilder.newBuilder().maximumSize(500).build();
 
   private transient static Cache<IAST, INumber> doublePrecisionCache;
@@ -1072,11 +1145,49 @@ public class EvalEngine implements Serializable {
   transient ContextPath fContextPath;
 
   /**
-   * The options <code>SetOptions</code> gave to built-in symbols in a {@link Config#SHARED_JVM}. A
-   * built-in symbol is one instance for all engines, so they can't be kept with its rules. The
-   * copies of this engine share the map.
+   * The options <code>SetOptions</code> gave to built-in symbols. They aren't kept with the rules
+   * of the symbol, which are the default options the library functions go on using. In a
+   * {@link Config#SHARED_JVM} every engine has its own; the copies of this engine share the map.
    */
-  private transient java.util.Map<ISymbol, IAST> fBuiltinOptions;
+  private transient StoredOptions fBuiltinOptions;
+
+  /** The options which hold for all engines if the JVM is one kernel. */
+  private static final StoredOptions KERNEL_OPTIONS = new StoredOptions();
+
+  private StoredOptions builtinOptions() {
+    return Config.SHARED_JVM ? fBuiltinOptions : KERNEL_OPTIONS;
+  }
+
+  /** Options given to built-in symbols with <code>SetOptions</code>. */
+  private static final class StoredOptions {
+    private final java.util.Map<ISymbol, IAST> fOptions =
+        new java.util.concurrent.ConcurrentHashMap<ISymbol, IAST>(4);
+
+    /**
+     * Whether one of the symbols isn't a plot or another graphics function, whose options change
+     * no value the library functions compute.
+     */
+    private volatile boolean fChangesValues = false;
+
+    void update() {
+      boolean changesValues = false;
+      for (IAST options : fOptions.values()) {
+        changesValues |= !options.exists(
+            rule -> rule.isRuleAST() && (rule.first() == S.ImageSize || rule.first() == S.BaseStyle));
+      }
+      fChangesValues = changesValues;
+    }
+  }
+
+  /** <code>true</code> once <code>SetOptions</code> was used for a built-in symbol in any engine. */
+  private static volatile boolean sBuiltinOptions = false;
+
+  /**
+   * The outermost of the {@link LibraryFunctions} which are evaluated now, if options are stored in
+   * {@link #fBuiltinOptions}, otherwise <code>null</code>; <code>None</code> in a call the function
+   * makes of itself.
+   */
+  private transient ISymbol fLibraryFunction = null;
 
   transient int fConstantCounter;
 
@@ -1959,6 +2070,7 @@ public class EvalEngine implements Serializable {
     engine.fAssumptions = fAssumptions;
     engine.fContextPath = fContextPath.copy();
     engine.fBuiltinOptions = fBuiltinOptions;
+    engine.fLibraryFunction = fLibraryFunction;
     engine.fErrorPrintStream = fErrorPrintStream;
     engine.fEvalLHSMode = fEvalLHSMode;
     engine.fEvalRHSMode = fEvalRHSMode;
@@ -2233,6 +2345,22 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Evaluate the right-hand side of an assignment. A <code>Return(value)</code> which leaves it
+   * assigns the value on its way: <code>f(n_) := f(n) = (If(n>3, Return(0)); n)</code> remembers
+   * <code>f(4)</code> too.
+   */
+  private IASTMutable evalSetArgs(final IAST ast, final int attributes) {
+    try {
+      return evalArgs(ast, attributes, false);
+    } catch (ReturnException re) {
+      if (re.getClass() == ReturnException.class && re.getForm().isNIL() && ast.isAST2()) {
+        evaluate(F.Set(ast.arg1(), re.getValue()));
+      }
+      throw re;
+    }
+  }
+
+  /**
    * Evaluate the arguments of the given ast, taking the attributes <code>
    * HoldFirst, NHoldFirst, HoldRest, NHoldRest, NumericFunction</code> into account.
    *
@@ -2263,20 +2391,19 @@ public class EvalEngine implements Serializable {
           return temp;
         }
       }
-      if (!fNumericMode) {
-        if (isNumericFunction && isNumericArgument) {
-          localNumericMode = true;
-          final long significancePrecision = significancePrecision(ast);
-          if (significancePrecision > 0) {
-            // an argument of a precision of its own: the exact arguments become numbers of that
-            // precision, not machine numbers which would cut its digits
-            final long oldPrecision = getNumericPrecision();
-            setNumericPrecision(significancePrecision);
-            try {
-              return evalArgs(ast, attributes, numericFunction);
-            } finally {
-              setNumericPrecision(oldPrecision);
-            }
+      if (isNumericFunction && isNumericArgument) {
+        localNumericMode = true;
+        final long significancePrecision = significancePrecision(ast);
+        if (significancePrecision > 0) {
+          // an argument of a precision of its own: the exact arguments become numbers of that
+          // precision, not machine numbers which would cut its digits; also in the numeric mode of
+          // a surrounding list like {1.5,x*(1+2*I)}
+          final long oldPrecision = getNumericPrecision();
+          setNumericPrecision(significancePrecision);
+          try {
+            return evalArgs(ast, attributes, numericFunction);
+          } finally {
+            setNumericPrecision(oldPrecision);
           }
         }
       }
@@ -2391,16 +2518,26 @@ public class EvalEngine implements Serializable {
    * @return <code>0</code> if the precision of the engine stays
    */
   private long significancePrecision(final IAST ast) {
-    if (isArbitraryMode()) {
+    // the numbers of the input give the engine a precision for the whole input: next to a number
+    // of a higher one it is no precision which was asked for
+    if (isArbitraryMode()
+        && (fRequestedPrecision > 0L || getNumericPrecision() != fInputPrecision)) {
       return 0L;
     }
     long precision = 0L;
     boolean exactArgument = false;
+    boolean tracked = false;
+    boolean untracked = false;
     for (int i = 1; i < ast.size(); i++) {
       final IExpr arg = ast.get(i);
       if (hasOwnPrecision(arg)) {
         // a number of a precision of its own; a numerical algorithm returns its digits untracked
         precision = Math.max(precision, ownPrecision(arg));
+        if (isTracked(arg)) {
+          tracked = true;
+        } else {
+          untracked = true;
+        }
       } else if (arg.isList()) {
         // a listable function threads over the list: its numbers keep their precision
         precision = Math.max(precision, listPrecision((IAST) arg, 0));
@@ -2411,9 +2548,14 @@ public class EvalEngine implements Serializable {
         exactArgument = true;
       }
     }
+    if (tracked && untracked && fApfloatHelper != null) {
+      // the value of an exact number, which would be lowered to the precision of the engine
+      exactArgument = true;
+    }
     // without an exact argument to convert the precision of the engine stays: a change of it
     // starts a new evaluation epoch
-    return exactArgument ? precision : 0L;
+    return exactArgument && (precision > getNumericPrecision() || !isArbitraryMode()) ? precision
+        : 0L;
   }
 
   /**
@@ -2473,6 +2615,11 @@ public class EvalEngine implements Serializable {
       return false;
     }
     return tracked || digits > ParserConfig.MACHINE_PRECISION || isBeyondMachineRange(number);
+  }
+
+  private static boolean isTracked(IExpr number) {
+    return number instanceof ApfloatNum ? ((ApfloatNum) number).isSignificanceTracked()
+        : number instanceof ApcomplexNum && ((ApcomplexNum) number).isSignificanceTracked();
   }
 
   /**
@@ -2864,6 +3011,11 @@ public class EvalEngine implements Serializable {
                 }
                 result = SignificanceArithmetic.withPrecision(result, opaquePrecision);
               }
+              if (Attribute.NUMERICFUNCTION.isSetIn(attributes) && !newAST.isPlusTimesPower()) {
+                PrecisionLoss.smallValue(this, newAST, result,
+                    shifted -> fNumericMode ? functionEvaluator.numericEval((IAST) shifted, this)
+                        : functionEvaluator.evaluate((IAST) shifted, this));
+              }
             } finally {
               if (argumentPrecision > 0L) {
                 setNumericPrecision(oldPrecision);
@@ -2980,7 +3132,8 @@ public class EvalEngine implements Serializable {
       }
     }
 
-    IASTMutable resultList = evalArgs(mutableAST, attributes, false);
+    IASTMutable resultList = symbol == S.Set ? evalSetArgs(mutableAST, attributes)
+        : evalArgs(mutableAST, attributes, false);
     if (resultList.isPresent()) {
       return resultList;
     }
@@ -4265,6 +4418,19 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Mark the result of an evaluation as finished: the evaluation loop doesn't evaluate it once more
+   * until a definition changes. A function which evaluates its argument in a scope of its own needs
+   * the mark after it has left the scope.
+   *
+   * @param result an evaluated expression
+   */
+  public void markEvaluated(final IExpr result) {
+    if (result instanceof IAST) {
+      stampFixedPoint((IAST) result);
+    }
+  }
+
+  /**
    * Test if the evaluation loop stamped <code>ast</code> as a fixed point and nothing changed since
    * which could make it evaluate to something else.
    *
@@ -4289,11 +4455,12 @@ public class EvalEngine implements Serializable {
       // Only new values of variables since the stamp? Then only an expression which contains one
       // of them can evaluate differently. Reading a list of rules held in a variable after a loop
       // counter or a Module local changed used to evaluate every rule again.
-      if (stampEpoch < HARD_EPOCH.get() || !valuesUnchangedSince(ast, stampEpoch)) {
+      if (stampEpoch < HARD_EPOCH.get() || !valuesUnchangedSince(ast, stampEpoch, null)) {
         return false;
       }
       ast.setEvalEpoch((epoch << STAMP_EPOCH_SHIFT)
-          | (stamp & (STAMP_NUMERIC_MODE | STAMP_SYMBOLIC_MODE)));
+          | (stamp & (STAMP_NUMERIC_MODE | STAMP_SYMBOLIC_MODE))
+          | (ast.getEvalEpoch() & STAMP_VARIABLES_KNOWN));
     }
     if (Config.EVAL_EPOCH_VALIDATE) {
       validateFixedPoint(ast, entry);
@@ -4301,17 +4468,6 @@ public class EvalEngine implements Serializable {
     return true;
   }
 
-  /**
-   * Does no variable in <code>ast</code> have a value newer than <code>epoch</code>? Held parts and
-   * pattern names are included, which can only make the answer <code>false</code> more often. An
-   * atom which is not a number, a string, a symbol or a pattern may hold expressions of its own and
-   * answers <code>false</code>.
-   * <p>
-   * The arguments of a list of numbers and strings have no values, so only its head is looked at
-   * once the list is known to be one: reading a large list held in a variable doesn't walk it.
-   *
-   * @see #incValueEpoch()
-   */
   /**
    * <code>extended</code> is the list <code>list</code> with <code>added</code> appended, prepended
    * or assigned to one of its parts. When <code>list</code> is known to hold only numbers and strings and
@@ -4336,16 +4492,56 @@ public class EvalEngine implements Serializable {
     }
   }
 
-  private static boolean valuesUnchangedSince(IAST ast, final long epoch) {
+  /**
+   * Does no variable in <code>ast</code> have a value newer than <code>epoch</code>? Held parts and
+   * pattern names are included, which can only make the answer <code>false</code> more often. An
+   * atom which is not a number, a string, a symbol or a pattern may hold expressions of its own and
+   * answers <code>false</code>.
+   * <p>
+   * The arguments of a list of numbers and strings have no values, so only its head is looked at
+   * once the list is known to be one: reading a large list held in a variable doesn't walk it.
+   * <p>
+   * A large list with other elements remembers its variables once it was passed over, so that a
+   * loop like <code>Do(f(data[[i]]), {i, Length(data)})</code>, which changes the value of
+   * <code>i</code> at every step, doesn't pass over the whole of <code>data</code> each time.
+   *
+   * @param enclosing collects the variables of <code>ast</code> if the answer is <code>true</code>,
+   *        may be <code>null</code>
+   * @see #incValueEpoch()
+   */
+  private static boolean valuesUnchangedSince(IAST ast, final long epoch,
+      final VariableCollector enclosing) {
+    // the outermost list on the way down which remembers its variables, and these
+    AbstractAST owner = null;
+    VariableCollector collector = enclosing;
     // the last argument of a chain like f(f(f(...))) is followed in a loop, not recursively: a
     // stored chain can be deeper than the Java stack
     while (true) {
       final int size = ast.hasFlag(Flag.ARGS_ARE_NUMBERS_OR_STRINGS) ? 1 : ast.size();
       // only the list classes which drop their flags on every change may remember the answer
-      boolean numbersOrStrings =
-          size > 1 && (ast instanceof org.matheclipse.core.expression.HMArrayList
-              || ast instanceof org.matheclipse.core.expression.ASTRRBTree);
+      final boolean changesTracked = ast instanceof org.matheclipse.core.expression.HMArrayList
+          || ast instanceof org.matheclipse.core.expression.ASTRRBTree;
+      boolean numbersOrStrings = size > 1 && changesTracked;
       IAST next = null;
+      if (changesTracked && size >= MIN_STAMPED_VARIABLES_SIZE && !ast.isAssociation()) {
+        final AbstractAST list = (AbstractAST) ast;
+        if ((list.getEvalEpoch() & STAMP_VARIABLES_KNOWN) != 0L) {
+          final ISymbol[] variables = list.getStampedVariables();
+          for (ISymbol variable : variables) {
+            if (variable.getValueEpoch() > epoch) {
+              return false;
+            }
+          }
+          if (collector != null) {
+            collector.addAll(variables);
+          }
+          break;
+        }
+        if (owner == null) {
+          owner = list;
+          collector = new VariableCollector();
+        }
+      }
       for (int i = 0; i < size; i++) {
         final IExpr x = i == 0 ? ast.head() : ast.getRule(i);
         if (i > 0 && numbersOrStrings && !(x.isNumber() || x instanceof IStringX)) {
@@ -4354,12 +4550,15 @@ public class EvalEngine implements Serializable {
         if (x instanceof IAST) {
           if (i == size - 1) {
             next = (IAST) x;
-          } else if (!valuesUnchangedSince((IAST) x, epoch)) {
+          } else if (!valuesUnchangedSince((IAST) x, epoch, collector)) {
             return false;
           }
         } else if (x instanceof ISymbol) {
           if (((ISymbol) x).getValueEpoch() > epoch) {
             return false;
+          }
+          if (collector != null && !(x instanceof IBuiltInSymbol)) {
+            collector.add((ISymbol) x);
           }
         } else if (x instanceof IPatternObject) {
           // the head test of a blank like _f(u) is evaluated like an argument
@@ -4374,10 +4573,23 @@ public class EvalEngine implements Serializable {
         if (numbersOrStrings) {
           ast.addFlag(Flag.ARGS_ARE_NUMBERS_OR_STRINGS);
         }
-        return true;
+        break;
       }
       ast = next;
     }
+    if (owner != null) {
+      if (!collector.overflow) {
+        final ISymbol[] variables = java.util.Arrays.copyOf(collector.variables, collector.size);
+        // before the stamp, which is volatile: who sees the bit also sees the variables
+        owner.setStampedVariables(variables);
+        owner.setEvalEpoch(owner.getEvalEpoch() | STAMP_VARIABLES_KNOWN);
+      }
+      if (enclosing != null) {
+        enclosing.addAll(java.util.Arrays.copyOf(collector.variables, collector.size));
+        enclosing.overflow |= collector.overflow;
+      }
+    }
+    return true;
   }
 
   /**
@@ -4607,6 +4819,12 @@ public class EvalEngine implements Serializable {
    */
   transient long fPrecisionLoss = -1L;
 
+  /** The sum of the losses reported for {@link #fPrecisionLoss}. */
+  transient long fPrecisionLossSum = 0L;
+
+  /** A complex number without a digit of one of its parts gave that part. */
+  transient boolean fPartVanished = false;
+
   /**
    * The part of {@link #fPrecisionLoss} which periodic functions reported: the digits of their
    * arguments before the radix point.
@@ -4622,6 +4840,9 @@ public class EvalEngine implements Serializable {
    * IExpr, IExpr)}.
    */
   transient long fMachineLoss = -1L;
+
+  /** The sum of the losses reported for {@link #fMachineLoss}. */
+  transient long fMachineLossSum = 0L;
 
   /** No <code>N::meprec</code> message, while a numeric value is calculated for internal use. */
   transient boolean fPrecisionLimitQuiet = false;
@@ -4820,9 +5041,18 @@ public class EvalEngine implements Serializable {
       if (expr.isFreeOfPatterns()) {
         return evalWithoutNumericReset(expr);
       }
-      if (isPatternInHeldPartOnly(expr)) {
-        // the pattern is the value of a computation on held patterns, as in Hold({_Integer})[[1]]
-        IExpr value = evalWithoutNumericReset(expr);
+      final boolean heldPatterns = expr.isAST() && isPatternInHeldPartOnly(expr);
+      if (heldPatterns || (expr.isAST() && isComputedPattern(expr))) {
+        // the pattern is the value of a computation, as in Hold({_Integer})[[1]] or Nest(f, _, 2).
+        // A condition of the pattern doesn't decide about the rule which is evaluated here.
+        final boolean evalRHSMode = fEvalRHSMode;
+        IExpr value;
+        try {
+          fEvalRHSMode = false;
+          value = heldPatterns ? evalWithoutNumericReset(expr) : evalComputedPattern(expr);
+        } finally {
+          fEvalRHSMode = evalRHSMode;
+        }
         if (!value.equals(expr)) {
           return evalPattern(value);
         }
@@ -4851,6 +5081,27 @@ public class EvalEngine implements Serializable {
       setNumericMode(numericMode);
       fEvalPatternMatcherMode = patternMatcherMode;
     }
+  }
+
+  /**
+   * Evaluate an expression with patterns to the pattern it stands for. A function which can't take
+   * the pattern as its argument, like <code>Quantity(_, _)</code>, stays as it is without a message.
+   * The other ones evaluate it as they are defined: <code>_==_</code> is <code>True</code>, and
+   * <code>Max(_, _)</code> is <code>_</code>.
+   */
+  private IExpr evalComputedPattern(IExpr expr) {
+    return withQuietMode(() -> evalWithoutNumericReset(expr));
+  }
+
+  /**
+   * Whether <code>expr</code> is evaluated to get the pattern, as in <code>Nest(f, _, 2)</code>.
+   * A pattern is matched as it is written if it has a head with definitions of the user, which may
+   * match the pattern itself: with <code>f(x_) := 0</code> the pattern <code>f(_)</code> stands for
+   * the calls of <code>f</code>, and not for <code>0</code>.
+   */
+  private static boolean isComputedPattern(IExpr expr) {
+    return expr.isFree(x -> x.isAST() && !x.topHead().isBuiltInSymbol()
+        && x.topHead().getRulesData() != null, true);
   }
 
   /**
@@ -4999,7 +5250,24 @@ public class EvalEngine implements Serializable {
       return temp;
     }
 
-    temp = evalASTBuiltinFunction(symbol, ast);
+    if (sBuiltinOptions && builtinOptions().fChangesValues && (fLibraryFunction == null //
+        ? LibraryFunctions.isLibraryCall(symbol, ast)
+        : fLibraryFunction == symbol)) {
+      // the options stored with SetOptions are for the calls of the user, and not for the calls the
+      // function makes of itself; an expression which doesn't evaluate with them may evaluate
+      // without them, and the other way round
+      final ISymbol outer = fLibraryFunction;
+      fLibraryFunction = outer == null ? symbol : S.None;
+      incEpoch();
+      try {
+        temp = evalASTBuiltinFunction(symbol, ast);
+      } finally {
+        fLibraryFunction = outer;
+        incEpoch();
+      }
+    } else {
+      temp = evalASTBuiltinFunction(symbol, ast);
+    }
     if (temp.isPresent()) {
       return temp;
     }
@@ -6005,14 +6273,53 @@ public class EvalEngine implements Serializable {
     return fAssumptions;
   }
 
+  /** The key of a result which was computed under assumptions. */
+  private record AssumptionsKey(IAST ast, IExpr globalAssumptions, IAssumptions assumptions) {
+  }
+
   /**
-   * Returns the value associated with key in the {@link EvalEngine#globalASTCache}, or null if
-   * there is no cached value for key.
+   * The key for the result of <code>ast</code> under the assumptions which are in force now:
+   * <code>Simplify(Sqrt(x^2))</code> has another result inside of
+   * <code>Assuming(x&gt;0, ...)</code>. A function which changes the assumptions while it computes
+   * its result has to determine the key before, and to use it with
+   * {@link #putCacheForKey(Object, IExpr)}.
+   */
+  public Object cacheKey(IAST ast) {
+    final IExpr globalAssumptions = getDollarValue((IBuiltInSymbol) S.$Assumptions);
+    if (fAssumptions == null && !globalAssumptions.isAST()) {
+      return ast;
+    }
+    return new AssumptionsKey(ast, globalAssumptions, fAssumptions);
+  }
+
+  /**
+   * Returns the value associated with the key {@link #cacheKey(IAST)} in the
+   * {@link EvalEngine#globalASTCache}, or null if there is no cached value.
+   */
+  public IExpr getCacheForKey(Object cacheKey) {
+    if (sBuiltinOptions && hasOwnOptions()) {
+      // the cached values belong to the default options of the functions
+      return null;
+    }
+    return globalASTCache.getIfPresent(cacheKey);
+  }
+
+  /** Associates value with the key {@link #cacheKey(IAST)}. */
+  public void putCacheForKey(Object cacheKey, IExpr value) {
+    if (sBuiltinOptions && hasOwnOptions()) {
+      return;
+    }
+    globalASTCache.put(cacheKey, value);
+  }
+
+  /**
+   * Returns the value associated with key and the assumptions in force in the
+   * {@link EvalEngine#globalASTCache}, or null if there is no cached value for key.
    * 
    * @param key
    */
   public IExpr getCache(IAST key) {
-    return globalASTCache.getIfPresent(key);
+    return getCacheForKey(cacheKey(key));
   }
 
   public int getConstantCounter() {
@@ -6108,22 +6415,51 @@ public class EvalEngine implements Serializable {
    * @return {@link F#NIL} if no value is assigned.
    */
   /**
-   * The options this engine gave to the built-in <code>symbol</code>.
+   * The options this engine gave to the built-in <code>symbol</code>. The calls a library function
+   * like <code>Solve</code> makes of other functions use the default options.
    *
-   * @return <code>null</code> if <code>SetOptions</code> wasn't used for the symbol
-   * @see Config#SHARED_JVM
+   * @return <code>null</code> if <code>SetOptions</code> wasn't used for the symbol, or if a library
+   *         function calls it
    */
   public IAST getBuiltinOptions(ISymbol symbol) {
-    return fBuiltinOptions.get(symbol);
+    return fLibraryFunction == null || fLibraryFunction == symbol ? builtinOptions().fOptions.get(symbol)
+        : null;
+  }
+
+  /**
+   * Whether the options which hold now may differ from the default options: outside of the library
+   * functions, and in one which has stored options itself.
+   */
+  private boolean hasOwnOptions() {
+    return fLibraryFunction == null ? builtinOptions().fChangesValues
+        : builtinOptions().fOptions.containsKey(fLibraryFunction);
+  }
+
+  /** Whether <code>SetOptions</code> was used for a built-in symbol in any engine. */
+  public static boolean hasBuiltinOptions() {
+    return sBuiltinOptions;
+  }
+
+  /** Drop the options given to the built-in <code>symbol</code> with <code>SetOptions</code>. */
+  public void removeBuiltinOptions(ISymbol symbol) {
+    if (builtinOptions().fOptions.remove(symbol) != null) {
+      builtinOptions().update();
+      incEpoch();
+    }
   }
 
   /**
    * Give the built-in <code>symbol</code> the options <code>options</code> in this engine.
-   *
-   * @see Config#SHARED_JVM
    */
   public void setBuiltinOptions(ISymbol symbol, IAST options) {
-    fBuiltinOptions.put(symbol, options);
+    if (options.equals(OptionsPattern.defaultOptions(symbol))) {
+      // the default options were restored
+      removeBuiltinOptions(symbol);
+      return;
+    }
+    builtinOptions().fOptions.put(symbol, options);
+    builtinOptions().update();
+    sBuiltinOptions = true;
     incEpoch();
   }
 
@@ -6279,6 +6615,11 @@ public class EvalEngine implements Serializable {
       IAST ast, @Nonnull int[] expected) {
     IBuiltInSymbol[] optionSymbols = optionEvaluator.getOptionSymbols();
     if (optionSymbols != null) {
+      final IAST withoutIgnored = optionEvaluator.withoutIgnoredOptions(ast);
+      if (withoutIgnored != ast) {
+        ast = withoutIgnored;
+        opres.result = ast;
+      }
       opres.options = new IExpr[optionSymbols.length];
       int argSize = AbstractFunctionEvaluator.determineOptions(opres.options, ast, ast.argSize(),
           expected, optionSymbols, optionEvaluator.emptyOptionListPosition(),
@@ -6645,7 +6986,7 @@ public class EvalEngine implements Serializable {
     fDollarSymbolMap = null;
     fContextPathStack = new ArrayDeque<ContextPath>();
     fContextPath = ContextPath.initialContext();
-    fBuiltinOptions = new java.util.concurrent.ConcurrentHashMap<ISymbol, IAST>(4);
+    fBuiltinOptions = new StoredOptions();
     f$Input = "";
     f$InputFileName = "";
     globalASTCache.invalidateAll();
@@ -7038,6 +7379,12 @@ public class EvalEngine implements Serializable {
             ? SignificanceArithmetic.unevaluatedAtSpecialPoint(symbol, ast)
             : result;
       }
+      if (!ast.isPlusTimesPower()) {
+        // a sum reports its cancelled digits itself: they would count twice, and N(x,p) would
+        // calculate again with too many digits
+        PrecisionLoss.smallValue(this, ast, result,
+            shifted -> functionEvaluator.numericFunction((IAST) shifted, this));
+      }
       return SignificanceArithmetic.conditioned(symbol, ast, result);
     } catch (ValidateException ve) {
       if (Config.SHOW_STACKTRACE) {
@@ -7281,6 +7628,22 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Whether the scalar dummies of the symbols in <code>expr</code> may have changed its value: a
+   * symbol or a function <code>f(x)</code> with a definition, whose value can be a list, together
+   * with a list.
+   *
+   * @param expr the summand of a sum or the factor of a product
+   * @param preevaluated <code>expr</code> evaluated with dummies for its symbols
+   */
+  private static boolean hidesListValue(IExpr expr, IExpr preevaluated) {
+    if (expr.isFree(S.List, true) && preevaluated.isFree(S.List, true)) {
+      return false;
+    }
+    return !expr.isFree(x -> x.isSymbol() && !x.isBuiltInSymbol()
+        && (((ISymbol) x).hasAssignedSymbolValue() || ((ISymbol) x).getRulesData() != null), true);
+  }
+
+  /**
    * Pre-evaluate each argument of the <code>ast</code> by first (forward-) substituting all
    * variables with dummy variables, evaluating the new expression and (backward-) substituting all
    * dummy variables with the original variables.
@@ -7333,6 +7696,12 @@ public class EvalEngine implements Serializable {
       IExpr arg = ast.get(i);
       if (arg.isAST()) {
         arg = preevalForwardBackward((IAST) arg, iteratorVariables);
+        if (i == 1 && iteratorVariables == null && arg.isPresent()
+            && hidesListValue(ast.arg1(), arg)) {
+          // the dummy of a symbol or a function whose value is a list stands for a scalar: with
+          // v={1,2} the sum v+{0,k} threads into {v,k+v}
+          continue;
+        }
         if (arg.isPresent() && i > 2 && arg.isList()
             && org.matheclipse.core.eval.util.Iterator.losesVariable(ast.get(i), arg,
                 org.matheclipse.core.eval.util.Iterator.iteratorVariables(ast, i))) {
@@ -7381,14 +7750,15 @@ public class EvalEngine implements Serializable {
   }
 
   /**
-   * Associates value with key in the {@link EvalEngine#globalASTCache}. If the cache previously
-   * contained a value associated with key, the old value is replaced by value.
+   * Associates value with key and the assumptions in force in the
+   * {@link EvalEngine#globalASTCache}. If the cache previously contained a value associated with
+   * key, the old value is replaced by value.
    * 
    * @param key
    * @param value
    */
   public void putCache(IAST key, IExpr value) {
-    globalASTCache.put(key, value);
+    putCacheForKey(cacheKey(key), value);
   }
 
   /**

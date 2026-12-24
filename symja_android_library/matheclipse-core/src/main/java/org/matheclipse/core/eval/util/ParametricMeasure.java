@@ -146,16 +146,17 @@ public final class ParametricMeasure {
    * The measure of the image of a box of parameters.
    *
    * @param map the list of the coordinates
-   * @param iterators the list of the ranges <code>{u, umin, umax}</code>
+   * @param ranges the list of the ranges <code>{u, umin, umax}</code>
    * @param chart the name of a chart, or {@link F#NIL} for Cartesian coordinates
    * @param engine the evaluation engine
    * @return {@link F#NIL} if the arguments have no such form
    */
-  public static IExpr measure(IExpr map, IAST iterators, IExpr chart, EvalEngine engine) {
-    int k = iterators.argSize();
-    if (!map.isList() || k == 0 || !iterators.forAll(x -> x.isList3() && x.first().isVariable())) {
+  public static IExpr measure(IExpr map, IAST ranges, IExpr chart, EvalEngine engine) {
+    int k = ranges.argSize();
+    if (!map.isList() || k == 0 || !ranges.forAll(x -> x.isList3() && x.first().isVariable())) {
       return F.NIL;
     }
+    IAST iterators = ranges.map(x -> RegionPrimitives.ascendingRange((IAST) x, engine), 1);
     IExpr point = cartesian((IAST) map, chart);
     if (point.isNIL() || point.argSize() < k) {
       return F.NIL;

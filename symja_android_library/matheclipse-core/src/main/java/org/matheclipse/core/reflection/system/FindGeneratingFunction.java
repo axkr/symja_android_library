@@ -1,5 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
+import java.math.BigInteger;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -9,6 +11,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISeqBase;
 import org.matheclipse.core.sympy.series.Sequences;
 
@@ -16,6 +19,16 @@ public class FindGeneratingFunction extends AbstractFunctionEvaluator {
 
   /** Seconds for the Pade approximant fallback. */
   private static final int PADE_SECONDS = 2;
+
+  /** The largest degree of the polynomials of a quadratic equation for the generating function. */
+  private static final int MAX_ALGEBRAIC_DEGREE = 6;
+
+  /**
+   * The number of terms beyond those which determine the quadratic equation. Coefficients
+   * <code>0</code> in the equation may replace them: one coefficient replaces one term, and three
+   * replace two.
+   */
+  private static final int CONFIRMING_TERMS = 2;
 
   public FindGeneratingFunction() {}
 
@@ -47,14 +60,19 @@ public class FindGeneratingFunction extends AbstractFunctionEvaluator {
       int n = coefficientsList.argSize();
 
       try {
-        // a polynomial sequence of degree d has the generating function N(x)/(1-x)^(d+1)
-        IExpr rational = polynomialGeneratingFunction(coefficientsList, x, engine);
-        if (rational.isPresent()) {
+        IExpr rational = rationalGeneratingFunction(coefficientsList, x, engine);
+        if (rational.isPresent()
+            && rationalGeneratingFunction(coefficientsList.removeFromEnd(n), x, engine)
+                .isPresent()) {
           return rational;
         }
-        // the rational generating function of the shortest linear recurrence confirmed by at
-        // least one term beyond the 2*order fitted ones
-        rational = linearRecurrenceGeneratingFunction(coefficientsList, x, engine);
+
+        // a rational function confirmed by a single term may be a coincidence: the first 10 Motzkin
+        // numbers are the values of a polynomial of degree 8
+        IExpr algebraic = algebraicGeneratingFunction(coefficientsList, x, engine);
+        if (algebraic.isPresent()) {
+          return algebraic;
+        }
         if (rational.isPresent()) {
           return rational;
         }
@@ -81,6 +99,18 @@ public class FindGeneratingFunction extends AbstractFunctionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * A polynomial sequence of degree <code>d</code> has the generating function
+   * <code>N(x)/(1-x)^(d+1)</code>; otherwise the one of the shortest linear recurrence, confirmed
+   * by at least one term beyond the <code>2*order</code> fitted ones.
+   */
+  private static @AllowNIL IExpr rationalGeneratingFunction(IAST coefficientsList, IExpr x,
+      EvalEngine engine) {
+    IExpr rational = polynomialGeneratingFunction(coefficientsList, x, engine);
+    return rational.isPresent() ? rational
+        : linearRecurrenceGeneratingFunction(coefficientsList, x, engine);
   }
 
   /**
@@ -177,6 +207,177 @@ public class FindGeneratingFunction extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     return engine.evaluate(generatingFunction);
+  }
+
+  /**
+   * The generating function <code>f(x)</code> which solves a quadratic equation
+   * <code>q(x)*f(x)^2 + p(x)*f(x) + r(x) == 0</code> for polynomials of the smallest degree, like
+   * <code>2/(1+Sqrt(1-4*x))</code> for the Catalan numbers. The equation has to be confirmed by at
+   * least {@link #CONFIRMING_TERMS} terms beyond those which determine its coefficients, or by less
+   * terms if some of its coefficients are <code>0</code>.
+   */
+  private static @AllowNIL IExpr algebraicGeneratingFunction(IAST coefficientsList, IExpr x,
+      EvalEngine engine) {
+    final int n = coefficientsList.argSize();
+    if (!coefficientsList.forAll(c -> c.isRational())) {
+      return F.NIL;
+    }
+    // the coefficients of f(x)^2
+    IRational[] f = new IRational[n];
+    IRational[] square = new IRational[n];
+    IRational[] one = new IRational[n];
+    for (int i = 0; i < n; i++) {
+      f[i] = (IRational) coefficientsList.get(i + 1);
+      square[i] = F.C0;
+      one[i] = i == 0 ? F.C1 : F.C0;
+      for (int j = 0; j <= i; j++) {
+        square[i] = square[i].add(f[j].multiply(f[i - j]));
+      }
+    }
+    for (int degree = 1; degree <= MAX_ALGEBRAIC_DEGREE; degree++) {
+      // first without p(x), which needs less terms: f(x) is the root of a rational function
+      for (int polynomials = 2; polynomials <= 3; polynomials++) {
+        final int columns = polynomials * (degree + 1);
+        final int confirming = n - (columns - 1);
+        if (confirming < 0) {
+          break;
+        }
+        engine.checkTimeLimit();
+        final int d = degree;
+        final IRational[][] series = polynomials == 2 ? new IRational[][] {square, one}
+            : new IRational[][] {square, one, f};
+        // row i: the coefficient of x^i in q*f^2 + r + p*f
+        IAST matrix = F.matrix((i, j) -> {
+          int shift = i - j % (d + 1);
+          return shift < 0 ? F.C0 : series[j / (d + 1)][shift];
+        }, n, columns);
+        IExpr nullSpace = engine.evaluate(F.NullSpace(matrix));
+        if (nullSpace.isList() && nullSpace.argSize() > 0) {
+          IAST relation = primitive((IAST) nullSpace.first());
+          if (relation.isNIL()) {
+            continue;
+          }
+          if (confirming < CONFIRMING_TERMS) {
+            // for f(0) == 0 the coefficient r(0) is always 0
+            int zeros = f[0].isZero() ? 0 : relation.count(c -> c.isZero());
+            if (zeros < (confirming == 0 ? 3 : 1) || nullSpace.argSize() > 1) {
+              continue;
+            }
+          }
+          IExpr generatingFunction = quadraticRoot(polynomial(relation, 0, d, x, engine),
+              polynomials == 2 ? F.C0 : polynomial(relation, 2 * d + 2, d, x, engine),
+              polynomial(relation, d + 1, d, x, engine), coefficientsList, x, engine);
+          if (generatingFunction.isPresent()) {
+            return generatingFunction;
+          }
+        }
+      }
+    }
+    return F.NIL;
+  }
+
+  /** The multiple of a rational vector with integers without a common factor. */
+  private static @AllowNIL IAST primitive(IAST vector) {
+    if (!vector.forAll(c -> c.isRational())) {
+      return F.NIL;
+    }
+    BigInteger lcm = BigInteger.ONE;
+    BigInteger gcd = BigInteger.ZERO;
+    for (IExpr c : vector) {
+      BigInteger denominator = ((IRational) c).toBigDenominator();
+      lcm = lcm.divide(lcm.gcd(denominator)).multiply(denominator);
+      gcd = gcd.gcd(((IRational) c).toBigNumerator());
+    }
+    if (gcd.signum() == 0) {
+      return F.NIL;
+    }
+    final IRational factor = F.QQ(lcm, gcd);
+    return vector.map(c -> ((IRational) c).multiply(factor));
+  }
+
+  /** Is the coefficient of the smallest power of <code>x</code> negative? */
+  private static boolean isLowestCoefficientNegative(IExpr poly, IExpr x, EvalEngine engine) {
+    IExpr coefficients = engine.evaluate(F.CoefficientList(poly, x));
+    if (coefficients.isList()) {
+      for (IExpr c : (IAST) coefficients) {
+        if (!c.isZero()) {
+          return c.isNegative();
+        }
+      }
+    }
+    return false;
+  }
+
+  /** The polynomial with the ascending coefficients <code>offset, ..., offset+degree</code>. */
+  private static IExpr polynomial(IAST coefficients, int offset, int degree, IExpr x,
+      EvalEngine engine) {
+    IASTAppendable result = F.PlusAlloc(degree + 1);
+    for (int i = 0; i <= degree; i++) {
+      result.append(F.Times(coefficients.get(offset + i + 1), F.Power(x, F.ZZ(i))));
+    }
+    return engine.evaluate(result);
+  }
+
+  /**
+   * The solution <code>f</code> of <code>q*f^2 + p*f + r == 0</code> with the given series
+   * coefficients, if it isn't a rational function.
+   */
+  private static @AllowNIL IExpr quadraticRoot(IExpr q, IExpr p, IExpr r, IAST coefficientsList,
+      IExpr x, EvalEngine engine) {
+    if (q.isZero()) {
+      return F.NIL;
+    }
+    // p^2-4*q*r == outside^2*radicand
+    IExpr factors = engine.evaluate(F.FactorSquareFreeList(
+        F.Expand(F.Subtract(F.Sqr(p), F.Times(F.C4, q, r)))));
+    if (!factors.isListOfLists()) {
+      return F.NIL;
+    }
+    IASTAppendable outsideFactors = F.TimesAlloc(factors.argSize());
+    IASTAppendable radicandFactors = F.TimesAlloc(factors.argSize());
+    for (IExpr factor : (IAST) factors) {
+      int multiplicity = factor.second().toIntDefault();
+      if (multiplicity < 1) {
+        return F.NIL;
+      }
+      outsideFactors.append(F.Power(factor.first(), F.ZZ(multiplicity / 2)));
+      if ((multiplicity & 1) == 1) {
+        radicandFactors.append(factor.first());
+      }
+    }
+    IExpr radicand = engine.evaluate(F.Expand(radicandFactors.oneIdentity1()));
+    if (radicand.isFree(x)) {
+      return F.NIL;
+    }
+    IExpr content = engine.evaluate(F.Apply(S.GCD, F.CoefficientList(radicand, x)));
+    IExpr contentRoot = engine.evaluate(F.Sqrt(content));
+    if (contentRoot.isRational() && !contentRoot.isZero()) {
+      radicand = engine.evaluate(F.Expand(F.Divide(radicand, content)));
+      outsideFactors.append(contentRoot);
+    }
+    IExpr outside = outsideFactors.oneIdentity1();
+    // 2*r/(-p-root) has no removable singularity, but 2*q may be simpler than 2*r and a sum of
+    // more than two terms in the denominator
+    final boolean reciprocal = p.isZero() ? !q.isFree(x) : p.isFree(x);
+    IExpr divisor = engine.evaluate(F.Times(F.C2, reciprocal ? r : q));
+    if (isLowestCoefficientNegative(divisor, x, engine)) {
+      divisor = engine.evaluate(F.Expand(F.Negate(divisor)));
+      p = engine.evaluate(F.Expand(F.Negate(p)));
+    }
+    IExpr gcd = engine.evaluate(F.PolynomialGCD(F.PolynomialGCD(p, F.Expand(outside)), divisor));
+    IExpr rational = engine.evaluate(F.Cancel(F.Divide(F.Negate(p), gcd)));
+    IExpr factor = engine.evaluate(F.Cancel(F.Divide(outside, gcd)));
+    divisor = engine.evaluate(F.Cancel(F.Divide(divisor, gcd)));
+    for (int sign = -1; sign <= 1; sign += 2) {
+      IExpr numerator = F.Plus(rational, F.Times(F.ZZ(sign), factor, F.Sqrt(radicand)));
+      IExpr root = engine.evaluate(
+          reciprocal ? F.Divide(divisor, numerator) : F.Divide(numerator, divisor));
+      if (crossCheckPade2SeriesCoefficient(root, coefficientsList, x, coefficientsList.size(),
+          engine)) {
+        return root;
+      }
+    }
+    return F.NIL;
   }
 
   /**

@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.RegionPrimitives;
@@ -11,6 +12,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISymbol;
 
 public class SignedRegionDistance extends AbstractFunctionEvaluator {
   @Override
@@ -22,9 +24,15 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
     }
     IExpr arg1 = RegionPrimitives.unwrapRegion(ast.arg1());
     IExpr p = ast.arg2();
+    if (isListOfPoints(p)) {
+      return arg1.isAST() ? mapPoints(ast, engine) : F.NIL;
+    }
     if (arg1.isAST()) {
       IAST reg = RegionPrimitives.roundForm((IAST) arg1, engine);
       IExpr head = reg.head();
+      if (isWrongDimension(S.SignedRegionDistance, reg, p, engine)) {
+        return F.NIL;
+      }
       if (head.isBuiltInSymbol()) {
         switch (((IBuiltInSymbol) head).ordinal()) {
           case ID.Disk:
@@ -43,11 +51,89 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
           case ID.Polygon:
             return p.isList2() ? polygonDistance(reg, p, engine)
                 : thinDistance(reg, p, engine);
+          case ID.Parallelogram:
+            return p.isList2() ? parallelogramDistance(reg, p, engine)
+                : thinDistance(reg, p, engine);
+          case ID.RegularPolygon:
+            if (p.isList2()) {
+              IExpr vertices = RegionMember.regularPolygonVertices(reg, engine);
+              return vertices.isList() ? polygonDistance(F.Polygon(vertices), p, engine) : F.NIL;
+            }
+            return F.NIL;
+          case ID.Simplex:
+            if (p.isList2() && reg.argSize() == 1 && reg.arg1().isList()
+                && reg.arg1().argSize() == 3 && ((IAST) reg.arg1()).forAll(IExpr::isList2)) {
+              return triangleDistance(F.Triangle((IAST) reg.arg1()), p, engine);
+            }
+            return RegionPrimitives.tetrahedronCorners(reg).isPresent()
+                ? tetrahedronDistance(reg, p, engine)
+                : thinDistance(reg, p, engine);
+          case ID.Tetrahedron:
+            return tetrahedronDistance(reg, p, engine);
+          case ID.Interval:
+            return intervalDistance(reg, p, engine);
+          case ID.Annulus:
+            return annulusDistance(reg, p, engine);
+          case ID.HalfPlane:
+            return halfPlaneDistance(reg, p, engine);
+          case ID.Ellipsoid:
+            if (reg.argSize() == 2 && reg.arg1().isList2() && reg.arg2().isList2() && p.isList2()) {
+              // an axis-parallel ellipse
+              return ballDistance(F.Disk((IAST) reg.arg1(), reg.arg2()), p, engine, true);
+            }
+            return F.NIL;
+          case ID.Cylinder:
+          case ID.Cone:
+            return axisRegionDistance(reg, p, engine);
         }
       }
       return thinDistance(reg, p, engine);
     }
     return F.NIL;
+  }
+
+  /** Whether <code>p</code> is a non-empty list of lists. */
+  static boolean isListOfPoints(IExpr p) {
+    return p.isList() && p.argSize() > 0 && ((IAST) p).forAll(x -> x.isList());
+  }
+
+  /**
+   * The distances of the points in the second argument of <code>ast</code>.
+   *
+   * @return {@link F#NIL} if one of them isn't determined
+   */
+  static @AllowNIL IExpr mapPoints(IAST ast, EvalEngine engine) {
+    IAST points = (IAST) ast.arg2();
+    IASTAppendable distances = F.ListAlloc(points.argSize());
+    for (IExpr point : points) {
+      IExpr distance = engine.evaluate(F.binaryAST2(ast.head(), ast.arg1(), point));
+      if (distance.has(ast.head())) {
+        return F.NIL;
+      }
+      distances.append(distance);
+    }
+    return distances;
+  }
+
+  /**
+   * Whether <code>p</code> is a number, or a vector of numbers whose length isn't the dimension of
+   * the space of the region. A message is printed in that case.
+   *
+   * @param symbol the function which owns the message
+   */
+  static boolean isWrongDimension(ISymbol symbol, IAST reg, IExpr p, EvalEngine engine) {
+    final int dimension =
+        reg.isAST(S.Interval) ? 1 : RegionEmbeddingDimension.getEmbeddingDimension(reg);
+    if (dimension < 1) {
+      return false;
+    }
+    if (p.isReal() || (dimension > 1 && p.isList() && p.argSize() > 0 && p.argSize() != dimension
+        && ((IAST) p).forAll(IExpr::isReal))) {
+      // `1` should be a real-valued point or list of points in dimension `2`.
+      Errors.printMessage(symbol, "realnl", F.list(p, F.ZZ(dimension)), engine);
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -64,6 +150,21 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
     }
     IExpr distance = engine.evaluate(F.binaryAST2(S.RegionDistance, reg, p));
     return distance.has(S.RegionDistance) ? F.NIL : distance;
+  }
+
+  /** The distance to a solid tetrahedron, negative inside. */
+  private static @AllowNIL IExpr tetrahedronDistance(IAST reg, IExpr p, EvalEngine engine) {
+    IAST corners = RegionPrimitives.tetrahedronCorners(reg);
+    if (corners.isNIL()) {
+      return F.NIL;
+    }
+    IExpr nearest = RegionNearest.tetrahedronNearest(corners, p, engine, true);
+    IExpr inside = engine.evaluate(F.RegionMember(reg, p));
+    if (nearest.isNIL() || !inside.isTrue() && !inside.isFalse()) {
+      return F.NIL;
+    }
+    IExpr distance = F.Norm(F.Subtract(p, nearest));
+    return engine.evaluate(inside.isTrue() ? F.Negate(distance) : distance);
   }
 
   /**
@@ -184,6 +285,122 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /** <code>Max(a-x, x-b)</code> for the interval <code>Interval({a, b})</code>. */
+  private static @AllowNIL IExpr intervalDistance(IAST reg, IExpr p, EvalEngine engine) {
+    if (reg.argSize() != 1 || !reg.arg1().isList2() || !p.isList1() || !p.first().isReal()) {
+      return F.NIL;
+    }
+    IExpr x = p.first();
+    IExpr a = reg.arg1().first();
+    IExpr b = reg.arg1().second();
+    if (!a.isReal() && !a.isInfinity() && !a.isNegativeInfinity()
+        || !b.isReal() && !b.isInfinity() && !b.isNegativeInfinity()) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.Max(F.Subtract(a, x), F.Subtract(x, b)));
+  }
+
+  /**
+   * <code>Max(r1-d, d-r2)</code> for the distance <code>d</code> of the point from the center of
+   * <code>Annulus(c, {r1, r2})</code>, <code>d-r2</code> for the disk with <code>r1 == 0</code>.
+   */
+  private static @AllowNIL IExpr annulusDistance(IAST reg, IExpr p, EvalEngine engine) {
+    IExpr center = reg.argSize() >= 1 ? reg.arg1() : F.CListC0C0;
+    IExpr radii = reg.argSize() >= 2 ? reg.arg2() : F.list(F.C1D2, F.C1);
+    if (reg.argSize() > 2 || !center.isList2() || !radii.isList2() || !p.isList2()) {
+      return F.NIL;
+    }
+    IExpr d = F.Norm(F.Subtract(p, center));
+    IExpr outer = F.Subtract(d, radii.second());
+    if (engine.evaluate(radii.first()).isZero()) {
+      return engine.evaluate(outer);
+    }
+    return engine.evaluate(F.Max(F.Subtract(radii.first(), d), outer));
+  }
+
+  /**
+   * The signed distance from the boundary line of <code>HalfPlane({p1, p2}, w)</code> or
+   * <code>HalfPlane(p1, v, w)</code>, negative on the side of <code>w</code>.
+   */
+  private static @AllowNIL IExpr halfPlaneDistance(IAST reg, IExpr p, EvalEngine engine) {
+    IExpr origin;
+    IExpr direction;
+    IExpr side;
+    if (reg.argSize() == 2 && reg.arg1().isList() && reg.arg1().argSize() == 2
+        && reg.arg1().first().isList2() && reg.arg1().second().isList2()) {
+      origin = reg.arg1().first();
+      direction = F.Subtract(reg.arg1().second(), origin);
+      side = reg.arg2();
+    } else if (reg.argSize() == 3 && reg.arg1().isList2()) {
+      origin = reg.arg1();
+      direction = reg.arg2();
+      side = reg.arg3();
+    } else {
+      return F.NIL;
+    }
+    if (!p.isList2() || !side.isList2()) {
+      return F.NIL;
+    }
+    direction = engine.evaluate(direction);
+    // the part of w which is orthogonal to the boundary line
+    IExpr normal = engine.evaluate(F.Subtract(side, F.Times(
+        F.Divide(F.Dot(side, direction), F.Dot(direction, direction)), direction)));
+    IExpr length = engine.evaluate(F.Norm(normal));
+    if (length.isZero() || !length.isNumericFunction(true)) {
+      return F.NIL;
+    }
+    return engine.evaluate(
+        F.Negate(F.Divide(F.Dot(normal, F.Subtract(p, origin)), length)));
+  }
+
+  /**
+   * The signed distance from a solid <code>Cylinder({a, b}, r)</code> or
+   * <code>Cone({a, b}, r)</code>, with the position <code>t</code> along the axis of length
+   * <code>L</code> and the distance <code>d</code> from the axis.
+   *
+   * <p>
+   * For a cylinder, the distances <code>d-r</code> from the side and <code>Max(-t, t-L)</code> from
+   * the caps combine like the distances from the sides of a box. For a cone it is the distance of
+   * <code>{d, t}</code> from the triangle which a plane through the axis cuts out.
+   */
+  private static @AllowNIL IExpr axisRegionDistance(IAST reg, IExpr p, EvalEngine engine) {
+    RegionPrimitives.AxisSpec spec = RegionPrimitives.parseAxisRegion(reg);
+    if (spec == null || !p.isList3() || !spec.base.isList3() || !spec.tip.isList3()) {
+      return F.NIL;
+    }
+    IExpr a = spec.base;
+    IExpr r = spec.radius;
+    IExpr length = engine.evaluate(F.Norm(F.Subtract(spec.tip, a)));
+    if (length.isZero() || !length.isNumericFunction(true)) {
+      return F.NIL;
+    }
+    IExpr unit = engine.evaluate(F.Divide(F.Subtract(spec.tip, a), length));
+    IExpr t = engine.evaluate(F.Dot(F.Subtract(p, a), unit));
+    IExpr d = engine.evaluate(F.Norm(F.Subtract(F.Subtract(p, a), F.Times(t, unit))));
+    if (reg.isAST(S.Cone)) {
+      IAST profile = F.list(F.list(F.Negate(r), F.C0), F.list(r, F.C0), F.list(F.C0, length));
+      return triangleDistance(F.Triangle((IAST) engine.evaluate(profile)), F.list(d, t), engine);
+    }
+    IExpr radial = F.Subtract(d, r);
+    IExpr axial = F.Max(F.Negate(t), F.Subtract(t, length));
+    return engine.evaluate(F.Plus(F.Min(F.Max(radial, axial), F.C0),
+        F.Norm(F.list(F.Max(radial, F.C0), F.Max(axial, F.C0)))));
+  }
+
+  /** The distance to the boundary of a parallelogram in the plane, negative inside. */
+  private static @AllowNIL IExpr parallelogramDistance(IAST reg, IExpr p, EvalEngine engine) {
+    RegionPrimitives.ParallelogramSpec spec = RegionPrimitives.parseParallelogram(reg);
+    if (spec == null || !spec.base.isList2() || spec.vectors.argSize() != 2
+        || !spec.vectors.forAll(IExpr::isList2)) {
+      return F.NIL;
+    }
+    IExpr b = spec.base;
+    IExpr v1 = spec.vectors.arg1();
+    IExpr v2 = spec.vectors.arg2();
+    IAST corners = F.List(b, F.Plus(b, v1), F.Plus(b, v1, v2), F.Plus(b, v2));
+    return polygonDistance(F.Polygon(engine.evaluate(corners)), p, engine);
   }
 
   /** The distance to the boundary of a polygon in the plane, negative inside. */

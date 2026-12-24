@@ -15,7 +15,7 @@
 <body>
 <h1>Symja on CheerpJ (library mode, Web Worker; runtime and jar mode from the query)</h1>
 <p>
-  <label>Java version <select id="version"><option>21</option></select></label>
+  <label>Java version <select id="version"><option>21</option><option>25</option></select></label>
   <button id="start">Start</button>
   <span id="status">idle</span>
 </p>
@@ -37,8 +37,9 @@
  * in window.spikeResults and window.spikeDone is set last, so another agent or script can poll
  * for the flag and then read the JSON without parsing the DOM.
  *
- * Query parameters: version=21 (Java version for CheerpJ; Hipparchus 5 needs 21), auto=1 (start without a click),
- * loader=<build or URL> (CheerpJ runtime; default 5.0), jars=range|static (how jars reach CheerpJ,
+ * Query parameters: version=21|25 (Java version for CheerpJ, default 21; Hipparchus 5 needs at least 21), auto=1 (start without a click),
+ * loader=<build or URL> (CheerpJ runtime; default 5.1), wasmgc=1 (CheerpJ's WasmGC engine, a preview),
+ * preload=1 (use /kernel-preload.json, see build-notebook-site.sh), jars=range|static (how jars reach CheerpJ,
  * see spike-worker.js; default range), jarcache=http|api (static mode only: HTTP cache or Cache
  * Storage API for the jars; default http).
  */
@@ -58,13 +59,14 @@
   const SELFTEST_BUDGET_MS = 60000;
 
   const sel = $('version');
-  sel.value = '21';
+  // Hipparchus 5 is compiled for Java 21, so older versions cannot load the jars.
+  sel.value = params.get('version') === '25' ? '25' : '21';
 
   /**
    * The CheerpJ loader URL from ?loader=. A bare build name such as 20261119_3844 (a nightly) or
    * 5.0 is expanded to Leaning's CDN layout. Only that CDN is accepted: the worker runs the loader
    * with importScripts, so a free URL in the query would let any link run any script on this origin.
-   * @returns {string|undefined} the URL, or undefined for the worker's default (5.0)
+   * @returns {string|undefined} the URL, or undefined for the worker's default (5.1)
    */
   function loaderParam() {
     const v = params.get('loader');
@@ -97,7 +99,7 @@
   let gen = 0, queue = [];
   // restarts: one entry per replacement worker, with its own load timings, so that the cold
   // numbers of the first worker in R.timings are never overwritten by a warm reload.
-  const R = { version: 21, loader: null, jars: 'range', jarCache: 'http', userAgent: navigator.userAgent, timings: {}, init: null, benchmark: [], selfTest: [], restarts: [], stats: null, errors: [], hung: null };
+  const R = { version: 21, loader: null, wasmGC: false, preload: false, jars: 'range', jarCache: 'http', userAgent: navigator.userAgent, timings: {}, init: null, benchmark: [], selfTest: [], restarts: [], stats: null, errors: [], hung: null };
 
   // Steps 1-6; they share one budget because the early ones (loader, jars) are the slow ones.
   // jarDownload and jarCopy exist only in jars=static mode.
@@ -167,6 +169,8 @@
     // A number, not the select's string "21": cheerpjInit({version}) expects a number.
     R.version = Number(sel.value);
     R.loader = loaderParam() || null;
+    R.wasmGC = params.get('wasmgc') === '1';
+    R.preload = params.get('preload') === '1';
     R.jars = params.get('jars') === 'static' ? 'static' : 'range';
     R.jarCache = params.get('jarcache') === 'api' ? 'api' : 'http';
     sel.disabled = true; $('start').disabled = true;
@@ -247,7 +251,7 @@
         case 'done': log('done'); worker.__done = true; finish(); break;
       }
     };
-    worker.postMessage({ cmd: 'start', version: R.version, loader: R.loader || undefined, jars: R.jars, jarCache: R.jarCache, benchmarks: opts.benchmarks, selfTests: opts.selfTests });
+    worker.postMessage({ cmd: 'start', version: R.version, loader: R.loader || undefined, wasmGC: R.wasmGC, preload: R.preload, jars: R.jars, jarCache: R.jarCache, benchmarks: opts.benchmarks, selfTests: opts.selfTests });
   }
 
   $('start').onclick = start;

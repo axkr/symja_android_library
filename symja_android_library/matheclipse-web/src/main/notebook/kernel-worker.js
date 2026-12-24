@@ -23,15 +23,16 @@
  *   {cmd:'upload', id, fileName, bytes}          NotebookKernel.upload(fileName, Int8Array)
  *   {cmd:'download', id, name}                   NotebookKernel.download(name) -> bytes|null
  *   {cmd:'reset', id}                            NotebookKernel.reset()
+ *   {cmd:'preload', id}                          the text of a new kernel-preload.json (see recordPreload)
  * Messages out:
  *   {type:'progress', phase, text, loaded, total}   phase: loader|init|classpath|jars|java
  *   {type:'ready', initMillis, symjaVersion, fromCache, jarBytes}
  *   {type:'fatal', error:{message, stack}}           start failed; this worker is useless
- *   {type:'result', id, ok:true, body}               call, upload, reset
+ *   {type:'result', id, ok:true, body}               call, upload, reset, preload
  *   {type:'result', id, ok:true, bytes}              download (Int8Array or null, buffer transferred)
  *   {type:'result', id, ok:false, error}             the Java call threw
  *
- * Loading follows the proven approach of the spike (src/main/site/spike-worker.js): the nightly
+ * Loading follows the proven approach of the spike (src/main/site/spike-worker.js): the CheerpJ
  * loader via importScripts, cheerpjInit({version}), every jar downloaded WHOLE and handed to
  * CheerpJ through its in-memory /str/ filesystem (the site host, Cloudflare static assets, does
  * not answer HTTP Range requests, which CheerpJ's own /app/ file access needs).
@@ -279,6 +280,36 @@ async function downloadJars(names) {
  * ------------------------------------------------------------------------------------------ */
 
 /**
+ * Read the recorded list of Java runtime parts for cheerpjInit's preloadResources (see preloadFile
+ * in kernel-config.js). Preloading only saves time, so every problem - no file, not JSON, recorded
+ * for another runtime - means "no list" and never stops the start.
+ * @returns {Promise<Object|null>} runtime file -> byte ranges, or null
+ */
+async function loadPreloadList() {
+  try {
+    const r = await fetch(CFG.preloadFile);
+    if (!r.ok) return null;
+    const list = await r.json();
+    // The byte ranges point into the files of one runtime build; for another one they would only
+    // download the wrong parts.
+    return list.loader === CFG.loader && list.javaVersion === CFG.javaVersion ? list.resources : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * The text of a kernel-preload.json for the runtime parts this worker has read so far. Useful right
+ * after a start and a few typical evaluations. CheerpJ also reports preloaded parts that nothing
+ * read, so record with a placeholder list (README.md): an old list would pass on its unused parts.
+ * @returns {string} JSON text
+ */
+function recordPreload() {
+  if (mockMode) throw new Error('the mock kernel has no Java runtime');
+  return JSON.stringify({ loader: CFG.loader, javaVersion: CFG.javaVersion, resources: JSON.parse(cjGetRuntimeResources()) }) + '\n';
+}
+
+/**
  * Load CheerpJ and the jars, start NotebookKernel and post 'ready'.
  * The slow, independent parts run concurrently: (loader + cheerpjInit) and (classpath.txt + all
  * jar downloads) share no state until the jars are handed to CheerpJ, and on a real link the
@@ -289,11 +320,16 @@ async function downloadJars(names) {
 async function startReal() {
   const javaReady = (async () => {
     progress('loader', 'Loading the Java runtime');
+    // Requested before importScripts blocks the worker, so the list arrives while the loader runs.
+    const preloadList = loadPreloadList();
     // importScripts is synchronous and blocks this worker until the loader has run, which is fine
     // here: nothing else can use the worker before it is ready.
     importScripts(CFG.loader);
     progress('init', 'Initialising the Java runtime');
-    await cheerpjInit({ version: CFG.javaVersion });
+    const options = { version: CFG.javaVersion };
+    const preloadResources = await preloadList;
+    if (preloadResources) options.preloadResources = preloadResources;
+    await cheerpjInit(options);
   })();
 
   const jarsReady = (async () => {
@@ -559,7 +595,7 @@ async function handleStart(mock) {
 }
 
 /**
- * Handle call / upload / download / reset: always answers with exactly one 'result' message for
+ * Handle call / upload / download / reset / preload: always answers with exactly one 'result' message for
  * the request's id, success or failure, so the page's queue can never stall on this worker.
  * @param {Object} m the request message (has .id)
  * @returns {Promise<void>}
@@ -570,6 +606,10 @@ async function handleRequest(m) {
     return;
   }
   try {
+    if (m.cmd === 'preload') {
+      post({ type: 'result', id: m.id, ok: true, body: recordPreload() });
+      return;
+    }
     const r = await (mockMode ? mockCall(m) : realCall(m));
     if (m.cmd === 'download') {
       // Transfer the buffer: no copy, and the worker has no further use for the bytes.
@@ -593,7 +633,7 @@ self.onmessage = (ev) => {
   const m = ev.data || {};
   if (m.cmd === 'start') {
     enqueue(() => handleStart(m.mock));
-  } else if (m.cmd === 'call' || m.cmd === 'upload' || m.cmd === 'download' || m.cmd === 'reset') {
+  } else if (m.cmd === 'call' || m.cmd === 'upload' || m.cmd === 'download' || m.cmd === 'reset' || m.cmd === 'preload') {
     enqueue(() => handleRequest(m));
   } else if (m.id !== undefined) {
     post({ type: 'result', id: m.id, ok: false, error: 'unknown command: ' + safeText(m.cmd) });

@@ -16,6 +16,7 @@ import org.matheclipse.core.numerics.functions.BesselOrderDerivative;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.InterpolatingFunctionExpr;
+import org.matheclipse.core.expression.data.ParametricFunctionExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -230,6 +231,17 @@ public class Derivative extends AbstractFunctionEvaluator {
           (InterpolatingFunctionExpr<?>) functions.arg1());
       if (derived.isPresent()) {
         return derivativeAST[2] != null ? derivativeAST[2].setAtCopy(0, derived) : derived;
+      }
+    }
+    if (functions.arg1() instanceof ParametricFunctionExpr) {
+      // the sensitivity of a numerical solution to its parameters
+      int[] orders = derivativeOrders(derivativeHead);
+      if (orders != null) {
+        IExpr derived =
+            ((ParametricFunctionExpr) functions.arg1()).derivative(orders, engine);
+        if (derived.isPresent()) {
+          return derivativeAST[2] != null ? derivativeAST[2].setAtCopy(0, derived) : derived;
+        }
       }
     }
     if (derivativeAST[2] != null && functions.arg1().isAST(S.BSplineFunction)) {
@@ -510,14 +522,20 @@ public class Derivative extends AbstractFunctionEvaluator {
    */
   private static IExpr interpolatingFunctionDerivative(IAST orders,
       InterpolatingFunctionExpr<?> function) {
+    int[] n = derivativeOrders(orders);
+    return n == null ? F.NIL : function.derivative(n);
+  }
+
+  /** The orders as numbers, or <code>null</code> unless all are non-negative machine integers. */
+  private static int[] derivativeOrders(IAST orders) {
     int[] n = new int[orders.argSize()];
     for (int i = 0; i < n.length; i++) {
       n[i] = orders.get(i + 1).toIntDefault(-1);
       if (n[i] < 0) {
-        return F.NIL;
+        return null;
       }
     }
-    return function.derivative(n);
+    return n;
   }
 
   /** The highest order of a numeric derivative of <code>Zeta</code>. */

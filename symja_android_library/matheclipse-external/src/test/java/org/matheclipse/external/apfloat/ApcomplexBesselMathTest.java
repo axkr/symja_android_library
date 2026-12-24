@@ -123,4 +123,71 @@ public class ApcomplexBesselMathTest
         assertClose("K(1, 7/3)", new Apfloat("0.091058181224959730298514940143238212584010236177108"), k, 50);
         assertTrue(k.precision() >= 240, "precision " + k.precision());
     }
+
+    @Test
+    public void testNextToAZero()
+    {
+        // The two terms of the expansion for a large argument cancel 27 digits here
+        assertClose("J(0, 3 10^17)", new Apfloat("-1.206257010196753704930361159031845537791956298e-36"),
+                    ApcomplexBesselMath.besselJ(q(0, 1), new Apfloat("314159265358979323.060866174930501979201943451", 45)), PRECISION - 1);
+    }
+
+    @Test
+    public void testIntegerOrderSecondKind()
+    {
+        // The limit of the library took seconds
+        assertClose("Y(1, 151)", new Apfloat("-0.05433542651266795000161659610815311387783184887"),
+                    ApcomplexBesselMath.besselY(q(1, 1), q(151, 1)), PRECISION - 1);
+        assertClose("Y(-3, 41/2)", new Apfloat("-0.0837182006581837403984501612610699426237676009"),
+                    ApcomplexBesselMath.besselY(q(-3, 1), q(41, 2)), PRECISION - 1);
+    }
+
+    @Test
+    public void testLeftHalfPlane()
+    {
+        // On the cut the real part has its digits as well, although it is 10^78 times smaller than the imaginary one
+        Apcomplex k = ApcomplexBesselMath.besselK(q(7, 1), q(-90, 1));
+        assertClose("Re K(7, -90)", new Apfloat("-1.416946452768838605184390114084111340196272604e-40"), k.real(), PRECISION - 1);
+        assertClose("Im K(7, -90)", new Apfloat("-122806316059385488929711815121723949412.5718342"), k.imag(), PRECISION - 1);
+        assertClose("Y(1/3, -70)", new Apcomplex(new Apfloat("-0.01966162318727636284854162152125559706644916508"), new Apfloat("0.1209348567821185401987552093196912554493091399")),
+                    ApcomplexBesselMath.besselY(q(1, 3), q(-70, 1)), PRECISION - 1);
+        // below the cut, by less than the precision
+        assertClose("K(2, -3-0i)", new Apcomplex(new Apfloat("0.06151045847174203765682007145287870829967528154"), new Apfloat("7.053542910173942151592962165440371045767920362")),
+                    ApcomplexBesselMath.besselK(q(2, 1), new Apcomplex(q(-3, 1), new Apfloat("-1e-45", PRECISION))), PRECISION - 1);
+    }
+
+    @Test
+    public void testSeriesWithLargeOrder()
+    {
+        assertClose("I(1201/4, 312)", new Apfloat("8.159813061663949979834709313000557046866278817e74"),
+                    ApcomplexBesselMath.besselI(q(1201, 4), q(312, 1)), PRECISION - 1);
+        // An order whose square is large against the argument had no value
+        assertClose("J(24691/2, 77)", new Apfloat("4.682957257892760497126068242519061130217259349e-25580"),
+                    ApcomplexBesselMath.besselJ(q(24691, 2), q(77, 1)), PRECISION - 1);
+    }
+
+    @Test
+    public void testBesselZero()
+    {
+        // The function of the library loses all of its digits at this order
+        assertClose("zero of J(100)", new Apfloat("108.8361658984097743630979919904978168862918292"),
+                    ApcomplexBesselMath.besselZero(q(100, 1), new Apfloat(108.836), false, PRECISION), PRECISION - 1);
+        assertClose("zero of Y(90)", new Apfloat("94.23299816028936122867973886225742086261767575"),
+                    ApcomplexBesselMath.besselZero(q(90, 1), new Apfloat(94.2), true, PRECISION), PRECISION - 1);
+        Apfloat x = ApcomplexBesselMath.besselZero(new Apfloat(0, 420), new Apfloat(2.404825557695773), false, 400);
+        assertTrue(x.precision() == 400);
+        assertTrue(ApcomplexBesselMath.besselJ(new Apfloat(0, 400), x).scale() <= -398);
+    }
+
+    @Test
+    public void testRadix()
+    {
+        // K(25, 3.5) and K(2, 3.5) in another radix
+        for (int order : new int[] { 25, 2 })
+        {
+            Apcomplex decimal = ApcomplexBesselMath.besselK(new Apfloat(order, 40), new Apfloat("3.5", 40)),
+                      hexadecimal = ApcomplexBesselMath.besselK(new Apfloat(order, 40, 16), new Apfloat("3.8", 40, 16));
+            assertClose("K(" + order + ", 3.5)", decimal, hexadecimal.real().toRadix(10), 38);
+        }
+    }
 }

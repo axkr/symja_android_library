@@ -13,14 +13,18 @@ import org.matheclipse.core.interfaces.ISymbol;
  * <code>BSplineBasis({d, {u1, u2, ..., um}}, n, x)</code> - the <code>n</code>-th B-spline basis
  * function (counted from <code>0</code>) of degree <code>d</code> on the knot vector
  * <code>{u1, ..., um}</code> at <code>x</code>;
- * <code>BSplineBasis(d, x)</code> - the uniform B-spline of degree <code>d</code> on the knots
- * <code>Range(0, d+1)/(d+1)</code>.
+ * <code>BSplineBasis(d, n, x)</code> - the <code>n</code>-th uniform B-spline basis function of
+ * degree <code>d</code> on the knots <code>Range(n, n+d+1)/(d+1)</code>, an exact <code>0</code>
+ * outside of them;
+ * <code>BSplineBasis(d, x)</code> - the same for <code>n = 0</code>.
  *
  * <p>
  * The value is computed by the Cox-de Boor recursion, exactly for exact knots and an exact
  * <code>x</code>. A degree <code>0</code> basis function is <code>1</code> on its half open knot
  * interval, except that the last non-empty interval also contains the last knot, so the last basis
- * function of a clamped knot vector is <code>1</code> at the end of the knot range. A symbolic
+ * function of a clamped knot vector is <code>1</code> at the end of the knot range. Each uniform
+ * basis function has knots of its own, so two of them of degree <code>0</code> are <code>1</code>
+ * at the knot between them. A symbolic
  * <code>x</code> leaves the call unevaluated.
  */
 public class BSplineBasis extends AbstractFunctionEvaluator {
@@ -33,18 +37,22 @@ public class BSplineBasis extends AbstractFunctionEvaluator {
     IReal[] knots;
     int index;
     IExpr x;
-    if (ast.isAST2()) {
-      // BSplineBasis(d, x)
+    if (ast.isAST2() || (ast.isAST3() && !ast.arg1().isList())) {
+      // BSplineBasis(d, x) or BSplineBasis(d, n, x)
       degree = ast.arg1().toIntDefault();
-      if (degree < 0) {
+      final int shift = ast.isAST2() ? 0 : ast.arg2().toIntDefault();
+      x = ast.last();
+      if (degree < 0 || shift < 0 || !x.isReal()) {
         return F.NIL;
       }
       knots = new IReal[degree + 2];
       for (int i = 0; i <= degree + 1; i++) {
-        knots[i] = F.QQ(i, degree + 1);
+        knots[i] = F.QQ((long) shift + i, degree + 1L);
+      }
+      if (((IReal) x).isLT(knots[0]) || ((IReal) x).isGT(knots[degree + 1])) {
+        return F.C0;
       }
       index = 0;
-      x = ast.arg2();
     } else if (ast.isAST3() && ast.arg1().isList2() && ast.arg1().second().isList()) {
       IAST spec = (IAST) ast.arg1();
       degree = spec.arg1().toIntDefault();

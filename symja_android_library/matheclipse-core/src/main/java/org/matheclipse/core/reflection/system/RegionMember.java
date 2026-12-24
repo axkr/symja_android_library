@@ -123,6 +123,11 @@ public class RegionMember extends AbstractFunctionEvaluator {
       case ID.Triangle:
       case ID.Simplex:
         return simplexMember(reg, point, engine);
+      case ID.Tetrahedron: {
+        IAST corners = RegionPrimitives.tetrahedronCorners(reg);
+        return corners.isPresent() ? simplexMember(F.unaryAST1(S.Simplex, corners), point, engine)
+            : F.NIL;
+      }
       case ID.Parallelogram:
       case ID.Parallelepiped:
         return parallelepipedMember(reg, point, engine);
@@ -730,6 +735,9 @@ public class RegionMember extends AbstractFunctionEvaluator {
         return flat;
       }
     }
+    if (dimension > 2 && isFlat(vertices, engine)) {
+      return dimension == 3 ? flatTetrahedronMember(vertices, point, engine) : F.NIL;
+    }
     IExpr lambda = barycentricCoordinates(vertices, point, engine);
     if (lambda.isNIL()) {
       return F.NIL;
@@ -741,6 +749,26 @@ public class RegionMember extends AbstractFunctionEvaluator {
     }
     and.append(F.LessEqual(F.Total(coefficients), F.C1));
     return and;
+  }
+
+  /** Whether the corners of a simplex lie in a hyperplane, so that it has no volume. */
+  private static boolean isFlat(IAST vertices, EvalEngine engine) {
+    return engine.evalQuiet(F.Det(edges(vertices))).isPossibleZero(true);
+  }
+
+  /**
+   * A tetrahedron whose corners lie in a plane is the union of its four faces.
+   *
+   * @return {@link F#NIL} if the distance of the point can't be computed
+   */
+  private static @AllowNIL IExpr flatTetrahedronMember(IAST corners, IExpr point,
+      EvalEngine engine) {
+    IExpr nearest = RegionNearest.tetrahedronNearest(corners, point, engine, true);
+    if (nearest.isNIL()) {
+      return F.NIL;
+    }
+    IExpr distance = engine.evaluate(F.Total(F.Sqr(F.Subtract(point, nearest))));
+    return distance.isNumericFunction(true) ? F.booleSymbol(distance.isPossibleZero(true)) : F.NIL;
   }
 
   /**
@@ -852,14 +880,14 @@ public class RegionMember extends AbstractFunctionEvaluator {
    * @return {@link F#NIL} if the corner points are degenerate
    */
   private static IExpr barycentricCoordinates(IAST vertices, IExpr point, EvalEngine engine) {
-    IExpr v0 = vertices.arg1();
-    IASTAppendable edges = F.ListAlloc(vertices.argSize() - 1);
-    for (int i = 2; i <= vertices.argSize(); i++) {
-      edges.append(F.Subtract(vertices.get(i), v0));
-    }
-    IExpr solution =
-        engine.evaluate(F.LinearSolve(F.Transpose(edges), F.Subtract(point, v0)));
+    IExpr solution = engine.evalQuiet(
+        F.LinearSolve(F.Transpose(edges(vertices)), F.Subtract(point, vertices.arg1())));
     return solution.isList() && solution.argSize() == vertices.argSize() - 1 ? solution : F.NIL;
+  }
+
+  /** The differences of the other corners to the first one. */
+  private static IAST edges(IAST vertices) {
+    return F.mapRange(2, vertices.size(), i -> F.Subtract(vertices.get(i), vertices.arg1()));
   }
 
   /** The three corner points of a <code>Triangle</code>. */

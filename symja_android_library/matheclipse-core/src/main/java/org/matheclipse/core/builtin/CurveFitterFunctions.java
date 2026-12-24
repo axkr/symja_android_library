@@ -25,6 +25,7 @@ import org.hipparchus.optim.nonlinear.vector.leastsquares.LeastSquaresProblem;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.LevenbergMarquardtOptimizer;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.MultivariateJacobianFunction;
 import org.hipparchus.util.Pair;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ValidateException;
@@ -662,23 +663,30 @@ public class CurveFitterFunctions {
      * @param initialGuess
      * @return <code>F.NIL</code> if the list of symbols couldn't be determined
      */
-    protected static IAST initialGuess(IAST listOfSymbolsOrPairs, double[] initialGuess) {
-      return F.mapList(listOfSymbolsOrPairs, (temp, i) -> {
-        if (temp.isVariable()) {
+    protected static @AllowNIL IAST initialGuess(IAST listOfSymbolsOrPairs, double[] initialGuess) {
+      final IASTAppendable symbols = F.ListAlloc(listOfSymbolsOrPairs.argSize());
+      for (int i = 1; i < listOfSymbolsOrPairs.size(); i++) {
+        final IExpr parameter = listOfSymbolsOrPairs.get(i);
+        if (parameter.isVariable()) {
           initialGuess[i - 1] = 1.0;
-          return temp;
-        } else if ((temp.isList2() || temp.isList3()) && temp.first().isSymbol()) {
+          symbols.append(parameter);
+        } else if ((parameter.isList2() || parameter.isList3()) && parameter.first().isVariable()) {
           // {a, a0} or {a, a0, a1}: the search starts at a0
-          final IReal realNumber = temp.second().evalReal();
-          if (realNumber != null) {
-            initialGuess[i - 1] = realNumber.doubleValue();
-          } else {
-            return null;
+          final IReal realNumber = parameter.second().evalReal();
+          if (realNumber == null) {
+            return F.NIL;
           }
-          return temp.first();
+          initialGuess[i - 1] = realNumber.doubleValue();
+          symbols.append(parameter.first());
+        } else {
+          // `1` is not a valid variable.
+          return Errors.printMessage(S.FindFit, "ivar",
+              F.list(parameter.isList() && parameter.argSize() > 0 ? parameter.first()
+                  : parameter),
+              EvalEngine.get());
         }
-        return F.NIL;
-      });
+      }
+      return symbols;
     }
 
     /**
@@ -1182,7 +1190,7 @@ public class CurveFitterFunctions {
       final IAST variables = fitVariables(ast.arg4());
       if (ast.arg1().isList() && ast.arg3().isList() && variables.isPresent()) {
         IAST data = (IAST) ast.arg1();
-        IExpr function = modelForm(ast.arg2());
+        IExpr function = modelForm(AssignedSymbols.replaceIn(ast.arg2(), variables));
         IExpr constraints = modelConstraints(ast.arg2());
         IASTAppendable renamed = F.ListAlloc();
         IAST listOfSymbols = renameParameters((IAST) ast.arg3(), renamed);
@@ -1204,6 +1212,11 @@ public class CurveFitterFunctions {
             // a model of no data stays unevaluated
             return F.NIL;
           }
+          if (!data.isFree(x -> x.isIndeterminate() || x.isDirectedInfinity(), true)) {
+            // The function value `1` is not a list of real numbers with dimensions `2`.
+            return Errors.printMessage(ast.topHead(), "nrlnum",
+                F.list(data, engine.evaluate(F.Dimensions(data))), engine);
+          }
           // Fit has only the option WorkingPrecision
           final IExpr method = options.length > 3 ? options[1] : S.Automatic;
           final IExpr maxIterationsOption = options.length > 3 ? options[2] : S.Automatic;
@@ -1215,9 +1228,32 @@ public class CurveFitterFunctions {
           if (maxIterations < 0) {
             return F.NIL;
           }
+          final int digits = Fit.workingPrecisionValue(workingPrecision);
           try {
             final IAST symbols = listOfSymbols;
             final IExpr model = function;
+            final boolean preciseFit =
+                digits != Fit.DOUBLE_PRECISION && constraints.isNIL() && options.length > 3;
+            if (preciseFit && stepMonitor == S.None) {
+              final IExpr precise = linearFit(data, model, symbols, variables, digits, engine);
+              if (precise.isPresent()) {
+                return withoutDummies(precise, renamed);
+              }
+            }
+            final String methodName =
+                (method.isList() && method.argSize() > 0 ? method.first() : method).toString();
+            if ("NMinimize".equalsIgnoreCase(methodName)) {
+              final IExpr global =
+                  globalFit(data, model, constraints, symbols, variables, method,
+                      maxIterations, maxIterationsOption, stepMonitor, engine);
+              if (global.isNIL()) {
+                return F.NIL;
+              }
+              final IExpr refined = digits > 0 && constraints.isNIL()
+                  ? refinedFit(data, model, (IAST) global, variables, digits, engine)
+                  : F.NIL;
+              return withoutDummies(refined.orElse(global), renamed);
+            }
             final boolean levenbergMarquardt = isLevenbergMarquardt(method);
             final boolean controlled =
                 stepMonitor != S.None || maxIterations != Integer.MAX_VALUE;
@@ -1257,8 +1293,23 @@ public class CurveFitterFunctions {
               }
             }
             if (values != null) {
+              final double[] fitted = constraints.isPresent() || control != null
+                  || !((IAST) ast.arg3()).forAll(parameter -> !parameter.isList()) ? values
+                      : fromOtherStarts(data, model, symbols, variables, values, engine);
               IAST rules =
-                  F.mapList(symbols, (symbol, i) -> F.Rule(symbol, F.num(values[i - 1])));
+                  F.mapList(symbols, (symbol, i) -> F.Rule(symbol, F.num(fitted[i - 1])));
+              if (preciseFit || (digits > 0 && constraints.isNIL())) {
+                // the iteration is done for the step monitor of a linear model
+                IExpr precise = preciseFit
+                    ? linearFit(data, model, symbols, variables, digits, engine)
+                    : F.NIL;
+                if (precise.isNIL() && digits > 0) {
+                  precise = refinedFit(data, model, rules, variables, digits, engine);
+                }
+                if (precise.isPresent()) {
+                  rules = (IAST) precise;
+                }
+              }
               // the dummy symbols back to the parameters they replaced
               return renamed.argSize() > 0 ? F.subst(rules, F.mapList(renamed,
                   (IExpr rule) -> F.Rule(rule.second(), rule.first()))) : rules;
@@ -1272,6 +1323,225 @@ public class CurveFitterFunctions {
         }
       }
       return F.NIL;
+    }
+
+    /** The rules with the parameters which the dummy symbols of the search stand for. */
+    private static IExpr withoutDummies(IExpr rules, IAST renamed) {
+      return renamed.argSize() > 0 ? F.subst(rules,
+          F.mapList(renamed, (IExpr rule) -> F.Rule(rule.second(), rule.first()))) : rules;
+    }
+
+    /**
+     * The least squares solution of a model which is linear in its parameters, in exact arithmetic
+     * or with <code>digits</code> digits.
+     *
+     * @return {@link F#NIL} if the model isn't linear in the parameters or they aren't determined
+     */
+    private static @AllowNIL IExpr linearFit(IAST data, IExpr model, IAST symbols, IAST variables,
+        int digits, EvalEngine engine) {
+      final IASTAppendable basis = F.ListAlloc(symbols.argSize());
+      for (IExpr parameter : symbols) {
+        final IExpr derivative = engine.evaluate(F.D(model, parameter));
+        if (!derivative.isFree(x -> symbols.contains(x), false)) {
+          return F.NIL;
+        }
+        basis.append(derivative);
+      }
+      // the numbers of the data are exact; a few guard digits for the normal equations
+      final IExpr exactData = engine.evaluate(F.binaryAST2(S.SetPrecision, data, F.CInfinity));
+      final IAST rows = exactData.isList() //
+          ? Fit.buildDataMatrix((IAST) exactData, variables.argSize())
+          : F.NIL;
+      if (rows.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr offset =
+          engine.evaluate(F.subst(model, F.mapList(symbols, (IExpr p) -> F.Rule(p, F.C0))));
+      final int n = variables.argSize();
+      final IAST shifted = offset.isZero() ? rows
+          : rows.map(S.List, row -> ((IAST) row).setAtCopy(n + 1, engine.evaluate(F.Subtract(
+              row.last(), F.subst(offset, Fit.pointRules(variables, (IAST) row))))));
+      final IAST coefficients = Fit.symbolicFit(shifted, basis, variables,
+          digits > 0 ? digits + Fit.GUARD_DIGITS : digits, engine);
+      if (coefficients.isNIL() || coefficients.argSize() != symbols.argSize()
+          || !coefficients.forAll(x -> x.isNumericFunction(true))
+          || (digits > 0 && coefficients.exists(x -> x.isMachineNumber()))) {
+        return F.NIL;
+      }
+      return F.mapRange(1, symbols.size(), i -> F.Rule(symbols.get(i),
+          digits > 0 ? Fit.withoutGuardDigits(coefficients.get(i), digits, engine)
+              : coefficients.get(i)));
+    }
+
+    /** The sum of the squared residuals of the model at the points of the data. */
+    private static IASTAppendable squaredResiduals(IAST rows, IExpr model, IAST variables) {
+      final int n = variables.argSize();
+      final IASTAppendable squares = F.PlusAlloc(rows.argSize());
+      for (int i = 1; i < rows.size(); i++) {
+        final IAST row = (IAST) rows.get(i);
+        squares.append(F.Sqr(
+            F.Subtract(F.subst(model, Fit.pointRules(variables, row)), row.get(n + 1))));
+      }
+      return squares;
+    }
+
+    /**
+     * The machine precision fit <code>rules</code> refined to <code>digits</code> digits by a Newton
+     * iteration for the zero of the gradient of the sum of the squared residuals.
+     *
+     * @return {@link F#NIL} if the iteration fails
+     */
+    private static @AllowNIL IExpr refinedFit(IAST data, IExpr model, IAST rules, IAST variables,
+        int digits, EvalEngine engine) {
+      final IAST rows = Fit.buildDataMatrix(data, variables.argSize());
+      if (rows.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr exactRows = engine.evaluate(F.binaryAST2(S.SetPrecision, rows, F.CInfinity));
+      if (!exactRows.isList()) {
+        return F.NIL;
+      }
+      final IExpr exactModel =
+          engine.evaluate(F.binaryAST2(S.SetPrecision, model, F.CInfinity));
+      final IExpr squares =
+          engine.evaluate(squaredResiduals((IAST) exactRows, exactModel, variables));
+      final IAST gradient = rules.map(S.List, rule -> F.D(squares, rule.first()));
+      return org.matheclipse.core.reflection.system.FindRoot
+          .refineRoot((IAST) engine.evaluate(gradient), rules, digits, engine);
+    }
+
+    /** Fit the model by a search for the global minimum of the squared residuals. */
+    private static @AllowNIL IExpr globalFit(IAST data, IExpr model, IExpr constraints,
+        IAST symbols, IAST variables, IExpr method, int maxIterations, IExpr maxIterationsOption,
+        IExpr stepMonitor, EvalEngine engine) {
+      final IAST rows = Fit.buildDataMatrix(data, variables.argSize());
+      if (rows.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr squares = squaredResiduals(rows, model, variables);
+      final IASTAppendable call = F.ast(S.NMinimize);
+      call.append(constraints.isPresent() ? F.list(squares, constraints) : squares);
+      call.append(symbols);
+      if (method.isList()) {
+        call.appendArgs(((IAST) method).rest().select(IExpr::isRuleAST));
+      }
+      final IExpr result = engine.evaluate(call);
+      if (!result.isList2() || !result.second().isListOfRules()) {
+        return F.NIL;
+      }
+      final IAST rules = (IAST) result.second();
+      if (stepMonitor == S.None && maxIterations == Integer.MAX_VALUE) {
+        return rules;
+      }
+      // The population of the global search has no single point to report: the monitored and limited
+      // iterations are the ones which start at the point it found.
+      final double[] start = new double[symbols.argSize()];
+      for (int i = 0; i < start.length; i++) {
+        start[i] = F.subst(symbols.get(i + 1), rules).evalfNaN();
+        if (!Double.isFinite(start[i])) {
+          return rules;
+        }
+      }
+      if (constraints.isPresent()) {
+        return minimizedFit(data, model, constraints, symbols, variables, start, S.Automatic,
+            maxIterationsOption, stepMonitor, engine).orElse(rules);
+      }
+      final FitControl control = new FitControl(stepMonitor, maxIterations, symbols, engine);
+      final double[] values =
+          fitMultivariate(rows, model, symbols, variables, start, null, control, engine);
+      if (values != null && control.lastPoint == null && stepMonitor != S.None) {
+        // the search ended at the optimum already
+        control.monitorAt(values);
+      }
+      return values == null ? rules
+          : F.mapList(symbols, (symbol, i) -> F.Rule(symbol, F.num(values[i - 1])));
+    }
+
+    /** A fit which leaves more than this part of the variation of the data is a failed one. */
+    private static final double POOR_FIT = 0.1;
+
+    /** The iterations of a fit from one of the other start values. */
+    private static final int OTHER_START_ITERATIONS = 200;
+
+    /** The largest number of parameters for which all signs of the start values are tried. */
+    private static final int MAX_SIGNED_PARAMETERS = 4;
+
+    /**
+     * The iteration from the default start <code>1</code> of every parameter may run away, as for a
+     * decaying exponential, or end at a poor local minimum. Then the start values with other signs
+     * and magnitudes are tried as well.
+     *
+     * @param values the fitted values from the default start
+     * @return <code>values</code> if they fit well or no other start gives a much better fit
+     */
+    private static double[] fromOtherStarts(IAST data, IExpr model, IAST symbols, IAST variables,
+        double[] values, EvalEngine engine) {
+      final IAST rows = Fit.buildDataMatrix(data, variables.argSize());
+      final double[][] points = rows.isPresent() ? rows.toDoubleMatrix(false) : null;
+      final int m = values.length;
+      if (points == null || points.length <= m || m > MAX_SIGNED_PARAMETERS) {
+        return values;
+      }
+      final int n = variables.argSize();
+      double mean = 0.0;
+      for (double[] point : points) {
+        mean += point[n] / points.length;
+      }
+      double variation = 0.0;
+      for (double[] point : points) {
+        variation += (point[n] - mean) * (point[n] - mean);
+      }
+      double best = squaredError(points, model, symbols, variables, values, engine);
+      if (best <= POOR_FIT * variation) {
+        return values;
+      }
+      final double limit = Double.isNaN(best) ? Double.POSITIVE_INFINITY : 0.5 * best;
+      double[] result = values;
+      best = limit;
+      final boolean quiet = engine.isQuietMode();
+      engine.setQuietMode(true);
+      try {
+        for (double magnitude : new double[] {1.0, 0.1}) {
+          for (int signs = magnitude == 1.0 ? 1 : 0; signs < 1 << m; signs++) {
+            engine.checkTimeLimit();
+            final double[] start = new double[m];
+            for (int j = 0; j < m; j++) {
+              start[j] = (signs >> j & 1) == 0 ? magnitude : -magnitude;
+            }
+            try {
+              final double[] candidate = fitMultivariate(rows, model, symbols, variables, start,
+                  null, new FitControl(S.None, OTHER_START_ITERATIONS, symbols, engine), engine);
+              if (candidate != null) {
+                final double error =
+                    squaredError(points, model, symbols, variables, candidate, engine);
+                if (error < best) {
+                  best = error;
+                  result = candidate;
+                }
+              }
+            } catch (ValidateException | org.hipparchus.exception.MathRuntimeException rex) {
+              // no fit from this start
+            }
+          }
+        }
+      } finally {
+        engine.setQuietMode(quiet);
+      }
+      return result;
+    }
+
+    private static double squaredError(double[][] points, IExpr model, IAST symbols,
+        IAST variables, double[] values, EvalEngine engine) {
+      final int n = variables.argSize();
+      final IExpr function = F.subst(model,
+          F.mapList(symbols, (symbol, i) -> F.Rule(symbol, F.num(values[i - 1]))));
+      double sum = 0.0;
+      for (double[] point : points) {
+        final double value = F.subst(function,
+            F.mapRange(1, n + 1, k -> F.Rule(variables.get(k), F.num(point[k - 1])))).evalfNaN();
+        sum += (value - point[n]) * (value - point[n]);
+      }
+      return sum;
     }
 
     /**
@@ -1401,6 +1671,10 @@ public class CurveFitterFunctions {
         return F.NIL;
       }
 
+      if (argSize == 4 && ast.arg4().isRuleAST()) {
+        // Unknown option `1` in `2`.
+        return Errors.printMessage(S.Fit, "optx", F.list(ast.arg4(), ast), engine);
+      }
       final IAST variables = argSize >= 3 ? fitVariables(ast.arg3()) : F.NIL;
       if (variables.isPresent() && ast.arg1().isList()) {
         IAST termList = ast.arg2().makeList();
@@ -1411,6 +1685,10 @@ public class CurveFitterFunctions {
         }
         final IAST coefficients = fitCoefficients(data, termList, variables, precision, engine);
         if (coefficients.isNIL()) {
+          if (!data.isFree(x -> x.isIndeterminate() || x.isDirectedInfinity(), true)) {
+            // Unable to solve for the fit parameters; ...
+            return Errors.printMessage(S.Fit, "fitm", F.list(data), engine);
+          }
           return F.NIL;
         }
         final IExpr bestFit = engine.evaluate(F.mapRange(S.Plus, 1, termList.size(), j -> {
@@ -1433,6 +1711,26 @@ public class CurveFitterFunctions {
       return F.NIL;
     }
 
+    /** The digits which the normal equations of a linear fit may lose. */
+    private static final int GUARD_DIGITS = 20;
+
+    /**
+     * The coefficient which was computed with {@link #GUARD_DIGITS} more digits, with
+     * <code>digits</code> digits. A coefficient which cancels is a zero with an accuracy, which it
+     * keeps less the guard digits: it is the error bound of the coefficient and no exact 0.
+     */
+    private static IExpr withoutGuardDigits(IExpr coefficient, int digits, EvalEngine engine) {
+      if (coefficient.isMachineNumber()) {
+        // it has no more digits
+        return coefficient;
+      }
+      if (coefficient.isZero() && !coefficient.isExactNumber()) {
+        return engine.evaluate(F.binaryAST2(S.SetAccuracy, coefficient,
+            F.Subtract(F.unaryAST1(S.Accuracy, coefficient), F.ZZ(GUARD_DIGITS))));
+      }
+      return engine.evaluate(F.binaryAST2(S.SetPrecision, coefficient, F.ZZ(digits)));
+    }
+
     /**
      * The coefficients of the basis functions in the least squares fit.
      *
@@ -1448,7 +1746,14 @@ public class CurveFitterFunctions {
         EvalEngine engine) {
       // exact (Infinity) or Apfloat (n digits) arbitrary precision linear least squares
       if (precision != DOUBLE_PRECISION) {
-        return symbolicFit(data, termList, variables, precision, engine);
+        if (precision == EXACT_PRECISION) {
+          return symbolicFit(data, termList, variables, precision, engine);
+        }
+        final IAST coefficients =
+            symbolicFit(data, termList, variables, precision + GUARD_DIGITS, engine);
+        return coefficients.isPresent() && coefficients.forAll(x -> x.isNumber())
+            ? coefficients.map(x -> withoutGuardDigits(x, precision, engine), 1)
+            : coefficients;
       }
       IAST dataMatrix = buildDataMatrix(data, variables.argSize());
       final double[][] points = dataMatrix.isPresent() ? dataMatrix.toDoubleMatrix(false) : null;
@@ -1508,7 +1813,8 @@ public class CurveFitterFunctions {
 
     /** Whether a value of the data can be a term of a linear combination of the responses. */
     private static boolean isResponse(IExpr value) {
-      return !(value.isList() || value.isRuleAST() || value.isString());
+      return !(value.isList() || value.isRuleAST() || value.isString() || value.isIndeterminate()
+          || value.isDirectedInfinity());
     }
 
     /**
@@ -1746,6 +2052,10 @@ public class CurveFitterFunctions {
           IExpr xty = S.Dot.of(engine, transposed, responseVector);
           IExpr coefficients = S.LinearSolve.of(engine, xtx, xty);
           if (coefficients.isList() && coefficients.argSize() == numberOfTerms) {
+            if (precision > 0 && ((IAST) coefficients).exists(x -> x.isMachineNumber())) {
+              return smallestSolution(designMatrix, responseVector, (IAST) coefficients, precision,
+                  engine).orElse((IAST) coefficients);
+            }
             return (IAST) coefficients;
           }
         }
@@ -1756,6 +2066,40 @@ public class CurveFitterFunctions {
         return Errors.printMessage(S.Fit, rex, engine);
       }
       return F.NIL;
+    }
+
+    /**
+     * The least squares solution with the smallest norm for basis functions which are linearly
+     * dependent at the data points. For the matrix <code>m</code> of the normal equations
+     * <code>m.a==b</code> it is <code>a=m.z</code> with any solution of <code>m.m.z==b</code>.
+     *
+     * @param approximation the solution in machine precision
+     * @return {@link F#NIL} if the rounded values of the basis functions aren't dependent
+     */
+    private static @AllowNIL IAST smallestSolution(IAST designMatrix, IAST responseVector,
+        IAST approximation, int precision, EvalEngine engine) {
+      final IExpr design = NumberTheory.Rationalize.exact(designMatrix);
+      final IExpr response = NumberTheory.Rationalize.exact(responseVector);
+      final IExpr transposed = S.Transpose.of(engine, design);
+      final IExpr matrix = S.Dot.of(engine, transposed, design);
+      final IExpr z = engine.evalQuiet(
+          F.LinearSolve(F.Dot(matrix, matrix), F.Dot(transposed, response)));
+      if (!z.isList() || z.argSize() != approximation.argSize()) {
+        return F.NIL;
+      }
+      final IExpr solution = S.Dot.of(engine, matrix, z);
+      if (!solution.isList() || solution.argSize() != approximation.argSize()) {
+        return F.NIL;
+      }
+      final IAST coefficients = (IAST) solution;
+      for (int i = 1; i < coefficients.size(); i++) {
+        final double expected = approximation.get(i).evalfNaN();
+        final double value = coefficients.get(i).evalfNaN();
+        if (!(Math.abs(value - expected) <= 1.0e-6 * (1.0 + Math.abs(expected)))) {
+          return F.NIL;
+        }
+      }
+      return coefficients.map(x -> toPrecision(x, precision, engine), 1);
     }
 
     /**
@@ -2229,7 +2573,7 @@ public class CurveFitterFunctions {
         return F.NIL;
       }
       IAST data = (IAST) arg1;
-      IExpr function = FindFit.modelForm(ast.arg2());
+      IExpr function = FindFit.modelForm(AssignedSymbols.replaceIn(ast.arg2(), variables));
       IExpr constraints = FindFit.modelConstraints(ast.arg2());
       IASTAppendable renamed = F.ListAlloc();
       IAST spec = FindFit.renameParameters((IAST) ast.arg3(), renamed);

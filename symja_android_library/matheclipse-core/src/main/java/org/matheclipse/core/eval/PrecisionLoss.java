@@ -1,10 +1,20 @@
 package org.matheclipse.core.eval;
 
+import java.util.function.UnaryOperator;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
+import org.apfloat.ApfloatMath;
+import org.matheclipse.core.expression.ApcomplexNum;
+import org.matheclipse.core.expression.ApfloatNum;
+import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.Num;
+import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
+import org.matheclipse.parser.client.ParserConfig;
 
 /**
  * The digits which a numeric evaluation loses.
@@ -29,6 +39,19 @@ public final class PrecisionLoss {
    */
   public static final long THRESHOLD = 2;
 
+  /**
+   * The digits by which a function value has to be smaller than its argument for its loss to be
+   * measured: one more than the guard digits <code>N</code> works with. The values of a Bessel
+   * function of a large argument are all small.
+   */
+  private static final long SMALL_VALUE_DIGITS = 4;
+
+  /** The digits <code>N</code> works with beyond the requested ones above machine precision. */
+  public static final long GUARD_DIGITS = 3;
+
+  /** The digits of the second value behind the ones in which its argument is changed. */
+  private static final long SHIFTED_DIGITS = 8;
+
   /** The sum of two numbers is zero: every digit is lost. */
   public static final long TOTAL = Long.MAX_VALUE;
 
@@ -48,6 +71,8 @@ public final class PrecisionLoss {
   /** Forget the loss reported so far; tracking goes on. */
   public static void reset(EvalEngine engine) {
     engine.fPrecisionLoss = 0L;
+    engine.fPrecisionLossSum = 0L;
+    engine.fPartVanished = false;
     engine.fPeriodicLoss = 0L;
     engine.fPeriodicRounded = 0L;
   }
@@ -55,6 +80,34 @@ public final class PrecisionLoss {
   /** The largest loss reported since the start or the last reset: digits, or {@link #TOTAL}. */
   public static long lost(EvalEngine engine) {
     return engine.fPrecisionLoss;
+  }
+
+  /**
+   * The sum of the losses reported since the start or the last reset. The losses of operations of
+   * which one uses the result of the other add up, in <code>Im(x)-Im(y)</code> for example, so
+   * that a result can have lost more digits than {@link #lost(EvalEngine)}, but not more than
+   * these.
+   */
+  public static long lostInAll(EvalEngine engine) {
+    return engine.fPrecisionLossSum;
+  }
+
+  /** Set the sum of the losses back to the value before a nested evaluation. */
+  public static void restoreLostInAll(EvalEngine engine, long sum) {
+    engine.fPrecisionLossSum = sum;
+  }
+
+  /**
+   * Whether a part of a complex number was taken which is zero since the start or the last reset:
+   * the number is real or imaginary, or the part is too small for the digits of the number.
+   */
+  public static boolean isPartVanished(EvalEngine engine) {
+    return engine.fPartVanished;
+  }
+
+  /** Set the state of {@link #isPartVanished(EvalEngine)} back after a nested evaluation. */
+  public static void restorePartVanished(EvalEngine engine, boolean vanished) {
+    engine.fPartVanished = vanished;
   }
 
   /**
@@ -107,6 +160,7 @@ public final class PrecisionLoss {
   public static long startMachine(EvalEngine engine) {
     final long before = engine.fMachineLoss;
     engine.fMachineLoss = 0L;
+    engine.fMachineLossSum = 0L;
     return before;
   }
 
@@ -116,6 +170,14 @@ public final class PrecisionLoss {
    */
   public static long machineLost(EvalEngine engine) {
     return engine.fMachineLoss;
+  }
+
+  /**
+   * The sum of the losses reported since {@link #startMachine(EvalEngine)}, see
+   * {@link #lostInAll(EvalEngine)}.
+   */
+  public static long machineLostInAll(EvalEngine engine) {
+    return engine.fMachineLossSum;
   }
 
   /** Set the tracking of machine sums back to the state which startMachine() returned. */
@@ -140,8 +202,8 @@ public final class PrecisionLoss {
       return;
     }
     final long digits = (long) Math.floor(Math.log10(size)) + 1L;
-    if (digits >= THRESHOLD && digits > engine.fMachineLoss) {
-      engine.fMachineLoss = digits;
+    if (digits >= THRESHOLD) {
+      addMachineLoss(engine, digits);
     }
   }
 
@@ -160,8 +222,8 @@ public final class PrecisionLoss {
     }
     final long digits =
         result == 0.0 ? TOTAL : -(long) Math.floor(Math.log10(Math.abs(result)));
-    if (digits >= THRESHOLD && digits > engine.fMachineLoss) {
-      engine.fMachineLoss = digits;
+    if (digits >= THRESHOLD) {
+      addMachineLoss(engine, digits);
     }
     return result;
   }
@@ -235,15 +297,123 @@ public final class PrecisionLoss {
       // log10(2) decimal digits per binary digit
       digits = (long) (bits * 0.30103);
     }
+    addMachineLoss(engine, digits);
+  }
+
+  private static void addMachineLoss(EvalEngine engine, long digits) {
     if (digits > engine.fMachineLoss) {
       engine.fMachineLoss = digits;
     }
+    final long sum = engine.fMachineLossSum + digits;
+    engine.fMachineLossSum = sum < 0L ? TOTAL : sum;
+  }
+
+  /**
+   * Report the digits which a function loses because its value is much smaller than its argument:
+   * next to a zero of the function the error of the argument is a large part of the value. The loss
+   * is measured, by a second value at an argument which is changed in its middle digits. A
+   * function which is small for another reason, like <code>Erfc(30)</code>, reports only what the
+   * error of its argument is multiplied with. A value <code>0</code> which the changed argument
+   * doesn't have, like <code>Sin(x)</code> for <code>x</code> within <code>10^-40</code> of
+   * <code>Pi</code>, has lost every digit.
+   *
+   * @param engine the engine which tracks the evaluation
+   * @param ast the function with its numeric arguments
+   * @param result the value of <code>ast</code>
+   * @param function calculates the value for other arguments
+   */
+  public static void smallValue(EvalEngine engine, IAST ast, IExpr result,
+      UnaryOperator<IExpr> function) {
+    if (engine.fPrecisionLoss < 0L
+        || !(result instanceof ApfloatNum || result instanceof ApcomplexNum)) {
+      return;
+    }
+    final Apcomplex value = ((INumber) result).apcomplexValue();
+    final boolean zero = value.isZero();
+    if (!zero && value.scale() > 1L - SMALL_VALUE_DIGITS) {
+      return;
+    }
+    long precision = Apcomplex.INFINITE;
+    // the size of the largest argument, no larger than 1
+    long scale = Long.MIN_VALUE;
+    for (IExpr arg : ast) {
+      if (isRounded(arg)) {
+        final Apcomplex x = ((INumber) arg).apcomplexValue();
+        precision = Math.min(precision, x.precision());
+        scale = Math.max(scale, Math.min(1L, x.scale()));
+      }
+    }
+    if (precision == Apcomplex.INFINITE || precision < 4L
+        || (!zero && scale - value.scale() < SMALL_VALUE_DIGITS)) {
+      // Sin(10^-20) is as small as its argument
+      return;
+    }
+    final long shift = precision / 2L;
+    // the changed digits and some behind them are enough for the second value
+    final long digits = Math.min(precision, shift + SHIFTED_DIGITS);
+    final Apfloat factor = Apfloat.ONE.precision(digits)
+        .add(ApfloatMath.scale(new Apfloat(1L, digits), -shift));
+    final IAST shifted = ast.map(arg -> isRounded(arg) ? times(arg, factor) : arg, 1);
+    // the second value reports nothing itself
+    final long before = engine.fPrecisionLoss;
+    final long numericPrecision = engine.getNumericPrecision();
+    engine.fPrecisionLoss = -1L;
+    final IExpr other;
+    try {
+      if (digits < numericPrecision) {
+        engine.setNumericPrecision(digits);
+      }
+      other = function.apply(shifted);
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      // the shifted argument is outside of the domain
+      return;
+    } finally {
+      engine.fPrecisionLoss = before;
+      engine.setNumericPrecision(numericPrecision);
+    }
+    if (!(other instanceof INumber) || !other.isInexactNumber()) {
+      return;
+    }
+    final Apcomplex difference = ((INumber) other).apcomplexValue().subtract(value);
+    if (difference.isZero()) {
+      return;
+    }
+    if (zero) {
+      // a value of 0 with this argument only: no digit of the value is left
+      report(TOTAL);
+    } else {
+      final double lost = ApfloatAccuracy.log10AbsOfLeadingDigits(difference)
+          - ApfloatAccuracy.log10AbsOfLeadingDigits(value) + shift;
+      // the guard digits of N cover the first ones
+      final long covered =
+          numericPrecision > ParserConfig.MACHINE_PRECISION + GUARD_DIGITS ? GUARD_DIGITS : 1L;
+      if (lost > covered) {
+        report((long) Math.ceil(lost));
+      }
+    }
+  }
+
+  /** An arbitrary precision number which isn't an integer: the order of a function is exact. */
+  private static boolean isRounded(IExpr arg) {
+    return (arg instanceof ApfloatNum || arg instanceof ApcomplexNum) && !arg.isZero()
+        && !arg.isNumIntValue();
+  }
+
+  private static IExpr times(IExpr arg, Apfloat factor) {
+    return arg instanceof ApfloatNum
+        ? ApfloatNum.valueOf(((ApfloatNum) arg).apfloatValue().multiply(factor))
+        : ApcomplexNum.valueOf(((ApcomplexNum) arg).apcomplexValue().multiply(factor));
   }
 
   private static void report(long digits) {
     final EvalEngine engine = EvalEngine.get();
-    if (engine.fPrecisionLoss >= 0L && digits > engine.fPrecisionLoss) {
-      engine.fPrecisionLoss = digits;
+    if (engine.fPrecisionLoss >= 0L) {
+      if (digits > engine.fPrecisionLoss) {
+        engine.fPrecisionLoss = digits;
+      }
+      final long sum = engine.fPrecisionLossSum + digits;
+      engine.fPrecisionLossSum = sum < 0L ? TOTAL : sum;
     }
   }
 
@@ -325,6 +495,120 @@ public final class PrecisionLoss {
   public static Apfloat logarithm(Apfloat result) {
     logarithm((Apcomplex) result);
     return result;
+  }
+
+  /**
+   * Report the digits which the real or imaginary part of a complex number, or its argument, has
+   * less than the number. The parts of a calculated number have one error, in the size of the
+   * number: the imaginary part of <code>(5+3*10^-13*I)^(1/3)</code> has 14 digits fewer than the
+   * real part. A part which is zero is not a loss, see {@link #isPartVanished(EvalEngine)}.
+   *
+   * @param number the number
+   * @param part the part, or the argument of the number, whose size is compared with <code>1</code>
+   *        then
+   * @param argument <code>part</code> is the argument of the number
+   * @return <code>part</code>
+   */
+  public static IExpr part(EvalEngine engine, IExpr number, IExpr part, boolean argument) {
+    if (engine.fPrecisionLoss >= 0L && number.isArbitraryPrecisionNumber()) {
+      if (part.isZero()) {
+        engine.fPartVanished = true;
+      } else if (number instanceof ApcomplexNum && part instanceof ApfloatNum) {
+        final Apfloat x = ((ApfloatNum) part).apfloatValue();
+        final long digits =
+            (argument ? 1L : ((ApcomplexNum) number).apcomplexValue().scale()) - x.scale();
+        if (digits >= THRESHOLD) {
+          report(digits);
+        }
+      }
+    } else if (engine.fMachineLoss >= 0L && number instanceof ComplexNum && part instanceof Num) {
+      final ComplexNum z = (ComplexNum) number;
+      final double x = ((Num) part).doubleValue();
+      if (x != 0.0) {
+        final double size =
+            argument ? 1.0 : Math.max(Math.abs(z.reDoubleValue()), Math.abs(z.imDoubleValue()));
+        reportMachine(engine, size, size, x);
+      }
+    }
+    return part;
+  }
+
+  /** The largest {@link #spreadOfNumbers(IExpr)} for which an evaluation gets more digits. */
+  private static final long MAX_SPREAD = 1000L;
+
+  /** The digits at the end of a number which can be wrong through rounding. */
+  private static final long ROUNDED_DIGITS = 5L;
+
+  /**
+   * Whether the value of a numeric function, which is a real number in the digits of the engine,
+   * has an imaginary part which is too small for these digits, as
+   * <code>(7+2*10^-35*I)^(1/3)</code> has. The value of <code>Im(Sqrt(Pi+I))</code> or of
+   * <code>z*Conjugate(z)</code> is a real number with any number of digits.
+   *
+   * <p>
+   * The expression is evaluated once more, with as many digits more as the exact numbers in it
+   * differ in size.
+   */
+  public static boolean isImaginaryPartLost(IExpr expr, EvalEngine engine) {
+    final long spread = spreadOfNumbers(expr);
+    if (spread > MAX_SPREAD) {
+      // not decided: no real number for certain
+      return true;
+    }
+    final boolean numericMode = engine.isNumericMode();
+    final long precision = engine.getNumericPrecision();
+    final int figures = engine.getSignificantFigures();
+    final long digits = 2 * (precision + spread);
+    // the losses of this evaluation aren't those of an enclosing N(expr, p), and its messages
+    // were printed by the evaluation before
+    final long loss = engine.fPrecisionLoss;
+    final boolean quiet = engine.isQuietMode();
+    IExpr value;
+    engine.fPrecisionLoss = -1L;
+    engine.setQuietMode(true);
+    try {
+      engine.setNumericMode(true, digits, figures);
+      value = engine.evalNumericFunctionNIL(expr);
+    } finally {
+      engine.setNumericMode(numericMode, precision, figures);
+      engine.setQuietMode(quiet);
+      engine.fPrecisionLoss = loss;
+    }
+    if (!(value instanceof ApcomplexNum)) {
+      return false;
+    }
+    final Apcomplex z = ((ApcomplexNum) value).apcomplexValue();
+    // an imaginary part in the last digits is a rounding error
+    return z.imag().signum() != 0 && (z.real().signum() == 0
+        || z.real().scale() - z.imag().scale() < digits - ROUNDED_DIGITS);
+  }
+
+  /**
+   * The decimal digits by which the exact numbers in an expression differ in size, together with
+   * <code>1</code>: <code>40</code> for <code>(5+3*10^-40*I)^(1/3)</code>. A part of a complex
+   * number which comes from a small number in the expression is smaller than the other part by
+   * about as many digits.
+   */
+  public static long spreadOfNumbers(IExpr expr) {
+    final long[] range = new long[2];
+    addSize(expr, range);
+    return range[1] - range[0];
+  }
+
+  private static void addSize(IExpr expr, long[] range) {
+    if (expr.isAST()) {
+      ((IAST) expr).forEach(x -> addSize(x, range));
+    } else if (expr instanceof IComplex) {
+      addSize(((IComplex) expr).re(), range);
+      addSize(((IComplex) expr).im(), range);
+    } else if (expr instanceof IRational && !expr.isZero()) {
+      final IRational q = (IRational) expr;
+      // log10(2) decimal digits per binary digit
+      final long size = Math.round((q.toBigNumerator().bitLength()
+          - (long) q.toBigDenominator().bitLength()) * 0.30103);
+      range[0] = Math.min(range[0], size);
+      range[1] = Math.max(range[1], size);
+    }
   }
 
   /**

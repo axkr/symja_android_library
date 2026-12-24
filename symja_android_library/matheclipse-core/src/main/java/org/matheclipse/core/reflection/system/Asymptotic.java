@@ -1,8 +1,10 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.series.Lead;
 import org.matheclipse.core.series.LeadTerm;
@@ -75,6 +77,11 @@ public class Asymptotic extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
+    return OptionArgs.underAssumptions(options[1], engine,
+        () -> compute(ast, argSize, options, engine));
+  }
+
+  private @AllowNIL IExpr compute(IAST ast, int argSize, IExpr[] options, EvalEngine engine) {
     IExpr expr = ast.arg1();
     IExpr spec = ast.arg2();
 

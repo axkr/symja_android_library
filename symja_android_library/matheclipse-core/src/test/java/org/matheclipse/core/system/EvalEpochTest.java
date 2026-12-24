@@ -2,6 +2,7 @@ package org.matheclipse.core.system;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.EvalEpochValidation;
+import org.matheclipse.core.expression.AbstractAST;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -423,5 +425,60 @@ public class EvalEpochTest extends ExprEvaluatorTestCase {
       Config.EVAL_EPOCH_VALIDATE = validate;
       EvalEpochValidation.reset();
     }
+  }
+
+  /**
+   * A large list with other elements than numbers and strings remembers its variables, so a loop
+   * which reads its parts doesn't pass over it at every step. The memory has to follow the values
+   * of the variables and every change of the list.
+   */
+  @Test
+  public void testLargeListRemembersItsVariables() throws InterruptedException {
+    S.Integrate.getEvaluator().await();
+    EvalEngine engine = EvalEngine.get();
+    check("epbig = Table({{i, epva}, {i + 1}}, {i, 40}); Do(epbig[[i]], {i, 40}); epbig[[3]]", //
+        "{{3,epva},{4}}");
+    IAST list = (IAST) ((ISymbol) evaluator.parse("epbig")).assignedValue();
+    ISymbol[] variables = ((AbstractAST) list).getStampedVariables();
+    assertNotNull(variables, "the variables are known after a loop");
+    assertEquals(1, variables.length);
+    assertEquals("epva", variables[0].toString());
+    // a value and a rule of a variable in the list, and its removal
+    check("epva = 7; epbig[[3]]", //
+        "{{3,7},{4}}");
+    check("Clear(epva); epbig[[4]]", //
+        "{{4,epva},{5}}");
+    check("epbig2 = Table({epvf(i), {i}}, {i, 40}); Do(epbig2[[i]], {i, 40}); "
+        + "epvf(5) = five; {epbig2[[5]], epbig2[[6]]}", //
+        "{{five,{5}},{epvf(6),{6}}}");
+    // a new element brings a new variable
+    check("Do(epbig[[i]], {i, 40}); AppendTo(epbig, {epvb}); epbig[[2]] = {{epvc}}; "
+        + "Do(epbig[[i]], {i, 40}); epvb = 1; epvc = 2; {epbig[[2]], epbig[[41]]}", //
+        "{{{2}},{1}}");
+    // in place
+    IASTAppendable open = F.ListAlloc(41);
+    for (int i = 0; i < 40; i++) {
+      open.append(F.List(F.List(F.ZZ(i))));
+    }
+    ISymbol other = (ISymbol) evaluator.parse("epvd");
+    engine.evaluate(open);
+    engine.evaluate(evaluator.parse("epve = 1"));
+    engine.evaluate(open);
+    open.append(other);
+    engine.evaluate(open);
+    engine.evaluate(evaluator.parse("epvd = 9"));
+    assertEquals("9", ((IAST) engine.evaluate(open)).last().toString());
+  }
+
+  /** Reading every part of a large nested list in a loop isn't quadratic in its length. */
+  @Test
+  public void testReadingPartsOfALargeNestedList() {
+    if (Config.EVAL_EPOCH_VALIDATE) {
+      // a validation run evaluates the list at every step
+      return;
+    }
+    check("epnl = Split /@ Table({k, k, k + 1}, {k, 16384}); "
+        + "TimeConstrained(Total(Table(Length(epnl[[i]]), {i, 16384})), 15)", //
+        "32768");
   }
 }

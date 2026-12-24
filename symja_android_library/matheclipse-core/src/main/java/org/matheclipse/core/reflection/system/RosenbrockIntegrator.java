@@ -129,6 +129,8 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
       final double[] y = start.getCompleteState();
       final double[] f0 = start.getCompleteDerivative();
       jacobian(t, y, f0, dfdy, dfdt);
+      final int lower = lowerBand(dfdy);
+      final int upper = upperBand(dfdy);
 
       if (firstTime) {
         final double[] scale = new double[mainDimension];
@@ -155,7 +157,7 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
           }
           matrix[i][i] += diagonal;
         }
-        if (!decompose(matrix, pivot)) {
+        if (!decompose(matrix, pivot, lower, upper)) {
           // singular for this step size: try a smaller one
           rejected = true;
           hNew = getStepSizeHelper().filterStep(h * MIN_REDUCTION, forward, false);
@@ -166,7 +168,7 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
         for (int i = 0; i < n; i++) {
           k1[i] = f0[i] + h * D1 * dfdt[i];
         }
-        solve(matrix, pivot, k1);
+        solve(matrix, pivot, lower, upper, k1);
 
         // stage 2
         for (int i = 0; i < n; i++) {
@@ -176,7 +178,7 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
         for (int i = 0; i < n; i++) {
           k2[i] = f[i] + (C21 * k1[i]) / h + h * D2 * dfdt[i];
         }
-        solve(matrix, pivot, k2);
+        solve(matrix, pivot, lower, upper, k2);
 
         // stage 3
         for (int i = 0; i < n; i++) {
@@ -186,7 +188,7 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
         for (int i = 0; i < n; i++) {
           k3[i] = f[i] + (C31 * k1[i] + C32 * k2[i]) / h + h * D3 * dfdt[i];
         }
-        solve(matrix, pivot, k3);
+        solve(matrix, pivot, lower, upper, k3);
 
         // stage 4
         for (int i = 0; i < n; i++) {
@@ -196,7 +198,7 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
         for (int i = 0; i < n; i++) {
           k4[i] = f[i] + (C41 * k1[i] + C42 * k2[i] + C43 * k3[i]) / h + h * D4 * dfdt[i];
         }
-        solve(matrix, pivot, k4);
+        solve(matrix, pivot, lower, upper, k4);
 
         // stage 5
         for (int i = 0; i < n; i++) {
@@ -206,7 +208,7 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
         for (int i = 0; i < n; i++) {
           k5[i] = f[i] + (C51 * k1[i] + C52 * k2[i] + C53 * k3[i] + C54 * k4[i]) / h;
         }
-        solve(matrix, pivot, k5);
+        solve(matrix, pivot, lower, upper, k5);
 
         // the embedded solution of order 3
         for (int i = 0; i < n; i++) {
@@ -216,7 +218,7 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
         for (int i = 0; i < n; i++) {
           k6[i] = f[i] + (C61 * k1[i] + C62 * k2[i] + C63 * k3[i] + C64 * k4[i] + C65 * k5[i]) / h;
         }
-        solve(matrix, pivot, k6);
+        solve(matrix, pivot, lower, upper, k6);
 
         // the solution of order 4; k6 is its difference to the embedded one
         yNew = new double[n];
@@ -341,17 +343,51 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
     return true;
   }
 
+  /** The largest distance of a nonzero entry below the diagonal of <code>a</code> to it. */
+  private static int lowerBand(double[][] a) {
+    int band = 0;
+    for (int i = 0; i < a.length; i++) {
+      for (int j = 0; j < i - band; j++) {
+        if (a[i][j] != 0.0) {
+          band = i - j;
+          break;
+        }
+      }
+    }
+    return band;
+  }
+
+  /** The largest distance of a nonzero entry above the diagonal of <code>a</code> to it. */
+  private static int upperBand(double[][] a) {
+    int band = 0;
+    for (int i = 0; i < a.length; i++) {
+      for (int j = a.length - 1; j > i + band; j--) {
+        if (a[i][j] != 0.0) {
+          band = j - i;
+          break;
+        }
+      }
+    }
+    return band;
+  }
+
   /**
-   * Replace <code>a</code> by its LU decomposition with partial pivoting.
+   * Replace <code>a</code> by its LU decomposition with partial pivoting. A row swap leaves the
+   * multipliers of the columns before it where they are, which {@link #solve} relies on and which
+   * keeps them within the band.
    *
+   * @param lower the entries more than <code>lower</code> below the diagonal are zero
+   * @param upper the entries more than <code>upper</code> above the diagonal are zero
    * @return <code>false</code> if it is singular
    */
-  private static boolean decompose(double[][] a, int[] pivot) {
+  private static boolean decompose(double[][] a, int[] pivot, int lower, int upper) {
     final int n = a.length;
     for (int k = 0; k < n; k++) {
+      final int lastRow = FastMath.min(n - 1, k + lower);
+      final int lastColumn = FastMath.min(n - 1, k + lower + upper);
       int p = k;
       double largest = FastMath.abs(a[k][k]);
-      for (int i = k + 1; i < n; i++) {
+      for (int i = k + 1; i <= lastRow; i++) {
         if (FastMath.abs(a[i][k]) > largest) {
           largest = FastMath.abs(a[i][k]);
           p = i;
@@ -362,15 +398,17 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
       }
       pivot[k] = p;
       if (p != k) {
-        double[] row = a[p];
-        a[p] = a[k];
-        a[k] = row;
+        for (int j = k; j <= lastColumn; j++) {
+          final double swap = a[p][j];
+          a[p][j] = a[k][j];
+          a[k][j] = swap;
+        }
       }
-      for (int i = k + 1; i < n; i++) {
+      for (int i = k + 1; i <= lastRow; i++) {
         final double factor = a[i][k] / a[k][k];
         a[i][k] = factor;
         if (factor != 0.0) {
-          for (int j = k + 1; j < n; j++) {
+          for (int j = k + 1; j <= lastColumn; j++) {
             a[i][j] -= factor * a[k][j];
           }
         }
@@ -380,7 +418,7 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
   }
 
   /** Overwrite <code>b</code> with the solution of <code>a.x == b</code>, factored by decompose. */
-  private static void solve(double[][] lu, int[] pivot, double[] b) {
+  private static void solve(double[][] lu, int[] pivot, int lower, int upper, double[] b) {
     final int n = b.length;
     for (int k = 0; k < n; k++) {
       final int p = pivot[k];
@@ -389,13 +427,15 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
         b[p] = b[k];
         b[k] = swap;
       }
-      for (int i = k + 1; i < n; i++) {
+      final int lastRow = FastMath.min(n - 1, k + lower);
+      for (int i = k + 1; i <= lastRow; i++) {
         b[i] -= lu[i][k] * b[k];
       }
     }
     for (int i = n - 1; i >= 0; i--) {
+      final int lastColumn = FastMath.min(n - 1, i + lower + upper);
       double sum = b[i];
-      for (int j = i + 1; j < n; j++) {
+      for (int j = i + 1; j <= lastColumn; j++) {
         sum -= lu[i][j] * b[j];
       }
       b[i] = sum / lu[i][i];

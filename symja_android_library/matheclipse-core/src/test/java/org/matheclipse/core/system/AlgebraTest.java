@@ -1019,4 +1019,15 @@ public class AlgebraTest extends ExprEvaluatorTestCase {
     check("Factor((y-3)^(1/2)*(3-y)^(1/2))", //
         "Sqrt(3-y)*Sqrt(-3+y)");
   }
+
+  @Test
+  public void testFactorHasOneForm() {
+    // neither the thread which finds a gcd first nor the number of the evaluations before this one
+    // decides about the unit of the factors
+    for (int i = 0; i < 120; i++) {
+      // the same variables can be answered from the cache
+      check("Factor(a" + i + "*Cosh(x)+I*b*Cosh(x)-I*a" + i + "*Sinh(x)+b*Sinh(x))", //
+          "(-I*a" + i + "+b)*(I*Cosh(x)+Sinh(x))");
+    }
+  }
 }

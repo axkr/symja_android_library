@@ -305,7 +305,7 @@ public final class Arithmetic {
           return F.Power(base, F.Re(exponent));
         }
       }
-      if (arg1.isNumericFunction(true)) {
+      if (arg1.isNumericFunction(true) && arg1.isFree(IExpr::isIntervalData, false)) {
         IExpr re = arg1.re();
         if (re.isFree(S.Re) && re.isFree(S.Im)) {
           IExpr im = arg1.im();
@@ -626,6 +626,12 @@ public final class Arithmetic {
         return arg1.complexArg();
       } else if (arg1.isIndeterminate()) {
         return S.Indeterminate;
+      } else if (arg1.isIntervalData()) {
+        // a real number has the argument 0 or Pi
+        final IAST zero = F.List(F.C0, S.LessEqual, S.LessEqual, F.C0);
+        final IAST pi = F.List(S.Pi, S.LessEqual, S.LessEqual, S.Pi);
+        return arg1.isNonNegativeResult() ? F.C0
+            : arg1.isNegativeResult() ? S.Pi : F.IntervalData(zero, pi);
       } else if (arg1.isDirectedInfinity()) {
         IAST directedInfininty = (IAST) arg1;
         if (directedInfininty.isAST1()) {
@@ -766,7 +772,9 @@ public final class Arithmetic {
 
     @Override
     public @AllowNIL IExpr numericFunction(IAST ast, final EvalEngine engine) {
-      return ast.argSize() == 1 ? ast.arg1().complexArg() : F.NIL;
+      return ast.argSize() == 1
+          ? PrecisionLoss.part(engine, ast.arg1(), ast.arg1().complexArg(), true)
+          : F.NIL;
     }
 
     @Override
@@ -1035,14 +1043,11 @@ public final class Arithmetic {
       }
       IAssumptions oldAssumptions = engine.getAssumptions();
       try {
-        IAssumptions assumptions;
         if (oldAssumptions != null) {
           // oldAssumptions may be set by Refine, Solve,... "wrapping" functions
           // so we add possible assumptions here to the engine,
           // so that they are used for the evaluation of arg1
-          assumptions = oldAssumptions.copy();
-          assumptions = assumptions.addAssumption(arg2Evaled);
-          engine.setAssumptions(assumptions);
+          engine.setAssumptions(IAssumptions.extend(oldAssumptions, arg2Evaled));
         }
 
         IExpr arg1Evaled = engine.evaluate(arg1);
@@ -1962,9 +1967,10 @@ public final class Arithmetic {
             return F.NIL;
           }
           if (arg1.isNegative()) {
+            // (-2)^((n+1)/2) * Sqrt(Pi) / n!!
             n = n.negate();
-            return Times(Power(CN1, Times(C1D2, Plus(C1, n))), Power(C2, n), F.CSqrtPi,
-                Power(Factorial(n), -1), Factorial(Times(C1D2, Plus(CN1, n))));
+            return Times(Power(F.CN2, Times(C1D2, Plus(C1, n))), F.CSqrtPi,
+                Power(Factorial2(n), CN1));
           } else {
             // Sqrt(Pi) * (n-2)!! / 2^((n-1)/2)
             return Times(F.CSqrtPi, Factorial2(n.subtract(C2)),
@@ -3010,7 +3016,8 @@ public final class Arithmetic {
         return F.NIL;
       }
       // exact for a real number
-      return ast.arg1().isReal() ? F.C0 : ast.arg1().im();
+      return PrecisionLoss.part(engine, ast.arg1(),
+          ast.arg1().isReal() ? F.C0 : ast.arg1().im(), false);
     }
 
     @Override
@@ -5633,7 +5640,7 @@ public final class Arithmetic {
                     // a positive rest is joined with the positive factors by Times() again:
                     // Sqrt(-x*y) with x<0 and y>0 isn't split into Sqrt(y)*Sqrt(-x)
                     && !EvalEngine.get().evaluate(assumedPositive[1].oneIdentity1())
-                        .isPositiveResult()))) {
+                        .isNonNegativeResult()))) {
           // (a^m * u)^c => (a^m)^c * u^c /; a > 0, for every u and c, e.g.
           // Refine(Sqrt(x^2*y^2), x>0 && y>0) is x*y. A product of positive factors stays as it
           // is otherwise: Times() would join Sqrt(a)*Sqrt(b) again, and (b/a)^c is the short form.
@@ -6100,6 +6107,10 @@ public final class Arithmetic {
       }
 
       if (exponent.isNumEqualRational(F.C1D2) && base.isNonPositiveResult()) {
+        if (base.isNonNegativeResult()) {
+          // both signs: the assumptions make the base 0
+          return F.C0;
+        }
         // extract I for sqrt; Sqrt(z) == I*Sqrt(-z) holds at z == 0 too
         return F.Times(F.CI, F.Power(F.Negate(base), exponent));
       } else if (exponent.isNumEqualRational(F.CN1D2) && base.isNegativeResult()) {
@@ -6263,7 +6274,8 @@ public final class Arithmetic {
               continue;
             }
           } else if (!phaseInRest && (arg.isPositiveResult()
-              || (!arg.isNumericFunction() && !(severalSymbolicPhases && arg.isNegativeResult())))) {
+              || (!arg.isNumericFunction() && !(severalSymbolicPhases
+                  && (arg.isNegativeResult() || arg.isNonPositiveResult()))))) {
             // a number which isn't positive has a phase of its own, even if its root is closed:
             // Sqrt((3+4*I)*u) is not (2+I)*Sqrt(u), and Sqrt((2-Sqrt(5))*u) is not
             // I*Sqrt(-2+Sqrt(5))*Sqrt(u), for every u
@@ -6427,7 +6439,9 @@ public final class Arithmetic {
       IASTAppendable simplifiedTimesArgs = baseTimes.copyHead();
       baseTimes.forEach(x -> {
         if (x.isRealResult()) {
-          if (x.isMinusOne()) {
+          if (x.isMinusOne()
+              || !(x.isNegativeResult() || x.isNonNegativeResult())) {
+            // (x*y)^e is x^e*y^e for a nonnegative x only: the sign of a real x has to be known
             restAST.append(x);
           } else {
             if (x.isNegativeResult()) {
@@ -6448,6 +6462,10 @@ public final class Arithmetic {
         }
       });
       IExpr temp = EvalEngine.get().evaluate(restAST);
+      if (simplifiedTimesArgs.size() == 1 && temp.isNonNegativeResult()) {
+        // Times() joins the powers of two nonnegative factors again
+        return F.NIL;
+      }
       if (simplifiedTimesArgs.size() > 1 || (filterAST.size() > 1 && !temp.isNumber())) {
         if (filterAST.size() > 1) {
           simplifiedTimesArgs.append(Power(filterAST, exponent));
@@ -7264,7 +7282,9 @@ public final class Arithmetic {
 
     @Override
     public @AllowNIL IExpr numericFunction(IAST ast, final EvalEngine engine) {
-      return ast.argSize() == 1 ? ast.arg1().re() : F.NIL;
+      return ast.argSize() == 1
+          ? PrecisionLoss.part(engine, ast.arg1(), ast.arg1().re(), false)
+          : F.NIL;
     }
 
     @Override
@@ -7284,7 +7304,8 @@ public final class Arithmetic {
         if (arg1.isReal()) {
           return F.List(arg1.re(), F.C0);
         }
-        return F.List(arg1.re(), arg1.im());
+        return F.List(PrecisionLoss.part(engine, arg1, arg1.re(), false),
+            PrecisionLoss.part(engine, arg1, arg1.im(), false));
       }
       return F.List(F.Re(arg1), F.Im(arg1));
     }
@@ -7381,6 +7402,10 @@ public final class Arithmetic {
         return arg1.mapThread(F.Sign(F.Slot1), 1);
       }
 
+      if (arg1.isAST() && !arg1.isIntervalData() && !arg1.isFree(IExpr::isIntervalData, false)) {
+        // a function which has no value for an interval, like Arg(IntervalData(...))
+        return result;
+      }
       if (arg1.isReal()) {
         // a number is its own value: Sign(1/7^450) must not go through a machine number
         return numberSign((INumber) arg1);
@@ -8917,6 +8942,34 @@ public final class Arithmetic {
       return result;
     }
 
+    /**
+     * <code>Infinity*a*b</code> without the factors whose sign the assumptions decide:
+     * <code>Infinity*a</code> for <code>b&gt;0</code>.
+     *
+     * @return {@link F#NIL} if there is no such factor
+     */
+    private static @AllowNIL IExpr infinityTimesKnownSigns(IAST times) {
+      if (!times.arg1().isInfinity() && !times.arg1().isNegativeInfinity()) {
+        return F.NIL;
+      }
+      boolean negative = times.arg1().isNegativeInfinity();
+      final IASTAppendable rest = F.TimesAlloc(times.argSize());
+      rest.append(times.arg1());
+      for (int i = 2; i < times.size(); i++) {
+        final IExpr factor = times.get(i);
+        if (factor.isNegativeResult()) {
+          negative = !negative;
+        } else if (!factor.isPositiveResult()) {
+          rest.append(factor);
+        }
+      }
+      if (rest.argSize() == times.argSize()) {
+        return F.NIL;
+      }
+      rest.set(1, negative ? F.CNInfinity : F.CInfinity);
+      return rest.oneIdentity1();
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       final int size = ast.size();
@@ -8980,6 +9033,12 @@ public final class Arithmetic {
           if (dateResult.isPresent()) {
             return dateResult;
           }
+        }
+      }
+      if (size > 3 && ast.arg1().isAST(S.DirectedInfinity, 2) && engine.getAssumptions() != null) {
+        final IExpr infinity = infinityTimesKnownSigns(ast);
+        if (infinity.isPresent()) {
+          return infinity;
         }
       }
       if (ast.isUniform(UniformFlags.REAL)) {
@@ -9769,8 +9828,12 @@ public final class Arithmetic {
               // }
               // }
               IExpr baseMul = F.evalExpand(base1.times(base2));
-              if (baseMul.isRealResult()
-                  || (baseMul.isTimes2() && baseMul.first().isRealResult())) {
+              // a power of -3*E is split into 3^(1/4)*(-E)^(1/4), so the two aren't merged again
+              final boolean splitAgain = exponent1.isFraction() && baseMul.isTimes()
+                  && baseMul.first().isRational() && baseMul.first().isNegative()
+                  && !baseMul.first().isMinusOne();
+              if (!splitAgain && (baseMul.isRealResult()
+                  || (baseMul.isTimes2() && baseMul.first().isRealResult()))) {
                 return F.Power(baseMul, exponent1);
               }
               // return Power(F.Times(base1, base2), exponent1);

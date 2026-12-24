@@ -29,6 +29,8 @@ import org.matheclipse.core.interfaces.ISymbol;
  * <li>a <b>polynomial</b> over a finite box is integrated exactly by the tensor product of
  * Gauss-Legendre rules with <code>d/2 + 1</code> points for a variable of degree
  * <code>d</code>.</li>
+ * <li>an integrand which is singular at <b>single points</b> of a finite box in two or three
+ * dimensions, see {@link NIntegrateSingularPoints}.</li>
  * </ul>
  */
 final class NIntegrateBoxes {
@@ -105,6 +107,13 @@ final class NIntegrateBoxes {
       IExpr exact = polynomial(integrand, variables, iterators, engine);
       if (exact.isPresent()) {
         return exact;
+      }
+    }
+    if (workingPrecision == 0L) {
+      IExpr singular =
+          NIntegrateSingularPoints.integrate(call, integrand, variables, iterators, engine);
+      if (singular.isPresent()) {
+        return singular;
       }
     }
     return radial(call, integrand, variables, iterators, workingPrecision, engine);
@@ -523,6 +532,8 @@ final class NIntegrateBoxes {
     IAST product = integrand.isTimes() ? (IAST) integrand : F.Times(integrand);
     List<Factor> factors = new ArrayList<Factor>();
     IExpr constant = F.C1;
+    // E^(I*c) of the term c without a variable in the argument of Cos or Sin
+    IExpr phase = F.C1;
     // 0: no Cos/Sin of a sum; 1: Cos, 2: Sin
     int trig = 0;
     for (IExpr factor : product) {
@@ -531,17 +542,26 @@ final class NIntegrateBoxes {
         constant = F.Times(constant, factor);
       } else if (factor.isPower() && factor.base() == S.E && Long.bitCount(m) > 1) {
         for (Factor part : splitSum(factor.exponent(), variables, engine, false)) {
-          factors.add(new Factor(F.Exp(part.expr), part.mask, false));
+          if (part.mask == 0L) {
+            // the terms without a variable, as in E^(-(x - 1)^2 - (y - 2)^2)
+            constant = F.Times(constant, F.Exp(part.expr));
+          } else {
+            factors.add(new Factor(F.Exp(part.expr), part.mask, false));
+          }
         }
       } else if ((factor.isCos() || factor.isSin()) && trig == 0 && Long.bitCount(m) > 1) {
         List<Factor> parts = splitSum(factor.first(), variables, engine, true);
-        if (parts.size() < 2) {
+        if (parts.stream().filter(part -> part.mask != 0L).count() < 2) {
           factors.add(new Factor(factor, m, false));
           continue;
         }
         trig = factor.isCos() ? 1 : 2;
         for (Factor part : parts) {
-          factors.add(new Factor(F.Exp(F.Times(F.CI, part.expr)), part.mask, true));
+          if (part.mask == 0L) {
+            phase = F.Exp(F.Times(F.CI, part.expr));
+          } else {
+            factors.add(new Factor(F.Exp(F.Times(F.CI, part.expr)), part.mask, true));
+          }
         }
       } else {
         factors.add(new Factor(factor, m, false));
@@ -577,7 +597,7 @@ final class NIntegrateBoxes {
     if (trig != 0 && !isRealValued(constant, factors, variables, iterators, engine)) {
       return F.NIL;
     }
-    IExpr result = constant;
+    IExpr result = F.Times(constant, phase);
     for (int i = 0; i < n; i++) {
       if ((used & (1L << i)) == 0L && (iterators[i].arg2().isDirectedInfinity()
           || iterators[i].arg3().isDirectedInfinity())) {

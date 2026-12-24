@@ -729,9 +729,10 @@ public class FunctionExpand extends AbstractEvaluator {
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
 
-    IExpr result = engine.getCache(ast);
-    if (result != null) {
-      return result;
+    final Object cacheKey = engine.cacheKey(ast);
+    IExpr cached = engine.getCacheForKey(cacheKey);
+    if (cached != null) {
+      return cached;
     }
     IExpr arg1 = ast.arg1();
     IAST tempAST = CompareUtil.threadListLogicEquationOperators(arg1, ast, 1);
@@ -739,37 +740,19 @@ public class FunctionExpand extends AbstractEvaluator {
       return tempAST;
     }
 
-    IExpr assumptionExpr = F.NIL;
+    OptionArgs options = null;
     if (ast.size() > 2) {
-      IExpr arg2 = ast.arg2();
-      if (!arg2.isRule()) {
-        assumptionExpr = arg2;
-      }
-      final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
+      options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
       if (options.isUnknownOption()) {
         return F.NIL;
       }
-      IExpr option = options.getOption(S.Assumptions);
-      if (option.isPresent() && option != S.$Assumptions) {
-        assumptionExpr = option;
-      }
-    }
-    if (assumptionExpr.isPresent()) {
-      if (assumptionExpr.isAST()) {
-        IAssumptions oldAssumptions = engine.getAssumptions();
-        IAssumptions assumptions = IAssumptions.extend(oldAssumptions, assumptionExpr);
-        if (assumptions != null) {
-          try {
-            engine.setAssumptions(assumptions);
-            return callMatcher(ast, arg1, engine);
-          } finally {
-            engine.setAssumptions(oldAssumptions);
-          }
-        }
-      }
     }
     // don't call PowerExpand
-    return callMatcher(ast, arg1, engine);
+    final IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
+    final IExpr result = IAssumptions.withExtended(assumptionExpr, engine,
+        () -> callMatcher(ast, arg1, engine));
+    engine.putCacheForKey(cacheKey, result);
+    return result;
   }
 
   /**
@@ -798,9 +781,7 @@ public class FunctionExpand extends AbstractEvaluator {
       }
     }
 
-    IExpr temp = getMatcher().replaceAll(arg1, FunctionExpand::beforeRules).orElse(arg1);
-    engine.putCache(ast, temp);
-    return temp;
+    return getMatcher().replaceAll(arg1, FunctionExpand::beforeRules).orElse(arg1);
   }
 
   @Override

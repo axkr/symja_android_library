@@ -151,6 +151,10 @@ public class Model {
 
   private final long[] fixedCost;
 
+  private final boolean[] vehicleUsedWhenEmpty;
+
+  private int maxActiveVehicles;
+
   private final List<Dimension> dimensions = new ArrayList<>();
 
   private final Map<String, Dimension> dimensionByName = new LinkedHashMap<>();
@@ -206,6 +210,8 @@ public class Model {
     }
     vehicleEvaluator = new int[vehicles];
     fixedCost = new long[vehicles];
+    vehicleUsedWhenEmpty = new boolean[vehicles];
+    maxActiveVehicles = vehicles;
     policy = new int[vehicles];
     allowedVehicles = new int[numIndices][];
     // callback 0 returns zero, as the vehicle cost evaluator of the C++ model
@@ -841,10 +847,33 @@ public class Model {
   }
 
   /**
+   * Sets whether an empty route of the vehicle is considered for the costs: its arc from the start
+   * to the end and its dimension costs, but not its fixed cost. The default is <code>false</code>.
+   */
+  public void setVehicleUsedWhenEmpty(boolean isUsed, int vehicle) {
+    vehicleUsedWhenEmpty[vehicle] = isUsed;
+  }
+
+  /** Whether an empty route of the vehicle is considered for the costs. */
+  public boolean isVehicleUsedWhenEmpty(int vehicle) {
+    return vehicleUsedWhenEmpty[vehicle];
+  }
+
+  /** Limits the number of vehicles whose route is not empty. */
+  public void setMaximumNumberOfActiveVehicles(int maxActiveVehicles) {
+    this.maxActiveVehicles = maxActiveVehicles;
+  }
+
+  /** The largest allowed number of vehicles whose route is not empty. */
+  public int getMaximumNumberOfActiveVehicles() {
+    return maxActiveVehicles;
+  }
+
+  /**
    * The cost of the arc for a vehicle, as in OR-Tools: the arc cost callback plus the span cost
    * coefficients times the dimension transits, plus the fixed cost on the arc leaving the start
-   * of a non-empty route; 0 for an empty route, for <code>from == to</code> and for a negative
-   * vehicle.
+   * of a non-empty route; 0 for an empty route (unless the vehicle with this start index is used
+   * when empty), for <code>from == to</code> and for a negative vehicle.
    */
   public long getArcCostForVehicle(long fromIndex, long toIndex, long vehicle) {
     if (fromIndex == toIndex || vehicle < 0) {
@@ -853,7 +882,9 @@ public class Model {
     int v = (int) vehicle;
     boolean fromStart = isStart(fromIndex);
     boolean toEnd = isEnd(toIndex);
-    if (fromStart && toEnd) {
+    boolean empty = fromStart && toEnd;
+    // the vehicle may only stand for its cost class, which doesn't depend on this flag
+    if (empty && !vehicleUsedWhenEmpty[vehicleOfStart(fromIndex)]) {
       return 0;
     }
     long cost = transitValue(vehicleEvaluator[v], fromIndex, toIndex);
@@ -863,7 +894,7 @@ public class Model {
             CapOps.capProd(d.spanCost[v], d.getTransitValue(fromIndex, toIndex, v)));
       }
     }
-    if (fromStart) {
+    if (fromStart && !empty) {
       cost = CapOps.capAdd(cost, fixedCost[v]);
     }
     return cost;
@@ -982,7 +1013,7 @@ public class Model {
     sig[k++] = fixedCost[v];
     sig[k++] = manager.indexToNode(start(v));
     sig[k++] = manager.indexToNode(end(v));
-    sig[k++] = 0; // used when empty (always false in this implementation)
+    sig[k++] = vehicleUsedWhenEmpty[v] ? 1 : 0;
     for (Dimension d : dimensions) {
       IntVar startCumul = d.cumuls[(int) start(v)];
       IntVar endCumul = d.cumuls[(int) end(v)];
@@ -1093,15 +1124,20 @@ public class Model {
 
   /** Whether the index is a vehicle start. */
   public boolean isStart(long index) {
+    return vehicleOfStart(index) >= 0;
+  }
+
+  /** The vehicle with the given start index, or -1. */
+  private int vehicleOfStart(long index) {
     if (index < 0 || index >= size) {
-      return false;
+      return -1;
     }
     for (int v = 0; v < vehicles; v++) {
       if (start(v) == index) {
-        return true;
+        return v;
       }
     }
-    return false;
+    return -1;
   }
 
   /** Whether the index is a vehicle end. */
@@ -1237,7 +1273,7 @@ public class Model {
       p.costClass[v] = c;
     }
     p.fixedCost = fixedCost.clone();
-    p.usedWhenEmpty = new boolean[vehicles];
+    p.usedWhenEmpty = vehicleUsedWhenEmpty.clone();
     int nd = disjunctions.size();
     p.disjunctionNodes = new int[nd][];
     p.disjunctionMinCardinality = new int[nd];
@@ -1279,13 +1315,15 @@ public class Model {
     }
     p.forcedActive = new boolean[numIndices];
     p.forcedInactive = new boolean[numIndices];
+    p.deactivated = new boolean[numIndices];
     p.allowedNext = new BitSet[numIndices];
     p.allowedVehicles = new BitSet[numIndices];
     for (int i = 0; i < size; i++) {
       if (active[i].min() == 1 || vehicleVars[i].min() >= 0) {
         p.forcedActive[i] = true;
       }
-      if (active[i].max() == 0 || vehicleVars[i].max() < 0) {
+      p.deactivated[i] = active[i].max() == 0;
+      if (p.deactivated[i] || vehicleVars[i].max() < 0) {
         p.forcedInactive[i] = true;
       }
       p.allowedNext[i] = domainBits(nexts[i], 0, numIndices);
@@ -1314,7 +1352,7 @@ public class Model {
       p.pairOfNode[p.pairDelivery[q]] = q;
     }
     p.policy = policy.clone();
-    p.maxActiveVehicles = vehicles;
+    p.maxActiveVehicles = maxActiveVehicles;
     p.dims = new DimensionData[dimensions.size()];
     for (int d = 0; d < dimensions.size(); d++) {
       p.dims[d] = dimensionData(dimensions.get(d));

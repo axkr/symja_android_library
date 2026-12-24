@@ -140,4 +140,50 @@ public class NumberEdgeCasesTest extends ExprEvaluatorTestCase {
     check("Binomial(-Log(8)/Log(2), -5) === 0", //
         "False");
   }
+
+  @Test
+  public void testBinomialNextToTheUpperIndex() {
+    check("{Binomial(15445,15444),Binomial(10^30+1,10^30),Binomial(10^30+1,10^30-1)}", //
+        "{15445,1000000000000000000000000000001,500000000000000000000000000000500000000000000000000000000000}");
+    check("Binomial(100000,50000)//IntegerLength", //
+        "30101");
+  }
+
+  @Test
+  public void testQuotientOfExactNumbers() {
+    check("{QuotientRemainder(-48/11,-16/11),QuotientRemainder(10^30+1/2,3)}", //
+        "{{3,0},{333333333333333333333333333333,3/2}}");
+    check("Table(Quotient(k*Pi,Pi)-k,{k,1,24})//Union", //
+        "{0}");
+    check("{Quotient(7*Sqrt(2),Sqrt(2)),QuotientRemainder(7*Sqrt(2),Sqrt(2)),Quotient(10^20*Pi,1)}", //
+        "{7,{7,0},314159265358979323846}");
+    check("{Quotient(Pi,2,1),Quotient(9*Sqrt(2),Sqrt(2),2*Sqrt(2))}", //
+        "{1,7}");
+    check("QuotientRemainder(4.5,0.7)", //
+        "{6,0.3}");
+  }
+
+  @Test
+  public void testQuotientOfInfinity() {
+    check("{Quotient(Infinity,2),Quotient(Infinity,-2),Quotient(-Infinity,Pi),Quotient(Infinity,a)}", //
+        "{Infinity,-Infinity,-Infinity,Quotient(Infinity,a)}");
+    check("{Quotient(7,Infinity),Quotient(Sqrt(3),Infinity),Quotient(a,Infinity),QuotientRemainder(Infinity,3)}", //
+        "{0,0,Quotient(a,Infinity),QuotientRemainder(Infinity,3)}");
+  }
+
+  @Test
+  public void testQuotientUndecidedFloor() {
+    // the divisor is zero
+    check("{Quotient(Pi,Sqrt(2)+Sqrt(3)-Sqrt(5+2*Sqrt(6)),1),Quotient(1,Sqrt(2)+Sqrt(3)-Sqrt(5+2*Sqrt(6)))}", //
+        "{ComplexInfinity,ComplexInfinity}");
+    check("QuotientRemainder(Pi,Sqrt(2)+Sqrt(3)-Sqrt(5+2*Sqrt(6)))", //
+        "QuotientRemainder(Pi,Sqrt(2)+Sqrt(3)-Sqrt(5+2*Sqrt(6)))");
+    // less than one, but by less than any calculated digit
+    check("{Quotient(Tanh(400),1),Quotient(-Tanh(400),1),QuotientRemainder(Tanh(400),1)}", //
+        "{0,-1,{0,Tanh(400)}}");
+    check("{Quotient(1-Pi^(-1000),1),Quotient(1+Pi^(-1000),1),Quotient(Sqrt(2)+Sqrt(3),Sqrt(5+2*Sqrt(6)))}", //
+        "{0,1,1}");
+    check("{Quotient(Pi,1/2,1),Quotient(Tanh(400.0),1)}", //
+        "{4,1}");
+  }
 }

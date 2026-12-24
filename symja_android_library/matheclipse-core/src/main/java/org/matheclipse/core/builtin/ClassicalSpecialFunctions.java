@@ -322,6 +322,9 @@ public final class ClassicalSpecialFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       final IExpr x = ast.arg1();
       final IExpr y = ast.arg2();
+      if ((x.isInfinity() && y.isNonNegativeResult()) || (y.isInfinity() && x.isNonNegativeResult())) {
+        return F.CInfinity;
+      }
       if (x.equals(y)) {
         return F.Sqrt(x);
       }

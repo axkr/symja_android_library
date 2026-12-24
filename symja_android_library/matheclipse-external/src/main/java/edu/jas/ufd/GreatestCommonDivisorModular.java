@@ -9,7 +9,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import edu.jas.arith.BigInteger;
-import edu.jas.arith.Combinatoric;
 import edu.jas.arith.ModIntegerRing;
 import edu.jas.arith.ModLongRing;
 import edu.jas.arith.Modular;
@@ -417,8 +416,10 @@ public class GreatestCommonDivisorModular<MOD extends GcdRingElem<MOD> & Modular
         //    GenPolynomial<BigInteger> T = iufd.baseResultant(P, S);
         //    return T;
         //}
-        long e = P.degree(0);
-        long f = S.degree(0);
+        // the degrees in the main variable, which is eliminated
+        long e = P.degree(fac.nvar - 1);
+        long f = S.degree(fac.nvar - 1);
+        boolean negate = false;
         GenPolynomial<BigInteger> q;
         GenPolynomial<BigInteger> r;
         if (f > e) {
@@ -427,21 +428,22 @@ public class GreatestCommonDivisorModular<MOD extends GcdRingElem<MOD> & Modular
             long g = f;
             f = e;
             e = g;
+            negate = (e % 2 != 0) && (f % 2 != 0); // res(P,S) = (-1)^(e*f) * res(S,P)
         } else {
             q = P;
             r = S;
         }
-        // compute norms
-        BigInteger an = r.maxNorm();
-        BigInteger bn = q.maxNorm();
-        an = an.power(f);
-        bn = bn.power(e);
-        BigInteger cn = Combinatoric.factorial(e + f);
-        BigInteger n = cn.multiply(an).multiply(bn);
+        // The Sylvester matrix has f rows with the coefficients of q and e rows with those of r. The
+        // sum norm is submultiplicative, so the product of the sum norms of the rows bounds every
+        // coefficient of the determinant. Coefficients are recovered from the symmetric range, which
+        // needs twice the bound.
+        BigInteger an = r.sumNorm().power(e);
+        BigInteger bn = q.sumNorm().power(f);
+        BigInteger n = an.multiply(bn).multiply(new BigInteger(2)).sum(new BigInteger(1));
 
         // compute degree vectors
-        ExpVector rdegv = r.leadingExpVector(); //degreeVector();
-        ExpVector qdegv = q.leadingExpVector(); //degreeVector();
+        ExpVector rdegv = r.degreeVector();
+        ExpVector qdegv = q.degreeVector();
 
         //initialize prime list and degree vector
         PrimeList primes = new PrimeList();
@@ -461,7 +463,6 @@ public class GreatestCommonDivisorModular<MOD extends GcdRingElem<MOD> & Modular
             logger.debug("an  = {}", an);
             logger.debug("bn  = {}", bn);
             logger.debug("e+f = {}", (e + f));
-            logger.debug("cn  = {}", cn);
             logger.info("n     = {}", n);
             //logger.info("q     = {}", q);
             //logger.info("r     = {}", r);
@@ -488,20 +489,20 @@ public class GreatestCommonDivisorModular<MOD extends GcdRingElem<MOD> & Modular
             // initialize polynomial factory and map polynomials
             mfac = new GenPolynomialRing<MOD>(cofac, fac);
             qm = PolyUtil.<MOD> fromIntegerCoefficients(mfac, q);
-            if (qm.isZERO() || !qm.leadingExpVector().equals(qdegv)) { //degreeVector()
+            if (qm.isZERO() || !qm.degreeVector().equals(qdegv)) {
                 //logger.info("qm = {}", qm);
                 if (debug) {
                     logger.info("unlucky prime = {}, degv = {}", cofac.getIntegerModul(),
-                                    qm.leadingExpVector());
+                                    qm.degreeVector());
                 }
                 continue;
             }
             rm = PolyUtil.<MOD> fromIntegerCoefficients(mfac, r);
-            if (rm.isZERO() || !rm.leadingExpVector().equals(rdegv)) { //degreeVector()
+            if (rm.isZERO() || !rm.degreeVector().equals(rdegv)) {
                 //logger.info("rm = {}", rm);
                 if (debug) {
                     logger.info("unlucky prime = {}, degv = ", cofac.getIntegerModul(),
-                                    rm.leadingExpVector());
+                                    rm.degreeVector());
                 }
                 continue;
             }
@@ -563,7 +564,7 @@ public class GreatestCommonDivisorModular<MOD extends GcdRingElem<MOD> & Modular
         }
         // convert to integer polynomial
         q = PolyUtil.<MOD> integerFromModularCoefficients(fac, cp);
-        return q;
+        return negate ? q.negate() : q;
     }
 
 }

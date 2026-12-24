@@ -51,4 +51,18 @@ public class RootObjectTest extends ExprEvaluatorTestCase {
     check("RootSum(#^3+#+1&,Sqrt(x+1)*#/((x+1)^(1/4)-#)&)", //
         "(Sqrt(1+x)*(-3-2*(1+x)^(1/4)))/(1+(1+x)^(1/4)+(1+x)^(3/4))");
   }
+
+  @Test
+  public void testRootsNextToEachOther() {
+    // the two roots next to Sqrt(3) differ by about 3*10^-31
+    check("N(Root((#^2-3)^2*10^60-1&,3),45)", //
+        "1.73205080756887729352744634150558369180821044");
+    check("N(Root((#^2-3)^2*10^60-1&,4),45)", //
+        "1.73205080756887729352744634150616104207740007");
+    // an irreducible polynomial
+    check("N(Root((#^2-3)^2*10^60-7&,3),45)", //
+        "1.73205080756887729352744634150510860432697928");
+    check("N(Root((#^2-3)^2*10^60-7&,4),45)", //
+        "1.73205080756887729352744634150663612955863123");
+  }
 }

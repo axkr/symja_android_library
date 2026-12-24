@@ -52,6 +52,11 @@ public class PiecewiseFunctions {
           // Index `1` should be a machine sized integer between `2` and `3`.
           return Errors.printMessage(ast.topHead(), "invidx2", F.list(nArg2, F.C0, di), engine);
         }
+        if (x.isZero() || x.isOne()) {
+          // the closed interval [0, 1]: only the first function is 1 at 0 and only the last at 1,
+          // without the indeterminate 0^0
+          return (x.isZero() ? n == 0 : n == d) ? F.C1 : F.C0;
+        }
         if (engine.evalLess(F.C0, x, F.C1)) {
           IInteger ni = F.ZZ(n);
           // Binomial(d, ni) * x^ni * (1 - x)^(di - ni)
@@ -349,11 +354,17 @@ public class PiecewiseFunctions {
       return clipped;
     }
 
-    /** <code>Clip(x, {-1, 1})</code> is <code>Clip(x)</code>. */
+    /** <code>Clip(x, {-1, 1})</code> and <code>Clip(x, {-1, 1}, {-1, 1})</code> are <code>Clip(x)</code>. */
     private static @AllowNIL IExpr withoutDefaultRange(IAST ast) {
-      return ast.isAST2() && ast.arg2().isList2() && ast.arg2().first().isMinusOne()
-          && ast.arg2().second().isOne() && ast.arg2().first().isExactNumber()
-          && ast.arg2().second().isExactNumber() ? F.unaryAST1(S.Clip, ast.arg1()) : F.NIL;
+      return ast.argSize() >= 2 && ast.forAll(Clip::isDefaultRange, 2)
+          ? F.unaryAST1(S.Clip, ast.arg1())
+          : F.NIL;
+    }
+
+    /** The list <code>{-1, 1}</code> of the exact numbers. */
+    private static boolean isDefaultRange(IExpr range) {
+      return range.isList2() && range.first().isMinusOne() && range.second().isOne()
+          && range.first().isExactNumber() && range.second().isExactNumber();
     }
 
     @Override
@@ -620,6 +631,15 @@ public class PiecewiseFunctions {
           if (temp == null) {
             if (isUnequal(arg1, expr, engine)) {
               return F.C0;
+            }
+            if (engine.getAssumptions() != null) {
+              final IExpr isEqual = engine.evaluate(F.Equal(arg1, expr));
+              if (isEqual.isFalse()) {
+                return F.C0;
+              }
+              if (isEqual.isTrue()) {
+                continue;
+              }
             }
             return hasDifferentSigns(ast, engine) ? F.C0 : F.NIL;
           } else {

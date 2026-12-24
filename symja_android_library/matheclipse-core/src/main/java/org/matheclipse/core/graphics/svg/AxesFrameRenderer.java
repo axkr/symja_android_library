@@ -69,8 +69,9 @@ public final class AxesFrameRenderer {
     return true;
   }
 
-  private List<Double> gridPositions(IExpr spec, boolean isX) {
+  private List<Double> gridPositions(IExpr lines, boolean isX) {
     List<Double> out = new ArrayList<>();
+    final IExpr spec = forRange(lines, isX);
     if (spec == null || spec.isNone() || spec.isFalse()) {
       return out;
     }
@@ -135,6 +136,14 @@ public final class AxesFrameRenderer {
       yTickSpec = ((IAST) options.ticks).arg2();
     } else if (GraphicsOptions2D.ticksOff(options.ticks)) {
       xTickSpec = yTickSpec = S.None;
+    } else if (!options.ticks.isList()) {
+      // a function gives each axis its ticks
+      xTickSpec = yTickSpec = options.ticks;
+    }
+    if (options.hasFrame()) {
+      // the ticks are the ones of the frame
+      xTickSpec = forRange(xTickSpec, true) == xTickSpec ? xTickSpec : S.Automatic;
+      yTickSpec = forRange(yTickSpec, false) == yTickSpec ? yTickSpec : S.Automatic;
     }
 
     if (options.axesX) {
@@ -311,6 +320,12 @@ public final class AxesFrameRenderer {
         : TickGenerator.linear(viewport.minY, viewport.maxY);
   }
 
+  /** The positions which a function gives for the displayed range. */
+  private IExpr forRange(IExpr spec, boolean isX) {
+    return TickGenerator.forRange(spec, isX ? viewport.rawMinX : viewport.rawMinY,
+        isX ? viewport.rawMaxX : viewport.rawMaxY);
+  }
+
   private List<TickGenerator.Tick> ticksFor(IExpr spec, boolean isX) {
     if (spec == null || spec == S.Automatic || spec.isTrue()) {
       return autoTicks(isX);
@@ -324,7 +339,7 @@ public final class AxesFrameRenderer {
     if (scaled != null) {
       return scaled;
     }
-    List<TickGenerator.Tick> explicit = TickGenerator.explicit(spec);
+    List<TickGenerator.Tick> explicit = TickGenerator.explicit(forRange(spec, isX));
     return explicit == null ? autoTicks(isX) : explicit;
   }
 

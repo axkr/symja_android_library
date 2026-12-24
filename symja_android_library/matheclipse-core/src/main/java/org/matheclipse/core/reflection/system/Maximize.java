@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.Function;
 import org.hipparchus.fraction.BigFraction;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.builtin.MinMaxFunctions;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.CompareUtil;
@@ -93,7 +94,8 @@ public class Maximize extends AbstractFunctionEvaluator {
    */
   static @AllowNIL IExpr optimum(final IAST ast, final boolean isMax, final ISymbol numeric,
       final Function<IAST, IExpr> exact, final EvalEngine engine) {
-    if (OptimizationVariables.isInvalid(ast.topHead(), ast.arg2(), false, engine)) {
+    if (OptimizationVariables.isInvalid(ast.topHead(), ast.arg2(), false, engine)
+        || ast.arg1().isEmptyList()) {
       return F.NIL;
     }
     final IExpr optimum = OptimizationVariables.optimizeWithSymbols(ast,
@@ -881,7 +883,8 @@ public class Maximize extends AbstractFunctionEvaluator {
   }
 
   /**
-   * The problem without its <code>Element(x, Reals | Integers)</code> constraints and without the
+   * The objective of a problem <code>{f}</code> without constraints; else the problem without its
+   * <code>Element(x, Reals | Integers)</code> constraints and without the
    * constraints which evaluated to <code>True</code>. A constraint which evaluated to
    * <code>False</code> leaves no feasible point.
    *
@@ -889,6 +892,9 @@ public class Maximize extends AbstractFunctionEvaluator {
    */
   static IExpr plainForm(IAST ast, boolean isMax, EvalEngine engine) {
     IExpr function = ast.arg1();
+    if (function.isList1() && !function.first().isList()) {
+      return ast.setAtCopy(1, function.first());
+    }
     if (!function.isList() || function.argSize() < 2) {
       return F.NIL;
     }
@@ -4522,7 +4528,14 @@ public class Maximize extends AbstractFunctionEvaluator {
     if (Reduce.isTotalRealFunction(numerator, x)) {
       return F.CRealsIntervalData;
     }
-    IExpr domain = engine.evalQuiet(F.FunctionDomain(function, x));
+    final boolean quiet = engine.isQuietMode();
+    final IExpr domain;
+    try {
+      engine.setQuietMode(true);
+      domain = MinMaxFunctions.intervalDomain(function, x, engine);
+    } finally {
+      engine.setQuietMode(quiet);
+    }
     if (domain.isAST(S.FunctionDomain) || domain.isFalse()) {
       return null;
     }
@@ -5165,7 +5178,7 @@ public class Maximize extends AbstractFunctionEvaluator {
           || !isRealTowards(function, x, 1.0e100, engine)) {
         // the limits at +/-Infinity only count where the function is real: optimize over the real
         // domain instead, or leave the problem undecided if that domain isn't known
-        IExpr domain = S.FunctionDomain.of(engine, function, x);
+        IExpr domain = MinMaxFunctions.intervalDomain(function, x, engine);
         if (!domain.isTrue()) {
           if (domain.isFalse() || domain.isAST(S.FunctionDomain)) {
             return F.NIL;

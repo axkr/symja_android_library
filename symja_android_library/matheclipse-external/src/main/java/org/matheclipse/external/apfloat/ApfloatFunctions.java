@@ -4,9 +4,9 @@ import java.math.BigDecimal;
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
-import org.apfloat.ApfloatArithmeticException;
 import org.apfloat.ApfloatMath;
 import org.apfloat.FixedPrecisionApfloatHelper;
+import org.apfloat.InfiniteExpansionException;
 
 /**
  * Elementary and special functions at the arguments where the functions of the apfloat library need
@@ -37,26 +37,70 @@ public final class ApfloatFunctions {
    * with the Riemann-Siegel formula for a large real <code>t</code>.
    */
   public static Apcomplex riemannSiegelZ(Apcomplex t) {
+    return riemannSiegelZ(t, t.precision());
+  }
+
+  /**
+   * The Riemann-Siegel function <code>Z(t)</code>, see {@link #riemannSiegelZ(Apcomplex)}.
+   *
+   * @param precision the precision of the value, for an exact <code>t</code> like <code>0</code>
+   * @throws InfiniteExpansionException if the precision is infinite
+   */
+  public static Apcomplex riemannSiegelZ(Apcomplex t, long precision) {
+    if (precision == Apfloat.INFINITE) {
+      throw new InfiniteExpansionException("Cannot calculate Z(t) to infinite precision");
+    }
     if (t.imag().signum() == 0 && ApfloatMath.abs(t.real()).compareTo(new Apfloat(500)) > 0) {
       try {
-        return ApfloatRiemannSiegelMath.riemannSiegelZ(t.real());
+        return ApfloatRiemannSiegelMath.riemannSiegelZ(t.real().precision(precision));
       } catch (ArithmeticException ae) {
         // the asymptotic formula does not reach the precision at this argument
       }
     }
-    final long precision = t.precision();
-    Apcomplex tw = t.precision(precision + 20);
-    Apcomplex i = new Apcomplex(Apfloat.ZERO, new Apfloat(1, precision + 20));
-    Apcomplex s = new Apfloat("0.5", precision + 20).add(i.multiply(tw));
-    Apcomplex value = ApcomplexMath.exp(i.multiply(ApcomplexZetaMath.riemannSiegelTheta(tw)))
-        .multiply(ZetaWorkaround.zeta(s));
-    return (t.imag().signum() == 0 ? new Apcomplex(value.real()) : value).precision(precision);
+    final long working = precision + ApfloatHelperShim.EXTRA_PRECISION;
+    Apcomplex value = zetaWithPhase(t, working);
+    // next to a zero the digits behind the decimal point are the ones of the calculation
+    final long lost = -value.scale();
+    if (lost > ApfloatHelperShim.EXTRA_PRECISION / 2 && lost <= working) {
+      value = zetaWithPhase(t, working + lost);
+    }
+    return value.precision(precision);
   }
 
+  private static Apcomplex zetaWithPhase(Apcomplex t, long precision) {
+    final Apfloat half = new Apfloat("0.5", precision);
+    if (ApfloatNumbers.isZeroValue(t)) {
+      return ZetaWorkaround.zeta(half);
+    }
+    final Apcomplex tw = ApfloatNumbers.precisionOfParts(t, precision);
+    final Apcomplex i = new Apcomplex(Apfloat.ZERO, new Apfloat(1, precision));
+    final Apcomplex value = ApcomplexMath.exp(i.multiply(ApcomplexZetaMath.riemannSiegelTheta(tw)))
+        .multiply(ZetaWorkaround.zeta(half.add(i.multiply(tw))));
+    return t.imag().signum() == 0 ? value.real() : value;
+  }
+
+  /**
+   * The principal value <code>Log(z+Sqrt(z-1)*Sqrt(z+1))</code> of the inverse hyperbolic cosine,
+   * next to the branch points <code>1</code> and <code>-1</code> with the digits which the
+   * distance to them takes from the argument.
+   */
   public static Apcomplex arcCosh(Apcomplex z) {
-    Apcomplex one = new Apfloat(1, z.precision());
-    return ApcomplexMath
-        .log(z.add(ApcomplexMath.sqrt(z.subtract(one)).multiply(ApcomplexMath.sqrt(z.add(one)))));
+    final long precision = z.precision();
+    if (precision == Apfloat.INFINITE) {
+      return arcCoshValue(z);
+    }
+    return ApcomplexTrigMath.withLostDigits(
+        digits -> arcCoshValue(ApfloatNumbers.precisionOfParts(z, digits)), precision,
+        ApfloatHelperShim.extendPrecision(precision));
+  }
+
+  private static Apcomplex arcCoshValue(Apcomplex z) {
+    if (z.imag().signum() == 0 && ApfloatMath.abs(z.real()).compareTo(Apfloat.ONE) < 0) {
+      // imaginary, without the rounding error of the logarithm in the real part
+      return new Apcomplex(Apfloat.ZERO, ApfloatMath.acos(z.real()));
+    }
+    return ApcomplexMath.log(z.add(ApcomplexMath.sqrt(z.subtract(Apfloat.ONE))
+        .multiply(ApcomplexMath.sqrt(z.add(Apfloat.ONE)))));
   }
 
   public static Apfloat marcumQ(Apfloat m, Apfloat a, Apfloat b, Apfloat b1, long precision) {
@@ -74,15 +118,6 @@ public final class ApfloatFunctions {
     Apcomplex sum = a.add(n);
     return sum.imag().signum() == 0 && sum.real().signum() <= 0 && sum.real().isInteger()
         && !(a.imag().signum() == 0 && a.real().signum() <= 0 && a.real().isInteger());
-  }
-
-  public static void checkHypergeometric2F1(Apfloat a, Apfloat b, Apfloat x)
-      throws ArithmeticException {
-    // With real a, b and c the result is real if z <= 1 except if it's a polynomial, in which case
-    // it's always real (nb. additional checks might throw an exception later)
-    if (x.compareTo(Apfloat.ONE) > 0 && ApfloatNumbers.maxNonPositiveInteger(a, b) == null) {
-      throw new ApfloatArithmeticException("Result would be complex", "complex");
-    }
   }
 
   /**
@@ -147,7 +182,17 @@ public final class ApfloatFunctions {
       return ApfloatMath.pow(base.precision(precision + exponent.scale() + 3), n)
           .precision(precision);
     }
-    return h.pow(base, exponent);
+    // Exp(e*Log(x)) has the absolute error of e*Log(x) as its relative one: digits for the ones in
+    // front of the decimal point of that product
+    final long precision = h.precision();
+    final long digits = Math.max(0L, exponent.scale())
+        + (long) Math.ceil(Math.log10(Math.abs((double) base.scale()) + 10.0));
+    if (precision == Apfloat.INFINITE || base.signum() <= 0 || exponent.scale() <= 1
+        || exponent.scale() > precision) {
+      return h.pow(base, exponent);
+    }
+    return ApfloatMath.pow(base.precision(precision + digits + 3),
+        exponent.precision(precision + digits + 3)).precision(precision);
   }
 
   /**

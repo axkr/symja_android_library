@@ -32,19 +32,20 @@ public class ParametricNDSolveValue extends AbstractFunctionEvaluator {
   public ParametricNDSolveValue() {}
 
   @Override
-  public IExpr evaluate(final IAST ast, final EvalEngine engine) {
-    IExpr head = ast.head();
+  public IExpr evaluate(final IAST call, final EvalEngine engine) {
+    IExpr head = call.head();
     if (head instanceof ParametricFunctionExpr) {
       try {
-        return ((ParametricFunctionExpr) head).evaluate(ast, engine);
+        return ((ParametricFunctionExpr) head).evaluate(call, engine);
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
         return Errors.printMessage(S.ParametricNDSolveValue, rex, engine);
       }
     }
-    if (head != S.ParametricNDSolveValue || ast.argSize() < 4) {
+    if (head != S.ParametricNDSolveValue || call.argSize() < 4) {
       return F.NIL;
     }
+    final IAST ast = NDSolve.withSetOptions(call);
     IExpr range = ast.arg3();
     if (!range.isList() || range.argSize() < 2 || !range.first().isSymbol()) {
       return F.NIL;
@@ -86,6 +87,12 @@ public class ParametricNDSolveValue extends AbstractFunctionEvaluator {
       symbols.append(parameter);
     }
     return symbols;
+  }
+
+  @Override
+  public void setUp(final ISymbol newSymbol) {
+    setOptions(newSymbol, NDSolve.optionRules());
+    NDSolve.putMessages(newSymbol);
   }
 
   @Override

@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -12,6 +13,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.reflection.system.NDSolve;
 
 /**
  * Limits and comparisons at a limit point: <code>MaxLimit</code>, <code>MinLimit</code>,
@@ -38,7 +40,6 @@ public final class AsymptoticComparisonFunctions {
       S.AsymptoticEquivalent.setEvaluator(new AsymptoticComparison(S.AsymptoticEquivalent));
       S.ArcCurvature.setEvaluator(new ArcCurvature());
       S.FrenetSerretSystem.setEvaluator(new FrenetSerretSystem());
-      S.FindMaxValue.setEvaluator(new FindMaxValue());
       S.ParametricNDSolve.setEvaluator(new ParametricNDSolve());
     }
   }
@@ -195,42 +196,34 @@ public final class AsymptoticComparisonFunctions {
    */
   private static final class SumConvergence extends AbstractFunctionEvaluator {
 
+    /** The time for the limit of the term and for the limit of the ratio of two terms. */
+    private static final long LIMIT_MILLIS = 3000L;
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1().isList()) {
+        return ast.arg1().mapThread(ast, 1);
+      }
       final IExpr f = ast.arg1();
       final IExpr n = ast.arg2();
       if (!n.isSymbol()) {
         return F.NIL;
       }
-      if (f.isPower()) {
-        if (f.exponent().equals(n) && f.base().isSymbol() && f.base().isFree(n)) {
-          return F.Less(F.Abs(f.base()), F.C1);
-        }
-        if (f.base().equals(n) && f.exponent().isFree(n) && !f.exponent().isNumber()) {
-          return F.Greater(F.Re(engine.evaluate(F.Negate(f.exponent()))), F.C1);
-        }
+      IExpr decided = SeriesTermGrowth.convergence(f, (ISymbol) n, engine);
+      if (decided.isPresent()) {
+        return decided;
       }
       IExpr rule = F.Rule(n, F.CInfinity);
-      IExpr termLimit = limit(f, rule, F.NIL, engine);
+      IExpr termLimit =
+          TimeLimits.callOrNil(engine, () -> limit(f, rule, F.NIL, engine), LIMIT_MILLIS);
       if (termLimit.isPresent() && isDetermined(termLimit) && !termLimit.isZero()) {
         return S.False;
       }
-      // (-1)^n r(n)
-      IExpr alternating = alternatingPart(f, n);
-      if (alternating.isPresent()) {
-        int difference = degreeDifference(alternating, n, engine);
-        if (difference != Integer.MIN_VALUE) {
-          return F.booleSymbol(difference >= 1);
-        }
-      } else {
-        int difference = degreeDifference(f, n, engine);
-        if (difference != Integer.MIN_VALUE) {
-          return F.booleSymbol(difference >= 2);
-        }
-      }
-      IExpr ratio = engine.evalQuiet(F.Limit(
-          F.Abs(F.Simplify(F.FunctionExpand(F.Times(F.subst(f, n, F.Plus(n, F.C1)), F.Power(f, F.CN1))))),
-          rule));
+      IExpr quotient = F.Times(F.subst(f, n, F.Plus(n, F.C1)), F.Power(f, F.CN1));
+      IExpr ratio = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(
+              F.Limit(F.Abs(F.Simplify(F.FunctionExpand(quotient))), rule)),
+          LIMIT_MILLIS);
       if (ratio.isReal()) {
         double r = ratio.evalf();
         if (r < 1.0) {
@@ -243,37 +236,6 @@ public final class AsymptoticComparisonFunctions {
         return S.False;
       }
       return F.NIL;
-    }
-
-    /** <code>r</code> if <code>f</code> is <code>(-1)^n r</code>, otherwise NIL. */
-    private static @AllowNIL IExpr alternatingPart(IExpr f, IExpr n) {
-      IAST factors = f.isTimes() ? (IAST) f : F.list(f);
-      for (int i = 1; i < factors.size(); i++) {
-        IExpr factor = factors.get(i);
-        if (factor.isPower() && factor.base().isMinusOne() && factor.exponent().equals(n)) {
-          return f.isTimes() ? factors.removeAtCopy(i).oneIdentity1() : F.C1;
-        }
-      }
-      return F.NIL;
-    }
-
-    /**
-     * The degree of the denominator minus the degree of the numerator of a rational function of
-     * <code>n</code>, or <code>Integer.MIN_VALUE</code>.
-     */
-    private static int degreeDifference(IExpr f, IExpr n, EvalEngine engine) {
-      IExpr together = engine.evaluate(F.Together(f));
-      IExpr numerator = engine.evaluate(F.Numerator(together));
-      IExpr denominator = engine.evaluate(F.Denominator(together));
-      if (!numerator.isPolynomial(F.list(n)) || !denominator.isPolynomial(F.list(n))) {
-        return Integer.MIN_VALUE;
-      }
-      int numeratorDegree = engine.evaluate(F.Exponent(numerator, n)).toIntDefault();
-      int denominatorDegree = engine.evaluate(F.Exponent(denominator, n)).toIntDefault();
-      if (numeratorDegree == Integer.MIN_VALUE || denominatorDegree == Integer.MIN_VALUE) {
-        return Integer.MIN_VALUE;
-      }
-      return denominatorDegree - numeratorDegree;
     }
 
     @Override
@@ -450,28 +412,7 @@ public final class AsymptoticComparisonFunctions {
   }
 
   // ---------------------------------------------------------------------------------------------
-  // FindMaxValue, ParametricNDSolve
-
-  /**
-   * <code>FindMaxValue(f, {x, x0})</code> - the value of the local maximum
-   * <code>FindMaximum</code> finds.
-   */
-  private static final class FindMaxValue extends AbstractCoreFunctionEvaluator {
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr maximum = engine.evaluate(ast.setAtCopy(0, S.FindMaximum));
-      if (maximum.isList2()) {
-        return maximum.first();
-      }
-      return F.NIL;
-    }
-
-    @Override
-    public void setUp(final ISymbol newSymbol) {
-      newSymbol.setAttributes(Attribute.HOLDALL);
-    }
-  }
+  // ParametricNDSolve
 
   /**
    * <code>ParametricNDSolve(eqns, u, {x, xmin, xmax}, pars)</code> - the rules
@@ -481,7 +422,8 @@ public final class AsymptoticComparisonFunctions {
   private static final class ParametricNDSolve extends AbstractFunctionEvaluator {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST call, EvalEngine engine) {
+      final IAST ast = NDSolve.withSetOptions(call);
       IExpr unknowns = ast.arg2();
       IAST list = unknowns.isList() ? (IAST) unknowns : F.list(unknowns);
       IASTAppendable rules = F.ListAlloc(list.argSize());
@@ -493,6 +435,11 @@ public final class AsymptoticComparisonFunctions {
         rules.append(F.Rule(u, solution));
       }
       return rules;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, NDSolve.optionRules());
     }
 
     @Override

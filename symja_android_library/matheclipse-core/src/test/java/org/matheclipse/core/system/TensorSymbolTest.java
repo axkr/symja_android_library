@@ -184,6 +184,14 @@ public class TensorSymbolTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testTensorTransposeOfArrays() {
+    check("TensorTranspose(LeviCivitaTensor(3),{2,1,3})==-LeviCivitaTensor(3)", //
+        "True");
+    check("Normal(TensorTranspose(SparseArray({{1,2}->3,{2,1}->4}),{2,1}))", //
+        "{{0,4},{3,0}}");
+  }
+
+  @Test
   public void testTensorTranspose() {
     check("TensorTranspose(MatrixSymbol(m, {3,3}, Reals, Symmetric({1,2})), {1,2})",
         "MatrixSymbol(m,{3,3},Reals,Symmetric({1,2}))");

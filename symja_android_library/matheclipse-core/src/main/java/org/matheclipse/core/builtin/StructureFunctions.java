@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.basic.OperationSystem;
@@ -238,7 +239,8 @@ public class StructureFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_4_2;
+      // the second argument is the expression, also if it is the rule Heads->False
+      return ast.argSize() == 2 && ast.head().isSymbol() ? ARGS_2_4 : ARGS_1_4_2;
     }
 
     public static @AllowNIL IExpr evalApply(IExpr f, IExpr expr, IExpr levelExpr, int lastIndex,
@@ -1348,6 +1350,13 @@ public class StructureFunctions {
         if (arg2.isSparseArray()) {
           arg2 = arg2.normal(false);
         }
+        if (arg2.isAssociation()) {
+          final int position = ast.arg3().toIntDefault();
+          if (position == 0 || position == -arg2.size()) {
+            // the head
+            return ((IAssociation) arg2).values().apply(F.unaryAST1(ast.arg1(), S.Association));
+          }
+        }
         if (arg2.isASTOrAssociation()) {
           try {
             final IAST ast2 = (IAST) arg2;
@@ -2418,7 +2427,8 @@ public class StructureFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_3_2;
+      // the second argument is the expression, also if it is the rule Heads->False
+      return ast.argSize() == 2 && ast.head().isSymbol() ? ARGS_2_3 : ARGS_1_3_2;
     }
 
     @Override
@@ -2606,6 +2616,25 @@ public class StructureFunctions {
    * </code>
    * </pre>
    */
+  /**
+   * Whether <code>f</code> is a list <code>{f1, f2, ...}</code> of functions to sort by. The empty
+   * list has no function which compares the elements: they are in canonical order.
+   */
+  public static boolean isFunctionList(IExpr f) {
+    return f.isList() && f.argSize() > 0;
+  }
+
+  /**
+   * The value which <code>SortBy</code> and its relatives compare for <code>element</code>:
+   * <code>f(element)</code>, or <code>{f1(element), f2(element), ...}</code> for a list of
+   * functions.
+   */
+  public static IExpr sortKey(IExpr f, IExpr element, EvalEngine engine) {
+    return isFunctionList(f)
+        ? ((IAST) f).map(g -> engine.evaluate(F.unaryAST1(g, element)))
+        : engine.evaluate(F.unaryAST1(f, element));
+  }
+
   private static class SortBy extends AbstractFunctionEvaluator {
 
     @Override
@@ -2630,19 +2659,30 @@ public class StructureFunctions {
             // sort a list of indices. after sorting, we reorder the leaves.
             // elements with the same f(x) are in the canonical order of the elements, the rules of
             // an association: SortBy({{1,"b"},{1,"a"}}, First) is {{1,"a"},{1,"b"}}
+            // SortBy(list, {f1, f2, ...}): f2 decides between elements with the same f1(x), and
+            // elements with the same values of all functions stay in the order of list
+            final boolean functionList = isFunctionList(arg2);
             IASTAppendable sortAST = F.mapRange(1, arg1.size(), i -> {
-              IExpr unary = engine.evaluate(F.unaryAST1(arg2, arg1.get(i)));
+              IExpr unary = sortKey(arg2, arg1.get(i), engine);
               IExpr element = arg1.isAssociation() ? arg1.getRule(i) : arg1.get(i);
               return F.List(unary, element, F.ZZ(i));
             });
-            if (ast.isAST3()) {
+            if (functionList) {
+              final IExpr p = ast.isAST3() ? ast.arg3() : F.NIL;
+              // the reverse order of the values, but not of the elements with equal values
+              sortAST = stableSort(sortAST, (right, left) -> reverse() //
+                  ? isBefore(left, right, p, engine)
+                  : isBefore(right, left, p, engine));
+            } else if (ast.isAST3()) {
               // SortBy(list, f, p): x before y if p(f(x), f(y)) is True, elements with equal f(x)
               // stay in the order of list
-              sortAST = stableSort(sortAST, ast.arg3(), engine);
+              final IExpr p = ast.arg3();
+              sortAST = stableSort(sortAST,
+                  (right, left) -> engine.evaluate(F.binaryAST2(p, right, left)).isTrue());
             } else {
               EvalAttributes.sort(sortAST);
             }
-            if (reverse()) {
+            if (reverse() && !functionList) {
               for (int i = 1, j = sortAST.argSize(); i < j; i++, j--) {
                 IExpr t = sortAST.get(i);
                 sortAST.set(i, sortAST.get(j));
@@ -2673,17 +2713,45 @@ public class StructureFunctions {
     }
 
     /**
-     * A stable merge sort of the <code>{f(x), x, i}</code> triples: the right element goes first
-     * only if <code>p(f(right), f(left))</code> is <code>True</code>.
+     * Whether the values <code>right</code> of <code>{f1, f2, ...}</code> are before the values
+     * <code>left</code>: the first function whose values differ decides.
+     *
+     * @param p the ordering function, or {@link F#NIL} for the canonical order
      */
-    private static IASTAppendable stableSort(IASTAppendable triples, IExpr p, EvalEngine engine) {
+    private static boolean isBefore(IExpr right, IExpr left, IExpr p, EvalEngine engine) {
+      final IAST rightValues = (IAST) right;
+      final IAST leftValues = (IAST) left;
+      for (int i = 1; i < rightValues.size(); i++) {
+        final IExpr r = rightValues.get(i);
+        final IExpr l = leftValues.get(i);
+        if (p.isNIL()) {
+          final int c = r.compareTo(l);
+          if (c != 0) {
+            return c < 0;
+          }
+        } else {
+          final boolean before = engine.evaluate(F.binaryAST2(p, r, l)).isTrue();
+          if (before != engine.evaluate(F.binaryAST2(p, l, r)).isTrue()) {
+            return before;
+          }
+        }
+      }
+      return false;
+    }
+
+    /**
+     * A stable merge sort of the <code>{f(x), x, i}</code> triples: the right element goes first
+     * only if <code>isBefore(f(right), f(left))</code>.
+     */
+    private static IASTAppendable stableSort(IASTAppendable triples,
+        BiPredicate<IExpr, IExpr> isBefore) {
       int n = triples.argSize();
       IExpr[] elements = new IExpr[n];
       for (int i = 0; i < n; i++) {
         elements[i] = triples.get(i + 1);
       }
       IExpr[] buffer = new IExpr[n];
-      mergeSort(elements, buffer, 0, n, p, engine);
+      mergeSort(elements, buffer, 0, n, isBefore);
       IASTAppendable result = F.ListAlloc(n);
       for (IExpr e : elements) {
         result.append(e);
@@ -2691,21 +2759,20 @@ public class StructureFunctions {
       return result;
     }
 
-    private static void mergeSort(IExpr[] elements, IExpr[] buffer, int from, int to, IExpr p,
-        EvalEngine engine) {
+    private static void mergeSort(IExpr[] elements, IExpr[] buffer, int from, int to,
+        BiPredicate<IExpr, IExpr> isBefore) {
       if (to - from < 2) {
         return;
       }
       int middle = (from + to) >>> 1;
-      mergeSort(elements, buffer, from, middle, p, engine);
-      mergeSort(elements, buffer, middle, to, p, engine);
+      mergeSort(elements, buffer, from, middle, isBefore);
+      mergeSort(elements, buffer, middle, to, isBefore);
       int left = from;
       int right = middle;
       int k = from;
       while (left < middle && right < to) {
         OperationSystem.checkInterrupt();
-        if (engine.evaluate(F.binaryAST2(p, elements[right].first(), elements[left].first()))
-            .isTrue()) {
+        if (isBefore.test(elements[right].first(), elements[left].first())) {
           buffer[k++] = elements[right++];
         } else {
           buffer[k++] = elements[left++];

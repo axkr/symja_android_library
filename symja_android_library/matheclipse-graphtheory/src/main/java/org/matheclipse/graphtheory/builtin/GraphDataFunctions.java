@@ -431,6 +431,15 @@ public class GraphDataFunctions {
     }
   }
 
+  /** <code>Graph({}, {})</code> with the options of the call <code>head(spec, options...)</code>. */
+  private static IExpr emptyGraph(IAST call) {
+    final IASTAppendable graph = F.ast(S.Graph, call.argSize() + 1);
+    graph.append(F.CEmptyList);
+    graph.append(F.CEmptyList);
+    graph.appendAll(call, 2, call.size());
+    return graph;
+  }
+
   private static class CompleteGraph extends AbstractFunctionOptionEvaluator {
 
     @Override
@@ -447,8 +456,8 @@ public class GraphDataFunctions {
           for (int i = 1; i < list.size(); i++) {
             partitions[i - 1] = list.get(i).toMachineInt();
             if (partitions[i - 1] <= 0) {
-              // Positive machine-sized integer expected at position `2` in `1`
-              return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
+              // Single or list of positive machine-sized integers expected at position `1` of `2`.
+              return Errors.printPositionMessage(ast.topHead(), "ilsmp", ast, 1, engine);
             }
             vertexCount += partitions[i - 1];
           }
@@ -460,7 +469,7 @@ public class GraphDataFunctions {
                 F.Rule(F.stringx("VertexPartition"), list));
           }
           return multipartiteCompleteGraph(partitions, vertexCount,
-              GraphGraphics.createOptionsList(options));
+              hasDirectedEdges(ast) || hasDirectedEdges(originalAST), GraphGraphics.createOptionsList(options));
         }
         if (!arg1.isList1()) {
           // Function `1` only implemented for `2` list arguments.
@@ -471,9 +480,13 @@ public class GraphDataFunctions {
       }
 
       int partition = arg1.toMachineInt();
-      if (partition <= 0) {
-        // Positive machine-sized integer expected at position `2` in `1`
-        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
+      // the complete graph without a vertex is the empty graph
+      if (partition < 0 || partition == 0 && ast.arg1().isList()) {
+        // Single or list of positive machine-sized integers expected at position `1` of `2`.
+        return Errors.printPositionMessage(ast.topHead(), "ilsmp", ast, 1, engine);
+      }
+      if (partition == 0) {
+        return emptyGraph(originalAST);
       }
       if (partition > Config.MAX_GRAPH_VERTICES_SIZE) {
         ASTElementLimitExceeded.throwIt(partition);
@@ -484,7 +497,8 @@ public class GraphDataFunctions {
         options[GraphGraphics.X_GRAPH_LAYOUT] = partition == 4 ? F.stringx("StarEmbedding")
             : F.list(F.stringx("CircularEmbedding"), F.Rule(F.stringx("OptimalOrder"), S.False));
       }
-      return completeGraph(partition, GraphGraphics.createOptionsList(options));
+      return completeGraph(partition, hasDirectedEdges(ast) || hasDirectedEdges(originalAST),
+          GraphGraphics.createOptionsList(options));
     }
 
     /**
@@ -493,10 +507,11 @@ public class GraphDataFunctions {
      *
      * @param partitions the sizes of the partitions
      * @param vertexCount the total number of vertices
+     * @param directed whether the edges lead from a partition to the later ones
      * @param optionsList the options of the resulting graph
      */
     private static IExpr multipartiteCompleteGraph(int[] partitions, int vertexCount,
-        IASTAppendable optionsList) {
+        boolean directed, IASTAppendable optionsList) {
       // partitionOfVertex[v] is the index of the partition the vertex `v+1` belongs to
       int[] partitionOfVertex = new int[vertexCount];
       int vertex = 0;
@@ -506,10 +521,7 @@ public class GraphDataFunctions {
         }
       }
 
-      Graph<IExpr, ExprEdge> target = GraphTypeBuilder //
-          .<IExpr, ExprEdge>undirected().allowingMultipleEdges(false).allowingSelfLoops(false) //
-          .edgeClass(ExprEdge.class) //
-          .buildGraph();
+      Graph<IExpr, ExprEdge> target = directedOrUndirected(directed);
       for (int i = 1; i <= vertexCount; i++) {
         target.addVertex(F.ZZ(i));
       }
@@ -530,7 +542,23 @@ public class GraphDataFunctions {
      * is a directed graph, then edges must always exist in both directions.
      * 
      */
-    private static IExpr completeGraph(int partition, IASTAppendable optionsList) {
+    private static IExpr completeGraph(int partition, boolean directed,
+        IASTAppendable optionsList) {
+      if (directed) {
+        // an edge in both directions between two vertices
+        Graph<IExpr, ExprEdge> target = directedOrUndirected(true);
+        for (int i = 1; i <= partition; i++) {
+          target.addVertex(F.ZZ(i));
+        }
+        for (int i = 1; i <= partition; i++) {
+          for (int j = 1; j <= partition; j++) {
+            if (i != j) {
+              target.addEdge(F.ZZ(i), F.ZZ(j));
+            }
+          }
+        }
+        return GraphExpr.newInstance(target, optionsList);
+      }
       CompleteGraphGenerator<IExpr, ExprEdge> gen =
           new CompleteGraphGenerator<IExpr, ExprEdge>(partition);
       Graph<IExpr, ExprEdge> target = GraphTypeBuilder //
@@ -629,9 +657,7 @@ public class GraphDataFunctions {
       }
 
       IASTAppendable optionsList = GraphGraphics.createOptionsList(options);
-      if (ast.exists(x -> x.isRuleAST() && x.first() == S.DirectedEdges && x.second().isTrue())
-          || originalAST.exists(
-              x -> x.isRuleAST() && x.first() == S.DirectedEdges && x.second().isTrue())) {
+      if (hasDirectedEdges(ast) || hasDirectedEdges(originalAST)) {
         return directedCycle(order, optionsList);
       }
       if (order == 1) {
@@ -697,10 +723,12 @@ public class GraphDataFunctions {
     }
   }
 
-  private static class GridGraph extends AbstractEvaluator {
+  private static class GridGraph extends AbstractFunctionOptionEvaluator {
 
     @Override
-    public IExpr evalCatched(final IAST ast, EvalEngine engine) {
+    public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
+        final EvalEngine engine, IAST originalAST) {
+      final boolean directed = hasDirectedEdges(ast) || hasDirectedEdges(originalAST);
       IExpr list = ast.arg1();
       if (list.isList2()) {
         int m = list.first().toMachineInt();
@@ -716,11 +744,13 @@ public class GraphDataFunctions {
         if ((long) m * n > Config.MAX_GRAPH_VERTICES_SIZE) {
           ASTElementLimitExceeded.throwIt((long) m * n);
         }
-        GraphExpr<ExprEdge> grid = gridGraph(engine, m, n);
-        IASTAppendable options = F.ListAlloc(1);
-        options.append(F.Rule(S.GraphLayout, F.list(F.stringx("GridEmbedding"),
-            F.Rule(F.stringx("Dimension"), F.list(F.ZZ(m), F.ZZ(n))))));
-        return GraphExpr.newInstance(grid.toData(), options);
+        if (options[GraphGraphics.X_GRAPH_LAYOUT] == S.Automatic) {
+          options[GraphGraphics.X_GRAPH_LAYOUT] = F.list(F.stringx("GridEmbedding"),
+              F.Rule(F.stringx("Dimension"), F.list(F.ZZ(m), F.ZZ(n))));
+        }
+        GraphExpr<ExprEdge> grid =
+            directed ? gridGraph(new int[] {m, n}, true) : gridGraph(engine, m, n);
+        return GraphExpr.newInstance(grid.toData(), GraphGraphics.createOptionsList(options));
       }
       if (list.isList() && list.argSize() > 0) {
         int[] dimensions = new int[list.argSize()];
@@ -736,7 +766,8 @@ public class GraphDataFunctions {
             ASTElementLimitExceeded.throwIt(size);
           }
         }
-        return gridGraph(dimensions);
+        return GraphExpr.newInstance(gridGraph(dimensions, directed).toData(),
+            GraphGraphics.createOptionsList(options));
       }
       return F.NIL;
     }
@@ -744,17 +775,14 @@ public class GraphDataFunctions {
     /**
      * The grid graph of any dimension: the vertices <code>1..n1*n2*...*nk</code> numbered with the
      * last coordinate running fastest, and an edge between vertices which differ by 1 in one
-     * coordinate.
+     * coordinate. A directed edge leads to the larger coordinate.
      */
-    private static IExpr gridGraph(int[] dimensions) {
+    private static GraphExpr<ExprEdge> gridGraph(int[] dimensions, boolean directed) {
       int size = 1;
       for (int d : dimensions) {
         size *= d;
       }
-      Graph<IExpr, ExprEdge> grid = GraphTypeBuilder //
-          .<IExpr, ExprEdge>undirected().allowingMultipleEdges(false).allowingSelfLoops(false) //
-          .edgeClass(ExprEdge.class) //
-          .buildGraph();
+      Graph<IExpr, ExprEdge> grid = directedOrUndirected(directed);
       for (int i = 1; i <= size; i++) {
         grid.addVertex(F.ZZ(i));
       }
@@ -812,6 +840,12 @@ public class GraphDataFunctions {
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_1;
     }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, GraphGraphics.defaultGraphOptionKeys(),
+          GraphGraphics.defaultGraphOptionValues());
+    }
   }
 
   private static class HypercubeGraph extends AbstractFunctionOptionEvaluator {
@@ -866,21 +900,39 @@ public class GraphDataFunctions {
     }
   }
 
+  /** Whether the option <code>DirectedEdges->True</code> is given. */
+  private static boolean hasDirectedEdges(IAST ast) {
+    return ast
+        .exists(x -> x.isRuleAST() && x.first() == S.DirectedEdges && x.second().isTrue());
+  }
+
+  /** An empty graph without loops and multiple edges. */
+  private static Graph<IExpr, ExprEdge> directedOrUndirected(boolean directed) {
+    return (directed ? GraphTypeBuilder.<IExpr, ExprEdge>directed()
+        : GraphTypeBuilder.<IExpr, ExprEdge>undirected()).allowingMultipleEdges(false)
+            .allowingSelfLoops(false).edgeClass(ExprEdge.class).buildGraph();
+  }
+
   private static class PathGraph extends AbstractFunctionOptionEvaluator {
     @Override
     public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
         final EvalEngine engine, IAST originalAST) {
       if (argSize == 1 && ast.arg1().isList()) {
         IAST list = (IAST) ast.arg1();
+        if (list.isEmpty()) {
+          return emptyGraph(originalAST);
+        }
         IASTAppendable optionsList = GraphGraphics.createOptionsList(options);
-        return pathGraph(list, optionsList);
+        return pathGraph(list, hasDirectedEdges(ast) || hasDirectedEdges(originalAST),
+            optionsList);
       }
       return F.NIL;
     }
 
-    private static IExpr pathGraph(IAST list, IASTAppendable options) {
+    private static IExpr pathGraph(IAST list, boolean directed, IASTAppendable options) {
       Graph<IExpr, ? extends IExprEdge> resultGraph =
-          new DefaultUndirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
+          directed ? new DefaultDirectedGraph<IExpr, ExprEdge>(ExprEdge.class)
+              : new DefaultUndirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
       if (list.argSize() > 0) {
         for (int i = 1; i < list.size(); i++) {
           resultGraph.addVertex(list.get(i));
@@ -1530,15 +1582,12 @@ public class GraphDataFunctions {
         ASTElementLimitExceeded.throwIt(order);
       }
       IASTAppendable optionsList = GraphGraphics.createOptionsList(options);
-      return starGraph(engine, order, optionsList);
+      return starGraph(order, hasDirectedEdges(ast) || hasDirectedEdges(originalAST), optionsList);
     }
 
-    private static IExpr starGraph(EvalEngine engine, int order, IASTAppendable options) {
-      Graph<IExpr, ExprEdge> target = GraphTypeBuilder //
-          .<IExpr, ExprEdge>undirected().allowingMultipleEdges(false).allowingSelfLoops(false) //
-          .edgeClass(ExprEdge.class) //
-          .buildGraph();
-      // JGraphT's StarGraphGenerator makes the leaves the edge sources; WMA gives 1<->k
+    private static IExpr starGraph(int order, boolean directed, IASTAppendable options) {
+      Graph<IExpr, ExprEdge> target = directedOrUndirected(directed);
+      // JGraphT's StarGraphGenerator makes the leaves the edge sources, here the hub is the source
       for (int i = 1; i <= order; i++) {
         target.addVertex(F.ZZ(i));
       }
@@ -1590,15 +1639,13 @@ public class GraphDataFunctions {
       }
       IASTAppendable optionsList = GraphGraphics.createOptionsList(options);
 
-      return wheelGraph(engine, order, optionsList);
+      return wheelGraph(order, hasDirectedEdges(ast) || hasDirectedEdges(originalAST),
+          optionsList);
     }
 
-    private IExpr wheelGraph(EvalEngine engine, int order, IASTAppendable options) {
-      // the hub is vertex 1 and the rim 2, 3, ..., order; the edges are sorted pairs
-      Graph<IExpr, ExprEdge> target = GraphTypeBuilder //
-          .<IExpr, ExprEdge>undirected().allowingMultipleEdges(false).allowingSelfLoops(false) //
-          .edgeClass(ExprEdge.class) //
-          .buildGraph();
+    private static IExpr wheelGraph(int order, boolean directed, IASTAppendable options) {
+      // the hub is vertex 1 and the rim 2, 3, ..., order; the undirected edges are sorted pairs
+      Graph<IExpr, ExprEdge> target = directedOrUndirected(directed);
       for (int i = 1; i <= order; i++) {
         target.addVertex(F.ZZ(i));
       }
@@ -1606,7 +1653,10 @@ public class GraphDataFunctions {
         target.addEdge(F.C1, F.ZZ(i));
       }
       for (int i = 2; i <= order; i++) {
-        if (i == 2) {
+        if (directed) {
+          // the rim is a cycle
+          target.addEdge(F.ZZ(i), F.ZZ(i == order ? 2 : i + 1));
+        } else if (i == 2) {
           target.addEdge(F.C2, F.C3);
           target.addEdge(F.C2, F.ZZ(order));
         } else if (i < order) {

@@ -61,11 +61,11 @@ public class ListPointPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
-    IExpr plotStyle = options[Plot3DTools.X_PLOT_STYLE];
     IExpr dataRange = options[Plot3DTools.X_DATA_RANGE];
     IExpr filling = options[Plot3DTools.X_FILLING];
     IExpr fillingStyle = options[Plot3DTools.X_FILLING_STYLE];
     IAST datasets = isMultiDataset ? listData : F.List(listData);
+    IExpr plotStyle = Plot3DTools.plotStyle(options, datasets.argSize());
 
     RegionFunctionFilter region =
         RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);

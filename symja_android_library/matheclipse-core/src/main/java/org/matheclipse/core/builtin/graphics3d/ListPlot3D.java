@@ -74,6 +74,9 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
+    if (treatAsCoordinates || !listData.forAll(ListPlot3D::isCoordinateList)) {
+      plotStyleOpt = Plot3DTools.plotStyle(options, 1);
+    }
     if (treatAsCoordinates) {
       return processCoordinateList(listData, 0, boxRatiosOpt, plotRangeOpt, meshOpt, plotStyleOpt,
           options[Plot3DTools.X_MESH_STYLE], originalAST, argSize,

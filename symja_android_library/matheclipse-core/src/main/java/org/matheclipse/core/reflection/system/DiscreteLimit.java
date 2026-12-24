@@ -3,6 +3,7 @@ package org.matheclipse.core.reflection.system;
 import java.util.ArrayList;
 import java.util.List;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -190,6 +191,11 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
       return oscillating;
     }
 
+    IExpr periodic = residueClassLimit(sequence, variable, limitPoint, engine);
+    if (periodic.isPresent()) {
+      return periodic;
+    }
+
     IExpr result = engine.evaluate(F.Limit(sequence, F.Rule(variable, limitPoint)));
     if (result.isNIL() || !result.isFree(S.Limit, true)) {
       // an unevaluated Limit(...) in the result means "not resolved" - leave the whole
@@ -200,13 +206,71 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
   }
 
   /**
+   * The limit of a sequence with <code>Mod(a*n+b, m)</code>: on every residue class of
+   * <code>n</code> these are constant. The sequence has a limit if all classes have the same.
+   *
+   * @return {@link F#NIL} if there is no such <code>Mod</code> or a limit isn't found
+   */
+  private static @AllowNIL IExpr residueClassLimit(IExpr sequence, ISymbol variable,
+      IExpr limitPoint, EvalEngine engine) {
+    final IInteger[] period = {F.C1};
+    sequence.has(x -> {
+      if (isModOfLinear(x, variable, engine)) {
+        period[0] = period[0].lcm(((IInteger) x.second()).abs());
+      }
+      return false;
+    }, false);
+    final int classes = period[0].toIntDefault();
+    if (classes <= 1 || classes > MAX_RESIDUE_CLASSES) {
+      return F.NIL;
+    }
+    IExpr result = F.NIL;
+    for (int r = 0; r < classes; r++) {
+      final IExpr residue = F.ZZ(r);
+      IExpr onClass = F.subst(sequence,
+          x -> isModOfLinear(x, variable, engine) ? F.subst(x, variable, residue) : F.NIL);
+      IExpr limit = engine.evaluate(F.Limit(onClass, F.Rule(variable, limitPoint)));
+      if (!limit.isFree(S.Limit, true)) {
+        return F.NIL;
+      }
+      if (result.isPresent() && !Limit.isSameLimit(result, limit, engine)) {
+        // infinities with symbolic directions may be the same
+        return hasUnknownDirection(result) || hasUnknownDirection(limit) ? F.NIL : S.Indeterminate;
+      }
+      result = limit;
+    }
+    return result;
+  }
+
+  /** Whether the limit is an infinity with a symbol in its direction, like <code>a*Infinity</code>. */
+  private static boolean hasUnknownDirection(IExpr limit) {
+    return !limit.isFree(x -> x.isDirectedInfinity(), false)
+        && !limit.isFree(x -> x.isVariable(), false);
+  }
+
+  private static final int MAX_RESIDUE_CLASSES = 60;
+
+  /** Whether <code>expr</code> is <code>Mod(a*n+b, m)</code> with integers and a positive m. */
+  private static boolean isModOfLinear(IExpr expr, ISymbol variable, EvalEngine engine) {
+    if (!expr.isAST(S.Mod, 3) || !expr.second().isInteger() || !expr.second().isPositive()
+        || expr.first().isFree(variable, true)) {
+      return false;
+    }
+    return engine.evaluate(F.D(expr.first(), variable)).isInteger()
+        && engine.evaluate(F.subst(expr.first(), variable, F.C0)).isInteger();
+  }
+
+  /**
    * Collapse trigonometric functions whose argument is an integer multiple of <code>Pi</code> times
-   * the limit variable. Only valid because the limit variable runs through the integers.
+   * the limit variable, and powers of roots of unity with a constant value. Only valid because the limit variable runs through the integers.
    *
    * @return {@link F#NIL} if nothing was rewritten
    */
   private static IExpr rewriteIntegerPeriodic(IExpr expr, ISymbol variable, EvalEngine engine) {
     return expr.replaceAll(x -> {
+      if (x.isPower() && x.base().isNumber() && !x.exponent().isFree(variable, true)) {
+        return constantPower(x, variable, engine);
+      }
       if (!x.isAST1() || !x.isFunctionID(ID.Sin, ID.Cos, ID.Tan)) {
         return F.NIL;
       }
@@ -230,6 +294,19 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
           return F.NIL;
       }
     });
+  }
+
+  /**
+   * A power <code>base^(a*n+b)</code> with <code>base^a == 1</code> is the constant
+   * <code>base^b</code> for all integers <code>n</code>, like <code>(-1)^(2*n)</code>.
+   */
+  private static @AllowNIL IExpr constantPower(IExpr power, ISymbol variable, EvalEngine engine) {
+    final IExpr slope = engine.evaluate(F.D(power.exponent(), variable));
+    if (!slope.isInteger() || !engine.evaluate(F.Power(power.base(), slope)).isOne()) {
+      return F.NIL;
+    }
+    return engine
+        .evaluate(F.Power(power.base(), F.subst(power.exponent(), variable, F.C0)));
   }
 
   /**

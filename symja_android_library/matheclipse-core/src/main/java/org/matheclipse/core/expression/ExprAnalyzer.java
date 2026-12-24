@@ -5,6 +5,7 @@ import java.util.Set;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.util.InverseFunctionExpander;
 import org.matheclipse.core.generic.Predicates;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -516,6 +517,18 @@ public class ExprAnalyzer implements Comparable<ExprAnalyzer> {
       if (functionToInvert.isFunctionID(ID.ArcCos, ID.ArcCot, ID.ArcSin, ID.ArcTan, ID.Cos, ID.Cosh,
           ID.Cot, ID.Coth, ID.Csc, ID.Csch, ID.Log, ID.Sec, ID.Sech, ID.Sin, ID.Sinh, ID.Tan,
           ID.Tanh)) {
+        final int headID = functionToInvert.headID();
+        if (fListOfVariables.argSize() == 1
+            && InverseFunctionExpander.isPeriodicFunction(headID)) {
+          IExpr[] linear = arg1.linear(fListOfVariables.arg1());
+          if (linear != null && linear[1].isNegativeResult()) {
+            // Sin(Pi/4-x) == y as Sin(x-Pi/4) == -y, so that the families are x0+2*Pi*C(1)
+            arg1 = fEngine.evaluate(F.Expand(F.Negate(arg1)));
+            if (!InverseFunctionExpander.isEvenPeriodicFunction(headID)) {
+              numericPart = F.Negate(numericPart);
+            }
+          }
+        }
         // return dummy placeholder function
         return fEngine
             .evaluate(F.Subtract(arg1, $InverseFunction((IBuiltInSymbol) functionToInvert.head(),

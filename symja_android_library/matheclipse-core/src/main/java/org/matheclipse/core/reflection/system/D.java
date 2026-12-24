@@ -21,7 +21,9 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.InterpolatingFunctionExpr;
+import org.matheclipse.core.expression.data.ParametricFunctionExpr;
 import org.matheclipse.core.generic.BinaryBindIth1st;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
@@ -390,7 +392,8 @@ public class D extends AbstractFunctionOptionEvaluator {
    * @return
    */
   private static boolean isFunctionHead(IExpr head, IExpr x) {
-    if (head.isSymbol() || head instanceof InterpolatingFunctionExpr) {
+    if (head.isSymbol() || head instanceof InterpolatingFunctionExpr
+        || head instanceof ParametricFunctionExpr) {
       return true;
     }
     // D(f(a)[x], x) -> Derivative(1)[f(a)][x]; an operator Derivative(n)[f] applied to the wrong
@@ -427,6 +430,11 @@ public class D extends AbstractFunctionOptionEvaluator {
     IASTAppendable derivativeAST = F.ast(derivativeHead2, args.size());
     derivativeAST.appendArgs(args.size(), i -> args.get(i));
     return derivativeAST;
+  }
+
+  private static boolean isInequality(IExpr expr) {
+    return expr.isAST(S.Greater) || expr.isAST(S.GreaterEqual) || expr.isAST(S.Less)
+        || expr.isAST(S.LessEqual) || expr.isAST(S.Unequal) || expr.isAST(S.Inequality);
   }
 
   @Override
@@ -520,6 +528,11 @@ public class D extends AbstractFunctionOptionEvaluator {
         return Errors.printMessage(ast.topHead(), "ivar", F.list(x), engine);
       }
 
+      if (isInequality(fx) && !fx.isFree(x.isList() ? x.first() : x, true)) {
+        // the derivative of a truth value isn't defined, only the one of order 0
+        return x.isList2() && x.second().isZero() && isDerivativeVariable(x.first()) ? fx : F.NIL;
+      }
+
       if (fx.isInactiveFunction(S.Integrate) && fx.argSize() >= 2 && isDerivativeVariable(x)) {
         return inactiveIntegrate((IAST) fx, x, engine);
       }
@@ -528,6 +541,15 @@ public class D extends AbstractFunctionOptionEvaluator {
         IAST list = (IAST) fx;
         // thread over first list
         return list.mapThreadEvaled(engine, F.ListAlloc(list.size()), ast, 1);
+      }
+
+      if (fx.isSparseArray()) {
+        if (x.isList() && x.first().isList()) {
+          // the gradient adds a dimension
+          return F.D(fx.normal(false), x);
+        }
+        final IExpr variable = x;
+        return ((SparseArrayExpr) fx).map(element -> engine.evaluate(F.D(element, variable)));
       }
 
       if (fx.isAST(S.Indexed, 3) && !fx.first().isList() && isDerivativeVariable(x)
@@ -616,7 +638,12 @@ public class D extends AbstractFunctionOptionEvaluator {
               final IExpr v = x;
               IASTAppendable[] filter = timesAST.filter(m -> m.isFree(v));
               if (filter[0].size() > 1) {
-                return F.Times(filter[0], F.D(filter[1], xList));
+                if (n > 0 && filter[1].isEmpty()) {
+                  return F.C0;
+                }
+                IExpr derivative = engine.evaluate(F.D(filter[1], xList));
+                // an inexact constant factor keeps the zero exact
+                return derivative.isZero() ? derivative : F.Times(filter[0], derivative);
               }
               int binomialArg1 = n + k - 1;
               if (binomialArg1 < 0) {
@@ -993,6 +1020,10 @@ public class D extends AbstractFunctionOptionEvaluator {
                 // function
                 IExpr rootSumResult = engine.evaluate(F.RootSum(f, newForm));
                 return engine.addEvaluatedTraceStep(ast, rootSumResult, "RootSumRule");
+              }
+              IExpr moved = RootSum.derivativeWithRoots(f, form, x, engine);
+              if (moved.isPresent()) {
+                return engine.addEvaluatedTraceStep(ast, moved, "RootSumRule");
               }
             }
             break;
@@ -1462,6 +1493,20 @@ public class D extends AbstractFunctionOptionEvaluator {
     return condition;
   }
 
+  /** Whether <code>expr</code> is a pure function <code>body&amp;</code> with slots of its own. */
+  private static boolean isSlotScope(IExpr expr) {
+    return expr.isAST(S.Function) && (expr.argSize() == 1 || expr.first().equals(S.Null));
+  }
+
+  /**
+   * Replace the <code>slot</code> of the pure function <code>expr</code> is the body of. The slots
+   * of a pure function inside of <code>expr</code>, like the one of
+   * <code>Root(#^5-#-1&amp;, 1)</code>, belong to that one and stay.
+   */
+  private static IExpr replaceSlot(IExpr expr, IExpr slot, ISymbol parameter) {
+    return F.subst(expr, e -> e.equals(slot) ? parameter : isSlotScope(e) ? e : F.NIL);
+  }
+
   /**
    * The derivative of a <code>Piecewise</code> function whose conditions are comparisons of the
    * differentiation variable <code>x</code> only. A piece holds where its condition is true and the
@@ -1473,6 +1518,22 @@ public class D extends AbstractFunctionOptionEvaluator {
    */
   private static IExpr dPiecewiseReduced(IAST list, IExpr defaultValue, IExpr x, IAST ast,
       EvalEngine engine) {
+    if (x.isAST(S.Slot, 2)) {
+      // the regions are reduced for a symbol, not for the parameter of a pure function
+      ISymbol parameter = F.Dummy("x");
+      IExpr reduced = dPiecewiseReduced((IAST) replaceSlot(list, x, parameter),
+          replaceSlot(defaultValue, x, parameter), parameter,
+          (IAST) replaceSlot(ast, x, parameter), engine);
+      if (reduced.isNIL()) {
+        return F.NIL;
+      }
+      reduced = engine.evaluate(reduced);
+      if (reduced.has(e -> isSlotScope(e) && !e.isFree(parameter, true), true)) {
+        // the slot would become the parameter of the inner function
+        return F.NIL;
+      }
+      return F.subst(reduced, parameter, x);
+    }
     IAST variableList = F.list(x);
     for (int i = 1; i < list.size(); i++) {
       if (!list.get(i).isList2() || list.get(i).second().has(S.Unequal)

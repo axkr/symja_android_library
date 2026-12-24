@@ -1,7 +1,6 @@
 package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
-import org.apfloat.ApcomplexMath;
 import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.parser.client.ParserConfig;
@@ -97,7 +96,7 @@ public class EllipticIntegrals {
       S.DedekindEta.setEvaluator(new NumericFunction1(ApcomplexThetaMath::dedekindEta, false));
       S.EllipticNomeQ.setEvaluator(new NumericFunction1(ApcomplexThetaMath::ellipticNomeQ, true));
       S.ModularLambda.setEvaluator(new NumericFunction1(ApcomplexThetaMath::modularLambda, false));
-      S.RiemannSiegelZ.setEvaluator(new NumericFunction1(ApfloatFunctions::riemannSiegelZ, true));
+      S.RiemannSiegelZ.setEvaluator(new RiemannSiegelZ());
 
       S.WeierstrassHalfPeriods.setEvaluator(new WeierstrassHalfPeriods());
       S.WeierstrassInvariants.setEvaluator(new WeierstrassInvariants());
@@ -248,6 +247,9 @@ public class EllipticIntegrals {
       }
       if (y.isZero()) {
         return F.CComplexInfinity;
+      }
+      if (x.isDirectedInfinity() != y.isDirectedInfinity()) {
+        return F.C0;
       }
 
       if (engine.isNumericMode()) {
@@ -1641,49 +1643,9 @@ public class EllipticIntegrals {
   /**
    * <code>EllipticThetaPrime(a, z, q)</code> is the derivative of <code>EllipticTheta(a, z, q)</code>
    * with respect to <code>z</code>, and <code>EllipticThetaPrime(a, q)</code> its value at
-   * <code>z=0</code>. Numbers are summed termwise.
+   * <code>z=0</code>.
    */
   private static class EllipticThetaPrime extends AbstractFunctionEvaluator {
-
-    /** The largest number of terms, for a nome next to the unit circle. */
-    private static final int MAX_TERMS = 5000;
-
-    /**
-     * The series of the derivative: <code>2*Sum((-1)^n*m*q^(m^2/4)*Cos(m*z))</code> with
-     * <code>m=2n+1</code> for <code>a=1</code>, <code>-2*Sum(m*q^(m^2/4)*Sin(m*z))</code> for
-     * <code>a=2</code>, and with <code>m=2n</code>, <code>n&gt;=1</code>, the sums of the same
-     * forms with <code>Sin</code> for <code>a=3,4</code>.
-     *
-     * @return <code>null</code> if the series doesn't converge in time
-     */
-    private static Apcomplex series(int a, Apcomplex z, Apcomplex q, int digits,
-        EvalEngine engine) {
-      double logQ = Math.log(ApcomplexMath.abs(q).doubleValue());
-      if (!(logQ < 0.0)) {
-        return null;
-      }
-      double growth = Math.abs(z.imag().doubleValue());
-      org.apfloat.FixedPrecisionApcomplexHelper h =
-          new org.apfloat.FixedPrecisionApcomplexHelper(digits);
-      boolean half = a <= 2;
-      boolean alternating = a == 1 || a == 4;
-      Apcomplex front = half ? h.pow(q, new Apfloat("0.25", digits)) : Apcomplex.ONE;
-      Apcomplex sum = Apcomplex.ZERO;
-      for (long n = half ? 0L : 1L; n < MAX_TERMS; n++) {
-        engine.checkTimeLimit();
-        long m = half ? 2L * n + 1L : 2L * n;
-        long power = half ? n * (n + 1L) : n * n;
-        Apfloat factor = new Apfloat(m, digits);
-        Apcomplex angle = h.multiply(factor, z);
-        Apcomplex term = h.multiply(h.multiply(factor, h.multiply(front, h.pow(q, power))),
-            a == 1 ? h.cos(angle) : h.sin(angle));
-        sum = alternating && (n & 1) != 0 ? h.subtract(sum, term) : h.add(sum, term);
-        if ((power * logQ + growth * m) / Math.log(10.0) < -digits - 5.0) {
-          return h.multiply(new Apfloat(a == 1 ? 2L : -2L, digits), sum);
-        }
-      }
-      return null;
-    }
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
@@ -1700,10 +1662,9 @@ public class EllipticIntegrals {
       final boolean arbitrary = isArbitraryTheta(z, q, engine);
       final int digits = WorkingPrecision.digits(arbitrary, engine);
       try {
-        Apcomplex value = series(a, WorkingPrecision.apcomplex(z, digits),
-            WorkingPrecision.apcomplex(q, digits), digits, engine);
-        return value == null ? F.NIL
-            : WorkingPrecision.toNumber(value, value.imag().signum() == 0, arbitrary);
+        Apcomplex value = ApcomplexThetaMath.ellipticThetaPrime(a,
+            WorkingPrecision.apcomplex(z, digits), WorkingPrecision.apcomplex(q, digits));
+        return WorkingPrecision.toNumber(value, value.imag().signum() == 0, arbitrary);
       } catch (ArithmeticException | ApfloatRuntimeException ex) {
         Errors.rethrowsInterruptException(ex);
         return F.NIL;
@@ -2307,11 +2268,21 @@ public class EllipticIntegrals {
    * at the precision of the engine by one routine.
    */
   private static class NumericFunction1 extends AbstractFunctionEvaluator {
-    private final java.util.function.UnaryOperator<Apcomplex> function;
+    private final java.util.function.BiFunction<Apcomplex, Integer, Apcomplex> function;
     private final boolean realResult;
 
     /** @param realResult whether a real argument gives a real result */
     NumericFunction1(java.util.function.UnaryOperator<Apcomplex> function, boolean realResult) {
+      this((z, digits) -> function.apply(z), realResult);
+    }
+
+    /**
+     * @param function a function of the argument and the digits of the result, for a function with
+     *        an inexact value at the exact <code>0</code>
+     * @param realResult whether a real argument gives a real result
+     */
+    NumericFunction1(java.util.function.BiFunction<Apcomplex, Integer, Apcomplex> function,
+        boolean realResult) {
       this.function = function;
       this.realResult = realResult;
     }
@@ -2329,7 +2300,7 @@ public class EllipticIntegrals {
       }
       final int digits = WorkingPrecision.digits(arbitrary, engine);
       try {
-        Apcomplex value = function.apply(WorkingPrecision.apcomplex(z, digits));
+        Apcomplex value = function.apply(WorkingPrecision.apcomplex(z, digits), digits);
         final boolean real = value.imag().signum() == 0 || (realResult && z.isReal());
         return WorkingPrecision.toNumber(value, real, arbitrary);
       } catch (ArithmeticException | ApfloatRuntimeException ex) {
@@ -2347,6 +2318,23 @@ public class EllipticIntegrals {
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.LISTABLE, Attribute.NUMERICFUNCTION);
       super.setUp(newSymbol);
+    }
+  }
+
+  /** The Riemann-Siegel function <code>Exp(I*RiemannSiegelTheta(t))*Zeta(1/2+I*t)</code>. */
+  private static final class RiemannSiegelZ extends NumericFunction1 {
+    RiemannSiegelZ() {
+      super((t, digits) -> ApfloatFunctions.riemannSiegelZ(t, digits), true);
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      IExpr t = ast.arg1();
+      if (t.isExactNumber() && t.isZero()) {
+        // RiemannSiegelTheta(0) == 0
+        return F.Zeta(F.C1D2);
+      }
+      return super.evaluate(ast, engine);
     }
   }
 

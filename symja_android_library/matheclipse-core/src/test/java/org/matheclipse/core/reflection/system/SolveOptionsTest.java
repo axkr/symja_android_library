@@ -196,12 +196,9 @@ public class SolveOptionsTest extends ExprEvaluatorTestCase {
     // the option adds to the assumptions the engine already carries
     check("Assuming(a > 0, Solve(x^2 == a, x))", //
         "{{x->-Sqrt(a)},{x->Sqrt(a)}}");
-    // TODO an explicit `Reals` domain replaces the surrounding `Assuming(...)` instead of adding to
-    // it, so the assumption is lost here and the condition of the real roots is given - the
-    // `Assumptions` option is the way to combine both
+    // the domain `Reals` of the variable adds to the surrounding `Assuming(...)`, too
     check("Assuming(a > 0, Solve(x^2 == a, x, Reals))", //
-        "{{x->ConditionalExpression(-Sqrt(a),a>=0)},{x->ConditionalExpression(Sqrt(a),a>=\n"
-            + "0)}}");
+        "{{x->-Sqrt(a)},{x->Sqrt(a)}}");
     // Automatic and True are the "no extra assumption" values
     check("Solve(x^2 == a, x, Reals, Assumptions -> Automatic)", //
         "{{x->ConditionalExpression(-Sqrt(a),a>=0)},{x->ConditionalExpression(Sqrt(a),a>=\n"

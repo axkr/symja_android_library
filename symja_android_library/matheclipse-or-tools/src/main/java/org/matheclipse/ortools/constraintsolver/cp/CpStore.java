@@ -56,6 +56,9 @@ public final class CpStore {
 
   private Propagator running;
 
+  /** Whether the running propagator changed one of its own variables. */
+  private boolean runningChanged;
+
   /** Number of failures raised by {@link #propagate()} and searches. */
   public long failures;
 
@@ -178,12 +181,16 @@ public final class CpStore {
       Propagator p = w[i];
       if (p != running) {
         enqueue(p);
+      } else {
+        runningChanged = true;
       }
     }
   }
 
   /**
-   * Runs the queued propagators until the fixpoint.
+   * Runs the queued propagators until the fixpoint. A propagator isn't queued again by its own
+   * changes, except when they bind its last variables: a variable may occur several times in a
+   * constraint, and then only the next run checks the complete assignment.
    *
    * @throws CpFail if a domain becomes empty; the queue is emptied in that case
    */
@@ -196,9 +203,13 @@ public final class CpStore {
         queueSize--;
         p.inQueue = false;
         running = p;
+        runningChanged = false;
         propagations++;
         p.propagate();
         running = null;
+        if (runningChanged && p.allBound()) {
+          enqueue(p);
+        }
       }
     } catch (CpFail fail) {
       running = null;

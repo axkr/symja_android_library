@@ -370,7 +370,7 @@ public class ReduceTest extends ExprEvaluatorTestCase {
             + "3+2*Sqrt(2))^C(1))/(2*Sqrt(2)))");
     // so does a parabola
     check("Reduce(x^2 == y, {x, y}, Integers)", //
-        "Reduce(x^2==y,{x,y},Integers)");
+        "y==x^2");
     // a degenerate pair of lines
     check("Reduce(x*y == 0, {x, y}, Integers)", //
         "x==0||y==0");
@@ -901,8 +901,9 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     // not reduced: no rewritten form is returned instead
     check("Reduce(Sqrt(x) > Sin(x), x, Reals)", //
         "Sqrt(x)>Sin(x)");
+    // t^3-t-1==0 for t==Sqrt(x)
     check("Reduce(Sqrt(x) > x^(3/2) - 1, x, Reals)", //
-        "Sqrt(x)>-1+x^(3/2)");
+        "x>=0&&x<2/3+(25/2+3/2*Sqrt(69))^(1/3)/3+2^(1/3)/(3*(25+3*Sqrt(69))^(1/3))");
   }
 
   /**
@@ -1106,9 +1107,9 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "x>0&&x<2*Pi");
     check("Reduce(x^2 < 1 && Sin(x) > 0, x)", //
         "x>0&&x<1");
-    // a pole is a sign change which isn't a zero, so a pole bearing head isn't decided this way
+    // a pole is a sign change which isn't a zero, and no solution
     check("Reduce(Tan(x) > 1 && 0 < x < 2*Pi, x)", //
-        "x>0&&x<2*Pi&&Tan(x)>1");
+        "(x>Pi/4&&x<Pi/2)||(x>5/4*Pi&&x<3/2*Pi)");
   }
 
   /** An inequality whose two sides never meet is decided by the range of the function. */
@@ -1537,9 +1538,15 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "False");
     check("Reduce(Floor(x) < 2 && x > 0, x, Reals)", //
         "x>0&&x<2");
-    // the variable occurs outside of the kernel
+    // the variable occurs outside of the kernel: 2*Floor(x)<=3 and 2*Floor(x)>2
     check("Reduce(Floor(x) + x == 3, x, Reals)", //
-        "x+Floor(x)==3");
+        "False");
+    check("Reduce(Floor(x) + x == 7, x, Reals)", //
+        "False");
+    check("Reduce(2*Floor(x) == x + 2, x, Reals)", //
+        "x==2");
+    check("Reduce(Floor(x) + 1 > x^2, x, Reals)", //
+        "x>=0&&x<Sqrt(2)");
   }
 
   /** As in Mathematica the assumptions of the caller are not a condition of the reduction. */
@@ -1981,9 +1988,9 @@ public class ReduceTest extends ExprEvaluatorTestCase {
   @Tag(TestTags.SLOW)
   public void testReduceGroebnerTriangularSets() {
     check("Reduce(x^2 + y*z == 1 && y^2 + x*z == 1 && z^2 + x*y == 1, {x, y, z})", //
-        "(x==1&&y==0&&z==1)||(x==1&&y==1&&z==0)||(x==0&&y==-1&&z==-1)||(x==0&&y==1&&z==1)||(x==-\n"
-            + "1&&y==-1&&z==0)||(x==-1&&y==0&&z==-1)||(x==-1/Sqrt(2)&&y==-1/Sqrt(2)&&z==-1/Sqrt(\n"
-            + "2))||(x==1/Sqrt(2)&&y==1/Sqrt(2)&&z==1/Sqrt(2))");
+        "(x==-1&&y==-1&&z==0)||(x==1&&y==1&&z==0)||(x==-1/Sqrt(2)&&y==-1/Sqrt(2)&&z==-1/Sqrt(\n"
+            + "2))||(x==1/Sqrt(2)&&y==1/Sqrt(2)&&z==1/Sqrt(2))||(x==0&&y==-1&&z==-1)||(x==0&&y==\n"
+            + "1&&z==1)||(x==-1&&y==0&&z==-1)||(x==1&&y==0&&z==1)");
     check("Reduce(x^3 + y^3 + x*y == 1 && x^2*y + x*y^2 == 2 && x == y, {x, y})", //
         "False");
     // a multiple solution is one branch
@@ -2108,11 +2115,11 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "x==1&&y==1");
     // x==0 is no point of the domain of E^(1/x)
     check("Reduce(E^(1/x) > -1, x, Reals)", //
-        "E^(1/x)>-1");
+        "x<0||x>0");
     check("Reduce(ArcTan(Sqrt(x)) < 2, x, Reals)", //
-        "ArcTan(Sqrt(x))<2");
+        "x>=0");
     check("Reduce(x*E^(1/x) == 0, x, Reals)", //
-        "E^(1/x)*x==0");
+        "False");
     // x is real, the argument of Abs is not
     check("Reduce(Abs(x - 2*I) <= 3 && x > 0, x)", //
         "Reduce(Abs(-I*2+x)<=3&&x>0,x)");
@@ -2341,8 +2348,110 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "(C(1)∈Integers&&x==1+2*C(1)&&y==-1-C(1))||(C(1)∈Integers&&x==1+2*C(1)&&y==-C(1))");
     check("Reduce(u*v*w==0, {u,v,w}, Integers)", //
         "u==0||v==0||w==0");
-    // a circle is no line
+    // a line and the points of a circle
     check("Reduce((x-y)*(x^2+y^2-13)==0, {x,y}, Integers)", //
-        "Reduce((x-y)*(-13+x^2+y^2)==0,{x,y},Integers)");
+        "(x==-3&&y==-2)||(x==-3&&y==2)||(x==-2&&y==-3)||(x==-2&&y==3)||(x==2&&y==-3)||(x==\n"
+            + "2&&y==3)||(x==3&&y==-2)||(x==3&&y==2)||(C(1)∈Integers&&x==C(1)&&y==C(1))");
+  }
+
+  @Test
+  public void testReduceQuadraticInequalityWithParameter() {
+    // the sign of the parameter decides
+    check("Reduce(x^2>=a+1,x,Reals)", //
+        "a<=-1||(a>-1&&(x<=-Sqrt(1+a)||x>=Sqrt(1+a)))");
+  }
+
+  @Test
+  public void testReduceLambertEquation() {
+    // the real branches of ProductLog
+    check("Reduce(3^x+x==10,x,Reals)", //
+        "x==10-ProductLog(59049*Log(3))/Log(3)");
+    check("Reduce(3^x==x^3,x,Reals)", //
+        "x==(-3*ProductLog(-Log(3)/3))/Log(3)||x==3");
+    check("Reduce(x^2+2*Log(x)==5,x,Reals)", //
+        "x==E^(5/2-ProductLog(E^5)/2)");
+    check("Reduce(E^x^2==-2,x,Reals)", //
+        "False");
+  }
+
+  @Test
+  public void testReduceFloorRelation() {
+    // finitely many values of the floor are reduced one by one
+    check("Reduce(Ceiling(x)==x^2,x,Reals)", //
+        "x==0||x==1||x==Sqrt(2)");
+    check("Reduce(Floor(x)+2*x>3,x,Reals)", //
+        "x>1");
+    check("Reduce(Floor(x)-2*x>=3,x,Reals)", //
+        "x==-3||x<=-7/2");
+    check("Reduce(Floor(2*x+1)+x<=1/2,x,Reals)", //
+        "x<0");
+  }
+
+  @Test
+  public void testReduceUnequalRelation() {
+    // every value but the roots
+    check("Reduce(x*y!=3,{x,y})", //
+        "x==0||(x!=0&&y!=3/x)");
+    check("Reduce(x^2!=5,x)", //
+        "x!=-Sqrt(5)&&x!=Sqrt(5)");
+  }
+
+  @Test
+  public void testReduceSystemWithVanishingCoefficient() {
+    // x==-2 makes the first equation hold for every y and z
+    check("Reduce((y+z)*(x+2)==0&&y*z-x==0,{x,y,z})", //
+        "(x!=-2&&y==Sqrt(-2*x-x^2)/Sqrt(2+x)&&z==(x*Sqrt(2+x))/Sqrt(-2*x-x^2)&&(-2*x-x^2)"
+            + "/Sqrt(\n"
+            + "2+x)!=0)||(x!=-2&&y==-Sqrt(-2*x-x^2)/Sqrt(2+x)&&z==(-x*Sqrt(2+x))/Sqrt(-2*x-x^2)"
+            + "&&(-\n"
+            + "2*x-x^2)/Sqrt(2+x)!=0)||(x==-2&&y!=0&&z==-2/y)||(x==0&&y==0&&z==0)");
+  }
+
+  @Test
+  public void testReduceSeveralRadicalTerms() {
+    // the roots of the resultant are tested with the principal values
+    check("Reduce(Sqrt(x+6)+x==6,x)", //
+        "x==3");
+    check("Reduce(Sqrt(3*x+1)-Sqrt(x)==1,x)", //
+        "x==0||x==1");
+    check("Reduce(Sqrt(2*x+7)+Abs(x)==4,x,Reals)", //
+        "x==-3||x==1");
+    check("Reduce(Sqrt(x^2)==-x,x,Reals)", //
+        "x<=0");
+    check("Reduce(Sqrt(x+2)==x&&x>3,x)", //
+        "False");
+    check("Reduce(Sqrt(x+1)+x==a,x,Reals)", //
+        "a>=-1&&x==1/2*(1+2*a)-Sqrt(5+4*a)/2");
+  }
+
+  @Test
+  public void testReduceTranscendentalAlternatives() {
+    // each case is reduced on its own
+    check("Reduce((x>-2&&Log(x)==2)||(x<-2&&Log(x)==1),x,Reals)", //
+        "x==E^2");
+  }
+
+  @Test
+  public void testReduceIntegersWithIrrationalCoefficients() {
+    // the rational and the irrational part vanish separately
+    check("Reduce(x^2+Pi*y==4,{x,y},Integers)", //
+        "(x==-2&&y==0)||(x==2&&y==0)");
+    check("Reduce(x+Sqrt(2)*y==3-2*Sqrt(2),{x,y},Integers)", //
+        "x==3&&y==-2");
+  }
+
+  @Test
+  public void testReduceIntegersByDivisibility() {
+    // 1-y^2 divides 20*y-7, y+1 divides y^2+3 and therefore 4
+    check("Reduce((1-y^2)*x+20*y-7==0,{x,y},Integers)", //
+        "(x==7&&y==0)||(x==11&&y==2)");
+    check("Reduce(x*y+x==y^2+3,{x,y},Integers)", //
+        "(x==-7&&y==-5)||(x==-7&&y==-2)||(x==-6&&y==-3)||(x==2&&y==1)||(x==3&&y==0)||(x==\n"
+            + "3&&y==3)");
+    // y==2 makes the coefficient of x and the other terms zero
+    check("Reduce((y^2-4)*x==y-2,{x,y},Integers)", //
+        "(x==-1&&y==-3)||(x==1&&y==-1)||y==2");
+    check("Reduce(x*y+z==12&&x+y*z==9,{x,y,z},Integers)", //
+        "(x==-11&&y==-2&&z==-10)||(x==5&&y==2&&z==2)||(x==9&&y==0&&z==12)");
   }
 }

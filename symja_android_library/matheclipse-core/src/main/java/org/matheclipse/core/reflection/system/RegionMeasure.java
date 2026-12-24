@@ -55,7 +55,8 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
       }
     }
     if (ast.isAST2()) {
-      int regionDimension = RegionDimension.getRegionDimension(arg1);
+      int regionDimension = Area.isFlatTriangle(arg1, engine) ? 1
+          : RegionDimension.getRegionDimension(arg1);
       if (regionDimension < 0) {
         return F.NIL;
       }
@@ -87,6 +88,25 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
     return measure;
   }
 
+  /** The length of the segment which a triangle with its corners on a line is. */
+  static @AllowNIL IExpr flatTriangleLength(IAST triangle, EvalEngine engine) {
+    // the way around the corners goes there and back
+    final IExpr around = RegionPrimitives.polygonPerimeter((IAST) triangle.arg1(), engine);
+    return around.isPresent() ? engine.evaluate(F.Times(F.C1D2, around)) : F.NIL;
+  }
+
+  /** The total length of the parts of an interval. */
+  private static @AllowNIL IExpr intervalMeasure(IAST interval, EvalEngine engine) {
+    IASTAppendable lengths = F.PlusAlloc(interval.argSize());
+    for (IExpr part : interval) {
+      if (!part.isList2()) {
+        return F.NIL;
+      }
+      lengths.append(F.Subtract(part.second(), part.first()));
+    }
+    return interval.argSize() == 0 ? F.NIL : engine.evaluate(lengths);
+  }
+
   private IExpr evaluateMeasure(IExpr arg1, EvalEngine engine) {
 
     if (arg1.isAST()) {
@@ -100,6 +120,8 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
             return pointMeasure(reg, engine);
           case ID.Line:
             return lineMeasure(reg, engine);
+          case ID.Interval:
+            return intervalMeasure(reg, engine);
           case ID.Circle:
             return circleMeasure(reg, engine);
           case ID.Disk:
@@ -112,8 +134,7 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
               return F.C1D2;
             IExpr area = S.Area.of(engine, reg);
             if (area == S.Undefined) {
-              // the corners lie on a line
-              return F.C0;
+              return flatTriangleLength(reg, engine);
             }
             return area.isPresent() ? area : F.NIL;
           case ID.Polygon:

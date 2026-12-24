@@ -825,7 +825,9 @@ public class AssociationFunctions {
       return F.NIL;
     }
 
-    private static @AllowNIL IExpr associationThread(ISymbol symbol, IExpr arg1, IExpr arg2) {
+    private static @AllowNIL IExpr associationThread(ISymbol symbol, IExpr keys, IExpr values) {
+      final IExpr arg1 = keys.isSparseArray() ? keys.normal(false) : keys;
+      final IExpr arg2 = values.isSparseArray() ? values.normal(false) : values;
       if (arg1.isList() && arg2.isList()) {
         if (arg1.size() == arg2.size()) {
           final IAST list1 = (IAST) arg1;

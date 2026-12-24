@@ -21,8 +21,11 @@
  * No dependencies: Node 22+ has fetch and a global WebSocket.
  *
  * usage: node cdp-bench.mjs --profile <throw-away dir> [--port 9333] [--rounds 3] [--warmup 1]
- *          [--url <spike URL without loader>] [--loaders 5.0,20261119_3844] [--out results.json]
- *          [--chrome <path to Chrome binary>]
+ *          [--url <spike URL without loader>] [--loaders 5.1,5.1+preload,5.1+wasmgc]
+ *          [--out results.json] [--chrome <path to Chrome binary>]
+ *
+ * A loader is a build name, optionally followed by +wasmgc (CheerpJ's WasmGC engine) and +preload
+ * (the recorded runtime parts; needs a site with /kernel-preload.json, see build-notebook-site.sh).
  */
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -31,8 +34,8 @@ import fs from 'node:fs';
 const opt = {
   chrome: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   port: 9333, rounds: 3, warmup: 1, profile: null, out: null,
-  url: 'https://symja-web.duytranle-it.workers.dev/spike?version=17&auto=1&jars=static&jarcache=api',
-  loaders: ['5.0', '20261119_3844'],
+  url: 'http://localhost:8787/spike.html?version=21&auto=1&jars=static&jarcache=api',
+  loaders: ['20261119_3844', '5.1'],
 };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
@@ -142,7 +145,8 @@ function median(v) { const s = [...v].sort((a, b) => a - b); const n = s.length;
  */
 async function runOnce(cdp, loader, label) {
   const load = topSample();
-  const url = opt.url + '&loader=' + encodeURIComponent(loader);
+  const [build, ...flags] = loader.split('+');
+  const url = opt.url + '&loader=' + encodeURIComponent(build) + flags.map((f) => '&' + f + '=1').join('');
   const t0 = Date.now();
   await cdp.send('Page.navigate', { url });
   let r = { ready: false };
@@ -197,7 +201,7 @@ try {
   // Summary: median (min-max) per loader for runLibrary, init and each benchmark.
   const names = ['1+1', 'D', 'Int x^2Sin', 'Int 1/(x^3+1)', 'Factor', 'Solve', 'Expand', 'N(Pi,200)', 'Eigen', 'FactorInt', 'Plot SVG'];
   console.log('\n| metric | ' + opt.loaders.join(' | ') + ' |\n|---|' + opt.loaders.map(() => '---|').join(''));
-  const rows = [['runLibrary', (x) => x.tim.cheerpjRunLibrary], ['init', (x) => x.tim.init],
+  const rows = [['cheerpjInit', (x) => x.tim.cheerpjInit], ['runLibrary', (x) => x.tim.cheerpjRunLibrary], ['init', (x) => x.tim.init],
     ...names.map((n, i) => [n, (x) => x.bench[i]])];
   for (const [name, get] of rows) {
     const cells = opt.loaders.map((l) => {
@@ -206,6 +210,12 @@ try {
     });
     console.log(`| ${name} | ${cells.join(' | ')} |`);
   }
+  const totals = opt.loaders.map((l) => {
+    const v = runs.filter((x) => x.loader === l && x.ready && x.bench.length >= 11 && !x.errors.length)
+      .map((x) => x.bench.reduce((a, b) => a + (typeof b === 'number' ? b : 0), 0));
+    return v.length ? `${median(v)} (${Math.min(...v)}–${Math.max(...v)})` : '-';
+  });
+  console.log(`| all evaluations | ${totals.join(' | ')} |`);
   if (opt.out) fs.writeFileSync(opt.out, JSON.stringify(runs, null, 2));
 } catch (e) {
   console.error('FAILED: ' + e.message);

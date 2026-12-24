@@ -112,29 +112,11 @@ public class EntityValue extends AbstractFunctionEvaluator {
     boolean severalProperties = propertySpec.isList();
     IAST properties = severalProperties ? (IAST) propertySpec : F.List(propertySpec);
 
+    // a type of a registered EntityStore hides a data function of the same name
     IAssociation storeData = EntityStoreData.typeData(type, engine);
-    if (storeData != null) {
-      if (amount) {
-        // a store holds no data per amount
-        return F.NIL;
-      }
-      // a type of a registered EntityStore hides a data function of the same name
-      IASTAppendable rows = F.ListAlloc(names.argSize());
-      for (int i = 1; i < names.size(); i++) {
-        IExpr name = names.get(i);
-        IASTAppendable row = F.ListAlloc(properties.argSize());
-        for (IExpr property : properties) {
-          row.append(unknownQualifiers[i] != null ? unknownQualifier(unknownQualifiers[i])
-              : EntityStoreData.value(type, storeData, name, Entities.propertyOf(property, type),
-                  engine));
-        }
-        rows.append(severalProperties ? row : row.arg1());
-      }
-      return severalEntities ? rows : rows.arg1();
-    }
-
-    IBuiltInSymbol dataFunction = Entities.dataFunction(type);
-    if (dataFunction == null) {
+    IBuiltInSymbol dataFunction = storeData == null ? Entities.dataFunction(type) : null;
+    if (storeData == null ? dataFunction == null : amount) {
+      // nothing answers for the type, or a store, which holds no data per amount
       return F.NIL;
     }
     IASTAppendable rows = F.ListAlloc(names.argSize());
@@ -147,6 +129,18 @@ public class EntityValue extends AbstractFunctionEvaluator {
           continue;
         }
         IExpr asked = Entities.propertyOf(property, type);
+        if (Entities.isQualifiedProperty(property, type)) {
+          asked = Entities.qualifiedProperty(property, type);
+          if (asked.isNIL() || (storeData != null && asked.isList())) {
+            // a store has no values for qualifiers
+            row.append(unknownPropertyQualifier(property));
+            continue;
+          }
+        }
+        if (storeData != null) {
+          row.append(EntityStoreData.value(type, storeData, name, asked, engine));
+          continue;
+        }
         IExpr value = Entities.ask(dataFunction, engine, name, asked);
         row.append(value.isNIL() ? missing(dataFunction, engine, type, name, asked) : value);
       }
@@ -159,6 +153,12 @@ public class EntityValue extends AbstractFunctionEvaluator {
   /** The value of a property of an instance whose qualifier nothing answers for. */
   private static IExpr unknownQualifier(IExpr qualifier) {
     return F.Missing(F.stringx("UnknownEntityInstanceQualifier"), qualifier);
+  }
+
+  /** The value of a property with a qualifier nothing answers for. */
+  private static IExpr unknownPropertyQualifier(IExpr property) {
+    return F.Missing(F.stringx("UnknownProperty"),
+        F.List(property.first(), property.second(), Entities.qualifiers(property)));
   }
 
   /**

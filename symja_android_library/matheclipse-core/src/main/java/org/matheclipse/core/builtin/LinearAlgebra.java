@@ -69,6 +69,7 @@ import org.matheclipse.core.eval.interfaces.AbstractNonOrderlessArgMultiple;
 import org.matheclipse.core.eval.util.FractionFreeElimination;
 import org.matheclipse.core.eval.util.IndexFunctionDiagonal;
 import org.matheclipse.core.eval.util.IndexTableGenerator;
+import org.matheclipse.core.eval.util.PivotedLU;
 import org.matheclipse.core.eval.util.SymbolicDeterminant;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.ASTRealVector;
@@ -252,14 +253,17 @@ public final class LinearAlgebra {
    * <pre>
    * SavitzkyGolayMatrix(r, k)
    * SavitzkyGolayMatrix({r1, r2, ...}, {k1, k2, ...})
+   * SavitzkyGolayMatrix(r, k, d)
+   * SavitzkyGolayMatrix({r1, r2, ...}, {k1, k2, ...}, {d1, d2, ...})
    * </pre>
    *
    * <blockquote>
    *
    * <p>
-   * gives the array of the Savitzky-Golay smoothing coefficients of the polynomial degree
-   * <code>k</code> and the radius <code>r</code>, which is a matrix for a number <code>r</code> and
-   * the outer product of the coefficients of each dimension otherwise.
+   * gives the array of the Savitzky-Golay coefficients of the polynomial degree <code>k</code> and
+   * the radius <code>r</code>, which is a matrix for a number <code>r</code> and the outer product
+   * of the coefficients of each dimension otherwise. The coefficients give the value of the fitted
+   * polynomial at the center, or its derivative of order <code>d</code> there.
    *
    * </blockquote>
    */
@@ -269,12 +273,18 @@ public final class LinearAlgebra {
     private static final int MAX_RADIUS = 1024;
 
     /**
-     * The first row of <code>Inverse(Transpose(a).a).Transpose(a)</code> for the matrix
-     * <code>a(i, p) = (i-r)^p</code>: the value of the fitted polynomial at the center.
+     * The row <code>d</code> of <code>Inverse(Transpose(a).a).Transpose(a)</code> for the matrix
+     * <code>a(i, p) = (i-r)^p</code>, times <code>d!</code>: the derivative of order <code>d</code>
+     * of the fitted polynomial at the center.
      */
-    private static @AllowNIL IExpr kernel(int radius, int degree, EvalEngine engine) {
+    private static @AllowNIL IExpr kernel(int radius, int degree, int derivative,
+        EvalEngine engine) {
       final int size = 2 * radius + 1;
       final int columns = Math.min(degree, 2 * radius) + 1;
+      if (derivative >= columns) {
+        // the fitted polynomial has a lower degree
+        return F.constantArray(F.C0, size);
+      }
       final IInteger[] sums = new IInteger[2 * columns - 1];
       for (int p = 0; p < sums.length; p++) {
         // the sum of k^p for -r <= k <= r
@@ -285,14 +295,15 @@ public final class LinearAlgebra {
         sums[p] = sum;
       }
       IAST normalMatrix = F.matrix((i, j) -> sums[i + j], columns, columns);
-      IExpr solution = engine
-          .evaluate(F.LinearSolve(normalMatrix, F.mapRange(0, columns, i -> i == 0 ? F.C1 : F.C0)));
+      IExpr solution = engine.evaluate(F.LinearSolve(normalMatrix,
+          F.mapRange(0, columns, i -> i == derivative ? F.C1 : F.C0)));
       if (!solution.isList()) {
         return F.NIL;
       }
       final IAST x = (IAST) solution;
-      return engine.evaluate(F.mapRange(0, size,
-          i -> F.mapRange(S.Plus, 0, columns, p -> F.Times(x.get(p + 1), power(i - radius, p)))));
+      final IExpr factorial = F.Factorial(F.ZZ(derivative));
+      return engine.evaluate(F.mapRange(0, size, i -> F.Times(factorial,
+          F.mapRange(S.Plus, 0, columns, p -> F.Times(x.get(p + 1), power(i - radius, p))))));
     }
 
     /** The power <code>base^exponent</code> with the value <code>1</code> for <code>0^0</code>. */
@@ -332,7 +343,8 @@ public final class LinearAlgebra {
       final int rank = radiusSpec.isList() ? radiusSpec.argSize() : 2;
       int[] radius = dimensions(radiusSpec, rank);
       int[] degree = dimensions(ast.arg2(), rank);
-      if (rank == 0 || radius == null || degree == null) {
+      int[] derivative = argSize >= 3 ? dimensions(ast.arg3(), rank) : new int[rank];
+      if (rank == 0 || radius == null || degree == null || derivative == null) {
         return F.NIL;
       }
       IASTAppendable outer = F.ast(S.Outer, rank + 1);
@@ -341,7 +353,7 @@ public final class LinearAlgebra {
         if (radius[i] > MAX_RADIUS) {
           ASTElementLimitExceeded.throwIt(2L * radius[i] + 1);
         }
-        IExpr kernel = kernel(radius[i], degree[i], engine);
+        IExpr kernel = kernel(radius[i], degree[i], derivative[i], engine);
         if (kernel.isNIL()) {
           return F.NIL;
         }
@@ -358,7 +370,7 @@ public final class LinearAlgebra {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_2_3;
     }
 
     @Override
@@ -394,12 +406,7 @@ public final class LinearAlgebra {
         }
         cofactorsTried = true;
       }
-      // @since version 1.9
-      // final FieldLUDecomposition<IExpr> lu = new FieldLUDecomposition<IExpr>(matrix,
-      // zeroChecker);
-      final FieldLUDecomposition<IExpr> lu =
-          new FieldLUDecomposition<IExpr>(matrix, zeroChecker, false);
-      FieldDecompositionSolver<IExpr> solver = lu.getSolver();
+      final PivotedLU<IExpr> solver = PivotedLU.of(matrix, zeroChecker);
       if (!solver.isNonSingular()) {
         // the expansion which grew past its budget isn't repeated
         final FieldMatrix<IExpr> result = cofactorsTried ? null : cofactorAdjugate(matrix, engine);
@@ -411,7 +418,7 @@ public final class LinearAlgebra {
         return null;
       }
       FieldMatrix<IExpr> inverse = solver.getInverse();
-      IExpr det = lu.getDeterminant();
+      IExpr det = solver.getDeterminant();
       return inverse.scalarMultiply(det);
     }
 
@@ -494,8 +501,7 @@ public final class LinearAlgebra {
 
     @Override
     public FieldMatrix<Complex> complexMatrixEval(FieldMatrix<Complex> matrix) {
-      final FieldLUDecomposition<Complex> lu = new FieldLUDecomposition<>(matrix);
-      FieldDecompositionSolver<Complex> solver = lu.getSolver();
+      final PivotedLU<Complex> solver = PivotedLU.of(matrix);
 
       if (!solver.isNonSingular()) {
         // Matrix `1` is singular.
@@ -504,7 +510,7 @@ public final class LinearAlgebra {
         return null;
       }
       FieldMatrix<Complex> inverse = solver.getInverse();
-      Complex det = lu.getDeterminant();
+      Complex det = solver.getDeterminant();
       return inverse.scalarMultiply(det);
     }
 
@@ -1228,8 +1234,23 @@ public final class LinearAlgebra {
               Plus(F.Times(v1.arg1(), v2.arg2()), Times(F.CN1, v1.arg2(), v2.arg1())));
         }
       }
-      // TODO implement for more than 2 vector arguments
-      return F.NIL;
+      return generalizedCross(ast, dim1);
+    }
+
+    /**
+     * The vector orthogonal to <code>n-1</code> vectors of length <code>n</code>: the expansion of
+     * the determinant whose last row are the unit vectors, so that
+     * <code>Cross({1,0,0,0},{0,1,0,0},{0,0,1,0})</code> is <code>{0,0,0,1}</code>.
+     */
+    private static IExpr generalizedCross(IAST ast, int n) {
+      IAST rows = ast.map(S.List, x -> x.normal(false));
+      IASTAppendable result = F.ListAlloc(n);
+      for (int i = 1; i <= n; i++) {
+        final int column = i;
+        IExpr minor = F.Det(rows.map(row -> ((IAST) row).removeAtCopy(column)));
+        result.append((n + i) % 2 == 0 ? minor : F.Negate(minor));
+      }
+      return result;
     }
 
     @Override
@@ -1491,20 +1512,30 @@ public final class LinearAlgebra {
   private static class DiagonalMatrix extends AbstractMatrixGenerator {
 
     /**
-     * Determine the dimension of the square result matrix.
+     * Determine the dimensions of the result matrix.
      *
-     * @param ast the <code>DiagonalMatrix(list, k, n)</code> expression
+     * @param ast the <code>DiagonalMatrix(list, k, n)</code> or
+     *        <code>DiagonalMatrix(list, k, {rows, columns})</code> expression
      * @param length the number of elements of the diagonal
      * @param offset the <code>k</code>-th diagonal on which the elements are placed
      * @return the number of rows and columns of the result matrix
      */
-    private static int matrixSize(final IAST ast, int length, int offset) {
+    private static int[] matrixSize(final IAST ast, int length, int offset) {
+      if (ast.size() > 3 && ast.arg3().isList2()) {
+        // {rows, columns}
+        final int rows = Validate.checkIntType((IAST) ast.arg3(), 1, 0);
+        final int columns = Validate.checkIntType((IAST) ast.arg3(), 2, 0);
+        if ((long) rows * columns > Config.MAX_AST_SIZE) {
+          ASTElementLimitExceeded.throwIt((long) rows * columns);
+        }
+        return new int[] {rows, columns};
+      }
       final long size =
           ast.size() > 3 ? Validate.checkIntType(ast, 3, 0) : length + Math.abs((long) offset);
       if (size > Config.MAX_MATRIX_DIMENSION_SIZE) {
         ASTElementLimitExceeded.throwIt(size * size);
       }
-      return (int) size;
+      return new int[] {(int) size, (int) size};
     }
 
     /**
@@ -1538,11 +1569,11 @@ public final class LinearAlgebra {
           // for sparse array vector input return a sparse array diagonal matrix
           ISparseArray sparseArray = (ISparseArray) arg1;
           final int length = sparseArray.getDimension()[0];
-          int size = matrixSize(ast, length, offset);
+          int[] size = matrixSize(ast, length, offset);
           return F.sparseMatrix((i, j) -> {
             int index = diagonalIndex(i, j, offset, length);
             return index < 0 ? F.C0 : sparseArray.get(index);
-          }, size, size);
+          }, size[0], size[1]);
         }
         IExpr normal = arg1.normal(false);
         if (normal.isAST()) {
@@ -1564,13 +1595,13 @@ public final class LinearAlgebra {
       }
       if (vector.isPresent()) {
         final int length = vector.argSize();
-        int size = matrixSize(ast, length, offset);
+        int[] size = matrixSize(ast, length, offset);
         // a diagonal with an inexact number is padded with inexact zeroes
         final IExpr zero = vector.exists(x -> x.isInexactNumber()) ? F.CD0 : F.C0;
         return F.matrix((i, j) -> {
           int index = diagonalIndex(i, j, offset, length);
           return index < 0 ? zero : vector.get(index);
-        }, size, size);
+        }, size[0], size[1]);
       }
       return F.NIL;
     }
@@ -3969,6 +4000,12 @@ public final class LinearAlgebra {
           || zeroChecker instanceof AbstractMatrix1Expr.ToleranceTest);
     }
 
+    /** Whether the tolerance of the zero test is the one of the option <code>Tolerance</code>. */
+    private boolean hasGivenTolerance() {
+      return zeroChecker instanceof AbstractMatrix1Expr.ToleranceTest
+          && ((AbstractMatrix1Expr.ToleranceTest) zeroChecker).isGiven();
+    }
+
     /** Whether an entry of the matrix is a machine number. */
     private boolean isMachineMatrix() {
       for (int i = 0; i < numRows; i++) {
@@ -4000,28 +4037,51 @@ public final class LinearAlgebra {
       }
     }
 
+    /**
+     * The pivot of the column <code>a.col</code> from the row <code>a.row</code> on: an entry which
+     * is one or else the first one which isn't zero. For inexact numbers it is the one with the
+     * largest absolute value, unless a zero test or a tolerance is given: that decides about the
+     * entries in the order of the rows.
+     *
+     * @return <code>null</code> if all these entries are zero
+     */
     private RowColIndex findPivot(RowColIndex a) {
       setZerosFromRow(a);
-      int first_row = a.row;
-      RowColIndex pivot = new RowColIndex(a.row, a.col);
-      RowColIndex current = new RowColIndex(a.row, a.col);
-
-      for (int i = a.row; i < (numRows - first_row); i++) {
-        current.row = i;
-        if (isOne(rowReducedMatrix.getEntry(current.row, current.col))) {
-          swapRow(current, a);
+      int first = -1;
+      int one = -1;
+      int largest = -1;
+      double largestSize = 0.0;
+      boolean numbers = true;
+      boolean inexact = false;
+      for (int i = a.row; i < numRows; i++) {
+        final IExpr entry = rowReducedMatrix.getEntry(i, a.col);
+        if (isZero(entry)) {
+          continue;
+        }
+        if (first < 0) {
+          first = i;
+        }
+        if (one < 0 && isOne(entry)) {
+          one = i;
+        }
+        numbers &= entry.isNumber();
+        inexact |= entry.isInexactNumber();
+        if (numbers) {
+          final double size =
+              Math.hypot(((INumber) entry).reDoubleValue(), ((INumber) entry).imDoubleValue());
+          if (size > largestSize) {
+            largestSize = size;
+            largest = i;
+          }
         }
       }
-
-      current.row = a.row;
-      for (int i = current.row; i < (numRows - first_row); i++) {
-        if (!isZero(rowReducedMatrix.getEntry(i, current.col))) {
-          pivot.row = i;
-          break;
-        }
+      if (first < 0) {
+        return null;
       }
-
-      return pivot;
+      if (numbers && inexact && largest >= 0 && !hasGivenZeroTest() && !hasGivenTolerance()) {
+        return new RowColIndex(largest, a.col);
+      }
+      return new RowColIndex(one >= 0 ? one : first, a.col);
     }
 
     private IExpr getCoordinate(RowColIndex a) {
@@ -4156,23 +4216,6 @@ public final class LinearAlgebra {
         unscaledCache = scaling.rowReduced(rowReducedMatrix);
       }
       return unscaledCache;
-    }
-
-    /**
-     * Test if the column <code>a.col</code> of the matrix contains only zero-elements starting with
-     * the <code>a.row</code> element.
-     *
-     * @param a
-     * @return
-     */
-    private boolean isColumnZeroFromRow(RowColIndex a) {
-      for (int i = 0; i < numRows; i++) {
-        if (!isZero(rowReducedMatrix.getEntry(i, a.col))) {
-          return false;
-        }
-      }
-
-      return true;
     }
 
     /**
@@ -4313,86 +4356,29 @@ public final class LinearAlgebra {
      *
      */
     private void rowReduceAdvancedZeroTest() {
-      RowColIndex pivot = new RowColIndex(0, 0);
-      int submatrix = 0;
-      for (int x = 0; x < numCols; x++) {
-        pivot = new RowColIndex(pivot.row, x);
-        // Step 1
-        // Begin with the leftmost nonzero column. This is a pivot column.
-        // The pivot position is at the top.
-        for (int i = x; i < numCols; i++) {
-          if (isColumnZeroFromRow(pivot) == false) {
-            break;
-          } else {
-            setZerosFromRow(pivot);
-            pivot.col = i;
+      int row = 0;
+      for (int col = 0; col < numCols && row < numRows; col++) {
+        EvalEngine.get().checkTimeLimit();
+        final RowColIndex top = new RowColIndex(row, col);
+        final RowColIndex pivot = findPivot(top);
+        if (pivot == null) {
+          // a free column
+          continue;
+        }
+        if (pivot.row != row) {
+          rowSwap(pivot.row, row);
+        }
+        if (!getCoordinate(top).isOne()) {
+          scaleRow(top, getCoordinate(top).inverse());
+        }
+        // create zeros below and above the pivot
+        for (int i = 0; i < numRows; i++) {
+          if (i != row) {
+            final RowColIndex other = new RowColIndex(i, col);
+            multiplyAdd(other, top, getCoordinate(other).negate().divide(getCoordinate(top)));
           }
         }
-        // Step 2
-        // Select a nonzero entry in the pivot column with the highest
-        // absolute value as a pivot.
-        pivot = findPivot(pivot);
-
-        if (isZero(getCoordinate(pivot))) {
-          pivot.row++;
-          if (pivot.row + 1 > numRows) {
-            pivot.row--;
-            continue;
-          }
-        }
-
-        // If necessary, interchange rows to move this entry into the pivot
-        // position.
-        // move this row to the top of the submatrix
-        if (pivot.row != submatrix && !isRowZeroes(pivot.row)) {
-          swapRow(new RowColIndex(submatrix, pivot.col), pivot);
-        }
-
-        if (!(isZero(getCoordinate(pivot)))) {
-          // Force pivot to be 1
-          if (!isOne(getCoordinate(pivot))) {
-            IExpr scalar = getCoordinate(pivot).inverse();
-            scaleRow(pivot, scalar);
-          }
-          // Step 3
-          // Use row replacement operations to create zeroes in all positions
-          // below the pivot.
-          // belowPivot = belowPivot + (Pivot * -belowPivot)
-          for (int i = pivot.row + 1; i < numRows; i++) {
-            RowColIndex belowPivot = new RowColIndex(i, pivot.col);
-            IExpr complement = getCoordinate(belowPivot).negate().divide(getCoordinate(pivot));
-            multiplyAdd(belowPivot, pivot, complement);
-          }
-          // Step 5
-          // Beginning with the rightmost pivot and working upward and to the
-          // left, create zeroes above each pivot.
-          // If a pivot is not 1, make it 1 by a scaling operation.
-          // Use row replacement operations to create zeroes in all positions
-          // above the pivot
-          for (int i = pivot.row; i >= 0; i--) {
-            if (i == pivot.row) {
-              if (!isOne(getCoordinate(pivot))) {
-                scaleRow(pivot, getCoordinate(pivot).inverse());
-              }
-              continue;
-            }
-
-            RowColIndex abovePivot = new RowColIndex(i, pivot.col);
-            IExpr complement = getCoordinate(abovePivot).negate().divide(getCoordinate(pivot));
-            multiplyAdd(abovePivot, pivot, complement);
-          }
-          submatrix++;
-        }
-        // Step 4
-        // Ignore the row containing the pivot position and cover all rows,
-        // if any, above it.
-        // Apply steps 1-3 to the remaining submatrix. Repeat until there
-        // are no more nonzero entries.
-        if ((pivot.row + 1) >= numRows) { // || isRowZeroes(pivot.row + 1)) {
-          break;
-        }
-
-        pivot.row++;
+        row++;
       }
       EvalEngine.get().addTraceStep(() -> Convert.matrix2List(originalMatrix),
           () -> Convert.matrix2List(rowReducedMatrix),
@@ -4446,23 +4432,6 @@ public final class LinearAlgebra {
       for (int i = 0; i < numCols; i++) {
         rowReducedMatrix.multiplyEntry(x.row, i, factor);
       }
-    }
-
-    /**
-     * Swap the rows <code>a.row</code> and <code>b.row</code> in the matrix and swap the <code>row
-     * </code> values in the corresponding <code>RowColIndex</code> objects.
-     *
-     * @param a
-     * @param b
-     */
-    private void swapRow(RowColIndex a, RowColIndex b) {
-      IExpr[] temp = rowReducedMatrix.getRow(a.row);
-      rowReducedMatrix.setRow(a.row, rowReducedMatrix.getRow(b.row));
-      rowReducedMatrix.setRow(b.row, temp);
-
-      int t = a.row;
-      a.row = b.row;
-      b.row = t;
     }
   }
 
@@ -5535,8 +5504,7 @@ public final class LinearAlgebra {
 
     @Override
     public FieldMatrix<Complex> complexMatrixEval(FieldMatrix<Complex> matrix) {
-      final FieldLUDecomposition<Complex> lu = new FieldLUDecomposition<>(matrix);
-      FieldDecompositionSolver<Complex> solver = lu.getSolver();
+      final PivotedLU<Complex> solver = PivotedLU.of(matrix);
       if (!solver.isNonSingular()) {
         // Matrix `1` is singular.
         Errors.printMessage(S.Inverse, "sing", F.list(Convert.complexMatrix2List(matrix)),
@@ -6141,7 +6109,8 @@ public final class LinearAlgebra {
       final FieldMatrix<IExpr> matrix = Convert.list2Matrix(ast.arg1(), false);
       if (matrix != null) {
         FieldDecompositionSolver<IExpr> solver =
-            new FieldLUDecomposition<IExpr>(matrix, zeroChecker, false).getSolver();
+            matrix.isSquare() ? PivotedLU.of(matrix, zeroChecker)
+                : new FieldLUDecomposition<IExpr>(matrix, zeroChecker, false).getSolver();
         if (solver.isNonSingular()) {
           return LinearSolveFunctionExpr.createIExpr(solver, engine.getNumericPrecision(),
               ast.arg1().isFree(x -> x.isInexactNumber(), false));
@@ -6153,9 +6122,7 @@ public final class LinearAlgebra {
       }
       final FieldMatrix<Complex> complexMatrix = Convert.list2ComplexMatrix(ast.arg1());
       if (complexMatrix != null) {
-        Predicate<Complex> complexZeroChecker = c -> F.isZero(c);
-        FieldDecompositionSolver<Complex> solver =
-            new FieldLUDecomposition<Complex>(complexMatrix, complexZeroChecker, true).getSolver();
+        FieldDecompositionSolver<Complex> solver = PivotedLU.of(complexMatrix);
         if (solver.isNonSingular()) {
           return LinearSolveFunctionExpr.createComplex(solver);
         }
@@ -6389,8 +6356,7 @@ public final class LinearAlgebra {
               if (matrixDims[0] != matrixDims[1]) {
                 return underdeterminedSystem(matrix, vector, engine);
               }
-              FieldDecompositionSolver<IExpr> solver =
-                  new FieldLUDecomposition<IExpr>(matrix, zeroChecker, false).getSolver();
+              FieldDecompositionSolver<IExpr> solver = PivotedLU.of(matrix, zeroChecker);
               if (solver.isNonSingular()) {
                 FieldVector<IExpr> resultVector = solver.solve(vector);
                 for (int i = 0; i < resultVector.getDimension(); i++) {
@@ -8610,9 +8576,28 @@ public final class LinearAlgebra {
 
     @Override
     public FieldMatrix<Complex> complexMatrixEval(FieldMatrix<Complex> matrix) {
-      final FieldLUDecomposition<Complex> lu = new FieldLUDecomposition<>(matrix);
-      FieldDecompositionSolver<Complex> solver = lu.getSolver();
-      return solver.getInverse();
+      // the pseudoinverse of the real matrix {{B,-C},{C,B}} of a matrix B+I*C has the same form
+      final int rows = matrix.getRowDimension();
+      final int columns = matrix.getColumnDimension();
+      final double[][] embedding = new double[2 * rows][2 * columns];
+      for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < columns; j++) {
+          final Complex x = matrix.getEntry(i, j);
+          embedding[i][j] = x.getReal();
+          embedding[i][j + columns] = -x.getImaginary();
+          embedding[i + rows][j] = x.getImaginary();
+          embedding[i + rows][j + columns] = x.getReal();
+        }
+      }
+      final RealMatrix inverse = machinePseudoInverse(MatrixUtils.createRealMatrix(embedding));
+      final FieldMatrix<Complex> result = MatrixUtils.createFieldMatrix(matrix.getField(), columns, rows);
+      for (int i = 0; i < columns; i++) {
+        for (int j = 0; j < rows; j++) {
+          result.setEntry(i, j,
+              new Complex(inverse.getEntry(i, j), inverse.getEntry(i + columns, j)));
+        }
+      }
+      return result;
     }
 
     @Override
@@ -9825,7 +9810,10 @@ public final class LinearAlgebra {
      *
      * @param allValues keep the values below the rank tolerance, for the option
      *        <code>Tolerance</code>
-     * @return {@link F#NIL} if the matrix isn't a real machine matrix
+     * A complex matrix <code>B+I*C</code> has the singular values of the real matrix
+     * <code>{{B,-C},{C,B}}</code>, each of them twice.
+     *
+     * @return {@link F#NIL} if the matrix isn't a real or complex machine matrix
      */
     private static IAST machineSingularValueList(IAST matrix, boolean allValues) {
       if (matrix.exists(row -> ((IAST) row).exists(IExpr::isMachineNumber))) {
@@ -9837,8 +9825,47 @@ public final class LinearAlgebra {
           double[] values = allValues ? svd.getSingularValues() : machineSingularValues(svd);
           return F.mapRange(0, values.length, i -> F.num(values[i]));
         }
+        double[][] embedding = realEmbedding(matrix);
+        if (embedding != null) {
+          org.hipparchus.linear.SingularValueDecomposition svd =
+              new org.hipparchus.linear.SingularValueDecomposition(
+                  MatrixUtils.createRealMatrix(embedding));
+          double[] values = allValues ? svd.getSingularValues() : machineSingularValues(svd);
+          // every value appears twice
+          return F.mapRange(0, (values.length + 1) / 2, i -> F.num(values[2 * i]));
+        }
       }
       return F.NIL;
+    }
+
+    /**
+     * The real matrix <code>{{B,-C},{C,B}}</code> of a matrix <code>B+I*C</code> of numbers.
+     *
+     * @return <code>null</code> if an entry isn't a finite number
+     */
+    private static double[][] realEmbedding(IAST matrix) {
+      final int rows = matrix.argSize();
+      final int columns = matrix.arg1().argSize();
+      double[][] result = new double[2 * rows][2 * columns];
+      for (int i = 0; i < rows; i++) {
+        IAST row = (IAST) matrix.get(i + 1);
+        for (int j = 0; j < columns; j++) {
+          IExpr x = row.get(j + 1);
+          if (!x.isNumber()) {
+            return null;
+          }
+          double re = ((INumber) x).reDoubleValue();
+          double im = ((INumber) x).imDoubleValue();
+          if (!Double.isFinite(re) || !Double.isFinite(im)) {
+            return null;
+          }
+          result[i][j] = re;
+          result[i][j + columns] = -im;
+          result[i + rows][j] = im;
+          result[i + rows][j + columns] = re;
+        }
+      }
+      return result;
     }
 
     /** The largest number of columns of {@link #rationalSingularValues(IAST, EvalEngine)}. */
@@ -10293,7 +10320,7 @@ public final class LinearAlgebra {
           break;
         }
       }
-      if (innerKeys.isNIL() || innerKeys.argSize() == 0) {
+      if (innerKeys.isNIL()) {
         // The first two levels of `1` cannot be transposed.
         return Errors.printMessage(ast.topHead(), "nmtx", F.List(assoc), engine);
       }
@@ -10308,6 +10335,27 @@ public final class LinearAlgebra {
         result.appendRule(F.Rule(innerKeys.get(j), row));
       }
       return engine.evaluate(result);
+    }
+
+    /**
+     * <code>{1, 2, ..., n}</code>, or the rotation of the levels of the association by an even
+     * number for two levels, any number for one level.
+     */
+    private static boolean isIdentityPermutation(IExpr permutation, IAssociation assoc) {
+      if (permutation.isInteger()) {
+        return ((IInteger) permutation).isEven()
+            || !assoc.exists(x -> x.isListOrAssociation());
+      }
+      if (!permutation.isList() || permutation.argSize() == 0) {
+        return false;
+      }
+      IAST list = (IAST) permutation;
+      for (int i = 1; i < list.size(); i++) {
+        if (!list.get(i).equals(F.ZZ(i))) {
+          return false;
+        }
+      }
+      return true;
     }
 
     @Override
@@ -10326,6 +10374,9 @@ public final class LinearAlgebra {
       if (SymbolicArrayUtil.isArrayValued(arg1)) {
         // a symbolic array carries its own shape, so it must not reach the "not a matrix" message
         return SymbolicArrayFunctions.transposeSymbolic(arg1, arg2, isConjugate(), engine);
+      }
+      if (arg1.isAssociation() && isIdentityPermutation(arg2, (IAssociation) arg1)) {
+        return arg1;
       }
       if (ast.isAST1() && arg1.isAssociation()) {
         return transposeAssociation((IAssociation) arg1, ast, engine);
@@ -10663,9 +10714,72 @@ public final class LinearAlgebra {
           // The vectors `1` and `2` have different lengths.
           return Errors.printMessage(ast.topHead(), "length", F.List(arg1, arg2), engine);
         }
+        if (dim1 > 0) {
+          final IExpr angle = machineAngle(arg1.normal(false), arg2.normal(false));
+          if (angle.isPresent()) {
+            return angle;
+          }
+        }
         return ArcCos(Divide(Dot(arg1, F.Conjugate(arg2)), Times(Norm(arg1), Norm(arg2))));
       }
       return F.NIL;
+    }
+
+    /**
+     * The angle <code>2*ArcTan(Norm(u-v)/Norm(u+v))</code> of the unit vectors <code>u, v</code> of
+     * two real vectors with machine numbers. The cosine of a small angle has lost half of the
+     * digits, and rounding errors can make it greater than 1.
+     *
+     * @return {@link F#NIL} if a vector is zero, or isn't a vector of real numbers, or if none of
+     *         the numbers is a machine number
+     */
+    private static @AllowNIL IExpr machineAngle(IExpr a, IExpr b) {
+      if (a.isFree(x -> x.isMachineNumber(), true) && b.isFree(x -> x.isMachineNumber(), true)) {
+        return F.NIL;
+      }
+      final double[] u = unitVector(a);
+      final double[] v = unitVector(b);
+      if (u == null || v == null) {
+        return F.NIL;
+      }
+      double difference = 0.0;
+      double sum = 0.0;
+      for (int i = 0; i < u.length; i++) {
+        difference = Math.hypot(difference, u[i] - v[i]);
+        sum = Math.hypot(sum, u[i] + v[i]);
+      }
+      return F.num(2.0 * Math.atan2(difference, sum));
+    }
+
+    /** The unit vector of a real vector, <code>null</code> if it can't be computed. */
+    private static double[] unitVector(IExpr vector) {
+      if (!vector.isList() || !vector.isFree(x -> x instanceof ApfloatNum, true)) {
+        return null;
+      }
+      final IAST list = (IAST) vector;
+      final double[] result = new double[list.argSize()];
+      double max = 0.0;
+      for (int i = 0; i < result.length; i++) {
+        final IExpr entry = list.get(i + 1);
+        if (!entry.isReal() && !(entry.isNumericFunction(true) && entry.isRealResult())) {
+          return null;
+        }
+        result[i] = entry.evalfNaN();
+        max = Math.max(max, Math.abs(result[i]));
+      }
+      if (!(max > 0.0) || !Double.isFinite(max)) {
+        return null;
+      }
+      double norm = 0.0;
+      for (int i = 0; i < result.length; i++) {
+        // the squares of the scaled entries are in the range of machine numbers
+        result[i] /= max;
+        norm = Math.hypot(norm, result[i]);
+      }
+      for (int i = 0; i < result.length; i++) {
+        result[i] /= norm;
+      }
+      return result;
     }
 
     @Override
@@ -10855,9 +10969,7 @@ public final class LinearAlgebra {
         return exact;
       }
     }
-    final FieldLUDecomposition<IExpr> lu =
-        new FieldLUDecomposition<IExpr>(matrix, zeroChecker, false);
-    return F.evalExpand(lu.getDeterminant());
+    return F.evalExpand(PivotedLU.of(matrix, zeroChecker).getDeterminant());
   }
 
   /** The size from which on the determinant of a constant matrix isn't kept expanded. */
@@ -11335,12 +11447,7 @@ public final class LinearAlgebra {
         return exact;
       }
     }
-    // @since version 1.9
-    // final FieldLUDecomposition<IExpr> lu = new FieldLUDecomposition<IExpr>(matrix,
-    // zeroChecker);
-    final FieldLUDecomposition<IExpr> lu =
-        new FieldLUDecomposition<IExpr>(matrix, zeroChecker, false);
-    FieldDecompositionSolver<IExpr> solver = lu.getSolver();
+    final FieldDecompositionSolver<IExpr> solver = PivotedLU.of(matrix, zeroChecker);
     if (!solver.isNonSingular()) {
       // Matrix `1` is singular.
       Errors.printMessage(S.Inverse, "sing", F.list(Convert.matrix2List(shown, false)),

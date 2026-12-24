@@ -76,9 +76,8 @@ public class ExpandTestCase extends ExprEvaluatorTestCase {
     check("Expand(((a + b)*(c + d)) ^ 2 + b (1 + a))", //
         "a^2*c^2+2*a*b*c^2+b^2*c^2+2*a^2*c*d+4*a*b*c*d+2*b^2*c*d+a^2*d^2+2*a*b*d^2+b^2*d^\n"
             + "2+b(1+a)");
-    // TODO return {4 x + 4 y, 2 x + 2 y -> 4 x + 4 y}
     check("Expand({4*(x + y), 2*(x + y) -> 4*(x + y)})", //
-        "{4*x+4*y,2*(x+y)->4*(x+y)}");
+        "{4*x+4*y,2*x+2*y->4*x+4*y}");
     check("Expand(Sin(x*(1 + y)))", //
         "Sin(x*(1+y))");
     check("a*(b*(c+d)+e) // Expand ", //

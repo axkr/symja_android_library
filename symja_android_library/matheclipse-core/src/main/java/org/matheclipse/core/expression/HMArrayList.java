@@ -62,6 +62,9 @@ public abstract class HMArrayList extends AbstractAST
 
   protected transient int lastIndex;
 
+  /** @see #getStampedVariables() */
+  private transient ISymbol[] stampedVariables = null;
+
   /** Constructs a new instance of list with capacity <code>10</code>. */
   /* package protected */ HMArrayList() {
     this(10);
@@ -1321,5 +1324,15 @@ public abstract class HMArrayList extends AbstractAST
     for (int i = 0; i < size; i++) {
       stream.writeObject(get(i));
     }
+  }
+
+  @Override
+  public ISymbol[] getStampedVariables() {
+    return stampedVariables;
+  }
+
+  @Override
+  public void setStampedVariables(ISymbol[] variables) {
+    stampedVariables = variables;
   }
 }

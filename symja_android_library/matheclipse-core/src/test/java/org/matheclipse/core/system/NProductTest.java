@@ -138,4 +138,68 @@ public class NProductTest extends ExprEvaluatorTestCase {
     check("NProduct(1 + 1/k^2, {k, 1, n})", //
         "NProduct(1+1/k^2,{k,1,n})");
   }
+
+  /** The factors and terms contain roots of the primes. */
+  @Test
+  public void testRootsOfPrimes() {
+    check("Product(1-1/Prime(k)^(5/2), {k, 1, Infinity})", //
+        "1/Zeta(5/2)");
+    check("Product(1+Prime(k)^(-5/3), {k, 2, Infinity})", //
+        "Zeta(5/3)/((1+1/(2*2^(2/3)))*Zeta(10/3))");
+    check("NProduct(1-1/Prime(k)^(5/2), {k, 1, Infinity})*Zeta(2.5)", //
+        "1.0");
+    check("NProduct(1-1/Prime(k)^(3/2)-1/Prime(k)^(5/2)+1/Prime(k)^4, {k, 1, Infinity}, "
+        + "WorkingPrecision->30)*N(Zeta(3/2)*Zeta(5/2), 40)-1 // Abs // #<10^-28&", //
+        "True");
+    // no closed form, the same as Exp(Sum(Log(...))) over the first primes
+    check("p=NProduct(1-2/Prime(k)^(5/2), {k, 1, Infinity}); "
+        + "q=Product(1-2/Prime(k)^2.5, {k, 1, 3000}); {p<q, q-p<10^-6}", //
+        "{True,True}");
+    check("NSum(1/Prime(k)^(5/2), {k, 1, Infinity})-PrimeZetaP(2.5) // Chop", //
+        "0");
+    check("NSum(1/(Prime(k)^(3/2)*(Sqrt(Prime(k))+1)), {k, 1, Infinity})", //
+        "0.284347");
+    // 1 + c/p^s diverges for s <= 1
+    check("NProduct(1-1/Prime(k)^(2/3), {k, 1, Infinity})", //
+        "0.0");
+    check("NProduct(1+1/Sqrt(Prime(k)), {k, 1, Infinity})", //
+        "ComplexInfinity");
+  }
+
+  /** The sign of a root of a square is unknown: Sqrt((1-2*p)^2) is 2*p-1. */
+  @Test
+  public void testRootsOfOtherBases() {
+    check("Product(1-3/Sqrt(9*Prime(k)^7), {k, 1, Infinity})", //
+        "1/Zeta(7/2)");
+    check("Product(1-Sqrt((3-2*Prime(k))^2)/((3-2*Prime(k))*Prime(k)^3), {k, 1, Infinity})", //
+        "Product(1-Sqrt((3-2*Prime(k))^2)/((3-2*Prime(k))*Prime(k)^3),{k,1,Infinity})");
+    check("NProduct(1-1/(Prime(k)*Sqrt((1-2*Prime(k))^2)), {k, 1, Infinity})", //
+        "NProduct(1-1/(Prime(k)*Sqrt((1-2*Prime(k))^2)),{k,1,Infinity})");
+    check("NSum(1/(Prime(k)*Sqrt((2-3*Prime(k))^2)), {k, 1, Infinity})", //
+        "NSum(1/(Prime(k)*Sqrt((2-3*Prime(k))^2)),{k,1,Infinity})");
+  }
+
+  /** Factors with roots don't combine, so only the first 100 are divided out. */
+  @Test
+  public void testRootsOfPrimesWithLateStart() {
+    check("Product(1-1/Prime(k)^(7/3), {k, 3, Infinity})", //
+        "1/((1-1/(4*2^(1/3)))*(1-1/(9*3^(1/3)))*Zeta(7/3))");
+    check("Product(1-1/Prime(k)^(7/3), {k, 3000, Infinity})", //
+        "Product(1-1/Prime(k)^(7/3),{k,3000,Infinity})");
+  }
+
+  @Test
+  public void testPrimeZetaSum() {
+    check("Sum(5/Prime(k)^(7/2), {k, 1, Infinity})", //
+        "5*PrimeZetaP(7/2)");
+    check("Sum(1/Prime(k)^4, {k, 2, Infinity})", //
+        "-1/16+PrimeZetaP(4)");
+    check("Sum(Prime(k)^(-t), {k, 1, Infinity})", //
+        "PrimeZetaP(t)");
+    // Sum: Sum does not converge.
+    check("Sum(1/Prime(k), {k, 1, Infinity})", //
+        "Sum(1/Prime(k),{k,1,Infinity})");
+    check("Check(Sum(2/Sqrt(Prime(k)), {k, 3, Infinity}), infinite, Sum::div)", //
+        "infinite");
+  }
 }

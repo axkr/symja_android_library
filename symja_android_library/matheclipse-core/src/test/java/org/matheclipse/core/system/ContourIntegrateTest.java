@@ -285,7 +285,7 @@ public class ContourIntegrateTest extends ExprEvaluatorTestCase {
     check("ContourIntegrate(Log(z), Element(z, Circle({0,0},1,{0,2*Pi})))", //
         "-I*2*Pi");
     check("ContourIntegrate(Log(z), Element(z, Line({{-1,-1},{-1,1}})))", //
-        "I*1/2*(-4+Pi+2*Log(2))");
+        "I*1/2*(-4+Pi+Log(4))");
   }
 
   @Test

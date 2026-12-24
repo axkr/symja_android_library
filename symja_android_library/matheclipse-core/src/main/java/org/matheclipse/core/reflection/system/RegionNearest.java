@@ -73,6 +73,14 @@ public class RegionNearest extends AbstractFunctionEvaluator {
           case ID.Triangle:
           case ID.Polygon:
             return polygonNearest(reg, p, engine);
+          case ID.Simplex:
+          case ID.Tetrahedron: {
+            IAST corners = RegionPrimitives.tetrahedronCorners(reg);
+            if (corners.isPresent()) {
+              return tetrahedronNearest(corners, p, engine, false);
+            }
+            return reg.isAST(S.Simplex) ? simplexNearest(reg, p, engine) : F.NIL;
+          }
           case ID.BooleanRegion:
             return combinationNearest(reg, p, engine);
           case ID.InfiniteLine:
@@ -274,6 +282,56 @@ public class RegionNearest extends AbstractFunctionEvaluator {
     return union ? closest(points, p, engine) : F.NIL;
   }
 
+  /** The nearest point of a simplex with up to three corners: a point, a segment or a triangle. */
+  private @AllowNIL IExpr simplexNearest(IAST reg, IExpr p, EvalEngine engine) {
+    IAST corners = RegionPrimitives.verticesOfSimplex(reg);
+    if (corners.isNIL()) {
+      return F.NIL;
+    }
+    switch (corners.argSize()) {
+      case 1:
+        return pointNearest(F.unaryAST1(S.Point, corners), p, engine);
+      case 2:
+        return lineNearest(F.Line(corners), p, engine);
+      case 3:
+        return polygonNearest(F.Triangle(corners), p, engine);
+      default:
+        return F.NIL;
+    }
+  }
+
+  /**
+   * The nearest point of a solid tetrahedron: the point itself inside, otherwise the closest one of
+   * the nearest points of the four faces.
+   *
+   * @param boundary find the nearest point of the surface, also for a point inside
+   */
+  static @AllowNIL IExpr tetrahedronNearest(IAST corners, IExpr p, EvalEngine engine,
+      boolean boundary) {
+    if (!p.isList3()) {
+      return F.NIL;
+    }
+    if (!boundary) {
+      IExpr inside = engine.evaluate(F.RegionMember(F.unaryAST1(S.Simplex, corners), p));
+      if (inside.isTrue()) {
+        return p;
+      }
+    }
+    IASTAppendable points = F.ListAlloc(4);
+    for (int i = 1; i <= 4; i++) {
+      IExpr point = planarNearest(S.Triangle, corners.splice(i), p, engine);
+      if (!point.isPresent()) {
+        return F.NIL;
+      }
+      points.append(point);
+    }
+    IExpr nearest = closest(points, p, engine);
+    // the coordinates of the regular tetrahedron are nested sums of square roots
+    return nearest.isPresent() && nearest.isNumericFunction(true)
+        && !nearest.isFree(IExpr::isSqrt, true) ? engine.evaluate(F.Together(F.Expand(nearest)))
+            : nearest;
+  }
+
   /** The point of the list which is closest to <code>p</code>. */
   private static @AllowNIL IExpr closest(IAST points, IExpr p, EvalEngine engine) {
     IExpr best = F.NIL;
@@ -380,7 +438,7 @@ public class RegionNearest extends AbstractFunctionEvaluator {
    * @param engine the evaluation engine
    * @return the nearest point, or {@link F#NIL} if the distances can't be compared
    */
-  private @AllowNIL IExpr nearestOnPolyline(IAST pts, boolean closed, IExpr p, EvalEngine engine) {
+  private static @AllowNIL IExpr nearestOnPolyline(IAST pts, boolean closed, IExpr p, EvalEngine engine) {
     int n = pts.argSize();
     int segments = closed ? n : n - 1;
     IExpr bestPoint = F.NIL;
@@ -426,7 +484,7 @@ public class RegionNearest extends AbstractFunctionEvaluator {
    * The nearest point of a triangle or polygon which lies in a plane in space: the foot of the
    * perpendicular if it lies inside, otherwise a point of the boundary.
    */
-  private @AllowNIL IExpr planarNearest(IExpr head, IAST pts, IExpr p, EvalEngine engine) {
+  private static @AllowNIL IExpr planarNearest(IExpr head, IAST pts, IExpr p, EvalEngine engine) {
     IExpr normal = F.NIL;
     for (int i = 3; i < pts.size() && normal.isNIL(); i++) {
       IExpr cross = engine.evaluate(F.Cross(F.Subtract(pts.arg2(), pts.arg1()),
@@ -469,7 +527,7 @@ public class RegionNearest extends AbstractFunctionEvaluator {
     return nearestOnPolyline(pts, true, p, engine);
   }
 
-  private IExpr closestPointOnSegment(IExpr p, IExpr v, IExpr w, EvalEngine engine) {
+  private static IExpr closestPointOnSegment(IExpr p, IExpr v, IExpr w, EvalEngine engine) {
     IExpr diff = engine.evaluate(F.Subtract(w, v));
     IExpr l2 = engine.evaluate(F.Total(F.Sqr(diff)));
     if (l2.isZero())

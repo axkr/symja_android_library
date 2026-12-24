@@ -1044,8 +1044,11 @@ abstract class StringPatternMatcher {
     }
 
     private Node patternTest(IExpr p, IExpr test, boolean greedy) {
-      CodePointTest known = knownTest(test);
-      if (known != null && isBlankLike(p)) {
+      if (isBlankLike(p)) {
+        CodePointTest known = knownTest(test);
+        if (known == null) {
+          known = characterTest(test);
+        }
         ISymbol symbol = null;
         Node node;
         if (p.isBlank() || p.isAST(S.Blank, 1)) {
@@ -1065,6 +1068,22 @@ abstract class StringPatternMatcher {
       }
       Node child = compile(p, greedy);
       return child == null ? null : new TestNode(child, test);
+    }
+
+    /** Whether <code>test</code> gives <code>True</code> for the string of one character. */
+    private CodePointTest characterTest(IExpr test) {
+      final Map<String, Boolean> cache = new HashMap<String, Boolean>();
+      testCaches.add(cache);
+      return cp -> passes(Character.toString(cp), test, cache);
+    }
+
+    private boolean passes(String text, IExpr test, Map<String, Boolean> cache) {
+      Boolean result = cache.get(text);
+      if (result == null) {
+        result = engine.evalTrue(F.unaryAST1(test, F.stringx(text)));
+        cache.put(text, result);
+      }
+      return result;
     }
 
     private Node named(ISymbol symbol, Node child) {
@@ -1301,16 +1320,7 @@ abstract class StringPatternMatcher {
 
       @Override
       boolean match(int pos, Continuation k) {
-        return child.match(pos, p -> passes(input.substring(pos, p)) && k.run(p));
-      }
-
-      private boolean passes(String text) {
-        Boolean result = cache.get(text);
-        if (result == null) {
-          result = engine.evalTrue(F.unaryAST1(test, F.stringx(text)));
-          cache.put(text, result);
-        }
-        return result;
+        return child.match(pos, p -> passes(input.substring(pos, p), test, cache) && k.run(p));
       }
     }
 

@@ -1,17 +1,23 @@
 package org.matheclipse.external.apfloat;
 
+import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
+import org.apfloat.FixedPrecisionApcomplexHelper;
 import org.apfloat.FixedPrecisionApfloatHelper;
 
 /**
- * Singular values of real matrices of arbitrary-precision numbers with a fixed number of digits.
+ * Singular values and the exponential of matrices of arbitrary-precision numbers with a fixed number
+ * of digits.
  *
  * <p>
  * The <code>checkpoint</code> of the methods is called in their long loops; it may throw to stop
  * the computation, for a time limit.
  */
 public final class ApfloatMatrixMath {
+
+  /** The number of power iterations with machine numbers in {@link #isLargest}. */
+  private static final int MACHINE_ITERATIONS = 50;
 
   /** The largest number of power iterations for the largest singular value. */
   private static final int MAX_POWER_ITERATIONS = 2000;
@@ -42,6 +48,73 @@ public final class ApfloatMatrixMath {
       }
     }
     return g;
+  }
+
+  /**
+   * The exponential of the square matrix <code>a</code>: the Taylor series of <code>a/2^s</code>,
+   * whose sum is squared <code>s</code> times.
+   *
+   * @param a the rows of the matrix
+   * @param norm an upper bound of the maximum row sum of the absolute values
+   * @param digits the digits of the result, relative to its largest entries
+   * @param checkpoint see {@link ApfloatMatrixMath}
+   */
+  public static Apcomplex[][] exponential(Apcomplex[][] a, double norm, long digits,
+      Runnable checkpoint) {
+    final int n = a.length;
+    final int squarings =
+        norm > 0.125 ? 3 + Math.max(0, (int) Math.ceil(Math.log(norm) / Math.log(2.0))) : 0;
+    // every squaring doubles the relative error
+    final long working = digits + 5 + squarings / 3;
+    final FixedPrecisionApcomplexHelper h = new FixedPrecisionApcomplexHelper(working);
+    final Apfloat divisor = ApfloatMath.pow(new Apfloat(2, working), squarings);
+    Apcomplex[][] scaled = new Apcomplex[n][n];
+    Apcomplex[][] sum = new Apcomplex[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        scaled[i][j] = h.divide(a[i][j], divisor);
+        sum[i][j] = i == j ? Apcomplex.ONE : Apcomplex.ZERO;
+      }
+    }
+    Apcomplex[][] term = sum;
+    // norm(term k) <= 2^(-3 k)/k!
+    double logTerm = 0.0;
+    for (int k = 1; logTerm > -(working + 1); k++) {
+      logTerm -= 0.9 + Math.log10(k);
+      term = multiply(term, scaled, h, checkpoint);
+      final Apfloat factor = new Apfloat(k, working);
+      Apcomplex[][] next = new Apcomplex[n][n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          term[i][j] = h.divide(term[i][j], factor);
+          next[i][j] = h.add(sum[i][j], term[i][j]);
+        }
+      }
+      sum = next;
+    }
+    for (int i = 0; i < squarings; i++) {
+      sum = multiply(sum, sum, h, checkpoint);
+    }
+    return sum;
+  }
+
+  private static Apcomplex[][] multiply(Apcomplex[][] a, Apcomplex[][] b,
+      FixedPrecisionApcomplexHelper h, Runnable checkpoint) {
+    final int n = a.length;
+    Apcomplex[][] product = new Apcomplex[n][n];
+    for (int i = 0; i < n; i++) {
+      checkpoint.run();
+      for (int j = 0; j < n; j++) {
+        Apcomplex sum = Apcomplex.ZERO;
+        for (int k = 0; k < n; k++) {
+          if (!a[i][k].equals(Apcomplex.ZERO) && !b[k][j].equals(Apcomplex.ZERO)) {
+            sum = h.add(sum, h.multiply(a[i][k], b[k][j]));
+          }
+        }
+        product[i][j] = sum;
+      }
+    }
+    return product;
   }
 
   /**
@@ -79,8 +152,9 @@ public final class ApfloatMatrixMath {
    * @param precision the digits of the result
    * @param digits the digits of the arithmetic, more than <code>precision</code>
    * @param checkpoint see {@link ApfloatMatrixMath}
-   * @return <code>null</code> if the start vector is zero or the iteration converges too slowly;
-   *         then all the singular values give the largest one
+   * @return <code>null</code> if the matrix or the start vector is zero, the iteration converges
+   *         too slowly or to another singular value; then all the singular values give the largest
+   *         one
    */
   public static Apfloat largestSingularValue(Apfloat[][] a, double[] start, long precision,
       long digits, Runnable checkpoint) {
@@ -111,12 +185,12 @@ public final class ApfloatMatrixMath {
         norm2 = h.add(norm2, h.multiply(sum, sum));
       }
       if (norm2.signum() == 0) {
-        return new Apfloat(0, precision);
+        return null;
       }
       if (previous != null) {
         Apfloat newChange = ApfloatMath.abs(h.subtract(norm2, previous));
         if (newChange.signum() == 0) {
-          return h.sqrt(norm2).precision(precision);
+          return isLargest(a, norm2) ? h.sqrt(norm2).precision(precision) : null;
         }
         if (change != null && change.signum() != 0) {
           // the error left after a geometric rate rho is change*rho/(1-rho)
@@ -124,7 +198,7 @@ public final class ApfloatMatrixMath {
           if (rho < 0.99) {
             Apfloat left = h.multiply(newChange, new Apfloat(rho / (1.0 - rho), digits));
             if (left.compareTo(h.multiply(tolerance, norm2)) < 0) {
-              return h.sqrt(norm2).precision(precision);
+              return isLargest(a, norm2) ? h.sqrt(norm2).precision(precision) : null;
             }
           } else if (iteration > 50) {
             break;
@@ -147,6 +221,61 @@ public final class ApfloatMatrixMath {
       }
     }
     return null;
+  }
+
+  /**
+   * Test that a power iteration with machine numbers finds no singular value of <code>a</code> with
+   * a larger square than <code>square</code>: an iteration which starts with the singular vector of
+   * a smaller one never leaves it.
+   */
+  private static boolean isLargest(Apfloat[][] a, Apfloat square) {
+    final int rows = a.length;
+    final int columns = a[0].length;
+    // the entries over a power of ten near to the singular value, also beyond the double range
+    final long scale = square.scale() / 2L;
+    final double limit = ApfloatMath.scale(square, -2L * scale).doubleValue() * (1.0 + 1.0e-10);
+    final double[][] d = new double[rows][columns];
+    for (int i = 0; i < rows; i++) {
+      for (int j = 0; j < columns; j++) {
+        d[i][j] = ApfloatMath.scale(a[i][j], -scale).doubleValue();
+      }
+    }
+    double[] v = new double[columns];
+    for (int j = 0; j < columns; j++) {
+      // multiples of the golden ratio modulo 1, which a singular vector is hardly orthogonal to
+      v[j] = 0.25 + (j + 1) * 0.6180339887498949 % 1.0;
+    }
+    for (int iteration = 0; iteration < MACHINE_ITERATIONS; iteration++) {
+      double length2 = 0.0;
+      for (double x : v) {
+        length2 += x * x;
+      }
+      if (length2 == 0.0) {
+        return true;
+      }
+      double norm2 = 0.0;
+      final double[] next = new double[columns];
+      for (double[] row : d) {
+        double sum = 0.0;
+        for (int j = 0; j < columns; j++) {
+          sum += row[j] * v[j];
+        }
+        norm2 += sum * sum;
+        for (int j = 0; j < columns; j++) {
+          next[j] += row[j] * sum;
+        }
+      }
+      if (!(norm2 <= limit * length2)) {
+        // also if a double overflows
+        return false;
+      }
+      final double length = Math.sqrt(length2);
+      for (int j = 0; j < columns; j++) {
+        next[j] /= length;
+      }
+      v = next;
+    }
+    return true;
   }
 
   /** The vector divided by its length, <code>null</code> for the zero vector. */

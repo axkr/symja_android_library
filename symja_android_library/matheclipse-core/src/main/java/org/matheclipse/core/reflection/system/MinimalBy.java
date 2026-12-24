@@ -59,7 +59,7 @@ public class MinimalBy extends AbstractFunctionEvaluator {
     // For associations, data.get(i) returns the value (not the rule), which is correct.
     List<IExpr> fValues = new ArrayList<>(size);
     for (int i = 1; i <= size; i++) {
-      fValues.add(engine.evaluate(F.unaryAST1(f, data.get(i))));
+      fValues.add(org.matheclipse.core.builtin.StructureFunctions.sortKey(f, data.get(i), engine));
     }
 
     if (argSize == 2) {

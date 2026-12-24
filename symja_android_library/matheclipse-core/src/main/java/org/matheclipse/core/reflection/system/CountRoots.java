@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.function.ToLongFunction;
 import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -439,6 +441,43 @@ public class CountRoots extends AbstractFunctionEvaluator {
     }
   }
 
+  /**
+   * The number of the real roots of a transcendental function in a bounded interval, if
+   * <code>Reduce</code> gives all of them and they are simple.
+   */
+  private static @AllowNIL IExpr countIsolatedRoots(IExpr function, IExpr x, BigRational lower,
+      BigRational upper, EvalEngine engine) {
+    if (lower == null || upper == null) {
+      return F.NIL;
+    }
+    IExpr roots = TimeLimits.evaluateOrNil(F.Reduce(F.And(F.Equal(function, F.C0),
+        F.LessEqual(toExpr(lower), x), F.LessEqual(x, toExpr(upper))), x, S.Reals),
+        REDUCE_MILLIS);
+    if (roots.isFalse()) {
+      return F.C0;
+    }
+    if (roots.isNIL()) {
+      return F.NIL;
+    }
+    IExpr derivative = engine.evaluate(F.D(function, x));
+    int count = 0;
+    for (IExpr root : roots.makeAST(S.Or)) {
+      if (!root.isAST(S.Equal, 3) || !root.first().equals(x)
+          || !root.second().isNumericFunction(true)) {
+        return F.NIL;
+      }
+      double slope = F.subst(derivative, x, root.second()).evalfNaN();
+      if (!Double.isFinite(slope) || Math.abs(slope) < 1.0e-8) {
+        // a multiple root, or one whose multiplicity isn't known
+        return F.NIL;
+      }
+      count++;
+    }
+    return F.ZZ(count);
+  }
+
+  private static final long REDUCE_MILLIS = 5000L;
+
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
     IExpr polynomial = ast.arg1();
@@ -484,8 +523,11 @@ public class CountRoots extends AbstractFunctionEvaluator {
     if (polynomial.isEqual()) {
       polynomial = engine.evaluate(F.Subtract(polynomial.first(), polynomial.second()));
     }
-    if (polynomial.isFree(x) || !polynomial.isPolynomial(F.List(x))) {
+    if (polynomial.isFree(x)) {
       return F.NIL;
+    }
+    if (!polynomial.isPolynomial(F.List(x))) {
+      return countIsolatedRoots(polynomial, x, lower, upper, engine);
     }
     final IExpr variable = x;
     final BigRational lowerBound = lower;

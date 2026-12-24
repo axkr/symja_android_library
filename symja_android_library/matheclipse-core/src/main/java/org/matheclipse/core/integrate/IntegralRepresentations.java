@@ -4,7 +4,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.integrate.ResidueIntegration.Context;
@@ -37,7 +39,7 @@ import org.matheclipse.core.interfaces.ISymbol;
  * not prove is returned with the result in a <code>ConditionalExpression</code>. Every result is
  * compared with the numerical value of the integral at sample points of the parameters.
  */
-final class IntegralRepresentations {
+public final class IntegralRepresentations {
 
   /** The time the simplification of a result may take. */
   private static final long SIMPLIFY_MILLIS = 2000L;
@@ -194,11 +196,58 @@ final class IntegralRepresentations {
    * @return {@link F#NIL} if the integrand has none of the known shapes
    */
   static IExpr integrate(Context ctx, IExpr lower, IExpr upper) {
+    for (IExpr p : ctx.parameters) {
+      if (ctx.assumptions.isPresent() && ctx.proves(F.Less(p, F.C0))
+          && isEvenIn(ctx, p, lower, upper)) {
+        // the integral for the positive parameter q == -p, a new symbol because outer assumptions
+        // state the sign of p
+        final ISymbol q = F.Dummy("q");
+        final IExpr mirror = ctx.engine.evaluate(F.Negate(q));
+        final Context mirrored = new Context(ctx.eval(F.subst(ctx.f, p, q)), ctx.x,
+            ctx.eval(F.subst(ctx.assumptions, p, mirror)), false, ctx.engine);
+        ctx.parameters.forEach(other -> mirrored.parameters.add(other.equals(p) ? q : other));
+        final IExpr value = integrate(mirrored, lower, upper);
+        return value.isPresent() ? ctx.eval(F.subst(value, q, F.Negate(p))) : F.NIL;
+      }
+    }
     Answer answer = recognize(ctx, lower, upper);
     if (answer == null) {
-      return F.NIL;
+      return integrateTerms(ctx, lower, upper);
     }
     return finish(ctx, answer, lower, upper);
+  }
+
+  /** The largest number of terms of a product which is expanded. */
+  private static final int MAX_TERMS = 8;
+
+  /**
+   * The integral of a product of functions and a sum of exponentials, such as
+   * <code>BesselJ(0,x)*(E^(-x)+E^(-2*x))</code>, term by term.
+   *
+   * @return {@link F#NIL} if one of the terms has none of the known shapes
+   */
+  private static @AllowNIL IExpr integrateTerms(Context ctx, IExpr lower, IExpr upper) {
+    if (!ctx.f.isTimes() || !((IAST) ctx.f).exists(x -> x.isPlus() && !x.isFree(ctx.x)
+        && x.has(y -> y.isExp() && !y.isFree(ctx.x), true))) {
+      return F.NIL;
+    }
+    IExpr expanded = ctx.eval(F.Expand(ctx.f));
+    if (!expanded.isPlus() || expanded.argSize() > MAX_TERMS) {
+      return F.NIL;
+    }
+    IASTAppendable sum = F.PlusAlloc(expanded.argSize());
+    for (IExpr term : (IAST) expanded) {
+      ctx.engine.checkTimeLimit();
+      Context termContext = new Context(term, ctx.x, ctx.assumptions, false, ctx.engine);
+      termContext.parameters.addAll(ctx.parameters);
+      Answer answer = recognize(termContext, lower, upper);
+      IExpr value = answer == null ? F.NIL : finish(termContext, answer, lower, upper);
+      if (value.isNIL() || !value.isFree(S.ConditionalExpression)) {
+        return F.NIL;
+      }
+      sum.append(value);
+    }
+    return ctx.eval(sum);
   }
 
   private static Answer recognize(Context ctx, IExpr lower, IExpr upper) {
@@ -211,10 +260,26 @@ final class IntegralRepresentations {
       if (answer == null) {
         answer = gammaPower(ctx, shape, wholeLine);
       }
+      if (answer == null && wholeLine && isRadicalTimesKernel(ctx)
+          && ResidueIntegration.isEven(ctx, f)) {
+        // Cos(s*x)/Sqrt(1+x^2): twice the integral over the half line
+        answer = besselKCosh(ctx, shape);
+        if (answer == null) {
+          answer = meijerConvolution(ctx);
+        }
+        if (answer != null) {
+          Answer both = new Answer(F.Times(F.C2, answer.value));
+          both.gates.addAll(answer.gates);
+          both.tabulated = answer.tabulated;
+          both.complexParameters = answer.complexParameters;
+          answer = both;
+        }
+      }
       if (answer != null || wholeLine) {
         return answer;
       }
-      if ((answer = gammaLogarithm(ctx, shape)) != null
+      if ((answer = besselKRoot(ctx, lower)) != null //
+          || (answer = gammaLogarithm(ctx, shape)) != null
           || (answer = lerch(ctx, shape)) != null
           || (answer = laplaceBessel(ctx, shape)) != null
           || (answer = besselKCosh(ctx, shape)) != null
@@ -226,6 +291,9 @@ final class IntegralRepresentations {
         return answer;
       }
       return null;
+    }
+    if (upper.isInfinity()) {
+      return besselKRoot(ctx, lower);
     }
     if (!lower.isZero()) {
       return null;
@@ -320,14 +388,45 @@ final class IntegralRepresentations {
       if (expanded.isFree(S.PowerExpand) && !expanded.equals(value)
           && expanded.leafCount() <= value.leafCount() && expanded.isSpecialsFree()
           && ResidueIntegration.check(checked, expanded, lower, upper)) {
-        return conditional(expanded, open);
+        return conditionalOrEven(ctx, expanded, open, lower, upper);
       }
     }
     if (!value.isSpecialsFree() || !value.isFree(ctx.x)
         || !(answer.tabulated || ResidueIntegration.check(checked, value, lower, upper))) {
       return F.NIL;
     }
-    return conditional(value, open);
+    return conditionalOrEven(ctx, value, open, lower, upper);
+  }
+
+  /** Whether the integral is an even function of the parameter <code>p</code>. */
+  private static boolean isEvenIn(Context ctx, IExpr p, IExpr lower, IExpr upper) {
+    return lower.isFree(p) && upper.isFree(p)
+        && ctx.eval(F.Subtract(ctx.f, F.subst(ctx.f, p, F.Negate(p)))).isZero();
+  }
+
+  /**
+   * The value under the <code>open</code> conditions. A condition <code>p &gt; 0</code> for a
+   * parameter of which the integrand is an even function is replaced: the value for
+   * <code>Abs(p)</code> holds for every real <code>p</code>.
+   */
+  private static IExpr conditionalOrEven(Context ctx, IExpr value, List<IExpr> open, IExpr lower,
+      IExpr upper) {
+    IExpr result = value;
+    List<IExpr> conditions = new ArrayList<IExpr>();
+    for (IExpr gate : open) {
+      IExpr p = gate.isAST(S.Greater, 3) && gate.second().isZero() ? gate.first() : F.NIL;
+      if (p.isSymbol() && ctx.parameters.contains(p)
+          && open.stream().allMatch(other -> other == gate || other.isFree(p))
+          && isEvenIn(ctx, p, lower, upper)) {
+        result = ResidueIntegration.withAbs(ctx, result, p);
+        if (!ctx.assumptions.isPresent() || !ResidueIntegration.isStatedReal(ctx.assumptions, p)) {
+          conditions.add(F.Element(p, S.Reals));
+        }
+      } else {
+        conditions.add(gate);
+      }
+    }
+    return conditional(result, conditions);
   }
 
   /**
@@ -607,6 +706,175 @@ final class IntegralRepresentations {
     }
     IExpr a = ctx.eval(F.Negate(coefficient.oneIdentity1()));
     return new Answer(F.Times(shape.constant(), F.BesselK(n, a)), positive(a));
+  }
+
+  /**
+   * Whether the integrand has a transcendental factor and isn't a rational function times that
+   * factor. The other integrals over the whole line belong to the residue theorem or have an
+   * antiderivative, which give a result for all signs of the parameters.
+   */
+  private static boolean isRadicalTimesKernel(Context ctx) {
+    if (ctx.f.has(y -> y.isCosh() && !y.isFree(ctx.x), true)) {
+      return true;
+    }
+    return ctx.f.has(y -> y.isPower() && !y.base().isFree(ctx.x) && y.exponent().isFree(ctx.x)
+        && !y.exponent().isInteger(), true)
+        && ctx.f.has(y -> y.isAST() && !y.isPlus() && !y.isTimes() && !y.isFree(ctx.x)
+            && !(y.isPower() && y.exponent().isFree(ctx.x)), true);
+  }
+
+  /** The largest degree of the polynomial factor in {@link #besselKRoot}. */
+  private static final int MAX_POLYNOMIAL_DEGREE = 12;
+
+  private static Answer besselKRoot(Context ctx, IExpr lower) {
+    IExpr[] parts = besselKRoot(ctx.f, ctx.x, lower, ctx.engine);
+    if (parts == null) {
+      return null;
+    }
+    Answer answer = new Answer(parts[0], positive(F.Re(parts[1])), positive(parts[2]),
+        F.Greater(parts[3], F.CN1));
+    answer.complexParameters = true;
+    answer.tabulated = true;
+    return answer;
+  }
+
+  /**
+   * <code>Integrate(P(x)*E^(-s*x)*q(x)^p, {x, lower, Infinity})</code> for a polynomial
+   * <code>P</code> and a quadratic polynomial <code>q</code> with the zero <code>lower</code>. With
+   * the center <code>h</code> of <code>q</code>, the distance <code>a == lower-h</code> and
+   * <code>x == h+u</code> the integrand is a sum of the terms <code>u^k*E^(-s*u)*(u^2-a^2)^p</code>.
+   * For <code>k == 0</code> the integral is
+   * <code>Gamma(p+1)/Sqrt(Pi)*(2*a/s)^(p+1/2)*BesselK(p+1/2, a*s)</code>, and a factor
+   * <code>u</code> is the derivative <code>-d/ds</code>.
+   *
+   * @return <code>{value, s, a, p}</code>, or <code>null</code> if the integrand is not of this
+   *         form; the value holds for <code>Re(s) &gt; 0, a &gt; 0, p &gt; -1</code> and a
+   *         positive leading coefficient of <code>q</code>
+   */
+  static IExpr[] besselKRoot(IExpr f, ISymbol x, IExpr lower, EvalEngine engine) {
+    if (!lower.isFree(x)) {
+      return null;
+    }
+    final IAST factors = f.isTimes() ? (IAST) f : F.Times(f);
+    IASTAppendable constant = F.TimesAlloc(factors.argSize());
+    IASTAppendable polynomial = F.TimesAlloc(factors.argSize());
+    IASTAppendable exponent = F.PlusAlloc(2);
+    IExpr root = F.NIL;
+    for (IExpr factor : factors) {
+      if (factor.isFree(x)) {
+        constant.append(factor);
+      } else if (factor.isExp()) {
+        exponent.append(factor.exponent());
+      } else if (factor.isPower() && factor.exponent().isFree(x) && !factor.exponent().isInteger()
+          && factor.base().isPolynomialOfMaxDegree(x, 2) && root.isNIL()) {
+        root = factor;
+      } else if (factor.isPolynomialOfMaxDegree(x, MAX_POLYNOMIAL_DEGREE)) {
+        polynomial.append(factor);
+      } else {
+        return null;
+      }
+    }
+    if (root.isNIL() || exponent.isEmpty()) {
+      return null;
+    }
+    final IExpr power = engine.evaluate(F.Expand(exponent.oneIdentity0()));
+    final IExpr quadratic = engine.evaluate(F.Expand(root.base()));
+    if (!power.isPolynomialOfMaxDegree(x, 1) || !quadratic.isPolynomialOfMaxDegree(x, 2)) {
+      return null;
+    }
+    final IExpr s = engine.evaluate(F.Negate(F.Coefficient(power, x, F.C1)));
+    final IExpr c2 = engine.evaluate(F.Coefficient(quadratic, x, F.C2));
+    if (s.isZero() || !engine.evaluate(F.Refine(F.Greater(c2, F.C0))).isTrue()
+        || !engine.evaluate(F.Together(F.subst(quadratic, x, lower))).isZero()) {
+      return null;
+    }
+    final IExpr h = engine.evaluate(
+        F.Divide(F.Coefficient(quadratic, x, F.C1), F.Times(F.CN2, c2)));
+    final IExpr a = engine.evaluate(F.Together(F.Subtract(lower, h)));
+    final IExpr p = root.exponent();
+    final IExpr nu = engine.evaluate(F.Plus(p, F.C1D2));
+    final IExpr z = F.Times(a, s);
+    final IExpr coefficients = engine.evaluate(F.CoefficientList(
+        F.Expand(F.subst(polynomial.oneIdentity1(), x, F.Plus(x, h))), x));
+    if (!coefficients.isList() || coefficients.argSize() > MAX_POLYNOMIAL_DEGREE + 1) {
+      return null;
+    }
+    // the coefficients of s^(-nu-j)*BesselK(nu+i, a*s) in the k-th derivative
+    final int n = coefficients.argSize();
+    IExpr[][] terms = new IExpr[n][n];
+    terms[0][0] = F.C1;
+    IExpr[][] total = new IExpr[n + 1][n + 1];
+    for (int k = 0; k < n; k++) {
+      for (int i = 0; i <= k; i++) {
+        for (int j = 0; i + j <= k; j++) {
+          if (terms[i][j] != null) {
+            add(total, i, j, F.Times(coefficients.getAt(k + 1), terms[i][j]), engine);
+          }
+        }
+      }
+      // -d/ds (s^e*BesselK(m, a*s)) == a*s^e*BesselK(m+1, a*s) - (e+m)*s^(e-1)*BesselK(m, a*s)
+      IExpr[][] next = new IExpr[n][n];
+      for (int i = 0; i <= k && k + 1 < n; i++) {
+        for (int j = 0; i + j <= k; j++) {
+          if (terms[i][j] != null) {
+            add(next, i + 1, j, F.Times(a, terms[i][j]), engine);
+            if (i != j) {
+              add(next, i, j + 1, F.Times(F.ZZ(j - i), terms[i][j]), engine);
+            }
+          }
+        }
+      }
+      terms = next;
+    }
+    if (n > 2) {
+      // BesselK(m+1, z) == BesselK(m-1, z) + 2*m/z*BesselK(m, z) for the highest order
+      final IExpr m = F.Plus(nu, F.ZZ(n - 2));
+      for (int j = 0; j < n; j++) {
+        IExpr term = total[n - 1][j];
+        if (term != null) {
+          add(total, n - 3, j, term, engine);
+          add(total, n - 2, j + 1, F.Times(F.C2, m, F.Power(a, F.CN1), term), engine);
+          total[n - 1][j] = null;
+        }
+      }
+    }
+    IASTAppendable sum = F.PlusAlloc(n * n);
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j <= n; j++) {
+        if (total[i][j] != null) {
+          sum.append(F.Times(total[i][j], F.Power(s, F.Subtract(F.ZZ(-j), nu)),
+              F.BesselK(F.Plus(nu, F.ZZ(i)), z)));
+        }
+      }
+    }
+    IExpr value = engine.evaluate(F.Times(constant.oneIdentity1(), F.Power(c2, p),
+        F.Exp(F.Subtract(F.Coefficient(power, x, F.C0), F.Times(s, h))), F.Gamma(F.Plus(p, F.C1)),
+        F.Power(S.Pi, F.CN1D2), F.Power(F.Times(F.C2, a), nu), sum.oneIdentity0()));
+    return new IExpr[] {value, s, a, p};
+  }
+
+  private static void add(IExpr[][] terms, int i, int j, IExpr term, EvalEngine engine) {
+    terms[i][j] = engine.evaluate(terms[i][j] == null ? term : F.Plus(terms[i][j], term));
+  }
+
+  /**
+   * The Laplace transform of a polynomial times a power of a quadratic polynomial with the zero
+   * <code>0</code>, see {@link #besselKRoot}.
+   *
+   * @return {@link F#NIL} if the function is not of this form or the condition for the zeros of the
+   *         quadratic polynomial isn't known to hold
+   */
+  public static @AllowNIL IExpr laplaceTransform(IExpr f, ISymbol t, IExpr s, EvalEngine engine) {
+    if (!s.isFree(t) || !f.isFree(s)) {
+      return F.NIL;
+    }
+    IExpr integrand = engine.evaluate(F.Times(F.Exp(F.Times(F.CN1, s, t)), f));
+    IExpr[] parts = besselKRoot(integrand, t, F.C0, engine);
+    if (parts == null || !engine.evaluate(F.Refine(
+        F.And(positive(parts[2]), F.Greater(parts[3], F.CN1)))).isTrue()) {
+      return F.NIL;
+    }
+    return parts[0];
   }
 
   /**

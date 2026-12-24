@@ -15,11 +15,14 @@ import static org.matheclipse.core.expression.S.E;
 import static org.matheclipse.core.expression.S.I;
 import static org.matheclipse.core.expression.S.Pi;
 import static org.matheclipse.core.expression.S.Power;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -76,6 +79,7 @@ import org.matheclipse.core.reflection.system.ApartSquareFree;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
 import org.matheclipse.core.reflection.system.TrigExpand;
 import org.matheclipse.core.visit.VisitorExpr;
+import org.matheclipse.parser.client.ParserConfig;
 import edu.jas.arith.BigRational;
 import edu.jas.arith.Modular;
 import edu.jas.poly.GenPolynomial;
@@ -1736,7 +1740,7 @@ public class Algebra {
    *
    * <pre>
    * &gt;&gt; Expand({4 (x + y), 2 (x + y) -&gt; 4 (x + y)})
-   * {4*x+4*y,2*(x+y)-&gt;4*(x+y)}
+   * {4*x+4*y,2*x+2*y-&gt;4*x+4*y}
    * </pre>
    *
    * <p>
@@ -1762,14 +1766,17 @@ public class Algebra {
     public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
       IExpr arg1 = ast.arg1();
-      IAST tempAST = CompareUtil.threadListLogicEquationOperators(arg1, ast, 1);
+      // the right hand side of a delayed rule is held
+      IAST tempAST = arg1.isRule() //
+          ? CompareUtil.threadListLogicEquationRuleOperators(arg1, ast, 1)
+          : CompareUtil.threadListLogicEquationOperators(arg1, ast, 1);
       if (tempAST.isPresent()) {
         return tempAST;
       }
       if (arg1.isAST()) {
         IAST ast1 = (IAST) arg1;
         Predicate<IExpr> matcher = null;
-        if (ast.size() > 2 && !ast.arg2().isRule()) {
+        if (argSize > 1) {
           matcher = Predicates.toFreeQ(ast.arg2());
         }
         IExpr result = AlgebraUtil.expand(ast1, matcher, false, true, true).orElse(ast1);
@@ -1924,7 +1931,7 @@ public class Algebra {
         return tempAST;
       }
       Predicate<IExpr> matcher = null;
-      if (ast.size() > 2 && !ast.arg2().isRule()) {
+      if (argSize > 1) {
         matcher = Predicates.toFreeQ(ast.arg2());
       }
       IExpr modulus = options[1];
@@ -4131,8 +4138,15 @@ public class Algebra {
         }
       }
       IExpr expanded = F.evalExpandAll(arg1, engine);
-      if (expanded.isPlus() && variableList.isPresent() && variableList.argSize() == 1) {
-        IExpr list = factorTermsListIn((IAST) expanded, variableList.arg1(), engine);
+      if (expanded.isNumber() && !expanded.isZero()) {
+        return F.List(expanded, F.C1);
+      }
+      if (ast.isAST1() && expanded.isTimes() && expanded.first().isRational()) {
+        // a single term: its coefficient with the sign
+        return F.List(expanded.first(), ((IAST) expanded).rest().oneIdentity1());
+      }
+      if (variableList.argSize() > 0 && !expanded.isNumber()) {
+        IExpr list = factorTermsListIn(expanded, variableList, 1, engine);
         if (list.isPresent()) {
           return list;
         }
@@ -4172,6 +4186,33 @@ public class Algebra {
     }
 
     /**
+     * <code>{content, f(n), ..., f(1), rest}</code> for a polynomial in the variables
+     * <code>x(1), ..., x(n)</code>: the numeric content, the factor <code>f(n)</code> without any of
+     * the variables, then the factors <code>f(k)</code> without <code>x(1), ..., x(k)</code>, which
+     * depend on more and more of them: <code>6*x*y-4*x</code> in <code>{x,y}</code> is
+     * <code>{2, 1, -2+3*y, x}</code>.
+     *
+     * @param index the position of the first variable to use in <code>variables</code>
+     * @return {@link F#NIL} if the coefficients are not found
+     */
+    private static @AllowNIL IExpr factorTermsListIn(IExpr poly, IAST variables, int index,
+        EvalEngine engine) {
+      IExpr list = factorTermsListIn(poly, variables.get(index), engine);
+      if (list.isNIL() || index == variables.argSize()) {
+        return list;
+      }
+      IAST terms = (IAST) list;
+      IExpr inner = factorTermsListIn(terms.arg2(), variables, index + 1, engine);
+      if (inner.isNIL()) {
+        return F.NIL;
+      }
+      IASTAppendable result = ((IAST) inner).copyAppendable(1);
+      result.set(1, engine.evaluate(F.Times(terms.arg1(), inner.first())));
+      result.append(terms.arg3());
+      return result;
+    }
+
+    /**
      * <code>{content, factor, rest}</code> for a polynomial in <code>x</code>: the numeric content,
      * the factor which does not depend on <code>x</code> and the rest, whose coefficient of the
      * highest power of <code>x</code> has a positive leading term: <code>-5*x^2*z+10*z</code> is
@@ -4179,7 +4220,7 @@ public class Algebra {
      *
      * @return {@link F#NIL} if the coefficients are not found
      */
-    private static @AllowNIL IExpr factorTermsListIn(IAST poly, IExpr x, EvalEngine engine) {
+    private static @AllowNIL IExpr factorTermsListIn(IExpr poly, IExpr x, EvalEngine engine) {
       IExpr coefficients = engine.evaluate(F.CoefficientList(poly, x));
       if (!coefficients.isList() || coefficients.argSize() < 1) {
         return F.NIL;
@@ -4584,12 +4625,40 @@ public class Algebra {
           true);
     }
 
+    /** Test for coefficients which are all numbers, but not all of them rational. */
+    private static boolean hasRadicalCoefficients(ExprPolynomial... polynomials) {
+      boolean radical = false;
+      for (ExprPolynomial polynomial : polynomials) {
+        for (ExprMonomial monomial : polynomial) {
+          IExpr c = monomial.coefficient();
+          if (!c.isNumericFunction() || c.isInexactNumber()) {
+            return false;
+          }
+          radical |= !c.isNumber();
+        }
+      }
+      return radical;
+    }
+
     private static @AllowNIL IExpr polynomialExtendedExpr(IExpr expr1, IExpr expr2, IAST variables,
         EvalEngine engine) {
       try {
         ExprPolynomialRing ring = new ExprPolynomialRing(variables);
         ExprPolynomial poly1 = ring.create(expr1);
         ExprPolynomial poly2 = ring.create(expr2);
+        if (variables.argSize() == 1 && poly1.degree() >= 2 && poly2.degree() >= 2
+            && hasRadicalCoefficients(poly1, poly2)) {
+          // with a linear polynomial there is only one division, whose quotients stay small and
+          // keep their form; every further one squares the size of coefficients without a normal
+          // form
+          JASIExpr jas = new JASIExpr(variables.asArgsList(), true);
+          List<GenPolynomial<IExpr>> egcd = AlgebraicCoefficientGCD
+              .extendedGCD(jas.expr2IExprJAS(poly1), jas.expr2IExprJAS(poly2), engine);
+          if (egcd != null) {
+            return F.list(jas.exprPoly2Expr(egcd.get(0)),
+                F.list(jas.exprPoly2Expr(egcd.get(1)), jas.exprPoly2Expr(egcd.get(2))));
+          }
+        }
         ExprPolynomial[] result = null;
         if (isRationalCoefficientDomain(expr1) && isRationalCoefficientDomain(expr2)) {
           result = symbolicExtendedGCD(poly1, poly2, ring, engine);
@@ -4646,6 +4715,15 @@ public class Algebra {
       if (variables.size() != 2) {
         // `1` is not a valid variable.
         return Errors.printMessage(ast.topHead(), "ivar", F.list(ast.arg3()), engine);
+      }
+      if (!variables.arg1().isSymbol()) {
+        // the polynomials in an expression like f(y) are polynomials in a new symbol
+        final IExpr variable = variables.arg1();
+        final ISymbol dummy = F.Dummy("x");
+        IAST polynomialGCD =
+            originalAST.map(x -> F.subst(engine.evaluate(x), e -> e.equals(variable) ? dummy : F.NIL));
+        IExpr result = engine.evaluate(polynomialGCD);
+        return result.isList() ? F.subst(result, dummy, variable) : F.NIL;
       }
       IExpr expr1 = F.evalExpandAll(ast.arg1(), engine);
       IExpr expr2 = F.evalExpandAll(ast.arg2(), engine);
@@ -5325,18 +5403,7 @@ public class Algebra {
         return F.NIL;
       }
       IExpr leadingCoefficient = rules.first().second();
-      // machine numbers for the coefficients and not for the exponents: x^2.0 is no polynomial
-      IASTAppendable sum = F.PlusAlloc(rules.argSize());
-      for (IExpr rule : (IAST) rules) {
-        IAST exponents = (IAST) rule.first();
-        IASTAppendable term = F.TimesAlloc(exponents.size());
-        term.append(engine.evalN(F.Divide(rule.second(), leadingCoefficient)));
-        for (int i = 1; i < exponents.size(); i++) {
-          term.append(F.Power(reversed.get(i), exponents.get(i)));
-        }
-        sum.append(term);
-      }
-      return engine.evaluate(sum);
+      return numericPolynomial((IAST) rules, reversed, leadingCoefficient, ast, engine);
     }
 
     @Override
@@ -5530,6 +5597,44 @@ public class Algebra {
       IExpr[] optionValues = new IExpr[] {F.C0, S.None};
       setOptions(newSymbol, optionKeys, optionValues);
     }
+  }
+
+  /**
+   * The polynomial of the given coefficient rules, divided by <code>divisor</code>, with inexact
+   * numbers for the coefficients and not for the exponents: <code>x^2.0</code> is no polynomial.
+   *
+   * @param rules a list of rules <code>{e1, e2, ...} -> c</code>
+   * @param input the polynomials whose lowest precision the coefficients get
+   */
+  private static IExpr numericPolynomial(IAST rules, IAST variables, IExpr divisor, IExpr input,
+      EvalEngine engine) {
+    final long precision = lowestPrecision(input);
+    final IASTAppendable sum = F.PlusAlloc(rules.argSize());
+    for (IExpr rule : rules) {
+      final IAST exponents = (IAST) rule.first();
+      final IASTAppendable term = F.TimesAlloc(exponents.size());
+      final IExpr coefficient = F.Divide(rule.second(), divisor);
+      term.append(precision > ParserConfig.MACHINE_PRECISION ? engine.evalN(coefficient, precision)
+          : engine.evalN(coefficient));
+      for (int i = 1; i < exponents.size(); i++) {
+        term.append(F.Power(variables.get(i), exponents.get(i)));
+      }
+      sum.append(term);
+    }
+    return engine.evaluate(sum);
+  }
+
+  /** The lowest precision of the inexact numbers in <code>expr</code>. */
+  private static long lowestPrecision(IExpr expr) {
+    final long[] precision = {Long.MAX_VALUE};
+    expr.isFree(x -> {
+      if (x.isInexactNumber()) {
+        precision[0] = Math.min(precision[0],
+            x.isMachineNumber() ? ParserConfig.MACHINE_PRECISION : x.determinePrecision(false));
+      }
+      return false;
+    }, false);
+    return precision[0] == Long.MAX_VALUE ? ParserConfig.MACHINE_PRECISION : precision[0];
   }
 
   /**
@@ -5969,6 +6074,46 @@ public class Algebra {
       return engine.evaluate(F.Divide(numerators, denominators));
     }
 
+    /**
+     * The LCM of polynomials with inexact coefficients: the one of the polynomials with rational
+     * coefficients, multiplied out and with inexact coefficients again. Its leading coefficient is
+     * the product of the ones of the arguments, as the one of the product of coprime polynomials.
+     *
+     * @return {@link F#NIL} if no argument has an inexact number or a coefficient has no rational
+     *         form
+     */
+    private static @AllowNIL IExpr inexactLCM(IAST ast, int argSize, EvalEngine engine) {
+      final IAST arguments = ast.copyUntil(argSize + 1);
+      if (arguments.isFree(IExpr::isInexactNumber, false)) {
+        return F.NIL;
+      }
+      final IAST variables = new VariablesSet(arguments).getVarList();
+      if (variables.isEmpty() || !arguments.forAll(x -> x.isPolynomial(variables))) {
+        return F.NIL;
+      }
+      final IAST exact =
+          arguments.map(x -> engine.evalQuiet(F.Rationalize(x, F.C0)), 1);
+      if (!exact.isFree(IExpr::isInexactNumber, false)) {
+        return F.NIL;
+      }
+      final IExpr rules = engine.evaluate(F.CoefficientRules(engine.evaluate(exact), variables));
+      if (!rules.isListOfRules(false)) {
+        return F.NIL;
+      }
+      IExpr divisor = rules.isEmptyList() ? F.C1 : rules.first().second();
+      if (divisor.isZero()) {
+        divisor = F.C1;
+      }
+      for (IExpr polynomial : exact) {
+        final IExpr terms = engine.evaluate(F.CoefficientRules(polynomial, variables));
+        if (terms.isListOfRules(false) && !terms.isEmptyList() && !terms.first().second().isZero()) {
+          divisor = F.Divide(divisor, terms.first().second());
+        }
+      }
+      return numericPolynomial((IAST) rules, variables, engine.evaluate(divisor), arguments,
+          engine);
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
@@ -5978,6 +6123,13 @@ public class Algebra {
       IExpr withStrings = AlgebraUtil.evaluateWithStringGenerators(originalAST, engine);
       if (withStrings.isPresent()) {
         return withStrings;
+      }
+
+      if (argSize >= 2 && options[MODULUS_OPTION].isZero()) {
+        IExpr inexact = inexactLCM(ast, argSize, engine);
+        if (inexact.isPresent()) {
+          return inexact;
+        }
       }
 
       if (checkPolyStruct(ast, engine)) {
@@ -6066,6 +6218,66 @@ public class Algebra {
     private static @AllowNIL IExpr rationalMod(IRational r, IInteger m) {
       IInteger residue = r.modularResidue(m);
       return residue == null ? F.NIL : residue;
+    }
+
+    /**
+     * The expanded polynomial <code>expr</code> with rational numbers for its inexact
+     * coefficients: <code>7.5</code> is <code>15/2</code>.
+     *
+     * @return {@link F#NIL} if there is no inexact coefficient, or one which is no short fraction
+     */
+    private static @AllowNIL IExpr rationalCoefficients(IExpr expr, EvalEngine engine) {
+      if (expr.isInexactNumber()) {
+        final IExpr rational = engine.evaluate(F.Rationalize(expr));
+        return rational.isExactNumber() ? rational : F.NIL;
+      }
+      if (!expr.isPlus() && !expr.isTimes()) {
+        return F.NIL;
+      }
+      IASTMutable result = F.NIL;
+      for (int i = 1; i < expr.size(); i++) {
+        final IExpr part = ((IAST) expr).get(i);
+        final IExpr rational = rationalCoefficients(part, engine);
+        if (rational.isPresent()) {
+          result = result.isPresent() ? result : ((IAST) expr).copy();
+          result.set(i, rational);
+        } else if (hasInexactCoefficient(part)) {
+          return F.NIL;
+        }
+      }
+      return result;
+    }
+
+    private static boolean hasInexactCoefficient(IExpr expr) {
+      return expr.isInexactNumber()
+          || (expr.isPlus() || expr.isTimes())
+              && ((IAST) expr).exists(x -> hasInexactCoefficient(x));
+    }
+
+    /**
+     * Test if the coefficients of the expanded polynomial <code>expr</code> have denominators with
+     * an inverse modulo <code>m</code>: <code>15/2</code> has no value modulo <code>2</code>. A
+     * message is printed for the first one without.
+     */
+    private static boolean isValidModulo(IExpr expr, IInteger m, EvalEngine engine) {
+      if (expr.isPlus() || expr.isTimes()) {
+        return ((IAST) expr).forAll(x -> isValidModulo(x, m, engine));
+      }
+      final IInteger denominator;
+      if (expr.isRational()) {
+        denominator = ((IRational) expr).denominator();
+      } else if (expr instanceof IComplex) {
+        final IComplex z = (IComplex) expr;
+        denominator = z.re().denominator().lcm(z.im().denominator());
+      } else {
+        return true;
+      }
+      if (denominator.gcd(m).isOne()) {
+        return true;
+      }
+      // `1` is not valid modulo `2`.
+      Errors.printMessage(S.PolynomialMod, "nmod", F.List(F.QQ(F.C1, denominator), m), engine);
+      return false;
     }
 
     /**
@@ -6541,7 +6753,17 @@ public class Algebra {
         if (mAbs.isOne()) {
           return F.C0;
         }
-        return polynomialModInteger(expanded, mAbs, engine);
+        final IExpr rational = rationalCoefficients(expanded, engine);
+        final IExpr exact = rational.orElse(expanded);
+        if (!isValidModulo(exact, mAbs, engine)) {
+          // `1` is not valid input for `2`.
+          return expanded.isNumber() ? F.NIL
+              : Errors.printMessage(S.PolynomialMod, "polyi",
+                  F.List(originalAST, S.PolynomialMod), engine);
+        }
+        final IExpr reduced = polynomialModInteger(exact, mAbs, engine);
+        // the residues of inexact coefficients are inexact numbers
+        return rational.isPresent() && reduced.isPresent() ? engine.evalN(reduced) : reduced;
       }
 
       // Polynomial modulus: subtract polynomial multiples of m using polynomial division.
@@ -6778,6 +7000,10 @@ public class Algebra {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      IExpr replaced = withSymbols(originalAST, engine);
+      if (replaced.isPresent()) {
+        return replaced;
+      }
 
       IExpr variable = polynomialVariable(ast, engine);
       if (variable.isNIL()) {
@@ -6800,7 +7026,7 @@ public class Algebra {
             return rational.get()[0];
           }
         }
-        if (arg2.isZero() || notPolynomialMessage(ast, arg1, arg2, engine)) {
+        if (arg2.isZero() || notPolynomialDivision(ast, arg1, arg2, engine)) {
           return F.NIL;
         }
         IExpr option = options[MODULUS_OPTION];
@@ -6875,6 +7101,56 @@ public class Algebra {
   private static class PolynomialQuotientRemainder extends AbstractFunctionOptionEvaluator {
 
     /**
+     * The division with symbols in place of a variable like <code>f(y)</code> and of functions like
+     * <code>Sin(x)</code> of the variable <code>x</code>, which are coefficients.
+     *
+     * @return {@link F#NIL} if there is nothing to replace or the division isn't possible
+     */
+    static @AllowNIL IExpr withSymbols(IAST ast, EvalEngine engine) {
+      final IExpr variable = ast.arg3();
+      final Map<IExpr, IExpr> symbols = new HashMap<IExpr, IExpr>();
+      IExpr dividend = ast.arg1();
+      IExpr divisor = ast.arg2();
+      if (variable.isAST()) {
+        IExpr dummy = F.Dummy("x");
+        symbols.put(dummy, variable);
+        dividend = F.subst(dividend, variable, dummy);
+        divisor = F.subst(divisor, variable, dummy);
+      } else if (variable.isSymbol()) {
+        final Map<IExpr, IExpr> functions = new HashMap<IExpr, IExpr>();
+        final java.util.function.Function<IExpr, IExpr> toSymbol = e -> {
+          if (!e.isAST() || !e.head().isSymbol() || e.isPlus() || e.isTimes() || e.isPower()
+              || e.isList() || e.isRuleAST() || e.isFree(variable)) {
+            return F.NIL;
+          }
+          return functions.computeIfAbsent(e, f -> {
+            IExpr dummy = F.Dummy("c");
+            symbols.put(dummy, f);
+            return dummy;
+          });
+        };
+        if (dividend.isList() || divisor.isList()) {
+          return F.NIL;
+        }
+        dividend = F.subst(dividend, toSymbol);
+        divisor = F.subst(divisor, toSymbol);
+      }
+      if (symbols.isEmpty()) {
+        return F.NIL;
+      }
+      IASTMutable division = ast.copy();
+      division.set(1, dividend);
+      division.set(2, divisor);
+      if (variable.isAST()) {
+        division.set(3, symbols.keySet().iterator().next());
+      }
+      IExpr result = engine.evaluate(division);
+      return result.isFree(ast.head(), true)
+          ? F.subst(result, e -> symbols.containsKey(e) ? symbols.get(e) : F.NIL)
+          : F.NIL;
+    }
+
+    /**
      * Whether <code>p</code> contains a negative integer power of a subexpression which depends on
      * <code>variable</code>, so that it may be a rational function with a denominator in
      * <code>variable</code>.
@@ -6899,6 +7175,9 @@ public class Algebra {
      */
     static Optional<IExpr[]> rationalDividend(IExpr p, IExpr d, IExpr variable,
         EvalEngine engine) {
+      if (variable.isVariable() && hasDenominatorIn(d, variable)) {
+        return rationalDivisor(p, d, variable, engine);
+      }
       if (!variable.isVariable() || !hasDenominatorIn(p, variable)) {
         return Optional.empty();
       }
@@ -6946,6 +7225,27 @@ public class Algebra {
         Errors.rethrowsInterruptException(rex);
       }
       return Optional.empty();
+    }
+
+    /**
+     * Divide by a rational function <code>d = N/Q</code>: the remainder is the one of the division
+     * by <code>N</code>, and the quotient is <code>(p-remainder)/d</code>.
+     */
+    private static Optional<IExpr[]> rationalDivisor(IExpr p, IExpr d, IExpr variable,
+        EvalEngine engine) {
+      IExpr numerator = engine.evaluate(F.Numerator(F.Together(d)));
+      if (hasDenominatorIn(numerator, variable)) {
+        return Optional.empty();
+      }
+      IExpr remainder = numerator.isFree(variable) ? F.C0
+          : engine.evaluate(F.ternaryAST3(S.PolynomialRemainder, p, numerator, variable));
+      if (!remainder.isFree(S.PolynomialRemainder, true)) {
+        return Optional.empty();
+      }
+      IExpr quotient = engine.evaluate(F.Together(F.Divide(F.Subtract(p, remainder), d)));
+      return Optional.of(new IExpr[] {
+          quotient.isPolynomial(F.list(variable)) ? F.evalExpandAll(quotient, engine) : quotient,
+          remainder});
     }
 
     /**
@@ -7098,6 +7398,27 @@ public class Algebra {
     }
 
     /**
+     * Print the &quot;poly&quot; message for the first of <code>p, q</code> which isn't a polynomial
+     * or has the variable in an exponent.
+     *
+     * @return <code>true</code> if a message was printed
+     */
+    static boolean notPolynomialDivision(IAST ast, IExpr p, IExpr q, EvalEngine engine) {
+      if (notPolynomialMessage(ast, p, q, engine)) {
+        return true;
+      }
+      final IExpr x = ast.arg3();
+      for (IExpr polynomial : F.list(p, q)) {
+        if (polynomial.has(e -> e.isPower() && !e.exponent().isFree(x), false)) {
+          // `1` is not a polynomial.
+          Errors.printMessage(ast.topHead(), "poly", F.list(polynomial), engine);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
      * The variable argument <code>ast.arg3()</code> of the polynomial division functions.
      *
      * @return {@link F#NIL} (with a message) if <code>ast.arg3()</code> is neither an AST nor a
@@ -7113,6 +7434,10 @@ public class Algebra {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      IExpr replaced = withSymbols(originalAST, engine);
+      if (replaced.isPresent()) {
+        return replaced;
+      }
       IExpr temp = engine.getCache(ast);
       if (temp != null) {
         return temp;
@@ -7133,7 +7458,7 @@ public class Algebra {
           return result;
         }
       }
-      if (notPolynomialMessage(ast, arg1, arg2, engine)) {
+      if (notPolynomialDivision(ast, arg1, arg2, engine)) {
         return F.NIL;
       }
       Optional<IExpr[]> modular =
@@ -7289,6 +7614,10 @@ public class Algebra {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      IExpr replaced = withSymbols(originalAST, engine);
+      if (replaced.isPresent()) {
+        return replaced;
+      }
       IExpr variable = polynomialVariable(ast, engine);
       if (variable.isNIL()) {
         return F.NIL;
@@ -7305,7 +7634,7 @@ public class Algebra {
           return rational.get()[1];
         }
       }
-      if (arg2.isZero() || notPolynomialMessage(ast, arg1, arg2, engine)) {
+      if (arg2.isZero() || notPolynomialDivision(ast, arg1, arg2, engine)) {
         return F.NIL;
       }
       try {
@@ -7412,10 +7741,12 @@ public class Algebra {
         IExpr y = x1.exponent();
         if (assumptions) {
           // E^(2*I*Pi*z*Floor(1/2-Im(y*Log(x))/(2*Pi)))*x^(y*z)
+          final IExpr phase =
+              y.isReal() ? F.Times(y, F.Arg(x)) : F.Im(F.Times(y, F.Log(x)));
           return F.Times(
               F.Exp(F.Times(F.C2, F.CI, F.Pi, z,
                   F.Floor(F.Plus(F.C1D2,
-                      F.Times(F.CN1, F.Power(F.C2Pi, F.CN1), F.Im(F.Times(y, F.Log(x)))))))),
+                      F.Times(F.CN1, F.Power(F.C2Pi, F.CN1), phase))))),
               F.Power(x, F.Times(y, z)));
 
         }
@@ -7554,8 +7885,14 @@ public class Algebra {
         return tempAST;
       }
       if (arg1.isAST()) {
-        boolean assumptions = options[0].isTrue();
-        return powerExpand((IAST) arg1, assumptions);
+        if (options[0].isAST()) {
+          // what the assumptions decide, Sqrt(x^2) is Abs(x) for a real x, and then the expansion
+          // which holds for all values
+          final IExpr refined = engine.evaluate(F.Refine(arg1, options[0]));
+          return refined.isAST() ? engine.evaluate(
+              F.Refine(powerExpand((IAST) refined, true).orElse(refined), options[0])) : refined;
+        }
+        return powerExpand((IAST) arg1, options[0].isTrue());
       }
       return arg1;
     }

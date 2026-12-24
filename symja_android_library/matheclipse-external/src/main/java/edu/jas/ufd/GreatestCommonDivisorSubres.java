@@ -241,6 +241,7 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
         }
         long e = P.degree(0);
         long f = S.degree(0);
+        long s = 1; // sign of the result
         GenPolynomial<C> q;
         GenPolynomial<C> r;
         if (f > e) {
@@ -249,6 +250,9 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
             long g = f;
             f = e;
             e = g;
+            if ((e % 2 != 0) && (f % 2 != 0)) {
+                s = -s; // res(P,S) = (-1)^(e*f) * res(S,P)
+            }
         } else {
             q = P;
             r = S;
@@ -264,7 +268,6 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
         C h = cofac.getONE();
         C t = a.power(e); //power(cofac, a, e);
         t = t.multiply(b.power(f)); //power(cofac, b, f));
-        long s = 1;
         GenPolynomial<C> x;
         C z;
         while (r.degree(0) > 0) {
@@ -319,6 +322,7 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
         }
         long e = P.degree(0);
         long f = S.degree(0);
+        long s = 1; // sign of the result
         GenPolynomial<GenPolynomial<C>> q;
         GenPolynomial<GenPolynomial<C>> r;
         if (f > e) {
@@ -327,6 +331,9 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
             long g = f;
             f = e;
             e = g;
+            if ((e % 2 != 0) && (f % 2 != 0)) {
+                s = -s; // res(P,S) = (-1)^(e*f) * res(S,P)
+            }
         } else {
             q = P;
             r = S;
@@ -351,7 +358,6 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
         }
         t = a.power(e); //power(cofac, a, e);
         t = t.multiply(b.power(f)); //power(cofac, b, f));
-        long s = 1;
         GenPolynomial<C> z;
         while (r.degree(0) > 0) {
             checkInterrupted();
@@ -410,6 +416,7 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
         }
         long e = P.degree(0);
         long f = S.degree(0);
+        long s = 1; // sign of the result
         GenPolynomial<GenPolynomial<C>> q;
         GenPolynomial<GenPolynomial<C>> r;
         if (f > e) {
@@ -418,6 +425,9 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
             long g = f;
             f = e;
             e = g;
+            if ((e % 2 != 0) && (f % 2 != 0)) {
+                s = -s; // res(P,S) = (-1)^(e*f) * res(S,P)
+            }
         } else {
             q = P;
             r = S;
@@ -443,7 +453,6 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
         }
         t = a.power(e); // power(cofac, a, e);
         t = t.multiply(b.power(f)); // power(cofac, b, f));
-        long s = 1;
         GenPolynomial<C> z;
         myList.add(P); // adding R0
         myList.add(S); // adding R1

@@ -385,6 +385,14 @@ public final class ResidueIntegration {
     return F.NIL;
   }
 
+  /** <code>value</code> with <code>Abs(p)</code> for the real parameter <code>p</code>. */
+  static IExpr withAbs(Context ctx, IExpr value, IExpr p) {
+    // Abs(p)^2 is p^2
+    return ctx.eval(F.subst(F.subst(value, p, F.Abs(p)),
+        t -> t.isEvenIntegerPower() && t.base().equals(F.Abs(p)) ? F.Power(p, t.exponent())
+            : F.NIL));
+  }
+
   private static IExpr combine(Context ctx, IExpr p, IExpr positive, IExpr negative, IExpr lower,
       IExpr upper) {
     IExpr piecewise = F.Piecewise(F.List(F.List(positive, F.Greater(p, F.C0)),
@@ -393,16 +401,12 @@ public final class ResidueIntegration {
     IExpr mirrored = F.subst(positive, p, F.Negate(p));
     IExpr combined;
     if (isZero(ctx, F.Subtract(negative, mirrored))) {
-      combined = F.subst(positive, p, F.Abs(p));
+      combined = withAbs(ctx, positive, p);
     } else if (isZero(ctx, F.Plus(negative, mirrored))) {
-      combined = F.Times(F.Sign(p), F.subst(positive, p, F.Abs(p)));
+      combined = ctx.eval(F.Times(F.Sign(p), withAbs(ctx, positive, p)));
     } else {
       return piecewise;
     }
-    // Abs(p)^2 is p^2
-    combined = ctx.eval(F.subst(combined, t -> t.isEvenIntegerPower() && t.base().equals(F.Abs(p))
-            ? F.Power(p, t.exponent())
-            : F.NIL));
     // The point p == 0 belongs to neither case. The closed form is taken if the assumptions
     // exclude the point, or if it gives the integral there.
     IAST zero = F.List(F.Rule(p, F.C0));
@@ -450,7 +454,7 @@ public final class ResidueIntegration {
   }
 
   /** Whether the assumptions say that <code>p</code> is a real number. */
-  private static boolean isStatedReal(IExpr assumptions, IExpr p) {
+  static boolean isStatedReal(IExpr assumptions, IExpr p) {
     return !assumptions.isFree(t -> {
       if (t.isAST(S.Element, 3) && t.second() == S.Reals) {
         return !t.first().isFree(p);
@@ -488,7 +492,7 @@ public final class ResidueIntegration {
    * Whether <code>f(-x) == f(x)</code>: as expressions, or at a few points - the result is
    * compared with the numerical integral anyway.
    */
-  private static boolean isEven(Context ctx, IExpr f) {
+  static boolean isEven(Context ctx, IExpr f) {
     IExpr difference = ctx.eval(F.Expand(F.Subtract(f, F.subst(f, ctx.x, F.Negate(ctx.x)))));
     if (difference.isZero()) {
       return true;

@@ -37,6 +37,7 @@ import org.matheclipse.core.expression.IntervalSym;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.StringX;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -847,8 +848,10 @@ public class IntegerFunctions {
           return F.NIL;
         }
         digits = (IAST) result;
-      } else if (arg1.isReal() && !arg1.isRational() && ast.argSize() < 4) {
-        IExpr result = S.RealDigits.of(engine, arg1, base);
+      } else if (arg1.isReal() && !arg1.isRational()) {
+        // DigitCount(x, b, d, len) counts in the first len digits
+        IExpr result = ast.argSize() == 4 ? S.RealDigits.of(engine, arg1, base, ast.arg4())
+            : S.RealDigits.of(engine, arg1, base);
         if (!result.isList() || !result.first().isList()) {
           return F.NIL;
         }
@@ -1021,10 +1024,10 @@ public class IntegerFunctions {
       java.math.BigInteger[] bases = new java.math.BigInteger[radices.argSize()];
       for (int i = 1; i < radices.size(); i++) {
         IExpr radix = radices.get(i);
-        if (!radix.isInteger() || ((IInteger) radix).toBigNumerator().compareTo(
-            java.math.BigInteger.ONE) <= 0) {
-          // Base `1` is not an integer greater than `2`.
-          return Errors.printMessage(S.IntegerDigits, "ibase", F.List(radix, F.C1), engine);
+        // the digit of a radix 1 is always 0
+        if (!radix.isInteger() || !radix.isPositive()) {
+          // The mixed radix specification `1` must contain a list of positive machine integers.
+          return Errors.printMessage(S.IntegerDigits, "imxrds", F.List(ast.arg2()), engine);
         }
         bases[i - 1] = ((IInteger) radix).toBigNumerator();
       }
@@ -1494,6 +1497,10 @@ public class IntegerFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       IExpr base = F.C10;
       if (ast.size() >= 3) {
         base = ast.arg2();
@@ -1794,8 +1801,9 @@ public class IntegerFunctions {
         if (arg1.isIntegerResult()) {
           return arg1;
         }
-        if (arg1.isInfinity() || arg1.isNegativeInfinity() || arg1.isDirectedInfinity(F.CI)
-            || arg1.isDirectedInfinity(F.CNI) || arg1.isAST(S.IntegerPart, 2)) {
+        if (arg1.isInfinity() || arg1.isNegativeInfinity() || arg1.isComplexInfinity()
+            || arg1.isDirectedInfinity(F.CI) || arg1.isDirectedInfinity(F.CNI)
+            || arg1.isAST(S.IntegerPart, 2)) {
           return arg1;
         }
         IExpr negExpr = AbstractFunctionEvaluator.getNormalizedNegativeExpression(arg1);
@@ -1924,13 +1932,17 @@ public class IntegerFunctions {
      * arithmetic</a>
      */
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr m = ast.arg1();
       IExpr n = ast.arg2();
       if (n.isZero()) {
         // Indeterminate expression `1` encountered.
         Errors.printMessage(ast.topHead(), "indet", F.list(ast), engine);
         return S.Indeterminate;
+      }
+      if (!ast.isFreeOfPatterns()) {
+        // two equal patterns stand for different numbers: Mod(_, _) isn't 0
+        return F.NIL;
       }
       if (ast.isAST2()) {
         return mod(m, n, engine);
@@ -2656,12 +2668,20 @@ public class IntegerFunctions {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr m = ast.arg1();
       IExpr n = ast.arg2();
-      if (n.isZero()) {
+      if (n.isZero() || isZeroValue(n, engine)) {
         // Infinite expression `1` encountered.
         Errors.printMessage(S.Quotient, "infy", F.List(ast), engine);
         return F.CComplexInfinity;
       }
       if (ast.isAST2()) {
+        if ((m.isInfinity() || m.isNegativeInfinity()) && n.isNumericFunction(true)
+            && n.isRealResult()) {
+          return engine.evaluate(F.Times(m, F.Sign(n)));
+        }
+        if ((n.isInfinity() || n.isNegativeInfinity()) && m.isNumericFunction(true)
+            && m.isRealResult()) {
+          return F.C0;
+        }
         return quotient(m, n);
       }
       return quotient(m, n, ast.arg3(), engine);
@@ -2710,9 +2730,16 @@ public class IntegerFunctions {
           double nDouble = n.evalfNaN();
           if (Double.isNaN(zDouble) || Double.isNaN(nDouble)) {
             return complexQuotient(z, n);
-          } else {
-            return F.num(zDouble / nDouble).floorFraction();
           }
+          // the quotient of the machine values of 7*Sqrt(2) and Sqrt(2) is less than 7
+          final IExpr floor = EvalEngine.get().evalQuiet(F.Floor(F.Divide(z, n)));
+          if (floor.isInteger()) {
+            return floor;
+          }
+          if (z.isFree(IExpr::isInexactNumber, true) && n.isFree(IExpr::isInexactNumber, true)) {
+            return exactFloor(z, n, zDouble / nDouble, EvalEngine.get());
+          }
+          return F.num(zDouble / nDouble).floorFraction();
         } catch (ValidateException ve) {
           return Errors.printMessage(S.Quotient, ve);
         } catch (RuntimeException rex) {
@@ -2721,6 +2748,33 @@ public class IntegerFunctions {
         }
       }
       return F.NIL;
+    }
+
+    /** Whether <code>x</code> is an exact expression, but no number, whose value is zero. */
+    static boolean isZeroValue(IExpr x, EvalEngine engine) {
+      return !x.isNumber() && x.isNumericFunction(true) && x.isFree(IExpr::isInexactNumber, true)
+          && CompareUtil.numericSignOrExactZero(x, engine) == 0;
+    }
+
+    /**
+     * The floor of the exact quotient <code>z/n</code>, which is so close to an integer that its
+     * digits don't decide it: <code>0</code> for <code>Tanh(400)/1</code>.
+     *
+     * @param value the machine value of the quotient
+     * @return {@link F#NIL} if the side of the integer can't be decided
+     */
+    private static @AllowNIL IExpr exactFloor(IExpr z, IExpr n, double value, EvalEngine engine) {
+      final double nearest = Math.rint(value);
+      if (!(Math.abs(nearest) < 1L << 53)) {
+        return CompareUtil.printSignUncertain(F.Floor(F.Divide(z, n)), engine);
+      }
+      final IInteger k = F.ZZ((long) nearest);
+      final IExpr difference = engine.evaluate(F.Subtract(F.Divide(z, n), k));
+      final int sign = CompareUtil.numericSignOrExactZero(difference, engine);
+      if (sign == -1) {
+        return k.dec();
+      }
+      return sign == 0 || sign == 1 ? k : CompareUtil.printSignUncertain(difference, engine);
     }
 
     /**
@@ -2751,10 +2805,12 @@ public class IntegerFunctions {
         // Floor((-d+m)/n)
         return F.Floor(F.Times(F.Plus(F.Negate(d), m), F.Power(n, F.CN1)));
       }
+      if (m.isRealResult() && n.isRealResult() && d.isRealResult() && m.isNumericFunction(true)
+          && n.isNumericFunction(true) && d.isNumericFunction(true)) {
+        return quotient(engine.evaluate(F.Subtract(m, d)), n);
+      }
       return F.NIL;
     }
-
-
 
     @Override
     public int[] expectedArgSize(IAST ast) {
@@ -2816,7 +2872,7 @@ public class IntegerFunctions {
       try {
         IExpr arg1 = ast.arg1().eval(engine);
         IExpr arg2 = ast.arg2().eval(engine);
-        if (arg2.isZero()) {
+        if (arg2.isZero() || Quotient.isZeroValue(arg2, engine)) {
           if (arg1.isNumericFunction(true)) {
             // The argument `1` in `2` should be nonzero.
             return Errors.printMessage(S.QuotientRemainder, "divz",
@@ -2873,8 +2929,9 @@ public class IntegerFunctions {
               IExpr quotient = Quotient.complexQuotient(arg1, arg2);
               IExpr remainder = S.Plus.of(engine, arg1, F.Negate(F.Times(quotient, arg2)));
               return F.list(quotient, remainder);
-            } else {
-              IInteger quotient = F.num(zDouble / nDouble).floorFraction();
+            }
+            IExpr quotient = Quotient.quotient(arg1, arg2);
+            if (quotient.isPresent()) {
               IExpr remainder = S.Plus.of(engine, arg1, F.Negate(F.Times(quotient, arg2)));
               return F.list(quotient, remainder);
             }
@@ -3498,8 +3555,8 @@ public class IntegerFunctions {
   /**
    * The digits of the real number <code>number</code>.
    *
-   * @param roundLast round the last digit of an arbitrary precision number with the digits stored
-   *        beyond its precision, as it is printed; else they are cut off
+   * @param roundLast take the digits of an arbitrary precision number from its value rounded to
+   *        binary digits; else from its stored decimal digits
    * @return {@link F#NIL} if the digits cannot be determined
    */
   private static @AllowNIL IExpr digitsOfReal(IReal number, int radix, long length, long startDigit,
@@ -3545,16 +3602,23 @@ public class IntegerFunctions {
         }
         apfloat = new Apfloat(exact.round(new java.math.MathContext(16)), 16);
       } else {
-        if (F.isNotPresent(length)) {
-          length = Math.round(53.0 * Math.log(2.0) / Math.log(radix));
-        }
         apfloat = new Apfloat(exact, 60);
+        if (F.isNotPresent(length)) {
+          // all places the 53 binary digits reach into, the last one rounded
+          length = (long) Math.ceil(53.0 * Math.log(2.0) / Math.log(radix) - 1.0e-9);
+          RealDigitsResult truncated = RealDigitsResult.create(apfloat, radix, length, startDigit);
+          if (truncated != null) {
+            Apfloat half = ApfloatMath.pow(new Apfloat(radix, 60),
+                truncated.getNumberOfLeftDigits() - length).divide(new Apfloat(2, 60));
+            apfloat = apfloat.add(half);
+          }
+        }
       }
     } else {
       apfloat = realNumber.apfloatValue();
       if (roundLast && radix == 10) {
-        // the last digit is rounded with the digits stored beyond the precision, as it is printed
-        apfloat = org.matheclipse.external.apfloat.ApfloatRounding.roundToPrecision(apfloat);
+        // the digits of the binary value, cut off at the precision
+        apfloat = org.matheclipse.external.apfloat.ApfloatRounding.binaryDigits(apfloat);
       }
     }
 

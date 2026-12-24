@@ -3,7 +3,9 @@ package org.matheclipse.core.reflection.system;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.expression.ImplementationStatus;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -65,9 +67,18 @@ public class SolveValues extends AbstractFunctionOptionEvaluator {
     // Solve turns a single variable into a list of variables
     IExpr variables = ast.arg2();
     SolveOptions solveOptions = SolveOptions.of(SolveOptions.SOLVE_KEYS, options);
-    IExpr solutions = new SolveData(solveOptions).of(ast, isNumericArgument, engine);
-    return Solve.solutionValues(Solve.withRootMultiplicities(ast, solutions, solveOptions, engine),
-        variables);
+    final IAST call = ast;
+    if (Solve.isEveryRootWanted(solveOptions)) {
+      final IExpr factors = DataPrecision.solveFactors(ast.arg1(), variables, engine,
+          equation -> engine.evaluate(originalAST.setAtCopy(0, S.Solve).setAtCopy(1, equation)));
+      if (factors.isPresent()) {
+        return Solve.solutionValues(factors, variables);
+      }
+    }
+    final IExpr solutions = DataPrecision.solve(ast.arg1(), variables, engine,
+        () -> Solve.withRootMultiplicities(call,
+            new SolveData(solveOptions).of(call, isNumericArgument, engine), solveOptions, engine));
+    return Solve.solutionValues(solutions, variables);
   }
 
   @Override

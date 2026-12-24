@@ -35,8 +35,7 @@ import org.apfloat.FixedPrecisionApfloatHelper;
  * class. When the correction is made in apfloat itself, this class is deleted.<p>
  *
  * Until then {@link #hypergeometricU(FixedPrecisionApfloatHelper, Apcomplex, Apcomplex, Apcomplex)}
- * calls apfloat, and where apfloat fails it evaluates <i>U</i> the way mpmath's
- * <code>hyperu</code> does: the asymptotic series
+ * calls apfloat, and where apfloat fails it evaluates <i>U</i> by the asymptotic series
  * <i>z</i><sup>-<i>a</i></sup> <sub>2</sub><i>F</i><sub>0</sub>(<i>a</i>, 1+<i>a</i>-<i>b</i>; ; -1/<i>z</i>)
  * when it converges to the working precision, otherwise Kummer's connection formula
  * <p>
@@ -90,7 +89,7 @@ public class HypergeometricUWorkaround
         }
         catch (ArithmeticException ae)
         {
-            if (ApcomplexHypercombMath.isZero(z))
+            if (ApfloatNumbers.isZero(z))
             {
                 throw ae;
             }
@@ -117,7 +116,7 @@ public class HypergeometricUWorkaround
         int radix = z.radix();
         FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(precision);
         Apfloat one = new Apfloat(1, Apfloat.INFINITE, radix);
-        if (ApcomplexHypercombMath.isZero(z))
+        if (ApfloatNumbers.isZero(z))
         {
             // U(a, b, 0) = Gamma(1-b)/Gamma(a-b+1) for Re(b) < 1
             if (b.real().compareTo(one) < 0)
@@ -126,7 +125,7 @@ public class HypergeometricUWorkaround
             }
             throw new ApfloatArithmeticException("Division by zero", "divide.byZero");
         }
-        if (ApcomplexHypercombMath.isZero(a))
+        if (ApfloatNumbers.isZero(a))
         {
             return new Apfloat(1, precision, radix);
         }
@@ -196,7 +195,7 @@ public class HypergeometricUWorkaround
             Apfloat kk = new Apfloat(k, Apfloat.INFINITE, radix),
                     k1 = new Apfloat(k - 1, Apfloat.INFINITE, radix);
             Apcomplex next = w.divide(w.multiply(w.multiply(w.multiply(term, w.add(wa, k1)), w.add(c, k1)), x), kk);
-            if (ApcomplexHypercombMath.isZero(next))
+            if (ApfloatNumbers.isZero(next))
             {
                 // a or 1+a-b is a non-positive integer: the series ends, the sum is exact
                 return w.multiply(sum, w.pow(wz, wa.negate())).precision(precision);
@@ -207,7 +206,7 @@ public class HypergeometricUWorkaround
             }
             term = next;
             sum = w.add(sum, term);
-            if (ApcomplexHypercombMath.isZero(sum))
+            if (ApfloatNumbers.isZero(sum))
             {
                 return null;
             }

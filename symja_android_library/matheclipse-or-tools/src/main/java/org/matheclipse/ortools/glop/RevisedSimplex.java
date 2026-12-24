@@ -334,6 +334,8 @@ public final class RevisedSimplex {
    */
   public Status solve(LinearProgram lp, TimeLimit timeLimit) {
     final double startTime = timeLimit.getElapsedTime();
+    // also if the initialization fails
+    numIterations = 0;
     defaultLogger.enableLogging(parameters.get().getLogSearchProgress());
     defaultLogger.setLogToStdOut(parameters.get().getLogToStdout());
     Status status = initialize(lp);
@@ -1991,6 +1993,14 @@ public final class RevisedSimplex {
               problemStatus = ProblemStatus.PRIMAL_FEASIBLE;
             } else {
               problemStatus = ProblemStatus.PRIMAL_INFEASIBLE;
+              // the dual values of the phase I objective prove the infeasibility
+              solutionDualRay = reducedCosts.getDualValues().clone();
+              LpUtils.changeSign(solutionDualRay);
+              solutionDualRayRowCombination = new double[numCols];
+              for (int col = 0; col < numCols; ++col) {
+                solutionDualRayRowCombination[col] =
+                    compactMatrix.columnScalarProduct(col, solutionDualRay);
+              }
             }
           } else {
             problemStatus = ProblemStatus.OPTIMAL;

@@ -54,6 +54,9 @@ public class Perimeter extends AbstractFunctionOptionEvaluator {
         // the perimeter of a region of dimension zero, one, three or higher is undefined
         return S.Undefined;
       }
+      if (Area.isFlat(geoForm, engine)) {
+        return S.Undefined;
+      }
       return perimeter(geoForm, engine);
     }
     return F.NIL;

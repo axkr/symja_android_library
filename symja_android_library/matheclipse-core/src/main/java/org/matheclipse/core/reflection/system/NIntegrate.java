@@ -2,7 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -31,6 +31,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.convert.VariablesSet;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
@@ -71,7 +72,7 @@ import org.matheclipse.core.numerics.integral.QuasiMonteCarlo;
 import org.matheclipse.core.numerics.integral.SphericalQuadrature;
 import org.matheclipse.core.numerics.integral.TanhSinh;
 import org.matheclipse.external.apfloat.ApfloatGaussLegendre;
-import org.matheclipse.external.apfloat.ApfloatSeriesAcceleration;
+import org.matheclipse.external.apfloat.ApfloatPeriodicQuadrature;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -245,8 +246,9 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
    * point, after the outer variable has been substituted with a numeric value.
    */
   private static UnaryNumerical createSampler(IExpr function, ISymbol xVar, EvalEngine engine) {
-    IExpr tempFunction =
-        function.isAST(S.NIntegrate) ? function : withoutCosineCancellation(F.eval(function));
+    IExpr tempFunction = function.isAST(S.NIntegrate) ? function
+        : withoutCosineCancellation(
+            AssignedSymbols.replaceIn(F.eval(function), F.list(xVar)));
     return new UnaryNumerical(tempFunction, xVar, Double.NaN, engine);
   }
 
@@ -433,7 +435,8 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     try {
       engine.setNumericMode(false);
       collectBreakPoints(function, x, min, max, points, engine);
-      if (function.isFree(S.NIntegrate) && function.leafCount() < 300) {
+      if (function.isFree(S.NIntegrate) && function.leafCount() < 300 && Double.isFinite(min)
+          && Double.isFinite(max)) {
         IExpr together = engine.evaluate(F.Together(function));
         addRealRoots(engine.evaluate(F.Denominator(together)), x, min, max, points, engine);
       }
@@ -497,7 +500,9 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
    * Walk the integrand: the arguments of <code>Abs</code>, <code>RealAbs</code>, <code>Sign</code>,
    * <code>UnitStep</code>, <code>HeavisideTheta</code>, the differences of the arguments of
    * <code>Max</code>, <code>Min</code> and of <code>Clip</code> and its bounds, the arguments of
-   * <code>Floor</code>, ..., and the conditions of <code>Boole</code> and <code>Piecewise</code>.
+   * <code>Floor</code>, ..., the bases of powers which aren't integer and the arguments of
+   * <code>Log</code>, and the conditions of <code>Boole</code>, <code>If</code>,
+   * <code>Which</code> and <code>Piecewise</code>.
    *
    * @return <code>true</code> if the visitor stopped the walk
    */
@@ -550,6 +555,22 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     } else if (ast.isAST(S.Piecewise) && ast.arg1().isList()) {
       for (IExpr pair : (IAST) ast.arg1()) {
         if (pair.isList2() && visitor.comparison(pair.second())) {
+          return true;
+        }
+      }
+    } else if (ast.isPower() && ast.exponent().isNumericFunction(true)
+        && !ast.exponent().isInteger() || ast.isLog()) {
+      // a branch point: Sqrt(x - 1/10) is imaginary on one side
+      if (visitor.zerosAndPoles(ast.arg1())) {
+        return true;
+      }
+    } else if (head == S.If && ast.argSize() >= 2) {
+      if (visitor.comparison(ast.arg1())) {
+        return true;
+      }
+    } else if (head == S.Which) {
+      for (int i = 1; i < ast.size(); i += 2) {
+        if (visitor.comparison(ast.get(i))) {
           return true;
         }
       }
@@ -940,8 +961,143 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       return;
     }
     IExpr together = engine.evaluate(F.Together(expr));
-    addRealRoots(engine.evaluate(F.Numerator(together)), x, min, max, points, engine);
-    addRealRoots(engine.evaluate(F.Denominator(together)), x, min, max, points, engine);
+    IExpr numerator = engine.evaluate(F.Numerator(together));
+    IExpr denominator = engine.evaluate(F.Denominator(together));
+    if (numerator.isPolynomial(F.list(x)) && denominator.isPolynomial(F.list(x))) {
+      addRealRoots(numerator, x, min, max, points, engine);
+      addRealRoots(denominator, x, min, max, points, engine);
+    } else {
+      addSignChanges(expr, x, min, max, points, engine);
+    }
+  }
+
+  /** The grid on which {@link #addSignChanges} looks for the zeros. */
+  private static final int SIGN_CHANGE_GRID = 256;
+
+  /** The grid of {@link #addSignChanges} for the inner integrals of a nest. */
+  private static final int NESTED_SIGN_CHANGE_GRID = 48;
+
+  /**
+   * The points where an <code>expr</code> which isn't rational in <code>x</code> changes its sign,
+   * as <code>E^x - 2</code> does: the sign changes between neighbouring points of a grid, and those
+   * beside a minimum of the absolute value on the grid, each found by bisection. None if there are
+   * more than {@link #MAX_STEP_BREAK_POINTS}.
+   */
+  private static void addSignChanges(IExpr expr, ISymbol x, double min, double max,
+      Set<Double> points, EvalEngine engine) {
+    if (!new VariablesSet(expr).isSize(1)) {
+      return;
+    }
+    final UnaryNumerical g = new UnaryNumerical(expr, x, Double.NaN, engine);
+    final int n = NEST_DEPTH.get()[0] > 0 ? NESTED_SIGN_CHANGE_GRID : SIGN_CHANGE_GRID;
+    double[] at = new double[n + 1];
+    double[] values = new double[n + 1];
+    for (int i = 0; i <= n; i++) {
+      // the ends themselves may be singular
+      double t = i == 0 ? 1.0e-9 : i == n ? 1.0 - 1.0e-9 : (double) i / n;
+      at[i] = pointOfRange(min, max, t);
+      values[i] = g.value(at[i]);
+    }
+    engine.checkTimeLimit();
+    final double margin = breakPointMargin(min, max);
+    TreeSet<Double> zeros = new TreeSet<Double>();
+    for (int i = 0; i < n; i++) {
+      if (values[i] * values[i + 1] < 0.0) {
+        zeros.add(signChange(g, at[i], at[i + 1], values[i]));
+      } else if (values[i] == 0.0 && i > 0 && values[i - 1] * values[i + 1] < 0.0) {
+        zeros.add(at[i]);
+      } else if (i > 0 && values[i - 1] * values[i + 1] > 0.0 && values[i - 1] * values[i] > 0.0
+          && Math.abs(values[i]) <= Math.abs(values[i - 1])
+          && Math.abs(values[i]) <= Math.abs(values[i + 1])) {
+        // two zeros between the points of the grid
+        double inside = oppositeSign(g, at[i - 1], at[i + 1], values[i]);
+        if (!Double.isNaN(inside)) {
+          zeros.add(signChange(g, at[i - 1], inside, values[i - 1]));
+          zeros.add(signChange(g, at[i + 1], inside, values[i + 1]));
+        }
+      }
+    }
+    if (zeros.size() <= MAX_STEP_BREAK_POINTS) {
+      for (double zero : zeros) {
+        if (zero > min + margin && zero < max - margin) {
+          points.add(zero);
+        }
+      }
+    }
+  }
+
+  /**
+   * The point between <code>from</code>, where <code>g</code> has the sign of <code>value</code>,
+   * and <code>to</code>, where it has the other one, at which the sign changes.
+   */
+  private static double signChange(UnaryNumerical g, double from, double to, double value) {
+    double a = from;
+    double b = to;
+    while (true) {
+      double middle = 0.5 * (a + b);
+      if (middle == a || middle == b) {
+        return b;
+      }
+      double v = g.value(middle);
+      if (v == 0.0) {
+        return middle;
+      }
+      if (v * value > 0.0) {
+        a = middle;
+      } else {
+        b = middle;
+      }
+    }
+  }
+
+  /**
+   * A point in <code>(a, b)</code> at which <code>g</code> doesn't have the sign of
+   * <code>value</code>, searched in the direction of the minimum of <code>|g|</code>;
+   * {@link Double#NaN} if there is none.
+   */
+  private static double oppositeSign(UnaryNumerical g, double a, double b, double value) {
+    final double ratio = 0.5 * (Math.sqrt(5.0) - 1.0);
+    for (int k = 0; k < 40; k++) {
+      double m1 = b - ratio * (b - a);
+      double m2 = a + ratio * (b - a);
+      double v1 = g.value(m1);
+      double v2 = g.value(m2);
+      if (v1 * value < 0.0) {
+        return m1;
+      }
+      if (v2 * value < 0.0) {
+        return m2;
+      }
+      if (Math.abs(v1) <= Math.abs(v2)) {
+        b = m2;
+      } else {
+        a = m1;
+      }
+    }
+    return Double.NaN;
+  }
+
+  /** The distance from the ends of a range in which a break point needs no split. */
+  private static double breakPointMargin(double min, double max) {
+    if (Double.isInfinite(max - min)) {
+      double end = Double.isInfinite(min) ? max : min;
+      return 1.0e-12 * (Double.isInfinite(end) ? 1.0 : Math.max(1.0, Math.abs(end)));
+    }
+    return 1.0e-12 * (max - min);
+  }
+
+  /** The point of a range, an infinite end of which is mapped, at <code>t</code> in (0, 1). */
+  private static double pointOfRange(double min, double max, double t) {
+    if (min == Double.NEGATIVE_INFINITY && max == Double.POSITIVE_INFINITY) {
+      return Math.tan(Math.PI * (t - 0.5));
+    }
+    if (max == Double.POSITIVE_INFINITY) {
+      return min + t / (1.0 - t);
+    }
+    if (min == Double.NEGATIVE_INFINITY) {
+      return max - (1.0 - t) / t;
+    }
+    return min + (max - min) * t;
   }
 
   /**
@@ -950,6 +1106,9 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
    */
   private static void addIntegerCrossings(IExpr arg, ISymbol x, double min, double max,
       double offset, Set<Double> points, EvalEngine engine) {
+    if (Double.isInfinite(min) || Double.isInfinite(max)) {
+      return;
+    }
     IExpr[] linear = arg.linear(x);
     if (linear == null) {
       addRationalCrossings(arg, x, min, max, offset, points, engine);
@@ -980,8 +1139,9 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
   /**
    * The points where the rational <code>arg = p/q</code> crosses <code>n + offset</code> for an
    * integer <code>n</code>: the real roots of <code>p - (n + offset)*q</code> for the integers in
-   * the range the samples of <code>arg</code> span, widened by 1. None if there are more than
-   * {@link #MAX_STEP_BREAK_POINTS}.
+   * the range the samples of <code>arg</code> span, widened by 1; for an <code>arg</code> which
+   * isn't rational the sign changes of <code>arg - (n + offset)</code>. None if there are more
+   * than {@link #MAX_STEP_BREAK_POINTS}.
    */
   private static void addRationalCrossings(IExpr arg, ISymbol x, double min, double max,
       double offset, Set<Double> points, EvalEngine engine) {
@@ -991,9 +1151,8 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     IExpr together = engine.evaluate(F.Together(arg));
     IExpr numerator = engine.evaluate(F.Numerator(together));
     IExpr denominator = engine.evaluate(F.Denominator(together));
-    if (!numerator.isPolynomial(F.list(x)) || !denominator.isPolynomial(F.list(x))) {
-      return;
-    }
+    final boolean rational =
+        numerator.isPolynomial(F.list(x)) && denominator.isPolynomial(F.list(x));
     UnaryNumerical g = new UnaryNumerical(arg, x, Double.NaN, engine);
     double low = Double.POSITIVE_INFINITY;
     double high = Double.NEGATIVE_INFINITY;
@@ -1012,6 +1171,12 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         + 1; n++) {
       engine.checkTimeLimit();
       IExpr level = engine.evaluate(F.Plus(F.ZZ(n), shift));
+      if (!rational) {
+        if (n + offset > low && n + offset < high) {
+          addSignChanges(F.Subtract(arg, level), x, min, max, points, engine);
+        }
+        continue;
+      }
       addRealRoots(engine.evaluate(F.Expand(F.Subtract(numerator, F.Times(level, denominator)))),
           x, min, max, points, engine);
     }
@@ -1028,7 +1193,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       return;
     }
     // keep a margin, a root at an endpoint needs no split
-    double margin = 1.0e-12 * (max - min);
+    double margin = breakPointMargin(min, max);
     double[] coefficients = doubleCoefficients(polynomial, x, engine);
     if (coefficients != null && coefficients.length == 3 && coefficients[2] != 0.0) {
       // a quadratic in closed form: the roots of a Boole(p^2 + q^2 < 1) condition have to be
@@ -1827,6 +1992,217 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     });
   }
 
+  /**
+   * The sum of the integrals over the segments of the range <code>{x, x0, x1, ..., xn}</code> at
+   * position <code>i</code> of the call.
+   *
+   * @return {@link F#NIL} if the integral over a segment has no value
+   */
+  private static @AllowNIL IExpr sumOfSegments(IAST call, int i, EvalEngine engine) {
+    final IAST range = (IAST) call.get(i);
+    IExpr sum = F.C0;
+    for (int j = 2; j < range.argSize(); j++) {
+      IExpr segment = engine
+          .evaluate(call.setAtCopy(i, F.list(range.arg1(), range.get(j), range.get(j + 1))));
+      if (!segment.isNumber()) {
+        return F.NIL;
+      }
+      sum = engine.evaluate(F.Plus(sum, segment));
+    }
+    return sum;
+  }
+
+  /** The most cells which <code>MinRecursion</code> divides a region into. */
+  private static final int MAX_MIN_RECURSION_CELLS = 64;
+
+  /** The value of <code>MaxRecursion -> Automatic</code> for one variable. */
+  private static final int AUTOMATIC_MAX_RECURSION = 9;
+
+  /** Is <code>name</code> the name of the option <code>MinRecursion</code>. */
+  private static boolean isMinRecursion(IExpr name) {
+    return name.isStringIgnoreCase("MinRecursion")
+        || (name.isSymbol() && ((ISymbol) name).getSymbolName().equalsIgnoreCase("MinRecursion"));
+  }
+
+  /**
+   * The integral with the rule <code>MinRecursion -> r</code> at position <code>i</code>: the
+   * finite ranges with numeric limits are halved <code>r</code> times beforehand, as far as this
+   * gives at most {@link #MAX_MIN_RECURSION_CELLS} cells. An integrand with step functions is split
+   * where these jump instead.
+   */
+  private static @AllowNIL IExpr withMinRecursion(IAST call, int i, EvalEngine engine) {
+    final IExpr value = engine.evaluate(call.get(i).second());
+    final int recursion = value.isAutomatic() ? 0 : value.toIntDefault(-1);
+    if (recursion < 0) {
+      // Inappropriate parameter: `1`.
+      return Errors.printMessage(S.NIntegrate, "par", F.List(call.get(i)), engine);
+    }
+    // the automatic limit of the iterated range of more variables isn't fixed
+    int maxRecursion = call.argSize() > 2 && call.get(3).isList() ? Integer.MAX_VALUE
+        : AUTOMATIC_MAX_RECURSION;
+    for (int k = 3; k < call.size(); k++) {
+      if (call.get(k).isRuleAST() && (call.get(k).first() == S.MaxRecursion
+          || call.get(k).first().isStringIgnoreCase("MaxRecursion"))) {
+        IExpr max = engine.evaluate(call.get(k).second());
+        if (!max.isAutomatic()) {
+          maxRecursion = max.toIntDefault(Integer.MAX_VALUE);
+        }
+      }
+    }
+    if (maxRecursion >= 0 && recursion > maxRecursion) {
+      // MinRecursion (`1`) is greater than MaxRecursion (`2`).
+      return Errors.printMessage(S.NIntegrate, "minmax",
+          F.List(F.ZZ(recursion), F.ZZ(maxRecursion)), engine);
+    }
+    IASTMutable result = call.removeAtCopy(i);
+    if (recursion > 0 && result.arg1().isFree(h -> h == S.Boole || h == S.UnitStep
+        || h == S.HeavisideTheta || h == S.Piecewise || h == S.If, true)) {
+      List<Integer> ranges = new ArrayList<Integer>();
+      for (int k = 2; k < result.size(); k++) {
+        IExpr range = result.get(k);
+        if (range.isList3() && Double.isFinite(range.second().evalfNaN())
+            && Double.isFinite(((IAST) range).arg3().evalfNaN())) {
+          ranges.add(k);
+        }
+      }
+      int cells = 1;
+      while (!ranges.isEmpty() && cells < (1 << Math.min(recursion, 16))
+          && Math.pow(2.0 * cells, ranges.size()) <= MAX_MIN_RECURSION_CELLS) {
+        cells *= 2;
+      }
+      if (cells > 1) {
+        for (int k : ranges) {
+          IAST range = (IAST) result.get(k);
+          IASTAppendable points = F.ListAlloc(cells + 2);
+          points.append(range.arg1());
+          points.append(range.arg2());
+          for (int j = 1; j < cells; j++) {
+            points.append(engine.evaluate(F.Plus(range.arg2(),
+                F.Times(F.QQ(j, cells), F.Subtract(range.arg3(), range.arg2())))));
+          }
+          points.append(range.arg3());
+          result.set(k, points);
+        }
+      }
+    }
+    return engine.evaluate(result);
+  }
+
+  /**
+   * Rewrite the comparisons of a square root in the step functions of an integrand with real
+   * variables into comparisons of polynomials: <code>UnitStep(r - Sqrt(x^2+y^2))</code> is
+   * <code>UnitStep(r^2 - x^2 - y^2)</code>, whose region is known.
+   *
+   * @return {@link F#NIL} if there is no such comparison
+   */
+  private static @AllowNIL IExpr stepsWithoutRoots(IExpr function, EvalEngine engine) {
+    if (function.isFree(x -> x.isPower() && x.exponent().equals(F.C1D2), true)
+        || function.isFree(h -> h == S.Boole || h == S.UnitStep || h == S.HeavisideTheta, true)) {
+      return F.NIL;
+    }
+    return function.replaceAll(x -> {
+      if (x.isAST(S.UnitStep) || x.isAST(S.HeavisideTheta)) {
+        IASTMutable result = null;
+        for (int i = 1; i < x.size(); i++) {
+          IExpr squared = signedSquares(((IAST) x).get(i));
+          if (squared.isPresent()) {
+            result = result == null ? ((IAST) x).copy() : result;
+            result.set(i, squared);
+          }
+        }
+        return result == null ? F.NIL : result;
+      }
+      if (x.isAST(S.Boole, 2)) {
+        IExpr condition = x.first().replaceAll(c -> comparisonWithoutRoots(c, engine));
+        return condition.isPresent() ? F.Boole(condition) : F.NIL;
+      }
+      return F.NIL;
+    });
+  }
+
+  /** A chain of comparisons with the square roots removed, else {@link F#NIL}. */
+  private static @AllowNIL IExpr comparisonWithoutRoots(IExpr c, EvalEngine engine) {
+    if (!(c.isAST(S.Less) || c.isAST(S.LessEqual) || c.isAST(S.Greater)
+        || c.isAST(S.GreaterEqual)) || c.argSize() < 2) {
+      return F.NIL;
+    }
+    final IAST chain = (IAST) c;
+    IASTAppendable pairs = F.ast(S.And, chain.argSize());
+    boolean changed = false;
+    for (int i = 1; i < chain.argSize(); i++) {
+      IExpr squared =
+          signedSquares(engine.evalQuiet(F.Subtract(chain.get(i), chain.get(i + 1))));
+      changed |= squared.isPresent();
+      pairs.append(squared.isPresent() ? F.binaryAST2(chain.head(), squared, F.C0)
+          : F.binaryAST2(chain.head(), chain.get(i), chain.get(i + 1)));
+    }
+    return changed ? pairs.oneIdentity1() : F.NIL;
+  }
+
+  /**
+   * An expression with the sign of the sum <code>a + b</code> of two terms, each a real number or
+   * a real multiple of the square root of a sum of squares: <code>Sign(a)*a^2 +
+   * Sign(b)*b^2</code>.
+   *
+   * @return {@link F#NIL} if <code>sum</code> is no such sum
+   */
+  private static @AllowNIL IExpr signedSquares(IExpr sum) {
+    if (!sum.isPlus2() || sum.isFree(IExpr::isSqrt, false)) {
+      return F.NIL;
+    }
+    IExpr a = signedSquare(sum.first());
+    IExpr b = signedSquare(sum.second());
+    return a.isPresent() && b.isPresent() ? F.Plus(a, b) : F.NIL;
+  }
+
+  private static @AllowNIL IExpr signedSquare(IExpr term) {
+    IExpr factor = F.C1;
+    IExpr root = term;
+    if (term.isTimes2() && term.first().isReal()) {
+      factor = term.first();
+      root = term.second();
+    }
+    IExpr square = factor.isNegative() ? F.Negate(F.Sqr(factor)) : F.Sqr(factor);
+    if (root.isSqrt() && isSumOfSquares(root.base())) {
+      return F.Times(square, root.base());
+    }
+    if (term.isReal() || (term.isNumericFunction(true) && term.isRealResult())) {
+      return term.isNegativeResult() ? F.Negate(F.Sqr(term)) : F.Sqr(term);
+    }
+    return F.NIL;
+  }
+
+  /** Is <code>expr</code> not negative for real variables, by its form. */
+  private static boolean isSumOfSquares(IExpr expr) {
+    if (expr.isPlus() || expr.isTimes()) {
+      return ((IAST) expr).forAll(NIntegrate::isSumOfSquares);
+    }
+    return (expr.isReal() && !expr.isNegative())
+        || (expr.isPower() && expr.exponent().isInteger() && expr.exponent().isEvenResult()
+            && expr.base().isFree(x -> x.isPower() && !x.exponent().isInteger()
+                || x == S.I || x.isComplex() || x.isComplexNumeric(), true));
+  }
+
+  /**
+   * The value of an integrand which calls a function defined by the user, if that shows conditions
+   * whose changes split the range: <code>f(x)</code> for
+   * <code>f(x_) := If(x &lt; 1/3, 1, 0)</code>.
+   *
+   * @return {@link F#NIL} if the integrand calls no such function or its value has no condition
+   */
+  private static @AllowNIL IExpr valueWithConditions(IExpr function, ISymbol x,
+      EvalEngine engine) {
+    if (function.isFree(e -> e.isAST() && e.head().isSymbol() && !e.head().isBuiltInSymbol()
+        && !e.isFree(x, true), false)) {
+      return F.NIL;
+    }
+    IExpr value =
+        AssignedSymbols.replaceIn(engine.evalQuiet(function), F.list(x));
+    return value.equals(function) || value.isFree(h -> h == S.If || h == S.Which
+        || h == S.Piecewise || h == S.Boole || h == S.UnitStep || h == S.HeavisideTheta
+        || h == S.Sign || h == S.Abs || h == S.Floor, true) ? F.NIL : value;
+  }
+
   /** Is <code>condition</code> a relation or a logical combination of relations? */
   private static boolean isRelationalCondition(IExpr condition) {
     if (condition.isComparatorFunction() || condition.isAST(S.Inequality)) {
@@ -1841,6 +2217,11 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] option, final EvalEngine engine,
       IAST originalAST) {
+    for (int i = argSize; i > 2; i--) {
+      if (ast.get(i).isRuleAST() && isMinRecursion(ast.get(i).first())) {
+        return withMinRecursion(originalAST, i, engine);
+      }
+    }
     final boolean regionSpec = argSize == 2 && isSphericalRegionSpec(ast.arg2());
     if (argSize == 2 && !regionSpec && NIntegrateRegions.isRegionSpec(ast.arg2())) {
       // NIntegrate(f, {x, y, ...} ∈ region)
@@ -1856,6 +2237,10 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     IAST list = (IAST) ast.arg2();
+    if (isPrincipalValueMethod(option[0]) && argSize > 2) {
+      // PrincipalValue can be used for one-dimensional integrals only.
+      return Errors.printMessage(ast.topHead(), "pvdim", F.CEmptyList, engine);
+    }
     if (isPrincipalValueMethod(option[0]) && list.isList() && list.argSize() <= 3) {
       // Singular points must be specified in the integration range in order to use
       // PrincipalValue.
@@ -1871,10 +2256,21 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     if (withSymbols.isPresent()) {
       return engine.evaluate(withSymbols);
     }
+    if (argSize == 2 && list.argSize() >= 3 && list.arg1().isSymbol()
+        && !((ISymbol) list.arg1()).hasAssignedSymbolValue()) {
+      IExpr definition = valueWithConditions(function, (ISymbol) list.arg1(), engine);
+      if (definition.isPresent()) {
+        return engine.evaluate(originalAST.setAtCopy(1, definition));
+      }
+    }
     IExpr withBoole = ifAsBoole(function);
     if (withBoole.isPresent()) {
       // the indicator of a region is integrated over the region
       return engine.evaluate(originalAST.setAtCopy(1, withBoole));
+    }
+    IExpr withoutRoots = stepsWithoutRoots(function, engine);
+    if (withoutRoots.isPresent()) {
+      return engine.evaluate(originalAST.setAtCopy(1, withoutRoots));
     }
     int maxPoints = DEFAULT_MAX_POINTS;
     if (!option[1].isAutomatic()) {
@@ -1931,6 +2327,11 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       // remaining iterators, whose limits may depend on the outer variable)
       for (int i = 2; i <= argSize; i++) {
         IExpr iterator = ast.get(i);
+        if (iterator.isList() && iterator.argSize() > 3 && iterator.first().isSymbol()
+            && !isPrincipalValueMethod(option[0])) {
+          // points inside the range of a variable split the range
+          return sumOfSegments(originalAST, i, engine);
+        }
         if (!iterator.isList3() || !((IAST) iterator).arg1().isSymbol()) {
           // Invalid integration variable or limit(s) in `1`.
           return Errors.printMessage(ast.topHead(), "ilim", F.List(iterator), engine);
@@ -1954,6 +2355,12 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         IExpr integrand = engine.evaluate(ast.arg1());
         if (isNonNumericIntegrand(ast, argSize, integrand, engine)) {
           return F.NIL;
+        }
+        if (isComplexInBox(ast, argSize, integrand, engine)) {
+          IExpr parts = iteratedComplexParts(originalAST, integrand, engine);
+          if (parts.isPresent()) {
+            return parts;
+          }
         }
         long boxPrecision = 0L;
         if (option[5] != S.MachinePrecision && !option[5].isAutomatic()) {
@@ -2149,13 +2556,25 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         return Errors.printMessage(ast.topHead(), "ivar", F.list(x), engine);
       }
       final ISymbol xSymbol = (ISymbol) x;
+      double[] breakPoints;
+      final boolean[] breaksComplete = {true};
+      if (minDouble == Double.NEGATIVE_INFINITY && maxDouble == Double.POSITIVE_INFINITY) {
+        // QAGI folds (-Infinity, Infinity) into f(x)+f(-x), which cancels the divergent halves
+        // of an odd integrand like x to 0 - integrate the halves separately
+        breakPoints = withExtraPoints(
+            breakPoints(function, xSymbol, minDouble, maxDouble, breaksComplete, engine),
+            new double[] {0.0}, minDouble, maxDouble);
+      } else {
+        breakPoints =
+            breakPoints(function, xSymbol, minDouble, maxDouble, breaksComplete, engine);
+      }
       // one pass of samples for the test of complex values and the scale of the integrand
       final IExpr[] samples = argSize <= 2 || option[4].isAutomatic()
-          ? sampleValues(function, xSymbol, minDouble, maxDouble, engine)
+          ? sampleValues(function, xSymbol, minDouble, maxDouble, breakPoints, engine)
           : new IExpr[0];
       if (argSize <= 2 && isComplexValued(samples)) {
-        IExpr parts =
-            integrateComplexParts(ast, function, xSymbol, minDouble, maxDouble, samples, engine);
+        IExpr parts = integrateComplexParts(ast, function, xSymbol, minDouble, maxDouble,
+            breakPoints, samples, engine);
         if (parts.isPresent()) {
           return parts;
         }
@@ -2184,18 +2603,6 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       if (argSize <= 2 && !monitor.isNone() && !monitor.isAutomatic()) {
         // EvaluationMonitor :> expr is evaluated with the variable at each sampled abscissa
         sampler.setMonitor(xValue -> engine.evaluate(F.subst(monitor, xSymbol, F.num(xValue))));
-      }
-      double[] breakPoints;
-      final boolean[] breaksComplete = {true};
-      if (minDouble == Double.NEGATIVE_INFINITY && maxDouble == Double.POSITIVE_INFINITY) {
-        // QAGI folds (-Infinity, Infinity) into f(x)+f(-x), which cancels the divergent halves
-        // of an odd integrand like x to 0 - integrate the halves separately
-        breakPoints = new double[] {0.0};
-      } else if (minDouble == Double.NEGATIVE_INFINITY || maxDouble == Double.POSITIVE_INFINITY) {
-        breakPoints = new double[0];
-      } else {
-        breakPoints =
-            breakPoints(function, xSymbol, minDouble, maxDouble, breaksComplete, engine);
       }
       breakPoints = withExtraPoints(breakPoints,
           peakPoints(function, xSymbol, minDouble, maxDouble, engine), minDouble, maxDouble);
@@ -2243,17 +2650,27 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
             result = periodic;
           }
         }
-        if (result.status == QuadratureResult.STATUS_OK && Double.isFinite(result.estimate)) {
+        if (result.status == QuadratureResult.STATUS_OK && Double.isFinite(result.estimate)
+            && sampler.complexCount() == 0) {
           return Num.valueOf(sign * roundToGoal(result.estimate, roundingDigits));
         }
         failed = result;
       }
 
-      if (argSize <= 2 && mayBeComplexValued(function)) {
+      if (argSize > 2 && sampler.complexCount() > 0 && NEST_DEPTH.get()[0] == 1) {
+        IExpr parts = iteratedComplexParts(originalAST, engine.evaluate(ast.arg1()), engine);
+        if (parts.isPresent()) {
+          return parts;
+        }
+      }
+      if (argSize <= 2 && (sampler.complexCount() > 0 || mayBeComplexValued(function))) {
         // the sample points of the test above found real values only, but the quadrature met a
-        // complex one: integrate the real and imaginary parts before trying it symbolically
+        // complex one: integrate the real and imaginary parts before trying it symbolically. No
+        // part is taken for noise
         IExpr parts = integrateComplexParts(ast, function, xSymbol, minDouble, maxDouble,
-            sampleValues(function, xSymbol, minDouble, maxDouble, engine), engine);
+            breakPoints, sampler.complexCount() > 0 ? new IExpr[] {S.Indeterminate}
+                : sampleValues(function, xSymbol, minDouble, maxDouble, breakPoints, engine),
+            engine);
         if (parts.isPresent()) {
           return parts;
         }
@@ -2738,7 +3155,8 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
 
   /**
    * The Cauchy principal value of <code>NIntegrate(f, {x, x0, x1, ..., xn})</code> with
-   * singularities at the interior points <code>x1, ..., x(n-1)</code> of increasing real points:
+   * singularities at the interior points <code>x1, ..., x(n-1)</code> of increasing real points,
+   * the first and last of which may be infinite:
    * around each interior point <code>c</code> the symmetric integral
    * <code>Integrate(f(c+t)+f(c-t), {t, 0, r})</code>, in which a simple pole cancels, and the
    * ordinary integral over the rest of the range.
@@ -2754,7 +3172,9 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     double[] p = new double[points];
     for (int i = 0; i < points; i++) {
       p[i] = list.get(i + 2).evalfNaN();
-      if (!Double.isFinite(p[i]) || (i > 0 && !(p[i] > p[i - 1]))) {
+      // only the first and the last point may be infinite
+      if (Double.isNaN(p[i]) || Double.isInfinite(p[i]) && i > 0 && i < points - 1
+          || (i > 0 && !(p[i] > p[i - 1]))) {
         return F.NIL;
       }
     }
@@ -2762,13 +3182,17 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     double[] radius = new double[points];
     for (int k = 1; k < points - 1; k++) {
       radius[k] = 0.5 * Math.min(p[k] - p[k - 1], p[k + 1] - p[k]);
+      if (Double.isInfinite(radius[k])) {
+        // the only singular point between two infinite ends
+        radius[k] = 1.0;
+      }
     }
     final IExpr x = list.arg1();
     final IExpr f = ast.arg1();
     IASTAppendable sum = F.PlusAlloc(2 * points);
     for (int k = 0; k < points - 1; k++) {
       IExpr piece = engine.evaluate(ast.setAtCopy(2,
-          F.list(x, F.num(p[k] + radius[k]), F.num(p[k + 1] - radius[k + 1]))));
+          F.list(x, rangeEnd(p[k] + radius[k]), rangeEnd(p[k + 1] - radius[k + 1]))));
       if (!piece.isNumber()) {
         return F.NIL;
       }
@@ -2787,6 +3211,11 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       sum.append(piece);
     }
     return engine.evaluate(sum);
+  }
+
+  /** The end of a range as an expression. */
+  private static IExpr rangeEnd(double end) {
+    return Double.isInfinite(end) ? (end > 0.0 ? F.CInfinity : F.CNInfinity) : F.num(end);
   }
 
   /**
@@ -2868,12 +3297,12 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * The values of <code>function</code> at the five inner sample points of the interval
-   * <code>[min, max]</code>.
+   * The values of <code>function</code> at the sample points of the interval
+   * <code>[min, max]</code> with the <code>breakPoints</code>.
    */
   private static IExpr[] sampleValues(IExpr function, ISymbol x, double min, double max,
-      EvalEngine engine) {
-    double[] points = samplePoints(min, max);
+      double[] breakPoints, EvalEngine engine) {
+    double[] points = samplePoints(min, max, breakPoints);
     IExpr[] values = new IExpr[points.length];
     for (int i = 0; i < points.length; i++) {
       values[i] = engine.evalQuiet(F.N(F.subst(function, x, F.num(points[i]))));
@@ -2890,11 +3319,12 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
    * would come back here.
    *
    * @param ast the <code>NIntegrate(function, {x, a, b})</code> call
-   * @param samples the values of <code>function</code> at the sample points
+   * @param samples the values of <code>function</code> at the sample points; if one isn't a finite
+   *        number both parts are integrated, whatever their values at the sample points are
    * @return {@link F#NIL} if a part isn't integrated numerically
    */
   private static @AllowNIL IExpr integrateComplexParts(IAST ast, IExpr function, ISymbol x,
-      double min, double max, IExpr[] samples, EvalEngine engine) {
+      double min, double max, double[] breakPoints, IExpr[] samples, EvalEngine engine) {
     // the largest size of the real and of the imaginary part at the sample points
     double reMax = 0.0;
     double imMax = 0.0;
@@ -2904,18 +3334,94 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       if (!Double.isFinite(re) || !Double.isFinite(im)) {
         // also a number beyond the double range: the sizes of the parts can't be compared
         reMax = imMax = Double.NaN;
+        breakPoints = null;
         break;
       }
       reMax = Math.max(reMax, Math.abs(re));
       imMax = Math.max(imMax, Math.abs(im));
     }
     final double noise = 64.0 * Math.ulp(1.0) * Math.max(reMax, imMax);
-    IExpr re = integratePart(ast, function, F.Re(function), reMax <= noise, x, min, max, engine);
-    IExpr im = integratePart(ast, function, F.Im(function), imMax <= noise, x, min, max, engine);
+    IExpr re = integratePart(ast, function, F.Re(function), reMax <= noise, x, min, max,
+        breakPoints, engine);
+    IExpr im = integratePart(ast, function, F.Im(function), imMax <= noise, x, min, max,
+        breakPoints, engine);
     if (re.isReal() && im.isReal()) {
       return engine.evaluate(F.Plus(re, F.Times(F.CI, im)));
     }
     return F.NIL;
+  }
+
+  /**
+   * Whether the integrand of an iterated integral has a complex value at one of some points inside
+   * the ranges, the limits of which may depend on the outer variables.
+   */
+  private static boolean isComplexInBox(IAST ast, int argSize, IExpr integrand,
+      EvalEngine engine) {
+    if (!mayBeComplexValued(integrand)
+        && integrand.isFree(e -> e.isPower() && !e.exponent().isInteger() && !e.isExp()
+            || e.isAST(S.Log), false)) {
+      return false;
+    }
+    final double[] unit = {0.5, 0.1307, 0.8913, 0.3119, 0.6731};
+    for (int k = 0; k < 2 * unit.length; k++) {
+      IExpr value = integrand;
+      IAST iterators = ast;
+      for (int i = 2; i <= argSize; i++) {
+        final IAST iterator = (IAST) iterators.get(i);
+        double lower = iterator.arg2().evalfNaN();
+        double upper = iterator.arg3().evalfNaN();
+        if (Double.isNaN(lower) || Double.isNaN(upper)) {
+          return false;
+        }
+        // the diagonal points, then points off the diagonal
+        int j = k < unit.length ? k : (k + (i - 1) * (k - unit.length + 1)) % unit.length;
+        final IExpr point = F.num(pointOfRange(lower, upper, unit[j]));
+        value = F.subst(value, iterator.arg1(), point);
+        iterators = (IAST) F.subst(iterators, iterator.arg1(), point);
+      }
+      if (isComplexValued(new IExpr[] {engine.evalQuiet(F.N(value))})) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * An iterated integral of a complex <code>integrand</code>: the integrals of its real and
+   * imaginary part.
+   *
+   * @return {@link F#NIL} if a part isn't integrated numerically
+   */
+  private static @AllowNIL IExpr iteratedComplexParts(IAST originalAST, IExpr integrand,
+      EvalEngine engine) {
+    IExpr re = engine.evaluate(originalAST.setAtCopy(1, realForm(F.Re(integrand), engine)));
+    if (!re.isReal()) {
+      return F.NIL;
+    }
+    IExpr im = engine.evaluate(originalAST.setAtCopy(1, realForm(F.Im(integrand), engine)));
+    return im.isReal() ? engine.evaluate(F.Plus(re, F.Times(F.CI, im))) : F.NIL;
+  }
+
+  /** The time for writing the real or imaginary part of an integrand without complex numbers. */
+  private static final long REAL_FORM_MILLIS = 1000L;
+
+  /**
+   * The real or imaginary <code>part</code> of an integrand with real variables, written without
+   * complex numbers if possible: such an integrand is sampled faster, and its regions are known.
+   */
+  private static IExpr realForm(IExpr part, EvalEngine engine) {
+    IExpr complexExpanded = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.ComplexExpand(part)), REAL_FORM_MILLIS);
+    // Boole() is 0 or 1
+    IExpr expanded = complexExpanded.isNIL() ? F.NIL
+        : engine.evaluate(F.subst(complexExpanded,
+            e -> (e.isAST(S.Re, 2) || e.isAST(S.Im, 2)) && e.first().isAST(S.Boole, 2)
+                ? (e.head() == S.Re ? e.first() : F.C0)
+                : F.NIL));
+    return expanded.isPresent() && expanded.isFree(e -> e.isComplex() || e.isComplexNumeric()
+        || e == S.Re || e == S.Im || e == S.Arg || e == S.Conjugate || e == S.ComplexExpand, true)
+            ? expanded
+            : part;
   }
 
   /**
@@ -2924,8 +3430,9 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
    * <code>function</code>.
    */
   private static @AllowNIL IExpr integratePart(IAST ast, IExpr function, IExpr part,
-      boolean noise, ISymbol x, double min, double max, EvalEngine engine) {
-    if (noise || isZeroAtSamples(part, x, min, max, engine)) {
+      boolean noise, ISymbol x, double min, double max, double[] breakPoints, EvalEngine engine) {
+    if (noise
+        || breakPoints != null && isZeroAtSamples(part, x, min, max, breakPoints, engine)) {
       return F.CD0;
     }
     IExpr evaluated = engine.evaluate(part);
@@ -2940,10 +3447,14 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
    * so that it may have complex values, and isn't already the real or imaginary part of one.
    */
   private static boolean mayBeComplexValued(IExpr function) {
-    if (function.isAST(S.Re, 2) || function.isAST(S.Im, 2)) {
+    if (function.isAST(S.Re, 2) || function.isAST(S.Im, 2) || function.isAST(S.Abs, 2)) {
       return false;
     }
-    return function.has(e -> e.isComplex() || e.isComplexNumeric() || e == S.Conjugate, true);
+    if (function.isAST()) {
+      return function.head() == S.Conjugate || mayBeComplexValued(function.head())
+          || ((IAST) function).exists(NIntegrate::mayBeComplexValued);
+    }
+    return function.isComplex() || function.isComplexNumeric() || function == S.Conjugate;
   }
 
   /** Test if one of the sample values is a number which isn't real. */
@@ -2960,12 +3471,12 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * Test if <code>function</code> is <code>0</code> at the five inner sample points of the interval
-   * <code>[min, max]</code>.
+   * Test if <code>function</code> is <code>0</code> at the sample points of the interval
+   * <code>[min, max]</code> with the <code>breakPoints</code>.
    */
   private static boolean isZeroAtSamples(IExpr function, ISymbol x, double min, double max,
-      EvalEngine engine) {
-    for (double point : samplePoints(min, max)) {
+      double[] breakPoints, EvalEngine engine) {
+    for (double point : samplePoints(min, max, breakPoints)) {
       IExpr value = engine.evalQuiet(F.N(F.subst(function, x, F.num(point))));
       if (!value.isNumber() || !value.isZero()) {
         return false;
@@ -3067,18 +3578,31 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     double[] unit = {0.1307, 0.3119, 0.5, 0.6731, 0.8913};
     double[] points = new double[unit.length];
     for (int i = 0; i < unit.length; i++) {
-      double t = unit[i];
-      if (min == Double.NEGATIVE_INFINITY && max == Double.POSITIVE_INFINITY) {
-        points[i] = Math.tan(Math.PI * (t - 0.5));
-      } else if (max == Double.POSITIVE_INFINITY) {
-        points[i] = min + t / (1.0 - t);
-      } else if (min == Double.NEGATIVE_INFINITY) {
-        points[i] = max - t / (1.0 - t);
-      } else {
-        points[i] = min + (max - min) * t;
-      }
+      // the points of (-Infinity, max) mirror those of (min, Infinity)
+      points[i] = pointOfRange(min, max,
+          min == Double.NEGATIVE_INFINITY && max != Double.POSITIVE_INFINITY ? 1.0 - unit[i]
+              : unit[i]);
     }
     return points;
+  }
+
+  /**
+   * The points of {@link #samplePoints(double, double)} and one inside each piece between the
+   * <code>breakPoints</code>, where the integrand may have a value of another kind.
+   */
+  private static double[] samplePoints(double min, double max, double[] breakPoints) {
+    double[] points = samplePoints(min, max);
+    if (breakPoints.length == 0) {
+      return points;
+    }
+    double[] result = Arrays.copyOf(points, points.length + breakPoints.length + 1);
+    double lower = min;
+    for (int i = 0; i <= breakPoints.length; i++) {
+      double upper = i < breakPoints.length ? breakPoints[i] : max;
+      result[points.length + i] = pointOfRange(lower, upper, 0.4871);
+      lower = upper;
+    }
+    return result;
   }
 
   /**
@@ -3716,8 +4240,8 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       };
       Apcomplex result = null;
       if (period.isPresent()) {
-        result = apfloatPeriodicTail(sampler, a, b, apfloatEnd(period, samplePrecision + 30, engine),
-            precision, engine);
+        result = ApfloatPeriodicQuadrature.integrate(sampler, a, b,
+            apfloatEnd(period, samplePrecision + 30, engine), precision, engine::checkTimeLimit);
         if (result == null) {
           return F.NIL;
         }
@@ -3743,15 +4267,9 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     }
   }
 
-  /** The most periods of an arbitrary precision integral over an infinite range. */
-  private static final int MAX_APFLOAT_PERIODS = 40;
-
-  /** Digits beyond the working precision of the periods, which the extrapolation magnifies. */
-  private static final long PERIOD_GUARD_DIGITS = 20L;
-
   /**
    * The period of a periodic integrand with a decaying envelope over the infinite range from
-   * <code>min</code> to <code>max</code>, for {@link #apfloatPeriodicTail}.
+   * <code>min</code> to <code>max</code>, for {@link ApfloatPeriodicQuadrature}.
    *
    * @return {@link F#NIL} if the integrand is not periodic or the integrals over its periods far
    *         out do not decay fast enough
@@ -3784,170 +4302,6 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     return period;
-  }
-
-  /**
-   * The integral of a periodic integrand with a decaying envelope from <code>a</code> to
-   * <code>b</code>, one of them infinite, in arbitrary precision: the sum over its periods, each
-   * integrated by {@link #apfloatPeriod}, extrapolated with the Levin u transformation.
-   *
-   * @param f the integrand
-   * @param a the lower end, <code>null</code> for minus infinity
-   * @param b the upper end, <code>null</code> for infinity
-   * @param period the period
-   * @param precision the number of correct digits wanted
-   * @param engine the engine whose time limit the periods check
-   * @return <code>null</code> if the extrapolations do not settle
-   */
-  private static Apcomplex apfloatPeriodicTail(ApfloatDoubleExponential.Sampler f, Apfloat a,
-      Apfloat b, Apfloat period, long precision, EvalEngine engine) throws ApfloatDoubleExponential.Failure {
-    final Apfloat zero = new Apfloat(0);
-    if (a == null && b == null) {
-      Apcomplex right = apfloatPeriods(f, zero, period, precision, engine);
-      if (right == null) {
-        return null;
-      }
-      Apcomplex left = apfloatPeriods(z -> f.value(z.negate()), zero, period, precision, engine);
-      return left == null ? null : right.add(left);
-    }
-    if (b == null) {
-      return apfloatPeriods(f, a, period, precision, engine);
-    }
-    // Integrate(f(x), {x, -Infinity, b}) == Integrate(f(-t), {t, -b, Infinity})
-    return apfloatPeriods(z -> f.value(z.negate()), b.negate(), period, precision, engine);
-  }
-
-  /**
-   * The integral of <code>f</code> over <code>[a, Infinity)</code>, period by period. Periods which
-   * are <code>0</code> before the first one which is not are added but don't start the series;
-   * two in a row after it end the sum.
-   *
-   * @return <code>null</code> if the extrapolations do not settle, or no period among the first
-   *         {@link OscillatoryTail#MAX_LEADING_PERIODS} is not <code>0</code>
-   */
-  private static Apcomplex apfloatPeriods(ApfloatDoubleExponential.Sampler f, Apfloat a,
-      Apfloat period, long precision, EvalEngine engine) throws ApfloatDoubleExponential.Failure {
-    final long piecePrecision = precision + PERIOD_GUARD_DIGITS;
-    final long workPrecision = piecePrecision + 10L;
-    final Apfloat start = a.precision() < workPrecision ? a.precision(workPrecision) : a;
-    final Apfloat goal = ApfloatMath.pow(new Apfloat(10, workPrecision), -(precision + 2));
-    final Apcomplex[] partialSums = new Apcomplex[MAX_APFLOAT_PERIODS];
-    final Map<Integer, Apfloat[][]> rules = new HashMap<Integer, Apfloat[][]>();
-    Apcomplex sum = Apcomplex.ZERO;
-    Apcomplex previous = null;
-    Apcomplex best = null;
-    Apfloat bestChange = null;
-    // the index of the last partial sum of the series, -1 before its first period
-    int n = -1;
-    boolean lastZero = false;
-    boolean lastNegligible = false;
-    Apfloat upper = start;
-    for (int i = 0; n < MAX_APFLOAT_PERIODS - 1; i++) {
-      engine.checkTimeLimit();
-      if (n < 0 && i > OscillatoryTail.MAX_LEADING_PERIODS) {
-        // no period which counts
-        return null;
-      }
-      Apfloat lower = upper;
-      upper = start.add(period.multiply(new Apfloat(i + 1)));
-      Apcomplex piece = apfloatPeriod(f, lower, upper, piecePrecision, rules);
-      sum = sum.add(piece);
-      final boolean zero = piece.real().signum() == 0 && piece.imag().signum() == 0;
-      if (n < 0 && zero) {
-        // the series starts with the first period which counts: UnitStep(x-10)*Sin(x)/x^2
-        continue;
-      }
-      if (zero && lastZero) {
-        // two periods in a row which are 0: so are the remaining ones
-        return sum;
-      }
-      lastZero = zero;
-      partialSums[++n] = sum;
-      // a period which adds nothing at the precision, twice in a row: the envelope decays so fast
-      // that the sum itself has converged, an extrapolation of such terms only loses digits
-      final boolean negligible = ApcomplexMath.abs(piece)
-          .compareTo(goal.multiply(ApcomplexMath.abs(sum))) <= 0;
-      if (negligible && lastNegligible) {
-        return sum;
-      }
-      lastNegligible = negligible;
-      if (n < 3) {
-        continue;
-      }
-      Apcomplex estimate = ApfloatSeriesAcceleration.levinUOfPartialSums(partialSums, n, workPrecision);
-      if (estimate == null) {
-        continue;
-      }
-      if (previous != null) {
-        Apfloat change = ApcomplexMath.abs(estimate.subtract(previous));
-        Apfloat size = ApcomplexMath.abs(estimate);
-        if (change.compareTo(goal.multiply(size)) <= 0 && n >= 6) {
-          return estimate;
-        }
-        if (bestChange == null || change.compareTo(bestChange) < 0) {
-          bestChange = change;
-          best = estimate;
-        }
-      }
-      previous = estimate;
-    }
-    // the estimate which changed least, if it changed within the precision
-    if (best != null && bestChange
-        .compareTo(goal.multiply(new Apfloat(100)).multiply(ApcomplexMath.abs(best))) <= 0) {
-      return best;
-    }
-    return null;
-  }
-
-  /** The fewest nodes of the Gauss-Legendre rules for a period; the next rules double them. */
-  private static final int PERIOD_NODES = 20;
-
-  /** The most nodes of the Gauss-Legendre rules for a period. */
-  private static final int MAX_PERIOD_NODES = 320;
-
-  /** The factor by which the square of a relative change must stay below the goal. */
-  private static final Apfloat SQUARE_MARGIN = new Apfloat(10000);
-
-  /**
-   * The integral over one period, where the integrand is smooth: Gauss-Legendre rules of
-   * {@link #PERIOD_NODES}, twice as many, ... nodes until the change between two of them shows
-   * that the last one is accurate to the precision. Double exponential quadrature is accurate as
-   * well, with many more samples.
-   *
-   * @param rules the rules computed so far, by their number of nodes
-   */
-  private static Apcomplex apfloatPeriod(ApfloatDoubleExponential.Sampler f, Apfloat a, Apfloat b,
-      long precision, Map<Integer, Apfloat[][]> rules) throws ApfloatDoubleExponential.Failure {
-    final long workPrecision = precision + 10L;
-    final Apfloat half = b.subtract(a).divide(new Apfloat(2, workPrecision));
-    final Apfloat middle = a.add(half);
-    final Apfloat goal = ApfloatMath.pow(new Apfloat(10, workPrecision), -precision);
-    Apcomplex previous = null;
-    for (int m = PERIOD_NODES; m <= MAX_PERIOD_NODES; m *= 2) {
-      Apfloat[][] rule = rules.computeIfAbsent(m, k -> ApfloatGaussLegendre.rule(k, workPrecision));
-      Apcomplex sum = Apcomplex.ZERO;
-      for (int i = 0; i < m; i++) {
-        Apcomplex value = f.value(middle.add(half.multiply(rule[0][i])));
-        if (value == null) {
-          // no numerical value at a node: the double exponential rule reports it
-          return ApfloatDoubleExponential.integrate(f, a, b, precision);
-        }
-        sum = sum.add(value.multiply(rule[1][i]));
-      }
-      Apcomplex estimate = sum.multiply(half);
-      if (previous != null) {
-        // the error falls geometrically with the nodes: the rule of twice the nodes has about the
-        // square of the relative error of the other one, which is about their difference
-        Apfloat size = ApcomplexMath.abs(estimate);
-        Apfloat change = ApcomplexMath.abs(estimate.subtract(previous));
-        if (change.signum() == 0 || size.signum() != 0 && change.multiply(change)
-            .compareTo(goal.multiply(size).multiply(size).divide(SQUARE_MARGIN)) <= 0) {
-          return estimate;
-        }
-      }
-      previous = estimate;
-    }
-    return ApfloatDoubleExponential.integrate(f, a, b, precision);
   }
 
   /** The nodes per dimension of the first product Gauss-Legendre rule of an iterated integral. */

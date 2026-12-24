@@ -16,12 +16,12 @@
  */
 
 /**
- * The default runtime loader, the CheerpJ 5.0 release. In a worker it is pulled in with
- * importScripts, not a script tag. The page may pass another one (opts.loader), for example a
- * nightly build such as https://cjrtnc.leaningtech.com/20261119_3844/loader.js, which carries
- * fixes that 5.0 lacks.
+ * The default runtime loader, the CheerpJ 5.1 release (the one the notebook uses, see
+ * kernel-config.js). In a worker it is pulled in with importScripts, not a script tag. The page
+ * may pass another one (opts.loader), for example a nightly build such as
+ * https://cjrtnc.leaningtech.com/20261119_3844/loader.js, to compare two runtimes.
  */
-const DEFAULT_LOADER = 'https://cjrtnc.leaningtech.com/5.0/loader.js';
+const DEFAULT_LOADER = 'https://cjrtnc.leaningtech.com/5.1/loader.js';
 
 /** The resolved SymjaCheerpJ class; null until step "classResolved" has finished. */
 let C = null;
@@ -121,8 +121,10 @@ async function loadStatic(jars, jarCache) {
  * The whole spike run: steps 1-9 of the brief, in order.
  * @param {number} version Java version for CheerpJ, 21 (Hipparchus 5 needs it). It must be a number: cheerpjInit
  *   expects one, and the page converts the select's string value before sending.
- * @param {{loader?: string, jars?: 'range'|'static', jarCache?: 'http'|'api', benchmarks?: boolean, selfTests?: string[]|null}} [opts]
+ * @param {{loader?: string, wasmGC?: boolean, preload?: boolean, jars?: 'range'|'static', jarCache?: 'http'|'api', benchmarks?: boolean, selfTests?: string[]|null}} [opts]
  *   loader: the CheerpJ loader URL (default DEFAULT_LOADER).
+ *   wasmGC: run on CheerpJ's WasmGC engine, a preview in 5.1 (Chrome/Edge 137, Firefox 153, Safari 27).
+ *   preload: hand cheerpjInit the recorded list of runtime resources (/kernel-preload.json).
  *   jars: how the classpath reaches CheerpJ. 'range' (default) names /app/jars/<name>, which
  *   CheerpJ reads lazily with HTTP Range requests. 'static' downloads every jar whole and puts it
  *   into CheerpJ's in-memory /str/ filesystem first, for hosts that ignore Range (see loadStatic).
@@ -136,7 +138,16 @@ async function loadStatic(jars, jarCache) {
  */
 async function run(version, opts = {}) {
   await step('loader', async () => { importScripts(opts.loader || DEFAULT_LOADER); });
-  await step('cheerpjInit', async () => { await cheerpjInit({ version }); });
+  await step('cheerpjInit', async () => {
+    const options = { version };
+    if (opts.wasmGC) options.wasmGC = true;
+    if (opts.preload) {
+      const r = await fetch('/kernel-preload.json');
+      if (!r.ok) throw new Error('kernel-preload.json HTTP ' + r.status);
+      options.preloadResources = (await r.json()).resources;
+    }
+    await cheerpjInit(options);
+  });
 
   const jars = await step('classpath', async () => {
     // no-store: the list changes with every build and a stale one would name jars that are gone.
@@ -190,14 +201,14 @@ async function run(version, opts = {}) {
 
 /**
  * Messages from the page.
- *   {cmd:'start', version, loader?, jars?, jarCache?, benchmarks?, selfTests?}  run the spike once (see run())
+ *   {cmd:'start', version, loader?, wasmGC?, preload?, jars?, jarCache?, benchmarks?, selfTests?}  run the spike once (see run())
  *   {cmd:'eval', input}     evaluate one expression after a successful start; posts {type:'userEval'}
  * A failure of the run is posted as {type:'fatal'} so the page can still collect its results.
  */
 self.onmessage = async (ev) => {
   const m = ev.data || {};
   if (m.cmd === 'start') {
-    try { await run(m.version, { loader: m.loader, jars: m.jars, jarCache: m.jarCache, benchmarks: m.benchmarks, selfTests: m.selfTests }); }
+    try { await run(m.version, { loader: m.loader, wasmGC: m.wasmGC, preload: m.preload, jars: m.jars, jarCache: m.jarCache, benchmarks: m.benchmarks, selfTests: m.selfTests }); }
     catch (e) { post({ type: 'fatal', error: errInfo(e) }); }
   } else if (m.cmd === 'eval') {
     post({ type: 'stepStart', step: 'userEval' });

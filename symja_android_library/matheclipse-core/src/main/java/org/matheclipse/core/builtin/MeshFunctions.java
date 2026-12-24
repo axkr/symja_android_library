@@ -1155,6 +1155,12 @@ public class MeshFunctions {
     return faces;
   }
 
+  /** The area of a cell, <code>0</code> if its corners lie on a line. */
+  private static IExpr faceArea(IAST face, EvalEngine engine) {
+    final IExpr area = engine.evaluate(F.Area(F.Polygon(face)));
+    return area == S.Undefined ? F.C0 : area;
+  }
+
   /** The sum of the areas of the two dimensional cells of a mesh region. */
   public static @AllowNIL IExpr area2D(IAST meshRegion, EvalEngine engine) {
     List<IAST> faces = faces2D(meshRegion);
@@ -1163,7 +1169,7 @@ public class MeshFunctions {
     }
     IASTAppendable sum = F.PlusAlloc(faces.size());
     for (IAST face : faces) {
-      sum.append(F.Area(F.Polygon(face)));
+      sum.append(faceArea(face, engine));
     }
     return engine.evaluate(sum);
   }
@@ -1177,7 +1183,7 @@ public class MeshFunctions {
     IASTAppendable areaSum = F.PlusAlloc(faces.size());
     IASTAppendable weighted = F.PlusAlloc(faces.size());
     for (IAST face : faces) {
-      IExpr area = engine.evaluate(F.Area(F.Polygon(face)));
+      IExpr area = faceArea(face, engine);
       IExpr centroid = engine.evaluate(F.RegionCentroid(F.Polygon(face)));
       if (!centroid.isList2()) {
         return F.NIL;

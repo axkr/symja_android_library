@@ -594,6 +594,12 @@ public class TrigReduce extends AbstractEvaluator {
   }
 
   /**
+   * The largest cofactor of a common reciprocal which is written with one denominator: the expanded
+   * numerator of a larger one grows without bound.
+   */
+  private static final int MAX_TOGETHER_LEAFCOUNT = 500;
+
+  /**
    * Pull a reciprocal function like <code>Sec(y)</code> or a power of a sum with negative exponent,
    * which is a factor of all terms of the sum <code>expr</code>, out of the sum:
    * <code>Sec(y)*Sin(x-y)/2+Sec(y)*Sin(x+y)/2</code> becomes
@@ -624,7 +630,8 @@ public class TrigReduce extends AbstractEvaluator {
           }
         }
         if (rest.isPresent()) {
-          return engine.evaluate(F.Times(factor, F.Together(rest)));
+          return engine.evaluate(F.Times(factor,
+              rest.leafCount() < MAX_TOGETHER_LEAFCOUNT ? F.Together(rest) : rest));
         }
       }
     }

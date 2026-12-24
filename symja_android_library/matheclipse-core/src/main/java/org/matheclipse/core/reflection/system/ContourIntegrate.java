@@ -7,8 +7,8 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
-import org.matheclipse.core.eval.util.Assumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.util.RegionPrimitives;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
@@ -79,7 +79,7 @@ public class ContourIntegrate extends AbstractFunctionOptionEvaluator {
     final IAssumptions oldAssumptions = engine.getAssumptions();
     try {
       final IExpr assumptions =
-          Integrate.assumptionsInForce(engine.evaluate(options[0]));
+          OptionArgs.assumptionsInForce(engine.evaluate(options[0]));
       final boolean generateConditions = !engine.evaluate(options[1]).isFalse();
       final IExpr direction = engine.evaluate(options[2]);
       final boolean clockwise = direction.isString() && "Clockwise".equals(direction.toString());
@@ -134,14 +134,7 @@ public class ContourIntegrate extends AbstractFunctionOptionEvaluator {
 
     // a symbolic radius is the radius of a circle and positive
     final IExpr allAssumptions = positiveRadius(contour, assumptions);
-    if (allAssumptions.isPresent() && allAssumptions.isAST()) {
-      IAssumptions old = engine.getAssumptions();
-      IAssumptions merged = old != null ? old.copy().addAssumption(allAssumptions)
-          : Assumptions.getInstance(allAssumptions);
-      if (merged != null) {
-        engine.setAssumptions(merged);
-      }
-    }
+    engine.setAssumptions(IAssumptions.extend(engine.getAssumptions(), allAssumptions));
 
     ContourPath path = path(contour, engine);
     if (path == null) {

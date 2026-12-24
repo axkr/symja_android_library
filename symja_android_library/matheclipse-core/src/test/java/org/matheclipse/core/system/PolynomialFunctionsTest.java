@@ -258,9 +258,9 @@ public class PolynomialFunctionsTest extends ExprEvaluatorTestCase {
     checkNumeric("JacobiP(2 + 3*I, 1.2, .8, 7)", //
         "32.01331219559314+I*179.3594719971409");
 
-    // JacobiP[] == (-1)^n JacobiP[n, b, a, z]
+    // JacobiP(n,a,b,-z) == (-1)^n*JacobiP(n,b,a,z) holds only for an integer n
     check("JacobiP(n, a, b, -z)", //
-        "(-1)^n*JacobiP(n,b,a,z)");
+        "JacobiP(n,a,b,-z)");
 
     check("JacobiP(2, a, b, z)", //
         "1/4*(1/2*(1+b)*(2+b)*(1-z)^2+(2+a)*(2+b)*(-1+z)*(1+z)+1/2*(1+a)*(2+a)*(1+z)^2)");

@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.function.LongFunction;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import org.matheclipse.core.interfaces.INumber;
 import org.apfloat.ApfloatMath;
@@ -19,6 +20,7 @@ import org.matheclipse.core.eval.exception.IterationLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
+import org.matheclipse.core.expression.B1;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
@@ -27,7 +29,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
-import org.matheclipse.core.interfaces.IReal;
+import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.RulesData;
 import org.matheclipse.external.apfloat.ApfloatAccuracy;
@@ -225,8 +227,18 @@ public final class N extends AbstractCoreFunctionEvaluator {
    * @param numeric the numeric value of a number or constant
    */
   private static IExpr heldNumbers(IExpr expr, UnaryOperator<IExpr> numeric) {
-    if (expr.isNumber() ? !expr.isInexactNumber() : expr.isConstantAttribute()) {
+    return heldNumbers(expr,
+        x -> x.isNumber() ? !x.isInexactNumber() : x.isConstantAttribute(), numeric);
+  }
+
+  private static IExpr heldNumbers(IExpr expr, Predicate<IExpr> test,
+      UnaryOperator<IExpr> numeric) {
+    if (test.test(expr)) {
       return numeric.apply(expr);
+    }
+    if (expr.isAssociation()) {
+      // the values, the keys stay
+      return ((IAST) expr).map(x -> heldNumbers(x, test, numeric), 1);
     }
     if (!expr.isAST()) {
       return expr;
@@ -243,10 +255,58 @@ public final class N extends AbstractCoreFunctionEvaluator {
     for (int i = 1; i < size; i++) {
       if (!Attribute.NHOLDFIRST.isAnySetIn(attributes) && i == 1
           || !Attribute.NHOLDREST.isAnySetIn(attributes) && i > 1) {
-        result.set(i, heldNumbers(ast.get(i), numeric));
+        result.set(i, heldNumbers(ast.get(i), test, numeric));
       }
     }
     return result;
+  }
+
+  /**
+   * The value of <code>N(x)</code> with machine numbers: also a number with a precision of its own
+   * becomes one, whether it has more or fewer digits, <code>N(N(1/3, 30))</code> and
+   * <code>N(N(1/3, 5))</code> are <code>0.3333333333333333</code>. The <code>N(x)</code> which a
+   * built-in function creates for its own calculation keeps the digits, see {@link B1.N}.
+   */
+  private static IExpr machineNumbers(IAST ast, IExpr result, EvalEngine engine) {
+    if (ast instanceof B1.N || result.isFree(N::hasOwnPrecision, true)) {
+      return result;
+    }
+    return heldNumbers(result, N::hasOwnPrecision, x -> {
+      if (x instanceof ApfloatNum) {
+        return machineNumber((ApfloatNum) x, engine);
+      }
+      final Apcomplex z = ((ApcomplexNum) x).apcomplexValue();
+      final INum re = ApfloatNum.machineOrPromoted(z.real());
+      final INum im = ApfloatNum.machineOrPromoted(z.imag());
+      if (re instanceof ApfloatNum || im instanceof ApfloatNum) {
+        return ((ApcomplexNum) x).precision10() < ParserConfig.MACHINE_PRECISION_DOUBLE ? x
+            : ApcomplexNum.valueOf(new Apcomplex(re.apfloatValue(), im.apfloatValue())
+                .precision(ParserConfig.MACHINE_PRECISION));
+      }
+      return F.complexNum(re.doubleValue(), im.doubleValue());
+    });
+  }
+
+  /**
+   * The machine number of <code>x</code>: above the range of the machine numbers a number with
+   * their precision, or with the lower one of <code>x</code>, below it <code>0.0</code>.
+   */
+  private static IExpr machineNumber(ApfloatNum x, EvalEngine engine) {
+    final INum machine = ApfloatNum.machineOrPromoted(x.apfloatValue());
+    if (!(machine instanceof ApfloatNum)) {
+      return machine;
+    }
+    if (x.apfloatValue().scale() < 0) {
+      engine.machineUnderflow().report(x, true);
+      return F.CD0;
+    }
+    return x.precision10() < ParserConfig.MACHINE_PRECISION_DOUBLE ? x : machine;
+  }
+
+  /** Test if <code>x</code> is a number with a precision or accuracy of its own. */
+  private static boolean hasOwnPrecision(IExpr x) {
+    return x instanceof ApfloatNum && ((ApfloatNum) x).isSignificanceTracked()
+        || x instanceof ApcomplexNum && ((ApcomplexNum) x).isSignificanceTracked();
   }
 
   /**
@@ -303,21 +363,23 @@ public final class N extends AbstractCoreFunctionEvaluator {
       final UnaryOperator<IExpr> numeric = x -> engine.evaluate(ast.setAtCopy(1, x));
       return function.setAtCopy(body, heldNumbers(function.get(body), numeric));
     }
-    if (ast.isAST1()) {
-      final long machine = engine.inputMachineNPrecision(ast);
+    final boolean machinePrecision = ast.isAST2() && ast.arg2() == S.MachinePrecision;
+    if (ast.isAST1() || machinePrecision) {
+      final long machine = machinePrecision ? ParserConfig.MACHINE_PRECISION - 1L
+          : engine.inputMachineNPrecision(ast);
       if (machine > 0) {
         // a machine N(x) of the input, which an N(y, p) beside it or around it doesn't concern
         final long oldPrecision = engine.getNumericPrecision();
         final long oldRequested = engine.setRequestedPrecision(0);
         engine.setNumericPrecision(machine);
         try {
-          return org.matheclipse.core.reflection.system.N.evalN1(arg1, engine);
+          return machineNumbers(ast, evalN1(arg1, engine), engine);
         } finally {
           engine.setNumericPrecision(oldPrecision);
           engine.setRequestedPrecision(oldRequested);
         }
       }
-      return org.matheclipse.core.reflection.system.N.evalN1(arg1, engine);
+      return machineNumbers(ast, evalN1(arg1, engine), engine);
     }
     IExpr arg2 = ast.arg2();
     final boolean oldNumericMode = engine.isNumericMode();
@@ -595,6 +657,19 @@ public final class N extends AbstractCoreFunctionEvaluator {
    */
   private static IExpr evalNumeric(IExpr expr, EvalEngine engine) {
     return engine.evalWithoutNumericReset(numericArgs(expr, engine));
+  }
+
+  /** The numeric value of an expression, whose messages are neither printed nor kept. */
+  private static IExpr evalQuiet(IExpr expr, EvalEngine engine) {
+    final boolean quiet = engine.isQuietMode();
+    final String shortcut = engine.getMessageShortcut();
+    engine.setQuietMode(true);
+    try {
+      return evalNumeric(expr, engine);
+    } finally {
+      engine.setQuietMode(quiet);
+      engine.setMessageShortcut(shortcut);
+    }
   }
 
   /** The side of the complex plane on which the branch cut of a function lies. */
@@ -903,8 +978,9 @@ public final class N extends AbstractCoreFunctionEvaluator {
     }
     engine.setNumericMode(true, nPrecision, significantFigures);
     // also without extra digits: what was lost is seen, and a zero gets the accuracy reached
-    final boolean adaptive = original.isAST()
-        && !original.has(x -> x.isInexactNumber(), true);
+    final boolean adaptive = original.isAST() ? !original.has(x -> x.isInexactNumber(), true)
+        // a variable is as exact as its value
+        : original.isVariable() && expr.isAST() && !expr.has(x -> x.isInexactNumber(), true);
     if (expr.isNumber() && !(adaptive && expr.isInexactNumber()
         && lostExactly >= PrecisionLoss.THRESHOLD)) {
       if (nPrecision > ParserConfig.MACHINE_PRECISION && !expr.isInexactNumber()) {
@@ -1014,7 +1090,14 @@ public final class N extends AbstractCoreFunctionEvaluator {
   private static final long FRACTIONAL_PRECISION_DIGITS = 20;
 
   /** Working digits beyond the ones a reported loss asks for. */
-  private static final long GUARD_DIGITS = 3;
+  private static final long GUARD_DIGITS = PrecisionLoss.GUARD_DIGITS;
+
+  /**
+   * The largest number of decimal digits which an arbitrary-precision number stores in one word.
+   * Working precisions which differ by no more can do the same calculation, whose results agree
+   * also in wrong digits.
+   */
+  private static final long WORD_DIGITS = 18;
 
   /**
    * The decimal exponent of the size of the terms of <code>expr</code>: of its largest term for a
@@ -1087,11 +1170,11 @@ public final class N extends AbstractCoreFunctionEvaluator {
     try {
       engine.setQuietMode(true);
       depth[0]++;
-      final IExpr value = engine.evaluate(F.N(F.Abs(expr), F.ZZ(20)));
-      if (value.isReal() && value.isPositive()) {
-        final Apfloat size = ((IReal) value).apfloatValue();
-        // log10 of size = scale + log10 of the mantissa in [0.1, 1)
-        return size.scale() + Math.log10(ApfloatMath.scale(size, -size.scale()).doubleValue());
+      // the absolute value of the number: Abs of an exact complex expression would be rewritten with
+      // the real and imaginary parts of all its terms first
+      final IExpr value = engine.evaluate(F.N(expr, F.ZZ(20)));
+      if (value.isNumber() && !value.isZero()) {
+        return ApfloatAccuracy.log10AbsOfLeadingDigits(((INumber) value).apcomplexValue());
       }
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
@@ -1160,11 +1243,16 @@ public final class N extends AbstractCoreFunctionEvaluator {
     IExpr previous = null;
     // the arguments of the functions are exact also as numbers: Cos(10^90) or E^(I*7^90)
     final boolean exactArguments = hasExactArguments(expr);
+    // the evaluation before with all its digits, and their number
+    IExpr evaluatedBefore = null;
+    long workingBefore = 0L;
     // a result which was zero, because every digit was lost
     IExpr zero = null;
     // a nested evaluation resets the periodic losses of the enclosing one
     final long periodicBefore = PrecisionLoss.periodicLost(engine);
     final long roundedBefore = PrecisionLoss.periodicRounded(engine);
+    final long lostInAllBefore = PrecisionLoss.lostInAll(engine);
+    final boolean vanishedBefore = PrecisionLoss.isPartVanished(engine);
     final long before = PrecisionLoss.start(engine);
     final long beforeMachine = machine ? PrecisionLoss.startMachine(engine) : 0L;
     try {
@@ -1193,9 +1281,11 @@ public final class N extends AbstractCoreFunctionEvaluator {
         if (machine) {
           machine = false;
           final long machineLost = PrecisionLoss.machineLost(engine);
+          // the losses of operations which use the result of each other add up
+          final long machineLostInAll = PrecisionLoss.machineLostInAll(engine);
           PrecisionLoss.stopMachine(engine, beforeMachine);
           if (machineLost >= PrecisionLoss.THRESHOLD
-              && ParserConfig.MACHINE_PRECISION - machineLost < requested) {
+              && ParserConfig.MACHINE_PRECISION - machineLostInAll < requested) {
             // fewer right digits than asked for
             belowMachine = true;
             precision = requested;
@@ -1209,6 +1299,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
           needed =
               lost >= working ? 2 * working + GUARD_DIGITS : precision + lost + GUARD_DIGITS;
         }
+        final IExpr evaluated = result;
         final IExpr rounded = working > precision ? toPrecision(result, precision) : result;
         if (zero == null && lost >= working && rounded.isZero()) {
           zero = rounded;
@@ -1226,6 +1317,8 @@ public final class N extends AbstractCoreFunctionEvaluator {
           } else if (working < maxPrecision) {
             // a machine number is no result for a precision whose digits it lost
             previous = belowMachine && working <= ParserConfig.MACHINE_PRECISION ? null : rounded;
+            evaluatedBefore = previous == null ? null : evaluated;
+            workingBefore = working;
             working = Math.min(needed, maxPrecision);
             engine.setNumericMode(true, working, significantFigures);
             continue;
@@ -1255,6 +1348,42 @@ public final class N extends AbstractCoreFunctionEvaluator {
           }
         } else {
           result = rounded;
+          if (working > precision && working < maxPrecision
+              && PrecisionLoss.isPartVanished(engine)) {
+            // a part is zero, or too small for the digits of its number: (5+3*10^-40*I)^(1/3)
+            final long digits = vanishedPartPrecision(expr, precision, maxPrecision);
+            if (working < digits) {
+              working = digits / 4 <= working ? digits : 4 * working;
+              engine.setNumericMode(true, working, significantFigures);
+              continue;
+            }
+          }
+          final long inAll = PrecisionLoss.lostInAll(engine);
+          if (inAll > lost && working - GUARD_DIGITS - precision < inAll && !rounded.isZero()) {
+            // several operations lost digits. The losses of those which use the result of each
+            // other add up: more digits than the largest loss may be missing
+            final long more = working - workingBefore - WORD_DIGITS;
+            final double right = evaluatedBefore == null || more <= 0L ? Double.NaN
+                : rightDigits(evaluatedBefore, evaluated, more);
+            if (Double.isNaN(right) || right < precision) {
+              if (working < maxPrecision) {
+                final long missing = Double.isNaN(right)
+                    ? Math.min(inAll, 2 * (working - precision)) + precision - working
+                    : (long) Math.ceil(precision - right);
+                previous = rounded;
+                evaluatedBefore = evaluated;
+                workingBefore = working;
+                working = Math.min(maxPrecision,
+                    working + Math.max(missing, 0L) + WORD_DIGITS + GUARD_DIGITS);
+                engine.setNumericMode(true, working, significantFigures);
+                continue;
+              }
+              // no more digits for the result: those which an evaluation with more digits confirms
+              engine.setNumericMode(true, working + 2 * WORD_DIGITS, significantFigures);
+              result = agreedDigitsOf(
+                  evalQuiet(exactAt.apply(working + 2 * WORD_DIGITS), engine), result, precision);
+            }
+          }
         }
         if (working > precision && !belowMachine) {
           engine.setNumericMode(true, precision, significantFigures);
@@ -1280,7 +1409,21 @@ public final class N extends AbstractCoreFunctionEvaluator {
       }
       PrecisionLoss.stop(engine, before);
       PrecisionLoss.restorePeriodic(engine, periodicBefore, roundedBefore);
+      PrecisionLoss.restoreLostInAll(engine, lostInAllBefore);
+      PrecisionLoss.restorePartVanished(engine, vanishedBefore);
     }
+  }
+
+  /**
+   * The working precision up to which a part of a complex number is searched that is zero with
+   * fewer digits. A part which is zero doesn't get any other value with more digits, so that
+   * {@link EvalEngine#maxExtraPrecision()} alone, which can be any number, is no limit: beyond its
+   * default the search goes on only as far as the numbers in the expression differ in size.
+   */
+  private static long vanishedPartPrecision(IExpr expr, long precision, long maxPrecision) {
+    final long extra = Math.max(Config.MAX_EXTRA_PRECISION,
+        PrecisionLoss.spreadOfNumbers(expr) + GUARD_DIGITS);
+    return Math.min(maxPrecision, precision + extra);
   }
 
   /**
@@ -1393,6 +1536,63 @@ public final class N extends AbstractCoreFunctionEvaluator {
     }
     return ApcomplexNum.valueOf(new Apcomplex(ApfloatAccuracy.agreedPart(y.real(), accuracy, precision),
         ApfloatAccuracy.agreedPart(y.imag(), accuracy, precision)));
+  }
+
+  /** {@link #agreedDigits(INumber, INumber, long)} for the numbers of two results. */
+  private static IExpr agreedDigitsOf(IExpr other, IExpr result, final long precision) {
+    if (other instanceof INumber && result instanceof INumber) {
+      return result.isInexactNumber() ? agreedDigits((INumber) other, (INumber) result, precision)
+          : result;
+    }
+    if (other.isAST() && result.isAST() && other.size() == result.size()
+        && other.head().equals(result.head())) {
+      IAST ast = (IAST) result;
+      for (int i = 1; i < ast.size(); i++) {
+        final IExpr arg = agreedDigitsOf(((IAST) other).get(i), ast.get(i), precision);
+        if (arg != ast.get(i)) {
+          ast = ast.setAtCopy(i, arg);
+        }
+      }
+      return ast;
+    }
+    return result;
+  }
+
+  /**
+   * The number of right digits of <code>result</code>, the smallest one of its numbers and their
+   * parts. The error of an evaluation gets smaller by as many digits as its working precision gets
+   * larger, so it is known from the difference to an evaluation with fewer working digits.
+   *
+   * @param more the digits by which the error of <code>result</code> is smaller
+   * @return <code>NaN</code> if the results aren't numbers or expressions of the same structure
+   */
+  private static double rightDigits(IExpr before, IExpr result, final long more) {
+    if (before instanceof INumber && result instanceof INumber) {
+      final Apcomplex x = ((INumber) before).apcomplexValue();
+      final Apcomplex y = ((INumber) result).apcomplexValue();
+      final Apcomplex difference = y.subtract(x);
+      if (difference.isZero() || y.isZero()) {
+        return Double.POSITIVE_INFINITY;
+      }
+      final double accuracy = more - ApfloatAccuracy.log10AbsOfLeadingDigits(difference);
+      // each part has its own error, and a part which is below it no digits: it is given with
+      // the ones of the number
+      return accuracy + ApfloatAccuracy.log10AbsOfLeadingDigits(y);
+    }
+    if (before.isAST() && result.isAST() && before.size() == result.size()
+        && before.head().equals(result.head())) {
+      double digits = Double.POSITIVE_INFINITY;
+      for (int i = 1; i < result.size(); i++) {
+        final double d =
+            rightDigits(((IAST) before).get(i), ((IAST) result).get(i), more);
+        if (Double.isNaN(d)) {
+          return d;
+        }
+        digits = Math.min(digits, d);
+      }
+      return digits;
+    }
+    return before.equals(result) ? Double.POSITIVE_INFINITY : Double.NaN;
   }
 
   /**

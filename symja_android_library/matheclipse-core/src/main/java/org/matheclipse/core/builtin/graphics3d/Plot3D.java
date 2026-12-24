@@ -112,6 +112,7 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
           GraphicsOptions.optionValue(originalAST, S.TargetUnits, S.Automatic);
       final IAST samplePoint = F.List(F.Rule(xVar, F.num((xMinD + xMaxD) / 2.0)),
           F.Rule(yVar, F.num((yMinD + yMaxD) / 2.0)));
+      options[X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.argSize());
       for (int f = 1; f <= functions.argSize(); f++) {
         // a quantity valued function is plotted by its magnitude
         IExpr plotted = QuantityFunctions.quantityPlotFunction(((IAST) functions).get(f),

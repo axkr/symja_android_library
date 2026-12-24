@@ -3,6 +3,7 @@ package org.matheclipse.core.builtin;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
@@ -1836,8 +1837,8 @@ public final class PatternMatching {
         }
         result.set(position, F.binaryAST2(result.get(position).head(), name, rule.second()));
       }
-      if (Config.SHARED_JVM && symbol.isBuiltInSymbol()) {
-        // all engines of the JVM share the symbol
+      if (symbol.isBuiltInSymbol()) {
+        // the default options stay with the symbol, for the calls of the library functions
         engine.setBuiltinOptions(symbol, result);
         return result;
       }
@@ -1866,7 +1867,7 @@ public final class PatternMatching {
         // the options of a user symbol stay in the order they were set in, for Take(Options(f), n)
         options = org.matheclipse.core.expression.OptionsPattern.optionsList((ISymbol) arg1, false);
         if (arg1.isBuiltInSymbol()) {
-          options = EvalAttributes.copySort(options);
+          options = sortedByName(options);
         }
       } else if (arg1.isString()) {
         // the name of a symbol stands for the symbol; a name which is no symbol has no options
@@ -1874,7 +1875,7 @@ public final class PatternMatching {
         options = symbol == null ? F.CEmptyList
             : org.matheclipse.core.expression.OptionsPattern.optionsList(symbol, false);
         if (symbol != null && symbol.isBuiltInSymbol()) {
-          options = EvalAttributes.copySort(options);
+          options = sortedByName(options);
         }
       } else if (arg1 instanceof IDataExpr) {
         // an image carries its options inside; a name is looked up among all of them, so that
@@ -1916,6 +1917,18 @@ public final class PatternMatching {
         return result;
       }
       return options;
+    }
+
+    /** The rules in the order of the option names, <code>-&gt;</code> and <code>:&gt;</code> alike. */
+    private static IAST sortedByName(IAST options) {
+      List<IExpr> rules = new ArrayList<>(options.argSize());
+      for (IExpr rule : options) {
+        rules.add(rule);
+      }
+      rules.sort((x, y) -> x.isRuleAST() && y.isRuleAST() && !x.first().equals(y.first())
+          ? x.first().compareTo(y.first())
+          : x.compareTo(y));
+      return F.ListAlloc(rules);
     }
 
     /** Whether every element of a list is a rule or a (possibly empty) list of such elements. */
@@ -2016,6 +2029,7 @@ public final class PatternMatching {
           } catch (final ReturnException e) {
             rightHandSide = e.getValue();
           }
+          engine.removeBuiltinOptions(symbol);
           symbol.putDownRule(IPatternMatcher.SET, true, (IAST) leftHandSide, rightHandSide,
               engine.isPackageMode());
           if (builtinSymbol == S.Set) {

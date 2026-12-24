@@ -975,7 +975,8 @@ public final class CpModelValidator {
       }
     }
     long[] bounds = new long[2];
-    if (possibleIntegerOverflow(obj.getVarsList(), obj.getCoeffsList(), 0, bounds)) {
+    if (possibleIntegerOverflow(obj.getVarsList(), obj.getCoeffsList(),
+        obj.getIntegerBeforeOffset(), bounds)) {
       return "Possible integer overflow in objective: " + ds(obj);
     }
     if (!Double.isFinite(obj.getOffset())) {
@@ -1222,6 +1223,16 @@ public final class CpModelValidator {
         return r;
       }
       CpObjectiveProto obj = model.getObjective();
+      if (obj.getIntegerScalingFactor() < 0) {
+        return "Objective integer_scaling_factor must be non-negative: " + sds(obj);
+      }
+      final long effectiveScalingFactor =
+          obj.getIntegerScalingFactor() == 0 ? 1 : obj.getIntegerScalingFactor();
+      if (obj.getIntegerAfterOffset() <= -effectiveScalingFactor
+          || obj.getIntegerAfterOffset() >= effectiveScalingFactor) {
+        return "Objective integer_after_offset must be strictly between -effective_scaling_factor and effective_scaling_factor: "
+            + sds(obj);
+      }
       if (obj.getIntegerScalingFactor() != 0 || obj.getIntegerBeforeOffset() != 0
           || obj.getIntegerAfterOffset() != 0) {
         if (obj.getDomainCount() == 0) {

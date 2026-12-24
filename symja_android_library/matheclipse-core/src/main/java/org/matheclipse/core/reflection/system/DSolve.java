@@ -147,6 +147,10 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
     if (argSize == 4 && arg3.isNIL()) {
       return F.NIL;
     }
+    if (arg3.isNumber()) {
+      // `1` cannot be used as a variable.
+      return Errors.printMessage(S.DSolve, "dsvar", F.list(arg3), engine);
+    }
     if (arg2.isNIL() || arg3.isNIL()) {
       IExpr[] inferred = inferUnknowns(arg1, arg2, engine);
       if (inferred == null) {

@@ -23,9 +23,15 @@ mkdir -p "$WORK"
 
 if [ "${SKIP_BUILD:-0}" != "1" ] || [ ! -s "$CP_FILE" ]; then
   # Other sessions share this checkout: serialise every mvn call with a lock directory.
-  LOCK="$REPO_ROOT/.git/symja-mvn.lock"
+  # In a git worktree .git is a file, so ask git for the directory; each checkout has its own.
+  GIT_DIR_ABS="$(git -C "$REPO_ROOT" rev-parse --absolute-git-dir)"
+  LOCK="$GIT_DIR_ABS/symja-mvn.lock"
+  [ -w "$GIT_DIR_ABS" ] || { echo "export-docs: cannot write to $GIT_DIR_ABS" >&2; exit 1; }
   (
-    until mkdir "$LOCK" 2>/dev/null; do sleep 15; done
+    until mkdir "$LOCK" 2>/dev/null; do
+      echo "export-docs: waiting for $LOCK (remove it if no build is running)" >&2
+      sleep 15
+    done
     trap 'rmdir "$LOCK"' EXIT
     cd "$PARENT"
     # -am builds the sibling modules in the reactor, so matheclipse-io's classpath points at their

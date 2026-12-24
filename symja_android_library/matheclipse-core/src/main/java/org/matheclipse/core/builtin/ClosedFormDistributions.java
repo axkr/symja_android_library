@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import org.apfloat.Apfloat;
 import java.util.function.Function;
 import org.hipparchus.special.Beta;
 import org.hipparchus.special.Gamma;
@@ -671,6 +672,32 @@ public final class ClosedFormDistributions {
       return formulas.generatingFunction == null || p == null || checkParameters(dist).isNIL()
           ? F.NIL
           : formulas.generatingFunction.instantiate(p, z);
+    }
+
+    /**
+     * The probability of machine numbers whose factors leave the machine range, like
+     * <code>Binomial(1999,999)*0.5^1000*0.5^1000</code>, is evaluated with more digits.
+     */
+    @Override
+    public @AllowNIL IExpr pdf(IAST dist, IExpr x, EvalEngine engine) {
+      IExpr value = super.pdf(dist, x, engine);
+      double[] p = x.isPresent() && x.isNumber() ? numericParameters(dist) : null;
+      if (value.isNIL() || p == null || !dist.exists(IExpr::isInexactNumber)) {
+        return value;
+      }
+      IExpr evaluated = engine.evaluate(value);
+      double k = x.evalfNaN();
+      double machine = evaluated.isReal() ? evaluated.evalf() : Double.NaN;
+      if ((machine > Double.MIN_NORMAL && machine <= 1.0) || k != Math.rint(k)
+          || k < lowest.apply(p) || k > Long.MAX_VALUE / 2
+          || !(Math.exp(logProbability.at(p, (long) k)) > 0.0)) {
+        return evaluated;
+      }
+      IAST precise = dist.map(parameter -> parameter.isInexactNumber()
+          ? F.num(new Apfloat(parameter.evalf(), 40))
+          : parameter, 1);
+      IExpr result = engine.evaluate(super.pdf(precise, F.ZZ((long) k), engine));
+      return result.isReal() ? F.num(result.evalf()) : evaluated;
     }
 
     @Override
@@ -1509,8 +1536,8 @@ public final class ClosedFormDistributions {
    * <code>OrderDistribution({dist, n}, k)</code>: the k-th smallest of <code>n</code> independent
    * values with the distribution <code>dist</code>. Its <code>CDF</code> is
    * <code>BetaRegularized(CDF(dist, x), k, n-k+1)</code>, its <code>InverseCDF</code> that of
-   * <code>dist</code> at <code>InverseBetaRegularized(q, k, n-k+1)</code>; it is continuous or
-   * discrete as <code>dist</code> is.
+   * <code>dist</code> at <code>InverseBetaRegularized(q, k, n-k+1)</code>; it is continuous,
+   * discrete or mixed as <code>dist</code> is.
    */
   private static final class Ordered extends AbstractEvaluator implements IContinuousDistribution,
       IDiscreteDistribution, ICDF, IPDF, IStatistics {
@@ -1527,7 +1554,8 @@ public final class ClosedFormDistributions {
     private static IExpr[] parts(IAST ast) {
       if (ast.argSize() == 2 && ast.arg1().isList2()
           && (ast.arg1().first().isContinuousDistribution()
-              || ast.arg1().first().isDiscreteDistribution())) {
+              || ast.arg1().first().isDiscreteDistribution()
+              || ICDF.below(ast.arg1().first(), F.C0, EvalEngine.get()).isPresent())) {
         IExpr n = ast.arg1().second();
         IExpr k = ast.arg2();
         if (!isCount(n) || !isCount(k)
@@ -1548,14 +1576,25 @@ public final class ClosedFormDistributions {
     public int kind(IAST distribution) {
       IExpr[] p = parts(distribution);
       if (p != null) {
-        return p[0].isDiscreteDistribution() ? DISCRETE : CONTINUOUS;
+        return IDistribution.commonKind(F.list(p[0]));
       }
       return 0;
     }
 
+    @Override
+    public @AllowNIL IExpr cdfBelow(IAST dist, IExpr x, EvalEngine engine) {
+      IExpr[] p = parts(dist);
+      IExpr below = p == null ? F.NIL : ICDF.below(p[0], x, engine);
+      return below.isPresent() ? cumulative(p, below) : F.NIL;
+    }
+
+    /** The probability of the order statistic for the probability <code>u</code> of a value. */
+    private static IExpr cumulative(IExpr[] p, IExpr u) {
+      return F.ternaryAST3(S.BetaRegularized, u, p[2], F.Plus(p[1], F.Negate(p[2]), F.C1));
+    }
+
     private static IExpr cdfFunction(IExpr[] p, IExpr at) {
-      return F.ternaryAST3(S.BetaRegularized, F.CDF(p[0], at), p[2],
-          F.Plus(p[1], F.Negate(p[2]), F.C1));
+      return cumulative(p, F.CDF(p[0], at));
     }
 
     /**
@@ -1593,8 +1632,27 @@ public final class ClosedFormDistributions {
       IExpr k = p[2];
       IExpr coefficient = F.Divide(F.Factorial(n),
           F.Times(F.Factorial(F.Plus(k, F.CN1)), F.Factorial(F.Subtract(n, k))));
-      return F.Times(coefficient, F.Power(F.CDF(p[0], t), F.Plus(k, F.CN1)),
-          F.Power(F.Subtract(F.C1, F.CDF(p[0], t)), F.Subtract(n, k)), F.PDF(p[0], t));
+      // the power 0 is 1, also where the probability is 0
+      IExpr below = k.isOne() ? F.C1 : F.Power(F.CDF(p[0], t), F.Plus(k, F.CN1));
+      IExpr above = n.equals(k) ? F.C1
+          : F.Power(F.Subtract(F.C1, F.CDF(p[0], t)), F.Subtract(n, k));
+      return F.Times(coefficient, below, above, F.PDF(p[0], t));
+    }
+
+    /**
+     * The density of the order statistic of a mixed distribution at a number <code>x</code>.
+     *
+     * @return {@link F#NIL} if <code>x</code> is a value with a probability of its own
+     */
+    private static @AllowNIL IExpr mixedDensity(IExpr[] p, IExpr x, EvalEngine engine) {
+      if (!x.isNumericFunction(true)) {
+        return F.NIL;
+      }
+      IExpr below = ICDF.below(p[0], x, engine);
+      return below.isPresent()
+          && engine.evaluate(F.Subtract(F.CDF(p[0], x), below)).isPossibleZero(true)
+              ? density(p, x)
+              : F.NIL;
     }
 
     @Override
@@ -1602,6 +1660,9 @@ public final class ClosedFormDistributions {
       IExpr[] p = parts(dist);
       if (p == null) {
         return F.NIL;
+      }
+      if (kind(dist) == MIXED) {
+        return x.isList() ? ((IAST) x).map(v -> F.PDF(dist, v)) : mixedDensity(p, x, engine);
       }
       if (p[0].isDiscreteDistribution()) {
         // the step of the CDF is only a probability at an integer

@@ -7,6 +7,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 
@@ -168,6 +171,26 @@ public final class TickGenerator {
     }
     Collections.sort(ticks, (a, b) -> Double.compare(a.value, b.value));
     return ticks;
+  }
+
+  /**
+   * The specification of the ticks or grid lines of an axis which is given as a function: its value
+   * for the displayed range <code>min, max</code> of the axis.
+   *
+   * @return <code>spec</code> itself if it is a setting such as <code>Automatic</code> or a list of
+   *         positions, <code>Automatic</code> if the value of the function is no list
+   */
+  public static IExpr forRange(IExpr spec, double min, double max) {
+    if (spec == null || spec.isList() || spec.isNumber() || spec.isString() || spec.isTrue()
+        || spec.isFalse() || spec.isNone() || spec == S.Automatic || spec == S.All
+        || spec == S.Full || !(spec.isSymbol() || spec.isAST())) {
+      return spec;
+    }
+    if (!Double.isFinite(min) || !Double.isFinite(max)) {
+      return S.Automatic;
+    }
+    IExpr value = EvalEngine.get().evalQuiet(F.binaryAST2(spec, F.num(min), F.num(max)));
+    return value.isList() ? ((IAST) value).normal(false) : S.Automatic;
   }
 
   /**

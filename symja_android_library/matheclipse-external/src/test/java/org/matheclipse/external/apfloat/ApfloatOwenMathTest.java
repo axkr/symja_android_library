@@ -80,4 +80,13 @@ public class ApfloatOwenMathTest
         // the series would need 10^19 extra digits, for a value below e^(-10^19)
         assertThrows(ArithmeticException.class, () -> ApfloatOwenMath.owenT(new Apfloat("1e10", PRECISION), q(1, 2)));
     }
+
+    @Test
+    public void testLargeFirstArgumentAndUnitSlope()
+    {
+        // T(h, 1) == Q(h)*(1-Q(h))/2
+        assertClose("T(200, 1)", new Apfloat("1.2858821058208756240385646438745766e-8689"), ApfloatOwenMath.owenT(q(200, 1), q(1, 1)), 28);
+        Apfloat tail = tail(q(100, 1), 60);
+        assertClose("T(100, 1)", tail.multiply(new Apfloat(1, 60).subtract(tail)).divide(new Apfloat(2, 60)), ApfloatOwenMath.owenT(q(100, 1), q(1, 1)), 28);
+    }
 }

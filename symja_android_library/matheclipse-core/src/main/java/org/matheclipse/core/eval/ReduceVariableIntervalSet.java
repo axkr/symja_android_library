@@ -11,7 +11,6 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.polynomials.QuarticSolver;
-import org.matheclipse.core.reflection.system.InverseFunction;
 
 /**
  * Try to reduce the <code>variable</code> interval set.
@@ -331,22 +330,11 @@ public class ReduceVariableIntervalSet {
     if (exprWithVariable.isAST() && exprWithoutVariable.isAST()) {
       IAST ast = (IAST) exprWithVariable;
       if (ast.isAST1()) {
-        // if (exprWithoutVariable.isIntervalData()) {
-        if (exprWithVariable.isAST(S.Abs) || exprWithVariable.isAST(S.RealAbs)) {
-          if (relation == S.Less || relation == S.LessEqual || relation == S.Equal) {
-            IAST intervalData = IntervalDataSym.inverseAbs(exprWithoutVariable);
-            return extractVariableRecursive(ast.arg1(), intervalData, predicate, variable);
-          }
-          return F.NIL;
-        }
-        IASTAppendable inverseFunction = InverseFunction.getUnaryInverseFunction(ast, true);
-        if (inverseFunction.isPresent()) {
-
-          // example: Sin(f(x)) == y -> f(x) == ArcSin(y)
-          inverseFunction.append(exprWithoutVariable);
-          return extractVariableRecursive(ast.arg1(), inverseFunction, predicate, variable);
-        }
-        // }
+        // example: Sinh(f(x)) < y -> f(x) < ArcSinh(y)
+        IAST preimage = RealPreimage.ofUnary(ast, exprWithoutVariable, engine);
+        return preimage.isPresent()
+            ? extractVariableRecursive(ast.arg1(), preimage, predicate, variable)
+            : F.NIL;
       } else {
 
         if (ast.isPlus()) {
@@ -423,6 +411,13 @@ public class ReduceVariableIntervalSet {
           IExpr exponent = ast.exponent();
           if (exponent.isFree(predicate, true)) {
             // f(x) ^ a
+            IAST preimage = RealPreimage.ofPower(exponent, exprWithoutVariable, engine);
+            if (preimage.isPresent()) {
+              return extractVariableRecursive(base, preimage, predicate, variable);
+            }
+            if (!exponent.isInteger() || exponent.isNegative() || exponent.isEvenResult()) {
+              return F.NIL;
+            }
             IExpr reversedPower = exponent.inverse();
             if (!reversedPower.isMathematicalIntegerNonNegative()
                 && !allowInverseFunctions(engine)) {
@@ -433,6 +428,10 @@ public class ReduceVariableIntervalSet {
               return extractVariableRecursive(base, (IAST) value, predicate, variable);
             }
           } else if (base.isFree(predicate, true)) {
+            IAST preimage = RealPreimage.ofExponential(base, exprWithoutVariable, engine);
+            if (preimage.isPresent()) {
+              return extractVariableRecursive(exponent, preimage, predicate, variable);
+            }
             if (base.isE()) {
               // if (domain == S.Reals //
               // || exponent.isRealResult()) {

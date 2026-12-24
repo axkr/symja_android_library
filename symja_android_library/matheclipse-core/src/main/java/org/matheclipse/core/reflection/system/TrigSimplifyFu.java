@@ -374,13 +374,21 @@ public class TrigSimplifyFu extends AbstractFunctionEvaluator {
   }
 
   /**
-   * Evaluate the expression. if the expression is an IAST factor and then expand the expression.
+   * The largest leaf count of an expression which {@link #tr0(IExpr)} factors. The rewriting steps
+   * turn products of tangents of sums or multiple angles into expressions of several hundred
+   * leaves, whose factorization takes seconds and doesn't get below the size of the input again.
+   */
+  private static final int MAX_FACTOR_LEAFCOUNT = 150;
+
+  /**
+   * Evaluate the expression. If the expression is an {@link IAST}, factor and then expand the
+   * expression.
    *
    * @param expr
    * @return
    */
   private static IExpr tr0(IExpr expr) {
-    if (expr.isAST()) {
+    if (expr.isAST() && expr.leafCount() <= MAX_FACTOR_LEAFCOUNT) {
       IExpr factor = AlgebraUtil.factor(expr, EvalEngine.get());
       return F.eval(F.Expand(factor));
     }
@@ -1873,22 +1881,9 @@ public class TrigSimplifyFu extends AbstractFunctionEvaluator {
       assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
     }
     // arg1 = engine.evaluate(F.ExpandAll(arg1));
-    if (assumptionExpr.isPresent()) {
-      if (assumptionExpr.isAST()) {
-        IAssumptions oldAssumptions = engine.getAssumptions();
-        IAssumptions assumptions = IAssumptions.extend(oldAssumptions, assumptionExpr);
-        if (assumptions != null) {
-          try {
-            engine.setAssumptions(assumptions);
-            return simplifyFu(arg1, complexityFunctionHead, engine);
-          } finally {
-            engine.setAssumptions(oldAssumptions);
-          }
-        }
-      }
-    }
-
-    return simplifyFu(arg1, complexityFunctionHead, engine);
+    final IExpr complexityFunction = complexityFunctionHead;
+    return IAssumptions.withExtended(assumptionExpr, engine,
+        () -> simplifyFu(arg1, complexityFunction, engine));
   }
 
   @Override

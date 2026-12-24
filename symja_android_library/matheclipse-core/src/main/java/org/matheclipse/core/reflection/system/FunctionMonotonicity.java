@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.builtin.MinMaxFunctions;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -86,7 +87,7 @@ public class FunctionMonotonicity extends AbstractFunctionOptionEvaluator {
     final boolean strict = option[0].isTrue();
     try {
       // the function must be real valued on the domain
-      IExpr functionDomain = engine.evaluate(F.binaryAST2(S.FunctionDomain, function, x));
+      IExpr functionDomain = MinMaxFunctions.intervalDomain(function, x, engine);
       if (!functionDomain.isFree(S.FunctionDomain, true)) {
         return F.NIL;
       }

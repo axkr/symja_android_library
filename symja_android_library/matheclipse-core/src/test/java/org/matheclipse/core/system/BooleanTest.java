@@ -1717,4 +1717,32 @@ public class BooleanTest extends ExprEvaluatorTestCase {
     check("SatisfiabilityCount(Nor(!s,Nor(p||t||Equivalent(t,s),r&&(!s&&p)&&q,!p),Nand(q,s)),{p,q,r,s,t})", //
         "8");
   }
+
+  @Test
+  public void testCompareCloseElementaryValues() {
+    check("{Tanh(222)<1,Tanh(222)==1,Coth(300)>1,Tanh(300)-1<0}", //
+        "{True,False,True,True}");
+    check("{ArcTan(10^200)<Pi/2,Cos(1/10^100)==1,Log(1+1/10^100)<1/10^100}", //
+        "{True,False,True}");
+    check("{ArcTan(1/2)+ArcTan(1/3)==Pi/4,Sin(Pi/7)^2+Cos(Pi/7)^2==1,Sqrt(2)+Sqrt(3)<Sqrt(5+2*Sqrt(6))}", //
+        "{True,True,False}");
+  }
+
+  @Test
+  public void testCompareWithUnreachedLimit() {
+    check("{Tanh(400)<1,Tanh(1000)==1,Tanh(-400)>-1,Tanh(400)-1<0,1-Tanh(400)<0}", //
+        "{True,False,True,True,False}");
+    check("{Erf(30)<1,Erf(-30)==-1,ArcTan(-10^300)>-Pi/2,Coth(-900)<-1}", //
+        "{True,False,True,True}");
+  }
+
+  @Test
+  public void testSignBelowAsymptote() {
+    check("{Sign(Tanh(222)-1),Negative(Tanh(222)-1),Positive(1-Tanh(400)),NonNegative(Tanh(400)-1)}", //
+        "{-1,True,True,False}");
+    check("{Abs(Tanh(222)-1),Abs(1-Tanh(400)),Abs(Erf(40)-1)}", //
+        "{1-Tanh(222),1-Tanh(400),1-Erf(40)}");
+    check("{Floor(Tanh(400)),Ceiling(Tanh(400)),Sign(Tanh(x)-1)}", //
+        "{0,1,-Sign(1-Tanh(x))}");
+  }
 }

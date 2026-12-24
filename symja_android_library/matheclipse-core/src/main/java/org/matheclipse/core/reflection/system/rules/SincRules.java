@@ -62,7 +62,7 @@ public class SincRules {
     // Sinc(ArcCos(x_)):=Sqrt(1-x^2)/ArcCos(x)
     ISetDelayed(Sinc(ArcCos(x_)),
       Times(Sqrt(Subtract(C1,Sqr(x))),Power(ArcCos(x),CN1))),
-    // Sinc(ArcTan(x_)):=x/(Sqrt(1+x^2)*ArcTan(x))
+    // Sinc(ArcTan(x_)):=(x*1/Sqrt(1+x^2))/ArcTan(x)
     ISetDelayed(Sinc(ArcTan(x_)),
       Times(x,Power(Plus(C1,Sqr(x)),CN1D2),Power(ArcTan(x),CN1))),
     // Sinc(-Infinity)=0

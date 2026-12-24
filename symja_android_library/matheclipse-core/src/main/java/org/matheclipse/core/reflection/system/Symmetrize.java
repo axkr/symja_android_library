@@ -1,5 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.builtin.SlotSymmetryProjection;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
@@ -20,18 +22,9 @@ public class Symmetrize extends AbstractFunctionEvaluator {
       IExpr tensor = ast.arg1();
       IExpr sym = ast.isAST2() ? ast.arg2() : S.Symmetric;
 
-      // Fold over a list of symmetries: Symmetrize(tensor, {sym1, sym2})
-      if (sym.isList()) {
-        IExpr current = tensor;
-        IAST symList = (IAST) sym;
-        for (int i = 1; i <= symList.argSize(); i++) {
-          current = engine.evaluate(F.Symmetrize(current, symList.get(i)));
-        }
-        if (current instanceof ITensorAccess && ((ITensorAccess) current).isZeroTensor()) {
-          // Symmetry specification `1` is only compatible with the zero tensor.
-          Errors.printMessage(S.Symmetrize, "symm0", F.List(sym), engine);
-        }
-        return current;
+      if (sym.isList() || sym.isAST(S.Hermitian) || sym.isAST(S.Antihermitian)
+          || sym.isAST(S.ZeroSymmetric) || (sym.isAST1() && sym.first() == S.All)) {
+        return project(tensor.normal(false), sym, engine);
       }
 
       try {
@@ -134,6 +127,28 @@ public class Symmetrize extends AbstractFunctionEvaluator {
     }
     return F.NIL;
 
+  }
+
+  /** The projection of a dense array on the arrays with a symmetry which can be a list. */
+  private static @AllowNIL IExpr project(IExpr tensor, IExpr sym, EvalEngine engine) {
+    if (!tensor.isList()) {
+      return F.NIL;
+    }
+    IntList dims = LinearAlgebraUtil.dimensions((IAST) tensor);
+    if (dims.isEmpty()) {
+      return F.NIL;
+    }
+    SlotSymmetryProjection projection = SlotSymmetryProjection.of(dims.toIntArray(), sym);
+    if (projection == null || !projection.putArray(tensor)) {
+      return F.NIL;
+    }
+    IExpr result = projection.dense(engine);
+    if (result instanceof ITensorAccess && ((ITensorAccess) result).isZeroTensor()
+        && !((ITensorAccess) tensor).isZeroTensor()) {
+      // Symmetry specification `1` is only compatible with the zero tensor.
+      Errors.printMessage(S.Symmetrize, "symm0", F.List(sym), engine);
+    }
+    return result;
   }
 
   @Override

@@ -3,8 +3,9 @@ package org.matheclipse.core.builtin;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.function.Function;
 import org.apache.commons.io.output.StringBuilderWriter;
 import org.matheclipse.core.convert.VariablesSet;
@@ -420,6 +421,24 @@ public final class OutputFunctions {
         if (variables.isPresent()) {
           if (variables.size() >= 2) {
             IExpr variable = variables.arg1();
+            if (arg1.isFree(variable)) {
+              return ast.isAST2() && variables.argSize() > 1
+                  ? engine.evaluate(F.binaryAST2(S.HornerForm, arg1, variables.rest()))
+                  : arg1;
+            }
+            final Map<IExpr, IExpr> symbols = new HashMap<IExpr, IExpr>();
+            final IExpr polynomial = functionsToSymbols(arg1, variable, symbols);
+            if (!symbols.isEmpty() && !polynomial.isFree(variable)
+                && polynomial.isPolynomial(F.List(variable))) {
+              // Sin(x) is a coefficient of the polynomial in x
+              final IExpr scheme = engine.evaluate(
+                  ast.isAST2() ? ast.setAtCopy(1, polynomial)
+                      : F.binaryAST2(S.HornerForm, polynomial, variable));
+              final Map<IExpr, IExpr> values = new HashMap<IExpr, IExpr>();
+              symbols.forEach((function, symbol) -> values.put(symbol, function));
+              return F.subst(scheme, values);
+            }
+            arg1 = expandedPolynomial(arg1, variable, engine);
             IExpr temp = hornerScheme(arg1, variable, engine);
             if (temp.isPresent()) {
               if (ast.isAST2() && variables.argSize() > 1) {
@@ -429,11 +448,17 @@ public final class OutputFunctions {
               return temp;
             }
             // generate the horner scheme for the numerator and denominator separately
-            Optional<IExpr[]> parts = AlgebraUtil.fractionalParts(arg1, false);
-            if (parts.isPresent()) {
-              IExpr numerator = parts.get()[0];
-              IExpr denominator = parts.get()[1];
+            if (AlgebraUtil.fractionalParts(arg1, false).isPresent()) {
+              IExpr denominator = engine.evaluate(F.Denominator(arg1));
               if (!denominator.isOne()) {
+                IExpr numerator = engine.evaluate(F.Numerator(arg1));
+                if (arg1.isTimes() && arg1.first().isNegative() && numerator.isPositive()) {
+                  // -3/(1+x) and not 3/(-1-x)
+                  numerator = engine.evaluate(F.Negate(numerator));
+                  denominator = engine.evaluate(F.Negate(denominator));
+                }
+                numerator = expandedPolynomial(numerator, variable, engine);
+                denominator = expandedPolynomial(denominator, variable, engine);
                 IExpr numeratorHorner = hornerScheme(numerator, variable, engine);
                 IExpr denominatorHorner = hornerScheme(denominator, variable, engine);
                 if (numeratorHorner.isPresent() || denominatorHorner.isPresent()) {
@@ -485,6 +510,52 @@ public final class OutputFunctions {
             .map(x -> hornerCoefficients(x, variable, otherVariables, engine), 1);
       }
       return scheme;
+    }
+
+    /**
+     * Replace the functions of <code>variable</code> like <code>Sin(x)</code> or <code>E^x</code>
+     * by symbols.
+     *
+     * @param symbols the symbol of each function, filled by this method
+     */
+    private static IExpr functionsToSymbols(IExpr expr, IExpr variable,
+        Map<IExpr, IExpr> symbols) {
+      if (expr.isFree(variable) || expr.equals(variable)) {
+        return expr;
+      }
+      if (expr.isPlus() || expr.isTimes()) {
+        return ((IAST) expr).map(x -> functionsToSymbols(x, variable, symbols), 1);
+      }
+      if (expr.isPower() && expr.exponent().isFree(variable)) {
+        return F.Power(functionsToSymbols(expr.base(), variable, symbols), expr.exponent());
+      }
+      return symbols.computeIfAbsent(expr, x -> F.Dummy("f"));
+    }
+
+    /**
+     * A polynomial in <code>variable</code> as a sum of monomials: <code>(4-3*x)^2+1</code> as
+     * <code>17-24*x+9*x^2</code>.
+     *
+     * @return <code>expr</code> if it is no polynomial, or if it is a sum of monomials already
+     */
+    private static IExpr expandedPolynomial(IExpr expr, IExpr variable, EvalEngine engine) {
+      if (isMonomial(expr, variable)
+          || expr.isPlus() && ((IAST) expr).forAll(x -> isMonomial(x, variable))
+          || !expr.isPolynomial(F.List(variable))) {
+        return expr;
+      }
+      return engine.evaluate(F.Expand(expr));
+    }
+
+    /** Is <code>expr</code> a power of the variable with a coefficient free of it? */
+    private static boolean isMonomial(IExpr expr, IExpr variable) {
+      if (expr.isTimes()) {
+        final IAST powers = ((IAST) expr).select(x -> !x.isFree(variable));
+        return powers.argSize() == 0
+            || powers.argSize() == 1 && isMonomial(powers.arg1(), variable);
+      }
+      return expr.isFree(variable) || expr.equals(variable)
+          || expr.isPower() && expr.base().equals(variable) && expr.exponent().isFree(variable);
     }
 
     /**

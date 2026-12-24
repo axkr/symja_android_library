@@ -52,6 +52,14 @@ public class CompareUtil {
   private static final long HIGH_DIGITS = 140;
 
   /**
+   * The precisions for elementary functions whose values agree at {@link #HIGH_DIGITS}:
+   * <code>1-Tanh(222)</code> is about <code>10^(-193)</code>.
+   */
+  private static final long LOW_ELEMENTARY_DIGITS = 230;
+
+  private static final long HIGH_ELEMENTARY_DIGITS = 256;
+
+  /**
    * Compare two real numeric operands as <code>Less</code>, <code>Greater</code> and
    * <code>Equal</code> do. Every relational built-in derives its answer from this one result, so
    * that <code>a&lt;b</code>, <code>a==b</code> and <code>a&gt;b</code> never contradict each
@@ -157,7 +165,8 @@ public class CompareUtil {
    * <code>Abs</code> works with less extra precision than {@link #numericSign(IExpr, EvalEngine)},
    * which decides <code>Sign</code> and <code>Positive</code>: <code>Abs(x)</code> of
    * <code>x=Sqrt(3)+Sqrt(5)-Sqrt(8+2*Sqrt(15))+10^(-35)</code> stays unevaluated, while
-   * <code>Sign(x)</code> is <code>1</code>.
+   * <code>Sign(x)</code> is <code>1</code>. The difference between a function and its limit at
+   * infinity, like <code>Tanh(400)-1</code>, needs no digits.
    *
    * @param x an expression without inexact numbers
    * @param value the machine value of <code>x</code>
@@ -172,7 +181,8 @@ public class CompareUtil {
       // an arbitrary precision value is the one of an underflow, calculated with enough digits
       return sign;
     }
-    return extraPrecisionSign(x, engine);
+    final int limitSign = asymptoteSign(x, engine);
+    return limitSign != 0 ? limitSign : extraPrecisionSign(x, engine);
   }
 
   /** The digits of the evaluation which decides a sign the machine value cannot tell. */
@@ -417,8 +427,84 @@ public class CompareUtil {
   private static int comparePrecise(IExpr a0, boolean function0, IExpr a1, boolean function1,
       boolean certain, EvalEngine engine) {
     final int same = certain ? UNCERTAIN : 0;
-    IExpr high0 = function0 ? engine.evalN(a0, HIGH_DIGITS) : a0;
-    IExpr high1 = function1 ? engine.evalN(a1, HIGH_DIGITS) : a1;
+    final int c =
+        comparePrecise(a0, function0, a1, function1, same, LOW_DIGITS, HIGH_DIGITS, engine);
+    if (c == same && a1.isZero()) {
+      final int sign = asymptoteSign(a0, engine);
+      if (sign != 0) {
+        return sign;
+      }
+    }
+    if (c == same && HIGH_ELEMENTARY_DIGITS <= Config.MAX_PRECISION_APFLOAT
+        && !(isRadicalExpression(a0) && isRadicalExpression(a1)) && isElementary(a0)
+        && isElementary(a1)) {
+      return comparePrecise(a0, function0, a1, function1, same, LOW_ELEMENTARY_DIGITS,
+          HIGH_ELEMENTARY_DIGITS, engine);
+    }
+    return c;
+  }
+
+  /**
+   * The sign of a difference like <code>Tanh(400)-1</code> between the value of a monotonic function
+   * and its limit at infinity, which it doesn't reach: <code>-1&lt;Tanh(u)&lt;1</code>,
+   * <code>-1&lt;Erf(u)&lt;1</code>, <code>-Pi/2&lt;ArcTan(u)&lt;Pi/2</code> and
+   * <code>Coth(u)&gt;1</code> for positive <code>u</code>.
+   *
+   * @return <code>0</code> if <code>x</code> isn't such a difference
+   */
+  private static int asymptoteSign(IExpr x, EvalEngine engine) {
+    if (!x.isPlus() || x.argSize() != 2) {
+      return 0;
+    }
+    for (int i = 1; i <= 2; i++) {
+      final IExpr constant = x.getAt(i);
+      final IExpr term = x.getAt(3 - i);
+      final boolean negated =
+          term.isTimes() && term.argSize() == 2 && term.first().isMinusOne();
+      final IExpr function = negated ? term.second() : term;
+      if (!function.isAST1()) {
+        continue;
+      }
+      final IExpr head = function.head();
+      final IExpr limit = head == S.ArcTan ? F.CPiHalf
+          : head == S.Tanh || head == S.Coth || head == S.Erf ? F.C1 : F.NIL;
+      if (limit.isNIL()) {
+        continue;
+      }
+      final int argumentSign = numericSign(function.first(), engine);
+      if (argumentSign != 1 && argumentSign != -1) {
+        continue;
+      }
+      final int side = negated ? -argumentSign : argumentSign;
+      if (constant.equals(side > 0 ? engine.evaluate(F.Negate(limit)) : limit)) {
+        return head == S.Coth ? side : -side;
+      }
+    }
+    return 0;
+  }
+
+  /** Is <code>x</code> built from numbers and constants with elementary functions? */
+  private static boolean isElementary(IExpr x) {
+    if (x.isAST()) {
+      return (x.isPlus() || x.isTimes() || x.isPower() || ELEMENTARY_HEADS.contains(x.head()))
+          && ((IAST) x).forAll(CompareUtil::isElementary);
+    }
+    return x.isNumericFunction(true);
+  }
+
+  private static final Set<IExpr> ELEMENTARY_HEADS = Set.of(S.Log, S.Sin, S.Cos, S.Tan, S.Cot,
+      S.Sec, S.Csc, S.Sinh, S.Cosh, S.Tanh, S.Coth, S.Sech, S.Csch, S.ArcSin, S.ArcCos, S.ArcTan,
+      S.ArcCot, S.ArcSinh, S.ArcCosh, S.ArcTanh, S.ArcCoth);
+
+  /**
+   * Compare two exact operands with their values at two precisions.
+   *
+   * @param same the answer if the operands could not be told apart
+   */
+  private static int comparePrecise(IExpr a0, boolean function0, IExpr a1, boolean function1,
+      int same, long lowDigits, long highDigits, EvalEngine engine) {
+    IExpr high0 = function0 ? engine.evalN(a0, highDigits) : a0;
+    IExpr high1 = function1 ? engine.evalN(a1, highDigits) : a1;
     if (!isPrecise(high0) || !isPrecise(high1)) {
       // no arbitrary precision value: a machine residue counts as zero
       return same;
@@ -428,14 +514,14 @@ public class CompareUtil {
       return same;
     }
     // the lower precision is only needed to see whether a difference shrinks
-    IExpr low0 = function0 ? engine.evalN(a0, LOW_DIGITS) : a0;
-    IExpr low1 = function1 ? engine.evalN(a1, LOW_DIGITS) : a1;
+    IExpr low0 = function0 ? engine.evalN(a0, lowDigits) : a0;
+    IExpr low1 = function1 ? engine.evalN(a1, lowDigits) : a1;
     if (!isPrecise(low0) || !isPrecise(low1)) {
       return same;
     }
-    Apfloat low = RealNumberComparison.absoluteDifference((IReal) low0, (IReal) low1, HIGH_DIGITS);
+    Apfloat low = RealNumberComparison.absoluteDifference((IReal) low0, (IReal) low1, highDigits);
     Apfloat high =
-        RealNumberComparison.absoluteDifference((IReal) high0, (IReal) high1, 2 * HIGH_DIGITS);
+        RealNumberComparison.absoluteDifference((IReal) high0, (IReal) high1, 2 * highDigits);
     if (low.signum() == 0 || high.signum() == 0 || high.scale() < low.scale() - 5) {
       return same;
     }
@@ -1618,7 +1704,7 @@ public class CompareUtil {
       return true;
     }
     try {
-      IExpr digits = engine.evalQuiet(F.N(atPoint, F.ZZ(ROOTSUM_CONFIRM_PRECISION)));
+      IExpr digits = evalPrecise(atPoint, ROOTSUM_CONFIRM_PRECISION, engine);
       if (!digits.isNumber() || digits.isMachineNumber()) {
         return true;
       }

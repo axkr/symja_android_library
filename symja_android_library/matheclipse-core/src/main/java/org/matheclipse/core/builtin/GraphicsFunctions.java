@@ -351,8 +351,9 @@ public class GraphicsFunctions {
       IASTAppendable legends = F.ListAlloc();
       for (int i = 1; i < ast.size(); i++) {
         IExpr arg = ast.get(i);
-        if (arg.isRuleAST()) {
-          options.append(arg);
+        if (arg.isRuleAST()
+            || (arg.isListOfRules(true) && arg.argSize() > 0 && graphics.argSize() > 0)) {
+          addOptions(arg, options, false);
         } else if (!collect(arg, graphics, legends, engine)) {
           if (arg.isList() || arg.isNumber() || arg.isString()) {
             // Could not combine the graphics objects in `1`.

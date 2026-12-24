@@ -1,5 +1,6 @@
 package org.matheclipse.core.interfaces.statistics;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
@@ -27,6 +28,44 @@ public interface ICDF extends IDistribution {
    * @return {@link F#NIL} if no dedicated closed form is available
    */
   default IExpr survivalFunction(IAST dist, IExpr x, EvalEngine engine) {
+    return F.NIL;
+  }
+
+  /**
+   * The probability <code>P(X &lt; x)</code> of the values below <code>x</code>, which differs from
+   * <code>CDF(dist, x)</code> by the probability of <code>x</code> itself.
+   *
+   * @return {@link F#NIL} if it isn't known
+   */
+  default @AllowNIL IExpr cdfBelow(IAST dist, IExpr x, EvalEngine engine) {
+    if (dist.isContinuousDistribution()) {
+      return F.CDF(dist, x);
+    }
+    return dist.isDiscreteDistribution() ? F.Subtract(F.CDF(dist, x), F.PDF(dist, x)) : F.NIL;
+  }
+
+  /**
+   * {@link #cdfBelow(IAST, IExpr, EvalEngine)} of any expression.
+   *
+   * @return {@link F#NIL} if <code>dist</code> is no distribution with a CDF, or if the
+   *         probability isn't known
+   */
+  static @AllowNIL IExpr below(IExpr dist, IExpr x, EvalEngine engine) {
+    ICDF evaluator = dist.isAST() ? ((IAST) dist).headInstanceOf(ICDF.class) : null;
+    return evaluator == null ? F.NIL : evaluator.cdfBelow((IAST) dist, x, engine);
+  }
+
+  /**
+   * The inverse of the survival function, <code>InverseCDF(dist, 1 - q)</code>.
+   *
+   * <p>
+   * Implement this only if the quantile of the upper tail can be computed without the difference
+   * <code>1 - q</code>, which is rounded to <code>1.0</code> for a small machine number
+   * <code>q</code>.
+   *
+   * @return {@link F#NIL} if there is no dedicated form for <code>q</code>
+   */
+  default @AllowNIL IExpr inverseSurvivalFunction(IAST dist, IExpr q, EvalEngine engine) {
     return F.NIL;
   }
 

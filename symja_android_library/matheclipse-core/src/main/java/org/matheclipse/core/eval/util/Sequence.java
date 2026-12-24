@@ -3,6 +3,7 @@ package org.matheclipse.core.eval.util;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
+import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -13,12 +14,21 @@ import org.matheclipse.core.interfaces.IInteger;
 /** Represent Sequences in Take[] or Drop[] functions. */
 public final class Sequence extends ListSizeSequence {
 
+  /** <code>UpTo(n)</code>: the end is the last element, if there are fewer than <code>n</code>. */
+  private final boolean upTo;
+
   public Sequence(int start, int end) {
+    this(start, end, false);
+  }
+
+  private Sequence(int start, int end, boolean upTo) {
     super(start, end, 1, 1);
+    this.upTo = upTo;
   }
 
   public Sequence(final IAST lst) {
     super(getASTFrom(lst), getASTTo(lst), getASTStep(lst), 1);
+    this.upTo = false;
   }
 
   /**
@@ -45,7 +55,7 @@ public final class Sequence extends ListSizeSequence {
         if (element.argSize() < 1 || element.argSize() > 3) {
           // Sequence specification (+n,-n,{+n},{-n},{m,n}) or {m,n,s} expected at position `2` in
           // `1`.
-          Errors.printMessage(head, "seqs", F.list(ast.arg2(), F.ZZ(i)), engine);
+          Errors.printMessage(head, "seqs", F.list(ast, F.ZZ(i)), engine);
           return null;
         }
         sequ = new Sequence((IAST) element);
@@ -76,6 +86,15 @@ public final class Sequence extends ListSizeSequence {
         sequ = new Sequence(spanToListSpec((IAST) element));
         sequArray[j++] = sequ;
         continue;
+      } else if (element.isAST(S.UpTo, 2)) {
+        int num = Validate.checkUpTo((IAST) element, engine);
+        if (F.isNotPresent(num)) {
+          Errors.printMessage(head, "seqs", F.list(ast, F.ZZ(i)), engine);
+          return null;
+        }
+        sequ = new Sequence(1, num, true);
+        sequArray[j++] = sequ;
+        continue;
       } else if (element == S.All) {
         sequ = new Sequence(1, Integer.MAX_VALUE);
         sequArray[j++] = sequ;
@@ -87,7 +106,7 @@ public final class Sequence extends ListSizeSequence {
       }
       // Sequence specification (+n,-n,{+n},{-n},{m,n}) or {m,n,s} expected at position `2` in
       // `1`.
-      Errors.printMessage(head, "seqs", F.list(element, F.ZZ(i)), engine);
+      Errors.printMessage(head, "seqs", F.list(ast, F.ZZ(i)), engine);
       return null;
     }
     return sequArray;
@@ -120,7 +139,8 @@ public final class Sequence extends ListSizeSequence {
     final int endOffset = sequ.getEndOffset();
     final long first =
         startOffset <= 0 ? (long) length + 1 + startOffset : startOffset;
-    final long last = endOffset == Integer.MAX_VALUE ? length
+    final long last = endOffset == Integer.MAX_VALUE
+        || endOffset > length && sequ instanceof Sequence && ((Sequence) sequ).upTo ? length
         : endOffset < 0 ? (long) length + 1 + endOffset : endOffset;
     if (step > 0) {
       if (first < 1 || last > length || last < first - 1) {

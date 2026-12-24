@@ -158,7 +158,7 @@ public class DistributionDomain extends AbstractFunctionEvaluator {
     if (bounds == null) {
       return F.NIL;
     }
-    if (isDiscrete(distribution)) {
+    if (distribution.isDiscreteDistribution()) {
       return discreteDomain(bounds, engine);
     }
     if (bounds.isEmpty()) {
@@ -279,14 +279,6 @@ public class DistributionDomain extends AbstractFunctionEvaluator {
       return dist.second().second();
     }
     return F.NIL;
-  }
-
-  /** A discrete distribution, or a mixture of discrete distributions. */
-  private static boolean isDiscrete(IAST dist) {
-    if (dist.isAST(S.MixtureDistribution, 3) && dist.arg2().isList()) {
-      return ((IAST) dist.arg2()).forAll(IExpr::isDiscreteDistribution);
-    }
-    return dist.isDiscreteDistribution();
   }
 
   /**

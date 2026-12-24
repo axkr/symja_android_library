@@ -1,5 +1,6 @@
 package org.matheclipse.external.apfloat;
 
+import java.util.Arrays;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.FixedPrecisionApcomplexHelper;
@@ -13,8 +14,9 @@ import org.apfloat.FixedPrecisionApcomplexHelper;
  * <p>
  * One-sided Jacobi rotations (Hestenes' method) are applied to the columns of <code>a</code> (of
  * its conjugate transpose if <code>m &lt; n</code>) until every pair of columns is orthogonal to the
- * working precision; the rotations accumulate into <code>v</code>. For a complex pair of columns
- * the second column is first multiplied by the phase which makes their inner product real, then the
+ * working precision; the rotations accumulate into <code>v</code>. A column below the last digit of
+ * the matrix is the rounding error of a zero, which is orthogonal to nothing. For a complex pair of
+ * columns the second column is first multiplied by the phase which makes their inner product real, then the
  * pair is rotated as in the real case. The lengths of the columns are then the singular values and
  * the normalized columns the first columns of <code>u</code>. The iteration converges
  * quadratically and determines also small singular values to a high relative accuracy. The columns
@@ -31,21 +33,6 @@ public final class ApfloatSVD {
   private static final int MAX_SWEEPS = 80;
 
   private ApfloatSVD() {}
-
-  /**
-   * The decomposition <code>{u, sigma, v}</code>: <code>sigma</code> is the <code>1 x
-   * Min(m, n)</code> array of singular values in decreasing order.
-   *
-   * @param matrix the matrix, which isn't changed
-   * @param digits the working precision
-   * @param checkpoint called in the long loops; it may throw to stop the computation, for a
-   *        time limit
-   * @return <code>null</code> if the iteration doesn't converge
-   */
-  public static Apcomplex[][][] decompose(Apcomplex[][] matrix, long digits,
-      Runnable checkpoint) {
-    return decompose(matrix, digits, digits, checkpoint);
-  }
 
   /**
    * The decomposition <code>{u, sigma, v}</code>: <code>sigma</code> is the <code>1 x
@@ -71,12 +58,16 @@ public final class ApfloatSVD {
     final Apfloat epsilon = new Apfloat("1e-" + Math.max(1L, digits - 2L), digits);
     // w (m x n) becomes u * sigma, v (n x n) the accumulated rotations
     final Apcomplex[][] w = new Apcomplex[m][n];
+    Apfloat norm = Apfloat.ZERO;
     for (int i = 0; i < m; i++) {
       for (int j = 0; j < n; j++) {
         w[i][j] = transposed ? h.conj(matrix[j][i]) : matrix[i][j].precision(digits);
+        norm = h.add(norm, h.norm(w[i][j])).real();
       }
     }
-    final Apcomplex[][] v = identity(n);
+    // the square of the length up to which a column is a rounding error
+    final Apfloat noise = h.multiply(norm, h.multiply(epsilon, epsilon)).real();
+    final Apcomplex[][] v = ApfloatArrays.identity(n);
     final Apfloat two = new Apfloat(2, digits);
     boolean rotated = true;
     for (int sweep = 0; rotated; sweep++) {
@@ -87,12 +78,13 @@ public final class ApfloatSVD {
       for (int p = 0; p < n - 1; p++) {
         checkpoint.run();
         for (int q = p + 1; q < n; q++) {
-          Apfloat alpha = Apfloat.ZERO;
-          Apfloat beta = Apfloat.ZERO;
+          final Apfloat alpha = columnNorm(w, p, h);
+          final Apfloat beta = columnNorm(w, q, h);
+          if (alpha.compareTo(noise) <= 0 || beta.compareTo(noise) <= 0) {
+            continue;
+          }
           Apcomplex gamma = Apcomplex.ZERO;
           for (int i = 0; i < m; i++) {
-            alpha = h.add(alpha, h.norm(w[i][p])).real();
-            beta = h.add(beta, h.norm(w[i][q])).real();
             gamma = h.add(gamma, h.multiply(h.conj(w[i][p]), w[i][q]));
           }
           if (gamma.equals(Apcomplex.ZERO)) {
@@ -126,11 +118,7 @@ public final class ApfloatSVD {
     final Apfloat[] sigma = new Apfloat[n];
     Apfloat largest = Apfloat.ZERO;
     for (int j = 0; j < n; j++) {
-      Apfloat sum = Apfloat.ZERO;
-      for (int i = 0; i < m; i++) {
-        sum = h.add(sum, h.norm(w[i][j])).real();
-      }
-      sigma[j] = h.sqrt(sum).real();
+      sigma[j] = h.sqrt(columnNorm(w, j, h)).real();
       if (sigma[j].compareTo(largest) > 0) {
         largest = sigma[j];
       }
@@ -140,7 +128,7 @@ public final class ApfloatSVD {
     for (int j = 0; j < n; j++) {
       order[j] = j;
     }
-    java.util.Arrays.sort(order, (x, y) -> sigma[y].compareTo(sigma[x]));
+    Arrays.sort(order, (x, y) -> sigma[y].compareTo(sigma[x]));
     final Apfloat zeroLimit =
         h.multiply(largest, new Apfloat("1e-" + Math.max(1L, zeroDigits), digits)).real();
     final Apcomplex[][] u = new Apcomplex[m][m];
@@ -170,6 +158,15 @@ public final class ApfloatSVD {
     return new Apcomplex[][][] {u, {sorted}, vSorted};
   }
 
+  /** The square of the length of the column <code>j</code>. */
+  private static Apfloat columnNorm(Apcomplex[][] a, int j, FixedPrecisionApcomplexHelper h) {
+    Apfloat sum = Apfloat.ZERO;
+    for (Apcomplex[] row : a) {
+      sum = h.add(sum, h.norm(row[j])).real();
+    }
+    return sum;
+  }
+
   /** The column <code>q</code> of <code>a</code> multiplied by the factor. */
   private static void scale(Apcomplex[][] a, int q, Apcomplex factor,
       FixedPrecisionApcomplexHelper h) {
@@ -187,16 +184,6 @@ public final class ApfloatSVD {
       a[i][p] = h.subtract(h.multiply(cosine, ap), h.multiply(sine, aq));
       a[i][q] = h.add(h.multiply(sine, ap), h.multiply(cosine, aq));
     }
-  }
-
-  private static Apcomplex[][] identity(int n) {
-    final Apcomplex[][] result = new Apcomplex[n][n];
-    for (int i = 0; i < n; i++) {
-      for (int j = 0; j < n; j++) {
-        result[i][j] = i == j ? Apcomplex.ONE : Apcomplex.ZERO;
-      }
-    }
-    return result;
   }
 
   /**

@@ -2003,4 +2003,71 @@ public class LimitTest extends ExprEvaluatorTestCase {
         "-1");
   }
 
+  @Test
+  public void testLimitPiecewiseGoverningPiece() {
+    check("Limit(Piecewise({{1,x>0},{2,x>-1}}),x->1)", //
+        "1");
+    check("Limit(Piecewise({{x,x<5},{x^2,x<9}},7),x->2)", //
+        "2");
+    check("Limit(Piecewise({{Sin(x)/x,x!=0}},5),x->0)", //
+        "1");
+    check("Limit(Piecewise({{(x^2-1)/(x-1),x>1}},3),x->1)", //
+        "Indeterminate");
+    check("Limit(Piecewise({{1,x>Pi}},0),x->Pi,Direction->\"FromAbove\")", //
+        "1");
+    check("Limit(Piecewise({{0,x<=0}},Sqrt(x^2/(2+x^2))),x->Infinity)", //
+        "1");
+    check("Limit(Piecewise({{x,x>0}},Sqrt(x^2/(2+x^2))),x->-Infinity)", //
+        "1");
+    check("Limit(CDF(StudentTDistribution(6),x),x->Infinity)", //
+        "1");
+    check("Limit(Piecewise({{1,Sin(x)>0}},0),x->Infinity)", //
+        "Indeterminate");
+  }
+
+  @Test
+  public void testLimitSidesInDifferentForm() {
+    check("Limit(DifferenceQuotient((5-5*x^2+5*x)/(x^2+1),{x,h}),h->0)", //
+        "(5*(1-4*x-x^2))/(1+x^2)^2");
+    check("Limit(Abs(x)/x,x->0)", //
+        "Indeterminate");
+  }
+
+  @Test
+  public void testLimitPiecewiseOscillatingCondition() {
+    check("Limit(Piecewise({{3,Cos(2*x)<1/2}},5),x->Infinity)", //
+        "Indeterminate");
+    check("Limit(Piecewise({{1/x,Sin(x)>0}},0),x->Infinity)", //
+        "0");
+    check("Limit(Piecewise({{3,2*Sin(x^2)>-7}},5),x->-Infinity)", //
+        "3");
+    check("Limit(Piecewise({{3,Sin(x)>=1}},5),x->Infinity)", //
+        "Limit(Piecewise({{3,Sin(x)>=1}},5),x->Infinity)");
+  }
+
+  @Test
+  public void testLimitPiecewiseConditionZeroAtPoint() {
+    check("Limit(Piecewise({{1,Sin(x)>0}},0),x->Pi,Direction->\"FromBelow\")", //
+        "1");
+    check("Limit(Piecewise({{1,Sin(x)>0}},0),x->Pi,Direction->\"FromAbove\")", //
+        "0");
+    check("Limit(Piecewise({{1,x^2>2}},0),x->Sqrt(2),Direction->\"FromAbove\")", //
+        "1");
+    check("{Limit(Piecewise({{1,x^2>0}},0),x->0),Limit(Piecewise({{1,Abs(x)>0}},0),x->0)}", //
+        "{1,1}");
+    check("Limit(Piecewise({{1,1-Cos(x)>x^2/2}},0),x->0)", //
+        "0");
+    check("Limit(Piecewise({{1,a*x>0}},0),x->0,Direction->\"FromAbove\")", //
+        "Limit(Piecewise({{1,a*x>0}},0),x->0,Direction->FromAbove)");
+  }
+
+  @Test
+  public void testLimitPiecewiseSeveralOscillatingConditions() {
+    check("Limit(Piecewise({{1/x,Sin(x)>0},{-1/x,Sin(x)<=0}},5),x->Infinity)", //
+        "0");
+    check("Limit(Piecewise({{1,Sin(x)>0},{2,Sin(x)<=0}},5),x->Infinity)", //
+        "Indeterminate");
+    check("Limit(Piecewise({{1/x,Sin(x)>0},{-1/x,Sin(x)<1/2}},5),x->Infinity)", //
+        "Limit(Piecewise({{1/x,Sin(x)>0},{-1/x,Sin(x)<1/2}},5),x->Infinity)");
+  }
 }

@@ -3,6 +3,7 @@ package org.matheclipse.external.apfloat;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.ApcomplexMath;
+import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
 
 /**
@@ -54,6 +55,44 @@ public class ApcomplexEllipticMath
         long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
         Apcomplex root = ApcomplexMath.sqrt(new Apcomplex(new Apfloat(1, workingPrecision, radix)).subtract(ApfloatHelperShim.ensurePrecision(m, workingPrecision)));
         return ApfloatHelperShim.limitPrecision(ApcomplexMath.log(root.multiply(new Apfloat(4, workingPrecision, radix))).divide(root), precision);
+    }
+
+    /**
+     * The complementary integral <i>K</i>(1 - <i>m</i>), with the digits of a small <i>m</i> which 1 - <i>m</i>
+     * does not have.
+     *
+     * @param m The parameter.
+     *
+     * @return <i>K</i>(1 - <i>m</i>)
+     *
+     * @throws InfiniteExpansionException If the argument has infinite precision.
+     * @throws ArithmeticException If <i>m</i> is 0.
+     */
+
+    static Apcomplex ellipticKComplement(Apcomplex m)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        long precision = m.precision(),
+             workingPrecision = ApfloatHelperShim.extendPrecision(precision);
+        int radix = m.radix();
+        Apfloat one = new Apfloat(1, workingPrecision, radix);
+        m = ApfloatHelperShim.ensurePrecision(m, workingPrecision);
+        Apcomplex result;
+        if (m.scale() > precision)
+        {
+            result = ellipticK(one.subtract(m));
+        }
+        else if (m.isZero() || m.scale() >= -precision)
+        {
+            // pi / (2 agm(1, sqrt(m)))
+            result = ApfloatMath.pi(workingPrecision, radix).divide(new Apfloat(2, workingPrecision, radix).multiply(ApcomplexMath.agm(one, ApcomplexMath.sqrt(m))));
+        }
+        else
+        {
+            // log(4 / sqrt(m)), with a relative error of |m| / 4
+            result = ApcomplexMath.log(new Apfloat(4, workingPrecision, radix).divide(ApcomplexMath.sqrt(m)));
+        }
+        return ApfloatHelperShim.limitPrecision(result, precision);
     }
 
     /**

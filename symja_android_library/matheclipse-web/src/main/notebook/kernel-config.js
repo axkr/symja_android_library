@@ -16,19 +16,31 @@
  */
 self.KERNEL_CONFIG = {
   /**
-   * CheerpJ runtime loader. A pinned nightly, not the 5.0 release: it is 3-4x faster for Symja
-   * and carries the Arrays.equals and WeakReference fixes (see cheerpj-nightly-and-static.md).
-   * Pinned to an exact build so a nightly that changes behaviour cannot break the site silently;
-   * only cjrtnc.leaningtech.com is a sensible host. Bump it deliberately after re-testing.
+   * CheerpJ runtime loader, the 5.1 release (21 December 2026). It has the Arrays.equals and
+   * WeakReference fixes for which the site used the nightly 20261119_3844 before, and measured the
+   * same speed as that nightly. Only cjrtnc.leaningtech.com is a sensible host: the Community
+   * licence covers the runtime loaded from there. Bump it deliberately after re-testing, and
+   * record preloadFile again.
    */
-  loader: 'https://cjrtnc.leaningtech.com/20261119_3844/loader.js',
+  loader: 'https://cjrtnc.leaningtech.com/5.1/loader.js',
 
   /**
    * Java version handed to cheerpjInit. A number, not a string: cheerpjInit rejects strings.
    * 21: Hipparchus 5 is compiled for Java 21 (class file version 65), which a Java 17 JVM refuses,
    * although the first cheerpjRunLibrary on Java 21 measured 4-8 s against 0.6-2.5 s on 17.
+   * Java 25 (stable since CheerpJ 5.1) runs Symja too, but was not faster.
    */
   javaVersion: 21,
+
+  /**
+   * The parts of the Java runtime which the kernel reads while it starts and runs a first
+   * evaluation, as {loader, javaVersion, resources}. cheerpjInit's preloadResources fetches them in
+   * parallel; without it the JVM asks for them one after another, about 80 requests on a first visit.
+   * The worker ignores the file when its loader or javaVersion differ from the ones above, so a
+   * forgotten update costs time, not correctness (build-notebook-site.sh refuses it anyway).
+   * To record it: symjaKernel.recordPreload() in the browser console, see README.md.
+   */
+  preloadFile: '/kernel-preload.json',
 
   /**
    * Directory of the jars on the site, with the trailing slash. The build script writes every jar

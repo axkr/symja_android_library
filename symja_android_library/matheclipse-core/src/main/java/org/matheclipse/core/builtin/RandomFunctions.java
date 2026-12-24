@@ -257,6 +257,21 @@ public final class RandomFunctions {
         }
         return F.NIL;
       }
+      if (argSize == 3) {
+        // the third argument is the precision of the number
+        IExpr precision = ast.arg3();
+        if (!precision.isReal() || !precision.isPositive()) {
+          return F.NIL;
+        }
+        IAST option = F.Rule(S.WorkingPrecision, precision);
+        if (ast.arg1() == S.Real) {
+          return F.binaryAST2(S.RandomReal, ast.arg2(), option);
+        }
+        if (ast.arg1() == S.Complex) {
+          return F.binaryAST2(S.RandomComplex, ast.arg2(), option);
+        }
+        return F.NIL;
+      }
       if (argSize == 2) {
         IExpr arg1 = ast.arg1();
         IExpr arg2 = ast.arg2();
@@ -276,7 +291,7 @@ public final class RandomFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_0_2;
+      return ARGS_0_3;
     }
 
     @Override

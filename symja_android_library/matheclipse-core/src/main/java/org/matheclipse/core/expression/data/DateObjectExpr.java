@@ -4,13 +4,16 @@ import java.io.Externalizable;
 import java.io.IOException;
 import java.io.ObjectInput;
 import java.io.ObjectOutput;
+import java.math.BigInteger;
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Month;
 import java.time.format.TextStyle;
 import java.time.temporal.WeekFields;
 import java.util.Locale;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.DateTimeFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.DataExpr;
@@ -355,6 +358,37 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
   public static int toJavaYear(int year) {
     return year < 0 ? year + 1 : year;
   }
+
+  /**
+   * The mean instant of dates of the same granularity, calendar and time zone, as a date of that
+   * granularity.
+   *
+   * @param dates date objects
+   * @return {@link F#NIL} if the dates are of different kinds
+   */
+  public static @AllowNIL IExpr mean(IAST dates) {
+    if (dates.argSize() == 0 || !dates.forAll(x -> x instanceof DateObjectExpr)) {
+      return F.NIL;
+    }
+    final DateObjectExpr first = (DateObjectExpr) dates.arg1();
+    BigInteger nanos = BigInteger.ZERO;
+    for (IExpr arg : dates) {
+      final DateObjectExpr date = (DateObjectExpr) arg;
+      if (date.fGranularity != first.fGranularity || !date.fCalendar.equals(first.fCalendar)
+          || !date.fTimeZone.equals(first.fTimeZone)) {
+        return F.NIL;
+      }
+      final Duration offset = Duration.between(first.fData, date.fData);
+      nanos = nanos.add(BigInteger.valueOf(offset.getSeconds()).multiply(NANOS_PER_SECOND)
+          .add(BigInteger.valueOf(offset.getNano())));
+    }
+    final BigInteger[] mean =
+        nanos.divide(BigInteger.valueOf(dates.argSize())).divideAndRemainder(NANOS_PER_SECOND);
+    return first.withDateTime(
+        first.fData.plusSeconds(mean[0].longValueExact()).plusNanos(mean[1].longValueExact()));
+  }
+
+  private static final BigInteger NANOS_PER_SECOND = BigInteger.valueOf(1_000_000_000L);
 
   public static IBuiltInSymbol weekdaySymbol(DayOfWeek dayOfWeek) {
     return DateObjectExpr.WEEKDAY_SYMBOLS[dayOfWeek.getValue() - 1];

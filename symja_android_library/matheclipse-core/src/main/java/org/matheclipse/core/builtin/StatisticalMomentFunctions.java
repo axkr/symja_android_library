@@ -25,6 +25,7 @@ import org.matheclipse.core.interfaces.statistics.IDiscreteDistribution;
 import org.matheclipse.core.interfaces.statistics.IGeneratingFunction;
 import org.matheclipse.core.interfaces.statistics.IStatistics;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
+import org.matheclipse.parser.client.ParserConfig;
 
 public class StatisticalMomentFunctions {
 
@@ -596,6 +597,100 @@ public class StatisticalMomentFunctions {
     }
   }
 
+  /** The largest order of a factorial power which is expanded into a polynomial. */
+  private static final int MAX_FACTORIAL_ORDER = 100;
+
+  /**
+   * Write every <code>FactorialPower(x, n)</code> with a small non-negative integer <code>n</code>
+   * as the polynomial <code>x*(x-1)*...*(x-n+1)</code>.
+   */
+  static IExpr expandFactorialPowers(IExpr expr, EvalEngine engine) {
+    if (expr.isFree(S.FactorialPower, true)) {
+      return expr;
+    }
+    IExpr expanded = expr.replaceAll(x -> expandFactorialPower(x));
+    return expanded.isPresent() ? engine.evaluate(F.Expand(expanded)) : expr;
+  }
+
+  /**
+   * @return {@link F#NIL} if <code>x</code> is no <code>FactorialPower</code> with a small
+   *         non-negative integer exponent
+   */
+  @AllowNIL
+  private static IExpr expandFactorialPower(IExpr x) {
+    if (x.isAST(S.FactorialPower, 3)) {
+      final int n = x.second().toIntDefault();
+      if (n >= 0 && n <= MAX_FACTORIAL_ORDER) {
+        return F.mapRange(S.Times, 0, n, i -> F.Subtract(x.first(), F.ZZ(i)));
+      }
+    }
+    return F.NIL;
+  }
+
+  /** The largest order of a factorial power in <code>expr</code>, which isn't expanded there. */
+  static int factorialOrder(IExpr expr) {
+    final int[] order = new int[1];
+    expr.has(x -> {
+      if (x.isAST(S.FactorialPower, 3)) {
+        order[0] = Math.max(order[0], x.second().toIntDefault());
+      }
+      return false;
+    }, true);
+    return order[0];
+  }
+
+  /** Up to this order the terms of a factorial moment are too small to cancel each other. */
+  private static final int MAX_INEXACT_FACTORIAL_ORDER = 4;
+
+  /**
+   * Compute a sum of raw moments, whose coefficients are the ones of a factorial power. They grow
+   * like <code>(order-1)!</code> with alternating signs, so inexact numbers are replaced by rational
+   * ones and only the result is rounded.
+   *
+   * @param arguments the arguments of <code>function</code>
+   * @param order the order of the factorial power
+   * @return {@link F#NIL} if <code>function</code> gives no result
+   */
+  static @AllowNIL IExpr withExactNumbers(IAST arguments, int order,
+      java.util.function.Function<IAST, IExpr> function, EvalEngine engine) {
+    if (arguments.isFree(x -> x.isInexactNumber(), true)) {
+      return function.apply(arguments);
+    }
+    IExpr result = F.NIL;
+    final boolean numericMode = engine.isNumericMode();
+    try {
+      engine.setNumericMode(false);
+      IExpr rational = engine.evaluate(F.Rationalize(arguments, F.C0));
+      if (rational.isList() && rational.argSize() == arguments.argSize()) {
+        result = function.apply((IAST) rational);
+      }
+    } finally {
+      engine.setNumericMode(numericMode);
+    }
+    if (result.isNIL()) {
+      return order <= MAX_INEXACT_FACTORIAL_ORDER ? function.apply(arguments) : F.NIL;
+    }
+    return roundExact(result, arguments, order, engine);
+  }
+
+  /** Round an exact result to the precision of the inexact numbers in <code>arguments</code>. */
+  private static IExpr roundExact(IExpr exact, IAST arguments, int order, EvalEngine engine) {
+    final boolean machine = !arguments.isFree(x -> x.isMachineNumber(), true);
+    final long precision =
+        machine ? ParserConfig.MACHINE_PRECISION : arguments.determinePrecision(false);
+    if (!exact.isNumericFunction(true)) {
+      return machine ? engine.evalN(exact) : engine.evalN(exact, precision);
+    }
+    // the digits which the terms of the sum lose
+    final long lost = (long) Math.ceil(2.0 * org.hipparchus.special.Gamma.logGamma(order + 1.0) / Math.log(10.0)) + 20L;
+    final IExpr value =
+        exact.isRational() ? exact : engine.evalN(exact, precision + lost);
+    if (machine) {
+      return value.isReal() ? F.num(value.evalf()) : engine.evalN(value);
+    }
+    return engine.evalN(value, precision);
+  }
+
   private static final class FactorialMoment extends AbstractEvaluator {
 
     // CPD-OFF moment evaluators share the argument checks, the per-element moments differ
@@ -651,9 +746,49 @@ public class StatisticalMomentFunctions {
         }
         return F.NIL;
       }
+      if (arg1.isAST() && arg1.isDistribution()) {
+        return distributionMoment(arg1, arg2, engine);
+      }
       return F.NIL;
     }
     // CPD-ON
+
+    /**
+     * The factorial moment of order <code>r</code> of a distribution from its raw moments:
+     * <code>Sum(StirlingS1(r,k)*Moment(dist,k), {k,0,r})</code>.
+     *
+     * @return {@link F#NIL} if one of the moments isn't known
+     */
+    private static @AllowNIL IExpr distributionMoment(IExpr dist, IExpr order, EvalEngine engine) {
+      if (dist.isAST(S.PoissonDistribution, 2) && !order.isList()
+          && (order.isInteger() || !order.isNumber())
+          && order.isFree(x -> x.isDirectedInfinity() || x.isIndeterminate(), true)) {
+        return engine.evaluate(F.Piecewise(
+            F.list(F.list(F.Power(dist.first(), order), F.GreaterEqual(order, F.C0))), F.C0));
+      }
+      final int r = order.toIntDefault();
+      if (r < 0 || r > MAX_FACTORIAL_ORDER) {
+        return F.NIL;
+      }
+      if (r == 0) {
+        return F.C1;
+      }
+      return withExactNumbers(F.list(dist), r, x -> stirlingSum(x.first(), r, engine), engine);
+    }
+
+    /** @return {@link F#NIL} if one of the moments isn't known */
+    private static @AllowNIL IExpr stirlingSum(IExpr dist, int r, EvalEngine engine) {
+      IASTAppendable sum = F.PlusAlloc(r);
+      for (int k = 1; k <= r; k++) {
+        engine.checkTimeLimit();
+        IExpr moment = engine.evaluate(F.Moment(dist, F.ZZ(k)));
+        if (moment.isList() || moment.isIndeterminate() || !moment.isFree(S.Moment, true)) {
+          return F.NIL;
+        }
+        sum.append(F.Times(F.StirlingS1(F.ZZ(r), F.ZZ(k)), moment));
+      }
+      return engine.evaluate(F.Expand(sum));
+    }
 
     private IAST factorialPower2(IExpr arg1, IExpr arg2) {
       if (arg2.isInteger() && arg2.isPositive() && arg2.isPositive()

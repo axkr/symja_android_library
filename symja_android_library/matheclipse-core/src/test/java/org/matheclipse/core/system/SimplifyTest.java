@@ -444,7 +444,7 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
     check("Simplify( 2/(Sqrt((x+1)/(1-x))-1/Sqrt((x+1)/(1-x))))", //
         "2/(-1/Sqrt((1+x)/(1-x))+Sqrt((1+x)/(1-x)))");
     check("FullSimplify((x/Sqrt(x^2+1) + 1)/((Sqrt(x^2+1)+x)^2 + 1))", //
-        "1/(2*(1+x^2))");
+        "1/(2+2*x^2)");
     check("Simplify((x*(1/Sqrt(x^2+6) - (Sqrt(x^2+6) - Sqrt(6))/x^2))/(Sqrt(x^2+6) - Sqrt(6)))", //
         "Sqrt(6)/(x*Sqrt(6+x^2))");
 

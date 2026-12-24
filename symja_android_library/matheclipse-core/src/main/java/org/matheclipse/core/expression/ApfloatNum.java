@@ -71,13 +71,7 @@ public class ApfloatNum implements INum {
   public static final Apint TWO = new Apint(2);
 
   public static Apfloat apfloatRint(Apfloat fApfloat) {
-    if (fApfloat.scale() > 0) {
-      return ApfloatMath.roundToPrecision(fApfloat, fApfloat.scale(), Config.ROUNDING_MODE);
-    }
-    if (ApfloatMath.abs(fApfloat).compareTo(new Apfloat("0.5")) <= 0) {
-      return Apfloat.ZERO;
-    }
-    return ApfloatMath.copySign(Apfloat.ONE, fApfloat);
+    return ApfloatRounding.roundToInteger(fApfloat, Config.ROUNDING_MODE);
   }
 
   public static String fullFormString(Apfloat apfloat) {
@@ -700,6 +694,16 @@ public class ApfloatNum implements INum {
     return valueOf(value, engine.boundedPrecision(precision));
   }
 
+  private ApfloatNum productWith(final IReal operand) {
+    final FixedPrecisionApfloatHelper h = productHelper(operand);
+    return productResult(h.multiply(extendedValue(), operandValue(operand, h)), operand);
+  }
+
+  private ApfloatNum quotientBy(final IReal operand) {
+    final FixedPrecisionApfloatHelper h = productHelper(operand);
+    return productResult(h.divide(extendedValue(), operandValue(operand, h)), operand);
+  }
+
   /** The value of a real operand, or <code>null</code>. */
   private static Apfloat operandValue(final Object operand) {
     if (operand instanceof IReal) {
@@ -807,6 +811,47 @@ public class ApfloatNum implements INum {
       return EvalEngine.getApfloat();
     }
     return EvalEngine.getApfloat(fApfloat.precision());
+  }
+
+  /**
+   * The helper for a product or quotient with <code>operand</code>. A number with a precision of
+   * its own is calculated with all its digits, also if the engine works with fewer: in
+   * <code>{1.5,2*x}</code> the product keeps the 30 digits of <code>x</code>. The values of two
+   * exact numbers keep their digits as well: a partial product <code>-1*Pi</code> rounded to the
+   * digits of the engine is not the negative of <code>Pi</code>, and
+   * <code>{1.5,Pi*x-Pi*x}</code> doesn't cancel.
+   */
+  private FixedPrecisionApfloatHelper productHelper(final Object operand) {
+    final ApfloatNum that = operand instanceof ApfloatNum ? (ApfloatNum) operand : null;
+    final boolean exact = fSignificance == EXACT && (that == null || that.fSignificance == EXACT);
+    long digits = Apfloat.INFINITE;
+    if (exact || isSignificanceTracked()) {
+      digits = extendedValue().precision();
+    }
+    if (that != null && (exact || that.isSignificanceTracked())) {
+      digits = Math.min(digits, that.extendedValue().precision());
+    }
+    return EvalEngine.widened(h(), digits);
+  }
+
+  /** The value of an operand; an exact number is converted with the digits of the helper. */
+  private static Apfloat operandValue(final IReal operand, final FixedPrecisionApfloatHelper h) {
+    return operand instanceof IFraction && h.precision() > EvalEngine.getApfloat().precision()
+        ? exactValue(operand, h).real()
+        : extendedValue(operand);
+  }
+
+  /** An exact number with the digits of the helper instead of the ones of the engine. */
+  static Apcomplex exactValue(final INumber exact, final FixedPrecisionApfloatHelper h) {
+    if (exact instanceof IComplex) {
+      final IComplex z = (IComplex) exact;
+      return new Apcomplex(exactValue(z.getRealPart(), h).real(),
+          exactValue(z.getImaginaryPart(), h).real());
+    }
+    final IRational q = (IRational) exact;
+    final Apfloat numerator = ApfloatNumbers.apfloatOf(q.toBigNumerator(), h.precision());
+    return q.isInteger() ? numerator
+        : h.divide(numerator, ApfloatNumbers.apfloatOf(q.toBigDenominator(), h.precision()));
   }
 
   private ApfloatNum(final Apfloat value) {
@@ -1574,12 +1619,12 @@ public class ApfloatNum implements INum {
 
   @Override
   public INum divide(final INum value) {
-    return productResult(h().divide(extendedValue(), extendedValue(value)), value);
+    return quotientBy(value);
   }
 
   @Override
   public IReal divideBy(IReal that) {
-    return productResult(h().divide(extendedValue(), extendedValue(that)), that);
+    return quotientBy(that);
   }
 
   /** @return */
@@ -2280,7 +2325,8 @@ public class ApfloatNum implements INum {
       return this;
     }
     // the relative error of 1/x is the one of x
-    return sameSignificance(h().inverseRoot(fApfloat, 1), x -> ApfloatMath.inverseRoot(x, 1));
+    return sameSignificance(productHelper(null).inverseRoot(fApfloat, 1),
+        x -> ApfloatMath.inverseRoot(x, 1));
   }
 
   @Override
@@ -2677,12 +2723,13 @@ public class ApfloatNum implements INum {
 
   @Override
   public IExpr multiply(int value) {
-    return productResult(h().multiply(extendedValue(), apfloatOf(value)), new Apint(value));
+    return productResult(productHelper(null).multiply(extendedValue(), apfloatOf(value)),
+        new Apint(value));
   }
 
   @Override
   public INum multiply(final INum value) {
-    return productResult(h().multiply(extendedValue(), extendedValue(value)), value);
+    return productWith(value);
   }
 
   @Override
@@ -2724,7 +2771,7 @@ public class ApfloatNum implements INum {
   /** @return */
   @Override
   public ApfloatNum opposite() {
-    return sameSignificance(h().negate(fApfloat), Apfloat::negate);
+    return sameSignificance(fApfloat.negate(), Apfloat::negate);
   }
 
   @Override
@@ -2948,7 +2995,8 @@ public class ApfloatNum implements INum {
 
   @Override
   public ApfloatNum reciprocal() {
-    return sameSignificance(h().inverseRoot(fApfloat, 1), x -> ApfloatMath.inverseRoot(x, 1));
+    return sameSignificance(productHelper(null).inverseRoot(fApfloat, 1),
+        x -> ApfloatMath.inverseRoot(x, 1));
   }
 
   @Override
@@ -3300,7 +3348,7 @@ public class ApfloatNum implements INum {
       return times((IInexactNumber) that);
     }
     if (that instanceof IReal) {
-      return productResult(h().multiply(extendedValue(), extendedValue((IReal) that)), that);
+      return productWith((IReal) that);
     }
     if (that instanceof ComplexSym) {
       if (isSignificanceTracked()) {

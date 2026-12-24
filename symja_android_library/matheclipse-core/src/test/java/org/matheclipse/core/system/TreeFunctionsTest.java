@@ -59,6 +59,9 @@ public class TreeFunctionsTest extends ExprEvaluatorTestCase {
         "2");
     check("TreeDepth(Tree(u, None))", //
         "0");
+    // an empty list of children is a level
+    check("{TreeDepth(Tree(u, {})), TreeDepth(Tree(r, {Tree(u, {}), v}))}", //
+        "{1,2}");
   }
 
   @Test
@@ -231,5 +234,17 @@ public class TreeFunctionsTest extends ExprEvaluatorTestCase {
         "u");
     check("TreeExpression(ExpressionTree(f(x)[y], \"HeadTrees\"))", //
         "f(x)[y]");
+  }
+
+  /** A tree with an empty list of children is no leaf. */
+  @Test
+  public void testEmptyChildren() {
+    check("t=Tree(p,{Tree(q,{}),r,Tree(s,{Tree(u,{}),v})});", "");
+    check("{TreeLeaves(t),TreeLeafCount(t),TreeDepth(t),TreeSize(t)}", //
+        "{{Tree(r,None),Tree(v,None)},2,3,6}");
+    check("TreeRules(t)", //
+        "p->{q->{},r,s->{u->{},v}}");
+    check("TreeExpression(Tree(q,{}))", //
+        "q()");
   }
 }

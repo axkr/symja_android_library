@@ -120,6 +120,17 @@ public final class BooleanRegions {
     return new IAST[] {(IAST) outer, (IAST) hole};
   }
 
+  /**
+   * The measure of the hole in the dimension of the outer region. A triangle whose corners lie on a
+   * line is measured by its length, but takes nothing away from an area.
+   */
+  private static IExpr holeSize(IAST[] parts, EvalEngine engine) {
+    if (Area.isFlatTriangle(parts[1], engine) && !Area.isFlatTriangle(parts[0], engine)) {
+      return F.C0;
+    }
+    return engine.evaluate(F.unaryAST1(S.RegionMeasure, parts[1]));
+  }
+
   /** The measure of a region with a hole: the measure of the outer region less that of the hole. */
   static IExpr holeMeasure(IExpr region, EvalEngine engine) {
     IAST[] parts = withHole(region, engine);
@@ -127,7 +138,7 @@ public final class BooleanRegions {
       return F.NIL;
     }
     IExpr outer = engine.evaluate(F.unaryAST1(S.RegionMeasure, parts[0]));
-    IExpr hole = engine.evaluate(F.unaryAST1(S.RegionMeasure, parts[1]));
+    IExpr hole = holeSize(parts, engine);
     if (outer.has(S.RegionMeasure) || hole.has(S.RegionMeasure)) {
       return F.NIL;
     }
@@ -144,7 +155,7 @@ public final class BooleanRegions {
       return F.NIL;
     }
     IExpr m1 = engine.evaluate(F.unaryAST1(S.RegionMeasure, parts[0]));
-    IExpr m2 = engine.evaluate(F.unaryAST1(S.RegionMeasure, parts[1]));
+    IExpr m2 = holeSize(parts, engine);
     IExpr c1 = engine.evaluate(F.unaryAST1(S.RegionCentroid, parts[0]));
     IExpr c2 = engine.evaluate(F.unaryAST1(S.RegionCentroid, parts[1]));
     if (m1.has(S.RegionMeasure) || m2.has(S.RegionMeasure) || !c1.isList() || !c2.isList()

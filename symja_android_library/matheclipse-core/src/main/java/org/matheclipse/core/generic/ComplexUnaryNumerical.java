@@ -2,6 +2,7 @@ package org.matheclipse.core.generic;
 
 import org.hipparchus.analysis.CalculusFieldUnivariateFunction;
 import org.hipparchus.complex.Complex;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
@@ -22,7 +23,7 @@ public final class ComplexUnaryNumerical implements CalculusFieldUnivariateFunct
           Errors.getMessage("setraw", F.list(variable), EvalEngine.get()));
     }
     fVariable = variable;
-    fUnaryFunction = unaryFunction;
+    fUnaryFunction = AssignedSymbols.replaceIn(unaryFunction, F.list(variable));
     fEngine = engine;
     // if (firstDerivative) {
     // IExpr temp = engine.evaluate(F.D(fUnaryFunction, fVariable));

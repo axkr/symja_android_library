@@ -86,7 +86,7 @@ public class StructuralEdgeCasesTest extends ExprEvaluatorTestCase {
         "{}");
     // the first two slots are exchangeable
     check("TensorSymmetry(Array(#1 + #2 + 5*#3 &, {2, 2, 2}))", //
-        "TensorSymmetry({{{7,12},{8,13}},{{8,13},{9,14}}})");
+        "Symmetric({1,2})");
   }
 
   @Test

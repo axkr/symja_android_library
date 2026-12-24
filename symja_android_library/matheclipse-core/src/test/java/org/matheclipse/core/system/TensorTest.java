@@ -25,6 +25,45 @@ public class TensorTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testHodgeDualScalarAndSpectators() {
+    // a scalar is a tensor of rank 0
+    check("HodgeDual(5,3)", //
+        "{{{0,0,0},{0,0,5},{0,-5,0}},{{0,0,-5},{0,0,0},{5,0,0}},{{0,5,0},{-5,0,0},{0,0,0}}}");
+    check("HodgeDual(1,2)", //
+        "{{0,1},{-1,0}}");
+    check("HodgeDual(x,3)", //
+        "HodgeDual(x,3)");
+    // no slot of the dimension: the product with the Levi-Civita tensor
+    check("HodgeDual({1,2},3)[[1,2,3]]", //
+        "{1,2}");
+    check("HodgeDual(HodgeDual({{0,3},{-3,0}},2),2)", //
+        "{{0,3},{-3,0}}");
+  }
+
+  @Test
+  public void testTensorSymmetryOfArrays() {
+    check("TensorSymmetry(LeviCivitaTensor(3))", //
+        "Antisymmetric({1,2,3})");
+    check("TensorSymmetry(Symmetrize(Array(a,{2,2,2})))", //
+        "Symmetric({1,2,3})");
+    check("TensorSymmetry(Array(a(Sort({#1,#2}),Sort({#3,#4}))&,{2,2,2,2}))", //
+        "{{Cycles({{3,4}}),1},{Cycles({{1,2}}),1}}");
+    // exchanges of pairs of slots and cycles
+    check("TensorSymmetry(Normal(TensorProduct(LeviCivitaTensor(2),LeviCivitaTensor(2))))", //
+        "{{Cycles({{3,4}}),-1},{Cycles({{1,2}}),-1},{Cycles({{1,3},{2,4}}),1}}");
+    check("TensorSymmetry(TensorProduct({{1,2},{3,4}},{{1,2},{3,4}}))", //
+        "{{Cycles({{1,3},{2,4}}),1}}");
+    check("TensorSymmetry(Array(a(#1,#2)*a(#2,#3)*a(#3,#1)&,{3,3,3}))", //
+        "{{Cycles({{1,2,3}}),1}}");
+    check("TensorSymmetry(Array(a,{2,3,2,3,2}))", //
+        "{}");
+    check("TensorSymmetry(Array(0&,{2,2,2}))", //
+        "ZeroSymmetric({})");
+    check("TensorSymmetry(Array(a,{2,2,2}))", //
+        "{}");
+  }
+
+  @Test
   public void testHodgeDual() {
     // check(
     // "Normal@HodgeDual({{a, b},{ c,d}})", //
@@ -879,4 +918,24 @@ public class TensorTest extends ExprEvaluatorTestCase {
         "{2,2}");
   }
 
+  @Test
+  public void testTensorSymmetryOfHighRank() {
+    // only the cyclic symmetry
+    check("TensorSymmetry(Array(Min(Table(FromDigits(RotateLeft({##},i)),{i,11}))&,Table(2,{11})))", //
+        "{{Cycles({{1,2,3,4,5,6,7,8,9,10,11}}),1}}");
+    check("TensorSymmetry(Array(Plus,Table(2,{10})))", //
+        "Symmetric({1,2,3,4,5,6,7,8,9,10})");
+    // all elements are the same up to their sign
+    check("BlockRandom(SeedRandom(3);TensorSymmetry(2*RandomInteger({0,1},Table(2,{11}))-1))", //
+        "{}");
+  }
+
+  @Test
+  public void testTensorSymmetrySameTest() {
+    check("TensorSymmetry({{1.,2.},{2.0000001,3.}},SameTest->(Abs(#1-#2)<10^-5&))", //
+        "Symmetric({1,2})");
+    // the option only applies to matrices
+    check("TensorSymmetry({{{1.,2.},{2.0000001,3.}},{{2.,3.},{3.,4.}}},SameTest->(Abs(#1-#2)<10^-5&))", //
+        "Symmetric({1,3})");
+  }
 }

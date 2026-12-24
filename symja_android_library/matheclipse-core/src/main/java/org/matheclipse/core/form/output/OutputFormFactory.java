@@ -351,6 +351,10 @@ public class OutputFormFactory {
   }
 
   private void convertDouble(final Appendable buf, final double doubleValue) throws IOException {
+    if (fInputForm) {
+      convertDouble(buf, F.num(doubleValue), Precedence.NO_PRECEDENCE, NO_PLUS_CALL);
+      return;
+    }
     if (F.isZero(doubleValue, Config.ZERO_IN_OUTPUT_FORMAT)) {
       convertDoubleString(buf, convertDoubleToFormattedString(0.0), Precedence.NO_PRECEDENCE,
           false);

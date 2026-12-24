@@ -14,9 +14,7 @@ import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatRuntimeException;
-import org.apfloat.ApfloatMath;
 import org.apfloat.Apint;
-import org.apfloat.FixedPrecisionApcomplexHelper;
 import org.apfloat.Aprational;
 import org.apfloat.NumericComputationException;
 import org.hipparchus.complex.Complex;
@@ -34,7 +32,6 @@ import org.matheclipse.core.eval.exception.ThrowException;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
-import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.AbstractIntegerSym;
 import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
@@ -48,6 +45,7 @@ import org.matheclipse.core.interfaces.EvalFlags.Flag;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInexactNumber;
@@ -942,6 +940,16 @@ public class HypergeometricFunctions {
           }
         }
 
+        if (l.isInexactNumber() && !z.isNumber() && n.toIntDefault() > 0
+            && (l.isNumEqualRational(F.C1D2) || l.toIntDefault() > 0)) {
+          // the inexact parameter makes the coefficients of the polynomial inexact
+          ISymbol variable = F.Dummy("z");
+          IExpr exact = l.isNumEqualRational(F.C1D2) ? F.C1D2 : F.ZZ(l.toIntDefault());
+          IExpr polynomial =
+              engine.evaluate(F.Expand(F.Together(F.GegenbauerC(n, exact, variable))));
+          return F.subst(PolynomialFunctions.inexactCoefficients(polynomial, F.List(l), engine),
+              variable, z);
+        }
         if (l.isNumEqualRational(F.C1D2)) {
           return F.LegendreP(n, z);
         }
@@ -1209,6 +1217,12 @@ public class HypergeometricFunctions {
         }
         IExpr result = hyperGeometric0F1Symbolic(b, z, engine).eval(engine);
         if (result.isPresent()) {
+          if (result instanceof Num && b instanceof Num && z instanceof Num) {
+            double value = ((Num) result).doubleValue();
+            double refined = DMath.hypergeometric0F1NextToZero(((Num) b).doubleValue(),
+                ((Num) z).doubleValue(), value);
+            return refined == value ? result : F.num(refined);
+          }
           return result;
         }
         try {
@@ -2398,96 +2412,20 @@ public class HypergeometricFunctions {
       return F.complexNum(real, HypergeometricFunctions.roundToDouble(numerator[1], norm));
     }
 
-    /** The most digits beyond the working precision spent on the cancellation of a sum. */
-    private static final long MAX_GUARD_DIGITS = 20000L;
-
     /**
-     * The terminating series of {@link #inexactTerminating} with arbitrary precision arguments,
-     * summed with Horner's scheme in floating point: exact fractions with denominators of
-     * <code>10^precision</code> grow by that many digits with every term. The working precision is
-     * the precision of the result, plus the digits of the largest term which the sum cancels, plus
-     * guard digits; the size of the sum is not known before it is summed, so a sum smaller than
-     * assumed is summed once more.
+     * The terminating series of {@link #inexactTerminating} with arbitrary precision arguments.
      *
-     * @param re the real parts of the numerators of <code>a, b, c, z</code>
-     * @param im the imaginary parts of the numerators
-     * @param den the denominators
-     * @param m the degree of the series
      * @return {@link F#NIL} if a pole of the terms comes before the end or the cancellation needs
-     *         more than {@link #MAX_GUARD_DIGITS} digits
+     *         too many digits
      */
     private static @AllowNIL IExpr arbitraryTerminating(BigInteger[] re, BigInteger[] im,
         BigInteger[] den, int m, boolean complex, EvalEngine engine) {
-      // a pole of c+k before the end
-      if (im[2].signum() == 0) {
-        BigInteger[] qr = re[2].negate().divideAndRemainder(den[2]);
-        if (qr[1].signum() == 0 && qr[0].signum() >= 0
-            && qr[0].compareTo(BigInteger.valueOf(m)) < 0) {
-          return F.NIL;
-        }
-      }
-      final long precision = EvalEngine.getApfloat().precision();
-      // log10 of the largest term, at low precision
-      Apcomplex[] low = ApfloatNumbers.gaussianRationals(re, im, den, 20L);
-      double logTerm = 0.0;
-      double logMax = 0.0;
-      for (int k = 0; k < m; k++) {
-        if ((k & 63) == 0) {
-          engine.checkTimeLimit();
-        }
-        Apint kk = new Apint(k);
-        logTerm += ApfloatNumbers.log10Abs(low[0].add(kk))
-            + ApfloatNumbers.log10Abs(low[1].add(kk)) + ApfloatNumbers.log10Abs(low[3])
-            - ApfloatNumbers.log10Abs(low[2].add(kk)) - Math.log10(k + 1.0);
-        if (Double.isNaN(logTerm) || logTerm == Double.NEGATIVE_INFINITY) {
-          break;
-        }
-        logMax = Math.max(logMax, logTerm);
-      }
-      // first assume a sum of size 1
-      double logSum = 0.0;
-      long working = 0L;
-      Apcomplex sum = null;
-      for (int pass = 0; pass < 3; pass++) {
-        double cancelled = Math.max(0.0, logMax - logSum);
-        if (cancelled > MAX_GUARD_DIGITS) {
-          return F.NIL;
-        }
-        long needed = precision + (long) Math.ceil(cancelled) + 10L;
-        if (sum != null && needed <= working) {
-          break;
-        }
-        working = needed;
-        sum = horner(ApfloatNumbers.gaussianRationals(re, im, den, working), m, working, engine);
-        logSum =
-            sum.equals(Apcomplex.ZERO) ? Double.NEGATIVE_INFINITY : ApfloatNumbers.log10Abs(sum);
-      }
-      if (logSum == Double.NEGATIVE_INFINITY) {
-        // cancelled to the last digit of the largest working precision
+      Apcomplex sum = ApcomplexHypergeometricMath.terminating2F1(re, im, den, m,
+          EvalEngine.getApfloat().precision(), engine::checkTimeLimit);
+      if (sum == null) {
         return F.NIL;
       }
-      Apfloat real = sum.real().precision(precision);
-      if (!complex) {
-        return F.num(real);
-      }
-      return F.complexNum(real, sum.imag().precision(precision));
-    }
-
-    /** <code>Hypergeometric2F1(a, b, c, z)</code> of degree <code>m</code> by Horner's scheme. */
-    private static Apcomplex horner(Apcomplex[] x, int m, long precision, EvalEngine engine) {
-      FixedPrecisionApcomplexHelper h = new FixedPrecisionApcomplexHelper(precision);
-      Apcomplex one = new Apfloat(1L, precision);
-      Apcomplex v = one;
-      for (int k = m - 1; k >= 0; k--) {
-        if ((k & 63) == 0) {
-          engine.checkTimeLimit();
-        }
-        Apint kk = new Apint(k);
-        Apcomplex numerator = h.multiply(h.multiply(h.add(x[0], kk), h.add(x[1], kk)), x[3]);
-        Apcomplex denominator = h.multiply(h.add(x[2], kk), new Apint(k + 1L));
-        v = h.add(one, h.multiply(h.divide(numerator, denominator), v));
-      }
-      return v;
+      return complex ? F.complexNum(sum) : F.num(sum.real());
     }
 
     /** The product of the Gaussian integers <code>x[0]+I*x[1]</code> and <code>y[0]+I*y[1]</code>. */
@@ -2851,11 +2789,69 @@ public class HypergeometricFunctions {
       return hypergeometricPFQ(engine, a, b, z).eval(engine);
     }
 
+    /**
+     * <code>HypergeometricPFQ({1}, {3/2,c}, z) ==
+     * Sqrt(Pi)/2*z^(1/4-c/2)*Gamma(c)*StruveL(c-3/2, 2*Sqrt(z))</code>, and with <code>1/2</code>
+     * instead of <code>3/2</code> <code>1 + Sqrt(Pi)*z^(3/4-c/2)*Gamma(c)*StruveL(c-1/2,
+     * 2*Sqrt(z))</code>. An argument <code>-w</code> which is written with a minus sign gives the
+     * same formulas in <code>w</code> with <code>StruveH</code>, and <code>1 - ...</code>, without
+     * the root of a negative argument.
+     */
+    private static @AllowNIL IExpr struveFunction(IAST a, IAST b, IExpr z) {
+      if (a.argSize() != 1 || !a.arg1().isOne() || b.argSize() != 2
+          || z.isInexactNumber()) {
+        return F.NIL;
+      }
+      final int index = b.arg1().equals(F.C3D2) || b.arg1().equals(F.C1D2) ? 1
+          : b.arg2().equals(F.C3D2) || b.arg2().equals(F.C1D2) ? 2 : 0;
+      if (index == 0) {
+        return F.NIL;
+      }
+      final IExpr negated = AbstractFunctionEvaluator.getNormalizedNegativeExpression(z);
+      final IExpr w = negated.orElse(z);
+      final IBuiltInSymbol head = negated.isPresent() ? S.StruveH : S.StruveL;
+      final IExpr c = b.get(3 - index);
+      // z^(-n-1)*StruveH(n, z) is an even function of z, so that each root of w can be taken
+      final IExpr r = evenRoot(w);
+      final IExpr base = r.orElse(w);
+      final IExpr scale = r.isPresent() ? F.C1 : F.C1D2;
+      final IExpr root = F.Times(F.C2, F.Power(base, scale));
+      if (b.get(index).equals(F.C3D2)) {
+        return F.Times(F.C1D2, F.Sqrt(S.Pi),
+            F.Power(base, F.Times(scale, F.Subtract(F.C1D2, c))), F.Gamma(c),
+            F.binaryAST2(head, F.Subtract(c, F.C3D2), root));
+      }
+      return F.Plus(F.C1,
+          F.Times(negated.isPresent() ? F.CN1 : F.C1, F.Sqrt(S.Pi),
+              F.Power(base, F.Times(scale, F.Subtract(F.C3D2, c))), F.Gamma(c),
+              F.binaryAST2(head, F.Subtract(c, F.C1D2), root)));
+    }
+
+    /**
+     * <code>c*x</code> for <code>c^2*x^2</code>.
+     *
+     * @return {@link F#NIL} if <code>w</code> isn't a positive number times even powers
+     */
+    private static @AllowNIL IExpr evenRoot(IExpr w) {
+      final IAST factors = w.isTimes() ? (IAST) w : F.Times(w);
+      if (!factors.forAll(x -> x.isEvenIntegerPower() || x.isPositive())
+          || !factors.exists(x -> x.isEvenIntegerPower())) {
+        return F.NIL;
+      }
+      return factors.map(x -> x.isEvenIntegerPower() && !x.isNumber()
+          ? F.Power(x.base(), F.QQ((IInteger) x.exponent(), F.C2))
+          : F.Sqrt(x));
+    }
+
     private static @AllowNIL IExpr hypergeometricPFQ(EvalEngine engine, IExpr a, IExpr b, IExpr z) {
 
       if (a.isList() && b.isList()) {
         if (z.isZero()) {
           return F.C1;
+        }
+        IExpr struve = struveFunction((IAST) a.normal(false), (IAST) b.normal(false), z);
+        if (struve.isPresent()) {
+          return struve;
         }
       }
 

@@ -211,6 +211,20 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("Series(ArcCos(x), {x, -1, 1})//InputForm", //
         "SeriesData(x,-1,{Pi,-Sqrt(2)},0,3,2)");
 
+    // 1-x at the branch point 1: ArcCos(u) == Pi-ArcCos(-u)
+    check("Series(ArcCos(1-x), {x, 0, 2})", //
+        "Sqrt(2)*Sqrt(x)+x^(3/2)/(6*Sqrt(2))+O(x)^(5/2)");
+    check("Series(ArcSin(4-x), {x, 3, 1})", //
+        "Pi/2-Sqrt(2)*Sqrt(-3+x)+O(-3+x)^(3/2)");
+    // slopes other than 1
+    check("Series(ArcCosh(1+2*x), {x, 0, 2})", //
+        "2*Sqrt(x)-x^(3/2)/3+O(x)^(5/2)");
+    check("Series(ArcSin(1-3*x), {x, 0, 1})", //
+        "Pi/2-Sqrt(6)*Sqrt(x)+O(x)^(3/2)");
+    // the degree of the polynomial drops at x == 0: the root has no power series by its number
+    check("Series(Root(-1+x+#^3+x*#^7&, 1), {x, 0, 2})", //
+        "Series(Root(-1+#1^3+x+#1^7*x&,1,0),{x,0,2})");
+
     check("Series(ArcSinh(x), {x, I, 3})//InputForm", //
         "(-I)*((-1)^Floor((Pi/2 - Arg(-I + x))/(2*Pi))*SeriesData(x,I,{1+I,0,-1/12+I*1/12,0,-3/160-I*3/160},1,7,2) - Pi/2)");
 

@@ -714,7 +714,7 @@ public class IntegerSym extends AbstractIntegerSym {
       return this;
     }
     if (n <= 31) {
-      return valueOf(fIntValue << n);
+      return valueOf(((long) fIntValue) << n);
     }
     return valueOf(toBigNumerator().shiftLeft(n));
   }
