@@ -1124,7 +1124,7 @@ public class StringFunctionsTest extends ExprEvaluatorTestCase {
         "55");
     check(
         "TemplateApply(\"The orbit of `planet` has period `period`.\", <|\"planet\" -> \"Jupiter\", \"period\" -> Quantity(11.8707, \"Years\")|>)", //
-        "The orbit of Jupiter has period Quantity(11.8707,\"Years\").");
+        "The orbit of Jupiter has period 11.8707 yr.");
     check("TemplateApply({1, 2, 3, TemplateSlot(\"element\"), 5}, <|\"element\" -> 4|>)", //
         "{1,2,3,4,5}");
     // check(
@@ -1509,5 +1509,21 @@ public class StringFunctionsTest extends ExprEvaluatorTestCase {
         "a+b+c");
     check("StringCases(\"a*xx\",Verbatim(\"*\")~~x_~~x_)", //
         "{*xx}");
+  }
+
+  @Test
+  public void testRepeatAndPadCountCharacters() {
+    check("{StringRepeat(\"a😋\",3,5),StringLength(StringRepeat(\"a😋\",3,5))}", //
+        "{a😋a😋a,5}");
+    check("StringLength(StringPadRight(\"h😋a\",5))", //
+        "5");
+    check("{StringPadLeft(\"h😋a\",2),StringPadRight(\"h😋a\",2)}", //
+        "{😋a,h😋}");
+    check("{StringPadLeft(\"x\",6,\"a😋\"),StringPadRight(\"x\",6,\"a😋\")}", //
+        "{a😋a😋ax,x😋a😋a😋}");
+    check("StringLength(StringPadRight({\"a\",\"😋😋\",\"bcd\"}))", //
+        "{3,3,3}");
+    check("StringRepeat(\"abc\",10^9,7)", //
+        "abcabca");
   }
 }

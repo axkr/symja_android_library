@@ -1,16 +1,29 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.function.Predicate;
+import org.apfloat.Apcomplex;
+import org.hipparchus.complex.Complex;
+import org.hipparchus.linear.Array2DRowRealMatrix;
+import org.hipparchus.linear.MatrixUtils;
+import org.hipparchus.linear.RealMatrix;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.Convert;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.expression.ASTRealMatrix;
+import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.interfaces.EvalFlags.Flag;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.interfaces.ITensorAccess;
+import org.matheclipse.external.apfloat.ApfloatMatrixMath;
 
 public class MatrixExp extends AbstractFunctionEvaluator {
 
@@ -53,12 +66,58 @@ public class MatrixExp extends AbstractFunctionEvaluator {
   }
 
   /**
+   * The value of the function for an entry of a diagonal matrix. The numeric mode, which is switched
+   * on by an inexact number in another entry, doesn't change the constants of a symbolic one.
+   */
+  private static IExpr scalarValue(IExpr entry,
+      java.util.function.Function<IExpr, IExpr> scalarFn, EvalEngine engine) {
+    final boolean numericMode = engine.isNumericMode();
+    try {
+      engine.setNumericMode(numericMode && entry.isNumericFunction(true));
+      return engine.evaluate(scalarFn.apply(entry));
+    } finally {
+      engine.setNumericMode(numericMode);
+    }
+  }
+
+  /** Whether all entries outside of the diagonal are exactly zero. */
+  private static boolean isDiagonal(IExpr matrix, int n) {
+    if (!matrix.isList() || matrix.argSize() != n) {
+      return false;
+    }
+    for (int i = 1; i <= n; i++) {
+      IExpr row = ((IAST) matrix).get(i);
+      if (!row.isList() || row.argSize() != n) {
+        return false;
+      }
+      for (int j = 1; j <= n; j++) {
+        if (i != j && !F.isExactZero(((IAST) row).get(j))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
    * Applies a scalar function f to each eigenvalue and reconstructs the matrix via diagonalization:
    * result = P * diag(f(λ₁),...,f(λₙ)) * P⁻¹
    */
   protected static IExpr applyScalarFunctionViaEigensystem(IExpr matX, int n,
       java.util.function.Function<IExpr, IExpr> scalarFn, EvalEngine engine) {
 
+    if (isDiagonal(matX, n)) {
+      final boolean inexact = !matX.isFree(x -> x.isInexactNumber(), false);
+      final IExpr zero = inexact ? F.CD0 : F.C0;
+      IASTAppendable diagonal = F.ListAlloc(n);
+      for (int i = 1; i <= n; i++) {
+        final int row = i;
+        final IExpr entry = ((IAST) ((IAST) matX).get(i)).get(i);
+        final IExpr value = scalarValue(entry, scalarFn, engine);
+        diagonal.append(F.mapRange(1, n + 1, j -> j == row ? value : zero));
+      }
+      return Convert.simplifyMatrixEntries(diagonal, engine);
+    }
     IExpr eigenSys = engine.evaluate(F.Eigensystem(matX));
     if (eigenSys.isList2()) {
       IAST eigenValues = (IAST) eigenSys.first();
@@ -225,10 +284,242 @@ public class MatrixExp extends AbstractFunctionEvaluator {
     }
   }
 
+  /**
+   * The exponential of <code>u*B</code> for a matrix <code>B</code> of numbers and one symbolic
+   * factor <code>u</code> of all entries, by the eigenvalues of <code>B</code>. The eigenvalues of
+   * the product itself would have the root <code>Sqrt(u^2)</code>.
+   *
+   * @return {@link F#NIL} if the matrix isn't such a product or its exponential isn't found
+   */
+  private static @AllowNIL IExpr commonFactorExp(IExpr matrix, int n, EvalEngine engine) {
+    if (!matrix.isList()) {
+      return F.NIL;
+    }
+    IExpr factor = F.NIL;
+    final IASTAppendable numbers = F.ListAlloc(n);
+    for (IExpr row : (IAST) matrix) {
+      final IASTAppendable numberRow = F.ListAlloc(n);
+      for (IExpr entry : (IAST) row) {
+        if (entry.isZero()) {
+          numberRow.append(F.C0);
+          continue;
+        }
+        IExpr number = F.C1;
+        IExpr symbolic = entry;
+        if (entry.isTimes()) {
+          final IAST product = (IAST) entry;
+          number = product.select(x -> x.isNumericFunction(true)).oneIdentity1();
+          symbolic = product.select(x -> !x.isNumericFunction(true)).oneIdentity1();
+        }
+        if (symbolic.isNumericFunction(true) || symbolic.isPlus()
+            || (factor.isPresent() && !factor.equals(symbolic))) {
+          return F.NIL;
+        }
+        factor = symbolic;
+        numberRow.append(number);
+      }
+      numbers.append(numberRow);
+    }
+    if (factor.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr u = factor;
+    if (n == 2) {
+      return commonFactorExp2x2(numbers, u, engine);
+    }
+    final IExpr result = applyScalarFunctionViaEigensystem(numbers, n,
+        lambda -> engine.evaluate(F.Exp(F.Times(lambda, u))), engine);
+    if (result.isPresent()) {
+      return result;
+    }
+    // a defective matrix: MatrixFunction uses its Jordan form
+    final IExpr function = engine.evaluate(F.MatrixFunction(F.Function(F.Exp(F.Times(F.Slot1, u))), numbers));
+    return function.isAST(S.MatrixFunction) ? F.NIL : function;
+  }
+
+  /**
+   * The exponential of <code>u*B</code> for a 2x2 matrix <code>B</code> of numbers. With
+   * <code>h=Tr(B)/2</code>, <code>N=B-h*I</code> and <code>w^2=h^2-Det(B)</code> it is
+   * <code>E^(h*u)*(Cosh(w*u)*I+Sinh(w*u)/w*N)</code>.
+   */
+  private static @AllowNIL IExpr commonFactorExp2x2(IAST numbers, IExpr u, EvalEngine engine) {
+    final IExpr a = numbers.getPart(1, 1);
+    final IExpr b = numbers.getPart(1, 2);
+    final IExpr c = numbers.getPart(2, 1);
+    final IExpr d = numbers.getPart(2, 2);
+    final IExpr half = engine.evaluate(F.Times(F.C1D2, F.Plus(a, d)));
+    // ((a-d)/2)^2+b*c
+    final IExpr square = engine.evaluate(
+        F.Plus(F.Sqr(F.Times(F.C1D2, F.Subtract(a, d))), F.Times(b, c)));
+    final IExpr even;
+    final IExpr odd;
+    if (square.isPossibleZero(true)) {
+      even = F.Exp(F.Times(half, u));
+      odd = F.Times(even, u);
+    } else if (square.isNegativeResult()) {
+      final IExpr w = engine.evaluate(F.Sqrt(F.Negate(square)));
+      final IExpr exp = F.Exp(F.Times(half, u));
+      even = F.Times(exp, F.Cos(F.Times(w, u)));
+      odd = F.Times(exp, F.Power(w, F.CN1), F.Sin(F.Times(w, u)));
+    } else {
+      final IExpr w = engine.evaluate(F.Sqrt(square));
+      final IExpr exp1 = F.Exp(F.Times(engine.evaluate(F.Expand(F.Plus(half, w))), u));
+      final IExpr exp2 = F.Exp(F.Times(engine.evaluate(F.Expand(F.Subtract(half, w))), u));
+      even = F.Times(F.C1D2, F.Plus(exp1, exp2));
+      odd = F.Times(F.C1D2, F.Power(w, F.CN1), F.Subtract(exp1, exp2));
+    }
+    return engine.evaluate(F.list( //
+        F.list(F.Plus(even, F.Times(F.Subtract(a, half), odd)), F.Times(b, odd)), //
+        F.list(F.Times(c, odd), F.Plus(even, F.Times(F.Subtract(d, half), odd)))));
+  }
+
+  /**
+   * The exponential of a matrix of numbers with at least one inexact number by scaling and squaring.
+   * The eigenvector route loses digits where the eigenvalues are complex or close together, and has
+   * no eigenvectors for a defective matrix.
+   *
+   * @return {@link F#NIL} if an entry isn't a number
+   */
+  private static @AllowNIL IExpr numericExponential(IAST rows, int n, EvalEngine engine) {
+    long precision = Long.MAX_VALUE;
+    boolean machine = false;
+    boolean real = true;
+    Complex[][] values = new Complex[n][n];
+    double norm = 0.0;
+    for (int i = 0; i < n; i++) {
+      IAST row = (IAST) rows.get(i + 1);
+      double rowSum = 0.0;
+      for (int j = 0; j < n; j++) {
+        IExpr entry = row.get(j + 1);
+        if (!entry.isNumber() && !entry.isNumericFunction(true)) {
+          return F.NIL;
+        }
+        if (entry.isInexactNumber()) {
+          machine |= entry.isMachineNumber();
+          // a zero has no digits: only its accuracy is known
+          precision = Math.min(precision,
+              entry instanceof ApfloatNum && entry.isZero()
+                  ? (long) Math.max(1.0, Math.min(Integer.MAX_VALUE,
+                      ((ApfloatNum) entry).significanceAccuracy()))
+                  : ((INumber) entry).apcomplexValue().precision());
+        }
+        real &= entry.isReal() || entry.isRealResult();
+        values[i][j] = entry.evalfc();
+        rowSum += values[i][j].norm();
+      }
+      norm = Math.max(norm, rowSum);
+    }
+    if (!Double.isFinite(norm)) {
+      return F.NIL;
+    }
+    if (!machine) {
+      if (norm > 1.0e6 || precision >= Integer.MAX_VALUE) {
+        return F.NIL;
+      }
+      // an entry may be smaller than the largest one by a factor of E^(2 norm)
+      final long digits = precision + 3 + (long) Math.min(1000.0, 0.87 * norm);
+      Apcomplex[][] a = new Apcomplex[n][n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          IExpr entry = engine.evalN(((IAST) rows.get(i + 1)).get(j + 1), digits);
+          if (!entry.isNumber()) {
+            return F.NIL;
+          }
+          a[i][j] = ((INumber) entry).apcomplexValue();
+        }
+      }
+      final Apcomplex[][] result =
+          ApfloatMatrixMath.exponential(a, norm, digits, () -> engine.checkTimeLimit());
+      final boolean[][] zero = structuralZeros(rows, n);
+      final long p = precision;
+      return F.matrix((i, j) -> zero[i][j] ? F.C0
+          : result[i][j].imag().signum() == 0 ? F.num(result[i][j].real().precision(p))
+              : F.complexNum(result[i][j].precision(p)),
+          n, n);
+    }
+    try {
+      if (real) {
+        double[][] re = new double[n][n];
+        for (int i = 0; i < n; i++) {
+          for (int j = 0; j < n; j++) {
+            re[i][j] = values[i][j].getReal();
+          }
+        }
+        final RealMatrix exponential =
+            MatrixUtils.matrixExponential(new Array2DRowRealMatrix(re, false));
+        if (n > 2) {
+          return new ASTRealMatrix(exponential, false);
+        }
+        // the closed form has the numbers beyond the range of a double
+        return !isFinite(exponential) ? F.NIL
+            : F.matrix((i, j) -> F.num(exponential.getEntry(i, j)), n, n);
+      }
+      // the exponential of {{Re(a), -Im(a)}, {Im(a), Re(a)}} has the same form
+      double[][] blocks = new double[2 * n][2 * n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          blocks[i][j] = blocks[n + i][n + j] = values[i][j].getReal();
+          blocks[n + i][j] = values[i][j].getImaginary();
+          blocks[i][n + j] = -values[i][j].getImaginary();
+        }
+      }
+      final RealMatrix exponential =
+          MatrixUtils.matrixExponential(new Array2DRowRealMatrix(blocks, false));
+      return n == 2 && !isFinite(exponential) ? F.NIL : F.matrix(
+          (i, j) -> F.complexNum(exponential.getEntry(i, j), exponential.getEntry(n + i, j)), n, n);
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+  }
+
+  private static boolean isFinite(RealMatrix matrix) {
+    return Double.isFinite(matrix.getNorm1());
+  }
+
+  /**
+   * The entries which are zero in every power of the matrix, because of the places of the exact
+   * zeros in it.
+   */
+  private static boolean[][] structuralZeros(IAST rows, int n) {
+    boolean[][] reachable = new boolean[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        reachable[i][j] = i == j || !F.isExactZero(((IAST) rows.get(i + 1)).get(j + 1));
+      }
+    }
+    for (int k = 0; k < n; k++) {
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          reachable[i][j] |= reachable[i][k] && reachable[k][j];
+        }
+      }
+    }
+    boolean[][] zero = new boolean[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        zero[i][j] = !reachable[i][j];
+      }
+    }
+    return zero;
+  }
+
   private IExpr computeMatrixExp(ITensorAccess matrix, int n, EvalEngine engine) {
     if (n == 1) {
       IExpr a = matrix.getIndex(1, 1);
       return F.List(F.List(F.Exp(a)));
+    }
+    IExpr normal = matrix.normal(false);
+    IAST rows = normal.isAST() ? (IAST) normal : F.CEmptyList;
+    if (!rows.isFree(x -> x.isInexactNumber(), false)) {
+      IExpr numeric = numericExponential(rows, n, engine);
+      if (numeric.isPresent()) {
+        return numeric;
+      }
+    }
+    final IExpr product = commonFactorExp(normal, n, engine);
+    if (product.isPresent()) {
+      return product;
     }
     if (n == 2) {
       IExpr a = matrix.getIndex(1, 1);
@@ -236,23 +527,6 @@ public class MatrixExp extends AbstractFunctionEvaluator {
       IExpr c = matrix.getIndex(2, 1);
       IExpr d = matrix.getIndex(2, 2);
       return computeMatrix2x2(a, b, c, d, engine);
-    }
-    IExpr normal = matrix.normal(false);
-    IAST rows = normal.isAST() ? (IAST) normal : F.CEmptyList;
-    if (!rows.isFree(x -> x.isInexactNumber(), false)) {
-      // a matrix of machine numbers: scaling and squaring with a Pade approximant. The
-      // eigenvector route loses digits where the eigenvalues are complex or close together.
-      double[][] values = rows.toDoubleMatrix(false);
-      if (values != null) {
-        try {
-          return new org.matheclipse.core.expression.ASTRealMatrix(
-              org.hipparchus.linear.MatrixUtils.matrixExponential(
-                  new org.hipparchus.linear.Array2DRowRealMatrix(values, false)),
-              false);
-        } catch (RuntimeException rex) {
-          org.matheclipse.core.eval.Errors.rethrowsInterruptException(rex);
-        }
-      }
     }
     if (!engine.isNumericMode() && !matrix.isNumericArgument()) {
       return applyScalarFunctionViaEigensystem(matrix.normal(false), n,
@@ -310,6 +584,31 @@ public class MatrixExp extends AbstractFunctionEvaluator {
     return matrixExp(call, engine);
   }
 
+  /**
+   * The exponential of a matrix with machine numbers has no exact numbers as entries. An entry with
+   * a symbol, like <code>E^b</code>, stays as it is.
+   */
+  private static IExpr numericEntries(IExpr matrix, IExpr exponential, EvalEngine engine) {
+    if (exponential.isMatrix(false) == null || !exponential.isList()
+        || matrix.isFree(x -> x.isInexactNumber(), false)
+        || !matrix.isFree(x -> x.isInexactNumber() && !x.isMachineNumber(), false)) {
+      return exponential;
+    }
+    final IAST rows = (IAST) exponential;
+    final Predicate<IExpr> isExact = x -> x.isNumericFunction() && !x.isInexactNumber();
+    if (rows.forAll(row -> !row.isList() || !((IAST) row).exists(isExact))) {
+      return exponential;
+    }
+    final IAST result = rows.map(row -> row.isList()
+        ? ((IAST) row).map(x -> isExact.test(x) ? engine.evalN(x) : x)
+        : row);
+    if (rows.hasFlag(Flag.IS_MATRIX)) {
+      // keep the output with one row in each line
+      result.isMatrix(true);
+    }
+    return result;
+  }
+
   private IExpr matrixExp(final IAST ast, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
     int[] dim = arg1.isMatrix();
@@ -322,7 +621,7 @@ public class MatrixExp extends AbstractFunctionEvaluator {
         // The 1x1 and 2x2 closed forms are assembled term by term and return without passing
         // through the eigensystem path's normalization, so apply it here. It has to happen before
         // the optional `Dot`, so that the vector product is built from normalized entries.
-        expMat = Convert.simplifyMatrixEntries(expMat, engine);
+        expMat = numericEntries(arg1, Convert.simplifyMatrixEntries(expMat, engine), engine);
         if (v != null) {
           return engine.evaluate(F.Dot(expMat, v));
         }
@@ -335,7 +634,8 @@ public class MatrixExp extends AbstractFunctionEvaluator {
 
       // Fallback to MatrixFunction for defective matrices (which uses JordanDecomposition
       // internally)
-      IExpr fallback = engine.evaluate(F.MatrixFunction(S.Exp, arg1));
+      IExpr fallback =
+          numericEntries(arg1, engine.evaluate(F.MatrixFunction(S.Exp, arg1)), engine);
       if (fallback.isPresent() && !fallback.isAST(S.MatrixFunction)) {
         if (v != null) {
           return engine.evaluate(F.Dot(fallback, v));

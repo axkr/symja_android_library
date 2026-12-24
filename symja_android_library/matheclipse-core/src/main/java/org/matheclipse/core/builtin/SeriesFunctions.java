@@ -1718,6 +1718,11 @@ public class SeriesFunctions {
         // the product of the series of the factors over a range isn't the series of the product
         return F.NIL;
       }
+      if (currentExpr.isAST(S.Root) || currentExpr.isAST(S.Function)) {
+        // the arguments of a pure function have no series, and the numbering of the roots of a
+        // polynomial changes where its degree does
+        return F.NIL;
+      }
       if (currentExpr.isAST(S.Sum, 3) && iterator.isList3()
           && IndexedSumSeries.hasIndexedPower((IAST) currentExpr, x,
               Math.max(iterator.arg3().toIntDefault(), 0), 0, engine)) {
@@ -1994,12 +1999,8 @@ public class SeriesFunctions {
       }
       IAssumptions oldAssumptions = engine.getAssumptions();
       try {
-        IAssumptions assumptions = oldAssumptions != null
-            ? oldAssumptions.copy().addAssumption(assumptionExpr)
-            : org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr);
-        if (assumptions != null) {
-          engine.setAssumptions(assumptions);
-        }
+        final IAssumptions assumptions = IAssumptions.extend(oldAssumptions, assumptionExpr);
+        engine.setAssumptions(assumptions);
         IExpr series = withoutAbsDerivatives(seriesToOrder(seriesAST, engine), seriesAST);
         if (series instanceof ASTSeriesData && assumptions != null) {
           // the assumptions also decide the coefficients: Sqrt(a^2) is a for a > 0
@@ -3774,6 +3775,15 @@ public class SeriesFunctions {
       return spec.isList3() && ((IAST) spec).arg1().isVariable();
     }
 
+    /**
+     * The largest number of products which {@link #rationalMonomialCoefficient(IAST, EvalEngine)}
+     * computes: beyond it the coefficients are taken in one variable after the other.
+     */
+    private static final long RATIONAL_COEFFICIENT_PRODUCTS = 2000000L;
+
+    /** Time budget of the series at a removable singularity of a derivative, in milliseconds. */
+    private static final long REMOVABLE_SINGULARITY_MILLIS = 1000L;
+
     /** Time budget of {@link #polynomialMonomialCoefficient(IAST, EvalEngine)} in milliseconds. */
     private static final long MONOMIAL_COEFFICIENT_MILLIS = 2000L;
 
@@ -3876,6 +3886,146 @@ public class SeriesFunctions {
       return TimeLimits.callOrNil(engine,
           () -> monomialCoefficient(polynomial, variables, orders, fallbackTermBound, engine),
           MachineProfile.millis(MONOMIAL_COEFFICIENT_MILLIS));
+    }
+
+    /**
+     * <code>SeriesCoefficient(p/q, {x1,0,n1}, {x2,0,n2},...)</code> for polynomials <code>p</code>
+     * and <code>q</code> with rational coefficients in the distinct variables
+     * <code>x1, x2,...</code>, where <code>q</code> doesn't vanish at the origin, from
+     * the recurrence of the coefficients up to the orders <code>n1, n2,...</code>. An indexed variable like <code>x(1)</code> is
+     * replaced by a symbol.
+     *
+     * @return {@link F#NIL} if the arguments are not of this form or the recurrence needs too
+     *         many products or too long
+     */
+    private static @AllowNIL IExpr rationalMonomialCoefficient(final IAST ast, EvalEngine engine) {
+      final int count = ast.argSize() - 1;
+      final IASTAppendable variables = F.ListAlloc(count);
+      final long[] orders = new long[count];
+      final java.util.Map<IExpr, IExpr> indexed = new HashMap<IExpr, IExpr>();
+      long boxSize = 1;
+      for (int i = 2; i <= ast.argSize(); i++) {
+        if (!ast.get(i).isList3()) {
+          return F.NIL;
+        }
+        IAST spec = (IAST) ast.get(i);
+        final int order = spec.arg3().toIntDefault();
+        IExpr variable = spec.arg1();
+        if (variable.isAST() && variable.head().isSymbol() && !variable.head().isBuiltInSymbol()
+            && !indexed.containsKey(variable)) {
+          IExpr dummy = F.Dummy("x" + i + "$");
+          indexed.put(variable, dummy);
+          variable = dummy;
+        }
+        if (!spec.arg2().isZero() || !variable.isVariable() || variables.contains(variable)
+            || order < 0) {
+          return F.NIL;
+        }
+        variables.append(variable);
+        orders[i - 2] = order;
+        boxSize *= order + 1L;
+        if (boxSize > RATIONAL_COEFFICIENT_PRODUCTS) {
+          return F.NIL;
+        }
+      }
+      final long size = boxSize;
+      final IExpr function = indexed.isEmpty() ? ast.arg1() : F.subst(ast.arg1(), indexed);
+      return TimeLimits.callOrNil(engine, () -> {
+        IExpr together = engine.evaluate(F.Together(function));
+        IExpr numerator = engine.evaluate(F.Numerator(together));
+        IExpr denominator = engine.evaluate(F.Denominator(together));
+        if (denominator.isFree(x -> variables.contains(x), false)
+            || !numerator.isPolynomial(variables) || !denominator.isPolynomial(variables)) {
+          return F.NIL;
+        }
+        try {
+          final JASConvert<BigRational> jas =
+              new JASConvert<BigRational>(variables, BigRational.ZERO);
+          final GenPolynomial<BigRational> q =
+              truncatedPolynomial(denominator, jas, orders, count, engine);
+          final BigRational constant = q.trailingBaseCoefficient();
+          if (constant.isZERO() || size * q.length() > RATIONAL_COEFFICIENT_PRODUCTS) {
+            return F.NIL;
+          }
+          final GenPolynomial<BigRational> p =
+              truncatedPolynomial(numerator, jas, orders, count, engine);
+          BigRational coefficient =
+              quotientCoefficient(p, q, constant.inverse(), orders, (int) size, engine);
+          return F.fraction(coefficient.numerator(), coefficient.denominator());
+        } catch (JASConversionException jce) {
+          // coefficients which are no rational numbers
+          return F.NIL;
+        }
+      }, MachineProfile.millis(MONOMIAL_COEFFICIENT_MILLIS));
+    }
+
+    /**
+     * The coefficient of <code>x1^n1*x2^n2*...</code> in the power series <code>s</code> of
+     * <code>p/q</code>. The coefficients up to the orders are computed one after the other from
+     * <code>q*s==p</code>.
+     *
+     * @param inverse the reciprocal of the constant term of <code>q</code>
+     * @param orders <code>n1, n2,...</code>
+     * @param size the number <code>(n1+1)*(n2+1)*...</code> of coefficients up to the orders
+     */
+    private static BigRational quotientCoefficient(GenPolynomial<BigRational> p,
+        GenPolynomial<BigRational> q, BigRational inverse, long[] orders, int size,
+        EvalEngine engine) {
+      final int count = orders.length;
+      final int[] strides = new int[count];
+      int stride = 1;
+      for (int j = count - 1; j >= 0; j--) {
+        strides[j] = stride;
+        stride *= (int) orders[j] + 1;
+      }
+      // null stands for 0
+      final BigRational[] series = new BigRational[size];
+      for (Map.Entry<ExpVector, BigRational> entry : p.getMap().entrySet()) {
+        int index = 0;
+        for (int j = 0; j < count; j++) {
+          index += (int) entry.getKey().getVal(count - j - 1) * strides[j];
+        }
+        series[index] = entry.getValue();
+      }
+      // the terms of q without the constant one, scaled to the constant term 1
+      final int length = q.length() - 1;
+      final int[][] exponents = new int[length][count];
+      final int[] offsets = new int[length];
+      final BigRational[] factors = new BigRational[length];
+      int k = 0;
+      for (Map.Entry<ExpVector, BigRational> entry : q.getMap().entrySet()) {
+        if (entry.getKey().isZERO()) {
+          continue;
+        }
+        for (int j = 0; j < count; j++) {
+          exponents[k][j] = (int) entry.getKey().getVal(count - j - 1);
+          offsets[k] += exponents[k][j] * strides[j];
+        }
+        factors[k++] = entry.getValue().multiply(inverse);
+      }
+      final int[] position = new int[count];
+      for (int index = 0; index < size; index++) {
+        BigRational sum = series[index] == null ? null : series[index].multiply(inverse);
+        for (int t = 0; t < length; t++) {
+          boolean inside = true;
+          for (int j = 0; j < count && inside; j++) {
+            inside = exponents[t][j] <= position[j];
+          }
+          BigRational previous = inside ? series[index - offsets[t]] : null;
+          if (previous != null) {
+            BigRational product = previous.multiply(factors[t]);
+            sum = sum == null ? product.negate() : sum.subtract(product);
+          }
+        }
+        series[index] = sum == null || sum.isZERO() ? null : sum;
+        for (int j = count - 1; j >= 0 && ++position[j] > orders[j]; j--) {
+          position[j] = 0;
+        }
+        if ((index & 0xFF) == 0) {
+          engine.checkTimeLimit();
+        }
+      }
+      return series[size - 1] == null ? BigRational.ZERO : series[size - 1];
     }
 
     private static @AllowNIL IExpr monomialCoefficient(IExpr polynomial, IAST variables,
@@ -4093,6 +4243,10 @@ public class SeriesFunctions {
           }
         }
         IExpr monomialCoefficient = polynomialMonomialCoefficient(ast, engine);
+        if (monomialCoefficient.isPresent()) {
+          return monomialCoefficient;
+        }
+        monomialCoefficient = rationalMonomialCoefficient(ast, engine);
         if (monomialCoefficient.isPresent()) {
           return monomialCoefficient;
         }
@@ -4914,11 +5068,10 @@ public class SeriesFunctions {
             true)) {
           return F.NIL;
         }
-        final int index = n * series.puiseuxDenominator();
-        if (index >= series.truncateOrder()) {
+        IExpr coefficient = knownCoefficient(series, n);
+        if (coefficient.isNIL()) {
           return F.NIL;
         }
-        IExpr coefficient = series.coefficient(index);
         if (!x0.isNumericFunction(true)) {
           // reduce by the root before Together, which multiplies out nested denominators like
           // 1/(1+2/(-1+Sqrt(1+4*c))+...)^3 into a polynomial of high degree
@@ -4931,6 +5084,17 @@ public class SeriesFunctions {
       } finally {
         SINGULAR_GUARD.get().remove(key);
       }
+    }
+
+    /**
+     * The coefficient of <code>(x-x0)^n</code> in <code>series</code>.
+     *
+     * @return {@link F#NIL} if the series ends before the order <code>n</code>: it can have fewer
+     *         terms than asked for, and the coefficient isn't 0 then
+     */
+    private static @AllowNIL IExpr knownCoefficient(ASTSeriesData series, int n) {
+      final int index = n * series.puiseuxDenominator();
+      return index < series.truncateOrder() ? series.coefficient(index) : F.NIL;
     }
 
     private static @AllowNIL IExpr taylorCoefficient(IExpr function, IExpr x, IExpr x0, IExpr n,
@@ -4965,8 +5129,8 @@ public class SeriesFunctions {
       if (nInt >= 5 && nInt < 1000) {
         IExpr seriesExp = engine.evaluate(F.Series(function, F.List(x, x0, n)));
         if (seriesExp instanceof ASTSeriesData) {
-          ASTSeriesData sd = (ASTSeriesData) seriesExp;
-          return engine.evaluate(F.Together(sd.coefficient(nInt * sd.puiseuxDenominator())));
+          IExpr coefficient = knownCoefficient((ASTSeriesData) seriesExp, nInt);
+          return coefficient.isPresent() ? engine.evaluate(F.Together(coefficient)) : F.NIL;
         }
       }
 
@@ -4977,16 +5141,28 @@ public class SeriesFunctions {
       }
       // Same reason as the nInt == 0 branch above, and the same shape every other
       // substitution in this file uses.
-      IExpr substituted = engine.evaluate(F.subst(derivedFunction, x, x0));
+      IExpr substituted = engine.evalQuiet(F.subst(derivedFunction, x, x0));
+      if (F.isPresent(nInt) && !substituted.isSpecialsFree()) {
+        // the derivative is a removable singularity at x0, as the one of 1/(1+ProductLog(x)) with
+        // its factor ProductLog(x)/x at 0
+        IExpr seriesExp = TimeLimits.callOrNil(engine,
+            () -> engine.evalQuiet(F.Series(function, F.List(x, x0, n))),
+            MachineProfile.millis(REMOVABLE_SINGULARITY_MILLIS));
+        if (seriesExp instanceof ASTSeriesData) {
+          IExpr coefficient = knownCoefficient((ASTSeriesData) seriesExp, nInt);
+          if (coefficient.isPresent() && coefficient.isSpecialsFree() && coefficient.isFree(x)) {
+            return engine.evaluate(F.Together(coefficient));
+          }
+        }
+      }
       if (nInt < 5 && function.isFree(S.Derivative, true)
           && substituted.has(y -> isBuiltinDerivativeCall(y), true)) {
         // derivatives of a built-in function like QPochhammer(z/7,1/7) at the point aren't known,
         // its series may know the coefficient; an undefined f(x) keeps its derivatives
         IExpr seriesExp = engine.evaluate(F.Series(function, F.List(x, x0, n)));
         if (seriesExp instanceof ASTSeriesData) {
-          IExpr coefficient = ((ASTSeriesData) seriesExp)
-              .coefficient(nInt * ((ASTSeriesData) seriesExp).puiseuxDenominator());
-          if (coefficient.isFree(S.Derivative, true)) {
+          IExpr coefficient = knownCoefficient((ASTSeriesData) seriesExp, nInt);
+          if (coefficient.isPresent() && coefficient.isFree(S.Derivative, true)) {
             return engine.evaluate(F.Together(coefficient));
           }
         }

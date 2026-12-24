@@ -12,6 +12,7 @@ import org.matheclipse.core.expression.data.GridInterpolatingFunctionExpr;
 import org.matheclipse.core.expression.data.InterpolatingFunctionExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -54,6 +55,25 @@ public class ListInterpolation extends AbstractFunctionOptionEvaluator {
     IExpr data = engine.evalN(ast.arg1());
     if (!data.isList() || data.argSize() < 2) {
       return F.NIL;
+    }
+    if (argSize >= 2 && data.isMatrix() == null) {
+      // a list has one axis, {min, max} stands for {{min, max}}
+      IExpr range = engine.evaluate(ast.arg2());
+      if (range.isList() && range.argSize() == 1 && range.first().isList2()
+          && range.first().first().isReal() && range.first().second().isReal()
+          && range.first().first().greater(range.first().second()).isTrue()) {
+        // the domain in decreasing order: the values from the last to the first
+        IASTMutable reversed = originalAST.copy();
+        reversed.set(1, engine.evaluate(F.Reverse(array)));
+        reversed.set(2, F.list(F.list(range.first().second(), range.first().first())));
+        return engine.evaluate(reversed);
+      }
+      if (range.isList() && ((IAST) range).forAll(x -> !x.isList())) {
+        IASTMutable nested = originalAST.copy();
+        nested.set(1, array);
+        nested.set(2, F.list(range));
+        return engine.evaluate(nested);
+      }
     }
     IExpr domain = argSize >= 2 ? engine.evalN(ast.arg2()) : F.NIL;
 
@@ -107,10 +127,17 @@ public class ListInterpolation extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     IASTAppendable points = F.ListAlloc(list.argSize());
+    // exact values on an exact grid give exact values of the function
+    IAST exactXs = ((IAST) array).forAll(value -> value.isRational())
+        ? exactAxis(argSize >= 2 ? engine.evaluate(ast.arg2()) : F.NIL, 1, list.argSize(), engine)
+        : null;
     for (int i = 1; i <= list.argSize(); i++) {
-      points.append(F.List(F.num(xs[i - 1]), list.get(i)));
+      points.append(exactXs != null ? F.List(exactXs.get(i), ((IAST) array).get(i))
+          : F.List(F.num(xs[i - 1]), list.get(i)));
     }
-    return engine.evaluate(F.unaryAST1(S.Interpolation, points));
+    return engine.evaluate(options[0].isInteger() //
+        ? F.binaryAST2(S.Interpolation, points, F.Rule(S.InterpolationOrder, options[0]))
+        : F.unaryAST1(S.Interpolation, points));
   }
 
   /**

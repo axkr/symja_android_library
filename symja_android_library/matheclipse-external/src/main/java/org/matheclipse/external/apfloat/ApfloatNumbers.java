@@ -3,7 +3,6 @@ package org.matheclipse.external.apfloat;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
-import java.util.Arrays;
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
@@ -57,16 +56,30 @@ public final class ApfloatNumbers {
     return buf.append(exponent).toString();
   }
 
-  public static boolean isImaginary(final Apcomplex z) {
-    return z.real().signum() == 0 && z.imag().signum() != 0;
+  public static boolean isZeroValue(final Apcomplex z) {
+    return isZero(z);
   }
 
-  public static boolean isReal(final Apcomplex z) {
+  /** Test for the exact zero, not within a tolerance as {@link ApfloatTolerance#isZero(Apcomplex)}. */
+  static boolean isZero(Apcomplex z) {
+    return z.real().signum() == 0 && z.imag().signum() == 0;
+  }
+
+  static boolean isReal(Apcomplex z) {
     return z.imag().signum() == 0;
   }
 
-  public static boolean isZeroValue(final Apcomplex z) {
-    return z.real().signum() == 0 && z.imag().signum() == 0;
+  static boolean isInteger(Apcomplex z) {
+    return isReal(z) && z.real().isInteger();
+  }
+
+  static boolean isNonPositiveInteger(Apcomplex z) {
+    return isInteger(z) && z.real().signum() <= 0;
+  }
+
+  /** The absolute value as a double, infinite or <code>0</code> beyond the range of a double. */
+  static double magnitude(Apcomplex z) {
+    return Math.hypot(z.real().doubleValue(), z.imag().doubleValue());
   }
 
   /**
@@ -116,6 +129,9 @@ public final class ApfloatNumbers {
         || x.compareTo(new Apfloat(3)) >= 0) {
       return false;
     }
+    if (precision > 15 && Math.abs(x.doubleValue() - Math.E) > 1.0e-13) {
+      return false;
+    }
     return x.equals(ApfloatMath.exp(new Apfloat(1, precision)));
   }
 
@@ -126,11 +142,6 @@ public final class ApfloatNumbers {
   public static boolean isMachineValue(final double d, final Apfloat value) {
     return Double.isFinite(d)
         && (d == 0.0 ? value.signum() == 0 : Math.abs(d) >= Double.MIN_NORMAL);
-  }
-
-  public static Apfloat maxNonPositiveInteger(Apcomplex... a) {
-    return Arrays.stream(a).filter(Apcomplex::isInteger).map(Apcomplex::real)
-        .filter(x -> x.signum() <= 0).reduce(ApfloatMath::max).orElse(null);
   }
 
   /**
@@ -229,7 +240,6 @@ public final class ApfloatNumbers {
     if (r.signum() == 0) {
       return Double.NEGATIVE_INFINITY;
     }
-    long scale = r.scale();
-    return scale + Math.log10(ApfloatMath.scale(r, -scale).doubleValue());
+    return ApfloatSignificance.log10Abs(r);
   }
 }

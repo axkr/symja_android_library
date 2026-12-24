@@ -67,7 +67,7 @@ public class CschRules {
       Power(Times(Sqrt(Times(Plus(CN1,x),Power(Plus(C1,x),CN1))),Plus(C1,x)),CN1)),
     // Csch(ArcTanh(x_)):=Sqrt(1-x^2)/x
     ISetDelayed(Csch(ArcTanh(x_)),
-      Times(Power(x,CN1),Sqrt(Subtract(C1,Sqr(x))))),
+      Times(Sqrt(Subtract(C1,Sqr(x))),Power(x,CN1))),
     // Csch(ArcCoth(x_)):=Sqrt(1-1/x^2)*x
     ISetDelayed(Csch(ArcCoth(x_)),
       Times(Sqrt(Subtract(C1,Power(x,CN2))),x)),

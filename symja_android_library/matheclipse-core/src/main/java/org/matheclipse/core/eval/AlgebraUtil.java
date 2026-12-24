@@ -1717,9 +1717,12 @@ public class AlgebraUtil {
           // the remainder sequence takes a step for every degree, without a check of the time limit
           return Optional.empty();
         }
-        GreatestCommonDivisor<IExpr> engine;
-        engine = GCDFactory.getImplementation(ExprRingFactory.CONST);
-        GenPolynomial<IExpr> gcd = engine.gcd(p1, p2);
+        GenPolynomial<IExpr> gcd = rationalCoefficientGCD(p1, p2);
+        if (gcd == null) {
+          GreatestCommonDivisor<IExpr> engine =
+              GCDFactory.getImplementation(ExprRingFactory.CONST);
+          gcd = engine.gcd(p1, p2);
+        }
         IExpr[] result = new IExpr[3];
         if (gcd.isONE()) {
           return Optional.empty();
@@ -1793,6 +1796,67 @@ public class AlgebraUtil {
       }
     }
     return Optional.empty();
+  }
+
+  /**
+   * The greatest common divisor of two multivariate polynomials with rational coefficients, with
+   * the common divisor of integer contents, taken by the modular algorithm over the integers. The
+   * subresultant remainder sequence over the {@link IExpr} coefficients evaluates every product of
+   * two numbers, and its coefficients swell with every step: a pair of 100 terms in 4 variables ran
+   * for minutes.
+   *
+   * @return <code>null</code> if a coefficient is no rational number or the polynomials have only
+   *         one variable
+   */
+  private static GenPolynomial<IExpr> rationalCoefficientGCD(GenPolynomial<IExpr> p1,
+      GenPolynomial<IExpr> p2) {
+    if (p1.ring.nvar < 2 || p1.isZERO() || p2.isZERO()) {
+      return null;
+    }
+    java.math.BigInteger lcm1 = coefficientDenominator(p1);
+    java.math.BigInteger lcm2 = lcm1 == null ? null : coefficientDenominator(p2);
+    if (lcm2 == null) {
+      return null;
+    }
+    GenPolynomialRing<BigInteger> ring =
+        new GenPolynomialRing<BigInteger>(BigInteger.ONE, p1.ring.nvar, p1.ring.tord);
+    java.math.BigInteger lcm = lcm1.multiply(lcm2.divide(lcm1.gcd(lcm2)));
+    GenPolynomial<BigInteger> gcd = GCDFactory.getImplementation(BigInteger.ONE)
+        .gcd(timesInteger(p1, lcm, ring), timesInteger(p2, lcm, ring)).abs();
+    GenPolynomial<IExpr> result = new GenPolynomial<IExpr>(p1.ring);
+    for (Map.Entry<ExpVector, BigInteger> term : gcd.getMap().entrySet()) {
+      // the quotients by this multiple of the gcd have integer coefficients
+      result.doPutToMap(term.getKey(), F.fraction(term.getValue().val, lcm).normalize());
+    }
+    return result;
+  }
+
+  /**
+   * @return the least common denominator of the coefficients of <code>p</code>, or
+   *         <code>null</code> if a coefficient is no rational number
+   */
+  private static java.math.BigInteger coefficientDenominator(GenPolynomial<IExpr> p) {
+    java.math.BigInteger lcm = java.math.BigInteger.ONE;
+    for (IExpr coefficient : p.getMap().values()) {
+      if (!coefficient.isRational()) {
+        return null;
+      }
+      java.math.BigInteger denominator = ((IRational) coefficient).toBigDenominator();
+      lcm = lcm.multiply(denominator.divide(lcm.gcd(denominator)));
+    }
+    return lcm;
+  }
+
+  /** The integer polynomial <code>lcm*p</code>. */
+  private static GenPolynomial<BigInteger> timesInteger(GenPolynomial<IExpr> p,
+      java.math.BigInteger lcm, GenPolynomialRing<BigInteger> ring) {
+    GenPolynomial<BigInteger> result = new GenPolynomial<BigInteger>(ring);
+    for (Map.Entry<ExpVector, IExpr> term : p.getMap().entrySet()) {
+      IRational coefficient = (IRational) term.getValue();
+      result.doPutToMap(term.getKey(), new BigInteger(coefficient.toBigNumerator()
+          .multiply(lcm.divide(coefficient.toBigDenominator()))));
+    }
+    return result;
   }
 
   /** Are all coefficients of <code>p</code> numbers (rational, complex or inexact)? */
@@ -3151,14 +3215,39 @@ public class AlgebraUtil {
     // The trigonometric rewriting (TrigExpand, Cos(x)^2 -> 1-Sin(x)^2, ...) doesn't depend on the
     // Trig option: Simplify() and TrigFactor() call Factor() without it and rely on the rewriting
     // to cancel trigonometric expressions.
-    return factorHomogenized(expr, eVar, true, engine);
+    PolynomialHomogenization substitutions = new PolynomialHomogenization(engine, true);
+    IExpr polynomial = substitutions.replaceForward(expr);
+    if (!trig && polynomial.leafCount() > MIN_LARGE_TRIG_REWRITING
+        && polynomial.leafCount() > MAX_TRIG_REWRITING_GROWTH * expr.leafCount()) {
+      return factorHomogenized(expr, eVar, false, engine);
+    }
+    return factorHomogenized(expr, eVar, substitutions, polynomial, engine);
   }
+
+  /**
+   * The factorization over the trigonometric functions as they stand is used, if their rewriting
+   * makes the expression larger than this factor. The functions of several multiple angles or of
+   * sums of angles give polynomials with thousands of leaves, whose factorization is never a
+   * simpler form of the expression: <code>Cot(2*x)+Cot(x-y)</code> in a denominator is enough.
+   */
+  private static final int MAX_TRIG_REWRITING_GROWTH = 3;
+
+  /** A trigonometric rewriting up to this leaf count is never taken as too large. */
+  private static final int MIN_LARGE_TRIG_REWRITING = 100;
 
   private static @AllowNIL IExpr factorHomogenized(IAST expr, VariablesSet eVar, boolean trigRewriting,
       EvalEngine engine) {
-    boolean originalHasComplex = !expr.isFree(x -> x.isComplex() || x.isComplexNumeric(), false);
     PolynomialHomogenization substitutions = new PolynomialHomogenization(engine, trigRewriting);
-    IExpr subsPolynomial = substitutions.replaceForward(expr);
+    return factorHomogenized(expr, eVar, substitutions, substitutions.replaceForward(expr), engine);
+  }
+
+  /**
+   * @param substitutions the substitutions which made <code>subsPolynomial</code> of
+   *        <code>expr</code>
+   */
+  private static @AllowNIL IExpr factorHomogenized(IAST expr, VariablesSet eVar,
+      PolynomialHomogenization substitutions, IExpr subsPolynomial, EvalEngine engine) {
+    boolean originalHasComplex = !expr.isFree(x -> x.isComplex() || x.isComplexNumeric(), false);
 
     // Update gaussianIntegers based on the homogenized polynomial to support TrigToExp complex
     // numbers

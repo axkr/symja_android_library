@@ -149,6 +149,11 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
       if (!option.isAutomatic()) {
         method = option.toString();
       }
+      if ("Hermite".equalsIgnoreCase(method) && dims[1] == 2) {
+        // without derivatives given at the points: the local polynomials of the default method,
+        // not one polynomial through all points
+        method = "";
+      }
       int order = options.length > 1 && !options[1].isAutomatic() ? options[1].toIntDefault() : 3;
       if (order == 0 && method.isEmpty()) {
         IExpr steps = stepPieces((IAST) ast.arg1(), engine);
@@ -552,7 +557,6 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
 
   public IExpr interpolation(IAST ast, int[] dims, String method, EvalEngine engine) {
     if (!method.isEmpty()) {
-      // TODO: if ("Spline".equals(method)) {
       if ("Hermite".equalsIgnoreCase(method)) {
         return hermiteInterpolate((IAST) ast.arg1(), dims, engine);
       }
@@ -569,7 +573,8 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
   /**
    * Interpolation with polynomials of the degree <code>order</code>: one through all points where
    * there are no more than <code>order+1</code>, otherwise between two neighbouring points the
-   * polynomial through the <code>order+1</code> points around them.
+   * polynomial through the <code>order+1</code> points around them. A point where two pieces meet
+   * belongs to the left one, which only the derivatives show.
    */
   private static IExpr polynomialPieces(IAST matrix, int rows, int order, EvalEngine engine) {
     final double[] range = abscissaRange(matrix, engine);
@@ -601,7 +606,7 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
       for (int k = first; k <= first + order; k++) {
         data.append(matrix.get(k));
       }
-      IExpr condition = j < rows - 1 ? F.Less(F.Slot1, matrix.getPart(j + 1, 1)) : S.True;
+      IExpr condition = j < rows - 1 ? F.LessEqual(F.Slot1, matrix.getPart(j + 1, 1)) : S.True;
       pieces.append(F.list(symbolicLinear ? linearPiece(data.getAST(1), data.getAST(2))
           : F.InterpolatingPolynomial(data, F.Slot1), condition));
     }

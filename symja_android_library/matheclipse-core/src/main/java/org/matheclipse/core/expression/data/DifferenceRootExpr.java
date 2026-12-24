@@ -21,6 +21,11 @@ public class DifferenceRootExpr extends DataExpr<IExpr> {
   }
 
   @Override
+  public IAST fullForm() {
+    return F.DifferenceRoot(fData);
+  }
+
+  @Override
   public IExpr evaluateHead(IAST ast, EvalEngine engine) {
     if (ast.isAST1()) {
       IExpr arg1 = ast.arg1();

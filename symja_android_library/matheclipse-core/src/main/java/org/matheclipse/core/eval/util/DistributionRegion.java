@@ -1,9 +1,11 @@
 package org.matheclipse.core.eval.util;
 
 import java.util.ArrayList;
+import java.util.function.BiFunction;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.LongPredicate;
 import org.hipparchus.distribution.IntegerDistribution;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.StatisticsFunctions;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -16,6 +18,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.interfaces.statistics.ICDF;
 import org.matheclipse.core.interfaces.statistics.IDiscreteDistribution;
 import org.matheclipse.external.fastutil.longs.LongArrayList;
 
@@ -418,22 +421,78 @@ public final class DistributionRegion {
    */
   public static IExpr probabilityFromCDFContinuous(IExpr distribution, IAST region,
       EvalEngine engine) {
-    IASTAppendable sum = F.PlusAlloc(region.argSize() + 1);
-    for (int i = 1; i < region.size(); i++) {
-      IAST piece = (IAST) region.get(i);
-      IExpr min = piece.arg1();
-      IExpr max = piece.arg4();
-      IExpr upper = max.isInfinity() ? F.C1 : cdfExact(distribution, max, engine);
-      IExpr lower = min.isNegativeInfinity() ? F.C0 : cdfExact(distribution, min, engine);
-      if (upper.isNIL() || lower.isNIL()) {
-        return F.NIL;
-      }
-      sum.append(F.Subtract(upper, lower));
+    IAST sum = differences(region, (x, included) -> cdfExact(distribution, x, engine));
+    if (sum.isNIL()) {
+      return F.NIL;
     }
     IExpr result =
         F.subst(sum, e -> e.isAST(S.Erfc, 2) ? F.Subtract(F.C1, F.Erf(e.first())) : F.NIL);
     // expand to combine the constant terms of the CDF differences
     return engine.evaluate(F.Expand(result));
+  }
+
+  /**
+   * Probability of the region for a distribution which is neither continuous nor discrete. A single
+   * value can have a probability, so that an end of a region piece counts only if it belongs to the
+   * piece.
+   *
+   * @param numeric compute a machine number
+   * @return {@link F#NIL} if a probability could not be computed
+   */
+  public static @AllowNIL IExpr probabilityMixed(IExpr distribution, IAST region, boolean numeric,
+      EvalEngine engine) {
+    IAST sum = differences(region,
+        (x, included) -> cumulative(distribution, x, included, numeric, engine));
+    if (sum.isNIL()) {
+      return F.NIL;
+    }
+    if (numeric) {
+      double result = engine.evalN(sum).evalfNaN();
+      return Double.isNaN(result) ? F.NIL : F.num(Math.min(1.0, Math.max(0.0, result)));
+    }
+    return engine.evaluate(F.Expand(sum));
+  }
+
+  /**
+   * The sum of the differences of <code>probability</code> at the ends of the region pieces.
+   *
+   * @param probability gives <code>P(X &lt;= x)</code> for <code>(x, true)</code> and
+   *        <code>P(X &lt; x)</code> for <code>(x, false)</code>, or {@link F#NIL}
+   */
+  private static @AllowNIL IAST differences(IAST region,
+      BiFunction<IExpr, Boolean, IExpr> probability) {
+    IASTAppendable sum = F.PlusAlloc(region.argSize() + 1);
+    for (int i = 1; i < region.size(); i++) {
+      IAST piece = (IAST) region.get(i);
+      IExpr min = piece.arg1();
+      IExpr max = piece.arg4();
+      IExpr upper =
+          max.isInfinity() ? F.C1 : probability.apply(max, piece.arg3() == S.LessEqual);
+      IExpr lower =
+          min.isNegativeInfinity() ? F.C0 : probability.apply(min, piece.arg2() != S.LessEqual);
+      if (upper.isNIL() || lower.isNIL()) {
+        return F.NIL;
+      }
+      sum.append(F.Subtract(upper, lower));
+    }
+    return sum;
+  }
+
+  /** <code>P(X &lt;= value)</code>, or <code>P(X &lt; value)</code> if it isn't included. */
+  private static @AllowNIL IExpr cumulative(IExpr distribution, IExpr value, boolean included,
+      boolean numeric, EvalEngine engine) {
+    IExpr probability =
+        included ? F.CDF(distribution, value) : ICDF.below(distribution, value, engine);
+    if (probability.isNIL()) {
+      return F.NIL;
+    }
+    if (numeric) {
+      probability = engine.evalN(probability);
+      return probability.isReal() ? probability : F.NIL;
+    }
+    probability = engine.evaluate(probability);
+    return probability.isFree(S.CDF, true) && probability.isFree(S.PDF, true)
+        && probability.isFree(S.Piecewise, true) ? probability : F.NIL;
   }
 
   /**

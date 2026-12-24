@@ -365,6 +365,7 @@ public class GreatestCommonDivisorModEval<MOD extends GcdRingElem<MOD> & Modular
         }
         long e = P.degree(fac.nvar - 1);
         long f = S.degree(fac.nvar - 1);
+        boolean negate = false;
         if (e == 0 && f == 0) {
             GenPolynomialRing<GenPolynomial<MOD>> rfac = fac.recursive(1);
             GenPolynomial<MOD> Pc = PolyUtil.<MOD> recursive(rfac, P).leadingBaseCoefficient();
@@ -380,6 +381,7 @@ public class GreatestCommonDivisorModEval<MOD extends GcdRingElem<MOD> & Modular
             long g = f;
             f = e;
             e = g;
+            negate = (e % 2 != 0) && (f % 2 != 0); // res(P,S) = (-1)^(e*f) * res(S,P)
         } else {
             q = P;
             r = S;
@@ -460,7 +462,7 @@ public class GreatestCommonDivisorModEval<MOD extends GcdRingElem<MOD> & Modular
                 continue;
             }
             // compute modular resultant in recursion
-            cm = resultant(rm, qm);
+            cm = resultant(qm, rm);
             //System.out.println("cm = " + cm);
 
             // prepare interpolation algorithm
@@ -488,7 +490,7 @@ public class GreatestCommonDivisorModEval<MOD extends GcdRingElem<MOD> & Modular
         }
         // distribute
         q = PolyUtil.<MOD> distribute(fac, cp);
-        return q;
+        return negate ? q.negate() : q;
     }
 
 }

@@ -34,6 +34,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractMatrix1Expr;
 import org.matheclipse.core.eval.interfaces.AbstractTrigArg1;
 import org.matheclipse.core.eval.util.DistributionRegion;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.ASTRealVector;
 import org.matheclipse.core.expression.F;
@@ -41,6 +42,8 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.DateObjectExpr;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -770,6 +773,10 @@ public class StatisticsFunctions {
               IExpr xArg = F.NIL;
               if (ast.isAST2()) {
                 xArg = ast.arg2();
+                if ((xArg.isInfinity() || xArg.isNegativeInfinity())
+                    && isValidUnivariate(evaluator, dist, engine)) {
+                  return xArg.isInfinity() ? F.C1 : F.C0;
+                }
               }
               // CPD-ON
               return evaluator.cdf(dist, xArg, engine);
@@ -782,6 +789,31 @@ public class StatisticsFunctions {
       }
 
       return F.NIL;
+    }
+
+    /**
+     * Whether <code>dist</code> is the distribution of a single variable whose parameters aren't
+     * known to be invalid, so that its CDF has the limits 0 and 1.
+     */
+    private static boolean isValidUnivariate(ICDF evaluator, IAST dist, EvalEngine engine) {
+      if (dist.exists(x -> x.isListOfLists())) {
+        return false;
+      }
+      IExpr assumptions = evaluator.parameterAssumptions(dist);
+      if (!assumptions.isPresent() || engine.evaluate(assumptions).isFalse()) {
+        return false;
+      }
+      return !isMultivariate(dist);
+    }
+
+    /** Whether <code>expr</code> is or contains a distribution of several variables with a CDF. */
+    private static boolean isMultivariate(IExpr expr) {
+      return expr.has(x -> x.isAST(S.MultinomialDistribution)
+          || x.isAST(S.NegativeMultinomialDistribution) || x.isAST(S.MultivariatePoissonDistribution)
+          || x.isAST(S.MultivariateHypergeometricDistribution) || x.isAST(S.DirichletDistribution)
+          || x.isAST(S.BinormalDistribution) || x.isAST(S.MultinormalDistribution)
+          || x.isAST(S.MultivariateTDistribution) || x.isAST(S.ProductDistribution)
+          || x.isAST(S.WishartMatrixDistribution), true);
     }
 
     @Override
@@ -841,6 +873,18 @@ public class StatisticsFunctions {
    * {5}
    * </pre>
    */
+  /**
+   * The bin edges <code>HistogramList</code> uses for <code>data</code>.
+   *
+   * @param data the real values
+   * @param bspec a number of bins, <code>{dx}</code>, <code>{min, max, dx}</code> or
+   *        <code>{{b1, b2, ...}}</code>
+   * @return {@link F#NIL} if <code>bspec</code> is no such specification
+   */
+  public static @AllowNIL IAST histogramEdges(IAST data, IExpr bspec, EvalEngine engine) {
+    return HistogramList.edges(data, data.argSize(), bspec, engine);
+  }
+
   /**
    * <code>HistogramList(data, bspec, hspec)</code> - the bin edges and the heights of the
    * histogram of <code>data</code>. The bins are <code>Automatic</code>, <code>n</code> bins of a
@@ -965,7 +1009,7 @@ public class StatisticsFunctions {
     }
 
     /** The bin edges of a specification, or {@link F#NIL} if it isn't one. */
-    private static IAST edges(IAST data, int entries, IExpr bspec, EvalEngine engine) {
+    private static @AllowNIL IAST edges(IAST data, int entries, IExpr bspec, EvalEngine engine) {
       if (bspec.isList1() && bspec.first().isList()) {
         // the edges themselves
         IAST list = (IAST) bspec.first();
@@ -1077,6 +1121,10 @@ public class StatisticsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       if (BinLists.isNonPositiveStep(ast, engine)) {
         return F.NIL;
       }
@@ -2020,6 +2068,17 @@ public class StatisticsFunctions {
    */
   private abstract static class AbstractDistributionQuery extends AbstractFunctionOptionEvaluator {
 
+    /** The value without the option <code>Assumptions</code>. */
+    protected abstract @AllowNIL IExpr query(IAST ast, int argSize, IExpr[] options,
+        EvalEngine engine);
+
+    @Override
+    public final @AllowNIL IExpr evaluate(final IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine, IAST originalAST) {
+      // the assumptions are about the parameters, not about the random variables
+      return OptionArgs.refined(query(ast, argSize, options, engine), options[1], engine);
+    }
+
     @Override
     public void setUp(final ISymbol newSymbol) {
       setOptions(newSymbol,
@@ -2052,8 +2111,8 @@ public class StatisticsFunctions {
 
     @Override
     // CPD-OFF sibling distribution functions with their own dispatch
-    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
-        final EvalEngine engine, IAST originalAST) {
+    protected @AllowNIL IExpr query(final IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine) {
       if (argSize != 2) {
         return F.NIL;
       }
@@ -2102,13 +2161,21 @@ public class StatisticsFunctions {
           }
           if (distribution.isAST(S.CensoredDistribution)) {
             IExpr result = StatisticsDerivedDistributions.CensoredDistribution
-                .expectation((IAST) distribution, xExpr, engine);
+                .expectation((IAST) distribution, xExpr, x, engine);
             if (result.isPresent()) {
               return result;
             }
           }
           if (distribution.isAST() && distribution.isDistribution() && x.isSymbol()) {
-            IExpr result = polynomialExpectation(xExpr, (ISymbol) x, (IAST) distribution, engine);
+            IExpr result;
+            if (xExpr.isFree(S.FactorialPower, true)) {
+              result = polynomialExpectation(xExpr, (ISymbol) x, (IAST) distribution, engine);
+            } else {
+              result = StatisticalMomentFunctions.withExactNumbers(F.list(xExpr, distribution),
+                  StatisticalMomentFunctions.factorialOrder(xExpr),
+                  args -> factorialExpectation(args.first(), (ISymbol) x, args.second(), engine),
+                  engine);
+            }
             if (result.isPresent()) {
               return result;
             }
@@ -2132,6 +2199,12 @@ public class StatisticsFunctions {
             }
           } else if (distribution.isDiscreteDistribution()) {
             IExpr result = expectationDiscrete(xExpr, x, distribution, engine);
+            if (result.isPresent()) {
+              return result;
+            }
+          } else {
+            IExpr result = StatisticsDerivedDistributions.MixtureDistribution
+                .mixedExpectation(S.Expectation, distribution, xExpr, x, engine);
             if (result.isPresent()) {
               return result;
             }
@@ -2250,6 +2323,17 @@ public class StatisticsFunctions {
      * @return {@link F#NIL} if a term has another structure or the distribution has no closed form
      *         for one of the required moments or generating function values
      */
+    private static @AllowNIL IExpr factorialExpectation(IExpr expr, ISymbol x, IExpr distribution,
+        EvalEngine engine) {
+      if (!distribution.isAST()) {
+        return F.NIL;
+      }
+      IExpr result = polynomialExpectation(
+          StatisticalMomentFunctions.expandFactorialPowers(expr, engine), x, (IAST) distribution,
+          engine);
+      return result.isPresent() ? engine.evaluate(F.Expand(result)) : F.NIL;
+    }
+
     private static @AllowNIL IExpr polynomialExpectation(IExpr expr, ISymbol x, IAST distribution,
         EvalEngine engine) {
       IStatistics statistics = distribution.headInstanceOf(IStatistics.class);
@@ -2399,8 +2483,8 @@ public class StatisticsFunctions {
 
     @Override
     // CPD-OFF sibling distribution functions with their own dispatch
-    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
-        final EvalEngine engine, IAST originalAST) {
+    protected @AllowNIL IExpr query(final IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine) {
       if (argSize != 2) {
         return F.NIL;
       }
@@ -2472,6 +2556,12 @@ public class StatisticsFunctions {
             IExpr result = nExpectationDiscrete(xExpr, x, distribution, engine);
             if (result.isPresent()) {
               return result;
+            }
+          } else {
+            IExpr result = StatisticsDerivedDistributions.MixtureDistribution
+                .mixedExpectation(S.NExpectation, distribution, xExpr, x, engine);
+            if (result.isPresent()) {
+              return engine.evalN(result);
             }
           }
         }
@@ -2645,8 +2735,8 @@ public class StatisticsFunctions {
   private static class NProbability extends AbstractDistributionQuery {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
-        final EvalEngine engine, IAST originalAST) {
+    protected @AllowNIL IExpr query(final IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine) {
       if (argSize != 2) {
         return F.NIL;
       }
@@ -2716,6 +2806,8 @@ public class StatisticsFunctions {
             if (result.isPresent()) {
               return result;
             }
+          } else if (region.isPresent()) {
+            return DistributionRegion.probabilityMixed(distribution, region, true, engine);
           }
         }
       } catch (RuntimeException rex) {
@@ -3177,7 +3269,7 @@ public class StatisticsFunctions {
           IAST list = (IAST) arg1;
           if (list.argSize() < 2) {
             // The argument `1` should have at least `2` elements.
-            return Errors.printMessage(ast.topHead(), "shlen", F.List(list, F.C2), engine);
+            return Errors.printMessage(ast.topHead(), "shlen", F.List(list, F.stringx("two")), engine);
           }
           IAST scaledList = squareSafeVector(list);
           if (scaledList != null) {
@@ -3396,6 +3488,12 @@ public class StatisticsFunctions {
             // Rectangular array expected at position `1` in `2`.
             return Errors.printMessage(S.Mean, "rectn", F.List(F.C1, F.Mean(list)), engine);
           }
+          if (list.arg1().isDateOrTimeObject()) {
+            final IExpr meanDate = DateObjectExpr.mean(list);
+            if (meanDate.isPresent()) {
+              return meanDate;
+            }
+          }
           return F.Times(list.apply(S.Plus), F.Power(F.ZZ(list.argSize()), F.CN1));
         }
 
@@ -3583,8 +3681,9 @@ public class StatisticsFunctions {
         return F.NIL;
       }
       IAST dist = (IAST) ast.arg1();
-      if (!dist.isContinuousDistribution()) {
-        // for discrete distributions WMA uses a different definition, which is not supported yet
+      if (!dist.isContinuousDistribution() && !IDistribution.isMixed(dist)) {
+        // the hazard function of a discrete distribution has another definition, which isn't
+        // supported
         return F.NIL;
       }
       if (ast.isAST1()) {
@@ -3703,6 +3802,13 @@ public class StatisticsFunctions {
       IExpr q = ast.arg2();
       if (q.isList()) {
         return ((IAST) q).mapThread(ast, 2);
+      }
+      ICDF evaluator = dist.headInstanceOf(ICDF.class);
+      if (evaluator != null) {
+        IExpr quantile = evaluator.inverseSurvivalFunction(dist, q, engine);
+        if (quantile.isPresent()) {
+          return quantile;
+        }
       }
       return F.Quantile(dist, F.Subtract(F.C1, q));
     }
@@ -3961,8 +4067,10 @@ public class StatisticsFunctions {
       final IntList dimensions =
           LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
       if (dimensions.size() > 0) {
-        // Rectangular array of real numbers is expected at position `1` in `2`.
-        if (!isRealOrQuantityData(arg1)
+        // A rectangular array of real numbers is expected at position `1` in `2`.
+        final boolean dates = arg1.isListOrAssociation() && arg1.argSize() > 0
+            && ((IAST) arg1).forAll(x -> x.isDateOrTimeObject());
+        if ((!dates && !isRealOrQuantityData(arg1))
             || (dimensions.size() == 1 && arg1.isList() && ((IAST) arg1).exists(x -> x.isList()))) {
           // a ragged array like {{1,2},3} has the dimensions of a vector
           return Errors.printMessage(S.Median, "rectn", F.List(F.C1, F.Median(arg1)), engine);
@@ -3972,7 +4080,7 @@ public class StatisticsFunctions {
           return result.normal(false);
         }
         if (dimensions.size() == 1) {
-          IExpr normal = arg1.normal(false);
+          IExpr normal = dates && arg1.isList() ? arg1 : arg1.normal(false);
           if (normal.isList()) {
             IAST list = (IAST) normal;
             if (list.size() > 1) {
@@ -3996,15 +4104,25 @@ public class StatisticsFunctions {
             // exact parameters or parameters with more digits get no machine number
             return quantile;
           }
+          if (arg1.isContinuousDistribution() && quantile.isNumericFunction(true)
+              && quantile.isFree(
+                  x -> x == S.Quantile || x == S.InverseCDF || x.isInexactNumber(), true)) {
+            // the closed form of an exact quantile, not a number which was found numerically
+            return quantile;
+          }
         }
         return median;
       }
       return F.NIL;
     }
 
-    private static IExpr medianList(final IAST list) {
+    private static @AllowNIL IExpr medianList(final IAST list) {
       final IAST sortedList = EvalAttributes.copySortLess(list);
       int size = sortedList.size();
+      if ((size & 1) == 1 && list.forAll(x -> x.isDateOrTimeObject())) {
+        // dates have no sum, but a mean
+        return DateObjectExpr.mean(F.list(sortedList.get(size / 2), sortedList.get(size / 2 + 1)));
+      }
       if ((size & 0x00000001) == 0x00000001) {
         // odd number of elements
         size = size / 2;
@@ -4192,8 +4310,8 @@ public class StatisticsFunctions {
   private static class Probability extends AbstractDistributionQuery {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
-        final EvalEngine engine, IAST originalAST) {
+    protected @AllowNIL IExpr query(final IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine) {
       if (argSize != 2) {
         return F.NIL;
       }
@@ -4270,6 +4388,15 @@ public class StatisticsFunctions {
                   F.List(x, F.CNInfinity, F.CInfinity)));
               // an integral which can't be computed leaves the probability unevaluated
               return result.isFree(S.Integrate, true) ? result : F.NIL;
+            }
+          } else {
+            IAST region = DistributionRegion.regionFromPredicate(predicate, x);
+            if (region.isPresent()) {
+              IExpr result =
+                  DistributionRegion.probabilityMixed(distribution, region, false, engine);
+              if (result.isPresent()) {
+                return result;
+              }
             }
           }
         }
@@ -5022,7 +5149,7 @@ public class StatisticsFunctions {
         final IntList dimensions =
             LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
         if (dimensions.size() > 0) {
-          // Rectangular array of real numbers is expected at position `1` in `2`.
+          // A rectangular array of real numbers is expected at position `1` in `2`.
           if (!isRealOrQuantityData(arg1)) {
             return Errors.printMessage(S.Quantile, "rectn", F.List(F.C1, ast), engine);
           }
@@ -5284,7 +5411,7 @@ public class StatisticsFunctions {
       final IntList dimensions =
           LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
       if (dimensions.size() > 0) {
-        // Rectangular array of real numbers is expected at position `1` in `2`.
+        // A rectangular array of real numbers is expected at position `1` in `2`.
         if (!isRealOrQuantityData(arg1)) {
           return Errors.printMessage(S.Quartiles, "rectn", F.List(F.C1, ast), engine);
         }
@@ -5355,6 +5482,11 @@ public class StatisticsFunctions {
               if (evaluator instanceof IRandomVariate) {
                 variate = (IRandomVariate) evaluator;
               } else if (evaluator instanceof ICDF) {
+                IExpr assumptions = ((ICDF) evaluator).parameterAssumptions(dist);
+                if (assumptions.isPresent() && engine.evaluate(assumptions).isFalse()) {
+                  // the quantile function has values for invalid parameters, too
+                  return parameterMessage(evaluator, dist, engine);
+                }
                 variate = inverseTransform((ICDF) evaluator, dist, engine);
                 if (variate == null) {
                   return parameterMessage(evaluator, dist, engine);
@@ -5788,6 +5920,10 @@ public class StatisticsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       IExpr x = ast.arg1();
       if (ast.size() == 2 && x.isList()) {
         IExpr min = S.Min.of(engine, x);
@@ -5876,8 +6012,14 @@ public class StatisticsFunctions {
       IExpr arg1 = ast.arg1();
       if (arg1.isList()) {
         IAST list = (IAST) arg1;
+        if (list.isEmpty()) {
+          return F.NIL;
+        }
         int[] matrix = list.isMatrix();
         if (matrix != null) {
+          if (matrix[1] == 0) {
+            return F.NIL;
+          }
           IASTAppendable[] columnElements = new IASTAppendable[matrix[1]];
           for (int i = 0; i < matrix[1]; i++) {
             columnElements[i] = F.ast(S.List, matrix[0] * matrix[1]);
@@ -6108,7 +6250,7 @@ public class StatisticsFunctions {
             return F.ArrayReduce(S.StandardDeviation, list, F.C1);
           }
           // The argument `1` should have at least `2` elements.
-          return Errors.printMessage(S.StandardDeviation, "shlen", F.List(list, F.C2));
+          return Errors.printMessage(S.StandardDeviation, "shlen", F.List(list, F.stringx("two")));
         }
         return arg1.mapMatrixColumns(dim, x -> F.StandardDeviation(x)).normal(false);
       } else if (arg1.isAssociation()) {
@@ -6122,7 +6264,7 @@ public class StatisticsFunctions {
               return F.Sqrt(F.Variance(list));
             }
             // The argument `1` should have at least `2` elements.
-            return Errors.printMessage(S.StandardDeviation, "shlen", F.List(assoc, F.C2));
+            return Errors.printMessage(S.StandardDeviation, "shlen", F.List(assoc, F.stringx("two")));
           }
           // Rectangular array expected at position `1` in `2`.
           return Errors.printMessage(S.StandardDeviation, "rectt", F.List(F.C1, ast));
@@ -6498,7 +6640,7 @@ public class StatisticsFunctions {
               return Covariance.vectorCovarianceSymbolic(list1, list1, vectorLength);
             }
             // The argument `1` should have at least `2` elements.
-            return Errors.printMessage(S.Variance, "shlen", F.List(list1, F.C2));
+            return Errors.printMessage(S.Variance, "shlen", F.List(list1, F.stringx("two")));
           }
         } else if (arg1.isAssociation()) {
           IAssociation assoc = (IAssociation) arg1;
@@ -6511,7 +6653,7 @@ public class StatisticsFunctions {
                 return Covariance.vectorCovarianceSymbolic(list, list, vectorLength);
               }
               // The argument `1` should have at least `2` elements.
-              return Errors.printMessage(S.Variance, "shlen", F.List(assoc, F.C2));
+              return Errors.printMessage(S.Variance, "shlen", F.List(assoc, F.stringx("two")));
             }
             // Rectangular array expected at position `1` in `2`.
             return Errors.printMessage(S.Variance, "rectt", F.List(F.C1, ast));

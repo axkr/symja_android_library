@@ -23,6 +23,9 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    if (ast.arg1().isList()) {
+      return ast.arg1().mapThread(ast, 1);
+    }
     // see http://www.reduce-algebra.com/docs/ztrans.pdf
     final IExpr fx = ast.arg1();
     if (fx.isIndeterminate()) {

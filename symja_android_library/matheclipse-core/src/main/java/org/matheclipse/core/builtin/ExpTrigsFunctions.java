@@ -81,6 +81,7 @@ import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInexactNumber;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
@@ -143,6 +144,58 @@ public class ExpTrigsFunctions {
       S.Tanh.setEvaluator(new Tanh());
 
     }
+  }
+
+  /**
+   * The normal form of <code>head(y + t*Pi)</code> for a rational <code>t</code>. The remaining
+   * multiple of <code>Pi</code> is always in the range <code>0..1/4</code>: with
+   * <code>t == n + r</code> and <code>-1/2 &lt; r &lt;= 1/2</code>
+   * <ul>
+   * <li>the function stays for <code>Abs(r) &lt;= 1/4</code>:
+   * <code>Sin(y-Pi/6) == -Sin(Pi/6-y)</code> and <code>Cos(y-Pi/6) == Cos(Pi/6-y)</code>;</li>
+   * <li>otherwise it is replaced by its co-function:
+   * <code>Sin(y+Pi/3) == Cos(Pi/6-y)</code> and <code>Tan(y-Pi/3) == -Cot(Pi/6+y)</code>.</li>
+   * </ul>
+   *
+   * @param head one of <code>Sin, Cos, Tan, Cot, Sec, Csc</code>
+   * @param plus the argument <code>y + t*Pi</code>
+   * @return {@link F#NIL} if the function already has the normal form
+   */
+  private static @AllowNIL IExpr shiftByPi(IBuiltInSymbol head, IAST plus, IRational t) {
+    final IInteger n = t.subtract(F.C1D2).ceil();
+    final IRational r = t.subtract(n);
+    final boolean negative = r.isNegative();
+    final boolean coFunction = r.isGT(F.C1D4) || r.isLT(F.CN1D4);
+    if (n.isZero() && !negative && !coFunction) {
+      return F.NIL;
+    }
+    // the new argument is plus+c*Pi or c*Pi-plus
+    final boolean reflect = negative != coFunction;
+    IRational c = reflect ? n : n.negate();
+    if (coFunction) {
+      c = c.add(F.C1D2);
+    }
+    final IExpr x = F.Plus(reflect ? plus.map(term -> term.negate()) : plus, F.Times(c, S.Pi));
+    final boolean even = head == S.Cos || head == S.Sec;
+    final boolean halfTurnSign = head != S.Tan && head != S.Cot && n.isOdd();
+    final IExpr result = F.unaryAST1(coFunction ? coFunction(head) : head, x);
+    return (negative && !even) != halfTurnSign ? F.Negate(result) : result;
+  }
+
+  private static IBuiltInSymbol coFunction(IBuiltInSymbol head) {
+    if (head == S.Sin) {
+      return S.Cos;
+    }
+    if (head == S.Cos) {
+      return S.Sin;
+    }
+    if (head == S.Tan) {
+      return S.Cot;
+    }
+    if (head == S.Cot) {
+      return S.Tan;
+    }
+    return head == S.Sec ? S.Csc : S.Sec;
   }
 
   /**
@@ -1934,29 +1987,8 @@ public class ExpTrigsFunctions {
         if (k != null) {
           // arg1 == x + k*Pi
           if (k.isRational()) {
-            IRational t = (IRational) k;
-            if (t.isLT(F.C0) || F.C2.isLE(t)) {
-              // Cos(arg1-2*Pi*Floor(1/2*t))
-              return F.Cos(F.Plus(arg1, F.Times(F.CN2, S.Pi, F.Floor(F.Times(F.C1D2, t)))));
-            } else if (t.isLT(F.C1D2)) { // t < 1/2
-              IExpr temp = engine.evaluate(arg1.subtract(t.times(S.Pi)));
-              IExpr negExpr = AbstractFunctionEvaluator.getNormalizedNegativeExpression(temp);
-              if (negExpr.isPresent()) {
-                // Sin(1/2*Pi - arg1)
-                return F.Sin(F.Subtract(F.Times(F.C1D2, S.Pi), arg1));
-                // CPD-ON
-              }
-              return F.NIL;
-            } else if (t.isLT(F.C1)) { // t < 1
-              // -Sin(arg1-1/2*Pi)
-              return F.Negate(F.Sin(F.Plus(arg1, F.Times(F.CN1D2, S.Pi))));
-            } else if (t.isLT(F.C3D2)) { // t < 3/2
-              // -Cos(arg1-Pi)
-              return F.Negate(F.Cos(F.Subtract(arg1, S.Pi)));
-            } else {
-              // Sin(arg1-3/2*Pi)
-              return F.Sin(F.Plus(arg1, F.Times(F.CN3D2, S.Pi)));
-            }
+            // CPD-ON
+            return shiftByPi(S.Cos, (IAST) arg1, (IRational) k);
           } else if (k.isIntegerResult()) {
             IExpr shifted = piHalfShift((IAST) arg1, S.Cos, engine);
             if (shifted != null) {
@@ -2290,23 +2322,8 @@ public class ExpTrigsFunctions {
         if (k != null) {
           // arg1 == x + k*Pi
           if (k.isRational()) {
-            IRational t = (IRational) k;
-            if (t.isLT(F.C0)) {
-              // Csc(arg1 - 2*Pi*IntegerPart(1/2*t) + 2*Pi)
-              return F
-                  .Csc(F.Plus(arg1, F.Times(F.CN2Pi, F.IntegerPart(F.Times(F.C1D2, t))), F.C2Pi));
-                  // CPD-ON
-            } else if (t.isLT(F.C1D2)) { // t < 1/2
-              return F.NIL;
-            } else if (t.isLT(F.C1)) { // t < 1
-              // Sec(arg1-1/2*Pi)
-              return F.Sec(F.Plus(arg1, F.Times(F.CN1D2, S.Pi)));
-            } else if (t.isLT(F.C2)) { // t < 2
-              // -Csc(arg1-Pi)
-              return F.Negate(F.Csc(F.Plus(arg1, F.CNPi)));
-            }
-            // Csc(arg1 - 2*Pi*IntegerPart(1/2*t) )
-            return F.Csc(F.Plus(arg1, F.Times(F.CN2Pi, F.IntegerPart(F.Times(F.C1D2, t)))));
+            // CPD-ON
+            return shiftByPi(S.Csc, (IAST) arg1, (IRational) k);
           } else if (k.isIntegerResult()) {
             IExpr shifted = piHalfShift((IAST) arg1, S.Csc, engine);
             if (shifted != null) {
@@ -2673,20 +2690,8 @@ public class ExpTrigsFunctions {
         if (k != null) {
           // arg1 == x + k*Pi
           if (k.isRational()) {
-            IRational t = (IRational) k;
-            if (t.isLT(F.C0)) { // t < 0
-              // Cot(arg1 + Pi - Pi*IntegerPart(t))
-              return F.Cot(F.Plus(arg1, S.Pi, F.Times(F.CN1, S.Pi, t.integerPart())));
-            } else if (t.isLT(F.C1D2)) { // t < 1/2
             // CPD-ON
-              return F.NIL;
-            } else if (t.isLT(F.C1)) { // t < 1
-              // -Tan(arg1-1/2*Pi)
-              return F.Negate(F.Tan(F.Plus(arg1, F.Times(F.CN1D2, S.Pi))));
-            } else {
-              // Cot(arg1 - Pi*IntegerPart(t))
-              return F.Cot(F.Plus(arg1, F.Times(F.CN1, S.Pi, t.integerPart())));
-            }
+            return shiftByPi(S.Cot, (IAST) arg1, (IRational) k);
           } else if (k.isIntegerResult()) {
             // Cot( arg1 - k*Pi )
             return F.Cot(F.Subtract(arg1, F.Times(k, S.Pi)));
@@ -3650,23 +3655,8 @@ public class ExpTrigsFunctions {
         if (k != null) {
           // arg1 == x + k*Pi
           if (k.isRational()) {
-            IRational t = (IRational) k;
-            if (t.isLT(F.C0)) {
-              // Sec(arg1 - 2*Pi*IntegerPart(1/2*t) + 2*Pi)
-              return F
-                  .Sec(F.Plus(arg1, F.Times(F.CN2Pi, F.IntegerPart(F.Times(F.C1D2, t))), F.C2Pi));
-            } else if (t.isLT(F.C1D2)) { // t < 1/2
             // CPD-ON
-              return F.NIL;
-            } else if (t.isLT(F.C1)) { // t < 1
-              // -Csc(arg1-1/2*Pi)
-              return F.Negate(F.Csc(F.Plus(arg1, F.Times(F.CN1D2, S.Pi))));
-            } else if (t.isLT(F.C2)) { // t < 2
-              // -Sec(arg1-Pi)
-              return F.Negate(F.Sec(F.Plus(arg1, F.CNPi)));
-            }
-            // Sec(arg1 - 2*Pi*IntegerPart(1/2*t) )
-            return F.Sec(F.Plus(arg1, F.Times(F.CN2Pi, F.IntegerPart(F.Times(F.C1D2, t)))));
+            return shiftByPi(S.Sec, (IAST) arg1, (IRational) k);
           } else if (k.isIntegerResult()) {
             IExpr shifted = piHalfShift((IAST) arg1, S.Sec, engine);
             if (shifted != null) {
@@ -4001,30 +3991,8 @@ public class ExpTrigsFunctions {
         if (k != null) {
           // arg1 == x + k*Pi
           if (k.isRational()) {
-            IRational t = (IRational) k;
-            if (t.isLT(F.C0) || F.C2.isLE(t)) {
-              // Sin(arg1-2*Pi*Floor(1/2*t))
-              return F.Sin(F.Plus(arg1, F.Times(F.CN2, S.Pi, F.Floor(F.Times(F.C1D2, t)))));
-            } else if (t.isLT(F.C1D2)) { // t < 1/2
-              // (arg1-t*Pi)
-              IExpr temp = engine.evaluate(arg1.subtract(t.times(S.Pi)));
-              IExpr negExpr = AbstractFunctionEvaluator.getNormalizedNegativeExpression(temp);
-              if (negExpr.isPresent()) {
-                // Cos(1/2*Pi - arg1)
-                // CPD-ON
-                return F.Cos(F.Subtract(F.Times(F.C1D2, S.Pi), arg1));
-              }
-
-            } else if (t.isLT(F.C1)) { // t < 1
-              // Cos(arg1-1/2*Pi)
-              return F.Cos(F.Plus(arg1, F.Times(F.CN1D2, S.Pi)));
-            } else if (t.isLT(F.C3D2)) { // t < 3/2
-              // -Sin(arg1-Pi)
-              return F.Negate(F.Sin(F.Subtract(arg1, S.Pi)));
-            } else { // t < 2
-              // -Cos(arg1-3/2*Pi)
-              return F.Negate(F.Cos(F.Plus(arg1, F.Times(F.CN3D2, S.Pi))));
-            }
+            // CPD-ON
+            return shiftByPi(S.Sin, (IAST) arg1, (IRational) k);
           } else if (k.isIntegerResult()) {
             IExpr shifted = piHalfShift((IAST) arg1, S.Sin, engine);
             if (shifted != null) {
@@ -4542,19 +4510,8 @@ public class ExpTrigsFunctions {
         if (k != null) {
           // arg1 == x + k*Pi
           if (k.isRational()) {
-            IRational t = (IRational) k;
-            if (t.isLT(F.C0)) { // t < 0
-              // Tan(arg1 + Pi - Pi*IntegerPart(t))
-              return F.Tan(F.Plus(arg1, S.Pi, F.Times(F.CNPi, t.integerPart())));
-            } else if (t.isLT(F.C1D2)) { // t < 1/2
             // CPD-ON
-              return F.NIL;
-            } else if (t.isLT(F.C1)) { // t < 1
-              // -Cot(arg1-1/2*Pi)
-              return F.Negate(F.Cot(F.Plus(arg1, F.Times(F.CN1D2, S.Pi))));
-            }
-            // Tan(arg1 - Pi*IntegerPart(t))
-            return F.Tan(F.Plus(arg1, F.Times(F.CNPi, t.integerPart())));
+            return shiftByPi(S.Tan, (IAST) arg1, (IRational) k);
           } else if (k.isIntegerResult()) {
             // Tan( arg1 - k*Pi )
             return F.Tan(F.Subtract(arg1, F.Times(k, S.Pi)));

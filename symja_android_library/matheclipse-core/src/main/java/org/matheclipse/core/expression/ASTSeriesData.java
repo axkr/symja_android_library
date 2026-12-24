@@ -234,6 +234,98 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     return result;
   }
 
+  /**
+   * The power series of <code>HypergeometricPFQ({a1,...},{b1,...},x)</code> at <code>0</code>
+   * from the ratios <code>(a1+j)*.../((b1+j)*...*(j+1))</code> of its coefficients.
+   *
+   * @return <code>null</code> if a coefficient has no finite value
+   */
+  private static ASTSeriesData hypergeometricPFQSeries(final IAST function, IExpr x, final int n,
+      EvalEngine engine) {
+    if (!function.arg1().isList() || !function.arg2().isList() || !function.arg1().isFree(x)
+        || !function.arg2().isFree(x)) {
+      return null;
+    }
+    ASTSeriesData series = new ASTSeriesData(x, F.C0, 0, n + 1, 1);
+    IExpr coefficient = F.C1;
+    series.setCoeff(0, coefficient);
+    for (int j = 0; j < n; j++) {
+      engine.checkTimeLimit();
+      final IInteger shift = F.ZZ(j);
+      IASTAppendable numerator = F.TimesAlloc(4);
+      numerator.append(coefficient);
+      for (IExpr a : (IAST) function.arg1()) {
+        numerator.append(F.Plus(a, shift));
+      }
+      IASTAppendable denominator = F.TimesAlloc(4);
+      denominator.append(F.ZZ(j + 1));
+      for (IExpr b : (IAST) function.arg2()) {
+        denominator.append(F.Plus(b, shift));
+      }
+      IExpr divisor = engine.evaluate(denominator);
+      if (divisor.isZero()) {
+        return null;
+      }
+      coefficient = engine.evaluate(F.Times(numerator, F.Power(divisor, F.CN1)));
+      if (!coefficient.isSpecialsFree()) {
+        return null;
+      }
+      if (coefficient.isZero()) {
+        break;
+      }
+      series.setCoeff(j + 1, coefficient);
+    }
+    return series;
+  }
+
+  /**
+   * The series of a hypergeometric function whose last argument is a function <code>g(x)</code>
+   * which vanishes at <code>x0</code>: the power series of the hypergeometric function at
+   * <code>0</code> composed with the series of <code>g</code>, or of
+   * <code>HypergeometricPFQ({a1,...},{b1,...},x)</code> itself. The repeated derivatives of the
+   * composed function grow with every order.
+   *
+   * @return <code>null</code> if the function has another form
+   */
+  private static ASTSeriesData hypergeometricCompositionSeries(final IExpr function, IExpr x,
+      IExpr x0, final int n, final int direction, EvalEngine engine) {
+    if (!function.isAST(S.HypergeometricPFQ, 4) && !function.isAST(S.Hypergeometric2F1, 5)
+        && !function.isAST(S.Hypergeometric1F1, 4) && !function.isAST(S.Hypergeometric0F1, 3)) {
+      return null;
+    }
+    final IAST hypergeometric = (IAST) function;
+    final int position = hypergeometric.argSize();
+    final IExpr argument = hypergeometric.last();
+    if (argument.equals(x) && x0.isZero() && hypergeometric.isAST(S.HypergeometricPFQ)) {
+      return hypergeometricPFQSeries(hypergeometric, x, n, engine);
+    }
+    if (argument.equals(x) || argument.isFree(x)
+        || !hypergeometric.setAtCopy(position, F.C0).isFree(x)
+        || !engine.evalQuiet(F.subst(argument, x, x0)).isZero()) {
+      return null;
+    }
+    ASTSeriesData inner = seriesDataRecursive(argument, x, x0, n, direction, engine);
+    if (inner == null || inner.minExponent() < 0 || inner.puiseuxDenominator() != 1
+        || !inner.isCoefficientsFree(x)) {
+      return null;
+    }
+    int k = 0;
+    while (k < inner.truncateOrder() && inner.coefficient(k).isZero()) {
+      k++;
+    }
+    if (k == 0 || k >= inner.truncateOrder()) {
+      return null;
+    }
+    IExpr y = F.Dummy("y");
+    ASTSeriesData outer = seriesDataRecursive(hypergeometric.setAtCopy(position, y), y, F.C0,
+        n / k + 1, 0, engine);
+    if (outer == null || outer.puiseuxDenominator() != 1 || outer.minExponent() < 0
+        || !outer.isCoefficientsFree(y)) {
+      return null;
+    }
+    return outer.compose(inner);
+  }
+
   private static ASTSeriesData compositionSeries(final IAST function, IExpr x, IExpr x0,
       final int n, final int direction, EvalEngine engine) {
     if (function.argSize() == 1) {
@@ -417,6 +509,101 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       series.setCoeff(0, f0);
     }
     return series;
+  }
+
+  /**
+   * An inverse trigonometric function whose argument is <code>1</code> or <code>-1</code> at
+   * <code>x0</code>, or <code>ProductLog</code> with the argument <code>-1/E</code>, as a square
+   * root times a function which is analytic there. The derivatives at such a point are infinite.
+   * <ul>
+   * <li><code>ArcCos(1-t) == Sqrt(2*t)*Hypergeometric2F1(1/2,1/2,3/2,t/2)</code>
+   * <li><code>ProductLog((s-1)/E)</code> is a power series in <code>Sqrt(2*s)</code>
+   * </ul>
+   *
+   * @param n the order of the requested series
+   * @return {@link F#NIL} if the function has no such branch point at <code>x0</code>
+   */
+  private static @AllowNIL IExpr squareRootBranchForm(IAST function, IExpr x, IExpr x0, int n,
+      EvalEngine engine) {
+    final IExpr head = function.head();
+    final boolean isReciprocal = head == S.ArcSec || head == S.ArcCsc;
+    final boolean isCosine = head == S.ArcCos || head == S.ArcSec;
+    if (!isReciprocal && !isCosine && head != S.ArcSin && head != S.ProductLog) {
+      return F.NIL;
+    }
+    final IExpr argument = isReciprocal ? F.Power(function.arg1(), F.CN1) : function.arg1();
+    final IExpr value = engine.evalQuiet(F.subst(argument, x, x0));
+    if (head == S.ProductLog) {
+      if (!engine.evalQuiet(F.Times(S.E, value)).isMinusOne()) {
+        return F.NIL;
+      }
+      return productLogBranchForm(engine.evaluate(F.Expand(F.Plus(F.C1, F.Times(S.E, argument)))),
+          n);
+    }
+    if (!value.isOne() && !value.isMinusOne()) {
+      return F.NIL;
+    }
+    // ArcCos(-u) == Pi-ArcCos(u), ArcSin(u) == Pi/2-ArcCos(u)
+    final IExpr t = engine.evaluate(F.Together(
+        value.isOne() ? F.Subtract(F.C1, argument) : F.Plus(F.C1, argument)));
+    final IExpr arcCos = F.Times(F.Sqrt(F.Times(F.C2, t)),
+        F.Hypergeometric2F1(F.C1D2, F.C1D2, F.QQ(3, 2), F.Times(F.C1D2, t)));
+    if (value.isOne()) {
+      return engine.evaluate(isCosine ? arcCos : F.Subtract(F.CPiHalf, arcCos));
+    }
+    return engine.evaluate(isCosine ? F.Subtract(S.Pi, arcCos) : F.Subtract(arcCos, F.CPiHalf));
+  }
+
+  /**
+   * The series in powers of <code>Sqrt(x-x0)</code> without its term of order <code>n+1/2</code>,
+   * which is beyond the requested order <code>n</code>.
+   */
+  private static ASTSeriesData withoutHalfOrder(ASTSeriesData series, int n) {
+    final int end = 2 * n + 1;
+    if (series == null || series.puiseuxDenominator() != 2 || series.truncateOrder() <= end
+        || series.coefficient(end).isZero()) {
+      return series;
+    }
+    final int start = Math.min(series.minExponent(), end);
+    IASTAppendable coefficients = F.ListAlloc(end - start);
+    for (int i = start; i < end; i++) {
+      coefficients.append(series.coefficient(i));
+    }
+    return new ASTSeriesData(series.expansionVariable(), series.expansionPoint(), coefficients,
+        start, end, 2);
+  }
+
+  /**
+   * <code>ProductLog((s-1)/E)</code> near <code>s == 0</code>: the sum of
+   * <code>m(k)*(2*s)^(k/2)</code> up to the order <code>n+1/2</code>, with
+   * <code>m(0)==-1, m(1)==1</code>. With <code>p==Sqrt(2*s)</code> the function
+   * <code>w==-1+p+...</code> fulfils <code>(1-p^2/2)*(1+w)*w' == -p*w</code>, which determines
+   * <code>m(k)</code>.
+   */
+  private static IExpr productLogBranchForm(IExpr s, int n) {
+    final IRational[] m = new IRational[2 * n + 2];
+    m[0] = F.CN1;
+    m[1] = F.C1;
+    // the coefficients of p^k in (1+w)*w', where 1+w starts with m(1)*p
+    final IRational[] product = new IRational[m.length];
+    product[0] = F.C0;
+    product[1] = F.C1;
+    for (int k = 2; k < m.length; k++) {
+      product[k] = product[k - 2].divideBy(2).subtract(m[k - 1]);
+      IRational rest = product[k];
+      for (int j = 2; j < k; j++) {
+        rest = rest.subtract(m[j].multiply(m[k + 1 - j]).multiply(k + 1 - j));
+      }
+      m[k] = rest.divideBy(k + 1);
+    }
+    IASTAppendable even = F.PlusAlloc(n + 1);
+    IASTAppendable odd = F.PlusAlloc(n + 1);
+    for (int j = 0; j <= n; j++) {
+      IExpr power = F.Power(F.Times(F.C2, s), F.ZZ(j));
+      even.append(F.Times(m[2 * j], power));
+      odd.append(F.Times(m[2 * j + 1], power));
+    }
+    return EvalEngine.get().evaluate(F.Plus(even, F.Times(F.Sqrt(F.Times(F.C2, s)), odd)));
   }
 
   /**
@@ -1670,6 +1857,14 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     } else if (function.isAST2() && (quotient =
         factorialPowerQuotient((IAST) function, x, x0, engine)).isPresent()) {
       return seriesDataRecursive(quotient, x, x0, n, direction, engine);
+    } else if (function.isAST(S.QBinomial, 4) && function.first().isInteger()
+        && !function.first().isNegative() && function.second().isInteger()
+        && (quotient = engine.evalQuiet(F.FunctionExpand(function))).isFree(S.QBinomial, true)
+        && (quotient.isFree(S.QPochhammer, true)
+            || engine.evalQuiet(F.subst(function.getAt(3), x, x0)).isZero())) {
+      // a polynomial in the third argument; the quotient of q-Pochhammer symbols, which stands for
+      // a very large first argument, is 0/0 at other points than 0
+      return seriesDataRecursive(quotient, x, x0, n, direction, engine);
     } else if (function.isAST(S.QPochhammer, 3) && n >= 0
         && (result = qPochhammerSeries((IAST) function, x, x0, n, direction, engine)) != null) {
       // the infinite product truncated where its factors are 1 up to the order n
@@ -1683,6 +1878,10 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
         && (result = arcTangentConstantSeries((IAST) function, x, x0, n, direction,
             engine)) != null) {
       // an inverse tangent whose argument vanishes or diverges at the point
+    } else if (function.isAST1() && n >= 0 && !function.first().isFree(x)
+        && (quotient = squareRootBranchForm((IAST) function, x, x0, n, engine)).isPresent()) {
+      // expanded at a branch point where the function behaves like a square root
+      return withoutHalfOrder(seriesDataRecursive(quotient, x, x0, n, direction, engine), n);
     } else if (function.isAST1() && n >= 0 && !function.first().isFree(x) && (result =
         logarithmicBranchSeries((IAST) function, x, x0, n, direction, engine)) != null) {
       // expanded at a logarithmic branch point of the argument
@@ -1696,6 +1895,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
     }
 
+    if (result == null && denominator == 1 && n >= 0) {
+      result = hypergeometricCompositionSeries(function, x, x0, n, direction, engine);
+    }
     if (result == null) {
       result = simpleSeries(function, x, x0, n, denominator, direction, engine);
     }
@@ -2408,6 +2610,19 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     // Only support arguments that are linear in x with slope 1 (i.e. arg == x + const), so the
     // local variable (arg - u0) coincides with the SeriesData basis (x - x0).
     IExpr[] lin = arg.linear(x);
+    if (lin != null && lin[1].isNegativeResult()
+        && (headExpr == S.ArcSin || headExpr == S.ArcCos)) {
+      // ArcSin(u) == -ArcSin(-u) and ArcCos(u) == Pi - ArcCos(-u)
+      IExpr series = arcBranchSeries(
+          F.unaryAST1(headExpr, engine.evaluate(F.Negate(arg))), x, x0, n, engine);
+      if (series.isNIL()) {
+        return F.NIL;
+      }
+      return headExpr == S.ArcSin ? F.Negate(series) : F.Subtract(S.Pi, series);
+    }
+    if (lin != null && !lin[1].isOne() && lin[1].isPositiveResult()) {
+      return scaledArcBranchSeries(headExpr, arg, lin[1], x, x0, n, engine);
+    }
     if (lin == null || !lin[1].isOne()) {
       return F.NIL;
     }
@@ -2445,6 +2660,37 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       default:
         return F.NIL;
     }
+  }
+
+  /**
+   * The branch expansion for the argument <code>arg == u0 + slope*(x-x0)</code> with a positive
+   * <code>slope</code>: the one of <code>u0 + t</code> at <code>t == 0</code>, with
+   * <code>t^(i/d) == slope^(i/d)*(x-x0)^(i/d)</code>.
+   *
+   * @return {@link F#NIL} if there is no such expansion or if it has a logarithm
+   */
+  private static @AllowNIL IExpr scaledArcBranchSeries(IExpr head, IExpr arg, IExpr slope, IExpr x,
+      IExpr x0, int n, EvalEngine engine) {
+    final ISymbol t = F.Dummy("t");
+    final IExpr u0 = engine.evaluate(F.subst(arg, x, x0));
+    IExpr series =
+        arcBranchSeries(F.unaryAST1(head, engine.evaluate(F.Plus(u0, t))), t, F.C0, n, engine);
+    if (!(series instanceof ASTSeriesData)) {
+      return F.NIL;
+    }
+    final ASTSeriesData unscaled = (ASTSeriesData) series;
+    final int denominator = unscaled.puiseuxDenominator();
+    final IExpr scaled = engine.evaluate(F.Times(slope, F.Subtract(x, x0)));
+    ASTSeriesData result = new ASTSeriesData(x, x0, unscaled.minExponent(),
+        unscaled.truncateOrder(), denominator);
+    for (int i = unscaled.minExponent(); i < unscaled.truncateOrder(); i++) {
+      IExpr coefficient = unscaled.coefficient(i);
+      if (!coefficient.isZero()) {
+        result.setCoeff(i, engine.evaluate(
+            F.Times(F.subst(coefficient, t, scaled), F.Power(slope, F.QQ(i, denominator)))));
+      }
+    }
+    return result;
   }
 
   /**

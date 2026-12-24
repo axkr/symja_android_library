@@ -32,7 +32,8 @@ import org.matheclipse.ortools.util.TimeLimit;
  * it with the {@link RevisedSimplex}, postsolves the solution and checks it. On a successful
  * OPTIMAL solve, the primal values are moved within their bounds and the dual values made
  * sign-feasible; the solution is declared IMPRECISE if the remaining errors are above
- * <code>solution_feasibility_tolerance</code>.
+ * <code>solution_feasibility_tolerance</code>. Without a warm start, problems with many more columns
+ * than rows are solved by {@link Sifting} first.
  */
 public final class LPSolver {
 
@@ -42,6 +43,12 @@ public final class LPSolver {
   private GlopParameters parameters = new GlopParameters();
   private int numSolves;
   private long numRevisedSimplexIterations;
+
+  /** The deterministic time of the sifting solves since the last {@link #clear()}. */
+  private double siftingDeterministicTime;
+
+  /** True if the solution of the last solve comes from sifting. */
+  private boolean lastSolveUsedSifting;
 
   private double[] primalValues = new double[0];
   private double[] dualValues = new double[0];
@@ -93,8 +100,19 @@ public final class LPSolver {
 
   /** Solves the linear program, which must be cleaned up (see {@link LinearProgram#cleanUp()}). */
   public ProblemStatus solveWithTimeLimit(LinearProgram lp, TimeLimit timeLimit) {
-    ++numSolves;
     numRevisedSimplexIterations = 0;
+    return solveInternal(lp, timeLimit);
+  }
+
+  /** The iterations left of <code>max_number_of_iterations</code>, -1 if there is no limit. */
+  private long remainingIterations() {
+    final long limit = parameters.getMaxNumberOfIterations();
+    return limit < 0 ? -1L : Math.max(0L, limit - numRevisedSimplexIterations);
+  }
+
+  private ProblemStatus solveInternal(LinearProgram lp, TimeLimit timeLimit) {
+    ++numSolves;
+    lastSolveUsedSifting = false;
     logger.enableLogging(parameters.getLogSearchProgress());
     logger.setLogToStdOut(parameters.getLogToStdout());
     if (logger.loggingIsEnabled()) {
@@ -134,6 +152,17 @@ public final class LPSolver {
       preprocessor.destructiveRecoverSolution(solution);
     }
     final ProblemStatus status = loadAndVerifySolution(lp, solution);
+    if (lastSolveUsedSifting && status == ProblemStatus.IMPRECISE && !timeLimit.limitReached()
+        && remainingIterations() != 0) {
+      logger.log("Sifting solution was IMPRECISE; falling back to full RevisedSimplex.");
+      final GlopParameters.SolverBehavior useSifting = parameters.getUseSifting();
+      parameters.setUseSifting(GlopParameters.SolverBehavior.NEVER_DO);
+      try {
+        return solveInternal(lp, timeLimit);
+      } finally {
+        parameters.setUseSifting(useSifting);
+      }
+    }
     if (logger.loggingIsEnabled()) {
       logger.log("status: ", status);
       logger.log("objective: ", getObjectiveValue());
@@ -149,6 +178,7 @@ public final class LPSolver {
   public void clear() {
     resizeSolution(0, 0);
     revisedSimplex = null;
+    siftingDeterministicTime = 0.0;
   }
 
   /** Sets the basis used to warm-start the next solve (best used without presolve). */
@@ -342,9 +372,15 @@ public final class LPSolver {
     return numRevisedSimplexIterations;
   }
 
-  /** The deterministic time of the simplex. */
+  /** Whether the solution of the last solve comes from sifting. */
+  boolean lastSolveUsedSifting() {
+    return lastSolveUsedSifting;
+  }
+
+  /** The deterministic time of the simplex and of sifting. */
   public double deterministicTime() {
-    return revisedSimplex == null ? 0.0 : revisedSimplex.deterministicTime();
+    return siftingDeterministicTime
+        + (revisedSimplex == null ? 0.0 : revisedSimplex.deterministicTime());
   }
 
   /** The variable values. */
@@ -454,12 +490,18 @@ public final class LPSolver {
       return;
     }
     if (revisedSimplex == null) {
+      if (Sifting.shouldUseSifting(currentLinearProgram, parameters)
+          && runSifting(solution, timeLimit)) {
+        return;
+      }
       revisedSimplex = new RevisedSimplex();
       revisedSimplex.setLogger(logger);
     }
-    revisedSimplex.setParameters(parameters);
-    if (revisedSimplex.solve(currentLinearProgram, timeLimit).ok()) {
-      numRevisedSimplexIterations = revisedSimplex.getNumberOfIterations();
+    // sifting may have used a part of the iterations
+    revisedSimplex.setParameters(parameters.copy().setMaxNumberOfIterations(remainingIterations()));
+    final boolean solved = revisedSimplex.solve(currentLinearProgram, timeLimit).ok();
+    numRevisedSimplexIterations += revisedSimplex.getNumberOfIterations();
+    if (solved) {
       solution.status = revisedSimplex.getProblemStatus();
       final int numCols = solution.primalValues.length;
       for (int col = 0; col < numCols; ++col) {
@@ -471,24 +513,57 @@ public final class LPSolver {
         solution.dualValues[row] = revisedSimplex.getDualValue(row);
         solution.constraintStatuses[row] = revisedSimplex.getConstraintStatus(row);
       }
-      if (!parameters.getUsePreprocessing() && !parameters.getUseScaling()) {
-        if (solution.status == ProblemStatus.PRIMAL_UNBOUNDED
-            || solution.status == ProblemStatus.DUAL_INFEASIBLE) {
-          primalRay = Arrays.copyOf(revisedSimplex.getPrimalRay(), numCols);
-        } else if (solution.status == ProblemStatus.DUAL_UNBOUNDED) {
-          constraintsDualRay = revisedSimplex.getDualRay().clone();
-          variableBoundsDualRay =
-              Arrays.copyOf(revisedSimplex.getDualRayRowCombination(), numCols);
-          if (currentLinearProgram.isMaximizationProblem()) {
-            LpUtils.changeSign(variableBoundsDualRay);
-          } else {
-            LpUtils.changeSign(constraintsDualRay);
-          }
-        }
-      }
+      setRays(solution.status, revisedSimplex.getPrimalRay(), revisedSimplex.getDualRay(),
+          revisedSimplex.getDualRayRowCombination());
     } else {
       logger.log("Error during the revised simplex algorithm.");
       solution.status = ProblemStatus.ABNORMAL;
+    }
+  }
+
+  /**
+   * Solves the current linear program with sifting. Returns false if the full simplex has to solve
+   * it.
+   */
+  private boolean runSifting(ProblemSolution solution, TimeLimit timeLimit) {
+    final Sifting.Result result =
+        Sifting.solve(currentLinearProgram, parameters, timeLimit, logger);
+    siftingDeterministicTime += result.deterministicTime;
+    numRevisedSimplexIterations += result.numIterations;
+    if (result.solution == null) {
+      return false;
+    }
+    lastSolveUsedSifting = true;
+    solution.status = result.solution.status;
+    solution.primalValues = result.solution.primalValues;
+    solution.dualValues = result.solution.dualValues;
+    solution.variableStatuses = result.solution.variableStatuses;
+    solution.constraintStatuses = result.solution.constraintStatuses;
+    setRays(solution.status, result.primalRay, result.dualRay, result.dualRayRowCombination);
+    return true;
+  }
+
+  /**
+   * Stores the ray proving an unbounded or infeasible status. The dual ray and its row combination
+   * are given for the minimization problem.
+   */
+  private void setRays(ProblemStatus status, double[] ray, double[] dualRay,
+      double[] dualRayRowCombination) {
+    if (parameters.getUsePreprocessing() || parameters.getUseScaling()) {
+      return;
+    }
+    final int numCols = currentLinearProgram.numVariables();
+    if (status == ProblemStatus.PRIMAL_UNBOUNDED || status == ProblemStatus.DUAL_INFEASIBLE) {
+      primalRay = Arrays.copyOf(ray, numCols);
+    } else if (status == ProblemStatus.DUAL_UNBOUNDED
+        || status == ProblemStatus.PRIMAL_INFEASIBLE) {
+      constraintsDualRay = dualRay.clone();
+      variableBoundsDualRay = Arrays.copyOf(dualRayRowCombination, numCols);
+      if (currentLinearProgram.isMaximizationProblem()) {
+        LpUtils.changeSign(variableBoundsDualRay);
+      } else {
+        LpUtils.changeSign(constraintsDualRay);
+      }
     }
   }
 

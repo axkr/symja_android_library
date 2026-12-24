@@ -21,6 +21,26 @@ public final class ApfloatArrays {
     return result;
   }
 
+  /** The identity matrix, whose entries can be replaced by complex numbers. */
+  static Apcomplex[][] identity(int n) {
+    final Apcomplex[][] result = new Apcomplex[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        result[i][j] = i == j ? Apcomplex.ONE : Apcomplex.ZERO;
+      }
+    }
+    return result;
+  }
+
+  /** The machine numbers next to the elements of <code>a</code>. */
+  public static double[] doubleValues(Apfloat[] a) {
+    final double[] result = new double[a.length];
+    for (int i = 0; i < result.length; i++) {
+      result[i] = a[i].doubleValue();
+    }
+    return result;
+  }
+
   public static Apfloat max(Apfloat u, Apfloat v) {
     return u.compareTo(v) >= 0 ? u : v;
   }

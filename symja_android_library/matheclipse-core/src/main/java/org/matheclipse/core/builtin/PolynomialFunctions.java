@@ -22,6 +22,7 @@ import org.matheclipse.core.convert.JASModular;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.JASConversionException;
@@ -565,8 +566,8 @@ public class PolynomialFunctions {
       }
 
       IExpr arg2 = ast.arg2();
-      if (arg2.isRational()) {
-        // x^0 evaluates to 1, which is no variable
+      if (arg2.isNumber()) {
+        // x^0 evaluates to 1, which is no variable, and I is a number too
         return Errors.printMessage(S.Coefficient, "ivar", F.list(arg2), engine);
       }
       // a symbolic kernel - a symbol, a function call like Sin(x), or a power of one like Sin(x)^2 -
@@ -1652,6 +1653,53 @@ public class PolynomialFunctions {
    */
   private static final class Cyclotomic extends AbstractFunctionEvaluator {
 
+    /**
+     * The coefficients of the <code>n</code>-th cyclotomic polynomial for <code>n &gt; 1</code>, the
+     * product of <code>(1-x^d)^MoebiusMu(n/d)</code> over the divisors of <code>n</code> as a power
+     * series up to the degree <code>EulerPhi(n)</code>. An overflow in an intermediate product
+     * cancels, because the arithmetic is exact modulo <code>2^64</code>.
+     */
+    private static long[] coefficients(int n) {
+      List<Integer> primes = new ArrayList<>();
+      int rest = n;
+      int degree = n;
+      for (int p = 2; (long) p * p <= rest; p++) {
+        if (rest % p == 0) {
+          primes.add(p);
+          while (rest % p == 0) {
+            rest /= p;
+          }
+        }
+      }
+      if (rest > 1) {
+        primes.add(rest);
+      }
+      for (int p : primes) {
+        degree = degree / p * (p - 1);
+      }
+      long[] c = new long[degree + 1];
+      c[0] = 1;
+      // the divisors d with a squarefree n/d
+      for (int subset = 0; subset < (1 << primes.size()); subset++) {
+        int d = n;
+        for (int i = 0; i < primes.size(); i++) {
+          if ((subset & (1 << i)) != 0) {
+            d /= primes.get(i);
+          }
+        }
+        if ((Integer.bitCount(subset) & 1) == 0) {
+          for (int i = degree; i >= d; i--) {
+            c[i] -= c[i - d];
+          }
+        } else {
+          for (int i = d; i <= degree; i++) {
+            c[i] += c[i - d];
+          }
+        }
+      }
+      return c;
+    }
+
     private static IExpr cyclotomic(int n, final IExpr x) {
       switch (n) {
         case 0:
@@ -1691,6 +1739,16 @@ public class PolynomialFunctions {
         int pPowerm = n / p;
         return cyclotomic(p, x.power(F.ZZ(pPowerm)));
       }
+      if (!x.isRational()) {
+        final long[] c = coefficients(n);
+        IASTAppendable sum = F.PlusAlloc(c.length);
+        for (int i = 0; i < c.length; i++) {
+          if (c[i] != 0) {
+            sum.append(i == 0 ? F.ZZ(c[i]) : F.Times(F.ZZ(c[i]), F.Power(x, F.ZZ(i))));
+          }
+        }
+        return sum;
+      }
       IInteger ni = F.ZZ(n);
       IAST divisorList = ni.divisors();
       // Product((1 - x^d)^MoebiusMu(n/d), {d, divisorList) // Together
@@ -1698,18 +1756,86 @@ public class PolynomialFunctions {
           F.MoebiusMu(F.Times(F.Power(d, -1), ni))), divisorList));
     }
 
+    /**
+     * The value of the <code>n</code>-th cyclotomic polynomial at 1 for <code>n &gt; 1</code>: the
+     * prime <code>p</code> if <code>n</code> is a power of <code>p</code>, otherwise 1.
+     */
+    private static BigInteger atOne(int n) {
+      if (MachinePrime.isPrime(n)) {
+        return BigInteger.valueOf(n);
+      }
+      Object[] primePower = Primality.primePower(BigInteger.valueOf(n));
+      return primePower != null ? (BigInteger) primePower[0] : BigInteger.ONE;
+    }
+
+    /**
+     * The product of the different primes of <code>n</code>, or -1 if it is no machine integer.
+     */
+    private static int squarefreePart(BigInteger n, EvalEngine engine) {
+      BigInteger rest = n;
+      long part = 1L;
+      // three different primes above 1291 have a product above 2^31
+      for (int p = 2; p <= 1291; p = p == 2 ? 3 : p + 2) {
+        BigInteger[] quotient = rest.divideAndRemainder(BigInteger.valueOf(p));
+        if (quotient[1].signum() == 0) {
+          part *= p;
+          if (part > Integer.MAX_VALUE) {
+            return -1;
+          }
+          while (quotient[1].signum() == 0) {
+            rest = quotient[0];
+            quotient = rest.divideAndRemainder(BigInteger.valueOf(p));
+          }
+        }
+      }
+      if (rest.equals(BigInteger.ONE)) {
+        return (int) part;
+      }
+      // the rest is a power of one prime or a product of powers of two primes, each of them with at
+      // most 31 bits
+      final BigInteger cofactor = rest;
+      final IExpr factors = TimeLimits.callOrNil(engine, () -> F.ZZ(cofactor).factorInteger(),
+          FACTOR_MILLIS);
+      if (factors.isNIL()) {
+        return -1;
+      }
+      BigInteger product = BigInteger.valueOf(part);
+      for (IExpr factor : (IAST) factors) {
+        product = product.multiply(((IInteger) factor.first()).toBigNumerator());
+      }
+      return product.bitLength() <= 31 ? product.intValueExact() : -1;
+    }
+
+    /** The time to factor the large part of an index. */
+    private static final long FACTOR_MILLIS = 1000L;
+
+    /**
+     * The value of the <code>n</code>-th cyclotomic polynomial at -1 for <code>n &gt; 2</code>. For
+     * an even <code>n</code> it is the value of the <code>n/2</code>-th one at 1.
+     */
+    private static BigInteger atMinusOne(int n) {
+      return (n & 1) == 0 ? atOne(n / 2) : BigInteger.ONE;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       int n = ast.arg1().toIntDefault(-1);
+      if (n < 0 && ast.arg1().isInteger() && ast.arg1().isPositive()) {
+        // the polynomial of n is the one of the squarefree part r in x^(n/r)
+        IInteger index = (IInteger) ast.arg1();
+        int squarefree = squarefreePart(index.toBigNumerator(), engine);
+        if (squarefree > 0) {
+          return F.binaryAST2(S.Cyclotomic, F.ZZ(squarefree),
+              F.Power(ast.arg2(), index.quotient(F.ZZ(squarefree))));
+        }
+      }
       if (n >= 0) {
         if (n / 100 > Config.MAX_POLYNOMIAL_DEGREE) {
           PolynomialDegreeLimitExceeded.throwIt(n);
         }
         IExpr x = ast.arg2();
-        if (n > 3 && !x.isNumber() && !x.isVariable()) {
-          // Together of the quotient of powers of an expression may take very long
-          ISymbol dummy = F.Dummy("x");
-          return F.subst(engine.evaluate(cyclotomic(n, dummy)), dummy, x);
+        if (n > 3 && x.isRational() && (x.isOne() || x.isMinusOne())) {
+          return F.ZZ(x.isOne() ? atOne(n) : atMinusOne(n));
         }
         return cyclotomic(n, x);
       }
@@ -3406,7 +3532,19 @@ public class PolynomialFunctions {
       if (a.isZero() && b.isZero()) {
         return F.LegendreP(n, z);
       }
-      IExpr negZ = AbstractFunctionEvaluator.getNormalizedNegativeExpression(z);
+      if (n.isFraction() && ast.isFree(x -> x.isInexactNumber(), false)) {
+        IExpr m = engine.evaluate(F.Plus(n, a, b, F.C1));
+        if (m.isInteger() && !m.isPositive() && !(a.isInteger() && a.isNegative())) {
+          // the hypergeometric series ends: Binomial(n+a,n)*Hypergeometric2F1(-n,m,a+1,(1-z)/2)
+          return F.Together(
+              F.Times(F.Binomial(F.Plus(n, a), n), F.Hypergeometric2F1(n.negate(), m,
+                  F.Plus(a, F.C1), F.Times(F.C1D2, F.Subtract(F.C1, z)))));
+        }
+      }
+      // the parity holds only for an integer degree, a symbolic one may stand for 1/2
+      IExpr negZ = n.isIntegerResult()
+          ? AbstractFunctionEvaluator.getNormalizedNegativeExpression(z)
+          : F.NIL;
       if (negZ.isPresent()) {
         // (-1)^n*JacobiP(n,b,a,z)
         return F.Times(F.Power(-1, n), F.JacobiP(n, b, a, negZ));
@@ -3653,6 +3791,19 @@ public class PolynomialFunctions {
         : F.ZZ(unscaled.multiply(java.math.BigInteger.TEN.pow(-decimal.scale())));
   }
 
+  /**
+   * <code>polynomial</code> with inexact coefficients of the precision of the inexact numbers in
+   * the arguments of <code>call</code>.
+   */
+  static IExpr inexactCoefficients(IExpr polynomial, IAST call, EvalEngine engine) {
+    // a machine number among the arguments decides
+    final long precision = call.has(x -> x instanceof Num || x instanceof ComplexNum, false) ? 0L
+        : call.determinePrecision(true);
+    return precision > org.matheclipse.parser.client.ParserConfig.MACHINE_PRECISION
+        ? engine.evalN(polynomial, precision)
+        : engine.evalN(polynomial);
+  }
+
   private static final class LaguerreL extends AbstractFunctionEvaluator
       implements IFunctionExpand {
 
@@ -3666,6 +3817,28 @@ public class PolynomialFunctions {
      */
     private static IAST laguerreL(int nonNegativeDegree, IExpr z) {
       return PolynomialsUtils.createLaguerrePolynomial(nonNegativeDegree, z);
+    }
+
+    /**
+     * The Laguerre polynomial of the argument <code>z</code>. If the arguments of
+     * <code>ast</code> have an inexact number, the common denominator of the coefficients is
+     * multiplied into them: <code>10.0-25.0*x+...</code>, not <code>(60.0-150.0*x+...)/6</code>.
+     * The powers of <code>z</code> aren't expanded: the large coefficients of the expanded powers
+     * of a sum like <code>x-30.0</code> would cancel.
+     *
+     * @param polynomial the polynomial of an argument
+     */
+    private static @AllowNIL IExpr inexactExpanded(IAST ast, IExpr z,
+        java.util.function.Function<IExpr, IExpr> polynomial, EvalEngine engine) {
+      if (z.isDirectedInfinity() || !ast.has(x -> x.isInexactNumber(), false)) {
+        return polynomial.apply(z);
+      }
+      ISymbol variable = F.Dummy("z");
+      IExpr result = polynomial.apply(variable);
+      return result.isPresent()
+          ? engine.evaluate(F.subst(
+              inexactCoefficients(engine.evaluate(F.Expand(result)), ast, engine), variable, z))
+          : F.NIL;
     }
 
     @Override
@@ -3688,7 +3861,7 @@ public class PolynomialFunctions {
             return inexactIfAny(ast, laguerreLRecurrence(degree, (INumber) l, (INumber) z),
                 engine);
           }
-          return generalizedLaguerreL(degree, l, z, engine);
+          return inexactExpanded(ast, z, x -> generalizedLaguerreL(degree, l, x, engine), engine);
         }
         if (degree == 0) {
           return F.C1;
@@ -3699,7 +3872,7 @@ public class PolynomialFunctions {
             // the expanded polynomial cancels for an inexact argument
             return inexactIfAny(ast, laguerreLRecurrence(degree, F.C0, (INumber) z), engine);
           }
-          return laguerreL(degree, z);
+          return inexactExpanded(ast, z, x -> laguerreL(degree, x), engine);
         }
       } else if (F.isPresent(degree)) {
         // degree < 0
@@ -4779,8 +4952,50 @@ public class PolynomialFunctions {
    */
   private static class Resultant extends AbstractFunctionOptionEvaluator {
 
+    /**
+     * The resultant of two polynomials with integer coefficients in <code>x</code> and at least one
+     * other variable. The subresultants stay polynomials in the other variables, while they grow
+     * without bound over a ring of symbolic coefficients.
+     *
+     * @return {@link F#NIL} if the coefficients aren't integer polynomials in variables
+     */
+    private static @AllowNIL IExpr integerResultant(IExpr a, IExpr b, IExpr x) {
+      VariablesSet symbols = new VariablesSet(a);
+      symbols.addVarList(b);
+      IAST symbolList = symbols.getVarList();
+      if (symbolList.argSize() < 2 || !symbolList.forAll(y -> y.isSymbol())) {
+        return F.NIL;
+      }
+      // the main variable of the recursive polynomials is the last one
+      IASTAppendable vars = F.ListAlloc(symbolList.size() + 1);
+      symbolList.forEach(y -> {
+        if (!y.equals(x)) {
+          vars.append(y);
+        }
+      });
+      vars.append(x);
+      try {
+        JASConvert<edu.jas.arith.BigInteger> jas =
+            new JASConvert<edu.jas.arith.BigInteger>(vars, edu.jas.arith.BigInteger.ZERO);
+        GenPolynomial<edu.jas.arith.BigInteger> p1 = jas.expr2JAS(a, false);
+        GenPolynomial<edu.jas.arith.BigInteger> p2 = p1 == null ? null : jas.expr2JAS(b, false);
+        if (p2 == null) {
+          return F.NIL;
+        }
+        IExpr resultant = jas.integerPoly2Expr(
+            GCDFactory.getImplementation(edu.jas.arith.BigInteger.ZERO).resultant(p1, p2));
+        return resultant.isFree(x) ? resultant : F.NIL;
+      } catch (ClassCastException | JASConversionException e) {
+        return F.NIL;
+      }
+    }
+
     /** Use JAS to compute the resultant. */
     private static IExpr jasResultant(IExpr a, IExpr b, IExpr x, EvalEngine engine) {
+      IExpr integerResultant = integerResultant(a, b, x);
+      if (integerResultant.isPresent()) {
+        return integerResultant;
+      }
       VariablesSet eVar = new VariablesSet();
       eVar.addVarList(x);
 
@@ -4819,7 +5034,10 @@ public class PolynomialFunctions {
 
         GreatestCommonDivisor<IExpr> factory = GCDFactory.getImplementation(ExprRingFactory.CONST);
         p1 = factory.resultant(p1, p2);
-        return jas.exprPoly2Expr(p1);
+        // The subresultant algorithm divides by the coefficients it accumulated on the way, and
+        // over a ring of symbolic coefficients those divisions stay unevaluated - `Cancel`
+        // reduces the quotient back to the polynomial the resultant always is.
+        return EvalEngine.get().evaluate(F.Cancel(F.Together(jas.exprPoly2Expr(p1))));
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
         Errors.printMessage(S.Resultant, rex);
@@ -4853,17 +5071,13 @@ public class PolynomialFunctions {
         try {
           IExpr resultant = resultant(a, b, x, engine);
           if (resultant.isPresent()) {
-            // The subresultant algorithm divides by the coefficients it accumulated on the way, and
-            // over a ring of symbolic coefficients those divisions stay unevaluated - `Cancel`
-            // reduces the quotient back to the polynomial the resultant always is.
-            IExpr normalized = F.Cancel(F.Together(resultant));
             if (modulus.isZero()) {
-              return normalized;
+              return resultant;
             }
             // The resultant is the determinant of the Sylvester matrix, so it is a polynomial in
             // the coefficients of `a` and `b`. Reducing that polynomial modulo `p` gives the same
             // value as evaluating the determinant over `Z/pZ`.
-            return Algebra.expandModReduce(engine.evaluate(normalized), (IInteger) modulus, engine);
+            return Algebra.expandModReduce(engine.evaluate(resultant), (IInteger) modulus, engine);
           }
         } catch (RuntimeException ex) {
           Errors.rethrowsInterruptException(ex);
@@ -4883,9 +5097,6 @@ public class PolynomialFunctions {
       IExpr aExp = S.Exponent.ofNIL(engine, a, x);
       IExpr bExp = S.Exponent.ofNIL(engine, b, x);
       if (aExp.isPresent() && bExp.isPresent()) {
-        // if (b.isFree(x)) {
-        // return F.Power(b, aExp);
-        // }
         if (S.Less.ofQ(engine, aExp, bExp)) {
           IExpr resultant = resultant(b, a, x, engine);
           if (resultant.isNIL()) {
@@ -4897,6 +5108,9 @@ public class PolynomialFunctions {
           return engine.evaluate(F.Times(F.Power(F.CN1, abExp), resultant));
         }
 
+        if (b.isFree(x)) {
+          return engine.evaluate(F.Power(b, aExp));
+        }
         IExpr r = jasResultant(a, b, x, engine);
         if (r.isPresent()) {
           return r;

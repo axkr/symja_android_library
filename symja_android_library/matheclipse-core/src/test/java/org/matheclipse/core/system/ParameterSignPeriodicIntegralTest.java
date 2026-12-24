@@ -38,7 +38,7 @@ public class ParameterSignPeriodicIntegralTest extends ExprEvaluatorTestCase {
   @Tag(TestTags.SLOW)
   public void testDecayTimesPeriodicFactor() {
     check("Integrate(Abs(Sin(2*x))*E^(-x), {x,0,Infinity})", //
-        "2/5*(1+E^(Pi/2))/(-1+E^(Pi/2))");
+        "(2*(1+E^(Pi/2)))/(-5+5*E^(Pi/2))");
     check("Chop(N(LaplaceTransform(Abs(Cos(t)), t, 3)) - "
         + "NIntegrate(Abs(Cos(t))*E^(-3*t), {t,0,40}), 10^-8)", //
         "0");

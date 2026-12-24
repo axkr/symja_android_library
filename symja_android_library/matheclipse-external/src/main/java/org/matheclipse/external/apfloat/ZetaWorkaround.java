@@ -6,20 +6,23 @@ import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.Apint;
-import org.apfloat.spi.Util;
+import org.apfloat.FixedPrecisionApfloatHelper;
+import org.apfloat.LossOfPrecisionException;
 
 /**
- * Riemann zeta function next to its pole at <i>s</i> = 1.<p>
+ * Riemann zeta function and its derivatives from the alternating series, and for a larger
+ * imaginary part from the Euler-Maclaurin summation.<p>
  *
  * <code>org.apfloat.ZetaHelper.alternatingSum()</code> estimates the number of terms from
  * |1 - 2<sup>1 - <i>s</i></sup>|, which it computes with <i>s</i> rounded to the precision of a
  * <code>double</code>. For |<i>s</i> - 1| below that precision the estimate is zero, its
  * logarithm is infinite, and the method fails with an <code>OverflowException</code>, e.g. for
- * <code>new Apfloat("1.00000000000000001", 40)</code>.<p>
+ * <code>new Apfloat("1.00000000000000001", 40)</code>. Next to the other zeros of the
+ * denominator, 1 + 2&pi;<i>ik</i> / log(2), its result has lost digits.<p>
  *
- * {@link #alternatingSum(Apcomplex)} is the method of apfloat with that one estimate taken
- * from the difference <i>s</i> - 1 instead. When the correction is made in apfloat itself,
- * this class is deleted.
+ * The alternating sum of this class takes the digits which the denominator loses into account.
+ * The sums have an exponential for the prime numbers among their terms only, where the method
+ * of apfloat has a logarithm and an exponential for every term, and are about 50 times as fast.
  */
 
 public class ZetaWorkaround
@@ -27,6 +30,12 @@ public class ZetaWorkaround
     private ZetaWorkaround()
     {
     }
+
+    // Above this imaginary part the Euler-Maclaurin summation has fewer terms than the alternating series
+    private static final double MAX_ALTERNATING_IMAGINARY_PART = 50.0;
+
+    // Above this imaginary part the terms of the summation, about a third of it, take too much memory
+    private static final double MAX_IMAGINARY_PART = 1.0e7;
 
     /**
      * Riemann zeta function. The same as <code>ApcomplexMath.zeta(s)</code>, except that
@@ -42,100 +51,109 @@ public class ZetaWorkaround
     public static Apcomplex zeta(Apcomplex s)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        int radix = s.radix();
-        Apcomplex s1 = s.subtract(ApfloatHelperShim.ONES[radix]);
-        if (s1.real().signum() == 0 && s1.imag().signum() == 0 ||
-            s.precision() == Apfloat.INFINITE ||
-            s1.scale() > -NEAR_POLE_SCALE)
+        double real = s.real().doubleValue();
+        if (s.precision() == Apfloat.INFINITE || s.isInteger() && s.real().signum() <= 0 || Math.abs(s.imag().doubleValue()) > MAX_IMAGINARY_PART)
         {
             return ApcomplexMath.zeta(s);
         }
-        if (s.imag().signum() < 0)
+        if (real >= -1.0)
         {
-            return alternatingSum(s.conj()).conj();
+            return rightZeta(s);
         }
-        return alternatingSum(s);
-    }
-
-    // org.apfloat.ZetaHelper.alternatingSum() with the corrected estimate of the number of terms
-    static Apcomplex alternatingSum(Apcomplex s)
-    {
+        // zeta(s) = 2^s pi^(s - 1) sin(pi s / 2) gamma(1 - s) zeta(1 - s): DLMF 25.4
         int radix = s.radix();
-        long doublePrecision = getDoublePrecision(radix),
-             extraPrecision = ApfloatHelperShim.getSmallExtraPrecision(radix),
-             workingPrecision = ApfloatHelperShim.extendPrecision(s.precision(), extraPrecision);
+        long precision = s.precision(),
+             workingPrecision = ApfloatHelperShim.extendPrecision(precision, 5 + Math.max(0, s.scale()));
         s = ApfloatHelperShim.ensurePrecision(s, workingPrecision);
         Apint one = ApfloatHelperShim.ONES[radix],
               two = new Apint(2, radix);
-        // 1 - 2^(1 - s) is (s - 1) log(2) to the first order, and the difference s - 1 is exact
-        double t = Math.abs(s.imag().doubleValue()),
-               logS12 = ApfloatMath.log(ApcomplexMath.abs(s.subtract(one)).precision(doublePrecision)).doubleValue() + Math.log(Math.log(2));
-        long n = (long) ((workingPrecision * Math.log(radix) + t * Math.PI / 2 + Math.log(1 + 2 * t) - logS12) / Math.log(3 + Math.sqrt(8)));
-        Apcomplex exponent = s.negate();
-        Apcomplex[] sumAndD = ApcomplexZetaMath.borweinSum(n, workingPrecision, radix, k -> ApcomplexMath.pow(new Apint(k, radix), exponent));
-        Apcomplex sum = sumAndD[0];
-        Apfloat d = sumAndD[1].real();
-        Apcomplex result = one.divide(d.multiply(one.subtract(ApcomplexMath.pow(two, one.subtract(s))))).multiply(sum);
-        long precision = result.precision();
-        return (precision == Apfloat.INFINITE || precision <= extraPrecision ? result : ApfloatHelperShim.limitPrecision(result, precision - extraPrecision));
+        Apfloat pi = ApfloatMath.pi(workingPrecision, radix);
+        Apcomplex w = one.subtract(s),
+                  chi = ApcomplexMath.pow(two, s).multiply(ApcomplexMath.pow(pi, w.negate())).multiply(ApcomplexMath.sin(pi.multiply(s).divide(two))).multiply(ApcomplexMath.gamma(w));
+        return ApfloatHelperShim.limitPrecision(chi.multiply(rightZeta(w)), precision);
     }
 
-    // The alternating sum of zeta(s) and the one of its derivative, which has the terms -log(k) k^(-s): { zeta(s), zeta'(s) } for a real part of at least 1/2
-    static Apcomplex[] alternatingSums(Apcomplex s)
+    // zeta(s) for a real part which is not below -1
+    private static Apcomplex rightZeta(Apcomplex s)
     {
         if (s.imag().signum() < 0)
         {
-            Apcomplex[] result = alternatingSums(s.conj());
-            return new Apcomplex[] { result[0].conj(), result[1].conj() };
+            return rightZeta(s.conj()).conj();
         }
+        double t = s.imag().doubleValue();
+        if (t <= MAX_ALTERNATING_IMAGINARY_PART)
+        {
+            return alternatingDerivatives(s, 0)[0];
+        }
+        long precision = s.precision(),
+             workingPrecision = ApfloatHelperShim.extendPrecision(precision, 5 + Math.max(0, s.scale()));
+        s = ApfloatHelperShim.ensurePrecision(s, workingPrecision);
+        // |s| / (2 pi N) is about 1 / 2: every Bernoulli term is less than about a quarter of the one before
+        double terms = (t + Math.abs(s.real().doubleValue())) / Math.PI + 0.3 * workingPrecision + 10.0;
+        while (true)
+        {
+            if (terms > Integer.MAX_VALUE - 10)
+            {
+                throw new ArithmeticException("The sum of zeta has too many terms");
+            }
+            Apcomplex result = eulerMaclaurin(s, (int) terms, workingPrecision);
+            if (result != null)
+            {
+                return ApfloatHelperShim.limitPrecision(result, precision);
+            }
+            terms *= 1.5;
+        }
+    }
+
+    // zeta(s) by Euler-Maclaurin summation with N terms, or null if the terms of the tail grow before they are small enough
+    private static Apcomplex eulerMaclaurin(Apcomplex s, int n, long precision)
+    {
         int radix = s.radix();
-        long doublePrecision = getDoublePrecision(radix),
-             extraPrecision = ApfloatHelperShim.getSmallExtraPrecision(radix),
-             precision = s.precision();
+        FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(precision);
+        Apcomplex sum = Apcomplex.ZERO;
+        Apcomplex[] power = ApcomplexZetaMath.powers(n, s, precision);
+        for (int k = 1; k < n; k++)
+        {
+            sum = h.add(sum, power[k]);
+        }
         Apint one = ApfloatHelperShim.ONES[radix],
               two = new Apint(2, radix),
-              four = new Apint(4, radix);
-        // 1 - 2^(1 - s) is (s - 1) log(2) to the first order: the digits which the difference loses, twice for its square
-        double logS12 = ApfloatMath.log(ApcomplexMath.abs(s.subtract(one)).precision(doublePrecision)).doubleValue() + Math.log(Math.log(2));
-        long workingPrecision = ApfloatHelperShim.extendPrecision(precision, extraPrecision + (long) Math.ceil(Math.max(0.0, -2.0 * logS12 / Math.log(radix))));
-        s = ApfloatHelperShim.ensurePrecision(s, workingPrecision);
-        double t = Math.abs(s.imag().doubleValue());
-        // some terms more than for the function: the terms of the derivative have the logarithm as a factor
-        long n = (long) ((workingPrecision * Math.log(radix) + t * Math.PI / 2 + Math.log(1 + 2 * t) - 2 * logS12) / Math.log(3 + Math.sqrt(8))) + 4,
-             n2 = Util.multiplyExact(n, 2);
-        Apfloat denominator = ApfloatMath.gamma(new Apint(n2 + 1, radix).precision(workingPrecision)),
-                numerator = new Apint(n, radix).multiply(denominator).multiply(ApfloatMath.pow(four.precision(workingPrecision), n)),
-                d = Apfloat.ZERO;
-        Apcomplex sum = Apcomplex.ZERO,
-                  derivativeSum = Apcomplex.ZERO;
-        for (long k = n; k > 0; k--)
+              bigN = new Apint(n, radix);
+        // N^(1-s) / (s-1) + N^(-s) / 2
+        sum = h.add(sum, h.divide(h.multiply(power[n], bigN), h.subtract(s, one)));
+        sum = h.add(sum, h.divide(power[n], two));
+        // The Bernoulli tail: B(2j) / (2j)! s (s+1) ... (s+2j-2) N^(-s-2j+1)
+        Apcomplex factor = h.divide(h.multiply(s, power[n]), bigN);
+        Apfloat[] b = ApcomplexZetaMath.bernoulliOverFactorial((int) precision + 10, precision, radix);
+        long previous = Long.MAX_VALUE;
+        for (int j = 1; j < b.length; j++)
         {
-            numerator = numerator.divide(new Apint(n + k, radix));
-            d = d.add(numerator.divide(denominator));
-            numerator = numerator.divide(four);
-            denominator = denominator.multiply(new Apint(n - k + 1, radix)).divide(new Apint(2 * k, radix)).divide(new Apint(2 * k - 1, radix));
-            Apcomplex term = ((k & 1) == 0 ? d.negate() : d).multiply(ApcomplexMath.pow(new Apint(k, radix), s.negate()));
-            sum = sum.add(term);
-            if (k > 1)
+            ApfloatHelperShim.checkInterrupted();
+            Apcomplex term = h.multiply(factor, b[j]);
+            sum = h.add(sum, term);
+            if (term.scale() < -precision)
             {
-                derivativeSum = derivativeSum.subtract(term.multiply(ApfloatMath.log(new Apfloat(k, workingPrecision, radix))));
+                return sum;
             }
+            if (term.scale() > previous)
+            {
+                return null;
+            }
+            previous = term.scale();
+            factor = h.divide(h.multiply(h.multiply(factor, h.add(s, new Apint(2 * j - 1, radix))), h.add(s, new Apint(2 * j, radix))),
+                              h.multiply(bigN, bigN));
         }
-        d = d.add(numerator.divide(denominator));
-        // zeta = sum / (d g) with g = 1 - 2^(1 - s) and g' = log(2) 2^(1 - s)
-        Apcomplex power = ApcomplexMath.pow(two.precision(workingPrecision), one.subtract(s)),
-                  g = one.subtract(power),
-                  dg = power.multiply(ApfloatMath.log(two.precision(workingPrecision))),
-                  zeta = sum.divide(d.multiply(g)),
-                  derivative = derivativeSum.multiply(g).subtract(sum.multiply(dg)).divide(d.multiply(g).multiply(g));
-        return new Apcomplex[] { ApfloatHelperShim.limitPrecision(zeta, precision), ApfloatHelperShim.limitPrecision(derivative, precision) };
+        return null;
     }
 
     /**
      * The derivatives of zeta of the orders 0 to <code>order</code> from the alternating series of
      * the eta function: the terms of the derivative of order j carry (-log k)^j, and with
      * zeta = eta / g, g = 1 - 2^(1 - s), the derivatives follow from Leibniz' rule for eta = zeta g,
-     * one order after the other.
+     * one order after the other.<p>
+     *
+     * The series has a value for every s, but the more negative the real part is, the more digits
+     * and terms it takes.
      */
     static Apcomplex[] alternatingDerivatives(Apcomplex s, int order)
     {
@@ -149,51 +167,60 @@ public class ZetaWorkaround
             return result;
         }
         int radix = s.radix();
-        long doublePrecision = getDoublePrecision(radix),
-             extraPrecision = ApfloatHelperShim.getSmallExtraPrecision(radix),
-             precision = s.precision();
+        long precision = s.precision();
         Apint one = ApfloatHelperShim.ONES[radix],
-              two = new Apint(2, radix),
-              four = new Apint(4, radix);
-        double logS12 = ApfloatMath.log(ApcomplexMath.abs(s.subtract(one)).precision(doublePrecision)).doubleValue() + Math.log(Math.log(2));
-        // a division by g for every order, and the logarithms of the terms to the power of the order
-        double estimate = (precision * Math.log(radix)) / Math.log(3 + Math.sqrt(8)) + 4;
-        double logTerms = order * Math.log(1 + Math.log(Math.max(2.0, estimate)));
-        long workingPrecision = ApfloatHelperShim.extendPrecision(precision, extraPrecision + (long) Math.ceil((Math.max(0.0, -(order + 1) * logS12) + logTerms) / Math.log(radix)));
-        s = ApfloatHelperShim.ensurePrecision(s, workingPrecision);
-        double t = Math.abs(s.imag().doubleValue());
-        long n = (long) ((workingPrecision * Math.log(radix) + t * Math.PI / 2 + Math.log(1 + 2 * t) - (order + 1) * logS12) / Math.log(3 + Math.sqrt(8))) + 4,
-             n2 = Util.multiplyExact(n, 2);
-        Apfloat denominator = ApfloatMath.gamma(new Apint(n2 + 1, radix).precision(workingPrecision)),
-                numerator = new Apint(n, radix).multiply(denominator).multiply(ApfloatMath.pow(four.precision(workingPrecision), n)),
-                d = Apfloat.ZERO;
-        Apcomplex[] sums = new Apcomplex[order + 1];
-        java.util.Arrays.fill(sums, Apcomplex.ZERO);
-        for (long k = n; k > 0; k--)
+              two = new Apint(2, radix);
+        double logRadix = Math.log(radix),
+               t = s.imag().doubleValue(),
+               left = Math.max(0.0, -s.real().doubleValue()),
+               // The error of the derivatives is the one of the function on a circle of radius 1 around s, times the factorial
+               radius = (order > 0 ? 1.0 : 0.0),
+               leftOnCircle = Math.max(0.0, radius - s.real().doubleValue());
+        // The bound of the error relative to (3 + sqrt(8))^-n: 1 / |gamma(s)|, and 4^-s left of 0
+        double bound = (t + radius) * Math.PI / 2.0 + Math.log(1.0 + 2.0 * (t + radius)) + leftOnCircle * Math.log(4.0) + 5.0;
+        if (leftOnCircle > 0.0)
         {
-            numerator = numerator.divide(new Apint(n + k, radix));
-            d = d.add(numerator.divide(denominator));
-            numerator = numerator.divide(four);
-            denominator = denominator.multiply(new Apint(n - k + 1, radix)).divide(new Apint(2 * k, radix)).divide(new Apint(2 * k - 1, radix));
-            Apcomplex term = ((k & 1) == 0 ? d.negate() : d).multiply(ApcomplexMath.pow(new Apint(k, radix), s.negate()));
-            sums[0] = sums[0].add(term);
-            if (k > 1)
-            {
-                Apfloat minusLog = ApfloatMath.log(new Apfloat(k, workingPrecision, radix)).negate();
-                for (int j = 1; j <= order; j++)
-                {
-                    term = term.multiply(minusLog);
-                    sums[j] = sums[j].add(term);
-                }
-            }
+            bound += (leftOnCircle + 0.5) * Math.log(1.0 + leftOnCircle + t + radius);
         }
-        d = d.add(numerator.divide(denominator));
+        for (int j = 2; j <= order; j++)
+        {
+            bound += Math.log(j);
+        }
+        // A division by g for every order
+        long extraPrecision = 5 + (order + 1) * lostDigits(s);
+        // The terms with the logarithms to the power of the order, and with a positive power of k left of 0
+        double estimate = ApcomplexZetaMath.borweinTerms((precision + extraPrecision) * logRadix + bound) + 10.0;
+        for (int i = 0; i < 3; i++)
+        {
+            estimate = ApcomplexZetaMath.borweinTerms((precision + extraPrecision) * logRadix + largestTerm(estimate, left, order) + bound) + 10.0;
+        }
+        long workingPrecision = ApfloatHelperShim.extendPrecision(precision, extraPrecision + (long) Math.ceil(largestTerm(estimate, left, order) / logRadix));
+        if (estimate + left > Integer.MAX_VALUE - 10)
+        {
+            throw new ArithmeticException("The alternating series of zeta has too many terms");
+        }
+        int n = (int) Math.ceil(Math.max(estimate, left + 2.0));
+        s = ApfloatHelperShim.ensurePrecision(s, workingPrecision);
+        Apfloat[] d = ApcomplexZetaMath.borweinCoefficients(n, workingPrecision, radix);
+        Apcomplex[] term = ApcomplexZetaMath.powers(n, s, workingPrecision),
+                    eta = new Apcomplex[order + 1];
+        eta[0] = ApcomplexZetaMath.borweinSum(d, term);
+        // The digits of 1 - s in front of the decimal point are no digits of 2^(1 - s)
+        long logPrecision = workingPrecision + Math.max(0, s.scale());
+        ApcomplexZetaMath.Primes primes = ApcomplexZetaMath.primes(order > 0 ? n : 2, logPrecision, radix);
+        for (int j = 1; j <= order; j++)
+        {
+            for (int k = 1; k <= n; k++)
+            {
+                term[k] = term[k].multiply(primes.log(k).negate().precision(workingPrecision));
+            }
+            eta[j] = ApcomplexZetaMath.borweinSum(d, term);
+        }
         // g = 1 - 2^(1 - s), g^(i) = -(-log 2)^i 2^(1 - s) for i >= 1
-        Apcomplex power = ApcomplexMath.pow(two.precision(workingPrecision), one.subtract(s));
-        Apfloat minusLog2 = ApfloatMath.log(two.precision(workingPrecision)).negate();
+        Apfloat minusLog2 = primes.log(2).negate();
+        Apcomplex derivativeOfPower = ApfloatFastExpLog.exp(s.precision(logPrecision).subtract(one).multiply(minusLog2), workingPrecision);
         Apcomplex[] g = new Apcomplex[order + 1];
-        g[0] = one.subtract(power);
-        Apcomplex derivativeOfPower = power;
+        g[0] = one.subtract(derivativeOfPower);
         for (int i = 1; i <= order; i++)
         {
             derivativeOfPower = derivativeOfPower.multiply(minusLog2);
@@ -202,15 +229,20 @@ public class ZetaWorkaround
         Apcomplex[] zeta = new Apcomplex[order + 1];
         for (int m = 0; m <= order; m++)
         {
-            Apcomplex eta = sums[m].divide(d);
+            Apcomplex sum = eta[m];
             // C(m, j) as an exact integer: the integer division is exact
             Apint binomial = one;
             for (int j = 0; j < m; j++)
             {
-                eta = eta.subtract(binomial.multiply(zeta[j]).multiply(g[m - j]));
+                sum = sum.subtract(binomial.multiply(zeta[j]).multiply(g[m - j]));
                 binomial = binomial.multiply(new Apint(m - j, radix)).divide(new Apint(j + 1, radix));
             }
-            zeta[m] = eta.divide(g[0]);
+            zeta[m] = sum.divide(g[0]);
+        }
+        if (s.imag().signum() == 0 && s.real().compareTo(one) > 0 && zeta[0].real().compareTo(one) < 0)
+        {
+            // For a large s the rounding errors make it just less than 1
+            zeta[0] = new Apfloat(1, workingPrecision, radix);
         }
         for (int m = 0; m <= order; m++)
         {
@@ -219,12 +251,42 @@ public class ZetaWorkaround
         return zeta;
     }
 
-    // The package-private ApfloatHelper.getDoublePrecision()
-    private static long getDoublePrecision(int radix)
+    // The logarithm of a bound of log(k)^order k^left for k <= n
+    private static double largestTerm(double n, double left, int order)
     {
-        return (long) Math.ceil(Math.log(2) * 53 / Math.log(radix));
+        return left * Math.log(n) + order * Math.log(1.0 + Math.log(n));
     }
 
-    // Below this distance to the pole (as a power of the radix) the sum of this class is used
-    private static final long NEAR_POLE_SCALE = 8;
+    // The number of digits which 1 - 2^(1 - s) loses next to one of its zeros 1 + 2 pi i k / log(2)
+    private static long lostDigits(Apcomplex s)
+    {
+        int radix = s.radix();
+        Apint one = ApfloatHelperShim.ONES[radix],
+              two = new Apint(2, radix);
+        Apcomplex difference = s.subtract(one);
+        if (difference.isZero())
+        {
+            throw new ArithmeticException("Zeta of one");
+        }
+        double real = difference.real().doubleValue();
+        if (Math.abs(real) > 0.1)
+        {
+            return 0;
+        }
+        long precision = s.precision(),
+             scale = Math.max(0, s.scale());
+        for (long digits = 20; ; digits = Math.min(2 * digits, precision + 10))
+        {
+            Apfloat log2 = ApfloatMath.log(new Apfloat(2, digits + scale, radix));
+            Apcomplex g = one.subtract(ApfloatFastExpLog.exp(ApfloatHelperShim.ensurePrecision(difference, digits + scale).multiply(log2).negate(), digits));
+            if (!g.isZero() && g.scale() > 5 - digits)
+            {
+                return Math.max(0, 1 - g.scale());
+            }
+            if (digits >= precision + 10)
+            {
+                throw new LossOfPrecisionException("Complete loss of accurate digits");
+            }
+        }
+    }
 }

@@ -25,6 +25,7 @@ import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.IntervalSym;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.INumber;
@@ -697,11 +698,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         && evaledExpr.size() > 1) {
       if (limitValue.isInfinity() || limitValue.isNegativeInfinity()) {
         IExpr temp = evalReplaceAll(evaledExpr, data, engine);
-        if (temp.isNumericFunction(true)) {
+        if (temp.isNumericFunction(true) && temp.isFree(S.Piecewise, true)) {
+          // a condition which can't be decided at infinity leaves a Piecewise
           return hit(Strategy.REPLACE_ALL, temp);
         }
         if (evaledExpr.isNumericFunction(data.variable()) && evaledExpr.size() > 1
-            && !evaledExpr.isPlusTimesPower()) {
+            && !evaledExpr.isPlusTimesPower() && !evaledExpr.isAST(S.Piecewise)) {
           temp = limitNumericFunctionArgs((IAST) evaledExpr, data, engine);
           if (temp.isPresent()) {
             return hit(Strategy.NUMERIC_FUNCTION_ARGS, temp);
@@ -1390,6 +1392,25 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Whether the limits from both sides are equal. Finite limits can have the same value in different
+   * forms, like <code>5*(1-x)</code> and <code>-5*(-1+x)</code>.
+   */
+  static boolean isSameLimit(IExpr below, IExpr above, EvalEngine engine) {
+    if (below.equals(above)) {
+      return true;
+    }
+    if (!isFiniteForm(below) || !isFiniteForm(above)) {
+      return false;
+    }
+    return engine.evalQuiet(F.Subtract(below, above)).isPossibleZero(true);
+  }
+
+  private static boolean isFiniteForm(IExpr value) {
+    return value.isFree(x -> x.isDirectedInfinity() || x.isIndeterminate() || x.isInterval()
+        || x.isIntervalData(), true);
+  }
+
+  /**
    * <p>
    * Evaluate the limit of a function by evaluating the separate directions
    * <code>({@link Direction#FROM_BELOW}, {@link Direction#FROM_ABOVE}</code> for the arguments and
@@ -1416,7 +1437,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    if (limitAbove.equals(limitBelow)) {
+    if (isSameLimit(limitBelow, limitAbove, engine)) {
       if (!limitAbove.isFree(x -> x.isInterval() || x.isIntervalData(), true)) {
         return S.Indeterminate;
       }
@@ -2523,6 +2544,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         }
       }
 
+      // HypergeometricPFQ of an argument z -> -Infinity in a product: its leading term
+      if ((limit.isInfinity() || limit.isNegativeInfinity())
+          && function.has(y -> y.isAST(S.HypergeometricPFQ, 4) && !y.isFree(symbol), true)) {
+        IExpr leading = hypergeometricPFQAtInfinity(function, rule, engine);
+        if (leading.isPresent()) {
+          function = leading;
+        }
+      }
+
       // The incomplete Gamma(a,g) where g -> 0 or g -> Infinity, also along the imaginary axis:
       // the antiderivatives of x^p*Sin(x^n) and x^p*E^(-a*x^n) are of this form, and their limits
       // at both ends of the range are what a definite integral is made of.
@@ -3059,7 +3089,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         // (they behave like damped sinusoids, but the damping goes to 0, not to a finite value).
         // Struve functions StruveH and StruveL: similar oscillatory behaviour to Bessel
         if (id == ID.BesselJ || id == ID.BesselY || id == ID.StruveH || id == ID.StruveL) {
-          if (expr.argSize() == 2) {
+          // StruveH(n, x) of a number n >= 1 tends to 2/Pi or to Infinity, the oscillating part to 0
+          if (expr.argSize() == 2 && !(id == ID.StruveH && expr.first().isRational()
+              && !((IRational) expr.first()).isLT(F.C1))) {
             IAST ast = (IAST) expr;
             IExpr arg = ast.arg2(); // second argument is the variable argument
             IExpr argLim = evalLimitQuiet(arg,
@@ -3545,80 +3577,261 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return head; // Equal and Unequal are symmetric
   }
 
-  private static IExpr piecewiseLimit(final IAST piecwiseAST, LimitData data, EvalEngine engine) {
+  /**
+   * The limit of a <code>Piecewise</code>: the limit of the piece which governs the neighbourhood of
+   * the limit point on the approached side. For a two-sided limit both sides have to agree.
+   */
+  private static @AllowNIL IExpr piecewiseLimit(final IAST piecewiseAST, LimitData data,
+      EvalEngine engine) {
     IExpr limit = data.limitValue();
-    IExpr variable = data.variable();
-    if (limit.isReal()) {
-      int[] piecewiseDimension = piecwiseAST.isPiecewise();
-      if (piecewiseDimension != null && piecewiseDimension[0] > 0) {
-        IAST matrixOfValueConditionPairs = (IAST) piecwiseAST.first();
-        IExpr defaultPiecewiseValue = piecwiseAST.second();
-        IExpr limitFromBelow = F.NIL;
-        IExpr limitFromAbove = F.NIL;
-        for (int i = 0; i < piecewiseDimension[0]; i++) {
-          IAST row = matrixOfValueConditionPairs.getAST(i + 1);
-          IExpr arg1Result = row.arg1();
-          IExpr arg2Comparison = row.arg2();
+    int[] dimension = piecewiseAST.isPiecewise();
+    if (dimension == null || dimension[0] <= 0) {
+      return F.NIL;
+    }
+    if (limit.isInfinity() || limit.isNegativeInfinity()) {
+      return piecesLimitAtInfinity(piecewiseAST, data, engine);
+    }
+    if (!limit.isReal() && !limit.isRealResult()) {
+      return F.NIL;
+    }
+    if (data.direction() != Direction.TWO_SIDED) {
+      return pieceLimit(piecewiseAST, data, data.direction(), engine);
+    }
+    IExpr below = pieceLimit(piecewiseAST, data, Direction.FROM_BELOW, engine);
+    if (below.isNIL()) {
+      return F.NIL;
+    }
+    IExpr above = pieceLimit(piecewiseAST, data, Direction.FROM_ABOVE, engine);
+    if (above.isNIL()) {
+      return F.NIL;
+    }
+    return isSameLimit(below, above, engine) ? below : S.Indeterminate;
+  }
 
-          IExpr tempComparison;
-          if (data.direction == Direction.FROM_BELOW //
-              || data.direction == Direction.TWO_SIDED) {
-            tempComparison =
-                boundaryCondition(arg2Comparison, variable, limit, Direction.FROM_BELOW);
-            IExpr temp = engine.evaluate(F.xreplace(tempComparison, variable, limit));
-            if (temp.isTrue()) {
-              temp = engine.evaluate(F.xreplace(arg1Result, variable, limit));
-              if (limitFromBelow.isPresent() && !limitFromBelow.equals(temp)) {
-                return S.Indeterminate;
-              }
-              limitFromBelow = temp;
-            } else if (!temp.isFalse()) {
-              return F.NIL;
-            }
-          }
+  /**
+   * The limit at infinity of a <code>Piecewise</code>. A condition like <code>Sin(x)&gt;0</code>
+   * becomes true and false again and again: the limit exists if all the pieces which can be reached
+   * have the same one, and doesn't exist if the piece differs from all the later ones.
+   *
+   * @return {@link F#NIL} if a condition can't be decided
+   */
+  private static @AllowNIL IExpr piecesLimitAtInfinity(IAST piecewiseAST, LimitData data,
+      EvalEngine engine) {
+    // the pieces of the conditions which hold again and again
+    final IASTAppendable conditions = F.ListAlloc();
+    final IASTAppendable limits = F.ListAlloc();
+    IExpr last = piecewiseAST.second();
+    for (IExpr row : (IAST) piecewiseAST.first()) {
+      final IExpr condition = row.second();
+      IExpr holds;
+      if (conditions.contains(engine.evaluate(F.Not(condition)))) {
+        // one of the two complementary conditions always holds
+        holds = S.True;
+      } else if (isPolynomialCondition(condition, data.variable())) {
+        holds = engine.evalQuiet(F.xreplace(condition, data.variable(), data.limitValue()));
+      } else {
+        // a condition like Sin(x)>0 has no value at infinity
+        holds = circularCondition(condition, data.variable(), engine);
+      }
+      if (holds.isIndeterminate()) {
+        conditions.append(condition);
+        limits.append(evalLimitQuiet(row.first(), data));
+      } else if (holds.isTrue()) {
+        last = row.first();
+        break;
+      } else if (!holds.isFalse()) {
+        return F.NIL;
+      }
+    }
+    final IExpr limit = evalLimitQuiet(last, data);
+    if (limits.isEmpty()) {
+      return limit;
+    }
+    limits.append(limit);
+    if (limits.exists(x -> !x.isPresent()) || !limits.isFree(x -> x == S.Limit
+        || x.isIndeterminate() || x.isInterval() || x.isIntervalData(), true)) {
+      return F.NIL;
+    }
+    // the first condition holds again and again, and so does one of the later ones
+    final int same = limits.count(x -> isSameLimit(limits.arg1(), x, engine));
+    return same == limits.argSize() ? limits.arg1() : same == 1 ? S.Indeterminate : F.NIL;
+  }
 
-          if (data.direction == Direction.FROM_ABOVE //
-              || data.direction == Direction.TWO_SIDED) {
-            tempComparison =
-                boundaryCondition(arg2Comparison, variable, limit, Direction.FROM_ABOVE);
-            IExpr temp = engine.evaluate(F.xreplace(tempComparison, variable, limit));
-            if (temp.isTrue()) {
-              temp = engine.evaluate(F.xreplace(arg1Result, variable, limit));
-              if (limitFromAbove.isPresent() && !limitFromAbove.equals(temp)) {
-                return S.Indeterminate;
-              }
-              limitFromAbove = temp;
-            } else if (!temp.isFalse()) {
-              return F.NIL;
-            }
+  /**
+   * An inequality, whose difference of both sides is <code>a+b*Sin(p)</code> or
+   * <code>a+b*Cos(p)</code> with a polynomial <code>p</code> in the variable, for large values of the
+   * variable.
+   *
+   * @return {@link S#True}, {@link S#False}, {@link S#Indeterminate} if both occur for arbitrarily
+   *         large values, or {@link F#NIL} for another condition or a condition which can't be
+   *         decided
+   */
+  private static @AllowNIL IExpr circularCondition(IExpr condition, IExpr variable,
+      EvalEngine engine) {
+    if (!condition.isAST(S.Greater, 3) && !condition.isAST(S.GreaterEqual, 3)
+        && !condition.isAST(S.Less, 3) && !condition.isAST(S.LessEqual, 3)) {
+      return F.NIL;
+    }
+    final boolean greater = condition.isAST(S.Greater) || condition.isAST(S.GreaterEqual);
+    final IExpr difference = engine.evaluate(greater //
+        ? F.Subtract(condition.first(), condition.second())
+        : F.Subtract(condition.second(), condition.first()));
+    final IExpr[] circular = new IExpr[1];
+    difference.has(x -> {
+      if ((x.isSin() || x.isCos()) && !x.isFree(variable)) {
+        circular[0] = x;
+        return true;
+      }
+      return false;
+    }, false);
+    if (circular[0] == null || !circular[0].first().isPolynomial(variable)) {
+      return F.NIL;
+    }
+    final ISymbol t = F.Dummy("t");
+    final IExpr linear = F.xreplace(difference, circular[0], t).eval();
+    final IExpr a = engine.evaluate(F.Coefficient(linear, t, F.C0));
+    final IExpr b = engine.evaluate(F.Coefficient(linear, t, F.C1));
+    if (!a.isRealResult() || !b.isRealResult() || !a.isFree(variable) || !b.isFree(variable)
+        || !engine.evaluate(F.Expand(F.Subtract(linear, F.Plus(a, F.Times(b, t))))).isZero()) {
+      return F.NIL;
+    }
+    if (engine.evalLess(F.Abs(a), F.Abs(b))) {
+      return S.Indeterminate;
+    }
+    if (engine.evalGreater(F.Abs(a), F.Abs(b))) {
+      return F.booleSymbol(a.isPositiveResult());
+    }
+    return F.NIL;
+  }
 
-          }
-        }
+  /** The one-sided limit of the piece which governs the approached side. */
+  private static @AllowNIL IExpr pieceLimit(IAST piecewiseAST, LimitData data, Direction direction,
+      EvalEngine engine) {
+    IExpr piece = governingPiece(piecewiseAST, data, direction, engine);
+    return piece.isPresent()
+        ? evalLimitQuiet(piece,
+            new LimitData(data.variable(), data.limitValue(), data.rule(), direction))
+        : F.NIL;
+  }
 
-        if (data.direction == Direction.FROM_BELOW) {
-          if (limitFromBelow.isPresent()) {
-            return limitFromBelow;
-          }
-          return engine.evaluate(F.xreplace(defaultPiecewiseValue, variable, limit));
-        }
-        if (data.direction == Direction.FROM_ABOVE) {
-          if (limitFromAbove.isPresent()) {
-            return limitFromAbove;
-          }
-          return engine.evaluate(F.xreplace(defaultPiecewiseValue, variable, limit));
-        }
-        if (data.direction == Direction.TWO_SIDED) {
-          if (limitFromBelow.isPresent() && limitFromBelow.equals(limitFromAbove)) {
-            return limitFromBelow;
-          }
-          if (limitFromBelow.isNIL() && limitFromAbove.isNIL()) {
-            return engine.evaluate(F.xreplace(defaultPiecewiseValue, variable, limit));
-          }
-          return S.Indeterminate;
-        }
+  /**
+   * The value of the first piece whose condition holds near the finite limit point on the given
+   * side, or the default value if no condition holds.
+   *
+   * @return {@link F#NIL} if a condition can't be decided
+   */
+  private static @AllowNIL IExpr governingPiece(IAST piecewiseAST, LimitData data,
+      Direction direction, EvalEngine engine) {
+    for (IExpr row : (IAST) piecewiseAST.first()) {
+      IExpr holds = holdsNear(row.second(), data, direction, engine);
+      if (holds.isTrue()) {
+        return row.first();
+      }
+      if (!holds.isFalse()) {
+        return F.NIL;
+      }
+    }
+    return piecewiseAST.second();
+  }
+
+  /**
+   * The truth value of a condition near the finite limit point on the given side.
+   *
+   * @return an expression which is neither {@link S#True} nor {@link S#False} if the condition can't
+   *         be decided
+   */
+  private static IExpr holdsNear(IExpr condition, LimitData data, Direction direction,
+      EvalEngine engine) {
+    final IExpr variable = data.variable();
+    final IExpr limit = data.limitValue();
+    if (condition.isAnd() || condition.isOr() || condition.isNot()) {
+      return engine
+          .evaluate(((IAST) condition).map(x -> holdsNear(x, data, direction, engine), 1));
+    }
+    if (condition.isAST(S.Inequality) && condition.size() >= 4 && condition.argSize() % 2 == 1) {
+      final IAST inequality = (IAST) condition;
+      return holdsNear(F.mapRange(S.And, 0, inequality.argSize() / 2,
+          i -> F.binaryAST2(inequality.get(2 * i + 2), inequality.get(2 * i + 1),
+              inequality.get(2 * i + 3))),
+          data, direction, engine);
+    }
+    if (isOrderRelation(condition) && condition.argSize() > 2) {
+      final IAST chain = (IAST) condition;
+      return holdsNear(F.mapRange(S.And, 1, chain.argSize(),
+          i -> F.binaryAST2(chain.head(), chain.get(i), chain.get(i + 1))), data, direction, engine);
+    }
+    if ((isOrderRelation(condition) || condition.isAST(S.Equal) || condition.isAST(S.Unequal))
+        && condition.argSize() == 2 && !condition.isFree(variable)) {
+      final IExpr difference =
+          engine.evalQuiet(F.Subtract(condition.first(), condition.second()));
+      if (!difference.equals(engine.evaluate(F.Subtract(variable, limit)))
+          && !difference.equals(engine.evaluate(F.Subtract(limit, variable)))
+          && engine.evalQuiet(F.xreplace(difference, variable, limit)).isPossibleZero(true)) {
+        // both sides are equal at the limit point itself
+        final IExpr sign = signNear(difference, data, direction, engine);
+        return sign.isPresent()
+            ? engine.evaluate(F.binaryAST2(condition.head(), sign, F.C0))
+            : S.Indeterminate;
+      }
+    }
+    return engine.evalQuiet(F.xreplace(boundaryCondition(condition, variable, limit, direction),
+        variable, limit));
+  }
+
+  private static boolean isOrderRelation(IExpr condition) {
+    return condition.isAST(S.Greater) || condition.isAST(S.GreaterEqual) || condition.isAST(S.Less)
+        || condition.isAST(S.LessEqual);
+  }
+
+  /** The largest order of a zero whose sign is determined. */
+  private static final int MAX_ZERO_ORDER = 6;
+
+  /**
+   * The sign of a function next to its zero at the finite limit point on the given side, from the
+   * first quotient <code>f(x)/(x-limit)^k</code> with a limit which isn't zero.
+   *
+   * @return {@link F#NIL} if the sign can't be determined
+   */
+  private static @AllowNIL IExpr signNear(IExpr function, LimitData data, Direction direction,
+      EvalEngine engine) {
+    if (function.isZero()) {
+      return F.C0;
+    }
+    final LimitData side =
+        new LimitData(data.variable(), data.limitValue(), data.rule(), direction);
+    final IExpr distance = F.Subtract(data.variable(), data.limitValue());
+    for (int k = 1; k <= MAX_ZERO_ORDER; k++) {
+      engine.checkTimeLimit();
+      final IExpr quotient = evalLimitQuiet(
+          engine.evaluate(F.Times(function, F.Power(distance, F.ZZ(-k)))), side);
+      if (!quotient.isPresent() || !quotient.isFree(S.Limit, true)) {
+        return F.NIL;
+      }
+      final boolean positive = quotient.isInfinity() || quotient.isPositiveResult();
+      if (positive || quotient.isNegativeInfinity() || quotient.isNegativeResult()) {
+        final boolean negativeDistance = direction == Direction.FROM_BELOW && k % 2 == 1;
+        return positive == negativeDistance ? F.CN1 : F.C1;
+      }
+      if (!quotient.isPossibleZero(true)) {
+        return F.NIL;
       }
     }
     return F.NIL;
+  }
+
+  /** Whether a condition is built from comparisons of polynomials in the variable. */
+  private static boolean isPolynomialCondition(IExpr condition, IExpr variable) {
+    if (condition.isFree(variable)) {
+      return true;
+    }
+    if (condition.isAnd() || condition.isOr() || condition.isNot()) {
+      return ((IAST) condition).forAll(x -> isPolynomialCondition(x, variable));
+    }
+    if (condition.isAST(S.Inequality)) {
+      return ((IAST) condition).forAll(x -> x.isBuiltInSymbol() || x.isPolynomial(variable));
+    }
+    return condition.isRelationalBinary()
+        && ((IAST) condition).forAll(x -> x.isPolynomial(variable));
   }
 
   private static IExpr plusLimit(final IAST plusAST, LimitData data, EvalEngine engine) {
@@ -5761,6 +5974,124 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     });
   }
 
+  /**
+   * <code>function</code> with the factors <code>HypergeometricPFQ({a1,...}, {b1,...}, z)</code>,
+   * <code>z -&gt; -Infinity</code>, replaced by their leading term. With <code>a</code> the
+   * smallest of the upper parameters it is
+   *
+   * <pre>
+   * Product(Gamma(bj))*Product(Gamma(ai-a))/(Product(Gamma(ai))*Product(Gamma(bj-a)))*(-z)^(-a)
+   * </pre>
+   *
+   * where the products over the upper parameters leave out <code>a</code>. For <code>p == q</code>
+   * the remaining part is exponentially small; for <code>p == q-1</code> it oscillates with
+   * <code>(-z)^((Sum(ai)-Sum(bj)+1/2)/2)</code>, which must be the smaller one. If one of the upper
+   * parameters is <code>-m</code>, it is the term with <code>z^m</code> of the polynomial.
+   *
+   * @return {@link F#NIL} if there is no such factor
+   */
+  private static @AllowNIL IExpr hypergeometricPFQAtInfinity(IExpr function, IAST rule,
+      EvalEngine engine) {
+    final IExpr x = rule.arg1();
+    final IAST factors = function.isTimes() ? (IAST) function : F.Times(function);
+    IASTAppendable result = F.TimesAlloc(factors.argSize());
+    boolean changed = false;
+    for (IExpr factor : factors) {
+      IExpr base = factor.isPower() && factor.exponent().isFree(x) ? factor.base() : factor;
+      if (!base.isAST(S.HypergeometricPFQ, 4)) {
+        if (!factor.isFree(S.HypergeometricPFQ, true)) {
+          // in a sum the leading terms can cancel out
+          return F.NIL;
+        }
+        result.append(factor);
+        continue;
+      }
+      IExpr leading = leadingTermOfPFQ((IAST) base, x, rule, engine);
+      if (leading.isNIL()) {
+        return F.NIL;
+      }
+      changed = true;
+      result.append(base == factor ? leading : F.Power(leading, factor.exponent()));
+    }
+    return changed ? engine.evaluate(result) : F.NIL;
+  }
+
+  private static @AllowNIL IExpr leadingTermOfPFQ(IAST pfq, IExpr x, IAST rule,
+      EvalEngine engine) {
+    final IExpr z = pfq.arg3();
+    if (!pfq.arg1().isList() || !pfq.arg2().isList() || z.isFree(x)) {
+      return F.NIL;
+    }
+    final IAST upper = (IAST) pfq.arg1();
+    final IAST lower = (IAST) pfq.arg2();
+    final int p = upper.argSize();
+    final int q = lower.argSize();
+    if (p == 0 || (p != q && p != q - 1) || !upper.forAll(IExpr::isRational)
+        || !lower.forAll(IExpr::isRational)) {
+      return F.NIL;
+    }
+    if (lower.exists(bj -> bj.isInteger() && !bj.isPositive())) {
+      return F.NIL;
+    }
+    // with an upper parameter -m the series is a polynomial of degree m
+    IInteger degree = null;
+    for (IExpr ai : upper) {
+      if (ai.isInteger() && !ai.isPositive()
+          && (degree == null || ((IInteger) ai).negate().isLT(degree))) {
+        degree = ((IInteger) ai).negate();
+      }
+    }
+    if (degree != null) {
+      final IInteger m = degree;
+      return F.Times(upper.apply(S.Times).map(ai -> F.Pochhammer(ai, m)),
+          F.Power(lower.apply(S.Times).map(bj -> F.Pochhammer(bj, m)), F.CN1),
+          F.Power(F.Factorial(m), F.CN1), F.Power(F.Expand(z), m));
+    }
+    int minimum = 1;
+    IRational sum = F.C1D2;
+    for (int i = 1; i <= p; i++) {
+      final IRational ai = (IRational) upper.get(i);
+      sum = sum.add(ai);
+      if (ai.isLT((IRational) upper.get(minimum))) {
+        minimum = i;
+      }
+    }
+    for (IExpr bj : lower) {
+      sum = sum.subtract((IRational) bj);
+    }
+    final IRational a = (IRational) upper.get(minimum);
+    IASTAppendable numerator = F.TimesAlloc(p + q);
+    IASTAppendable denominator = F.TimesAlloc(p + q);
+    for (int i = 1; i <= p; i++) {
+      if (i != minimum) {
+        IRational difference = ((IRational) upper.get(i)).subtract(a);
+        if (difference.isZero()) {
+          // the leading term has a logarithm
+          return F.NIL;
+        }
+        numerator.append(F.Gamma(difference));
+        denominator.append(F.Gamma(upper.get(i)));
+      }
+    }
+    for (IExpr bj : lower) {
+      IRational difference = ((IRational) bj).subtract(a);
+      if (difference.isInteger() && !difference.isPositive()) {
+        // the coefficient is 0
+        return F.NIL;
+      }
+      numerator.append(F.Gamma(bj));
+      denominator.append(F.Gamma(difference));
+    }
+    if (p == q - 1 && !sum.multiply(F.C1D2).isLT(a.negate())) {
+      return F.NIL;
+    }
+    if (!engine.evalQuiet(F.Limit(z, rule)).isNegativeInfinity()) {
+      return F.NIL;
+    }
+    return F.Times(numerator, F.Power(denominator, F.CN1),
+        F.Power(F.Expand(F.Negate(z)), F.Negate(a)));
+  }
+
   /** The largest integer difference of two Gamma arguments which is written as a polynomial. */
   private static final int MAX_GAMMA_SHIFT = 64;
 
@@ -7354,6 +7685,37 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         && f.hasEvenRootIn(rule.arg1());
   }
 
+  /**
+   * Whether the assumptions about the limit variable are wrong near the limit point, like
+   * <code>x&gt;0</code> for <code>x-&gt;-Infinity</code>. They are about another <code>x</code>,
+   * outside of the limit.
+   */
+  private static boolean isAssumedElsewhere(IAST rule, Direction direction, IExpr assumptions,
+      EvalEngine engine) {
+    final IExpr x = rule.arg1();
+    if (!assumptions.isAST() || assumptions.isFree(x)) {
+      return false;
+    }
+    final IExpr point = rule.arg2();
+    final IExpr near;
+    if (point.isInfinity()) {
+      near = F.Greater(x, F.Power(F.C10, F.ZZ(100)));
+    } else if (point.isNegativeInfinity()) {
+      near = F.Less(x, F.Negate(F.Power(F.C10, F.ZZ(100))));
+    } else if (point.isRealResult() && point.isNumericFunction(true)) {
+      final IExpr epsilon = F.Power(F.C10, F.ZZ(-100));
+      near = F.And(
+          F.Greater(x, direction == Direction.FROM_ABOVE ? point : F.Subtract(point, epsilon)),
+          F.Less(x, direction == Direction.FROM_BELOW ? point : F.Plus(point, epsilon)));
+    } else {
+      return false;
+    }
+    final IExpr refine =
+        F.ternaryAST3(S.Refine, assumptions, near, F.Rule(S.Assumptions, S.True));
+    return IAssumptions.with((IAssumptions) null, engine, () -> engine.evalQuiet(refine))
+        .isFalse();
+  }
+
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] option,
       final EvalEngine engine, IAST originalAST) {
@@ -7361,7 +7723,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (absDerivative.isPresent()) {
       ast = ast.setAtCopy(1, engine.evaluate(absDerivative));
     }
-    IExpr result = evaluateLimit(ast, option, engine, originalAST);
+    final IAST limit = ast;
+    IExpr result = OptionArgs.withOptionAsGlobal(option[1],
+        () -> evaluateLimit(limit, option, engine, originalAST));
     if (result.isPresent() && !isWellFormedLimitValue(result)) {
       return F.NIL;
     }
@@ -7426,6 +7790,44 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return direction == S.Reals || direction.isReal();
   }
 
+  /**
+   * <code>Limit(f, {x, y, ...} -> {a, b, ...})</code> or <code>Limit(f, {x, y, ...} -> a)</code>.
+   */
+  private static @AllowNIL IExpr jointLimit(IAST ast, IAST rule, IExpr[] option, IAST originalAST,
+      EvalEngine engine) {
+    final IAST variables = (IAST) rule.arg1();
+    final int size = variables.argSize();
+    final IAST points =
+        rule.arg2().isList() ? (IAST) rule.arg2() : F.mapRange(0, size, i -> rule.arg2());
+    if (size == 0 || points.argSize() != size) {
+      // Limit specification `1` is not of the form x->x0.
+      return Errors.printMessage(S.Limit, "lim", F.List(rule), engine);
+    }
+    for (int i = 1; i <= size; i++) {
+      if (!variables.get(i).isSymbol() || variables.indexOf(variables.get(i)) != i) {
+        // `1` is not a valid variable.
+        return Errors.printMessage(S.Limit, "ivar", F.List(variables.get(i)), engine);
+      }
+    }
+    if (size == 1) {
+      IASTMutable limit = originalAST.copy();
+      limit.set(2, F.Rule(variables.arg1(), points.arg1()));
+      return limit;
+    }
+    final IExpr direction = option[0];
+    final int side;
+    if (direction.isOne() || direction.isString("FromBelow")) {
+      side = -1;
+    } else if (direction.isMinusOne() || direction.isString("FromAbove")) {
+      side = 1;
+    } else if (direction == S.Automatic || direction == S.Reals || direction.isString("TwoSided")) {
+      side = 0;
+    } else {
+      return F.NIL;
+    }
+    return JointLimit.limit(ast.arg1(), variables, points, side, engine);
+  }
+
   private @AllowNIL IExpr evaluateLimit(final IAST ast, final IExpr[] option, final EvalEngine engine,
       IAST originalAST) {
 
@@ -7450,6 +7852,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       // Limit specification `1` is not of the form x->x0.
       return Errors.printMessage(S.Limit, "lim", F.List(arg2), engine);
     }
+    if (arg2.first().isList()) {
+      return jointLimit(ast, (IAST) arg2, option, originalAST, engine);
+    }
     IAST rule = (IAST) arg2;
     if (!(rule.arg1().isSymbol())) {
       // `1` is not a valid variable.
@@ -7457,6 +7862,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
     if (arg1.isList()) {
       return arg1.mapThread(ast, 1);
+    }
+    if (arg1.isSparseArray()) {
+      return ((SparseArrayExpr) arg1).map(element -> {
+        IASTMutable limit = originalAST.copy();
+        limit.set(1, element);
+        return engine.evaluate(limit);
+      });
     }
     boolean numericMode = engine.isNumericMode();
     IAssumptions oldAssumptions = engine.getAssumptions();
@@ -7496,18 +7908,17 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       IExpr assumptionOption = option[1];
       // IExpr generateConditionOption = option[2];
 
-      IExpr assumptionExpr = OptionArgs.determineAssumptions(assumptionOption);
-      if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {
-        if (oldAssumptions != null) {
-          engine.setAssumptions(oldAssumptions.copy().addAssumption(assumptionExpr));
-        } else {
-          IAssumptions assumptions =
-              org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr);
-          if (assumptions != null) {
-            engine.setAssumptions(assumptions);
-          }
-        }
+      // the option replaces the assumptions of an enclosing Assuming()
+      final IExpr assumptionExpr = OptionArgs.determineAssumptions(assumptionOption);
+      if (isAssumedElsewhere(rule, direction, assumptionExpr, engine)) {
+        final ISymbol dummy = F.Dummy("t");
+        final IASTMutable limit = originalAST.copy();
+        limit.set(1, F.subst(arg1, rule.arg1(), dummy));
+        limit.set(2, rule.setAtCopy(1, dummy));
+        final IExpr value = engine.evaluate(limit);
+        return value.isFree(dummy) ? value : F.NIL;
       }
+      engine.setAssumptions(IAssumptions.extend(oldAssumptions, assumptionExpr));
 
       IExpr withoutZeros = withoutHiddenZeros(arg1, engine);
       if (withoutZeros != arg1) {
@@ -7839,8 +8250,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             // 0*ExpIntegralE(n, 0) with an unknown order is the 0 which is refused here
             && !(temp.isZero() && hasUndecidedPole(arg1, rule, true, engine))) {
           if (assumptionExpr.isPresent() && assumptionExpr.isAST()
-              && temp.has(t -> t.isAST(S.Sign, 2) || t.isAST(S.Abs, 2), true)) {
-            // the direction Sign(a)/Sign(b) of an infinite limit, decided by the assumptions
+              && ((temp.isTimes() && temp.first().isDirectedInfinity())
+                  || temp.has(t -> t.isAST(S.Sign, 2) || t.isAST(S.Abs, 2), true))) {
+            // the direction Sign(a)/Sign(b) or a*b of an infinite limit, decided by the assumptions
             IExpr refined = engine.evalQuiet(F.Refine(temp, assumptionExpr));
             if (refined.isPresent() && refined.isFree(S.Refine, true)) {
               temp = refined;

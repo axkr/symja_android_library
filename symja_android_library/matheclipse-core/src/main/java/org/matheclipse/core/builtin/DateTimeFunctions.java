@@ -7,6 +7,7 @@ import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.stream.Stream;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
@@ -2517,6 +2518,9 @@ public class DateTimeFunctions {
             : F.stringx(formatDate(now, null, DEFAULT_DATE_TIME_FORMAT));
       }
       IExpr arg1 = ast.arg1();
+      if (arg1 instanceof TimeObjectExpr) {
+        return timeString((TimeObjectExpr) arg1, ast.isAST2() ? ast.arg2() : F.NIL);
+      }
       if (ast.isAST1()) {
         if (arg1.isString()) {
           // a single string argument is a format specification for the current date
@@ -2540,8 +2544,9 @@ public class DateTimeFunctions {
         if (spec == null) {
           return F.NIL;
         }
-        String[] format = spec.dateObject != null && spec.dateObject.getGranularity().isDateOnly()
-            && arg1 instanceof DateObjectExpr ? DEFAULT_DATE_FORMAT : DEFAULT_DATE_TIME_FORMAT;
+        String[] format = arg1 instanceof DateObjectExpr
+            ? defaultFormat(((DateObjectExpr) arg1).getGranularity())
+            : DEFAULT_DATE_TIME_FORMAT;
         return F.stringx(formatDate(spec.instant, spec.dateObject, format));
       }
       // two arguments: date and format
@@ -2557,6 +2562,46 @@ public class DateTimeFunctions {
         return F.stringx(formatDate(spec.instant, spec.dateObject, (IAST) arg2));
       }
       return F.NIL;
+    }
+
+    /** A time of day, by default as precise as the granularity of the time object. */
+    private static @AllowNIL IExpr timeString(TimeObjectExpr time, IExpr format) {
+      LocalDateTime date = LocalDate.of(1900, 1, 1).atTime(time.toData());
+      if (format.isString()) {
+        return F.stringx(formatDate(date, null, new String[] {format.toString()}));
+      }
+      if (format.isList()) {
+        return F.stringx(formatDate(date, null, (IAST) format));
+      }
+      return format.isPresent() ? F.NIL
+          : F.stringx(formatDate(date, null, timeFormat(time.getGranularity())));
+    }
+
+    private static String[] timeFormat(DateGranularity granularity) {
+      switch (granularity) {
+        case HOUR:
+          return new String[] {"Hour12Short", " ", "AMPMLowerCase"};
+        case MINUTE:
+          return new String[] {"Hour24", ":", "Minute"};
+        default:
+          return new String[] {"Hour24", ":", "Minute", ":", "Second"};
+      }
+    }
+
+    /** The format of a date object shows the elements it has. */
+    private static String[] defaultFormat(DateGranularity granularity) {
+      switch (granularity) {
+        case YEAR:
+          return new String[] {"Year"};
+        case MONTH:
+          return new String[] {"MonthNameShort", " ", "Year"};
+        case HOUR:
+        case MINUTE:
+          return Stream.of(DEFAULT_DATE_FORMAT, new String[] {" "}, timeFormat(granularity))
+              .flatMap(Stream::of).toArray(String[]::new);
+        default:
+          return granularity.isDateOnly() ? DEFAULT_DATE_FORMAT : DEFAULT_DATE_TIME_FORMAT;
+      }
     }
 
     /**

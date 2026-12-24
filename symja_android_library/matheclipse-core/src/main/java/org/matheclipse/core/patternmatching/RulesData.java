@@ -1402,7 +1402,8 @@ public final class RulesData implements Serializable {
    * <p>
    * The new rule goes before the first rule it is to be tried before; otherwise it is appended. Of
    * two rules without a run of arguments (<code>__</code>, <code>___</code>) which can match the
-   * same expression, the one with the lower priority value is tried first. A rule with such a run
+   * same expression, the one with the lower priority value is tried first; a definition which isn't
+   * for a built-in function also goes before every more general one. A rule with such a run
    * is tried before another rule only if that one is more general (see {@link RuleGenerality}), so
    * two rules of which neither is more general keep the order of their definitions. An equivalent
    * rule with the same priority is replaced instead.
@@ -1488,6 +1489,12 @@ public final class RulesData implements Serializable {
             || ((PatternMatcher) matcher).isOptionalArgumentRule()));
     if (byGenerality) {
       return RuleGenerality.covers(lhs, newLHS);
+    }
+    if (positional && !RuleGenerality.isBuiltInRule(newLHS)
+        && lhs == matcher.getLHS() && newLHS == newPatternMatcher.getLHS()
+        && RuleGenerality.covers(lhs, newLHS) && !RuleGenerality.covers(newLHS, lhs)) {
+      // f[x_*(a_+b_)] goes before f[x_*y_], whatever their priorities are
+      return true;
     }
     return precedesByPriority(matcher, priority, newLHS, lhsPriority, positional)
         // a conditional rule goes before an unconditional one which matches more
@@ -1609,11 +1616,7 @@ public final class RulesData implements Serializable {
    * if it went in front of it.
    */
   private static boolean comparable(IExpr lhs1, IExpr lhs2) {
-    IExpr lhs = lhs1;
-    while (lhs.isCondition() || lhs.isAST(S.HoldPattern, 2)) {
-      lhs = lhs.first();
-    }
-    if (lhs.topHead().isBuiltInSymbol() && !RuleGenerality.hasOptionsArgument(lhs1)
+    if (RuleGenerality.isBuiltInRule(lhs1) && !RuleGenerality.hasOptionsArgument(lhs1)
         && !RuleGenerality.hasOptionsArgument(lhs2)) {
       return true;
     }

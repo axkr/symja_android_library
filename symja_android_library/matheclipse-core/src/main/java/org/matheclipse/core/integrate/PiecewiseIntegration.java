@@ -121,6 +121,16 @@ public final class PiecewiseIntegration {
       // If(c, a, b) with a condition on x is the piecewise function Piecewise({{a, c}}, b)
       f = engine.evaluate(ifToPiecewise(f, x));
     }
+    if (f.has(e -> isPeriodicStep(e, x), true)) {
+      // Mod(u, m) is u-m*Floor(u/m)
+      f = engine.evaluate(F.subst(f, e -> {
+        if (!isPeriodicStep(e, x)) {
+          return F.NIL;
+        }
+        IExpr floor = F.Floor(F.Divide(e.first(), e.second()));
+        return e.head() == S.Mod ? F.Subtract(e.first(), F.Times(e.second(), floor)) : floor;
+      }));
+    }
     if (!isPiecewiseIn(f, x)) {
       return F.NIL;
     }
@@ -785,6 +795,13 @@ public final class PiecewiseIntegration {
   }
 
   /** Is <code>e</code> an <code>If(c, a, b)</code> whose condition <code>c</code> depends on x? */
+  /** <code>Mod(u, m)</code> or <code>Quotient(u, m)</code> with a real number <code>m</code>. */
+  private static boolean isPeriodicStep(IExpr e, IExpr x) {
+    return e.isAST2() && (e.head() == S.Mod || e.head() == S.Quotient) && !e.first().isFree(x)
+        && e.second().isNumericFunction(true) && e.second().isRealResult()
+        && !e.second().isZero();
+  }
+
   private static boolean isIfIn(IExpr e, IExpr x) {
     return e.isAST(S.If, 4) && !e.first().isFree(x);
   }

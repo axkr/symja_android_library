@@ -7,7 +7,6 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
-import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.RulesData;
@@ -33,8 +32,9 @@ public class NDSolveValue extends AbstractFunctionOptionEvaluator {
   public NDSolveValue() {}
 
   @Override
-  public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
+  public IExpr evaluate(final IAST call, final int argSize, final IExpr[] options,
       final EvalEngine engine, IAST originalAST) {
+    final IAST ast = NDSolve.withoutRegion(NDSolve.withSetOptions(call), engine);
     IExpr target = ast.arg2();
     IExpr range = ast.arg3();
     if (range.isList() && range.argSize() >= 2 && range.first().isSymbol()
@@ -45,6 +45,9 @@ public class NDSolveValue extends AbstractFunctionOptionEvaluator {
       if (unknowns.argSize() > 0) {
         IExpr solution = NDSolve.solve(ast.setAtCopy(2, unknowns), options, engine, true);
         if (solution.isListOfLists() && solution.argSize() >= 1) {
+          if (solution.argSize() > 1) {
+            NDSolve.warnSeveralSolutions(ast, engine);
+          }
           return engine.evaluate(F.ReplaceAll(target, solution.first()));
         }
         return F.NIL;
@@ -119,9 +122,8 @@ public class NDSolveValue extends AbstractFunctionOptionEvaluator {
 
   @Override
   public void setUp(final ISymbol newSymbol) {
-    setOptions(newSymbol, //
-        new IBuiltInSymbol[] {S.Method, S.AccuracyGoal, S.PrecisionGoal, S.DiscreteVariables}, //
-        new IExpr[] {S.Automatic, S.Automatic, S.Automatic, F.CEmptyList});
+    setOptions(newSymbol, NDSolve.OPTION_NAMES, NDSolve.OPTION_DEFAULTS);
+    NDSolve.putMessages(newSymbol);
   }
 
   @Override

@@ -19,10 +19,10 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
-import org.matheclipse.core.numerics.linalg.DiscreteRiccatiRefinement;
 import org.matheclipse.core.numerics.linalg.DiscreteRiccatiSolver;
 import org.matheclipse.core.numerics.linalg.DiscreteRiccatiSolver.NoSolutionException;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
+import org.matheclipse.external.apfloat.ApcomplexRiccatiRefinement;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -225,7 +225,7 @@ public class DiscreteRiccatiSolve extends AbstractFunctionOptionEvaluator {
 
   /**
    * The solution in <code>precision</code> digits by Newton steps from the machine solution, see
-   * {@link DiscreteRiccatiRefinement}. The result has the digits which the steps reached.
+   * {@link ApcomplexRiccatiRefinement}. The result has the digits which the steps reached.
    *
    * @return {@link F#NIL} if the steps don't reach more than machine precision
    */
@@ -256,8 +256,9 @@ public class DiscreteRiccatiSolve extends AbstractFunctionOptionEvaluator {
             : re;
       }
     }
-    DiscreteRiccatiRefinement.Result result = DiscreteRiccatiRefinement.refine(values[0],
-        values[1], values[2], values[3], values[4], seed, precision, GUARD_DIGITS, hermitian);
+    ApcomplexRiccatiRefinement.Result result = ApcomplexRiccatiRefinement.refine(values[0],
+        values[1], values[2], values[3], values[4], seed, precision, GUARD_DIGITS, hermitian,
+        engine::checkTimeLimit);
     if (result == null || result.digits <= ParserConfig.MACHINE_PRECISION) {
       return F.NIL;
     }

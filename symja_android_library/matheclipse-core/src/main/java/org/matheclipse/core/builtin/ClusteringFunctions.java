@@ -63,6 +63,10 @@ public class ClusteringFunctions {
             return vectorDistance(arg1, arg2, engine);
             // CPD-ON
           }
+          if (isNormOfDifference()) {
+            // The first Norm argument should be a scalar, vector or matrix.
+            return Errors.printMessage(S.Norm, "nvm", F.CEmptyList, engine);
+          }
         }
         return F.NIL;
       }
@@ -90,6 +94,11 @@ public class ClusteringFunctions {
     @Override
     public @AllowNIL IExpr scalarDistance(INumber a, INumber b, EvalEngine engine) {
       return F.NIL;
+    }
+
+    /** Whether the distance is a norm of the difference, which empty vectors don't have. */
+    protected boolean isNormOfDifference() {
+      return false;
     }
 
     protected IExpr vectorDistance(IExpr arg1, IExpr arg2, EvalEngine engine) {
@@ -231,10 +240,13 @@ public class ClusteringFunctions {
     @Override
     public IExpr distance(IExpr a, IExpr b, EvalEngine engine) {
       IExpr denominator = engine.evaluate(F.Plus(F.Abs(a), F.Abs(b)));
+      IExpr numerator = F.Abs(F.Subtract(a, b));
       if (denominator.isList() && ((IAST) denominator).exists(x -> x.isZero())) {
-        return F.C0;
+        // both elements are zero: this position contributes nothing
+        IAST summands = ((IAST) denominator).map(x -> x.isZero() ? F.C1 : x);
+        return F.Total(F.Divide(numerator, summands));
       }
-      return F.Total(F.Divide(F.Abs(F.Subtract(a, b)), denominator));
+      return F.Total(F.Divide(numerator, denominator));
     }
 
     /**
@@ -286,6 +298,11 @@ public class ClusteringFunctions {
     @Override
     public double compute(double[] a, double[] b) throws MathIllegalArgumentException {
       return MathArrays.distanceInf(a, b);
+    }
+
+    @Override
+    protected boolean isNormOfDifference() {
+      return true;
     }
 
     @Override
@@ -1462,6 +1479,11 @@ public class ClusteringFunctions {
     static final DistanceMeasure distance =
         // CPD-OFF per-metric closed form
         new org.hipparchus.distance.ManhattanDistance();
+
+    @Override
+    protected boolean isNormOfDifference() {
+      return true;
+    }
 
     @Override
     public double compute(double[] arg0, double[] arg1) throws MathIllegalArgumentException {

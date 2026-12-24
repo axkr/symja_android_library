@@ -2,6 +2,7 @@ package org.matheclipse.core.expression;
 
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.external.apfloat.ApcomplexExpIntegralMath;
+import org.matheclipse.external.apfloat.ApcomplexParts;
 import org.matheclipse.external.apfloat.ApcomplexSignificance;
 import org.matheclipse.external.apfloat.ApcomplexSignificance.Accuracy;
 import org.matheclipse.external.apfloat.HypergeometricUWorkaround;
@@ -46,6 +47,7 @@ import org.matheclipse.core.interfaces.IInexactNumber;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.visit.IVisitor;
@@ -733,6 +735,30 @@ public class ApcomplexNum implements IComplexNum {
     return EvalEngine.getApfloat(calculationValue().precision());
   }
 
+  /**
+   * The helper for an operation with <code>operand</code>. A number with a precision of its own is
+   * calculated with all its digits, also if the engine works with fewer: in
+   * <code>{1.5,2*x}</code> the product keeps the 30 digits of <code>x</code>.
+   */
+  private FixedPrecisionApfloatHelper calculationHelper(final Object operand) {
+    long digits = Apfloat.INFINITE;
+    if (isTracked(this)) {
+      digits = calculationValue().precision();
+    }
+    if (isTracked(operand)) {
+      digits = Math.min(digits, operandValue(operand).precision());
+    }
+    return EvalEngine.widened(calculationHelper(), digits);
+  }
+
+  /** The value of an operand; an exact number is converted with the digits of the helper. */
+  private static Apcomplex operandValue(final Object operand, final FixedPrecisionApfloatHelper h) {
+    return (operand instanceof IRational || operand instanceof IComplex)
+        && h.precision() > EvalEngine.getApfloat().precision()
+            ? ApfloatNum.exactValue((INumber) operand, h)
+            : operandValue(operand);
+  }
+
   private ApcomplexNum(Apcomplex complex) {
     fApcomplex = complex;
   }
@@ -752,7 +778,7 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public INumber abs() {
-    final Apfloat abs = calculationHelper().abs(calculationValue());
+    final Apfloat abs = calculationHelper(null).abs(calculationValue());
     if (fSignificance == TRACKED) {
       if (abs.signum() == 0) {
         return ApfloatNum.zero(accuracy10());
@@ -807,71 +833,49 @@ public class ApcomplexNum implements IComplexNum {
    * the precision. The complex operations of the helper give both parts of a number one accuracy
    * and cut the smaller part off at it: <code>Exp(1000)+I</code> had no imaginary part.
    */
-  private Apcomplex sum(Apcomplex that) {
-    final FixedPrecisionApfloatHelper h = calculationHelper();
+  private Apcomplex sumWith(final Object operand) {
+    final FixedPrecisionApfloatHelper h = calculationHelper(operand);
+    final Apcomplex that = operandValue(operand, h);
     final Apcomplex value = calculationValue();
     return PrecisionLoss.sum(value, that, new Apcomplex(h.add(value.real(), that.real()),
         h.add(value.imag(), that.imag())));
   }
 
   /** The difference to a number; the digits which cancel are reported. */
-  private Apcomplex difference(Apcomplex that) {
-    final FixedPrecisionApfloatHelper h = calculationHelper();
+  private Apcomplex difference(final Object operand) {
+    final FixedPrecisionApfloatHelper h = calculationHelper(operand);
+    final Apcomplex that = operandValue(operand, h);
     final Apcomplex value = calculationValue();
     return PrecisionLoss.sum(value, that, new Apcomplex(h.subtract(value.real(), that.real()),
         h.subtract(value.imag(), that.imag())));
   }
 
-  /** The product with a number, by parts - see {@link #sum(Apcomplex)}. */
-  private Apcomplex product(Apcomplex that) {
-    final FixedPrecisionApfloatHelper h = calculationHelper();
-    final Apfloat a = calculationValue().real();
-    final Apfloat b = calculationValue().imag();
-    final Apfloat c = that.real();
-    final Apfloat d = that.imag();
-    if (d.signum() == 0) {
-      return new Apcomplex(h.multiply(a, c), h.multiply(b, c));
-    }
-    if (b.signum() == 0) {
-      return new Apcomplex(h.multiply(a, c), h.multiply(a, d));
-    }
-    return new Apcomplex(h.subtract(h.multiply(a, c), h.multiply(b, d)),
-        h.add(h.multiply(a, d), h.multiply(b, c)));
+  /** The product with a number, by parts - see {@link #sumWith(Object)}. */
+  private Apcomplex product(final Object operand) {
+    final FixedPrecisionApfloatHelper h = calculationHelper(operand);
+    return ApcomplexParts.product(calculationValue(), operandValue(operand, h), h);
   }
 
-  /** The quotient by a number, by parts - see {@link #sum(Apcomplex)}. */
-  private Apcomplex quotient(Apcomplex that) {
-    final FixedPrecisionApfloatHelper h = calculationHelper();
-    final Apfloat a = calculationValue().real();
-    final Apfloat b = calculationValue().imag();
-    final Apfloat c = that.real();
-    final Apfloat d = that.imag();
-    if (d.signum() == 0) {
-      return new Apcomplex(h.divide(a, c), h.divide(b, c));
-    }
-    if (c.signum() == 0) {
-      // (a+b*I)/(d*I) = b/d - a/d*I
-      return new Apcomplex(h.divide(b, d), h.divide(a, d).negate());
-    }
-    final Apfloat norm = h.add(h.multiply(c, c), h.multiply(d, d));
-    return new Apcomplex(h.divide(h.add(h.multiply(a, c), h.multiply(b, d)), norm),
-        h.divide(h.subtract(h.multiply(b, c), h.multiply(a, d)), norm));
+  /** The quotient by a number, by parts - see {@link #sumWith(Object)}. */
+  private Apcomplex quotient(final Object operand) {
+    final FixedPrecisionApfloatHelper h = calculationHelper(operand);
+    return ApcomplexParts.quotient(calculationValue(), operandValue(operand, h), h);
   }
 
   public ApcomplexNum add(final ApcomplexNum that) {
-    return sumResult(sum(that.calculationValue()), that);
+    return sumResult(sumWith(that), that);
   }
 
   @Override
   public ApcomplexNum add(double value) {
     // add, not divide: this was a copy of divide(double) below, so (6+8i).add(2.0) answered 3+4i
     // instead of 8+8i. IExpr#add(double) is defined as plus(F.num(that)).
-    return sumResult(sum(new Apcomplex(apfloatOf(value))), Double.valueOf(value));
+    return sumResult(sumWith(new Apcomplex(apfloatOf(value))), Double.valueOf(value));
   }
 
   @Override
   public IComplexNum add(final IComplexNum val) {
-    return sumResult(sum(operandValue(val)), val);
+    return sumResult(sumWith(val), val);
   }
 
   @Override
@@ -1307,7 +1311,7 @@ public class ApcomplexNum implements IComplexNum {
   /** @return */
   @Override
   public IComplexNum conjugate() {
-    return sameSignificance(h()::conj);
+    return sameSignificance(Apcomplex::conj);
   }
 
   @Override
@@ -1420,7 +1424,7 @@ public class ApcomplexNum implements IComplexNum {
   }
 
   public ApcomplexNum divide(final ApcomplexNum that) throws ArithmeticException {
-    return quotientResult(quotient(that.calculationValue()), that);
+    return quotientResult(quotient(that), that);
   }
 
   @Override
@@ -1430,7 +1434,7 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public IComplexNum divide(final IComplexNum val) {
-    return quotientResult(quotient(operandValue(val)), val);
+    return quotientResult(quotient(val), val);
   }
 
   @Override
@@ -1441,7 +1445,7 @@ public class ApcomplexNum implements IComplexNum {
       return F.CComplexInfinity;
     }
     if (that instanceof IComplexNum || that instanceof INum) {
-      return quotientResult(quotient(operandValue(that)), that);
+      return quotientResult(quotient(that), that);
     }
     return IComplexNum.super.divide(that);
   }
@@ -1548,6 +1552,7 @@ public class ApcomplexNum implements IComplexNum {
       // an endless loop rather than a wrong answer - UnitStep(-0.8`30 + 1.2`30*I) never returned.
       ApcomplexNum reduced = valueOf(h().valueOf(fApcomplex));
       if (reduced.fApcomplex.precision() < precision) {
+        reduced.fSignificance = fSignificance;
         return reduced;
       }
     }
@@ -2042,7 +2047,7 @@ public class ApcomplexNum implements IComplexNum {
     if (isOne()) {
       return this;
     }
-    return integerPowerResult(calculationHelper().inverseRoot(calculationValue(), 1), -1L);
+    return integerPowerResult(calculationHelper(null).inverseRoot(calculationValue(), 1), -1L);
   }
 
   @Override
@@ -2262,7 +2267,7 @@ public class ApcomplexNum implements IComplexNum {
    * @return
    */
   public ApcomplexNum multiply(final ApcomplexNum that) {
-    return productResult(product(that.calculationValue()), that);
+    return productResult(product(that), that);
   }
 
   @Override
@@ -2272,13 +2277,13 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public IComplexNum multiply(final IComplexNum val) {
-    return productResult(product(operandValue(val)), val);
+    return productResult(product(val), val);
   }
 
   @Override
   public IExpr multiply(final IExpr that) {
     if (that instanceof IComplexNum || that instanceof INum) {
-      return productResult(product(operandValue(that)), that);
+      return productResult(product(that), that);
     }
     return IComplexNum.super.multiply(that);
   }
@@ -2291,7 +2296,7 @@ public class ApcomplexNum implements IComplexNum {
   /** @return */
   @Override
   public ApcomplexNum negate() {
-    return sameSignificance(h()::negate);
+    return sameSignificance(Apcomplex::negate);
   }
 
   @Override
@@ -2307,7 +2312,7 @@ public class ApcomplexNum implements IComplexNum {
   /** @return */
   @Override
   public INumber opposite() {
-    return sameSignificance(h()::negate);
+    return sameSignificance(Apcomplex::negate);
   }
 
   /**
@@ -2324,14 +2329,14 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public IInexactNumber plus(final IInexactNumber that) {
-    return isMachine(that) ? machineResult(sumResult(sum(operandValue(that)), that))
-        : sumResult(sum(operandValue(that)), that);
+    return isMachine(that) ? machineResult(sumResult(sumWith(that), that))
+        : sumResult(sumWith(that), that);
   }
 
   @Override
   public INumber plus(final INumber that) {
-    return isMachine(that) ? machineResult(sumResult(sum(operandValue(that)), that))
-        : sumResult(sum(operandValue(that)), that);
+    return isMachine(that) ? machineResult(sumResult(sumWith(that), that))
+        : sumResult(sumWith(that), that);
   }
 
   /**
@@ -2428,12 +2433,12 @@ public class ApcomplexNum implements IComplexNum {
   private Apcomplex powValue(final Apcomplex exponent, boolean periodic) {
     if (exponent.imag().signum() == 0 && exponent.real().isInteger()
         && exponent.real().scale() <= 18) {
-      return calculationHelper().pow(calculationValue(), exponent.real().longValue());
+      return calculationHelper(null).pow(calculationValue(), exponent.real().longValue());
     }
     if (periodic) {
       periodicPower(fApcomplex, exponent);
     }
-    return calculationHelper().pow(calculationValue(), exponent);
+    return calculationHelper(null).pow(calculationValue(), exponent);
   }
 
   @Override
@@ -2447,7 +2452,7 @@ public class ApcomplexNum implements IComplexNum {
     if (n == (-1)) {
       return inverse();
     }
-    return integerPowerResult(calculationHelper().pow(calculationValue(), n), n);
+    return integerPowerResult(calculationHelper(null).pow(calculationValue(), n), n);
   }
 
   @Override
@@ -2491,7 +2496,7 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public ApcomplexNum reciprocal() {
-    return integerPowerResult(calculationHelper().inverseRoot(calculationValue(), 1), -1L);
+    return integerPowerResult(calculationHelper(null).inverseRoot(calculationValue(), 1), -1L);
   }
 
   @Override
@@ -2590,7 +2595,7 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public IExpr sqrt() {
-    final Apcomplex value = calculationHelper().sqrt(calculationValue());
+    final Apcomplex value = calculationHelper(null).sqrt(calculationValue());
     return carriesErrors(null) && !ApfloatNumbers.isZeroValue(fApcomplex)
         ? valueWithDigits(value,
             ApcomplexSignificance.halfIntegerPower(calculationValue(), accuracy(this), 1L),
@@ -2634,7 +2639,7 @@ public class ApcomplexNum implements IComplexNum {
   }
 
   public ApcomplexNum subtract(final ApcomplexNum that) {
-    return sumResult(difference(that.calculationValue()), that);
+    return sumResult(difference(that), that);
   }
 
   @Override
@@ -2644,13 +2649,13 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public IComplexNum subtract(final IComplexNum val) {
-    return sumResult(difference(operandValue(val)), val);
+    return sumResult(difference(val), val);
   }
 
   @Override
   public IExpr subtract(final IExpr that) {
     if (that instanceof IComplexNum || that instanceof INum) {
-      return sumResult(difference(operandValue(that)), that);
+      return sumResult(difference(that), that);
     }
     return IComplexNum.super.subtract(that);
   }
@@ -2943,17 +2948,17 @@ public class ApcomplexNum implements IComplexNum {
   @Override
   public IInexactNumber times(final IInexactNumber that) {
     return isMachine(that)
-        ? machineResult(productResult(product(operandValue(that)), that),
+        ? machineResult(productResult(product(that), that),
             () -> ApfloatNumbers.wide(fApcomplex).multiply(wide(that)))
-        : productResult(product(operandValue(that)), that);
+        : productResult(product(that), that);
   }
 
   @Override
   public IInexactNumber times(final INumber that) {
     return isMachine(that)
-        ? machineResult(productResult(product(operandValue(that)), that),
+        ? machineResult(productResult(product(that), that),
             () -> ApfloatNumbers.wide(fApcomplex).multiply(wide(that)))
-        : productResult(product(operandValue(that)), that);
+        : productResult(product(that), that);
   }
 
   private static boolean isMachine(final INumber operand) {

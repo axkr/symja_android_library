@@ -3,6 +3,7 @@ package org.matheclipse.core.generic;
 import java.util.ArrayList;
 import org.hipparchus.analysis.MultivariateFunction;
 import org.hipparchus.complex.Complex;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
@@ -32,7 +33,7 @@ public class MultiVariateNumerical implements MultivariateFunction {
       dummyVariables.add(F.Dummy("$" + variable.toString()));
     }
     fDummyVariables = dummyVariables;
-    fFunction = F.subst(function, x -> {
+    fFunction = F.subst(AssignedSymbols.replaceIn(function, variablesList), x -> {
       int indexOf = variablesList.indexOf(x);
       if (indexOf > 0) {
         return fDummyVariables.get(indexOf - 1);

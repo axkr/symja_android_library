@@ -1,12 +1,10 @@
 package org.matheclipse.core.reduce;
 
 import java.math.BigInteger;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import org.apfloat.Apfloat;
-import org.apfloat.ApfloatMath;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
@@ -18,14 +16,11 @@ import org.matheclipse.core.polynomials.longexponent.ExprMonomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 import org.matheclipse.core.polynomials.longexponent.ExprRingFactory;
-import org.matheclipse.external.apfloat.ApfloatPolynomials;
+import org.matheclipse.external.apfloat.ApfloatSparsePolynomialRoots;
 
 /**
  * The real roots of a sparse polynomial: a few terms of a high degree, such as
- * <code>x^10000 - 3*x^7 + 1</code>. Between two real roots of its derivative a polynomial is
- * monotone and has at most one root there; the derivative of <code>x^-e1*p'(x)</code> has one
- * term less, so that the recursion over the terms finds every positive root by bisection in a few
- * steps, whatever the degree. The negative roots are the positive ones of <code>p(-x)</code>.
+ * <code>x^10000 - 3*x^7 + 1</code>. They are found by {@link ApfloatSparsePolynomialRoots}.
  */
 public final class SparseRealRoots {
 
@@ -34,9 +29,6 @@ public final class SparseRealRoots {
 
   /** A root is located to this many digits by default. */
   public static final long DIGITS = 40;
-
-  /** The working precision of the bisection has this many digits more than the roots. */
-  private static final long GUARD_DIGITS = 20;
 
   /** The terms <code>c*x^e</code> of a polynomial with integer coefficients. */
   public static final class Terms {
@@ -112,16 +104,6 @@ public final class SparseRealRoots {
             .multiply(d.pow((int) (degree - exponents[i]))));
       }
       return sum.signum() == 0;
-    }
-
-    private Terms reflected() {
-      BigInteger[] c = coefficients.clone();
-      for (int i = 0; i < c.length; i++) {
-        if ((exponents[i] & 1L) == 1L) {
-          c[i] = c[i].negate();
-        }
-      }
-      return new Terms(exponents, c);
     }
   }
 
@@ -246,79 +228,7 @@ public final class SparseRealRoots {
    * @return <code>null</code> if a root seems to be multiple, which the bisection can't tell
    */
   public static List<Apfloat> nonzeroRealRoots(Terms terms, long digits) {
-    EvalEngine engine = EvalEngine.get();
-    final long precision = Math.max(digits, DIGITS) + GUARD_DIGITS;
-    List<Apfloat> negative = positiveRoots(terms.reflected(), precision, engine);
-    List<Apfloat> positive = positiveRoots(terms, precision, engine);
-    if (negative == null || positive == null) {
-      return null;
-    }
-    List<Apfloat> roots = new ArrayList<>(negative.size() + positive.size());
-    for (int i = negative.size() - 1; i >= 0; i--) {
-      roots.add(negative.get(i).negate());
-    }
-    roots.addAll(positive);
-    return roots;
+    return ApfloatSparsePolynomialRoots.nonzeroRoots(terms.exponents, terms.coefficients,
+        Math.max(digits, DIGITS), EvalEngine.get()::checkTimeLimit);
   }
-
-  /** The distinct positive roots in ascending order, or <code>null</code>. */
-  private static List<Apfloat> positiveRoots(Terms terms, long precision,
-      EvalEngine engine) {
-    final int m = terms.size();
-    // without the factor x^e0, which is positive for x > 0
-    long[] e = new long[m];
-    for (int i = 0; i < m; i++) {
-      e[i] = terms.exponents[i] - terms.exponents[0];
-    }
-    BigInteger[] c = terms.coefficients;
-    List<Apfloat> roots = new ArrayList<>();
-    if (m == 1) {
-      return roots;
-    }
-    if (m == 2) {
-      // c0 + c1*x^e1 == 0
-      if (c[0].signum() == c[1].signum()) {
-        return roots;
-      }
-      Apfloat ratio = new Apfloat(c[0].abs(), precision).divide(new Apfloat(c[1].abs(), precision));
-      roots.add(ApfloatMath.pow(ratio, new Apfloat(1, precision).divide(new Apfloat(e[1]))));
-      return roots;
-    }
-    // the critical points: the roots of x^(1-e1)*p'(x), which has one term less
-    long[] de = new long[m - 1];
-    BigInteger[] dc = new BigInteger[m - 1];
-    for (int i = 1; i < m; i++) {
-      de[i - 1] = e[i] - e[1];
-      dc[i - 1] = c[i].multiply(BigInteger.valueOf(e[i]));
-    }
-    List<Apfloat> critical = positiveRoots(new Terms(de, dc), precision, engine);
-    if (critical == null) {
-      return null;
-    }
-    Apfloat bound = ApfloatPolynomials.cauchyBound(c, precision);
-    List<Apfloat> points = new ArrayList<>(critical.size() + 2);
-    points.add(Apfloat.ZERO);
-    for (Apfloat point : critical) {
-      if (point.compareTo(bound) < 0) {
-        points.add(point);
-      }
-    }
-    points.add(bound);
-    int previousSign = c[0].signum();
-    for (int i = 1; i < points.size(); i++) {
-      engine.checkTimeLimit();
-      Apfloat b = points.get(i);
-      int sign = ApfloatPolynomials.sign(e, c, b, i < points.size() - 1, precision);
-      if (sign == 2) {
-        // a value at a critical point which is zero within the working precision: a multiple root
-        return null;
-      }
-      if (previousSign * sign < 0) {
-        roots.add(ApfloatPolynomials.bisect(e, c, points.get(i - 1), b, previousSign, precision, GUARD_DIGITS));
-      }
-      previousSign = sign;
-    }
-    return roots;
-  }
-
 }

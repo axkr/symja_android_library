@@ -1,5 +1,9 @@
 package org.matheclipse.external.apfloat;
 
+import static org.matheclipse.external.apfloat.ApfloatNumbers.magnitude;
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isZero;
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isReal;
+
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,8 +41,8 @@ import org.apfloat.FixedPrecisionApfloatHelper;
  * <p>
  * The characteristic exponent comes from the monodromy of the equation,
  * <code>Cos(Pi*nu) == 2*y1(Pi/2)*y2'(Pi/2) - 1</code>, with the basic solutions <code>y1</code>
- * (<code>y(0)==1, y'(0)==0</code>) and <code>y2</code> (<code>y(0)==0, y'(0)==1</code>) integrated
- * by Taylor steps. <code>ArcCos</code> loses half of the digits next to an integer exponent, so
+ * (<code>y(0)==1, y'(0)==0</code>) and <code>y2</code> (<code>y(0)==0, y'(0)==1</code>) summed as
+ * power series in <code>Sin(z)</code>, whose coefficients have a three term recurrence. <code>ArcCos</code> loses half of the digits next to an integer exponent, so
  * this stage runs at twice the working precision. The coefficients follow from the three term
  * recurrence <code>(a-(nu+2*k)^2)*c(k) == q*(c(k-1)+c(k+1))</code>, whose minimal solution is
  * reached by backward recurrence from both ends. The exponent is only fixed up to an even
@@ -69,6 +73,9 @@ final class MathieuFunctionHelper
 
     /** Most digits added for the cancellation of the series off the real axis. */
     private static final long MAX_EXTRA_DIGITS = 1000;
+
+    /** Largest <code>Sqrt(|a|+2*|q|)</code> of the basic solutions, whose series lose half as many digits. */
+    private static final double MAX_RATE = 1.0e5;
 
     /** Most coefficients of the series on one side. */
     private static final int MAX_COEFFICIENTS = 200000;
@@ -177,9 +184,7 @@ final class MathieuFunctionHelper
 
     /**
      * The Floquet solution, if it has the function: at a characteristic value of <code>MathieuC</code> there is no odd
-     * periodic solution, and at one of <code>MathieuS</code> no even one. (Mathematica gives a value there which is not
-     * consistent with its own derivative - <code>MathieuS[MathieuCharacteristicA[2, 3/2], 3/2, z]</code> and
-     * <code>MathieuSPrime</code> of it - so none is given here.)
+     * periodic solution, and at one of <code>MathieuS</code> no even one.
      *
      * @throws ArithmeticException if it does not have the function
      */
@@ -316,20 +321,31 @@ final class MathieuFunctionHelper
 
     /**
      * Next to the origin <code>MathieuS</code> is the small difference of <code>f(z)</code> and
-     * <code>f(-z)</code>; one Taylor step from the origin has no such cancellation.
+     * <code>f(-z)</code>; the power series at the origin has no such cancellation.
      */
     private static Apcomplex fromBasicSolutions(Kind kind, Floquet floquet, Apcomplex a, Apcomplex q,
             Apcomplex z, FixedPrecisionApfloatHelper h)
     {
         final boolean even = kind == Kind.C || kind == Kind.C_PRIME;
-        Apcomplex[] y = even ? new Apcomplex[] {one(h), Apcomplex.ZERO}
-                : new Apcomplex[] {Apcomplex.ZERO, one(h)};
-        y = taylorStep(a, q, Apcomplex.ZERO, z, y, h);
-        if (y == null)
+        if (isZero(z))
         {
-            return null;
+            return kind == Kind.C ? floquet.valueC : kind == Kind.S_PRIME ? floquet.slopeS : Apcomplex.ZERO;
         }
-        Apcomplex value = (kind == Kind.C || kind == Kind.S) ? y[0] : y[1];
+        Apcomplex sin = h.sin(z);
+        BasicSolution y = new BasicSolution(even, a, q, h.multiply(sin, sin), h);
+        Apcomplex value;
+        if (kind == Kind.C)
+        {
+            value = y.sum;
+        }
+        else if (kind == Kind.S)
+        {
+            value = h.multiply(sin, y.sum);
+        }
+        else
+        {
+            value = h.multiply(h.cos(z), even ? h.divide(y.weightedSum, sin) : y.weightedSum);
+        }
         return h.multiply(even ? floquet.valueC : floquet.slopeS, value);
     }
 
@@ -387,18 +403,7 @@ final class MathieuFunctionHelper
         // past Sqrt(|q|) indices the recurrence is dominated by (2*k)^2 and c(k) decays like
         // q^k/(4^k*k!^2)
         final double qSize = Math.max(1.0, magnitude(q));
-        int m = 0;
-        double digits = 0.0;
-        while (digits < precision + 2 * GUARD_DIGITS)
-        {
-            m++;
-            digits += Math.max(0.0, Math.log10(4.0 * m * m / qSize) - level);
-            if (m > MAX_COEFFICIENTS)
-            {
-                throw new ArithmeticException("Mathieu series needs too many coefficients");
-            }
-        }
-        int n = (int) Math.ceil(Math.sqrt(qSize)) + m;
+        int n = (int) Math.ceil(Math.sqrt(qSize)) + decayLength(qSize, precision, level);
         // the coefficients rise again at the index with the opposite frequency, k == -nu, which
         // matters next to an integer exponent and is out of reach of the precision beyond 2*n
         double mirror = Math.abs(nu.real().doubleValue());
@@ -421,7 +426,7 @@ final class MathieuFunctionHelper
             r = h.divide(q, h.subtract(v(a, nu, k, h), h.multiply(q, r)));
             ratio[n + k] = r;
         }
-        checkInterrupt();
+        ApfloatHelperShim.checkInterrupted();
 
         Apcomplex[] c = new Apcomplex[2 * n + 1];
         c[n] = one(h);
@@ -446,8 +451,8 @@ final class MathieuFunctionHelper
         }
         Apfloat size = h.sqrt(norm);
         // At a characteristic value the Floquet solution is periodic and even (MathieuC) or odd (MathieuS): the other function
-        // vanishes identically, as its value or slope at 0 shows - an even solution with C(0) == 0 is zero. Mathematica then
-        // takes the periodic solution with the normalization of DLMF 28.2(vi), Sum(Abs(c(k))^2) == 1/2, which is 1/Sqrt(2) of the
+        // vanishes identically, as its value or slope at 0 shows - an even solution with C(0) == 0 is zero. The
+        // periodic solution is taken with the normalization of DLMF 28.2(vi), Sum(Abs(c(k))^2) == 1/2, which is 1/Sqrt(2) of the
         // Floquet solution next to it, and decides the phase by the function which is there
         // a characteristic value known to the precision leaves the other solution at about the square root of the precision
         // (it grows like Sqrt(a - a(r))): a double value of a(r) leaves 1e-8
@@ -497,6 +502,25 @@ final class MathieuFunctionHelper
             }
         }
         return new Floquet(nu, c, n, valueC, slopeS, 0);
+    }
+
+    /**
+     * The number of steps in which <code>q^k/(4^k*k!^2)</code>, times <code>10^(level*k)</code>, falls by the precision and some more digits.
+     */
+    static int decayLength(double qSize, long precision, int level)
+    {
+        int m = 0;
+        double digits = 0.0;
+        while (digits < precision + 2 * GUARD_DIGITS)
+        {
+            m++;
+            digits += Math.max(0.0, Math.log10(4.0 * m * m / qSize) - level);
+            if (m > MAX_COEFFICIENTS)
+            {
+                throw new ArithmeticException("Mathieu series needs too many coefficients");
+            }
+        }
+        return m;
     }
 
     /**
@@ -559,9 +583,8 @@ final class MathieuFunctionHelper
 
     /**
      * The exponent next to <code>Sqrt(a)</code> for an <code>a</code> far above <code>q</code>, or
-     * <code>null</code> to leave it to the monodromy - whose integration takes
-     * <code>Sqrt(|a|)</code> steps, and whose <code>ArcCos</code> has lost the digits of an
-     * exponent this large.
+     * <code>null</code> to leave it to the monodromy, whose power series lose digits in proportion to
+     * <code>Sqrt(|a|)</code>.
      *
      * <p>
      * The exponent is the root of the equation of the index 0 of the recurrence,
@@ -579,14 +602,7 @@ final class MathieuFunctionHelper
             return null;
         }
         final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(precision + GUARD_DIGITS);
-        int m = 0;
-        double digits = 0.0;
-        while (digits < precision + 2 * GUARD_DIGITS)
-        {
-            m++;
-            digits += Math.max(0.0, Math.log10(4.0 * m * m / qSize));
-        }
-        final int n = (int) Math.ceil(Math.sqrt(qSize)) + m;
+        final int n = (int) Math.ceil(Math.sqrt(qSize)) + decayLength(qSize, precision, 0);
         final Apfloat tolerance = new Apfloat("1e-" + (precision + 2), h.precision());
 
         Apcomplex x0 = h.sqrt(a);
@@ -652,125 +668,105 @@ final class MathieuFunctionHelper
 
     /**
      * <code>Cos(Pi*nu) == 2*y1(Pi/2)*y2'(Pi/2) - 1</code> at the precision of <code>h</code>, which
-     * should be about twice the precision wanted for <code>nu</code>.
+     * should be about twice the precision wanted for <code>nu</code>, or <code>null</code> for too large parameters.
      */
     static Apcomplex cosPiNu(Apcomplex a, Apcomplex q, FixedPrecisionApfloatHelper h)
     {
-        final Apfloat pi = h.pi();
-        final Apfloat halfPi = h.divide(pi, new Apfloat(2, h.precision()));
         final double rate = Math.sqrt(magnitude(a) + 2.0 * magnitude(q) + 1.0);
-        final int steps = (int) Math.min(1000000.0, Math.ceil(0.5 * Math.PI * rate));
-        final Apcomplex step = new Apcomplex(h.divide(halfPi, new Apfloat(steps, h.precision())));
-
-        Apcomplex[] y1 = {one(h), Apcomplex.ZERO};
-        Apcomplex[] y2 = {Apcomplex.ZERO, one(h)};
-        Apcomplex z0 = Apcomplex.ZERO;
-        for (int s = 0; s < steps; s++)
+        if (!(rate <= MAX_RATE))
         {
-            checkInterrupt();
-            y1 = taylorStep(a, q, z0, step, y1, h);
-            y2 = taylorStep(a, q, z0, step, y2, h);
-            if (y1 == null || y2 == null)
-            {
-                return null;
-            }
-            z0 = h.add(z0, step);
+            return null;
         }
-        Apcomplex product = h.multiply(y1[0], y2[1]);
-        return h.subtract(h.add(product, product), one(h));
+        final Apcomplex half = new Apcomplex(new Apfloat(0.5, Apfloat.INFINITE));
+        final Apcomplex minusQ = q.negate();
+        // the terms of the series grow at most like Exp(rate*s) before they cancel
+        long working = h.precision() + 10 + (long) (0.5 * rate);
+        while (true)
+        {
+            // Cos(2*z) changes its sign at Pi/4, so y1 and y2 on [Pi/4,Pi/2] are combinations of the basic solutions v1, v2 for -q of Pi/2-z:
+            // y1(Pi/2) == u1*v2'+u1'*v2, y2'(Pi/2) == v1*u2'+v1'*u2 with all of them at Pi/4. Sin(Pi/4)^2 is 1/2, and
+            // the factors Sin(Pi/4) of the odd solutions make 1/2 of the product
+            FixedPrecisionApfloatHelper wh = new FixedPrecisionApfloatHelper(working);
+            BasicSolution u1 = new BasicSolution(true, a, q, half, wh),
+                          u2 = new BasicSolution(false, a, q, half, wh),
+                          v1 = new BasicSolution(true, a, minusQ, half, wh),
+                          v2 = new BasicSolution(false, a, minusQ, half, wh);
+            Apcomplex y1 = wh.add(wh.multiply(u1.sum, v2.weightedSum), wh.multiply(u1.weightedSum, v2.sum)),
+                      y2Prime = wh.add(wh.multiply(v1.sum, u2.weightedSum), wh.multiply(v1.weightedSum, u2.sum)),
+                      cosine = wh.subtract(wh.multiply(y1, y2Prime), one(wh));
+            // the rounding errors are relative to the largest terms, and the cosine is needed relative to 1 or more
+            long error = Math.max(u1.largestScale + v2.largestScale + scaleOrOne(y2Prime), v1.largestScale + u2.largestScale + scaleOrOne(y1)) - working,
+                 missing = error + 5 + h.precision() - scaleOrOne(cosine);
+            if (missing <= 0)
+            {
+                return h.valueOf(cosine);
+            }
+            working += missing + 5;
+        }
+    }
+
+    private static long scaleOrOne(Apcomplex x)
+    {
+        return isZero(x) ? 1L : Math.max(1L, x.scale());
     }
 
     /**
-     * <code>{y(z0+step), y'(z0+step)}</code> from <code>{y(z0), y'(z0)}</code> by the Taylor series
-     * of the solution at <code>z0</code>:
+     * The even or the odd basic solution at <code>z</code> as a power series in <code>s == Sin(z)</code>, for which the equation is
      *
      * <pre>
-     * (n+2)*(n+1)*y(n+2) == -a*y(n) + 2*q*Sum(g(j)*y(n-j), {j,0,n})
+     * (1-s^2)*y''(s) - s*y'(s) + (a-2*q*(1-2*s^2))*y(s) == 0
+     * (n+2)*(n+1)*c(n+2) == (n^2-a+2*q)*c(n) - 4*q*c(n-2)
      * </pre>
      *
-     * with the coefficients <code>g(j) == 2^j/j!*Cos(2*z0+j*Pi/2)</code> of
-     * <code>Cos(2*(z0+t))</code>.
-     *
-     * @return <code>null</code> if the series did not settle
+     * It converges like the powers of <code>s</code>, without a convolution.
      */
-    private static Apcomplex[] taylorStep(Apcomplex a, Apcomplex q, Apcomplex z0, Apcomplex step,
-            Apcomplex[] y, FixedPrecisionApfloatHelper h)
+    private static final class BasicSolution
     {
-        final long precision = h.precision();
-        final int maxTerms = (int) Math.min(100000L, 40 * precision + 200);
-        Apcomplex twoZ0 = h.add(z0, z0);
-        Apcomplex cos = h.cos(twoZ0);
-        Apcomplex sin = h.sin(twoZ0);
-        final Apcomplex[] cycle = {cos, h.negate(sin), h.negate(cos), sin};
-        final Apcomplex twoQ = h.add(q, q);
+        /** <code>Sum(c(n)*s^n)</code> for the even, and without a factor <code>s</code> for the odd solution */
+        final Apcomplex sum;
+        /** <code>Sum(n*c(n)*s^n)</code> for the even, and without a factor <code>s</code> for the odd solution: <code>y'(z)*Tan(z)</code> */
+        final Apcomplex weightedSum;
+        /** the decimal exponent of the largest term of the two sums */
+        final long largestScale;
 
-        Apcomplex[] g = new Apcomplex[64];
-        Apcomplex[] t = new Apcomplex[64];
-        t[0] = y[0];
-        t[1] = y[1];
-        Apfloat factor = new Apfloat(1, precision);
-
-        Apcomplex value = Apcomplex.ZERO;
-        Apcomplex slope = Apcomplex.ZERO;
-        Apcomplex power = one(h); // step^n
-        int settled = 0;
-        for (int n = 0; n < maxTerms; n++)
+        BasicSolution(boolean even, Apcomplex a, Apcomplex q, Apcomplex sinSquared, FixedPrecisionApfloatHelper h)
         {
-            if (n + 3 > t.length)
+            final int first = even ? 0 : 1;
+            final double turn = magnitude(a) + 4.0 * magnitude(q);
+            final Apcomplex shift = h.subtract(h.add(q, q), a);
+            final Apcomplex twoS = h.add(sinSquared, sinSquared);
+            final Apcomplex previousFactor = h.multiply(q, h.multiply(twoS, twoS));
+            Apcomplex previous = Apcomplex.ZERO;
+            Apcomplex term = one(h);
+            Apcomplex total = Apcomplex.ZERO;
+            Apcomplex weightedTotal = Apcomplex.ZERO;
+            long largest = 1L;
+            int settled = 0;
+            for (long n = first; settled < 3; n += 2)
             {
-                g = Arrays.copyOf(g, 2 * g.length);
-                t = Arrays.copyOf(t, 2 * t.length);
-            }
-            if (n > 0)
-            {
-                factor = h.divide(h.multiply(factor, new Apfloat(2, precision)),
-                        new Apfloat(n, precision));
-            }
-            g[n] = h.multiply(new Apcomplex(factor), cycle[n % 4]);
-            Apcomplex convolution = Apcomplex.ZERO;
-            for (int j = 0; j <= n; j++)
-            {
-                convolution = h.add(convolution, h.multiply(g[j], t[n - j]));
-            }
-            Apcomplex next = h.subtract(h.multiply(twoQ, convolution), h.multiply(a, t[n]));
-            t[n + 2] = h.divide(next, new Apcomplex(new Apfloat((n + 2L) * (n + 1L), precision)));
-
-            // y gets t(n)*step^n, y' gets (n+1)*t(n+1)*step^n
-            Apcomplex valueTerm = h.multiply(t[n], power);
-            Apcomplex slopeTerm =
-                    h.multiply(h.multiply(t[n + 1], new Apcomplex(new Apfloat(n + 1L, precision))), power);
-            value = h.add(value, valueTerm);
-            slope = h.add(slope, slopeTerm);
-            power = h.multiply(power, step);
-
-            if (isNegligible(valueTerm, value, precision) && isNegligible(slopeTerm, slope, precision))
-            {
-                // one of the two basic solutions has every second coefficient zero
-                if (++settled >= 4)
+                if ((n & 63) == first)
                 {
-                    return new Apcomplex[] {value, slope};
+                    ApfloatHelperShim.checkInterrupted();
                 }
+                Apcomplex weighted = h.multiply(new Apcomplex(new Apfloat(n, h.precision())), term);
+                total = h.add(total, term);
+                weightedTotal = h.add(weightedTotal, weighted);
+                largest = Math.max(largest, isZero(weighted) ? largest : weighted.scale());
+                settled = (double) n * n > turn && isNegligible(weighted, weightedTotal, h.precision()) && isNegligible(term, total, h.precision()) ? settled + 1 : 0;
+                Apcomplex next = h.subtract(h.multiply(h.multiply(h.add(new Apcomplex(new Apfloat((double) n * n, h.precision())), shift), sinSquared), term),
+                        h.multiply(previousFactor, previous));
+                previous = term;
+                term = h.divide(next, new Apcomplex(new Apfloat((n + 1L) * (n + 2L), h.precision())));
             }
-            else
-            {
-                settled = 0;
-            }
-            if ((n & 31) == 31)
-            {
-                checkInterrupt();
-            }
+            this.sum = total;
+            this.weightedSum = weightedTotal;
+            this.largestScale = largest;
         }
-        return null;
     }
 
     // ---------------------------------------------------------------------------------------------
     // helpers
     // ---------------------------------------------------------------------------------------------
-
-    static void checkInterrupt()
-    {
-        ApfloatHelperShim.checkInterrupted();
-    }
 
     private static boolean isNegligible(Apcomplex term, Apcomplex total, long precision)
     {
@@ -809,21 +805,6 @@ final class MathieuFunctionHelper
     private static Apcomplex one(FixedPrecisionApcomplexHelper h)
     {
         return new Apcomplex(new Apfloat(1, h.precision()));
-    }
-
-    private static boolean isZero(Apcomplex x)
-    {
-        return x.real().signum() == 0 && x.imag().signum() == 0;
-    }
-
-    private static boolean isReal(Apcomplex x)
-    {
-        return x.imag().signum() == 0;
-    }
-
-    private static double magnitude(Apcomplex x)
-    {
-        return Math.hypot(x.real().doubleValue(), x.imag().doubleValue());
     }
 }
 

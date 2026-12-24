@@ -65,6 +65,7 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
         .plotColors(PlotColorFunction.Family.SPHERICAL_3D, options, S.SphericalPlot3D, engine);
 
     IASTAppendable graphicsList = F.ListAlloc(functions.argSize());
+    options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.argSize());
     for (int k = 1; k <= functions.argSize(); k++) {
       IExpr surface = buildSurface(functions.get(k), k - 1, thetaVar, theta, phiVar, phi, samples,
           options, colorBuilder, engine);

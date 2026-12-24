@@ -54,8 +54,31 @@ public class ApcomplexCoulombMathTest
     public void testComplexOrderSign()
     {
         // the square root of Gamma(L+1+i eta) Gamma(L+1-i eta) through the logarithms: the principal square root has the other sign here.
-        // The value is the one of Mathematica and mpmath
         Apcomplex value = ApcomplexCoulombMath.coulombF(new Apcomplex(q(2, 1), q(3, 1)), new Apcomplex(q(-3, 2), q(1, 1)), q(13, 10));
         assertClose("F(2+3i, -3/2+i, 13/10)", new Apcomplex(new Apfloat("4.52596321134571303031988677781"), new Apfloat("3.85424050475954176680062957668")), value, 28);
+    }
+
+    @Test
+    public void testCoulombGLeftHalfPlane()
+    {
+        // The continuation from the positive real axis: the confluent functions have their cuts on the imaginary axis
+        assertClose("G(1/3, -5/2, -3-2i)", new Apcomplex(new Apfloat("648.2173135923761368309589397654182495909719663"), new Apfloat("-550.8265823331636425531910130380826972540452488")),
+                    ApcomplexCoulombMath.coulombG(q(1, 3), q(-5, 2), new Apcomplex(q(-3, 1), q(-2, 1))), PRECISION - 2);
+        assertClose("G(2/3, 3/4, -7+i)", new Apcomplex(new Apfloat("-3.022386335486367500575342724640549528226464029"), new Apfloat("1.700636712745703618459191310458147213463491034")),
+                    ApcomplexCoulombMath.coulombG(q(2, 3), q(3, 4), new Apcomplex(q(-7, 1), q(1, 1))), PRECISION - 2);
+    }
+
+    @Test
+    public void testLargeArgument()
+    {
+        assertClose("F(3, 1/2, 500)", new Apfloat("0.6851596080207142100334120513565886583423274741"), ApcomplexCoulombMath.coulombF(q(3, 1), q(1, 2), q(500, 1)), PRECISION - 2);
+        assertClose("G(1/3, 1/2, 500)", new Apfloat("0.9244114785015637315256698246244952268170045917"), ApcomplexCoulombMath.coulombG(q(1, 3), q(1, 2), q(500, 1)), PRECISION - 2);
+    }
+
+    @Test
+    public void testRealValue()
+    {
+        assertTrue(ApcomplexCoulombMath.coulombF(q(5, 1), q(1000, 1), q(1, 1)).imag().signum() == 0);
+        assertTrue(ApcomplexCoulombMath.coulombF(q(1, 2), q(-3, 1), q(9, 1)).imag().signum() == 0);
     }
 }

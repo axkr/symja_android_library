@@ -79,8 +79,8 @@ public class TensorTranspose extends AbstractEvaluator {
       return tensor;
     }
 
-    // Handle Explicit Lists (Data)
-    if (tensor.isList()) {
+    // Handle Explicit Lists (Data) and sparse arrays
+    if (tensor.isList() || tensor.isSparseArray()) {
       return F.Transpose(tensor, permList);
     }
 

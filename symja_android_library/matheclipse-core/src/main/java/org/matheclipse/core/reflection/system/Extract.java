@@ -5,6 +5,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -53,6 +54,10 @@ public final class Extract extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(IAST ast, EvalEngine engine) {
+    IAST dense = SparseArrayExpr.withDenseArguments(ast);
+    if (dense.isPresent()) {
+      return dense;
+    }
     if (!ast.arg1().isASTOrAssociation() && ast.arg2().isList()) {
       // an atom has only the empty position {}, the whole expression
       IAST positions = (IAST) ast.arg2();

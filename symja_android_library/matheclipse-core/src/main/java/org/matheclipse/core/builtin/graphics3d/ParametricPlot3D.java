@@ -62,7 +62,6 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
     int[] samples = Plot3DTools.plotPoints(options[Plot3DTools.X_PLOT_POINTS],
         isSurface ? SURFACE_POINTS : CURVE_POINTS,
         isSurface ? Plot3DTools.MAX_GRID_POINTS : Plot3DTools.MAX_CURVE_POINTS);
-    IExpr plotStyle = options[Plot3DTools.X_PLOT_STYLE];
     IExpr meshOption = options[Plot3DTools.X_MESH];
     IASTAppendable graphicsList = F.ListAlloc(functions.size());
     RegionFunctionFilter region =
@@ -85,6 +84,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       PlotColorFunction.Builder colorBuilder = Plot3DTools.plotColors(
           PlotColorFunction.Family.PARAMETRIC_3D_UV, options, S.ParametricPlot3D, engine);
 
+      IExpr plotStyle = Plot3DTools.plotStyle(options, functions.size());
       for (int i = 0; i < functions.size(); i++) {
         PlotWrapper each = PlotWrapper.of(functions.get(i));
         GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colorBuilder != null);
@@ -124,6 +124,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
           bodyAsSampled(functions, ast.arg1(), heldBody, probes, engine), probes, 3, false, engine);
       PlotColorFunction.Builder curveColors = Plot3DTools.plotColors(
           PlotColorFunction.Family.PARAMETRIC_3D, options, S.ParametricPlot3D, engine);
+      IExpr plotStyle = Plot3DTools.plotStyle(options, functions.size());
       for (int i = 0; i < functions.size(); i++) {
         // a curve wrapped in Tooltip or Style is sampled bare: the style goes into the curve and
         // the tooltip back around the finished primitive, the way Plot3D labels one of several

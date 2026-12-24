@@ -14,7 +14,7 @@
 #   <everything from matheclipse-io src/main/resources/public/>
 #       index.html is patched: kernel.css + kernel-config.js + kernel.js are
 #       injected right after the prototype.js script tag.
-#   kernel-config.js kernel.js kernel-worker.js kernel.css
+#   kernel-config.js kernel.js kernel-worker.js kernel.css kernel-preload.json
 #       copied from src/main/notebook/
 #   jars/<stem>-<sha256 first 8 hex>.jar + jars/classpath.txt
 #       from target/notebook/jars-min/ (the ProGuard-shrunk jar set the Maven
@@ -45,7 +45,7 @@ MAX_FILES=20000
 PROTOTYPE_TAG='<script type="text/javascript" src="/media/js/prototype/prototype.js"></script>'
 
 # Files that src/main/notebook/ must provide.
-NOTEBOOK_FILES="kernel-config.js kernel.js kernel-worker.js kernel.css"
+NOTEBOOK_FILES="kernel-config.js kernel.js kernel-worker.js kernel.css kernel-preload.json"
 
 MOCK=0
 FULL_JARS=0
@@ -59,7 +59,8 @@ Usage: build-notebook-site.sh [--mock] [--full-jars] [-h|--help]
 Assembles matheclipse-web/target/notebook-site/ from:
   1. ../matheclipse-io/src/main/resources/public/   (copied; index.html patched)
   2. src/main/notebook/                              (kernel-config.js kernel.js
-                                                      kernel-worker.js kernel.css)
+                                                      kernel-worker.js kernel.css
+                                                      kernel-preload.json)
   3. target/notebook/jars-min/                       (hashed names + classpath.txt;
                                                       the ProGuard-shrunk jars)
   4. target/notebook/doc-json/                       (copied as is)
@@ -162,16 +163,38 @@ with open(path, 'w', encoding='utf-8', errors='surrogateescape', newline='') as 
 PY
 }
 
-# copy_notebook_sources - part 2: the hand-written glue files. All four are
+# copy_notebook_sources - part 2: the glue files. All of them are
 # mandatory, even with --mock, because the page cannot start without them.
 copy_notebook_sources() {
   local f
   for f in $NOTEBOOK_FILES; do
-    [ -f "$NOTEBOOK_SRC/$f" ] || die "missing $NOTEBOOK_SRC/$f (hand-written glue file in module matheclipse-web, src/main/notebook/)."
+    [ -f "$NOTEBOOK_SRC/$f" ] || die "missing $NOTEBOOK_SRC/$f (glue file in module matheclipse-web, src/main/notebook/)."
   done
   for f in $NOTEBOOK_FILES; do
     cp "$NOTEBOOK_SRC/$f" "$STAGE/$f"
   done
+  check_preload
+}
+
+# check_preload - the recorded runtime parts in kernel-preload.json only fit the
+# CheerpJ build and Java version they were recorded with. The worker ignores a
+# list for another runtime, which would silently make every first visit slower,
+# so a forgotten update stops the build here.
+check_preload() {
+  python3 -I - "$STAGE/kernel-config.js" "$STAGE/kernel-preload.json" <<'PY' || die "kernel-preload.json does not fit kernel-config.js; record it again (README.md, 'Changing the CheerpJ version')."
+import json, re, sys
+
+config = open(sys.argv[1], encoding='utf-8').read()
+preload = json.load(open(sys.argv[2], encoding='utf-8'))
+loader = re.search(r"^  loader: '([^']+)'", config, re.M)
+java = re.search(r"^  javaVersion: (\d+)", config, re.M)
+if not loader or not java:
+    sys.exit("ERROR: no loader or javaVersion line in kernel-config.js")
+want = (loader.group(1), int(java.group(1)))
+have = (preload.get('loader'), preload.get('javaVersion'))
+if want != have or not preload.get('resources'):
+    sys.exit("ERROR: kernel-preload.json is for %s, kernel-config.js wants %s" % (have, want))
+PY
 }
 
 # mock_jars - --mock stand-in for part 3: empty jars/ and empty classpath.txt.

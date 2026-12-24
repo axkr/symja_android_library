@@ -11,6 +11,38 @@ import org.junit.jupiter.api.Test;
 public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
 
   @Test
+  public void testSignedRegionDistanceMoreRegions() {
+    check("{SignedRegionDistance(Interval({-1,2}),{5}),SignedRegionDistance(Interval({-1,2}),{0})}", //
+        "{3,-1}");
+    // a number isn't a point, and the point must have the dimension of the space
+    check("SignedRegionDistance(Interval({-1,2}),5)", //
+        "SignedRegionDistance(Interval({-1,2}),5)");
+    check("SignedRegionDistance(Disk({0,0},1),5)", //
+        "SignedRegionDistance(Disk({0,0},1),5)");
+    check("RegionDistance(Disk({0,0},1),{1,2,3})", //
+        "RegionDistance(Disk({0,0},1),{1,2,3})");
+    check("SignedRegionDistance(Cone(),{2,0,0})", //
+        "3/Sqrt(5)");
+    check("{SignedRegionDistance(Cone(),{0,0,0}),SignedRegionDistance(Cone(),{0,0,3}),SignedRegionDistance(Cone(),{0,0,-2}),SignedRegionDistance(Cone(),{1.0,1.0,0.5})}", //
+        "{-1/Sqrt(5),2,1,1.0413}");
+    check("{SignedRegionDistance(Annulus(),{0.7,0}),SignedRegionDistance(Annulus({0,0},{1,2}),{3,4})}", //
+        "{-0.2,3}");
+    // negative on the side of the given direction
+    check("{SignedRegionDistance(HalfPlane({{0,0},{1,0}},{0,1}),{2,3}),SignedRegionDistance(HalfPlane({{0,0},{1,0}},{0,1}),{2,-3})}", //
+        "{-3,3}");
+    check("{SignedRegionDistance(Cylinder(),{3,0,5}),SignedRegionDistance(Cylinder(),{0,0,0})}", //
+        "{2*Sqrt(5),-1}");
+    check("SignedRegionDistance(Parallelogram({0,0},{{2,0},{1,1}}),{5,0})", //
+        "Sqrt(5)");
+    check("SignedRegionDistance(RegularPolygon(4),{3,0})", //
+        "3-1/Sqrt(2)");
+    check("SignedRegionDistance(Simplex({{0,0},{1,0},{0,1}}),{2,2})", //
+        "3/Sqrt(2)");
+    check("SignedRegionDistance(Ellipsoid({0,0},{2,1}),{4,0})", //
+        "2");
+  }
+
+  @Test
   public void testHyperplane() {
     check("Hyperplane({2,-1}, 3)", //
         "Hyperplane({2,-1},3)");
@@ -732,8 +764,9 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
   public void testFlatTriangle() {
     check("Area(Triangle({{0,0},{1,0},{2,0}}))", //
         "Undefined");
+    // the length of the segment
     check("RegionMeasure(Triangle({{0,0},{1,0},{2,0}}))", //
-        "0");
+        "2");
     check("Area(RegionUnion(Triangle({{0,0},{1,1},{2,2}}),Disk({9,9},1)))", //
         "Pi");
     check("RegionDistance(Triangle({{0,0},{1,1},{2,2}}),{3,1})", //
@@ -780,5 +813,120 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
         "1.29718*10^160");
     check("RegionDistance(Disk({0,0},{2.0*10^-165,1.0*10^-165}),{3.0*10^-165,1.0*10^-165})", //
         "1.29718*10^-165");
+  }
+
+  @Test
+  public void testDistancesOfSeveralPoints() {
+    check("SignedRegionDistance(HalfPlane({{0,0},{1,0}},{0,1}),{{2,3},{2,-3}})", //
+        "{-3,3}");
+    check("{SignedRegionDistance(Annulus(),{{3,0},{4,0}}),SignedRegionDistance(Interval({1,4}),{{0},{2}})}", //
+        "{{2,3},{1,-1}}");
+    check("SignedRegionDistance(Cylinder(),{{3,0,0},{4,0,0},{5,0,0}})", //
+        "{2,3,4}");
+    check("{SignedRegionDistance(Disk(),{{3,0},{0,0}}),RegionDistance(Disk(),{{3,0},{0,0}})}", //
+        "{{2,-1},{2,0}}");
+  }
+
+  /** An annulus with the inner radius 0 is a disk: its center is no boundary point. */
+  @Test
+  public void testSignedDistanceAnnulusWithoutHole() {
+    check("SignedRegionDistance(Annulus({0,0},{0,2}), {1/2,0})", //
+        "-3/2");
+    check("SignedRegionDistance(Annulus({1,0},{0,2}), {1,0})", //
+        "-2");
+    check("SignedRegionDistance(Annulus({0,0},{1,2}), {1/2,0})", //
+        "1/2");
+  }
+
+  @Test
+  public void testTetrahedronMemberAndDistance() {
+    check("RegionMember(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),{x,y,z})", //
+        "x>=0&&y>=0&&z>=0&&x+y+z<=1");
+    check("RegionNearest(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),{1,1,1})", //
+        "{1/3,1/3,1/3}");
+    check("RegionDistance(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),{{1,1,1},{0,0,0}})", //
+        "{2/Sqrt(3),0}");
+    check("RegionDistance(Simplex({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),{1/10,1/10,1/10})", //
+        "0");
+    check("SignedRegionDistance(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),{1/10,1/5,1/5})", //
+        "-1/10");
+    check("RegionNearest(Simplex({{0,0},{1,0},{0,1}}),{1,1})", //
+        "{1/2,1/2}");
+    check("RegionDistance(Simplex({{0,0},{1,0}}),{2,2})", //
+        "Sqrt(5)");
+    check("RegionMember(RegionUnion(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),Ball({3,3,3},1)),{3,3,3})", //
+        "True");
+  }
+
+  @Test
+  public void testRegularTetrahedronAndUnitHexahedron() {
+    check("{RegionMember(Tetrahedron(),{0,0,0}),RegionMember(Tetrahedron(),{1,0,0})}", //
+        "{True,False}");
+    check("RegionDistance(Tetrahedron(),{0,0,3})", //
+        "Sqrt(3/2*(25-4*Sqrt(6)))/2");
+    check("RegionNearest(Tetrahedron(),{2,0,1})", //
+        "{1/6*(4-2*Sqrt(2)+Sqrt(3)),0,1/12*(8-8*Sqrt(2)+Sqrt(6))}");
+    check("SignedRegionDistance(Tetrahedron(),{0,0,0})", //
+        "-1/(2*Sqrt(6))");
+    check("{RegionDistance(Hexahedron(),{3,1/2,-1}),RegionMember(Hexahedron(),{1/2,1/3,1}),Volume(Hexahedron())}", //
+        "{Sqrt(5),True,1}");
+  }
+
+  @Test
+  public void testFlatTetrahedronMember() {
+    check("RegionMember(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{1,1,0}}),{9/10,9/10,0})", //
+        "True");
+    check("RegionMember(Simplex({{0,0,0},{1,0,0},{0,1,0},{1,1,0}}),{11/10,9/10,0})", //
+        "False");
+    check("RegionMember(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{1,1,0}}),{9/10,9/10,1})", //
+        "False");
+    check("RegionMember(Tetrahedron({{0,0,0},{1,1,1},{2,2,2},{3,3,3}}),{5/2,5/2,5/2})", //
+        "True");
+  }
+
+  @Test
+  public void testFlatTriangleAsHole() {
+    // the segment has a length, but takes nothing away from the area
+    check("RegionMeasure(RegionDifference(Disk({0,0},9),Triangle({{0,0},{1,1},{2,2}})))", //
+        "81*Pi");
+    check("RegionCentroid(RegionDifference(Disk({0,0},9),Triangle({{0,0},{1,1},{2,2}})))", //
+        "{0,0}");
+    check("RegionMeasure(RegionDifference(Disk({0,0},9),Triangle({{0,0},{1,1},{2,3}})))", //
+        "-1/2+81*Pi");
+    // the length of the image of the segment
+    check("RegionMeasure(TransformedRegion(Triangle({{0,0},{1,1},{2,2}}),ScalingTransform({3,4})))", //
+        "10");
+    check("RegionMeasure(TransformedRegion(Triangle({{0,0},{1,1},{2,3}}),ScalingTransform({3,4})))", //
+        "6");
+  }
+
+  @Test
+  public void testIntervalAsRegion() {
+    check("{RegionDisjoint(Interval({1,2}),Interval({3,4})),RegionDisjoint(Interval({1,2}),Interval({2,4})),RegionDisjoint(Interval({-7,-5}),Interval({-7,-5}))}", //
+        "{True,False,False}");
+    check("{RegionDisjoint(Interval({1,2},{5,6}),Point({5})),RegionDisjoint(Interval({1,2},{5,6}),Point({3})),RegionDisjoint(Interval({1,2}),Line({{5},{0}}))}", //
+        "{False,True,False}");
+    check("{RegionIntersection(Interval({1,2}),EmptyRegion(1)),RegionUnion(Interval({1,2}),EmptyRegion(1)),RegionDifference(Interval({1,2}),EmptyRegion(1))}", //
+        "{EmptyRegion(1),Interval({1,2}),Interval({1,2})}");
+    check("RegionEmbeddingDimension(Interval({1,2}))", //
+        "1");
+  }
+
+  @Test
+  public void testIntervalMeasure() {
+    check("{RegionMeasure(Interval({1,3},{5,6})),RegionMeasure(Interval({1,Infinity})),RegionMeasure(Interval({1,3}),2)}", //
+        "{3,Infinity,0}");
+    check("RegionIntersection(Interval({1,2}),Interval({3,4}))", //
+        "EmptyRegion(1)");
+  }
+
+  @Test
+  public void testRegionDisjointIntervalSymbolicPoint() {
+    check("{RegionDisjoint(Interval({1,2}),Point({a})),RegionDisjoint(Interval({u,v}),Point({3/2}))}", //
+        "{!(1<=a&&a<=2),!(u<=3/2&&3/2<=v)}");
+    check("RegionDisjoint(Interval({u,v}),Point({3/2}))/.{u->1,v->2}", //
+        "False");
+    check("{RegionDisjoint(Interval({1,2},{4,5}),Point({3})),RegionDisjoint(Interval({1,2},{4,5}),Point({4.5})),RegionDisjoint(Interval({1,2},{4,5}),Point({a}))}", //
+        "{True,False,!((1<=a&&a<=2)||(4<=a&&a<=5))}");
   }
 }

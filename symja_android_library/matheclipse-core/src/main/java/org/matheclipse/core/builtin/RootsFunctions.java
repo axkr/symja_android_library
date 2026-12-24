@@ -20,6 +20,7 @@ import org.matheclipse.core.eval.exception.JASConversionException;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -41,6 +42,7 @@ import org.matheclipse.core.polynomials.longexponent.ExprMonomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 import org.matheclipse.core.polynomials.longexponent.ExprRingFactory;
+import org.matheclipse.parser.client.ParserConfig;
 import edu.jas.arith.BigRational;
 import edu.jas.poly.Complex;
 import edu.jas.poly.ComplexRing;
@@ -499,6 +501,12 @@ public class RootsFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, final int argSize, final IExpr[] options,
         final EvalEngine engine, IAST originalAST) {
+      return DataPrecision.withMachineNumbers(ast.arg1(), engine,
+          () -> evaluateRoots(ast, argSize, options, engine));
+    }
+
+    private static @AllowNIL IExpr evaluateRoots(IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine) {
       boolean cubicsInRadicals = options[0].isTrue();
       boolean quarticsInRadicals = options[1].isTrue();
       IExpr modulus = options[2];
@@ -557,6 +565,7 @@ public class RootsFunctions {
         list = roots(arg1, false, variables, true, true, cubicsInRadicals, quarticsInRadicals,
             engine);
       }
+      list = DataPrecision.refineRoots(ast.arg1(), variable, list, engine);
       if (list.isPresent()) {
         final IExpr lhs = equatedTo == S.Null ? variable : equatedTo;
         return F.mapFunction(S.Or, list, t -> F.Equal(lhs, t));
@@ -609,8 +618,27 @@ public class RootsFunctions {
       // "NRoots: factorization only possible for univariate polynomials");
       return F.NIL;
     }
-    IExpr expr = evalExpandAll(arg1, engine);
+    final IExpr polynomial = evalExpandAll(arg1, engine);
+    final long precision = DataPrecision.forCalculation(polynomial, engine);
+    if (precision <= ParserConfig.MACHINE_PRECISION) {
+      return complexRootsOfExpanded(polynomial, variables, engine);
+    }
+    // the coefficients are rounded to machine numbers: more digits in the calculation with them
+    // would only show the rounding errors
+    final long oldPrecision = engine.getNumericPrecision();
+    final IAST roots;
+    engine.setNumericPrecision(ParserConfig.MACHINE_PRECISION - 1L);
+    try {
+      roots = complexRootsOfExpanded(polynomial, variables, engine);
+    } finally {
+      engine.setNumericPrecision(oldPrecision);
+    }
+    return DataPrecision.refineRoots(polynomial, variables.arg1(), roots, precision, engine);
+  }
 
+  private static IAST complexRootsOfExpanded(final IExpr polynomial, IAST variables,
+      EvalEngine engine) {
+    IExpr expr = polynomial;
     IExpr variable = variables.arg1();
     double[] coefficients = Expr2Object.toPolynomial(expr, variable, engine);
     if (coefficients != null) {
@@ -1056,6 +1084,36 @@ public class RootsFunctions {
    */
   public static IAST realRootsExact(IExpr polynomial, IExpr variable, EvalEngine engine) {
     return realRoots(polynomial, variable, false, engine);
+  }
+
+  /** The highest degree for which {@link #provedRealRoots(IExpr, IExpr, EvalEngine)} is used. */
+  private static final int MAX_PROVED_ROOTS_DEGREE = 60;
+
+  /**
+   * The real roots of a polynomial whose coefficients are exact real numbers and not all rational,
+   * like <code>x^3-E*x+1</code>, as machine numbers in ascending order. The <code>k</code>-th one
+   * is the value of <code>Root(f, k, 0)</code>, see
+   * {@link #realRootObjects(IExpr, IExpr, int)}. Their number does not depend on a tolerance.
+   *
+   * @return <code>null</code> if the polynomial is not of this kind, or it isn't proved which
+   *         roots are real
+   */
+  public static double[] provedRealRoots(IExpr polynomial, IExpr variable, EvalEngine engine) {
+    if (!variable.isSymbol() || !polynomial.isPolynomial(F.list(variable))) {
+      return null;
+    }
+    final IExpr[] coefficients = Root.polynomialCoefficients(polynomial, variable);
+    if (coefficients == null || coefficients.length - 1 > MAX_PROVED_ROOTS_DEGREE
+        || isRationalCoefficients(coefficients)) {
+      return null;
+    }
+    return Root.provedRealRoots(coefficients, engine);
+  }
+
+  /** <code>Root(polynomial, k, 0)</code> for <code>k = 1, ..., count</code>. */
+  public static IAST realRootObjects(IExpr polynomial, IExpr variable, int count) {
+    final IAST function = F.Function(F.subst(polynomial, variable, F.Slot1));
+    return F.mapRange(1, count + 1, k -> F.ternaryAST3(S.Root, function, F.ZZ(k), F.C0));
   }
 
   private static IAST realRoots(IExpr polynomial, IExpr variable, boolean highDegreeOnly,
@@ -1651,6 +1709,31 @@ public class RootsFunctions {
   }
 
   /**
+   * <code>3*x^4-3*E</code> for <code>3*E-3*x^4</code>, whose roots would be written with roots of
+   * the negative number <code>-E</code>.
+   *
+   * @return <code>expr</code> if the leading coefficient isn't a negative rational number, all
+   *         coefficients are rational or one of them isn't an exact number
+   */
+  private static IExpr withPositiveLeadingCoefficient(IExpr expr, IAST variables,
+      EvalEngine engine) {
+    if (!(expr.isPlus() || expr.isTimes()) || variables.argSize() != 1
+        || !expr.isPolynomial(variables)) {
+      return expr;
+    }
+    final IExpr coefficients = engine.evaluate(F.CoefficientList(expr, variables.arg1()));
+    if (!coefficients.isList() || coefficients.argSize() < 4) {
+      return expr;
+    }
+    final IExpr leading = ((IAST) coefficients).last();
+    final boolean irrational = ((IAST) coefficients).exists(x -> !x.isRational())
+        && ((IAST) coefficients).forAll(x -> x.isNumericFunction(true) && !x.isInexactNumber());
+    return leading.isRational() && leading.isNegative() && irrational
+        ? engine.evaluate(F.Expand(F.Negate(expr)))
+        : expr;
+  }
+
+  /**
    * @param cubicsInRadicals the value of the {@link S#Cubics} option: if <code>false</code>, a
    *        general cubic is represented by inert {@link S#Root} objects instead of the explicit
    *        radicals of the Cardano formula
@@ -1658,10 +1741,12 @@ public class RootsFunctions {
    *        formula
    * @see #rootsOfVariable(IExpr, IExpr, IAST, boolean, boolean, boolean, boolean, EvalEngine)
    */
-  public static IAST rootsOfVariable(final IExpr expr, final IExpr denominator,
+  public static IAST rootsOfVariable(final IExpr term, final IExpr denominator,
       final IAST variables, boolean numericSolutions, boolean createSet, boolean sort,
       boolean allowRootObjects, boolean cubicsInRadicals, boolean quarticsInRadicals,
       EvalEngine engine) {
+    final IExpr expr =
+        numericSolutions ? term : withPositiveLeadingCoefficient(term, variables, engine);
     IASTMutable result = F.NIL;
     // List<IExpr> varList = variables.copyTo();
     try {

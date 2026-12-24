@@ -413,6 +413,16 @@ public interface IFunctionEvaluator extends IEvaluator {
   }
 
   /**
+   * The call without the options which are accepted and have no influence on the result, although
+   * the function doesn't declare them.
+   *
+   * @return <code>ast</code> itself if there are none
+   */
+  default IAST withoutIgnoredOptions(IAST ast) {
+    return ast;
+  }
+
+  /**
    * Get the options in the order, in which they are predefined in the
    * {@link #setUp(org.matheclipse.core.interfaces.ISymbol)} method.
    * 

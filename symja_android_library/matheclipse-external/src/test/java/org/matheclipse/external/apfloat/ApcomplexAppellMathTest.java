@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
+import org.apfloat.ApfloatMath;
 import org.apfloat.Aprational;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -223,5 +224,33 @@ public class ApcomplexAppellMathTest
         assertThrows(ArithmeticException.class, () -> ApcomplexAppellMath.appellF2(one, one, one, two, two, q(7, 10), q(3, 5)));
         assertThrows(ArithmeticException.class, () -> ApcomplexAppellMath.appellF3(one, one, one, one, two, q(11, 10), q(1, 5)));
         assertThrows(ArithmeticException.class, () -> ApcomplexAppellMath.appellF4(one, one, two, two, q(1, 2), q(1, 4)));
+    }
+
+    @Test
+    public void testSumWhichIsNotZero()
+    {
+        // F2(a; -20, 1; c, 1; x, 0) == 2F1(a, -20; c; x): the terms cancel to 10^-56 of their size
+        Apfloat x = new Apfloat("0.999", 17), zero = Apfloat.ZERO;
+        assertClose("F2 next to zero", new Apfloat("-2.85418571428571428571428571429e-56"),
+                    ApcomplexAppellMath.appellF2(new Apfloat("1.7", 17), new Apfloat(-20, 17), new Apfloat(1, 17), new Apfloat("0.7", 17), new Apfloat(1, 17), x, zero), 11);
+    }
+
+    @Test
+    public void testEulerIntegralOfExactParameters()
+    {
+        // F1(1/2; 1, 1; 3/2; x, y) == (x*g(x)-y*g(y))/(x-y) with g(z) == ArcTanh(Sqrt(z))/Sqrt(z)
+        Apfloat x = new Apfloat("0.25", Apfloat.INFINITE), y = x.negate(), one = new Apfloat(1, Apfloat.INFINITE);
+        Apcomplex expected = ApfloatMath.log(new Apfloat(3, 45)).divide(new Apfloat(2, 45)).add(ApfloatMath.atan(new Apfloat("0.5", 45)));
+        assertClose("F1(1/2; 1, 1; 3/2; 1/4, -1/4)", expected,
+                    ApcomplexAppellMath.appellF1EulerIntegral(new Apfloat("0.5", Apfloat.INFINITE), one, one, new Apfloat("1.5", Apfloat.INFINITE), x, y, 30, false), 28);
+    }
+
+    @Test
+    public void testEulerIntegralNextToTheInterval()
+    {
+        // 1/x == 1/2-I/4000 is next to the path of the integral. F1(1; 1, 1; 2; x, y) as above
+        Apcomplex x = new Apcomplex(q(2, 1), q(1, 1000)), y = q(-1, 4), one = q(1, 1);
+        Apcomplex expected = ApcomplexMath.log(one.subtract(y)).subtract(ApcomplexMath.log(one.subtract(x))).divide(x.subtract(y));
+        assertClose("F1(1; 1, 1; 2; 2+I/1000, -1/4)", expected, euler(one, one, one, q(2, 1), x, y, false), 27);
     }
 }

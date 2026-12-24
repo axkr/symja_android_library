@@ -61,4 +61,15 @@ public class ApfloatAiryMathTest {
       previous = a;
     }
   }
+
+  @Test
+  public void testLargeIndex() {
+    // the phase of the functions has 13 digits in front of the decimal point
+    Apfloat a = ApfloatAiryMath.airyAiZero(1000000000000L, 30);
+    Apfloat b = ApfloatAiryMath.airyBiZero(1000000000000L, 30);
+    assertTrue(ApfloatMath.abs(a.subtract(new Apfloat("-281078366640.144061965173158657e-3")))
+        .compareTo(new Apfloat("1e-20")) < 0, a.toString());
+    assertTrue(ApfloatMath.abs(b.subtract(new Apfloat("-281078366640.050369176293079406e-3")))
+        .compareTo(new Apfloat("1e-20")) < 0, b.toString());
+  }
 }

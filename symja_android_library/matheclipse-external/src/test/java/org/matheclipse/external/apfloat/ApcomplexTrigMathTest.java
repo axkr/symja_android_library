@@ -112,4 +112,36 @@ public class ApcomplexTrigMathTest
         assertClose("sinh(z)-z", cube.divide(new Apint(6)), ApcomplexTrigMath.sinh(z, 70).subtract(z), 28);
         assertClose("tanh(z)-z", cube.divide(new Apint(-3)), ApcomplexTrigMath.tanh(z, 70).subtract(z), 28);
     }
+
+    @Test
+    public void testLargeParts()
+    {
+        Apcomplex z = new Apcomplex(new Apfloat(3, PRECISION), new Apfloat(12, PRECISION));
+        assertClose("cot(3+12i)", c("-0.0000000000210966219906837905704588951726320049040833419", "-1.00000000007249544035288846435832222644709312"), ApcomplexTrigMath.cot(z), PRECISION - 1);
+        assertClose("sec(3+12i)", c("-0.0000121654482542067078758143608117918125215268907", "0.00000173414259345524177967818859706750121993884676"), ApcomplexTrigMath.sec(z), PRECISION - 1);
+        assertClose("csc(3+12i)", c("0.00000173414259383760907379164934915447672874194675", "0.0000121654482550520628533212850286949157154725098"), ApcomplexTrigMath.csc(z), PRECISION - 1);
+        assertClose("cot(3-12i)", ApcomplexTrigMath.cot(z).conj(), ApcomplexTrigMath.cot(z.conj()), PRECISION - 1);
+        assertClose("sec(3-12i)", ApcomplexTrigMath.sec(z).conj(), ApcomplexTrigMath.sec(z.conj()), PRECISION - 1);
+        assertClose("csc(3-12i)", ApcomplexTrigMath.csc(z).conj(), ApcomplexTrigMath.csc(z.conj()), PRECISION - 1);
+        // the small part has its digits, too
+        z = new Apcomplex(new Apfloat(30, PRECISION), new Apfloat(2, PRECISION));
+        assertClose("Im(tanh(30+2i))", new Apfloat("-1.32538983907989131345387027643186560440009056e-26"), ApcomplexTrigMath.tanh(z, PRECISION).imag(), PRECISION - 2);
+        assertClose("Im(coth(-30+2i))", new Apfloat("1.32538983907989131345387024608766218862909722e-26"), ApcomplexTrigMath.coth(new Apcomplex(z.real().negate(), z.imag())).imag(), PRECISION - 2);
+        // cos and sin overflow, their quotient does not
+        z = new Apcomplex(new Apfloat(1, PRECISION), new Apfloat("1e20", PRECISION));
+        assertClose("cot(1+10^20i)", c("0", "-1"), ApcomplexTrigMath.cot(z), PRECISION);
+        z = new Apcomplex(new Apfloat("1e8", PRECISION), new Apfloat(2, PRECISION));
+        assertClose("sech(10^8+2i)", c("-5.3697171579766273561169674346443010444853223e-43429449", "-1.17330460446182822119756777385502008966558281e-43429448"), ApcomplexTrigMath.sech(z), PRECISION - 1);
+        assertClose("coth(-10^10+2i)", new Apfloat(-1), ApcomplexTrigMath.coth(new Apcomplex(new Apfloat("-1e10", PRECISION), z.imag())), PRECISION);
+    }
+
+    @Test
+    public void testAllDigitsNextToBranchPoints()
+    {
+        Apcomplex z = new Apcomplex(new Apfloat("1.000000000000000000000000000001", PRECISION), new Apfloat("1e-33", PRECISION));
+        Apcomplex asec = ApcomplexTrigMath.asec(z);
+        assertClose("asec", c("1.41421373914973510275029203345203117299056998e-15", "7.07106692798238545961712345867185442388495671e-19"), asec, PRECISION - 1);
+        assertEquals(PRECISION, asec.precision());
+        assertClose("acoth", c("34.8853497351907829148951546101614180647626057", "-0.000499999833333433333261904817460022005810467277"), ApcomplexTrigMath.acoth(z), PRECISION - 1);
+    }
 }

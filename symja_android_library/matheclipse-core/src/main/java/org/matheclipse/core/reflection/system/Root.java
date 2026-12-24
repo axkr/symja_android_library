@@ -3,9 +3,7 @@ package org.matheclipse.core.reflection.system;
 import java.util.Arrays;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.apfloat.Apcomplex;
-import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
-import org.apfloat.ApfloatMath;
 import org.matheclipse.external.apfloat.ApcomplexPolynomialMath;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.builtin.RootsFunctions;
@@ -25,6 +23,7 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.polynomials.RealRootIsolation;
 import org.matheclipse.core.polynomials.longexponent.ExprMonomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
@@ -448,8 +447,14 @@ public class Root extends AbstractFunctionEvaluator {
         if (k < real.length) {
           separation = Math.min(separation, real[k] - real[k - 1]);
         }
-        IExpr refined = refineToPrecision(coefficients, result, separation,
-            engine.getNumericPrecision(), engine);
+        final long precision = engine.getNumericPrecision();
+        IExpr refined = separation > 4 * Math.ulp(real[k - 1]) //
+            ? refineToPrecision(coefficients, result, separation, precision, engine)
+            // another root has the same machine number
+            : F.NIL;
+        if (refined.isNIL()) {
+          refined = isolatedRoot(coefficients, k, precision);
+        }
         if (refined.isPresent()) {
           return refined;
         }
@@ -510,7 +515,37 @@ public class Root extends AbstractFunctionEvaluator {
     if (cached != null) {
       return cached == NO_ISOLATION ? null : cached;
     }
-    double[] real = null;
+    final java.math.BigInteger[] integers = integerCoefficients(coefficients);
+    final double[] real = integers == null ? null
+        : RealRootIsolation.realRoots(integers);
+    REAL_ROOTS_CACHE.put(key, real == null ? NO_ISOLATION : real);
+    return real;
+  }
+
+  /** The <code>k</code>-th real root by halving its isolating interval. */
+  private static @AllowNIL IExpr isolatedRoot(IExpr[] coefficients, int k, long precision) {
+    final java.math.BigInteger[] integers = integerCoefficients(coefficients);
+    if (integers == null) {
+      return F.NIL;
+    }
+    final java.util.List<RealRootIsolation.RootInterval> intervals =
+        RealRootIsolation.isolate(integers);
+    if (intervals == null || k > intervals.size()) {
+      return F.NIL;
+    }
+    // 10 digits are 33.2 bits
+    final RealRootIsolation.RootInterval interval = RealRootIsolation.refine(integers,
+        intervals.get(k - 1), (int) Math.min(100000L, (precision + 5) * 10 / 3));
+    final Apfloat numerator = new Apfloat(interval.lowerNumerator(), precision + 5);
+    return F.num(numerator.divide(new Apfloat(interval.denominator(), precision + 5))
+        .precision(precision));
+  }
+
+  /**
+   * The coefficients multiplied by their common denominator, or <code>null</code> if one is no
+   * rational or machine number.
+   */
+  private static java.math.BigInteger[] integerCoefficients(IExpr[] coefficients) {
     final int degree = coefficients.length - 1;
     java.math.BigInteger[] numerators = new java.math.BigInteger[degree + 1];
     java.math.BigInteger[] denominators = new java.math.BigInteger[degree + 1];
@@ -546,10 +581,9 @@ public class Root extends AbstractFunctionEvaluator {
       for (int i = 0; i <= degree; i++) {
         integers[i] = numerators[i].multiply(denominator.divide(denominators[i]));
       }
-      real = org.matheclipse.core.polynomials.RealRootIsolation.realRoots(integers);
+      return integers;
     }
-    REAL_ROOTS_CACHE.put(key, real == null ? NO_ISOLATION : real);
-    return real;
+    return null;
   }
 
   /** The ordered machine precision roots of the polynomials which were evaluated last. */
@@ -642,7 +676,7 @@ public class Root extends AbstractFunctionEvaluator {
    *
    * @return {@code null} if a coefficient has no numeric value or the iteration fails
    */
-  private static IExpr[] nonRealPolynomialRoots(IExpr[] coefficients) {
+  static IExpr[] nonRealPolynomialRoots(IExpr[] coefficients) {
     final int degree = coefficients.length - 1;
     org.hipparchus.complex.Complex[] c = new org.hipparchus.complex.Complex[degree + 1];
     try {
@@ -1046,8 +1080,24 @@ public class Root extends AbstractFunctionEvaluator {
    *         {@code Slot1} of degree {@code >= 1}
    */
   public static IExpr[] polynomialCoefficients(IExpr expr) {
+    if (expr.isFree(x -> x.isFunction(), false)) {
+      return polynomialCoefficients(expr, F.Slot1);
+    }
+    // the slot in the function of a Root object isn't the one of this polynomial
+    final ISymbol variable = F.Dummy("x");
+    return polynomialCoefficients(expr.replaceAll(
+        x -> x.equals(F.Slot1) ? variable : x.isFunction() ? x : F.NIL).orElse(expr), variable);
+  }
+
+  /**
+   * The exact coefficients of a polynomial in <code>variable</code>. With a symbol as variable a
+   * coefficient can be a <code>Root</code> object, whose function has slots of its own.
+   *
+   * @return <code>null</code> if <code>expr</code> is no polynomial of degree <code>&gt;= 1</code>
+   */
+  public static IExpr[] polynomialCoefficients(IExpr expr, IExpr variable) {
     try {
-      ExprPolynomialRing ring = new ExprPolynomialRing(ExprRingFactory.CONST, F.list(F.Slot1));
+      ExprPolynomialRing ring = new ExprPolynomialRing(ExprRingFactory.CONST, F.list(variable));
       ExprPolynomial polynomial = ring.create(expr, false, true, false);
       final long varDegree = polynomial.degree(0);
       if (varDegree < 1 || varDegree > Config.MAX_POLYNOMIAL_DEGREE) {
@@ -1089,8 +1139,41 @@ public class Root extends AbstractFunctionEvaluator {
     if (!(approximation instanceof INumber)) {
       return F.NIL;
     }
+    final IExpr refined =
+        refineWithGuard(coefficients, approximation, separation, precision, 0L, engine);
+    if (refined.isPresent()) {
+      // next to other roots the rounded coefficients determine fewer digits
+      final long lost = lostDigits(coefficients, refined, engine);
+      if (lost > 0) {
+        return refineWithGuard(coefficients, approximation, separation, precision, lost, engine)
+            .orElse(refined);
+      }
+    }
+    return refined;
+  }
+
+  /**
+   * The number of digits which the root <code>x</code> of a polynomial <code>p</code> loses to the
+   * rounding of the coefficients: the size of the terms of <code>p(x)</code> divided by
+   * <code>x*p'(x)</code>.
+   */
+  private static long lostDigits(IExpr[] coefficients, IExpr x, EvalEngine engine) {
+    final IASTAppendable terms = F.PlusAlloc(coefficients.length);
+    final IASTAppendable derivative = F.PlusAlloc(coefficients.length);
+    for (int i = 0; i < coefficients.length; i++) {
+      final IExpr term = i == 0 ? coefficients[i] : F.Times(coefficients[i], F.Power(x, F.ZZ(i)));
+      terms.append(F.Abs(term));
+      derivative.append(F.Times(F.ZZ(i), term));
+    }
+    final double digits = engine
+        .evalQuiet(F.Re(F.Log10(F.Divide(terms, F.Abs(derivative))))).evalfNaN();
+    return digits > 1.0 && digits < 10000.0 ? (long) Math.ceil(digits) : 0L;
+  }
+
+  private static IExpr refineWithGuard(IExpr[] coefficients, IExpr approximation,
+      double separation, long precision, long lost, EvalEngine engine) {
     final int degree = coefficients.length - 1;
-    final long workingPrecision = precision + GUARD_DIGITS;
+    final long workingPrecision = precision + GUARD_DIGITS + lost;
     try {
       Apcomplex[] apcomplexCoefficients = new Apcomplex[degree + 1];
       for (int i = 0; i <= degree; i++) {
@@ -1102,13 +1185,83 @@ public class Root extends AbstractFunctionEvaluator {
       }
 
       Apcomplex x = ApcomplexPolynomialMath.root(apcomplexCoefficients,
-          ((INumber) approximation).apcomplexValue(), separation, precision);
+          ((INumber) approximation).apcomplexValue(), separation, precision + lost);
+      if (lost > 0) {
+        x = x.precision(precision);
+      }
       return x.imag().signum() == 0 ? F.num(x.real()) : F.complexNum(x);
     } catch (ArithmeticException | org.apfloat.ApfloatRuntimeException ex) {
       // no convergence, a multiple root, or the iteration left the neighbourhood of the selected
       // root: keep the machine-precision approximation
     }
     return F.NIL;
+  }
+
+  /** The digits with which {@link #provedRealRoots(IExpr[], EvalEngine)} calculates the roots. */
+  private static final long PROVED_ROOTS_PRECISION = 40L;
+
+  /**
+   * The real roots of a polynomial whose coefficients are exact real numbers, <code>E</code> or
+   * <code>Sqrt(2)</code> for example, in ascending order. The value at index <code>k-1</code> is
+   * the one of <code>Root(f, k)</code>.
+   *
+   * @param coefficients the coefficient of <code>x^i</code> at index <code>i</code>
+   * @return <code>null</code> if a coefficient is no exact real number, or the discs don't tell
+   *         which roots are real, for a multiple root for example
+   * @see ApcomplexPolynomialMath#provedRealRoots(Apfloat[], Apcomplex[], long)
+   */
+  public static double[] provedRealRoots(IExpr[] coefficients, EvalEngine engine) {
+    final int degree = coefficients.length - 1;
+    for (IExpr coefficient : coefficients) {
+      if (!coefficient.isFree(x -> x.isInexactNumber(), false) || !coefficient.isRealResult()) {
+        return null;
+      }
+    }
+    final IExpr[] roots = orderedNumericRoots(coefficients);
+    if (roots == null || roots.length != degree) {
+      return null;
+    }
+    try {
+      final long precision = PROVED_ROOTS_PRECISION + GUARD_DIGITS;
+      final Apfloat[] c = new Apfloat[degree + 1];
+      for (int i = 0; i <= degree; i++) {
+        final Apcomplex coefficient = toApcomplex(coefficients[i], precision, engine);
+        if (coefficient == null) {
+          return null;
+        }
+        c[i] = coefficient.real();
+      }
+      if (c[degree].signum() == 0) {
+        return null;
+      }
+      final Apcomplex[] centers = new Apcomplex[degree];
+      for (int k = 0; k < degree; k++) {
+        engine.checkTimeLimit();
+        final IExpr refined = refineToPrecision(coefficients, roots[k],
+            minimumSeparation(roots, k), PROVED_ROOTS_PRECISION, engine);
+        if (!(refined instanceof INumber)) {
+          return null;
+        }
+        centers[k] = ((INumber) refined).apcomplexValue().precision(precision);
+        if (k > 0 && centers[k].imag().signum() == 0 && (centers[k - 1].imag().signum() != 0
+            || centers[k].real().compareTo(centers[k - 1].real()) <= 0)) {
+          // not in the order of the Root index
+          return null;
+        }
+      }
+      final int real =
+          ApcomplexPolynomialMath.provedRealRoots(c, centers, PROVED_ROOTS_PRECISION);
+      if (real < 0) {
+        return null;
+      }
+      final double[] result = new double[real];
+      for (int k = 0; k < real; k++) {
+        result[k] = centers[k].real().doubleValue();
+      }
+      return result;
+    } catch (ArithmeticException | org.apfloat.ApfloatRuntimeException ex) {
+      return null;
+    }
   }
 
   /**
@@ -1128,9 +1281,15 @@ public class Root extends AbstractFunctionEvaluator {
     }
     // constants like Pi or algebraic numbers like Sqrt(2). The guard digits can push the working
     // precision past the limit which N() accepts, so ask for as much as N() can deliver.
-    IExpr numeric =
-        engine.evaluate(F.N(coefficient, Math.min(precision, Config.MAX_PRECISION_APFLOAT)));
-    return (numeric instanceof INumber) ? ((INumber) numeric).apcomplexValue() : null;
+    // N() sets the digits which are displayed: those of the result, not of this coefficient
+    final int significantFigures = engine.getSignificantFigures();
+    try {
+      IExpr numeric =
+          engine.evaluate(F.N(coefficient, Math.min(precision, Config.MAX_PRECISION_APFLOAT)));
+      return (numeric instanceof INumber) ? ((INumber) numeric).apcomplexValue() : null;
+    } finally {
+      engine.setSignificantFigures(significantFigures);
+    }
   }
 
   /**

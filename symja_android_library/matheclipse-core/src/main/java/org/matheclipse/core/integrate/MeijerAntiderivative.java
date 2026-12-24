@@ -1,5 +1,6 @@
 package org.matheclipse.core.integrate;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -29,11 +30,11 @@ public final class MeijerAntiderivative {
    * An antiderivative of <code>f</code>, or {@link F#NIL}.
    *
    * @param f a sum of terms <code>C*x^s*K(b*x)</code>, <code>K</code> one of
-   *        <code>BesselJ, BesselY, BesselK</code>
+   *        <code>BesselJ, BesselY, BesselI, BesselK</code>
    */
   public static IExpr integrate(IExpr f, IExpr x, EvalEngine engine) {
     if (!x.isSymbol() || !f.has(y -> y.isAST(S.BesselJ, 3) || y.isAST(S.BesselY, 3)
-        || y.isAST(S.BesselK, 3), true)) {
+        || y.isAST(S.BesselI, 3) || y.isAST(S.BesselK, 3), true)) {
       return F.NIL;
     }
     IExpr expanded = f.isPlus() ? f : engine.evaluate(F.Expand(f));
@@ -41,13 +42,59 @@ public final class MeijerAntiderivative {
     IExpr[] antiderivatives = new IExpr[terms.argSize()];
     for (int i = 1; i <= terms.argSize(); i++) {
       engine.checkTimeLimit();
-      antiderivatives[i - 1] = MeijerConvolution.antiderivative(terms.get(i), (ISymbol) x, engine);
+      IExpr antiderivative = integrateBesselI(terms.get(i), x, engine);
+      antiderivatives[i - 1] = antiderivative.isPresent() ? antiderivative
+          : MeijerConvolution.antiderivative(terms.get(i), (ISymbol) x, engine);
       if (antiderivatives[i - 1].isNIL()) {
         return F.NIL;
       }
     }
     IExpr result = engine.evaluate(F.Plus(antiderivatives));
     return differentiatesBack(result, f, x, engine) ? result : F.NIL;
+  }
+
+  /**
+   * The antiderivative of <code>c*x^s*BesselI(n, b*x)</code>, which is with <code>m == n+s+1</code>
+   * the series <code>c*(b/2)^n*x^m/(m*Gamma(n+1))*HypergeometricPFQ({m/2}, {m/2+1,n+1},
+   * b^2*x^2/4)</code>. For <code>s == n+1</code> it is <code>c*x^s*BesselI(n+1, b*x)/b</code>.
+   *
+   * @return {@link F#NIL} if the term is not of this form
+   */
+  private static @AllowNIL IExpr integrateBesselI(IExpr term, IExpr x, EvalEngine engine) {
+    IExpr c = F.C1;
+    IExpr s = F.C0;
+    IExpr bessel = F.NIL;
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
+      IExpr power = factor.powerExponentOf(x);
+      if (factor.isFree(x)) {
+        c = F.Times(c, factor);
+      } else if (power.isPresent()) {
+        s = F.Plus(s, power);
+      } else if (bessel.isNIL() && factor.isAST(S.BesselI, 3) && factor.first().isFree(x)) {
+        bessel = factor;
+      } else {
+        return F.NIL;
+      }
+    }
+    if (bessel.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr n = bessel.first();
+    final IExpr b = engine.evaluate(F.Divide(bessel.second(), x));
+    s = engine.evaluate(s);
+    final IExpr m = engine.evaluate(F.Plus(n, s, F.C1));
+    if (!b.isFree(x) || n.isMathematicalIntegerNegative() || m.isZero()) {
+      return F.NIL;
+    }
+    if (engine.evaluate(F.Subtract(s, F.Plus(n, F.C1))).isZero()) {
+      return F.Times(c, F.Power(x, s), F.BesselI(F.Plus(n, F.C1), F.Times(b, x)),
+          F.Power(b, F.CN1));
+    }
+    final IExpr half = engine.evaluate(F.Times(F.C1D2, m));
+    return F.Times(c, F.Power(F.Times(F.C1D2, b), n), F.Power(x, m),
+        F.Power(F.Times(m, F.Gamma(F.Plus(n, F.C1))), F.CN1),
+        F.HypergeometricPFQ(F.list(half), F.list(F.Plus(half, F.C1), F.Plus(n, F.C1)),
+            F.Times(F.C1D4, F.Sqr(b), F.Sqr(x))));
   }
 
   /**

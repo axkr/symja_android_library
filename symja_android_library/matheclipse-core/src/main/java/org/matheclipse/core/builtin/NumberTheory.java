@@ -53,7 +53,6 @@ import org.matheclipse.core.eval.exception.IterationLimitExceeded;
 import org.matheclipse.core.eval.exception.JASConversionException;
 import org.matheclipse.core.eval.exception.LimitException;
 import org.matheclipse.core.eval.exception.PolynomialDegreeLimitExceeded;
-import org.matheclipse.core.eval.exception.RecursionLimitExceeded;
 import org.matheclipse.core.eval.exception.TimeoutException;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.exception.ValidateException;
@@ -77,6 +76,7 @@ import org.matheclipse.external.apfloat.ApcomplexZetaMath;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.Num;
+import org.matheclipse.core.expression.NumStr;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
@@ -2185,6 +2185,11 @@ public final class NumberTheory {
           IExpr currentMultiplier = F.C1;
           IExpr newArg = arg;
 
+          if (arg.isRealResult() && arg.isNonZeroComplexResult()) {
+            // a real value which the assumptions keep away from 0
+            return F.C0;
+          }
+
           // 2. DiracDelta(a * x) -> 1/Abs(a) * DiracDelta(x)
           if (arg.isTimes()) {
             IAST times = (IAST) arg;
@@ -3756,10 +3761,11 @@ public final class NumberTheory {
       IExpr arg1 = ast.arg1();
       long n = arg1.toLongDefault();
       if (F.isPresent(n)) {
-        long nAbs = n < 0 ? -n : n;
+        // the product has a factor for every second number up to Abs(n)
+        final long factors = Math.abs(n / 2);
         final int iterationLimit = engine.getIterationLimit();
-        if (iterationLimit >= 0 && iterationLimit < nAbs) {
-          IterationLimitExceeded.throwIt(nAbs, F.Factorial2(F.ZZ(n)));
+        if (iterationLimit >= 0 && iterationLimit < factors) {
+          IterationLimitExceeded.throwIt(factors, F.Factorial2(F.ZZ(n)));
         }
         return factorial2(n);
       }
@@ -3914,7 +3920,8 @@ public final class NumberTheory {
           if (!arg1.isRational()) {
             return F.NIL;
           }
-          if (kSpec == S.All || kSpec.isInfinity()) {
+          if (kSpec == S.All || kSpec == S.Automatic || kSpec.isInfinity() || arg1.isZero()
+              || arg1.isOne()) {
             return ((IRational) arg1).factorInteger();
           }
           int k = kSpec.toIntDefault();
@@ -3951,6 +3958,9 @@ public final class NumberTheory {
                   ((IInteger) arg1).toBigNumerator(), BigInteger.ZERO);
             }
             return GaussianInteger.factorizeRational((IRational) arg1, F.C0);
+          }
+          if (option.isFalse() && arg1.isRational()) {
+            return ((IRational) arg1).factorInteger();
           }
         }
       }
@@ -7320,6 +7330,7 @@ public final class NumberTheory {
      * {@link F#NIL} for any other expression.
      */
     private static @AllowNIL IExpr convergent(IExpr x) {
+      x = withDigits(x);
       if (x instanceof INum && x.isMachineNumber()) {
         double value = ((INum) x).doubleValue();
         return Double.isFinite(value)
@@ -7342,6 +7353,14 @@ public final class NumberTheory {
         return re.isPresent() && im.isPresent() ? F.Complex(re, im) : F.NIL;
       }
       return F.NIL;
+    }
+
+    /**
+     * A literal with more digits than a machine number as an arbitrary precision number, any other
+     * expression as it is.
+     */
+    private static IExpr withDigits(IExpr x) {
+      return x instanceof NumStr && !x.isMachineNumber() ? ((NumStr) x).promoted() : x;
     }
 
     /** The exact value of the decimal digits of an arbitrary precision number. */
@@ -7380,7 +7399,8 @@ public final class NumberTheory {
      * @return {@link F#NIL} if <code>expr</code> contains no arbitrary precision real number
      */
     private static @AllowNIL IExpr simplestWithin(IExpr expr, org.hipparchus.fraction.BigFraction dx) {
-      java.util.function.Function<IExpr, IExpr> function = x -> {
+      java.util.function.Function<IExpr, IExpr> function = number -> {
+        final IExpr x = withDigits(number);
         if (x instanceof ApfloatNum) {
           org.hipparchus.fraction.BigFraction value = exactFraction(((ApfloatNum) x).apfloatValue());
           org.hipparchus.fraction.BigFraction simplest =
@@ -7488,6 +7508,12 @@ public final class NumberTheory {
      *         <code>x</code> is no inexact number
      */
     private static @AllowNIL IExpr nearFraction(IExpr x) {
+      final IExpr number = withDigits(x);
+      if (number != x) {
+        // a literal which is no fraction stays as it was written
+        final IExpr fraction = nearFraction(number);
+        return fraction.isRational() ? fraction : x;
+      }
       if (x instanceof IComplexNum) {
         final IComplexNum z = (IComplexNum) x;
         final IExpr re = nearFraction(z.re());
@@ -7932,77 +7958,146 @@ public final class NumberTheory {
       if (d <= 0 || n < 0) {
         throw new IllegalArgumentException("SquaresR out of domain");
       }
-      return squaresR(d, n);
+      BigInteger r = squaresR(d, F.ZZ(n), EvalEngine.get());
+      if (r == null || r.bitLength() > 31) {
+        throw new IllegalArgumentException("SquaresR out of the int range");
+      }
+      return r.intValue();
+    }
+
+    /** <code>x^e + x^(e-1)*y + ... + x*y^(e-1) + y^e</code> */
+    private static BigInteger powerSum(BigInteger x, BigInteger y, int e) {
+      BigInteger sum = BigInteger.ONE;
+      BigInteger power = BigInteger.ONE;
+      for (int j = 1; j <= e; j++) {
+        power = power.multiply(x);
+        sum = sum.multiply(y).add(power);
+      }
+      return sum;
     }
 
     /**
-     * TODO use Wikipedia formulas for small d
+     * The number of representations of <code>n</code> as a sum of 2, 4, 6 or 8 squares. The divisor
+     * sums of Jacobi are multiplicative, so they are products over the prime powers of
+     * <code>n</code>. See
      * <a href="https://en.wikipedia.org/wiki/Sum_of_squares_function">Wikipedia - Sum of squares
-     * function</a>
-     * 
-     * @param d
-     * @param n
-     * @return
+     * function</a>.
+     *
+     * @return <code>null</code> if <code>n</code> could not be factored
      */
-    private static int squaresR(int d, long n) {
-      if (d == 0) {
-        // Only one way to represent 0 as a sum of 0 squares
-        return n == 0 ? 1 : 0;
-      }
-      if (n < 0) {
-        // No way to represent a negative number as a sum of squares
-        return 0;
-      }
-
-      int count = 0;
-      for (long i = 0; i <= n; i++) {
-        long square = LongMath.checkedPow(i, 2);
-        if (square > n) {
-          return count;
-        }
-        long n2 = n - square;
-        long squaresR = squaresR(d - 1, n2);
-        // Add the number of ways to represent n - i^2 as a sum of d - 1 squares
-        if (i == 0) {
-          count += squaresR;
-        } else {
-          count += 2 * squaresR;
-        }
-      }
-      return count;
-    }
-
-    private @AllowNIL IExpr squaresR2(IInteger n, EvalEngine engine) {
+    private static BigInteger evenSquaresR(int d, IInteger n) {
       if (n.isZero()) {
-        return F.C1;
+        // the sum of d zeros
+        return BigInteger.ONE;
       }
-      if (n.isOne()) {
-        return F.C4;
+      BigInteger r = BigInteger.ONE;
+      BigInteger r6 = BigInteger.ONE;
+      if (!n.isOne()) {
+        IAST factorsList = n.factorInteger();
+        if (!factorsList.isList()) {
+          return null;
+        }
+        for (int i = 1; i < factorsList.size(); i++) {
+          IAST primePower = (IAST) factorsList.get(i);
+          BigInteger p = ((IInteger) primePower.arg1()).toBigNumerator();
+          int e = primePower.arg2().toIntDefault();
+          boolean isTwo = p.equals(BigInteger.TWO);
+          // the character modulo 4
+          BigInteger chi =
+              isTwo ? BigInteger.ZERO : p.testBit(1) ? BigInteger.ONE.negate() : BigInteger.ONE;
+          BigInteger factor;
+          switch (d) {
+            case 2:
+              factor = powerSum(chi, BigInteger.ONE, e);
+              break;
+            case 4:
+              // the divisors which are not a multiple of 4
+              factor = isTwo ? BigInteger.valueOf(3) : powerSum(p, BigInteger.ONE, e);
+              break;
+            case 6: {
+              BigInteger square = p.multiply(p);
+              factor = powerSum(square, chi, e);
+              r6 = r6.multiply(powerSum(square.multiply(chi), BigInteger.ONE, e));
+              break;
+            }
+            default:
+              factor = powerSum(p.pow(3), BigInteger.ONE, e);
+              if (isTwo) {
+                // the odd divisors of an even number count negative
+                factor = factor.subtract(BigInteger.TWO);
+              }
+          }
+          r = r.multiply(factor);
+        }
       }
-      IASTAppendable factorsList = n.factorInteger();
-      if (factorsList.isList()) {
-        return squaresR2(factorsList, engine);
+      switch (d) {
+        case 2:
+          return r.shiftLeft(2);
+        case 4:
+          return r.shiftLeft(3);
+        case 6:
+          return r.shiftLeft(4).subtract(r6.shiftLeft(2));
+        default:
+          return r.shiftLeft(4);
       }
-      return F.NIL;
     }
 
-    private static IExpr squaresR2(IAST factorsList, EvalEngine engine) {
-      IInteger result = F.C4;
-      for (int i = 1; i < factorsList.size(); i++) {
-        IAST primeExponentList = (IAST) factorsList.get(i);
-        IInteger mod = ((IInteger) primeExponentList.arg1()).mod(4);
-        IExpr exponent = primeExponentList.arg2();
-        if (exponent.isOdd()) {
-          if (mod.equals(F.C3)) {
-            return F.C0;
-          }
-        }
-        if (mod.isOne()) {
-          // result = result * (exponent + 1)
-          result = result.multiply(((IInteger) primeExponentList.second()).inc());
-        }
+    /**
+     * The number of representations of <code>n</code> as a sum of <code>d</code> squares, where
+     * the order and the signs count.
+     *
+     * @param d a positive number
+     * @return <code>null</code> if <code>n</code> is too large
+     */
+    private static BigInteger squaresR(int d, IInteger n, EvalEngine engine) {
+      if (n.isNegative()) {
+        return BigInteger.ZERO;
       }
-      return result;
+      if (d == 1) {
+        if (n.isZero()) {
+          return BigInteger.ONE;
+        }
+        BigInteger[] root = n.toBigNumerator().sqrtAndRemainder();
+        return root[1].signum() == 0 ? BigInteger.TWO : BigInteger.ZERO;
+      }
+      if (d <= 8 && (d & 1) == 0) {
+        return evenSquaresR(d, n);
+      }
+      final int k = n.toIntDefault();
+      if (k < 0) {
+        return null;
+      }
+      if (d <= 9) {
+        // the last square is i^2 or (-i)^2, the other d-1 have a closed form
+        BigInteger sum = BigInteger.ZERO;
+        for (long i = 0; i * i <= k; i++) {
+          engine.checkTimeLimit();
+          BigInteger r = evenSquaresR(d - 1, F.ZZ(k - i * i));
+          if (r == null) {
+            return null;
+          }
+          sum = sum.add(i == 0 ? r : r.shiftLeft(1));
+        }
+        return sum;
+      }
+      if (k >= Config.MAX_AST_SIZE) {
+        ASTElementLimitExceeded.throwIt(k);
+      }
+      // the coefficients of g = f^d for the theta series f = 1+2*q+2*q^4+2*q^9+..., from
+      // f*g' = d*f'*g: m*g(m) = 2*Sum((d+1)*i^2-m)*g(m-i^2), {i, 1, Sqrt(m)})
+      BigInteger[] g = new BigInteger[k + 1];
+      g[0] = BigInteger.ONE;
+      for (int m = 1; m <= k; m++) {
+        engine.checkTimeLimit();
+        BigInteger sum = BigInteger.ZERO;
+        for (long i = 1; i * i <= m; i++) {
+          long square = i * i;
+          sum = sum.add(
+              g[(int) (m - square)].multiply(BigInteger.valueOf((d + 1L) * square - m)));
+        }
+        g[m] = sum.shiftLeft(1).divide(BigInteger.valueOf(m));
+      }
+      return g[k];
     }
 
     /** {@inheritDoc} */
@@ -8017,62 +8112,19 @@ public final class NumberTheory {
         // The value `1` in position `2` must be a non-negative machine sized integer
         return Errors.printPositionMessage(S.SquaresR, "pint", ast, 1, engine);
       }
-      IExpr arg2 = ast.arg2();
-      if (arg2.isInteger()) {
-        IInteger n = (IInteger) arg2;
-        switch (d) {
-          case 2:
-            return squaresR2(n, engine);
-          case 4:
-            // 8*Total(Select(Divisors(n),Mod(#1,4)!=0&))
-            return F.Times(F.C8, F
-                .Total(F.Select(F.Divisors(n), F.Function(F.Unequal(F.Mod(F.Slot1, F.C4), F.C0)))));
-          case 6:
-            // 4*Total((#1^2*(4*KroneckerSymbol(-4,n/#1)-KroneckerSymbol(-4,#1))&)/@Divisors(n))
-            return F
-                .Times(
-                    F.C4, F
-                        .Total(
-                            F.Map(F.Function(F.Times(F.Sqr(F.Slot1),
-                                F.Subtract(
-                                    F.Times(F.C4,
-                                        F.KroneckerSymbol(F.CN4,
-                                            F.Times(n, F.Power(F.Slot1, F.CN1)))),
-                                    F.KroneckerSymbol(F.CN4, F.Slot1)))),
-                                F.Divisors(n))));
-          case 8:
-            // 16*Total(((-1)^(n+#1)*#1^3&)/@Divisors(n))
-            return F.Times(F.ZZ(16L),
-                F.Total(F.Map(
-                    F.Function(F.Times(F.Power(-1, F.Plus(n, F.Slot1)), F.Power(F.Slot1, F.C3))),
-                    F.Divisors(n))));
-          default:
-            break;
+      if (ast.arg2().isInteger()) {
+        BigInteger r = squaresR(d, (IInteger) ast.arg2(), engine);
+        if (r != null) {
+          return F.ZZ(r);
         }
-
       }
-      int n = ast.arg2().toMachineInt();
-      if (F.isNotPresent(n)) {
-        // Machine-sized integer expected at position `2` in `1`.
+      if (ast.arg2().isInteger()) {
+        // The value `1` in position `2` must be a non-negative machine sized integer
         return Errors.printPositionMessage(S.SquaresR, "pint", ast, 2, engine);
       }
-
-
-      final int recursionLimit = engine.getRecursionLimit();
-      try {
-        if (recursionLimit > 0) {
-          int counter = engine.incRecursionCounter();
-          if (d > recursionLimit || counter + d > recursionLimit) {
-            RecursionLimitExceeded.throwIt(counter, ast);
-          }
-        }
-        int squaresR = squaresR(d, n);
-        if (squaresR >= 0) {
-          return F.ZZ(squaresR);
-        }
-      } catch (ArithmeticException aex) {
-        // from LongMath#checkedPow()
-        return Errors.printMessage(S.SquaresR, aex, engine);
+      if (ast.arg2().isNumber()) {
+        // Integer expected at position `2` in `1`.
+        return Errors.printMessage(S.SquaresR, "int", F.list(ast, F.C2), engine);
       }
       return F.NIL;
     }

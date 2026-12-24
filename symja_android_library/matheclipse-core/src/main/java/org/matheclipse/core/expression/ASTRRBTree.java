@@ -68,6 +68,9 @@ public class ASTRRBTree extends AbstractAST
 
   protected int uniformTypeFlags = UniformFlags.UNKNOWN;
 
+  /** @see #getStampedVariables() */
+  private transient ISymbol[] stampedVariables = null;
+
   public ASTRRBTree() {
     super();
     // When Externalizable objects are deserialized, they first need to be constructed by invoking
@@ -854,5 +857,15 @@ public class ASTRRBTree extends AbstractAST
     } else {
       throw new IndexOutOfBoundsException("Index: " + size());
     }
+  }
+
+  @Override
+  public ISymbol[] getStampedVariables() {
+    return stampedVariables;
+  }
+
+  @Override
+  public void setStampedVariables(ISymbol[] variables) {
+    stampedVariables = variables;
   }
 }

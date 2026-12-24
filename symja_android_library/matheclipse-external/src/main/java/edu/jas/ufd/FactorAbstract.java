@@ -506,6 +506,57 @@ public abstract class FactorAbstract<C extends GcdRingElem<C>> implements Factor
 
 
     /**
+     * Content of a primitive multivariate polynomial with respect to a variable in which it has
+     * degree 1. P = a x + b with a, b free of x has the content gcd(a, b), and P / gcd(a, b) is
+     * irreducible: one of two factors would be free of x and divide both a and b. (Symja)
+     * @param P primitive GenPolynomial.
+     * @return gcd(a, b) for the variable x with the shortest coefficient a or b, or null if P has
+     *         degree 1 in no variable.
+     */
+    private GenPolynomial<C> linearContent(GenPolynomial<C> P) {
+        final GenPolynomialRing<C> pfac = P.ring;
+        final int n = pfac.nvar;
+        final long[] degree = new long[n];
+        final int[] terms = new int[n];
+        for (ExpVector e : P.getMap().keySet()) {
+            for (int i = 0; i < n; i++) {
+                long k = e.getVal(i);
+                if (k > 0) {
+                    terms[i]++;
+                    degree[i] = Math.max(degree[i], k);
+                }
+            }
+        }
+        int variable = -1;
+        int shortest = Integer.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            // without a term free of x, P is a multiple of x: the content is the whole cofactor
+            int length = Math.min(terms[i], P.length() - terms[i]);
+            if (degree[i] == 1 && length < shortest) {
+                variable = i;
+                shortest = length;
+            }
+        }
+        if (variable < 0) {
+            return null;
+        }
+        GenPolynomial<C> a = new GenPolynomial<C>(pfac);
+        GenPolynomial<C> b = new GenPolynomial<C>(pfac);
+        for (Map.Entry<ExpVector, C> m : P.getMap().entrySet()) {
+            ExpVector e = m.getKey();
+            if (e.getVal(variable) == 0) {
+                b.doPutToMap(e, m.getValue());
+            } else {
+                a.doPutToMap(e.subst(variable, 0L), m.getValue());
+            }
+        }
+        GenPolynomial<C> content = b.isZERO() ? a : engine.gcd(a, b);
+        // the unit of the gcd depends on the engine of the GCDProxy which answers first
+        return pfac.coFac.isField() ? content.monic() : content;
+    }
+
+
+    /**
      * GenPolynomial factorization.
      * @param P GenPolynomial.
      * @return [p_1 -&gt; e_1, ..., p_k -&gt; e_k] with P = prod_{i=1,...,k}
@@ -550,6 +601,16 @@ public abstract class FactorAbstract<C extends GcdRingElem<C>> implements Factor
         logger.info("base primitive part P = {}", P);
         GenPolynomial<C>[] cpp = engine.contentPrimitivePart(P);
         GenPolynomial<C> pc = cpp[0];
+        if (pfac.coFac.isField() && !pc.isZERO()) {
+            // Symja: over a field the content is unique up to a unit only, which depends on the
+            // engine of the GCDProxy that answers first: b - I*a and z + I, or I*b + a and
+            // -I*z + 1. With a monic content the factors are the same in every call.
+            C u = pc.leadingBaseCoefficient();
+            if (!u.isONE()) {
+                pc = pc.monic();
+                cpp[1] = cpp[1].multiply(u);
+            }
+        }
         if (!pc.isONE()) {
             SortedMap<GenPolynomial<C>, Long> rec = factors(pc); // recursion
             for (Map.Entry<GenPolynomial<C>, Long> me : rec.entrySet()) {
@@ -571,6 +632,18 @@ public abstract class FactorAbstract<C extends GcdRingElem<C>> implements Factor
         P = cpp[1];
         logger.info("primitive part P = {}", P);
         if (P.isONE()) {
+            return factors;
+        }
+        // Symja: a polynomial of degree 1 in a variable needs no search
+        GenPolynomial<C> content = linearContent(P);
+        if (content != null) {
+            if (!content.isConstant()) {
+                for (Map.Entry<GenPolynomial<C>, Long> me : factors(content).entrySet()) {
+                    factors.merge(me.getKey(), me.getValue(), Long::sum);
+                }
+                P = PolyUtil.<C> basePseudoDivide(P, content);
+            }
+            factors.merge(P, 1L, Long::sum);
             return factors;
         }
         SortedMap<GenPolynomial<C>, Long> facs = sengine.squarefreeFactors(P);

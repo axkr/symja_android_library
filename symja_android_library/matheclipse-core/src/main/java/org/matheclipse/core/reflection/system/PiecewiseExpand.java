@@ -4,8 +4,8 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.PiecewiseFold;
 import org.matheclipse.core.eval.PiecewiseUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
-import org.matheclipse.core.eval.util.Assumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.expression.F;
@@ -58,30 +58,21 @@ public final class PiecewiseExpand extends AbstractFunctionOptionEvaluator {
     IExpr arg1 = ast.arg1();
     if (arg1.isAST()) {
       IBuiltInSymbol domain = S.Complexes;
-      IAssumptions assumptions = null;
+      IExpr assumptions = OptionArgs.determineAssumptions(options[0]);
 
-      if (argSize == 2) {
-        IExpr arg2 = ast.arg2();
-        if (arg2 == S.Reals || arg2 == S.Complexes) {
-          domain = ((IBuiltInSymbol) arg2);
-        } else {
-          assumptions = Assumptions.getInstance(arg2);
+      if (argSize >= 2) {
+        final IExpr last = ast.get(argSize);
+        final boolean hasDomain = last == S.Reals || last == S.Complexes;
+        if (hasDomain) {
+          domain = (IBuiltInSymbol) last;
         }
-      } else if (argSize == 3) {
-        IExpr arg2 = ast.arg2();
-        IExpr arg3 = ast.arg3();
-        if (arg3 == S.Reals || arg3 == S.Complexes) {
-          domain = ((IBuiltInSymbol) arg3);
+        if (argSize == 3 || !hasDomain) {
+          assumptions = OptionArgs.conjunction(ast.arg2(), assumptions.orElse(S.True));
         }
-        assumptions = Assumptions.getInstance(arg2);
       }
 
-      PiecewiseExpandVisitor visitor = new PiecewiseExpandVisitor(domain);
-      IAssumptions oldAssumptions = engine.getAssumptions();
-      try {
-        if (assumptions != null) {
-          engine.setAssumptions(assumptions);
-        }
+      final PiecewiseExpandVisitor visitor = new PiecewiseExpandVisitor(domain);
+      return IAssumptions.with(assumptions, engine, () -> {
         // the fold keeps functions like Min in the values of the folded Piecewise and the
         // expansion leaves nested Piecewise: alternate both until nothing changes
         IExpr result = arg1;
@@ -99,9 +90,7 @@ public final class PiecewiseExpand extends AbstractFunctionOptionEvaluator {
           result = next;
         }
         return result;
-      } finally {
-        engine.setAssumptions(oldAssumptions);
-      }
+      });
     }
     return arg1;
   }

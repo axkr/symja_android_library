@@ -637,7 +637,8 @@ public final class SparsePolynomialProduct {
     IASTAppendable plus = F.PlusAlloc(length);
     for (int t = 0; t < length; t++) {
       long key = terms.keys[t];
-      IRational coefficient = terms.coefficients[t];
+      // a sum of fractions like -7/6+1/6 is still the fraction -1/1
+      IRational coefficient = terms.coefficients[t].normalize();
       IASTAppendable times = F.TimesAlloc(n + 1);
       if (!coefficient.isOne()) {
         times.append(coefficient);

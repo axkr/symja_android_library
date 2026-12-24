@@ -417,8 +417,8 @@ public class ChocoConvert {
    */
   private static final String VARIABLE_DOMAINS = "symja.variableDomains";
 
-  /** Name of the {@link Model} hook with the list of the variables of a restricted range. */
-  private static final String RESTRICTED_VARIABLES = "symja.restrictedVariables";
+  /** Name of the {@link Model} hook for a range of powers and products below choco's own. */
+  private static final String RANGE_LIMIT = "symja.rangeLimit";
 
   /**
    * The largest number of solutions of a search whose bounds were proved, if the caller asked for
@@ -461,7 +461,7 @@ public class ChocoConvert {
    * @throws ArgumentTypeException
    */
   private static Model expr2IntegerSolver(final IAST list, final IAST variables,
-      Map<ISymbol, IntVar> map, ISymbol domain, Map<ISymbol, int[]> domains)
+      Map<ISymbol, IntVar> map, ISymbol domain, Map<ISymbol, int[]> domains, int rangeLimit)
       throws ArgumentTypeException {
     final Predicate<IExpr> isPrime =
         (domain == S.Primes) ? Predicates.isTrue(EvalEngine.get(), S.PrimeQ) : null;
@@ -469,6 +469,9 @@ public class ChocoConvert {
     // lazy clause generation (SettingsBuilder#setLCG) is not an option: it rejects pow() and
     // products which leave the int range, and can't explain the propagators of this class
     Model model = new Model();
+    if (rangeLimit != IntVar.MAX_INT_BOUND) {
+      model.addHook(RANGE_LIMIT, rangeLimit);
+    }
     if (domains != null) {
       model.addHook(VARIABLE_DOMAINS, domains);
     }
@@ -763,18 +766,12 @@ public class ChocoConvert {
    * absence of a solution then.
    */
   private static IntVar boundedIntVar(Model net, String prefix, double lb, double ub) {
-    int min = (int) Math.max(lb, IntVar.MIN_INT_BOUND);
-    int max = (int) Math.min(ub, IntVar.MAX_INT_BOUND);
+    final Object limit = net.getHook(RANGE_LIMIT);
+    int min = (int) Math.max(lb, limit == null ? IntVar.MIN_INT_BOUND : -((Integer) limit));
+    int max = (int) Math.min(ub, limit == null ? IntVar.MAX_INT_BOUND : (Integer) limit);
     IntVar result = net.intVar(net.generateName(prefix), min, max);
-    if (lb < IntVar.MIN_INT_BOUND || ub > IntVar.MAX_INT_BOUND) {
+    if (lb < min || ub > max) {
       net.addHook(RESTRICTED_RANGE, Boolean.TRUE);
-      @SuppressWarnings("unchecked")
-      List<IntVar> restricted = (List<IntVar>) net.getHook(RESTRICTED_VARIABLES);
-      if (restricted == null) {
-        restricted = new java.util.ArrayList<IntVar>();
-        net.addHook(RESTRICTED_VARIABLES, restricted);
-      }
-      restricted.add(result);
     }
     return result;
   }
@@ -803,15 +800,37 @@ public class ChocoConvert {
    * <code>20001 &lt;= x &lt;= 100000</code> and <code>1 &lt;= y &lt;= 4</code>, while the default
    * search box would cut off every solution.
    *
+   * <p>
+   * The range of the value of a power or a product may be restricted, see
+   * {@link #boundedIntVar(Model, String, double, double)}. The bounds of the variables don't depend
+   * on this if they are the same for a smaller range: <code>x^2 &gt; 4</code> restricts
+   * <code>x</code> to the square root of the largest value in both cases, so it isn't bounded.
+   *
    * @param proof a new model, which gets the hooks of the translation
+   * @param lowerBound a bound which the domain of the variables implies
    * @return the bounds of every variable, or <code>null</code> if they aren't proved
    */
   private static Map<ISymbol, int[]> provedDomains(final IAST list, final IAST variables,
-      Model proof) {
+      Model proof, int lowerBound) {
+    final Map<ISymbol, int[]> domains =
+        propagatedDomains(list, variables, proof, lowerBound, IntVar.MAX_INT_BOUND);
+    if (domains != null && proof.getHook(RESTRICTED_RANGE) != null) {
+      final Map<ISymbol, int[]> smallerRange = propagatedDomains(list, variables, new Model(),
+          lowerBound, IntVar.MAX_INT_BOUND / 10 * 9);
+      if (smallerRange != null && domains.entrySet().stream().allMatch(
+          entry -> java.util.Arrays.equals(entry.getValue(), smallerRange.get(entry.getKey())))) {
+        proof.removeHook(RESTRICTED_RANGE);
+      }
+    }
+    return domains;
+  }
+
+  private static Map<ISymbol, int[]> propagatedDomains(final IAST list, final IAST variables,
+      Model proof, int lowerBound, int rangeLimit) {
     Map<ISymbol, int[]> wide = new java.util.AbstractMap<ISymbol, int[]>() {
       @Override
       public int[] get(Object key) {
-        return new int[] {-PROOF_BOUND, PROOF_BOUND};
+        return new int[] {lowerBound, PROOF_BOUND};
       }
 
       @Override
@@ -822,7 +841,7 @@ public class ChocoConvert {
     TreeMap<ISymbol, IntVar> map = new TreeMap<ISymbol, IntVar>();
     Model model;
     try {
-      model = expr2IntegerSolver(list, variables, map, S.Integers, wide);
+      model = expr2IntegerSolver(list, variables, map, S.Integers, wide, rangeLimit);
       if (model == null || model.getHook(FUNCTION_VALUE) != null) {
         return null;
       }
@@ -840,21 +859,14 @@ public class ChocoConvert {
       IntVar variable = entry.getValue();
       int lb = variable.getLB();
       int ub = variable.getUB();
-      if (lb <= -PROOF_BOUND || ub >= PROOF_BOUND || ub - lb >= MAX_PROVED_DOMAIN_SIZE) {
+      if ((lb <= lowerBound && lowerBound == -PROOF_BOUND) || ub >= PROOF_BOUND
+          || ub - lb >= MAX_PROVED_DOMAIN_SIZE) {
         return null;
       }
       domains.put(entry.getKey(), new int[] {lb, ub});
     }
-    @SuppressWarnings("unchecked")
-    List<IntVar> restricted = (List<IntVar>) model.getHook(RESTRICTED_VARIABLES);
-    if (restricted != null) {
-      for (IntVar variable : restricted) {
-        // a value whose bounds end strictly inside the restricted range doesn't depend on it
-        if (variable.getLB() <= IntVar.MIN_INT_BOUND || variable.getUB() >= IntVar.MAX_INT_BOUND) {
-          proof.addHook(RESTRICTED_RANGE, Boolean.TRUE);
-          break;
-        }
-      }
+    if (model.getHook(RESTRICTED_RANGE) != null) {
+      proof.addHook(RESTRICTED_RANGE, Boolean.TRUE);
     }
     return domains;
   }
@@ -917,6 +929,11 @@ public class ChocoConvert {
     if (expr instanceof ISymbol) {
       IntVar temp = map.get(expr);
       if (temp == null) {
+        if (!expr.isVariable()) {
+          // a constant like E or Pi is no unknown
+          throw new ArgumentTypeException(
+              expr.toString() + " is no int variable found for Solve(..., Integers)");
+        }
         int[] bounds = variableDomain(net, (ISymbol) expr);
         temp = net.intVar(expr.toString(), bounds[0], bounds[1]);
         map.put((ISymbol) expr, temp);
@@ -1081,11 +1098,17 @@ public class ChocoConvert {
     Model model = null;
     // whether the search covers every integer solution
     boolean complete = false;
-    if (domain == S.Integers) {
+    if (domain == S.Integers || domain == S.Primes) {
       Model proof = new Model();
-      Map<ISymbol, int[]> domains = provedDomains(list, equationVariables, proof);
-      if (domains != null) {
-        model = expr2IntegerSolver(list, equationVariables, map, domain, domains);
+      Map<ISymbol, int[]> domains = provedDomains(list, equationVariables, proof,
+          domain == S.Primes ? CHOCO_MIN_PRIME : -PROOF_BOUND);
+      if (domains != null && domain == S.Primes) {
+        // the prime numbers of the search end at CHOCO_MAX_PRIME
+        complete = proof.getHook(RESTRICTED_RANGE) == null
+            && domains.values().stream().allMatch(bounds -> bounds[1] <= CHOCO_MAX_PRIME);
+      } else if (domains != null) {
+        model = expr2IntegerSolver(list, equationVariables, map, domain, domains,
+            IntVar.MAX_INT_BOUND);
         if (model != null && proof.getHook(RESTRICTED_RANGE) != null) {
           // the bounds hold for the solutions whose intermediate values fit
           model.addHook(RESTRICTED_RANGE, Boolean.TRUE);
@@ -1094,9 +1117,13 @@ public class ChocoConvert {
             && model.getHook(FUNCTION_VALUE) == null;
       }
     }
+    if (!complete && maximumNumberOfResults == Integer.MAX_VALUE) {
+      // all the solutions were asked for, but there may be others outside of the box
+      return F.NIL;
+    }
     if (model == null) {
       map.clear();
-      model = expr2IntegerSolver(list, equationVariables, map, domain, null);
+      model = expr2IntegerSolver(list, equationVariables, map, domain, null, IntVar.MAX_INT_BOUND);
     }
     if (model == null) {
       return F.NIL;
@@ -1122,7 +1149,7 @@ public class ChocoConvert {
       // an incomplete enumeration is no answer
       return F.NIL;
     }
-    if (complete && maximumNumberOfResults == Integer.MAX_VALUE && res.size() >= limit) {
+    if (maximumNumberOfResults == Integer.MAX_VALUE && res.size() >= limit) {
       // all the solutions were asked for, but there are too many
       return F.NIL;
     }

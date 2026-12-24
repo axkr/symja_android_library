@@ -9,6 +9,7 @@ import org.matheclipse.core.graphics.GraphicsOptions;
 import org.matheclipse.core.graphics.PlotRangePaddingSpec;
 import org.matheclipse.core.graphics.UncertainValue;
 import org.matheclipse.core.graphics.svg.ColorUtil;
+import org.matheclipse.core.graphics.svg.TickGenerator;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
@@ -567,6 +568,22 @@ public final class GraphicsOptions3D {
     return ticksSpec[axis];
   }
 
+  /**
+   * Replace the functions in <code>Ticks</code> by the ticks which they give for the ranges of the
+   * axes without the padding, in the coordinates before the scaling.
+   */
+  public void applyTickFunctions(double[][] ranges) {
+    for (int i = 0; i < 3; i++) {
+      final boolean log = "Log".equals(scaling[i]);
+      final boolean reverse = "Reverse".equals(scaling[i]);
+      final double low = ranges[i][0];
+      final double high = ranges[i][1];
+      ticksSpec[i] = TickGenerator.forRange(ticksSpec[i],
+          log ? Math.pow(10, low) : reverse ? -high : low,
+          log ? Math.pow(10, high) : reverse ? -low : high);
+    }
+  }
+
   /** The scaling function name of an axis: {@code Identity}, {@code Log} or {@code Reverse}. */
   public String scaling(int axis) {
     return scaling[axis];
@@ -794,10 +811,13 @@ public final class GraphicsOptions3D {
       IAST list = (IAST) value;
       for (int i = 0; i < 3; i++) {
         IExpr spec = list.get(i + 1);
-        if (spec.isList()) {
+        if (spec.isList() || spec.isAST() || spec.isSymbol()) {
           ticksSpec[i] = spec;
         }
       }
+    } else if (!value.isList()) {
+      // a function gives each axis its ticks
+      ticksSpec[0] = ticksSpec[1] = ticksSpec[2] = value;
     }
   }
 

@@ -117,7 +117,7 @@ public class ApcomplexMathieuMathTest
     @Test
     public void testAtCharacteristicValues()
     {
-        // Mathematica's values: at a characteristic value the periodic solution with Sum(Abs(c(k))^2) == 1/2 (DLMF 28.2(vi)),
+        // at a characteristic value the periodic solution with Sum(Abs(c(k))^2) == 1/2 (DLMF 28.2(vi)),
         // 1/Sqrt(2) of the Floquet solution next to it, with MathieuC(a,q,0) > 0 or MathieuSPrime(a,q,0) > 0
         Apfloat q = new Apfloat("1.5", 45),
                 zero = new Apfloat(0, 45),
@@ -140,5 +140,29 @@ public class ApcomplexMathieuMathTest
         assertClose("MathieuS(b1(3/2), 3/2, 7/10)", new Apfloat("0.5010213630223142525907753"), ApcomplexMathieuMath.mathieuS(b1, q, z, 25), 23);
         assertClose("MathieuC(a2(3/2)+10^-12, 3/2, 0)", new Apfloat("1.522652301404774212968532"),
                     ApcomplexMathieuMath.mathieuC(a2.real().precision(45).add(new Apfloat("1e-12", 45)), q, zero, 25), 23);
+    }
+
+    @Test
+    public void testOrderNextToAnInteger()
+    {
+        // two characteristic values which are the same double value: the exponent gives the order back
+        Apfloat q = new Apfloat("0.1", 60);
+        for (String order : new String[] {"2.99999999999999999999", "3.00000000000000000001", "9.99999999999999999999", "10.00000000000000000001"})
+        {
+            Apfloat r = new Apfloat(order, 60);
+            Apcomplex a = ApcomplexMathieuMath.mathieuCharacteristicA(r, q, 45);
+            assertClose("exponent of a(" + order + ")", r, ApcomplexMathieuMath.mathieuCharacteristicExponent(a, q, 30), 29);
+        }
+    }
+
+    @Test
+    public void testLowestValueForAnImaginaryParameter()
+    {
+        // a0(q) == -q^2/2+7*q^4/128-...
+        assertClose("a0(10^-25*I)", new Apfloat("5e-51", 30), ApcomplexMathieuMath.mathieuCharacteristicA(Apcomplex.ZERO, c("0", "1e-25"), 17), 16);
+        assertClose("a0(10^-25)", new Apfloat("-5e-51", 30), ApcomplexMathieuMath.mathieuCharacteristicA(Apcomplex.ZERO, new Apfloat("1e-25", 40), 17), 16);
+        // eigenvalues of the truncated matrix, followed from q == 0
+        assertClose("a0(3+4*I)", c("-2.2508576730472493", "-5.9925592937395716"), ApcomplexMathieuMath.mathieuCharacteristicA(Apcomplex.ZERO, new Apcomplex(q(3, 1), q(4, 1)), 25), 15);
+        assertClose("b2(3+4*I)", c("4.3635406872500477", "-2.0711713392720895"), ApcomplexMathieuMath.mathieuCharacteristicB(q(2, 1), new Apcomplex(q(3, 1), q(4, 1)), 25), 15);
     }
 }

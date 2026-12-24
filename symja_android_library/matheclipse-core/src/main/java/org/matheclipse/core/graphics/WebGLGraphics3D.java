@@ -291,6 +291,7 @@ public class WebGLGraphics3D {
         ranges[i] = range;
       }
     }
+    options.applyTickFunctions(ranges);
     // PlotRangePadding widens what the box covers, so it is applied to the range rather than to
     // the picture: the extra room is in the data's own coordinates and the axes count it too
     for (int i = 0; i < 3; i++) {
@@ -499,8 +500,12 @@ public class WebGLGraphics3D {
       double hi = ranges[axis][1];
 
       List<TickGenerator.Tick> ticks;
-      if (options.ticksSpec(axis) != null) {
-        ticks = TickGenerator.explicit(options.ticksSpec(axis));
+      final IExpr spec = options.ticksSpec(axis);
+      if (spec != null && (spec.isNone() || spec.isFalse())) {
+        continue;
+      }
+      if (spec != null && spec.isList()) {
+        ticks = TickGenerator.explicit(spec);
       } else if (log) {
         ticks = TickGenerator.logarithmic(Math.pow(10, lo), Math.pow(10, hi));
       } else if (reverse) {

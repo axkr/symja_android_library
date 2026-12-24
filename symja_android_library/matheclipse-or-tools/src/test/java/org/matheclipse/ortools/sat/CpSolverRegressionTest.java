@@ -206,4 +206,80 @@ public class CpSolverRegressionTest {
     assertEquals(response, copy);
     assertTrue(response.toString().contains("inner_objective_value: -3"), response.toString());
   }
+
+  /**
+   * The objective is a function of the target of a maximum: the solutions given to the callback
+   * improve strictly, and the last one is the solution of the solver.
+   */
+  @Test
+  public void testObjectiveOnMaximum() {
+    java.util.Random r = new java.util.Random(5);
+    for (int run = 0; run < 60; run++) {
+      CpModel model = new CpModel();
+      int n = 3;
+      IntVar[] x = new IntVar[n];
+      LinearExpr[] terms = new LinearExpr[n];
+      long[] offsets = new long[n];
+      for (int i = 0; i < n; i++) {
+        x[i] = model.newIntVar(0, 5, "x" + i);
+        offsets[i] = r.nextInt(7) - 3;
+        terms[i] = LinearExpr.affine(x[i], 1, offsets[i]);
+      }
+      long demand = 3 + r.nextInt(9);
+      model.addGreaterOrEqual(LinearExpr.sum(x), demand);
+      IntVar target = model.newIntVar(-20, 20, "target");
+      // sign * target + shift = max(terms)
+      long sign = r.nextBoolean() ? 1 : -1;
+      long shift = r.nextInt(5) - 2;
+      model.addMaxEquality(LinearExpr.affine(target, sign, shift), terms);
+      long coeff = 1 + r.nextInt(3);
+      model.minimize(LinearExpr.affine(target, sign * coeff, 4));
+
+      long best = Long.MAX_VALUE;
+      for (int a = 0; a <= 5; a++) {
+        for (int b = 0; b <= 5; b++) {
+          for (int c = 0; c <= 5; c++) {
+            if (a + b + c >= demand) {
+              long max = Math.max(a + offsets[0], Math.max(b + offsets[1], c + offsets[2]));
+              best = Math.min(best, coeff * (max - shift) + 4);
+            }
+          }
+        }
+      }
+      CpSolver solver = solver();
+      java.util.List<Double> values = new java.util.ArrayList<>();
+      CpSolverStatus status = solver.solve(model, new CpSolverSolutionCallback() {
+        @Override
+        public void onSolutionCallback() {
+          values.add(objectiveValue());
+        }
+      });
+      assertEquals(CpSolverStatus.OPTIMAL, status, "run " + run);
+      assertEquals(best, solver.objectiveValue(), 0.0, "run " + run);
+      for (int k = 1; k < values.size(); k++) {
+        assertTrue(values.get(k) < values.get(k - 1), "run " + run + ": " + values);
+      }
+      assertEquals(best, values.get(values.size() - 1), 0.0, "run " + run);
+      long max = Long.MIN_VALUE;
+      for (int i = 0; i < n; i++) {
+        max = Math.max(max, solver.value(x[i]) + offsets[i]);
+      }
+      assertEquals(max, sign * solver.value(target) + shift, "run " + run);
+    }
+  }
+
+  /** The target of the maximum is one of its own terms. */
+  @Test
+  public void testObjectiveOnMaximumWithOwnTarget() {
+    CpModel model = new CpModel();
+    IntVar x = model.newIntVar(2, 9, "x");
+    IntVar y = model.newIntVar(4, 9, "y");
+    IntVar target = model.newIntVar(0, 9, "target");
+    model.addMaxEquality(target, new LinearArgument[] {x, y, target});
+    model.addGreaterOrEqual(LinearExpr.sum(new LinearArgument[] {x, y}), 11);
+    model.minimize(target);
+    CpSolver solver = solver();
+    assertEquals(CpSolverStatus.OPTIMAL, solver.solve(model));
+    assertEquals(6.0, solver.objectiveValue(), 0.0);
+  }
 }

@@ -352,8 +352,12 @@ public final class ListOperatorFunctions {
       IAST list = (IAST) ast.arg1();
       IExpr f = ast.arg2();
       IASTAppendable keys = F.ListAlloc(list.argSize());
+      // as for SortBy elements with the same value of a single function are in canonical order, and
+      // for a list of functions in the order of list; an ordering function gets the values only
+      final boolean canonicalTies = ast.argSize() < 4 && !StructureFunctions.isFunctionList(f);
       for (int i = 1; i < list.size(); i++) {
-        keys.append(engine.evaluate(F.unaryAST1(f, list.get(i))));
+        IExpr key = StructureFunctions.sortKey(f, list.get(i), engine);
+        keys.append(canonicalTies ? F.List(key, list.get(i)) : key);
       }
       IASTAppendable ordering = F.ast(S.Ordering, ast.argSize() - 1);
       ordering.append(keys);

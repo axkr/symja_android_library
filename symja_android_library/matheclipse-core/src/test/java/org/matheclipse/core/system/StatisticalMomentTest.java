@@ -545,4 +545,42 @@ public class StatisticalMomentTest extends ExprEvaluatorTestCase {
     check("CentralMoment(GeometricDistribution(p),2)", //
         "(1-p)/p^2");
   }
+
+  @Test
+  public void testFactorialMomentOfDistribution() {
+    check("FactorialMoment(PoissonDistribution(b),3)", //
+        "b^3");
+    check("FactorialMoment(GeometricDistribution(1/3),2)", //
+        "8");
+    check("FactorialMoment(NormalDistribution(m,s),3)", //
+        "2*m-3*m^2+m^3-3*s^2+3*m*s^2");
+    check("FactorialMoment(PoissonDistribution(b),0)", //
+        "1");
+    check("Expectation(FactorialPower(x,3),Distributed(x,PoissonDistribution(b)))", //
+        "b^3");
+  }
+
+  @Test
+  public void testFactorialMomentSymbolicOrder() {
+    check("FactorialMoment(PoissonDistribution(m),r)", //
+        "Piecewise({{m^r,r>=0}},0)");
+    check("FactorialMoment(PoissonDistribution(m),{2})", //
+        "FactorialMoment(PoissonDistribution(m),{2})");
+    check("FactorialMoment(PoissonDistribution(m),5/2)", //
+        "FactorialMoment(PoissonDistribution(m),5/2)");
+  }
+
+  @Test
+  public void testFactorialMomentMachineParameters() {
+    check("{FactorialMoment(BernoulliDistribution(0.3),5),FactorialMoment(BernoulliDistribution(0.3),20)}", //
+        "{0.0,0.0}");
+    check("Expectation(FactorialPower(x,25),Distributed(x,BernoulliDistribution(0.3)))", //
+        "0.0");
+    check("FactorialMoment(UniformDistribution({0.0,1.0}),25)", //
+        "2.93133*10^22");
+    check("Expectation(FactorialPower(x,2),Distributed(x,NormalDistribution(m,0.5)))", //
+        "0.25-m+m^2");
+    check("FactorialMoment(PoissonDistribution(b),Infinity)", //
+        "FactorialMoment(PoissonDistribution(b),Infinity)");
+  }
 }

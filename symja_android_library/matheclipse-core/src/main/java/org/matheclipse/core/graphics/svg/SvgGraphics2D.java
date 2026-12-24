@@ -5,6 +5,7 @@ import static j2html.TagCreator.rawHtml;
 import static j2html.TagCreator.tag;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.DoubleUnaryOperator;
@@ -369,7 +370,8 @@ public class SvgGraphics2D {
    * everything short of drawing. Sets {@link #primitives}, {@link #bounds} and {@link #viewport}.
    */
   private PrimitiveCollector layout(IAST graphicsExpr) {
-    idSuffix = "_" + Integer.toHexString(graphicsExpr.hashCode());
+    // always 8 digits, so that the length of the SVG doesn't depend on the hash code
+    idSuffix = "_" + HexFormat.of().toHexDigits(graphicsExpr.hashCode());
 
     PrimitiveCollector collector = new PrimitiveCollector(options.imageSize[0]);
     options.parse(graphicsExpr, collector);

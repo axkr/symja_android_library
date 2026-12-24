@@ -74,6 +74,7 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
         .plotColors(PlotColorFunction.Family.REVOLUTION_3D, options, S.RevolutionPlot3D, engine);
 
     IASTAppendable graphicsList = F.ListAlloc(functions.size());
+    options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.size());
     for (int k = 0; k < functions.size(); k++) {
       IExpr surface = buildSurface(functions.get(k), k, tVar, t, theta, axis, samples, options,
           colorBuilder, engine);

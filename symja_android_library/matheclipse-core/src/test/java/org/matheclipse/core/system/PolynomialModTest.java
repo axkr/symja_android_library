@@ -144,8 +144,9 @@ public class PolynomialModTest extends ExprEvaluatorTestCase {
     check("PolynomialMod(1/2 + 3/4*x, 7)", //
         "4+6*x");
     // 7 has no inverse modulo 7
+    // PolynomialMod: 1/7 is not valid modulo 7.
     check("PolynomialMod(1/7 + x, 7)", //
-        "1/7+x");
+        "PolynomialMod(1/7+x,7)");
     check("PolynomialMod(10^30 + x, 7)", //
         "1+x");
     check("PolynomialMod(x^3 + 1, 2*x^2 + 1)", //
@@ -158,5 +159,24 @@ public class PolynomialModTest extends ExprEvaluatorTestCase {
         "1+7*x+x^3+4*y^2");
     check("PolynomialMod(3*x^3+21*x^2*y^2-7*x*y^3+55, {9, 2*x^2-7, x*y-3})", //
         "1+7*x+x^3+4*y^2");
+  }
+
+  /** <code>7.5</code> is <code>15/2</code>, which has no value modulo <code>2</code>. */
+  @Test
+  public void testInexactCoefficientWithoutInverse() {
+    // PolynomialMod: 1/2 is not valid modulo 4.
+    // PolynomialMod: PolynomialMod(1+2.5*x,4) is not valid input for PolynomialMod.
+    check("PolynomialMod(2.5*x+1, 4)", //
+        "PolynomialMod(1+2.5*x,4)");
+    check("PolynomialMod(5/2*x+1, 3)", //
+        "1+x");
+    // the inverse exists: the reduced coefficients are inexact, too
+    check("PolynomialMod(3.5*x+4, 5)", //
+        "4.0+x");
+    // PolynomialMod: 1/3 is not valid modulo 3.
+    check("PolynomialMod(2/3, 3)", //
+        "PolynomialMod(2/3,3)");
+    check("PolynomialMod(E*x+9, 4)", //
+        "1+E*x");
   }
 }

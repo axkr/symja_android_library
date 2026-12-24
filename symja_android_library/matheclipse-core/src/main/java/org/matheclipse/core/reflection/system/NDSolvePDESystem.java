@@ -402,7 +402,7 @@ final class NDSolvePDESystem {
       return false;
     }
     IExpr[] arguments = arguments(application, timeArgument);
-    if (arguments[1] != x || !arguments[0].isNumber()
+    if (arguments[1] != x || !arguments[0].isNumericFunction(true)
         || Math.abs(arguments[0].evalfNaN() - t0) > 1e-12) {
       return false;
     }
@@ -444,7 +444,7 @@ final class NDSolvePDESystem {
     }
     IExpr at = condition.first() == t ? condition.second()
         : condition.second() == t ? condition.first() : F.NIL;
-    return at.isNumber() && Math.abs(at.evalfNaN() - t0) <= 1e-12 * Math.max(1.0, Math.abs(t0));
+    return at.isNumericFunction(true) && Math.abs(at.evalfNaN() - t0) <= 1e-12 * Math.max(1.0, Math.abs(t0));
   }
 
   /**
@@ -523,7 +523,7 @@ final class NDSolvePDESystem {
       end = end(condition, x, x0, x1);
       value = F.subst(value, F.Rule(x, F.num(end == 0 ? x0 : x1)));
     } else {
-      if (!arguments[1].isNumber()) {
+      if (!arguments[1].isNumericFunction(true)) {
         return false;
       }
       end = endAt(arguments[1].evalfNaN(), x0, x1);
@@ -552,7 +552,7 @@ final class NDSolvePDESystem {
     }
     IExpr at = condition.first() == x ? condition.second()
         : condition.second() == x ? condition.first() : F.NIL;
-    return at.isNumber() ? endAt(at.evalfNaN(), x0, x1) : -1;
+    return at.isNumericFunction(true) ? endAt(at.evalfNaN(), x0, x1) : -1;
   }
 
   private static int endAt(double at, double x0, double x1) {

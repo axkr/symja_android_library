@@ -1262,7 +1262,7 @@ public class Convert {
       for (int j = 1; j < row.size(); j++) {
         final IExpr value = row.get(j);
         if (value.isPlusTimesPower() && value.leafCount() <= SIMPLIFY_MAX_LEAFCOUNT) {
-          final IExpr simplified = engine.evaluate(F.Simplify(value));
+          final IExpr simplified = engine.evalQuiet(F.Simplify(value));
           if (!simplified.equals(value)) {
             if (simplifiedRow.isNIL()) {
               simplifiedRow = row.copy();

@@ -4,12 +4,17 @@ import static org.matheclipse.core.expression.NumberUtil.apfloatOf;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
+import org.apfloat.ApfloatRuntimeException;
+import org.apfloat.FixedPrecisionApfloatHelper;
+import org.matheclipse.external.apfloat.ApcomplexAsymptoticMath;
 import org.matheclipse.external.apfloat.ApcomplexBesselMath;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApcomplexBetaMath;
 import java.util.function.BinaryOperator;
 import org.matheclipse.parser.client.ParserConfig;
 import org.apfloat.LossOfPrecisionException;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.hipparchus.complex.Complex;
 import org.hipparchus.special.elliptic.carlson.CarlsonEllipticIntegral;
@@ -182,7 +187,61 @@ public class DMath {
       return Double.NaN;
     }
     final double value = gamma(b) * Math.pow(root, 1.0 - b) * bessel[0];
-    return Double.isFinite(value) ? value : Double.NaN;
+    return Double.isFinite(value) ? hypergeometric0F1NextToZero(b, x, value) : Double.NaN;
+  }
+
+  /**
+   * <code>Hypergeometric0F1(b, x)</code> for a negative <code>x</code> oscillates with the amplitude
+   * <code>Gamma(b)/Sqrt(Pi)*(-x)^((1-2*b)/4)</code>. A machine value is accurate relative to this
+   * amplitude, so next to a zero it has lost as many digits as it is smaller. Such a value is
+   * calculated again with more digits, everything else is returned as it is.
+   *
+   * @param value the machine value of <code>Hypergeometric0F1(b, x)</code>
+   */
+  public static double hypergeometric0F1NextToZero(double b, double x, double value) {
+    if (!(x < -16.0) || !Double.isFinite(value) || !Double.isFinite(x)
+        || (b <= 0.0 && b == Math.rint(b))) {
+      return value;
+    }
+    final double z = -x;
+    if (b - 1.0 > 2.0 * Math.sqrt(z)) {
+      // the first zero of BesselJ(b-1, 2*Sqrt(z)) lies beyond 2*Sqrt(z) == b-1
+      return value;
+    }
+    final double amplitude =
+        Math.abs(gamma(b)) / Math.sqrt(Math.PI) * Math.pow(z, (1.0 - 2.0 * b) / 4.0);
+    if (!Double.isFinite(amplitude) || Math.abs(value) >= amplitude * 0x1p-5) {
+      return value;
+    }
+    // the asymptotic expansion of the Bessel function where its smallest term is far below 40
+    // digits, otherwise the series, which cancels E^(2*Sqrt(z)). The digits in front of the decimal
+    // point of the phase 2*Sqrt(z) are lost, so the expansion gets as many more
+    final boolean asymptotic = z > 2500.0 && Math.abs(b) < 0.1 * Math.sqrt(z);
+    final long digits = asymptotic ? 40 + (long) (0.5 * 0.30103 * Math.max(0, Math.getExponent(z)))
+        : 40 + (long) (2.0 * Math.sqrt(z) / Math.log(10.0));
+    if (digits > 1000) {
+      return value;
+    }
+    try {
+      final double refined;
+      if (asymptotic) {
+        final Apfloat argument = ApfloatMath.sqrt(ApfloatNumbers.exactApfloat(z, digits))
+            .multiply(new Apfloat(2, digits));
+        final double bessel = ApcomplexAsymptoticMath
+            .besselJY(ApfloatNumbers.exactApfloat(b, digits).subtract(new Apfloat(1, digits)),
+                argument)[0].real().doubleValue();
+        refined = gamma(b) * Math.pow(Math.sqrt(z), 1.0 - b) * bessel;
+      } else {
+        refined = new FixedPrecisionApfloatHelper(digits)
+            .hypergeometric0F1(ApfloatNumbers.exactApfloat(b, digits),
+                ApfloatNumbers.exactApfloat(x, digits))
+            .doubleValue();
+      }
+      return Double.isFinite(refined) ? refined : value;
+    } catch (ArithmeticException | ApfloatRuntimeException e) {
+      Errors.rethrowsInterruptException(e);
+      return value;
+    }
   }
 
   /**

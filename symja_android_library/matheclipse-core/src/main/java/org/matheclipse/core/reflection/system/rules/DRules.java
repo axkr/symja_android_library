@@ -23,42 +23,42 @@ public class DRules {
     // D(ExpIntegralE(g_,f_),x_?NotListQ):=-ExpIntegralE(-1+g,f)*D(f,x)/;FreeQ({g},x)
     ISetDelayed(D(ExpIntegralE(g_,f_),PatternTest(x_,NotListQ)),
       Condition(Times(CN1,ExpIntegralE(Plus(CN1,g),f),D(f,x)),FreeQ(list(g),x))),
-    // D(JacobiCD(f_,g_),x_?NotListQ):=(-1+g)*JacobiND(f,g)*JacobiSD(f,g)*D(f,x)+(D(g,x)*(f*(-1+g)+JacobiEpsilon(f,g))*JacobiND(f,g)*JacobiSD(f,g))/(2*g)
+    // D(JacobiCD(f_,g_),x_?NotListQ):=(-1+g)*JacobiND(f,g)*JacobiSD(f,g)*D(f,x)+((f*(-1+g)+JacobiEpsilon(f,g))*JacobiND(f,g)*JacobiSD(f,g)*D(g,x))/(2*g)
     ISetDelayed(D(JacobiCD(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(Plus(CN1,g),JacobiND(f,g),JacobiSD(f,g),D(f,x)),Times(Power(Times(C2,g),CN1),D(g,x),Plus(Times(f,Plus(CN1,g)),JacobiEpsilon(f,g)),JacobiND(f,g),JacobiSD(f,g)))),
-    // D(JacobiCN(f_,g_),x_?NotListQ):=-JacobiDN(f,g)*JacobiSN(f,g)*D(f,x)+(D(g,x)*JacobiDN(f,g)*JacobiSN(f,g)*(f*(-1+g)+JacobiEpsilon(f,g)-g*JacobiCD(f,g)*JacobiSN(f,g)))/(2*(1-g)*g)
+      Plus(Times(Plus(CN1,g),JacobiND(f,g),JacobiSD(f,g),D(f,x)),Times(Plus(Times(f,Plus(CN1,g)),JacobiEpsilon(f,g)),JacobiND(f,g),JacobiSD(f,g),D(g,x),Power(Times(C2,g),CN1)))),
+    // D(JacobiCN(f_,g_),x_?NotListQ):=-JacobiDN(f,g)*JacobiSN(f,g)*D(f,x)+(JacobiDN(f,g)*JacobiSN(f,g)*(f*(-1+g)+JacobiEpsilon(f,g)-g*JacobiCD(f,g)*JacobiSN(f,g))*D(g,x))/(2*(1-g)*g)
     ISetDelayed(D(JacobiCN(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(CN1,JacobiDN(f,g),JacobiSN(f,g),D(f,x)),Times(Power(Times(C2,Subtract(C1,g),g),CN1),D(g,x),JacobiDN(f,g),JacobiSN(f,g),Plus(Times(f,Plus(CN1,g)),JacobiEpsilon(f,g),Times(CN1,g,JacobiCD(f,g),JacobiSN(f,g)))))),
-    // D(JacobiCS(f_,g_),x_?NotListQ):=-JacobiDS(f,g)*JacobiNS(f,g)*D(f,x)+(-D(g,x)*JacobiDS(f,g)*JacobiNS(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiCD(f,g)*JacobiSN(f,g)))/(2*(1-g)*g)
+      Plus(Times(CN1,JacobiDN(f,g),JacobiSN(f,g),D(f,x)),Times(JacobiDN(f,g),JacobiSN(f,g),Plus(Times(f,Plus(CN1,g)),JacobiEpsilon(f,g),Times(CN1,g,JacobiCD(f,g),JacobiSN(f,g))),D(g,x),Power(Times(C2,Subtract(C1,g),g),CN1)))),
+    // D(JacobiCS(f_,g_),x_?NotListQ):=-JacobiDS(f,g)*JacobiNS(f,g)*D(f,x)-JacobiDS(f,g)*JacobiNS(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiCD(f,g)*JacobiSN(f,g))*D(g,x)/(2*(1-g)*g)
     ISetDelayed(D(JacobiCS(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(CN1,JacobiDS(f,g),JacobiNS(f,g),D(f,x)),Times(CN1,Power(Times(C2,Subtract(C1,g),g),CN1),D(g,x),JacobiDS(f,g),JacobiNS(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiCD(f,g),JacobiSN(f,g)))))),
-    // D(JacobiDC(f_,g_),x_?NotListQ):=(1-g)*JacobiNC(f,g)*JacobiSC(f,g)*D(f,x)+(D(g,x)*(f*(1-g)-JacobiEpsilon(f,g))*JacobiNC(f,g)*JacobiSC(f,g))/(2*g)
+      Plus(Times(CN1,JacobiDS(f,g),JacobiNS(f,g),D(f,x)),Times(CN1,JacobiDS(f,g),JacobiNS(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiCD(f,g),JacobiSN(f,g))),D(g,x),Power(Times(C2,Subtract(C1,g),g),CN1)))),
+    // D(JacobiDC(f_,g_),x_?NotListQ):=(1-g)*JacobiNC(f,g)*JacobiSC(f,g)*D(f,x)+((f*(1-g)-JacobiEpsilon(f,g))*JacobiNC(f,g)*JacobiSC(f,g)*D(g,x))/(2*g)
     ISetDelayed(D(JacobiDC(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(Subtract(C1,g),JacobiNC(f,g),JacobiSC(f,g),D(f,x)),Times(Power(Times(C2,g),CN1),D(g,x),Subtract(Times(f,Subtract(C1,g)),JacobiEpsilon(f,g)),JacobiNC(f,g),JacobiSC(f,g)))),
-    // D(JacobiDN(f_,g_),x_?NotListQ):=-g*JacobiCN(f,g)*JacobiSN(f,g)*D(f,x)+(D(g,x)*JacobiCN(f,g)*(f*(-1+g)+JacobiEpsilon(f,g)-JacobiDN(f,g)*JacobiSC(f,g))*JacobiSN(f,g))/(2*(1-g))
+      Plus(Times(Subtract(C1,g),JacobiNC(f,g),JacobiSC(f,g),D(f,x)),Times(Subtract(Times(f,Subtract(C1,g)),JacobiEpsilon(f,g)),JacobiNC(f,g),JacobiSC(f,g),D(g,x),Power(Times(C2,g),CN1)))),
+    // D(JacobiDN(f_,g_),x_?NotListQ):=-g*JacobiCN(f,g)*JacobiSN(f,g)*D(f,x)+(JacobiCN(f,g)*(f*(-1+g)+JacobiEpsilon(f,g)-JacobiDN(f,g)*JacobiSC(f,g))*JacobiSN(f,g)*D(g,x))/(2*(1-g))
     ISetDelayed(D(JacobiDN(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(CN1,g,JacobiCN(f,g),JacobiSN(f,g),D(f,x)),Times(Power(Times(C2,Subtract(C1,g)),CN1),D(g,x),JacobiCN(f,g),Plus(Times(f,Plus(CN1,g)),JacobiEpsilon(f,g),Times(CN1,JacobiDN(f,g),JacobiSC(f,g))),JacobiSN(f,g)))),
-    // D(JacobiDS(f_,g_),x_?NotListQ):=-JacobiCS(f,g)*JacobiNS(f,g)*D(f,x)+(-D(g,x)*JacobiCS(f,g)*JacobiNS(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiDN(f,g)*JacobiSC(f,g)))/(2*(1-g)*g)
+      Plus(Times(CN1,g,JacobiCN(f,g),JacobiSN(f,g),D(f,x)),Times(JacobiCN(f,g),Plus(Times(f,Plus(CN1,g)),JacobiEpsilon(f,g),Times(CN1,JacobiDN(f,g),JacobiSC(f,g))),JacobiSN(f,g),D(g,x),Power(Times(C2,Subtract(C1,g)),CN1)))),
+    // D(JacobiDS(f_,g_),x_?NotListQ):=-JacobiCS(f,g)*JacobiNS(f,g)*D(f,x)-JacobiCS(f,g)*JacobiNS(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiDN(f,g)*JacobiSC(f,g))*D(g,x)/(2*(1-g)*g)
     ISetDelayed(D(JacobiDS(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(CN1,JacobiCS(f,g),JacobiNS(f,g),D(f,x)),Times(CN1,Power(Times(C2,Subtract(C1,g),g),CN1),D(g,x),JacobiCS(f,g),JacobiNS(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiDN(f,g),JacobiSC(f,g)))))),
-    // D(JacobiNC(f_,g_),x_?NotListQ):=JacobiDC(f,g)*JacobiSC(f,g)*D(f,x)+(D(g,x)*JacobiDC(f,g)*JacobiSC(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiCD(f,g)*JacobiSN(f,g)))/(2*(1-g)*g)
+      Plus(Times(CN1,JacobiCS(f,g),JacobiNS(f,g),D(f,x)),Times(CN1,JacobiCS(f,g),JacobiNS(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiDN(f,g),JacobiSC(f,g))),D(g,x),Power(Times(C2,Subtract(C1,g),g),CN1)))),
+    // D(JacobiNC(f_,g_),x_?NotListQ):=JacobiDC(f,g)*JacobiSC(f,g)*D(f,x)+(JacobiDC(f,g)*JacobiSC(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiCD(f,g)*JacobiSN(f,g))*D(g,x))/(2*(1-g)*g)
     ISetDelayed(D(JacobiNC(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(JacobiDC(f,g),JacobiSC(f,g),D(f,x)),Times(Power(Times(C2,Subtract(C1,g),g),CN1),D(g,x),JacobiDC(f,g),JacobiSC(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiCD(f,g),JacobiSN(f,g)))))),
-    // D(JacobiND(f_,g_),x_?NotListQ):=g*JacobiCD(f,g)*JacobiSD(f,g)*D(f,x)+(D(g,x)*JacobiCD(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+JacobiDN(f,g)*JacobiSC(f,g))*JacobiSD(f,g))/(2*(1-g))
+      Plus(Times(JacobiDC(f,g),JacobiSC(f,g),D(f,x)),Times(JacobiDC(f,g),JacobiSC(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiCD(f,g),JacobiSN(f,g))),D(g,x),Power(Times(C2,Subtract(C1,g),g),CN1)))),
+    // D(JacobiND(f_,g_),x_?NotListQ):=g*JacobiCD(f,g)*JacobiSD(f,g)*D(f,x)+(JacobiCD(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+JacobiDN(f,g)*JacobiSC(f,g))*JacobiSD(f,g)*D(g,x))/(2*(1-g))
     ISetDelayed(D(JacobiND(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(g,JacobiCD(f,g),JacobiSD(f,g),D(f,x)),Times(Power(Times(C2,Subtract(C1,g)),CN1),D(g,x),JacobiCD(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(JacobiDN(f,g),JacobiSC(f,g))),JacobiSD(f,g)))),
-    // D(JacobiNS(f_,g_),x_?NotListQ):=-JacobiCS(f,g)*JacobiDS(f,g)*D(f,x)+(-D(g,x)*JacobiCS(f,g)*JacobiDS(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiCD(f,g)*JacobiSN(f,g)))/(2*(1-g)*g)
+      Plus(Times(g,JacobiCD(f,g),JacobiSD(f,g),D(f,x)),Times(JacobiCD(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(JacobiDN(f,g),JacobiSC(f,g))),JacobiSD(f,g),D(g,x),Power(Times(C2,Subtract(C1,g)),CN1)))),
+    // D(JacobiNS(f_,g_),x_?NotListQ):=-JacobiCS(f,g)*JacobiDS(f,g)*D(f,x)-JacobiCS(f,g)*JacobiDS(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiCD(f,g)*JacobiSN(f,g))*D(g,x)/(2*(1-g)*g)
     ISetDelayed(D(JacobiNS(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(CN1,JacobiCS(f,g),JacobiDS(f,g),D(f,x)),Times(CN1,Power(Times(C2,Subtract(C1,g),g),CN1),D(g,x),JacobiCS(f,g),JacobiDS(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiCD(f,g),JacobiSN(f,g)))))),
-    // D(JacobiSC(f_,g_),x_?NotListQ):=JacobiDC(f,g)*JacobiNC(f,g)*D(f,x)+(D(g,x)*JacobiDC(f,g)*JacobiNC(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiCD(f,g)*JacobiSN(f,g)))/(2*(1-g)*g)
+      Plus(Times(CN1,JacobiCS(f,g),JacobiDS(f,g),D(f,x)),Times(CN1,JacobiCS(f,g),JacobiDS(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiCD(f,g),JacobiSN(f,g))),D(g,x),Power(Times(C2,Subtract(C1,g),g),CN1)))),
+    // D(JacobiSC(f_,g_),x_?NotListQ):=JacobiDC(f,g)*JacobiNC(f,g)*D(f,x)+(JacobiDC(f,g)*JacobiNC(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiCD(f,g)*JacobiSN(f,g))*D(g,x))/(2*(1-g)*g)
     ISetDelayed(D(JacobiSC(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(JacobiDC(f,g),JacobiNC(f,g),D(f,x)),Times(Power(Times(C2,Subtract(C1,g),g),CN1),D(g,x),JacobiDC(f,g),JacobiNC(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiCD(f,g),JacobiSN(f,g)))))),
-    // D(JacobiSD(f_,g_),x_?NotListQ):=JacobiCD(f,g)*JacobiND(f,g)*D(f,x)+(D(g,x)*JacobiCD(f,g)*JacobiND(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiDN(f,g)*JacobiSC(f,g)))/(2*(1-g)*g)
+      Plus(Times(JacobiDC(f,g),JacobiNC(f,g),D(f,x)),Times(JacobiDC(f,g),JacobiNC(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiCD(f,g),JacobiSN(f,g))),D(g,x),Power(Times(C2,Subtract(C1,g),g),CN1)))),
+    // D(JacobiSD(f_,g_),x_?NotListQ):=JacobiCD(f,g)*JacobiND(f,g)*D(f,x)+(JacobiCD(f,g)*JacobiND(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiDN(f,g)*JacobiSC(f,g))*D(g,x))/(2*(1-g)*g)
     ISetDelayed(D(JacobiSD(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(JacobiCD(f,g),JacobiND(f,g),D(f,x)),Times(Power(Times(C2,Subtract(C1,g),g),CN1),D(g,x),JacobiCD(f,g),JacobiND(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiDN(f,g),JacobiSC(f,g)))))),
-    // D(JacobiSN(f_,g_),x_?NotListQ):=JacobiCN(f,g)*JacobiDN(f,g)*D(f,x)+(D(g,x)*JacobiCN(f,g)*JacobiDN(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiCD(f,g)*JacobiSN(f,g)))/(2*(1-g)*g)
+      Plus(Times(JacobiCD(f,g),JacobiND(f,g),D(f,x)),Times(JacobiCD(f,g),JacobiND(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiDN(f,g),JacobiSC(f,g))),D(g,x),Power(Times(C2,Subtract(C1,g),g),CN1)))),
+    // D(JacobiSN(f_,g_),x_?NotListQ):=JacobiCN(f,g)*JacobiDN(f,g)*D(f,x)+(JacobiCN(f,g)*JacobiDN(f,g)*(f*(1-g)-JacobiEpsilon(f,g)+g*JacobiCD(f,g)*JacobiSN(f,g))*D(g,x))/(2*(1-g)*g)
     ISetDelayed(D(JacobiSN(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(JacobiCN(f,g),JacobiDN(f,g),D(f,x)),Times(Power(Times(C2,Subtract(C1,g),g),CN1),D(g,x),JacobiCN(f,g),JacobiDN(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiCD(f,g),JacobiSN(f,g)))))),
+      Plus(Times(JacobiCN(f,g),JacobiDN(f,g),D(f,x)),Times(JacobiCN(f,g),JacobiDN(f,g),Plus(Times(f,Subtract(C1,g)),Negate(JacobiEpsilon(f,g)),Times(g,JacobiCD(f,g),JacobiSN(f,g))),D(g,x),Power(Times(C2,Subtract(C1,g),g),CN1)))),
     // D(HurwitzZeta(f_,g_),x_?NotListQ):=-f*HurwitzZeta(1+f,g)*D(g,x)/;FreeQ({f},x)
     ISetDelayed(D(HurwitzZeta(f_,g_),PatternTest(x_,NotListQ)),
       Condition(Times(CN1,f,HurwitzZeta(Plus(C1,f),g),D(g,x)),FreeQ(list(f),x))),
@@ -67,10 +67,10 @@ public class DRules {
       Condition(Times(CN1,f,Zeta(Plus(C1,f),g),D(g,x)),FreeQ(list(f),x))),
     // D(WhittakerM(f_,g_,h_),x_?NotListQ):=((1/2-f/h)*WhittakerM(f,g,h)+((1/2+f+g)*WhittakerM(1+f,g,h))/h)*D(h,x)/;FreeQ({f,g},x)
     ISetDelayed(D(WhittakerM(f_,g_,h_),PatternTest(x_,NotListQ)),
-      Condition(Times(Plus(Times(Plus(C1D2,Times(CN1,f,Power(h,CN1))),WhittakerM(f,g,h)),Times(Plus(C1D2,f,g),Power(h,CN1),WhittakerM(Plus(C1,f),g,h))),D(h,x)),FreeQ(list(f,g),x))),
+      Condition(Times(Plus(Times(Plus(C1D2,Times(CN1,f,Power(h,CN1))),WhittakerM(f,g,h)),Times(Plus(C1D2,f,g),WhittakerM(Plus(C1,f),g,h),Power(h,CN1))),D(h,x)),FreeQ(list(f,g),x))),
     // D(WhittakerW(f_,g_,h_),x_?NotListQ):=((1/2-f/h)*WhittakerW(f,g,h)-WhittakerW(1+f,g,h)/h)*D(h,x)/;FreeQ({f,g},x)
     ISetDelayed(D(WhittakerW(f_,g_,h_),PatternTest(x_,NotListQ)),
-      Condition(Times(Plus(Times(Plus(C1D2,Times(CN1,f,Power(h,CN1))),WhittakerW(f,g,h)),Times(CN1,Power(h,CN1),WhittakerW(Plus(C1,f),g,h))),D(h,x)),FreeQ(list(f,g),x))),
+      Condition(Times(Plus(Times(Plus(C1D2,Times(CN1,f,Power(h,CN1))),WhittakerW(f,g,h)),Times(CN1,WhittakerW(Plus(C1,f),g,h),Power(h,CN1))),D(h,x)),FreeQ(list(f,g),x))),
     // D(InverseFunction(f_)[x_],x_):=1/f'(InverseFunction(f)[x])/;FreeQ(f,x)
     ISetDelayed(D($(InverseFunction(f_),x_),x_),
       Condition(Power($($(CDerivative1,f),$(InverseFunction(f),x)),CN1),FreeQ(f,x))),
@@ -88,7 +88,7 @@ public class DRules {
       Times(C2,x,Power(Subtract(C1,Sqr(x)),CN2))),
     // D(ArcCsc(x_),{x_,2}):=(-1+2*x^2)/(Sqrt(1-1/x^2)*x^3*(-1+x^2))
     ISetDelayed(D(ArcCsc(x_),list(x_,C2)),
-      Times(Power(Times(Sqrt(Subtract(C1,Power(x,CN2))),Power(x,C3),Plus(CN1,Sqr(x))),CN1),Plus(CN1,Times(C2,Sqr(x))))),
+      Times(Plus(CN1,Times(C2,Sqr(x))),Power(Times(Sqrt(Subtract(C1,Power(x,CN2))),Power(x,C3),Plus(CN1,Sqr(x))),CN1))),
     // D(ArcSec(x_),{x_,2}):=(1-2*x^2)/(Sqrt(1-1/x^2)*x^3*(-1+x^2))
     ISetDelayed(D(ArcSec(x_),list(x_,C2)),
       Times(Plus(C1,Times(CN2,Sqr(x))),Power(Times(Sqrt(Subtract(C1,Power(x,CN2))),Power(x,C3),Plus(CN1,Sqr(x))),CN1))),
@@ -113,30 +113,30 @@ public class DRules {
     // D(ArcCos(x_),{x_,n_Integer}):=KroneckerDelta(n)*ArcCos(x)-(-1)^(n-1)/(1-x^2)^(n-1/2)*Sum((Pochhammer(1-n,k)*Pochhammer(1/2,k)*2^(2*k+1-n)*x^(2*k+1-n)*(x^2-1)^(n-1-k))/(2*k-n+1)!,{k,0,n-1})/;n>=0
     ISetDelayed(D(ArcCos(x_),list(x_,$p(n, Integer))),
       Condition(Plus(Times(KroneckerDelta(n),ArcCos(x)),Times(CN1,Power(-1,Plus(n,CN1)),Power(Power(Subtract(C1,Sqr(x)),Plus(n,CN1D2)),CN1),Sum(Times(Power(Factorial(Plus(Times(C2,k),Negate(n),C1)),CN1),Pochhammer(Subtract(C1,n),k),Pochhammer(C1D2,k),Power(C2,Plus(Times(C2,k),C1,Negate(n))),Power(x,Plus(Times(C2,k),C1,Negate(n))),Power(Plus(Sqr(x),CN1),Plus(n,CN1,Negate(k)))),list(k,C0,Plus(n,CN1))))),GreaterEqual(n,C0))),
-    // D(ArcCot(x_),{x_,n_Integer}):=KroneckerDelta(n)*ArcCot(x)-Sum(((-1)^k*1/((n-k-1)!*(2*x)^(n-2*k-1))*k!*Pochhammer(2*k-n+2,2*(n-k)-2))/(1+x^2)^(k+1),{k,0,n-1})/;n>=0
+    // D(ArcCot(x_),{x_,n_Integer}):=KroneckerDelta(n)*ArcCot(x)-Sum(((-1)^k*k!*Pochhammer(2*k-n+2,2*(n-k)-2)*1/((n-k-1)!*(2*x)^(n-2*k-1)))/(1+x^2)^(k+1),{k,0,n-1})/;n>=0
     ISetDelayed(D(ArcCot(x_),list(x_,$p(n, Integer))),
-      Condition(Subtract(Times(KroneckerDelta(n),ArcCot(x)),Sum(Times(Power(-1,k),Power(Times(Factorial(Plus(n,Negate(k),CN1)),Power(Times(C2,x),Plus(n,Times(CN2,k),CN1))),CN1),Factorial(k),Pochhammer(Plus(Times(C2,k),Negate(n),C2),Plus(Times(C2,Subtract(n,k)),CN2)),Power(Plus(C1,Sqr(x)),Plus(Negate(k),CN1))),list(k,C0,Plus(n,CN1)))),GreaterEqual(n,C0))),
-    // D(ArcSin(x_),{x_,n_Integer}):=KroneckerDelta(n)*ArcSin(x)+(-1)^(n-1)/(1-x^2)^(n-1/2)*Sum((2^(2*k+1-n)*(x^2-1)^(n-1-k)*x^(2*k+1-n)*Pochhammer(1/2,k)*Pochhammer(1-n,k))/(2*k-n+1)!,{k,0,n-1})/;n>=0
+      Condition(Subtract(Times(KroneckerDelta(n),ArcCot(x)),Sum(Times(Power(-1,k),Factorial(k),Pochhammer(Plus(Times(C2,k),Negate(n),C2),Plus(Times(C2,Subtract(n,k)),CN2)),Power(Times(Factorial(Plus(n,Negate(k),CN1)),Power(Times(C2,x),Plus(n,Times(CN2,k),CN1))),CN1),Power(Plus(C1,Sqr(x)),Plus(Negate(k),CN1))),list(k,C0,Plus(n,CN1)))),GreaterEqual(n,C0))),
+    // D(ArcSin(x_),{x_,n_Integer}):=KroneckerDelta(n)*ArcSin(x)+(-1)^(n-1)/(1-x^2)^(n-1/2)*Sum((Pochhammer(1-n,k)*Pochhammer(1/2,k)*2^(2*k+1-n)*x^(2*k+1-n)*(x^2-1)^(n-1-k))/(2*k-n+1)!,{k,0,n-1})/;n>=0
     ISetDelayed(D(ArcSin(x_),list(x_,$p(n, Integer))),
-      Condition(Plus(Times(KroneckerDelta(n),ArcSin(x)),Times(Power(-1,Plus(n,CN1)),Power(Power(Subtract(C1,Sqr(x)),Plus(n,CN1D2)),CN1),Sum(Times(Power(C2,Plus(Times(C2,k),C1,Negate(n))),Power(Plus(Sqr(x),CN1),Plus(n,CN1,Negate(k))),Power(x,Plus(Times(C2,k),C1,Negate(n))),Power(Factorial(Plus(Times(C2,k),Negate(n),C1)),CN1),Pochhammer(C1D2,k),Pochhammer(Subtract(C1,n),k)),list(k,C0,Plus(n,CN1))))),GreaterEqual(n,C0))),
-    // D(ArcTan(x_),{x_,n_Integer}):=KroneckerDelta(n)*ArcTan(x)+Sum(((-1)^k*1/((n-k-1)!*(2*x)^(n-2*k-1))*k!*Pochhammer(2*k-n+2,2*(n-k)-2))/(1+x^2)^(k+1),{k,0,n-1})/;n>=0
+      Condition(Plus(Times(KroneckerDelta(n),ArcSin(x)),Times(Power(-1,Plus(n,CN1)),Power(Power(Subtract(C1,Sqr(x)),Plus(n,CN1D2)),CN1),Sum(Times(Pochhammer(Subtract(C1,n),k),Pochhammer(C1D2,k),Power(C2,Plus(Times(C2,k),C1,Negate(n))),Power(x,Plus(Times(C2,k),C1,Negate(n))),Power(Plus(Sqr(x),CN1),Plus(n,CN1,Negate(k))),Power(Factorial(Plus(Times(C2,k),Negate(n),C1)),CN1)),list(k,C0,Plus(n,CN1))))),GreaterEqual(n,C0))),
+    // D(ArcTan(x_),{x_,n_Integer}):=KroneckerDelta(n)*ArcTan(x)+Sum(((-1)^k*k!*Pochhammer(2*k-n+2,2*(n-k)-2)*1/((n-k-1)!*(2*x)^(n-2*k-1)))/(1+x^2)^(k+1),{k,0,n-1})/;n>=0
     ISetDelayed(D(ArcTan(x_),list(x_,$p(n, Integer))),
-      Condition(Plus(Times(KroneckerDelta(n),ArcTan(x)),Sum(Times(Power(-1,k),Power(Times(Factorial(Plus(n,Negate(k),CN1)),Power(Times(C2,x),Plus(n,Times(CN2,k),CN1))),CN1),Factorial(k),Pochhammer(Plus(Times(C2,k),Negate(n),C2),Plus(Times(C2,Subtract(n,k)),CN2)),Power(Plus(C1,Sqr(x)),Plus(Negate(k),CN1))),list(k,C0,Plus(n,CN1)))),GreaterEqual(n,C0))),
+      Condition(Plus(Times(KroneckerDelta(n),ArcTan(x)),Sum(Times(Power(-1,k),Factorial(k),Pochhammer(Plus(Times(C2,k),Negate(n),C2),Plus(Times(C2,Subtract(n,k)),CN2)),Power(Times(Factorial(Plus(n,Negate(k),CN1)),Power(Times(C2,x),Plus(n,Times(CN2,k),CN1))),CN1),Power(Plus(C1,Sqr(x)),Plus(Negate(k),CN1))),list(k,C0,Plus(n,CN1)))),GreaterEqual(n,C0))),
     // D(ArcTan(x_),{x_,n_Symbol}):=2^(n-1)*Sqrt(Pi)*x^(1-n)*HypergeometricPFQRegularized({1/2,1,1},{1-n/2,1/2*(3-n)},-x^2)
     ISetDelayed(D(ArcTan(x_),list(x_,n_Symbol)),
       Times(Power(C2,Plus(n,CN1)),CSqrtPi,Power(x,Subtract(C1,n)),HypergeometricPFQRegularized(list(C1D2,C1,C1),list(Plus(C1,Times(CN1D2,n)),Times(C1D2,Subtract(C3,n))),Negate(Sqr(x))))),
     // D(Cot(x_),{x_,n_}):=Cot(x)*KroneckerDelta(n)-Csc(x)^2*KroneckerDelta(n-1)-n*Sum((((-1)^j*Binomial(n-1,k))/(k+1)*2^(n-2*k)*Binomial(2*k,j)*(k-j)^(n-1)*Sin(1/2*n*Pi+2*(k-j)*x))/Sin(x)^(2*k+2),{k,0,n-1},{j,0,k-1})/;SymbolQ(n)
     ISetDelayed(D(Cot(x_),list(x_,n_)),
-      Condition(Plus(Times(Cot(x),KroneckerDelta(n)),Times(CN1,Sqr(Csc(x)),KroneckerDelta(Plus(n,CN1))),Times(CN1,n,Sum(Times(Power(-1,j),Power(Plus(k,C1),CN1),Binomial(Plus(n,CN1),k),Power(Sin(x),Plus(Times(CN2,k),CN2)),Power(C2,Plus(n,Times(CN2,k))),Binomial(Times(C2,k),j),Power(Subtract(k,j),Plus(n,CN1)),Sin(Plus(Times(C1D2,n,Pi),Times(C2,Subtract(k,j),x)))),list(k,C0,Plus(n,CN1)),list(j,C0,Plus(k,CN1))))),SymbolQ(n))),
+      Condition(Plus(Times(Cot(x),KroneckerDelta(n)),Times(CN1,Sqr(Csc(x)),KroneckerDelta(Plus(n,CN1))),Times(CN1,n,Sum(Times(Power(-1,j),Binomial(Plus(n,CN1),k),Power(Plus(k,C1),CN1),Power(Sin(x),Plus(Times(CN2,k),CN2)),Power(C2,Plus(n,Times(CN2,k))),Binomial(Times(C2,k),j),Power(Subtract(k,j),Plus(n,CN1)),Sin(Plus(Times(C1D2,n,Pi),Times(C2,Subtract(k,j),x)))),list(k,C0,Plus(n,CN1)),list(j,C0,Plus(k,CN1))))),SymbolQ(n))),
     // D(Tan(x_),{x_,n_}):=Tan(x)*KroneckerDelta(n)+Sec(x)^2*KroneckerDelta(n-1)+n*Sum((((-1)^k*Binomial(n-1,k))/(k+1)*2^(n-2*k)*Binomial(2*k,j)*(k-j)^(n-1)*Sin(1/2*n*Pi+2*(k-j)*x))/Cos(x)^(2*k+2),{k,0,n-1},{j,0,k-1})/;SymbolQ(n)
     ISetDelayed(D(Tan(x_),list(x_,n_)),
-      Condition(Plus(Times(Tan(x),KroneckerDelta(n)),Times(Sqr(Sec(x)),KroneckerDelta(Plus(n,CN1))),Times(n,Sum(Times(Power(-1,k),Power(Plus(k,C1),CN1),Binomial(Plus(n,CN1),k),Power(Cos(x),Plus(Times(CN2,k),CN2)),Power(C2,Plus(n,Times(CN2,k))),Binomial(Times(C2,k),j),Power(Subtract(k,j),Plus(n,CN1)),Sin(Plus(Times(C1D2,n,Pi),Times(C2,Subtract(k,j),x)))),list(k,C0,Plus(n,CN1)),list(j,C0,Plus(k,CN1))))),SymbolQ(n))),
+      Condition(Plus(Times(Tan(x),KroneckerDelta(n)),Times(Sqr(Sec(x)),KroneckerDelta(Plus(n,CN1))),Times(n,Sum(Times(Power(-1,k),Binomial(Plus(n,CN1),k),Power(Plus(k,C1),CN1),Power(Cos(x),Plus(Times(CN2,k),CN2)),Power(C2,Plus(n,Times(CN2,k))),Binomial(Times(C2,k),j),Power(Subtract(k,j),Plus(n,CN1)),Sin(Plus(Times(C1D2,n,Pi),Times(C2,Subtract(k,j),x)))),list(k,C0,Plus(n,CN1)),list(j,C0,Plus(k,CN1))))),SymbolQ(n))),
     // D(Log(x_),{x_,n_Integer}):=((-1)^(n-1)*(n-1)!)/x^n/;n>=1
     ISetDelayed(D(Log(x_),list(x_,$p(n, Integer))),
-      Condition(Times(Power(-1,Plus(n,CN1)),Power(Power(x,n),CN1),Factorial(Plus(n,CN1))),GreaterEqual(n,C1))),
+      Condition(Times(Power(-1,Plus(n,CN1)),Factorial(Plus(n,CN1)),Power(Power(x,n),CN1)),GreaterEqual(n,C1))),
     // D(Log(x_),{x_,n_Symbol}):=Piecewise({{((-1)^(n-1)*(n-1)!)/x^n,n>=1}},Log(x))
     ISetDelayed(D(Log(x_),list(x_,n_Symbol)),
-      Piecewise(list(list(Times(Power(-1,Plus(n,CN1)),Power(Power(x,n),CN1),Factorial(Plus(n,CN1))),GreaterEqual(n,C1))),Log(x))),
+      Piecewise(list(list(Times(Power(-1,Plus(n,CN1)),Factorial(Plus(n,CN1)),Power(Power(x,n),CN1)),GreaterEqual(n,C1))),Log(x))),
     // D(HarmonicNumber(x_),{x_,n_Integer}):=((-1)^n*n!)/x^(1+n)+EulerGamma*KroneckerDelta(n)+PolyGamma(n,x)/;n>=1
     ISetDelayed(D(HarmonicNumber(x_),list(x_,$p(n, Integer))),
       Condition(Plus(Times(Power(-1,n),Power(x,Subtract(CN1,n)),Factorial(n)),Times(EulerGamma,KroneckerDelta(n)),PolyGamma(n,x)),GreaterEqual(n,C1))),
@@ -145,13 +145,13 @@ public class DRules {
       Piecewise(list(list(Plus(Times(Power(-1,n),Power(x,Subtract(CN1,n)),Factorial(n)),Times(EulerGamma,KroneckerDelta(n)),PolyGamma(n,x)),GreaterEqual(n,C1))),HarmonicNumber(x))),
     // D(ArcTan(f_,g_),x_?NotListQ):=With({d=(-g*D(f,x)+f*D(g,x))/(f^2+g^2)},If(PossibleZeroQ(d),0,d))
     ISetDelayed(D(ArcTan(f_,g_),PatternTest(x_,NotListQ)),
-      With(list(Set(d,Times(Power(Plus(Sqr(f),Sqr(g)),CN1),Plus(Times(CN1,g,D(f,x)),Times(f,D(g,x)))))),If(PossibleZeroQ(d),C0,d))),
-    // D(JacobiAmplitude(f_,g_),x_?NotListQ):=JacobiDN(f,g)*D(f,x)+(D(g,x)*((EllipticE(JacobiAmplitude(f,g),g)+f*(-1+g))*JacobiDN(f,g)-g*JacobiCN(f,g)*JacobiSN(f,g)))/(2*(-1+g)*g)
+      With(list(Set(d,Times(Plus(Times(CN1,g,D(f,x)),Times(f,D(g,x))),Power(Plus(Sqr(f),Sqr(g)),CN1)))),If(PossibleZeroQ(d),C0,d))),
+    // D(JacobiAmplitude(f_,g_),x_?NotListQ):=JacobiDN(f,g)*D(f,x)+(((EllipticE(JacobiAmplitude(f,g),g)+f*(-1+g))*JacobiDN(f,g)-g*JacobiCN(f,g)*JacobiSN(f,g))*D(g,x))/(2*(-1+g)*g)
     ISetDelayed(D(JacobiAmplitude(f_,g_),PatternTest(x_,NotListQ)),
-      Plus(Times(JacobiDN(f,g),D(f,x)),Times(Power(Times(C2,Plus(CN1,g),g),CN1),D(g,x),Plus(Times(Plus(EllipticE(JacobiAmplitude(f,g),g),Times(f,Plus(CN1,g))),JacobiDN(f,g)),Times(CN1,g,JacobiCN(f,g),JacobiSN(f,g)))))),
+      Plus(Times(JacobiDN(f,g),D(f,x)),Times(Plus(Times(Plus(EllipticE(JacobiAmplitude(f,g),g),Times(f,Plus(CN1,g))),JacobiDN(f,g)),Times(CN1,g,JacobiCN(f,g),JacobiSN(f,g))),D(g,x),Power(Times(C2,Plus(CN1,g),g),CN1)))),
     // D(AppellF1(a_,b_,c_,d_,f_,g_),x_?NotListQ):=(a*b*AppellF1(1+a,1+b,c,1+d,f,g)*D(f,x))/d+(a*c*AppellF1(1+a,b,1+c,1+d,f,g)*D(g,x))/d/;FreeQ({a,b,c,d},x)
     ISetDelayed(D(AppellF1(a_,b_,c_,d_,f_,g_),PatternTest(x_,NotListQ)),
-      Condition(Plus(Times(a,b,Power(d,CN1),AppellF1(Plus(C1,a),Plus(C1,b),c,Plus(C1,d),f,g),D(f,x)),Times(a,c,Power(d,CN1),AppellF1(Plus(C1,a),b,Plus(C1,c),Plus(C1,d),f,g),D(g,x))),FreeQ(List(a,b,c,d),x))),
+      Condition(Plus(Times(a,b,AppellF1(Plus(C1,a),Plus(C1,b),c,Plus(C1,d),f,g),D(f,x),Power(d,CN1)),Times(a,c,AppellF1(Plus(C1,a),b,Plus(C1,c),Plus(C1,d),f,g),D(g,x),Power(d,CN1))),FreeQ(List(a,b,c,d),x))),
     // D(If(c_,f_,g_),x_?NotListQ):=With({u=D(f,x),v=D(g,x)},If(u===v,u,If(c,u,v)))
     ISetDelayed(D(If(c_,f_,g_),PatternTest(x_,NotListQ)),
       With(list(Set(u,D(f,x)),Set(v,D(g,x))),If(SameQ(u,v),u,If(c,u,v)))),

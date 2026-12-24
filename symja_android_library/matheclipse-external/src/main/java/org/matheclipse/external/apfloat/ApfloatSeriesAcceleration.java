@@ -14,6 +14,22 @@ public final class ApfloatSeriesAcceleration {
 
   private ApfloatSeriesAcceleration() {}
 
+  /** <code>angle</code> minus the multiple of <code>2*Pi</code> which leaves (-Pi, Pi]. */
+  public static Apfloat reduceAngle(Apfloat angle, long precision) {
+    Apfloat pi = ApfloatMath.pi(precision);
+    Apfloat full = pi.multiply(new Apfloat(2));
+    Apfloat turns = new Apfloat(ApfloatMath.floor(angle.divide(full)).toBigInteger());
+    Apfloat rest = angle.subtract(full.multiply(turns));
+    // Pi itself, up to its last digits, belongs to the upper end
+    return rest.compareTo(pi) > 0 && !isRoundingError(rest.subtract(pi)) ? rest.subtract(full)
+        : rest;
+  }
+
+  /** Is an angle calculated with more than 30 digits <code>0</code> up to its rounding error. */
+  public static boolean isRoundingError(Apfloat x) {
+    return x.signum() == 0 || x.scale() < -25L;
+  }
+
   /** {@link #levinU(Apcomplex[], int, double, FixedPrecisionApcomplexHelper, long)} of real terms. */
   public static Apfloat levinU(Apfloat[] terms, int k, double beta,
       FixedPrecisionApfloatHelper h) {
@@ -105,5 +121,26 @@ public final class ApfloatSeriesAcceleration {
       binomial = binomial.multiply(BigInteger.valueOf(k - j)).divide(BigInteger.valueOf(j + 1));
     }
     return numerator.divide(denominator);
+  }
+
+  /**
+   * The Cohen-Rodriguez Villegas-Zagier acceleration with the first <code>n</code> terms of
+   * <code>Sum((-1)^k*a[k], {k, 0, Infinity})</code>. The error is about <code>5.8^(-n)</code>.
+   */
+  public static Apfloat alternatingSum(Apfloat[] a, int n, FixedPrecisionApfloatHelper h) {
+    final long precision = h.precision();
+    Apfloat d = h.pow(h.add(new Apfloat(3, precision), h.sqrt(new Apfloat(8, precision))), n);
+    d = h.divide(h.add(d, h.divide(Apfloat.ONE, d)), new Apfloat(2, precision));
+    Apfloat b = new Apfloat(-1, precision);
+    Apfloat c = h.negate(d);
+    Apfloat s = Apfloat.ZERO;
+    for (int k = 0; k < n; k++) {
+      c = h.subtract(b, c);
+      s = h.add(s, h.multiply(c, a[k]));
+      // b = 2 (k + n) (k - n) b / ((2 k + 1) (k + 1))
+      b = h.divide(h.multiply(b, new Apfloat(2L * (k + n) * (k - n), precision)),
+          new Apfloat((2L * k + 1L) * (k + 1L), precision));
+    }
+    return h.divide(s, d);
   }
 }

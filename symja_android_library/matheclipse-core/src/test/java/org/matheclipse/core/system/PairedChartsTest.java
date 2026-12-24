@@ -42,4 +42,15 @@ public class PairedChartsTest extends ExprEvaluatorTestCase {
         + "RegularExpression(\"<text x=\\\"[0-9.]+\\\" y=\\\"([0-9.]+)\\\"\") -> \"$1\")", //
         "{153.840,183.840}");
   }
+
+  @Test
+  public void testHistogramSurvivalHeights() {
+    // the values in a bin and in all later ones
+    check("Cases(Histogram({1,3,3,4,8,9},{0,12,4},\"SurvivalCount\"),"
+        + "Rectangle({a_,_},{_,b_},___):>{a,b},Infinity)", //
+        "{{0.0,6.0},{4.0,3.0},{8.0,2.0}}");
+    check("Cases(Histogram({1,3,5,9},{0,12,4},\"SurvivalFunction\"),"
+        + "Rectangle({a_,_},{_,b_},___):>{a,b},Infinity)", //
+        "{{0.0,1.0},{4.0,0.5},{8.0,0.25}}");
+  }
 }

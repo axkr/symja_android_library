@@ -151,7 +151,7 @@ public class SecRules {
       Sqrt(Plus(C1,Sqr(x)))),
     // Sec(ArcCot(x_)):=Sqrt(1+x^2)/x
     ISetDelayed(Sec(ArcCot(x_)),
-      Times(Power(x,CN1),Sqrt(Plus(C1,Sqr(x))))),
+      Times(Sqrt(Plus(C1,Sqr(x))),Power(x,CN1))),
     // Sec(ArcSec(x_)):=x
     ISetDelayed(Sec(ArcSec(x_)),
       x),

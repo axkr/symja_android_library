@@ -2207,6 +2207,26 @@ public class TeXFormFactory {
     return false;
   }
 
+  /**
+   * A derivative with respect to several arguments: <code>Derivative(1,0)[f][x,y]</code> is
+   * <code>f^{(1,0)}(x,y)</code>.
+   */
+  private boolean convertPartialDerivative(StringBuilder buf, final IAST list) {
+    final IAST[] derivative = list.isDerivative();
+    if (derivative == null || !derivative[1].isAST1()) {
+      return false;
+    }
+    final IExpr function = derivative[1].arg1();
+    convertInternal(buf, function, Integer.MAX_VALUE, NO_PLUS_CALL);
+    buf.append("^{");
+    convertFunctionArgs(buf, derivative[0]);
+    buf.append("}");
+    if (derivative[2] != null) {
+      convertFunctionArgs(buf, derivative[2]);
+    }
+    return true;
+  }
+
   public void convertAST(StringBuilder buf, final IAST list, int precedence) {
     if (list.isNIL()) {
       buf.append("NIL");
@@ -2218,6 +2238,9 @@ public class TeXFormFactory {
       // print expressions like: f(#1, y)& [x]
 
       IAST[] derivStruct = list.isDerivativeAST1();
+      if (derivStruct == null && convertPartialDerivative(buf, list)) {
+        return;
+      }
       if (derivStruct != null) {
         IAST a1Head = derivStruct[0];
         IAST headAST = derivStruct[1];
@@ -2235,7 +2258,7 @@ public class TeXFormFactory {
                 buf.append("''");
               }
               if (derivStruct[2] != null) {
-                convertArgs(buf, symbolOrAST, list);
+                convertFunctionArgs(buf, list);
               }
               return;
             }
@@ -2244,7 +2267,7 @@ public class TeXFormFactory {
             convertInternal(buf, a1Head.arg1(), Integer.MIN_VALUE, NO_PLUS_CALL);
             buf.append(")}");
             if (derivStruct[2] != null) {
-              convertArgs(buf, symbolOrAST, list);
+              convertFunctionArgs(buf, list);
             }
             return;
 

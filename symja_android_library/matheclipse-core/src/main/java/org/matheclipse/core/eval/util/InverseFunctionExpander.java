@@ -68,6 +68,16 @@ public class InverseFunctionExpander {
   }
 
   /**
+   * Whether the periodic function with this id is even: <code>f(-x) == f(x)</code>. The other
+   * periodic functions are odd.
+   *
+   * @param headID an {@link ID} with {@link #isPeriodicFunction(int)}
+   */
+  public static boolean isEvenPeriodicFunction(int headID) {
+    return headID == ID.Cos || headID == ID.Cosh || headID == ID.Sec || headID == ID.Sech;
+  }
+
+  /**
    * Whether <code>value</code> is a value a variable can take. Inverting a function for a value it
    * never takes gives a value which is not finite, so that the equation has no solution at all:
    * <code>Coth(x) == -1</code> gives <code>x == ArcCoth(-1) == -Infinity</code>,

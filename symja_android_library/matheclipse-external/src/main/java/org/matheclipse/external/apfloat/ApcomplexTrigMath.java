@@ -1,5 +1,6 @@
 package org.matheclipse.external.apfloat;
 
+import java.util.function.LongFunction;
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
@@ -90,7 +91,7 @@ public class ApcomplexTrigMath
             return z.precision(precision);
         }
         Apcomplex w = z.precision(ApfloatHelperShim.extendPrecision(precision + cancelledDigits(z)));
-        return ApcomplexMath.tanh(w).precision(precision);
+        return (isLarge(z.real()) ? hyperbolic(Hyperbolic.TANH, w) : ApcomplexMath.tanh(w)).precision(precision);
     }
 
     private static long cancelledDigits(Apcomplex z)
@@ -111,13 +112,7 @@ public class ApcomplexTrigMath
     public static Apcomplex cot(Apcomplex z)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = z.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return ApcomplexMath.cos(z).divide(ApcomplexMath.sin(z));
-        }
-        z = ApfloatHelperShim.ensurePrecision(z, ApfloatHelperShim.extendPrecision(precision));
-        return ApfloatHelperShim.limitPrecision(ApcomplexMath.cos(z).divide(ApcomplexMath.sin(z)), precision);
+        return reciprocal(Reciprocal.COT, z);
     }
 
     /**
@@ -133,13 +128,7 @@ public class ApcomplexTrigMath
     public static Apcomplex sec(Apcomplex z)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = z.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return one(z).divide(ApcomplexMath.cos(z));
-        }
-        z = ApfloatHelperShim.ensurePrecision(z, ApfloatHelperShim.extendPrecision(precision));
-        return ApfloatHelperShim.limitPrecision(one(z).divide(ApcomplexMath.cos(z)), precision);
+        return reciprocal(Reciprocal.SEC, z);
     }
 
     /**
@@ -155,13 +144,7 @@ public class ApcomplexTrigMath
     public static Apcomplex csc(Apcomplex z)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = z.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return one(z).divide(ApcomplexMath.sin(z));
-        }
-        z = ApfloatHelperShim.ensurePrecision(z, ApfloatHelperShim.extendPrecision(precision));
-        return ApfloatHelperShim.limitPrecision(one(z).divide(ApcomplexMath.sin(z)), precision);
+        return reciprocal(Reciprocal.CSC, z);
     }
 
     /**
@@ -177,17 +160,7 @@ public class ApcomplexTrigMath
     public static Apcomplex coth(Apcomplex z)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = z.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return ApcomplexMath.cosh(z).divide(ApcomplexMath.sinh(z));
-        }
-        z = ApfloatHelperShim.ensurePrecision(z, ApfloatHelperShim.extendPrecision(precision));
-        if (isLarge(z.real()))
-        {
-            return ApfloatHelperShim.limitPrecision(hyperbolic(Hyperbolic.COTH, z), precision);
-        }
-        return ApfloatHelperShim.limitPrecision(ApcomplexMath.cosh(z).divide(ApcomplexMath.sinh(z)), precision);
+        return reciprocal(Reciprocal.COTH, z);
     }
 
     /**
@@ -203,17 +176,7 @@ public class ApcomplexTrigMath
     public static Apcomplex sech(Apcomplex z)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = z.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return one(z).divide(ApcomplexMath.cosh(z));
-        }
-        z = ApfloatHelperShim.ensurePrecision(z, ApfloatHelperShim.extendPrecision(precision));
-        if (isLarge(z.real()))
-        {
-            return ApfloatHelperShim.limitPrecision(hyperbolic(Hyperbolic.SECH, z), precision);
-        }
-        return ApfloatHelperShim.limitPrecision(one(z).divide(ApcomplexMath.cosh(z)), precision);
+        return reciprocal(Reciprocal.SECH, z);
     }
 
     /**
@@ -229,17 +192,7 @@ public class ApcomplexTrigMath
     public static Apcomplex csch(Apcomplex z)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = z.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return one(z).divide(ApcomplexMath.sinh(z));
-        }
-        z = ApfloatHelperShim.ensurePrecision(z, ApfloatHelperShim.extendPrecision(precision));
-        if (isLarge(z.real()))
-        {
-            return ApfloatHelperShim.limitPrecision(hyperbolic(Hyperbolic.CSCH, z), precision);
-        }
-        return ApfloatHelperShim.limitPrecision(one(z).divide(ApcomplexMath.sinh(z)), precision);
+        return reciprocal(Reciprocal.CSCH, z);
     }
 
     /**
@@ -476,29 +429,95 @@ public class ApcomplexTrigMath
         return ofInverse(Function.ASINH, z, precision);
     }
 
+    enum Reciprocal
+    {
+        COT, SEC, CSC, COTH, SECH, CSCH
+    }
+
+    // The reciprocal function with the precision of the argument, whose digits are taken as the exact number they read
+    static Apcomplex reciprocal(Reciprocal function, Apcomplex z)
+    {
+        long precision = z.precision(),
+             workingPrecision = ApfloatHelperShim.extendPrecision(precision);
+        if (z.scale() > 0 && z.scale() < workingPrecision)
+        {
+            // The digits in front of the decimal point are none of the phase; an argument with still more of them has no phase
+            workingPrecision = ApfloatHelperShim.extendPrecision(workingPrecision, z.scale());
+        }
+        return withLostDigits(p -> quotient(function, ApfloatHelperShim.ensurePrecision(z, p)), precision, workingPrecision);
+    }
+
+    // The function value to the precision: next to a zero, a pole or a branch point it has fewer digits than
+    // the calculation, which is repeated with the ones which are missing
+    static Apcomplex withLostDigits(LongFunction<Apcomplex> function, long precision, long workingPrecision)
+    {
+        Apcomplex value = function.apply(workingPrecision);
+        if (value.precision() < precision)
+        {
+            value = function.apply(workingPrecision + precision - value.precision());
+        }
+        return ApfloatHelperShim.limitPrecision(value, precision);
+    }
+
+    private static Apcomplex quotient(Reciprocal function, Apcomplex z)
+    {
+        boolean real = (z.imag().signum() == 0);
+        switch (function)
+        {
+            case COT:
+                if (real)
+                {
+                    Apcomplex w = ApcomplexMath.exp(new Apcomplex(z.imag(), z.real()));
+                    return w.real().divide(w.imag());
+                }
+                // cot(z) = i coth(i z), sec(z) = sech(i z), csc(z) = i csch(i z)
+                return (isLarge(z.imag()) ? timesI(hyperbolic(Hyperbolic.COTH, timesI(z))) : ApcomplexMath.cos(z).divide(ApcomplexMath.sin(z)));
+            case SEC:
+                return (isLarge(z.imag()) ? hyperbolic(Hyperbolic.SECH, timesI(z)) : one(z).divide(ApcomplexMath.cos(z)));
+            case CSC:
+                return (isLarge(z.imag()) ? timesI(hyperbolic(Hyperbolic.CSCH, timesI(z))) : one(z).divide(ApcomplexMath.sin(z)));
+            case COTH:
+                return (isLarge(z.real()) ? hyperbolic(Hyperbolic.COTH, z) : ApcomplexMath.cosh(z).divide(ApcomplexMath.sinh(z)));
+            case SECH:
+                return (isLarge(z.real()) ? hyperbolic(Hyperbolic.SECH, z) : one(z).divide(ApcomplexMath.cosh(z)));
+            default:
+                return (isLarge(z.real()) ? hyperbolic(Hyperbolic.CSCH, z) : one(z).divide(ApcomplexMath.sinh(z)));
+        }
+    }
+
+    private static Apcomplex timesI(Apcomplex z)
+    {
+        return new Apcomplex(z.imag().negate(), z.real());
+    }
+
     private enum Hyperbolic
     {
-        COTH, SECH, CSCH
+        TANH, COTH, SECH, CSCH
     }
 
     // Away from the imaginary axis cosh and sinh are of the same size, and overflow before their quotient does
-    static boolean isLarge(Apfloat x)
+    private static boolean isLarge(Apfloat x)
     {
         return x.scale() > 0;
     }
 
-    // With w = e^(-z) right of the imaginary axis: coth = (1 + w^2) / (1 - w^2), sech = 2 w / (1 + w^2), csch = 2 w / (1 - w^2)
+    // With w = e^(-z) right of the imaginary axis: tanh = 1 - 2 w^2 / (1 + w^2), coth = 1 + 2 w^2 / (1 - w^2),
+    // sech = 2 w / (1 + w^2), csch = 2 w / (1 - w^2)
     private static Apcomplex hyperbolic(Hyperbolic function, Apcomplex z)
     {
         boolean left = (z.real().signum() < 0);
-        Apint one = one(z);
+        // Not an exact 1: the sum of that and w^2 = 10^-n would have more than n digits
+        Apfloat one = new Apfloat(1, z.precision(), z.radix());
         Apcomplex w = ApcomplexMath.exp(left ? z : z.negate()),
                   w2 = w.multiply(w),
                   result;
         switch (function)
         {
+            case TANH:
+                result = one.subtract(w2.add(w2).divide(one.add(w2)));
+                break;
             case COTH:
-                result = one.add(w2).divide(one.subtract(w2));
+                result = one.add(w2.add(w2).divide(one.subtract(w2)));
                 break;
             case SECH:
                 // An even function
@@ -509,16 +528,16 @@ public class ApcomplexTrigMath
         return (left ? result.negate() : result);
     }
 
-    private enum Function
+    enum Function
     {
         ATAN, ACOS, ASIN, ATANH, ACOSH, ASINH
     }
 
     // The inverse function at 1 / z, with the digits which the function loses next to its branch points
-    private static Apcomplex ofInverse(Function function, Apcomplex z, long precision)
+    static Apcomplex ofInverse(Function function, Apcomplex z, long precision)
     {
-        long targetPrecision = Math.min(z.precision(), precision);
-        if (z.precision() == Apfloat.INFINITE)
+        long targetPrecision = z.precision();
+        if (targetPrecision == Apfloat.INFINITE)
         {
             if (precision == Apfloat.INFINITE)
             {
@@ -526,50 +545,69 @@ public class ApcomplexTrigMath
             }
             targetPrecision = precision;
         }
-        long workingPrecision = ApfloatHelperShim.extendPrecision(targetPrecision);
+        long resultPrecision = Math.min(targetPrecision, precision);
+        return withLostDigits(p -> ofInverse(function, z, resultPrecision, p), resultPrecision, ApfloatHelperShim.extendPrecision(resultPrecision));
+    }
+
+    private static Apcomplex ofInverse(Function function, Apcomplex z, long precision, long workingPrecision)
+    {
         // A part which is zero stays exact
-        z = new Apcomplex(z.real().signum() == 0 ? z.real() : z.real().precision(workingPrecision),
-                          z.imag().signum() == 0 ? z.imag() : z.imag().precision(workingPrecision));
-        // 1 / z as conj(z) / |z|^2, part by part: a division of the complex numbers rounds a part
-        // much smaller than the other one to zero, which puts a point next to a cut onto it
-        Apfloat norm = z.real().multiply(z.real()).add(z.imag().multiply(z.imag()));
-        Apcomplex w = new Apcomplex(z.real().signum() == 0 ? z.real() : z.real().divide(norm),
-                                    z.imag().signum() == 0 ? z.imag() : z.imag().negate().divide(norm));
-        if (w.imag().signum() == 0)
+        Apfloat x = (z.real().signum() == 0 ? z.real() : z.real().precision(workingPrecision)),
+                y = (z.imag().signum() == 0 ? z.imag() : z.imag().precision(workingPrecision));
+        Apcomplex w;
+        if (y.signum() == 0)
         {
             // On the real axis, where the cuts are: the convention of the library for a real argument
-            w = w.real();
+            w = one(z).divide(x);
         }
-        Apcomplex result;
+        else
+        {
+            // 1 / z as conj(z) / |z|^2, part by part: a division of the complex numbers rounds a part
+            // much smaller than the other one to zero, which puts a point next to a cut onto it
+            Apfloat norm = x.multiply(x).add(y.multiply(y));
+            w = new Apcomplex(x.signum() == 0 ? x : x.divide(norm), y.negate().divide(norm));
+        }
+        if (-2 * w.scale() > precision)
+        {
+            return ofTiny(function, w, workingPrecision);
+        }
         switch (function)
         {
             case ATAN:
-                result = ApcomplexMath.atan(w);
-                break;
+                return ApcomplexMath.atan(w);
             case ACOS:
-                result = ApcomplexMath.acos(w);
-                break;
+                return ApcomplexMath.acos(w);
             case ASIN:
-                result = ApcomplexMath.asin(w);
-                break;
+                return ApcomplexMath.asin(w);
             case ATANH:
-                result = ApcomplexMath.atanh(w);
-                break;
+                return ApcomplexMath.atanh(w);
             case ACOSH:
-                if (w.imag().signum() == 0 && ApfloatMath.abs(w.real()).compareTo(one(z)) < 0)
+                if (y.signum() == 0 && ApfloatMath.abs(w.real()).compareTo(one(z)) < 0)
                 {
                     // Between -1 and 1 the principal value is i acos(w); the library has the other sign of it left of zero
-                    result = new Apcomplex(ApfloatHelperShim.ZEROS[z.radix()], ApfloatMath.acos(w.real()));
+                    return new Apcomplex(ApfloatHelperShim.ZEROS[z.radix()], ApfloatMath.acos(w.real()));
                 }
-                else
-                {
-                    result = ApcomplexMath.acosh(w);
-                }
-                break;
+                return ApcomplexMath.acosh(w);
             default:
-                result = ApcomplexMath.asinh(w);
+                return ApcomplexMath.asinh(w);
         }
-        return ApfloatHelperShim.limitPrecision(result, targetPrecision);
+    }
+
+    // The first terms of the series at zero, the next one has the relative size w^2: the logarithms of
+    // the library need twice the digits which a tiny w has zeros after the decimal point
+    private static Apcomplex ofTiny(Function function, Apcomplex w, long precision)
+    {
+        if (function != Function.ACOS && function != Function.ACOSH)
+        {
+            return w;
+        }
+        // acos(w) = pi / 2 - w, and acosh(w) = +-i acos(w) with the sign of the imaginary part of w
+        Apcomplex acos = halfPi(precision, w.radix()).subtract(w);
+        if (function == Function.ACOS)
+        {
+            return acos;
+        }
+        return (w.imag().signum() < 0 ? timesI(acos).negate() : timesI(acos));
     }
 
     private static Apint one(Apcomplex z)

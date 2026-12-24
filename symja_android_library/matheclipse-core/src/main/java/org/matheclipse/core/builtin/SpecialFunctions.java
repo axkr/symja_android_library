@@ -36,7 +36,6 @@ import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
-import org.matheclipse.core.eval.exception.PolynomialDegreeLimitExceeded;
 import org.matheclipse.core.eval.exception.ThrowException;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractArg12;
@@ -481,6 +480,12 @@ public class SpecialFunctions {
   private static class BetaRegularized extends AbstractFunctionEvaluator
       implements IFunctionExpand {
 
+    /** The largest integer <code>b</code> for which the finite sum is written out. */
+    private static final int MAX_EXPANDED_ORDER = 200;
+
+    /** The largest integer <code>b</code> for which the finite sum of rational numbers is added. */
+    private static final int MAX_RATIONAL_ORDER = 1000;
+
     @Override
     public @AllowNIL IExpr functionExpand(final IAST ast, EvalEngine engine) {
       int argSize = ast.argSize();
@@ -603,8 +608,8 @@ public class SpecialFunctions {
           }
         }
         if (F.isPresent(bi)) {
-          if (bi > Config.MAX_POLYNOMIAL_DEGREE) {
-            PolynomialDegreeLimitExceeded.throwIt(bi);
+          if (bi > (z.isRational() && a.isRational() ? MAX_RATIONAL_ORDER : MAX_EXPANDED_ORDER)) {
+            return F.NIL;
           }
           // https://functions.wolfram.com/GammaBetaErf/BetaRegularized/03/01/01/0001/
 
@@ -1477,8 +1482,8 @@ public class SpecialFunctions {
       if (a.isReal() && a.isMachineNumber() && z1.isReal() && z1.isMachineNumber()) {
         final double aDouble = a.evalf();
         final double zDouble = z1.evalf();
-        if (aDouble > 100.0 && zDouble >= 0.0) {
-          // both gamma functions are beyond the machine range or lose digits in their quotient
+        if (aDouble >= 1.0 && zDouble >= 0.0) {
+          // both gamma functions can be beyond the machine range or lose digits in their quotient
           return F.num(GammaJS.gammaRegularized(aDouble, zDouble));
         }
       }
@@ -2052,7 +2057,7 @@ public class SpecialFunctions {
     }
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST3()) {
         IExpr z = ast.arg1();
         IExpr a = ast.arg2();
@@ -2064,6 +2069,10 @@ public class SpecialFunctions {
           if (isExactlyOne(z)) {
             return engine.isNumericMode() ? F.CD1 : F.C1;
           }
+        }
+        IExpr exact = exactInverseBeta(z, a, b, engine);
+        if (exact.isPresent()) {
+          return exact;
         }
         try {
           return numericInverseBeta(engine, z, a, b);
@@ -2082,11 +2091,67 @@ public class SpecialFunctions {
       if (isExactlyZero(z1)) {
         return F.InverseBetaRegularized(z2, a, b);
       }
+      if (z1.isRational() && z2.isRational() && a.isRational() && b.isRational()) {
+        // the integral from z1 is the one from 0 with the value BetaRegularized(z1, a, b) added
+        IExpr target = engine.evaluate(F.Plus(F.BetaRegularized(z1, a, b), z2));
+        if (target.isZero() || target.isOne()) {
+          return F.InverseBetaRegularized(target, a, b);
+        }
+        return target.isRational() ? exactInverseBeta(target, a, b, engine) : F.NIL;
+      }
       try {
         return numericInverseBeta(engine, z1, z2, a, b);
       } catch (MathIllegalStateException mise) {
         return Errors.printMessage(S.InverseBetaRegularized, mise);
       }
+    }
+
+    /** The largest integer parameters for which the root of a polynomial is given. */
+    private static final int MAX_EXACT_PARAMETER = 50;
+
+    /**
+     * <code>InverseBetaRegularized(z, a, b)</code> for a rational <code>z</code> between 0 and 1. For
+     * positive integers <code>a, b</code> it is the root of the polynomial
+     * <code>BetaRegularized(x,a,b)-z</code>, for <code>a=b=1/2</code> it is
+     * <code>Sin(Pi*z/2)^2</code>. With one parameter <code>1/2</code> a quadratic transformation
+     * gives equal integers.
+     */
+    private static @AllowNIL IExpr exactInverseBeta(IExpr z, IExpr a, IExpr b, EvalEngine engine) {
+      if (!z.isRational() || !((IReal) z).isGT(F.C0) || !((IReal) z).isLT(F.C1)
+          || !a.isRational() || !b.isRational()) {
+        return F.NIL;
+      }
+      final boolean aHalf = a.isNumEqualRational(F.C1D2);
+      final boolean bHalf = b.isNumEqualRational(F.C1D2);
+      if (aHalf && bHalf) {
+        return F.Sqr(F.Sin(F.Times(F.C1D2, S.Pi, z)));
+      }
+      final int m = a.toIntDefault();
+      final int n = b.toIntDefault();
+      if (aHalf && n > 0 && n <= MAX_EXACT_PARAMETER) {
+        final IExpr y =
+            F.InverseBetaRegularized(F.Times(F.C1D2, F.Subtract(F.C1, z)), b, b);
+        return F.Sqr(F.Subtract(F.C1, F.Times(F.C2, y)));
+      }
+      if (bHalf && m > 0 && m <= MAX_EXACT_PARAMETER) {
+        final IExpr y = engine.evaluate(F.InverseBetaRegularized(F.Times(F.C1D2, z), a, a));
+        return F.Times(F.C4, y, F.Subtract(F.C1, y));
+      }
+      if (m <= 0 || n <= 0 || m > MAX_EXACT_PARAMETER || n > MAX_EXACT_PARAMETER) {
+        return F.NIL;
+      }
+      // Integrate(t^(m-1)*(1-t)^(n-1), {t,0,x})/Beta(m,n)
+      final IInteger scale = (IInteger) engine
+          .evaluate(F.Times(F.ZZ(m), F.Binomial(F.ZZ(m + n - 1), F.ZZ(m))));
+      final IASTAppendable polynomial = F.PlusAlloc(n + 1);
+      polynomial.append(F.Negate(z));
+      for (int k = 0; k < n; k++) {
+        polynomial.append(F.Times(F.ZZ((k & 1) == 0 ? 1 : -1), scale,
+            F.Binomial(F.ZZ(n - 1), F.ZZ(k)), F.QQ(1, m + k), F.Power(F.Slot1, F.ZZ(m + k))));
+      }
+      final IExpr integerPolynomial = engine.evaluate(F.Numerator(F.Together(polynomial)));
+      // the real roots in increasing order: the first one is negative for an even m
+      return F.Root(F.Function(integerPolynomial), (m & 1) == 0 ? F.C2 : F.C1);
     }
 
     /** <code>InverseBetaRegularized(z, a, b)</code> for real numbers. */
@@ -2191,6 +2256,11 @@ public class SpecialFunctions {
         } else if (isExactlyOne(z)) {
           return F.C0;
         }
+      }
+      if (a.isOne() && !z.isNumber() && z.isNumericFunction(true)
+          && engine.evalTrue(F.Greater(z, F.C0)) && engine.evalTrue(F.Less(z, F.C1))) {
+        // GammaRegularized(1, x) == E^(-x)
+        return F.Negate(F.Log(z));
       }
       if (a.isOne() && z.isRealResult()) {
         if (a.isOne() && z.isReal()) {
@@ -4076,6 +4146,21 @@ public class SpecialFunctions {
     return F.NIL;
   }
 
+  /**
+   * The limit of <code>StruveH(nu, z)</code>, <code>(z/2)^(nu-1)/(Sqrt(Pi)*Gamma(nu+1/2))</code>
+   * and an oscillating part which decays, for <code>z -&gt; Infinity</code>, or for an integer
+   * <code>nu</code> and <code>z -&gt; -Infinity</code>.
+   */
+  private static IExpr struveHAtInfinity(IRational nu, boolean positive) {
+    if (nu.isOne()) {
+      return F.Divide(F.C2, S.Pi);
+    }
+    if (nu.isLT(F.C1)) {
+      return F.C0;
+    }
+    return positive || ((IInteger) nu).isOdd() ? F.CInfinity : F.CNInfinity;
+  }
+
   private static @AllowNIL IExpr struveAtZero(IExpr nu) {
     if (nu.isFraction() && ((IFraction) nu).denominator().equals(F.C2) && nu.isNegative()) {
       // nu = -n-1/2: the terms with a pole of Gamma(k+nu+3/2) are zero, the first other one has
@@ -4132,6 +4217,10 @@ public class SpecialFunctions {
       try {
         if (F.isExactZero(arg2)) {
           return struveAtZero(arg1);
+        }
+        if (arg1.isRational()
+            && (arg2.isInfinity() || (arg2.isNegativeInfinity() && arg1.isInteger()))) {
+          return struveHAtInfinity((IRational) arg1, arg2.isInfinity());
         }
         if (arg1.isFraction()) {
           IFraction frac = (IFraction) arg1;

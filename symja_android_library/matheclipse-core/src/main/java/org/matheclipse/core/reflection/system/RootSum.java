@@ -303,6 +303,66 @@ public class RootSum extends AbstractFunctionEvaluator {
     return roots;
   }
 
+  /**
+   * The machine number roots of a polynomial with a coefficient which isn't real.
+   *
+   * @return <code>null</code> if all coefficients are real, one has no numerical value or the roots
+   *         aren't found
+   */
+  private static IAST nonRealPolynomialRoots(IExpr px, ISymbol r, EvalEngine engine) {
+    if (!px.isPolynomial(F.list(r))) {
+      return null;
+    }
+    IExpr list = engine.evaluate(F.CoefficientList(px, r));
+    if (!list.isList() || list.argSize() < 2) {
+      return null;
+    }
+    IExpr[] coefficients = ((IAST) list).toArray(1);
+    boolean nonReal = false;
+    for (IExpr coefficient : coefficients) {
+      if (!coefficient.isNumericFunction(true)) {
+        return null;
+      }
+      nonReal |= coefficient.evalfc().getImaginary() != 0.0;
+    }
+    IExpr[] roots = nonReal ? Root.nonRealPolynomialRoots(coefficients) : null;
+    return roots == null ? null : F.List(roots);
+  }
+
+  /**
+   * The derivative of <code>Sum_i form(r_i)</code> for a polynomial <code>f(r,x)</code> whose roots
+   * move with <code>x</code>. From <code>f(r,x)==0</code> each one has the derivative
+   * <code>-f_x/f_r</code>, so the sum has the derivative
+   * <code>Sum_i form_x(r_i) - form_r(r_i)*f_x(r_i)/f_r(r_i)</code> over the same roots.
+   *
+   * @return {@link F#NIL} if <code>f(r)</code> isn't a polynomial in <code>r</code>
+   */
+  static @AllowNIL IExpr derivativeWithRoots(IExpr f, IExpr form, IExpr x, EvalEngine engine) {
+    ISymbol r = F.Dummy("r");
+    IExpr px = rootPolynomial(f, r, engine);
+    if (px.isNIL() || px.isFree(r, true)) {
+      return F.NIL;
+    }
+    IExpr formR = engine.evaluate(F.unaryAST1(form, r));
+    IExpr body = engine.evaluate(F.Subtract(F.D(formR, x),
+        F.Times(F.D(formR, r), F.D(px, x), F.Power(F.D(px, r), F.CN1))));
+    if (!body.isFree(e -> e.isAST(S.D), true)) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.RootSum(f, pureFunction(body, r)));
+  }
+
+  /**
+   * The pure function of the variable <code>r</code> with the value <code>body</code>: with a slot
+   * for <code>r</code>, or with a named parameter if <code>body</code> has slots already, which
+   * belong to an enclosing or to an inner pure function.
+   */
+  public static IExpr pureFunction(IExpr body, ISymbol r) {
+    return body.isFree(e -> e.isAST(S.Function) || e.isAST(S.Slot) || e.isAST(S.SlotSequence), true)
+        ? F.Function(F.subst(body, r, F.Slot1))
+        : F.Function(F.List(r), body);
+  }
+
   @Override
   public IExpr numericEval(final IAST ast, EvalEngine engine) {
     // Ensure the expected number of arguments are present.
@@ -328,7 +388,10 @@ public class RootSum extends AbstractFunctionEvaluator {
     // 3].
     IAST variables = F.List(r);
     IAST rootsList = engine.isArbitraryMode() ? arbitraryPrecisionRoots(f, px, r, engine)
-        : RootsFunctions.complexRoots(px, variables, engine);
+        : nonRealPolynomialRoots(px, r, engine);
+    if (rootsList == null && !engine.isArbitraryMode()) {
+      rootsList = RootsFunctions.complexRoots(px, variables, engine);
+    }
 
     // 4. Verify that the root finding was successful and returned a list[cite: 3].
     if (rootsList == null || !rootsList.isList()) {

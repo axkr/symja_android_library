@@ -1,6 +1,5 @@
 package org.matheclipse.external.apfloat;
 
-import org.junit.jupiter.api.Tag;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.apfloat.Apfloat;
@@ -23,7 +22,6 @@ public class ApfloatZetaZeroMathTest
     }
 
     @Test
-    @Tag("slow")
     public void testZ()
     {
         assertClose("Z(20)", "1.1478424121851972776350340871796641", ApfloatZetaZeroMath.z(new Apfloat(20, 40), 40), 30);
@@ -31,7 +29,6 @@ public class ApfloatZetaZeroMathTest
     }
 
     @Test
-    @Tag("slow")
     public void testZero()
     {
         // the general zeta function
@@ -49,7 +46,6 @@ public class ApfloatZetaZeroMathTest
     }
 
     @Test
-    @Tag("slow")
     public void testBisect()
     {
         Apfloat tolerance = new Apfloat("1e-15", 20);
@@ -62,5 +58,11 @@ public class ApfloatZetaZeroMathTest
         // Z of an endpoint on the zero underflows: that endpoint is the zero, the lower one as well as the upper one
         assertClose("zero(t1-, 14.5)", "14.134725141734693790457", ApfloatZetaZeroMath.zero(Math.nextDown(14.134725141734694), 14.5, 15), 14);
         assertClose("zero(14, t1+)", "14.134725141734693790457", ApfloatZetaZeroMath.zero(14.0, Math.nextUp(14.134725141734694), 15), 14);
+    }
+
+    @Test
+    public void testZOfLargeArgument()
+    {
+        assertClose("Z(9877.125)", "4.52378006620868467002644450469152812742220", ApfloatZetaZeroMath.z(new Apfloat("9877.125", 40), 40), 38);
     }
 }

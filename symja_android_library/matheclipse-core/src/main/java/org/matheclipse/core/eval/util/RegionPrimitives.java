@@ -127,6 +127,30 @@ public class RegionPrimitives {
     return reg.argSize() == 1 && reg.arg1().isListOfLists();
   }
 
+  /**
+   * The corner points of a solid tetrahedron, which is given as
+   * <code>Tetrahedron({p1,p2,p3,p4})</code> or as <code>Simplex({p1,p2,p3,p4})</code> in space, or
+   * of the regular <code>Tetrahedron()</code> with the edge length 1 and the center in the origin.
+   *
+   * @return {@link F#NIL} for another region
+   */
+  public static @AllowNIL IAST tetrahedronCorners(IAST reg) {
+    if ((reg.isAST(S.Tetrahedron) || reg.isAST(S.Simplex)) && isCornerPointsForm(reg)
+        && reg.arg1().argSize() == 4 && ((IAST) reg.arg1()).forAll(IExpr::isList3)) {
+      return (IAST) reg.arg1();
+    }
+    if (reg.isAST(S.Tetrahedron, 1)) {
+      // the base is parallel to the x-y-plane, one of its corners lies over the x-axis
+      final IExpr low = F.Divide(F.CN1, F.Times(F.C2, F.Sqrt(F.C6)));
+      final IExpr back = F.Divide(F.CN1, F.Times(F.C2, F.CSqrt3));
+      return (IAST) EvalEngine.get()
+          .evaluate(F.List(F.List(F.C0, F.C0, F.Times(F.C1D2, F.Sqrt(F.C3D2))),
+              F.List(back, F.CN1D2, low), F.List(back, F.C1D2, low),
+              F.List(F.Divide(F.C1, F.CSqrt3), F.C0, low)));
+    }
+    return F.NIL;
+  }
+
   /** The volume of a platonic solid with the given edge length. */
   public static IExpr platonicVolume(int ordinal, IExpr edge, EvalEngine engine) {
     IExpr cube = F.Power(edge, F.C3);
@@ -395,6 +419,19 @@ public class RegionPrimitives {
       return F.list(t2, t1);
     }
     return angles;
+  }
+
+  /**
+   * The range <code>{t, tmin, tmax}</code> of a parameter in ascending order: a curve or surface
+   * has the same measure if it is run through backwards.
+   *
+   * @return <code>range</code> itself unless <code>tmax</code> is known to be below
+   *         <code>tmin</code>
+   */
+  public static IAST ascendingRange(IAST range, EvalEngine engine) {
+    final IAST bounds = orderedAngles(F.list(range.arg2(), range.arg3()), engine);
+    return bounds.arg1() == range.arg2() ? range
+        : F.list(range.arg1(), bounds.arg1(), bounds.arg2());
   }
 
   /**
@@ -1465,10 +1502,10 @@ public class RegionPrimitives {
     if (!expr.isList3()) {
       return null;
     }
-    IAST range = (IAST) expr;
-    if (!range.arg1().isSymbol()) {
+    if (!expr.first().isSymbol()) {
       return null;
     }
+    IAST range = ascendingRange((IAST) expr, EvalEngine.get());
     return new ParameterRange(range.arg1(), range.arg2(), range.arg3());
   }
 
@@ -1725,17 +1762,9 @@ public class RegionPrimitives {
     IExpr assumptions = options.length > MEASURE_OPTION_ASSUMPTIONS //
         ? options[MEASURE_OPTION_ASSUMPTIONS]
         : F.NIL;
-    if (assumptions != null && assumptions.isPresent() && assumptions.isAST()) {
-      IAssumptions oldAssumptions = engine.getAssumptions();
-      try {
-        IAssumptions newAssumptions = Assumptions.getInstance(assumptions);
-        if (newAssumptions != null) {
-          engine.setAssumptions(newAssumptions);
-          value = engine.evaluate(F.Refine(value, assumptions));
-        }
-      } finally {
-        engine.setAssumptions(oldAssumptions);
-      }
+    if (assumptions != null && assumptions.isAST()) {
+      value = IAssumptions.with(assumptions, engine,
+          () -> engine.evaluate(F.Refine(result, assumptions)));
     }
     IExpr workingPrecision = options.length > MEASURE_OPTION_WORKING_PRECISION //
         ? options[MEASURE_OPTION_WORKING_PRECISION]
@@ -2422,14 +2451,18 @@ public class RegionPrimitives {
 
   /**
    * Strip a <code>Region(reg)</code> display wrapper. <code>Hyperplane</code>,
-   * <code>ConicHullRegion</code> and an unevaluated <code>TransformedRegion</code> are replaced by
-   * an equivalent region the region functions know.
+   * <code>ConicHullRegion</code>, <code>Hexahedron()</code> and an unevaluated
+   * <code>TransformedRegion</code> are replaced by an equivalent region the region functions know.
    *
    * @return the wrapped region, or <code>region</code> itself if it is not wrapped
    * @see GeometricRegionFunctions#primitiveForm(IAST, EvalEngine)
    */
   public static IExpr unwrapRegion(IExpr region) {
     IExpr unwrapped = region.isAST(S.Region, 2) ? region.first() : region;
+    if (unwrapped.isAST(S.Hexahedron, 1)) {
+      // the unit cube
+      return F.Cuboid(F.List(F.C0, F.C0, F.C0), F.List(F.C1, F.C1, F.C1));
+    }
     if (unwrapped.isAST(S.Hyperplane) || unwrapped.isAST(S.ConicHullRegion)
         || unwrapped.isAST(S.TransformedRegion, 3)) {
       IExpr primitive =

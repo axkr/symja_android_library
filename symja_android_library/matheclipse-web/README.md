@@ -48,6 +48,24 @@ It takes the account ID and API token from `matheclipse-web/.env` (`CF_ACCOUNT_I
 
 Each command prompts for the value, so it never lands in the shell history.
 
+### Changing the CheerpJ version
+
+`src/main/notebook/kernel-config.js` names the runtime: `loader` (CheerpJ 5.1) and `javaVersion` (21).
+`src/main/notebook/kernel-preload.json` lists the parts of that runtime which the kernel reads while it starts, so that the browser fetches them in parallel on a first visit.
+The list only fits the loader and Java version it was recorded with; `build-notebook-site.sh` stops when they differ.
+To change the version:
+
+1. Compare the old and the new runtime on the spike page (`loader=`, see below).
+2. Change `loader` or `javaVersion` in `kernel-config.js`, and the same two values in `kernel-preload.json`, with `"resources":{"/lt/etc/users":[0,131072]}` as a placeholder list (CheerpJ also reports preloaded parts that nothing read, so a full old list would pass them on).
+3. Build and open the site, evaluate `Integrate(x^2*Sin(x),x)` and `Plot(Sin(x),{x,0,10})`, and run this in the browser console:
+
+       copy(await symjaKernel.recordPreload())
+
+4. Paste the result into `kernel-preload.json` and build the site again.
+
+CheerpJ's WasmGC engine (`wasmGC: true`, a preview in 5.1) is not used: it fails with a `TypeError` while Symja initialises.
+`spike.html?wasmgc=1` tells whether a later version runs.
+
 ## Spike
 
 `SymjaCheerpJ` (Java) exposes `init`, `eval`, `benchmarkInputs`, `selfTestNames` and `selfTest`, all returning JSON strings.
@@ -67,6 +85,12 @@ Without `-Dspike.skip=false`, only the notebook jars are written and the spike p
 The server supports HTTP Range requests (required by CheerpJ), never compresses, serves `/jars/*` from `target/site/jars/` and the rest from `src/main/site/`.
 `--no-store` disables caching so every jar load is cold. Stats are at `/__stats` (`?reset=1` clears them).
 
-Open <http://localhost:8787/spike.html?version=21&auto=1> (`version` is 21, the only Java version that loads Hipparchus 5; without `auto=1` press Start).
+Open <http://localhost:8787/spike.html?version=21&auto=1> (without `auto=1` press Start). Query parameters:
+
+- `version=21|25`: the Java version; Hipparchus 5 needs at least 21.
+- `loader=<build>`: another CheerpJ runtime, for example `5.0` or the nightly `20261119_3844`; default 5.1.
+- `wasmgc=1`: CheerpJ's WasmGC engine.
+- `preload=1`: use `/kernel-preload.json`; only on the assembled notebook site, to which `deploy-cloudflare.sh` adds the spike page.
+- `jars=static`: download the jars whole, as the notebook does; `jarcache=api` keeps them in Cache Storage.
 
 Built with CheerpJ (Community licence).

@@ -613,6 +613,7 @@ public class KryoUtil {
     UtilityFunctionCtors.registerKryo(kryo);
     // registered last, so that the registration ids of all the classes above stay the same
     kryo.register(FormalSymbol.class, new SymbolSerializer());
+    kryo.register(B1.N.class);
     return kryo;
   }
 

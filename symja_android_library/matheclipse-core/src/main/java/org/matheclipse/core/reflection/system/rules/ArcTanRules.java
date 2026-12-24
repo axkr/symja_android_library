@@ -92,9 +92,9 @@ public class ArcTanRules {
     // ArcTan(ComplexInfinity)=Indeterminate
     ISet(ArcTan(CComplexInfinity),
       Indeterminate, true),
-    // ArcTan(x_?RealValuedNumberQ,y_?RealValuedNumberQ):=If(Positive(x),ArcTan(y/x),If(Negative(x),If(Negative(y),ArcTan(y/x)-Pi,ArcTan(y/x)+Pi),If(Positive(y),Pi/2,If(Negative(y),(-1)*1/2*Pi,Indeterminate))))
+    // ArcTan(x_?RealValuedNumberQ,y_?RealValuedNumberQ):=If(Positive(x),ArcTan(y/x),If(Negative(x),If(Negative(y),ArcTan(y/x)-Pi,ArcTan(y/x)+Pi),If(Positive(y),Pi/2,If(Negative(y),(-1)*1/2*Pi,If(MachineNumberQ(x)||MachineNumberQ(y),0.0,Indeterminate)))))
     ISetDelayed(ArcTan(PatternTest(x_,RealValuedNumberQ),PatternTest(y_,RealValuedNumberQ)),
-      If(Positive(x),ArcTan(Times(Power(x,CN1),y)),If(Negative(x),If(Negative(y),Subtract(ArcTan(Times(Power(x,CN1),y)),Pi),Plus(ArcTan(Times(Power(x,CN1),y)),Pi)),If(Positive(y),CPiHalf,If(Negative(y),Times(CN1,C1D2,Pi),Indeterminate))))),
+      If(Positive(x),ArcTan(Times(y,Power(x,CN1))),If(Negative(x),If(Negative(y),Subtract(ArcTan(Times(y,Power(x,CN1))),Pi),Plus(ArcTan(Times(y,Power(x,CN1))),Pi)),If(Positive(y),CPiHalf,If(Negative(y),Times(CN1,C1D2,Pi),If(Or(MachineNumberQ(x),MachineNumberQ(y)),CD0,Indeterminate)))))),
     // ArcTan(x_?NumberQ,y_?NumberQ):=(Pi*(2*Sqrt(x^2)-x))/(4*y)/;x^2==y^2
     ISetDelayed(ArcTan(PatternTest(x_,NumberQ),PatternTest(y_,NumberQ)),
       Condition(Times(Pi,Subtract(Times(C2,Sqrt(Sqr(x))),x),Power(Times(C4,y),CN1)),Equal(Sqr(x),Sqr(y))))

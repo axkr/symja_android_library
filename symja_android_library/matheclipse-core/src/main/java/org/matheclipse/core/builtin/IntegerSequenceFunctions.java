@@ -695,10 +695,13 @@ public final class IntegerSequenceFunctions {
       if (arg1.isInteger() && arg2.isInteger()) {
         int n = arg1.toIntDefault();
         int m = arg2.toIntDefault();
+        IExpr q = ast.arg3();
+        if (n < 0 && m > 0 && q.isOne()) {
+          return F.Binomial(arg1, arg2);
+        }
         if (n < 0 || n > Q_MAX || m == Integer.MIN_VALUE) {
           return F.NIL;
         }
-        IExpr q = ast.arg3();
         if (m == 0) {
           return F.C1;
         }

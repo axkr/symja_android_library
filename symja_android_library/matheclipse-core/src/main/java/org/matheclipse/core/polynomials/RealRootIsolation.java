@@ -298,6 +298,13 @@ public final class RealRootIsolation {
    * @param coefficients the coefficients the interval was isolated for
    */
   public static RootInterval refine(BigInteger[] coefficients, RootInterval interval) {
+    return refine(coefficients, interval, 60);
+  }
+
+  /**
+   * Halve the interval of a root until its width is at most <code>2^(-bits)</code> times the root.
+   */
+  public static RootInterval refine(BigInteger[] coefficients, RootInterval interval, int bits) {
     int degree = coefficients.length - 1;
     while (degree > 0 && coefficients[degree].signum() == 0) {
       degree--;
@@ -305,10 +312,10 @@ public final class RealRootIsolation {
     BigInteger[] p = new BigInteger[degree + 1];
     System.arraycopy(coefficients, 0, p, 0, degree + 1);
     RootInterval current = interval;
-    for (int i = 0; i < 4 * MAX_DEPTH && !current.isExact(); i++) {
+    for (int i = 0; i < 4 * MAX_DEPTH + bits && !current.isExact(); i++) {
       BigInteger width = current.upper.subtract(current.lower);
       BigInteger nearest = current.lower.abs().min(current.upper.abs());
-      if (nearest.signum() != 0 && width.shiftLeft(60).compareTo(nearest) <= 0) {
+      if (nearest.signum() != 0 && width.shiftLeft(bits).compareTo(nearest) <= 0) {
         break;
       }
       current = halve(p, current);

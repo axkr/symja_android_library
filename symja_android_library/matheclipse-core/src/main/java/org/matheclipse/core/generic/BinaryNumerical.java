@@ -3,6 +3,7 @@ package org.matheclipse.core.generic;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import org.hipparchus.analysis.BivariateFunction;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
@@ -39,7 +40,7 @@ public final class BinaryNumerical implements BinaryOperator<IExpr>, BivariateFu
     }
     variable1 = v1;
     variable2 = v2;
-    fun = fn;
+    fun = AssignedSymbols.replaceIn(fn, F.list(v1, v2));
     fEngine = engine;
   }
 

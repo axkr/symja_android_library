@@ -132,6 +132,12 @@ public final class GlopParameters {
   private boolean useSingletonColumnSignPreprocessor = true;
   private boolean useDualizerPreprocessor = true;
   private boolean useBoundPropagationPreprocessor = true;
+  private SolverBehavior useSifting = SolverBehavior.LET_SOLVER_DECIDE;
+  private int siftingMinRows = 50;
+  private int siftingMinColumns = 5000;
+  private double siftingMinColToRowRatio = 18.0;
+  private int siftingMaxRounds = 100;
+  private double siftingEvictionReducedCostThreshold = 1e-4;
 
   /** Creates the default parameters. */
   public GlopParameters() {}
@@ -221,6 +227,12 @@ public final class GlopParameters {
     this.useSingletonColumnSignPreprocessor = other.useSingletonColumnSignPreprocessor;
     this.useDualizerPreprocessor = other.useDualizerPreprocessor;
     this.useBoundPropagationPreprocessor = other.useBoundPropagationPreprocessor;
+    this.useSifting = other.useSifting;
+    this.siftingMinRows = other.siftingMinRows;
+    this.siftingMinColumns = other.siftingMinColumns;
+    this.siftingMinColToRowRatio = other.siftingMinColToRowRatio;
+    this.siftingMaxRounds = other.siftingMaxRounds;
+    this.siftingEvictionReducedCostThreshold = other.siftingEvictionReducedCostThreshold;
   }
 
   /** Resets all fields to their default values. */
@@ -1109,6 +1121,92 @@ public final class GlopParameters {
   }
 
   /**
+   * The <code>use_sifting</code> field.
+   * Whether to use sifting on linear programs with many more columns than rows, if there is no
+   * warm start: NEVER_DO, ALWAYS_DO (without the thresholds below) or LET_SOLVER_DECIDE (default).
+   */
+  public SolverBehavior getUseSifting() {
+    return useSifting;
+  }
+
+  /** Sets the <code>use_sifting</code> field. */
+  public GlopParameters setUseSifting(SolverBehavior value) {
+    this.useSifting = value;
+    return this;
+  }
+
+  /**
+   * The <code>sifting_min_rows</code> field.
+   * LET_SOLVER_DECIDE uses sifting only from this number of rows on (default 50).
+   */
+  public int getSiftingMinRows() {
+    return siftingMinRows;
+  }
+
+  /** Sets the <code>sifting_min_rows</code> field. */
+  public GlopParameters setSiftingMinRows(int value) {
+    this.siftingMinRows = value;
+    return this;
+  }
+
+  /**
+   * The <code>sifting_min_columns</code> field.
+   * LET_SOLVER_DECIDE uses sifting only from this number of columns on (default 5000).
+   */
+  public int getSiftingMinColumns() {
+    return siftingMinColumns;
+  }
+
+  /** Sets the <code>sifting_min_columns</code> field. */
+  public GlopParameters setSiftingMinColumns(int value) {
+    this.siftingMinColumns = value;
+    return this;
+  }
+
+  /**
+   * The <code>sifting_min_col_to_row_ratio</code> field.
+   * LET_SOLVER_DECIDE uses sifting only from this number of columns per row on (default 18).
+   */
+  public double getSiftingMinColToRowRatio() {
+    return siftingMinColToRowRatio;
+  }
+
+  /** Sets the <code>sifting_min_col_to_row_ratio</code> field. */
+  public GlopParameters setSiftingMinColToRowRatio(double value) {
+    this.siftingMinColToRowRatio = value;
+    return this;
+  }
+
+  /**
+   * The <code>sifting_max_rounds</code> field.
+   * Maximum number of pricing rounds before the full problem is solved (default 100).
+   */
+  public int getSiftingMaxRounds() {
+    return siftingMaxRounds;
+  }
+
+  /** Sets the <code>sifting_max_rounds</code> field. */
+  public GlopParameters setSiftingMaxRounds(int value) {
+    this.siftingMaxRounds = value;
+    return this;
+  }
+
+  /**
+   * The <code>sifting_eviction_reduced_cost_threshold</code> field.
+   * A column leaves the working set only if its reduced cost exceeds this value times the size of
+   * its cost, at least 1 (default 1e-4).
+   */
+  public double getSiftingEvictionReducedCostThreshold() {
+    return siftingEvictionReducedCostThreshold;
+  }
+
+  /** Sets the <code>sifting_eviction_reduced_cost_threshold</code> field. */
+  public GlopParameters setSiftingEvictionReducedCostThreshold(double value) {
+    this.siftingEvictionReducedCostThreshold = value;
+    return this;
+  }
+
+  /**
    * Sets one field from its proto name and text value. Returns false if the name is unknown or the
    * value cannot be parsed.
    */
@@ -1343,6 +1441,24 @@ public final class GlopParameters {
         case "use_bound_propagation_preprocessor":
           useBoundPropagationPreprocessor = parseBoolean(value);
           return true;
+        case "use_sifting":
+          useSifting = SolverBehavior.valueOf(value);
+          return true;
+        case "sifting_min_rows":
+          siftingMinRows = Integer.parseInt(value);
+          return true;
+        case "sifting_min_columns":
+          siftingMinColumns = Integer.parseInt(value);
+          return true;
+        case "sifting_min_col_to_row_ratio":
+          siftingMinColToRowRatio = parseDouble(value);
+          return true;
+        case "sifting_max_rounds":
+          siftingMaxRounds = Integer.parseInt(value);
+          return true;
+        case "sifting_eviction_reduced_cost_threshold":
+          siftingEvictionReducedCostThreshold = parseDouble(value);
+          return true;
         default:
           return false;
       }
@@ -1486,6 +1602,18 @@ public final class GlopParameters {
     sb.append("use_singleton_column_sign_preprocessor: ").append(useSingletonColumnSignPreprocessor).append('\n');
     sb.append("use_dualizer_preprocessor: ").append(useDualizerPreprocessor).append('\n');
     sb.append("use_bound_propagation_preprocessor: ").append(useBoundPropagationPreprocessor).append('\n');
+    sb.append("use_sifting: ").append(useSifting)
+        .append('\n');
+    sb.append("sifting_min_rows: ").append(siftingMinRows)
+        .append('\n');
+    sb.append("sifting_min_columns: ").append(siftingMinColumns)
+        .append('\n');
+    sb.append("sifting_min_col_to_row_ratio: ").append(siftingMinColToRowRatio)
+        .append('\n');
+    sb.append("sifting_max_rounds: ").append(siftingMaxRounds)
+        .append('\n');
+    sb.append("sifting_eviction_reduced_cost_threshold: ").append(siftingEvictionReducedCostThreshold)
+        .append('\n');
     return sb.toString();
   }
 }

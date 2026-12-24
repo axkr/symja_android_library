@@ -575,8 +575,12 @@ public class RSolve extends AbstractFunctionEvaluator {
         return formatResult(arg2, nVar, factored);
       }
 
+      // the characteristic roots below give the simpler form for these backward recurrences
+      final boolean characteristic = isConstant && f_n.isZero()
+          && shiftMap.keySet().stream().anyMatch(shift -> shift < 0);
       if (hasBCs) {
-        IExpr gfSol = methodGF(F.Equal(lhs, F.C0), uFunction1Arg, nVar, boundaryConditions, engine);
+        IExpr gfSol = characteristic ? F.NIL
+            : methodGF(F.Equal(lhs, F.C0), uFunction1Arg, nVar, boundaryConditions, engine);
         if (gfSol.isPresent()) {
           gfSol = applyUnaryBCs(gfSol, uFunction1Arg, nVar, boundaryConditions, engine);
           if (gfSol.isPresent()) {
@@ -599,7 +603,8 @@ public class RSolve extends AbstractFunctionEvaluator {
 
         // the general solution, with its constants solved from the boundary conditions
         int constantCounter = engine.getConstantCounter();
-        IExpr general = generalSolutionByGF(lhs, uFunction1Arg, nVar, engine);
+        IExpr general =
+            characteristic ? F.NIL : generalSolutionByGF(lhs, uFunction1Arg, nVar, engine);
         if (general.isPresent()) {
           general = applyUnaryBCs(general, uFunction1Arg, nVar, boundaryConditions, engine);
           if (general.isPresent()) {
@@ -835,6 +840,23 @@ public class RSolve extends AbstractFunctionEvaluator {
     }
   }
 
+  /**
+   * Write an equation which holds for all <code>n</code> without a negative shift like
+   * <code>a(n-2)</code>, so that its Z transform contains the initial values <code>a(0),
+   * a(1), ...</code> and not the values before them.
+   */
+  private IExpr forwardShifts(IExpr equation, IAST functionHeads, IExpr nVar, EvalEngine engine) {
+    Map<Integer, IExpr> shiftMap = new HashMap<>();
+    for (IExpr head : functionHeads) {
+      findShifts(equation, head, nVar, shiftMap, engine);
+    }
+    int min = 0;
+    for (int shift : shiftMap.keySet()) {
+      min = Math.min(min, shift);
+    }
+    return min == 0 ? equation : F.subst(equation, nVar, F.Subtract(nVar, F.ZZ(min)));
+  }
+
   private IExpr formatResult(IExpr targetVar, IExpr nVar, IExpr root) {
     IASTAppendable resultList = F.ListAlloc();
     if (targetVar.isSymbol()) {
@@ -889,6 +911,7 @@ public class RSolve extends AbstractFunctionEvaluator {
   // ====================================================================================
   private IExpr methodGF(IExpr equation, IAST uFunction1Arg, IExpr nVar, IAST boundaryConditions,
       EvalEngine engine) {
+    equation = forwardShifts(equation, F.list(uFunction1Arg.head()), nVar, engine);
     IExpr zDummy = F.Dummy("zGF");
     IExpr gFunc = F.ZTransform(uFunction1Arg, nVar, zDummy);
     IExpr gDummyFunc = F.Dummy("G");
@@ -1746,10 +1769,11 @@ public class RSolve extends AbstractFunctionEvaluator {
       }
     }
 
+    IAST functionHeads = funcs.map(x -> x.isAST1() ? x.head() : x);
     IExpr zDummy = F.Dummy("zSys");
     IASTAppendable zEqns = F.ListAlloc(listOfEquations.argSize());
     for (int i = 1; i <= listOfEquations.argSize(); i++) {
-      IExpr eq = listOfEquations.get(i);
+      IExpr eq = forwardShifts(listOfEquations.get(i), functionHeads, nVar, engine);
       IExpr zLhs = engine.evaluate(F.ZTransform(eq.first(), nVar, zDummy));
       IExpr zRhs = engine.evaluate(F.ZTransform(eq.second(), nVar, zDummy));
       zEqns.append(F.Equal(zLhs, zRhs));

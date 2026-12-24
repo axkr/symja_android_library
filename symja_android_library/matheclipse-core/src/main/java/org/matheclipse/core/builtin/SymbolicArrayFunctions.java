@@ -769,29 +769,16 @@ public class SymbolicArrayFunctions {
    * Evaluate <code>body</code> with the assumptions given as the second argument of
    * <code>ast</code>, restoring the previous assumptions afterwards.
    */
-  private static @AllowNIL IExpr withAssumptions(IAST ast, EvalEngine engine,
+  static @AllowNIL IExpr withAssumptions(IAST ast, EvalEngine engine,
       java.util.function.Supplier<IExpr> body) {
-    IAssumptions oldAssumptions = engine.getAssumptions();
-    try {
-      OptionArgs options = null;
-      if (ast.size() > 2) {
-        options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
-        if (options.isUnknownOption()) {
-          return F.NIL;
-        }
+    OptionArgs options = null;
+    if (ast.size() > 2) {
+      options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
+      if (options.isUnknownOption()) {
+        return F.NIL;
       }
-      IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
-      if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {
-        IAssumptions assumptions =
-            org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr);
-        if (assumptions != null) {
-          engine.setAssumptions(assumptions);
-        }
-      }
-      return body.get();
-    } finally {
-      engine.setAssumptions(oldAssumptions);
     }
+    return IAssumptions.with(OptionArgs.determineAssumptions(ast, 2, options), engine, body);
   }
 
   /**

@@ -2,6 +2,7 @@ package org.matheclipse.core.data;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -66,6 +67,52 @@ public final class Entities {
 
   public static IExpr propertyOf(IExpr expr, String type) {
     return propertyOf(expr, F.stringx(type));
+  }
+
+  /** The types whose data function answers <code>{property, date}</code>. */
+  private static final java.util.Set<String> DATED_TYPES =
+      java.util.Set.of("Planet", "MinorPlanet", "DwarfPlanet", "PlanetaryMoon");
+
+  /** The properties of the body itself, which have no values for a date. */
+  private static final java.util.Set<String> UNDATED_PROPERTIES =
+      java.util.Set.of("Density", "EquatorialRadius", "EscapeVelocity", "Gravity", "Mass",
+          "Oblateness", "PolarRadius", "Radius", "RotationPeriod");
+
+  /**
+   * What <code>EntityProperty(type, property, {qualifier -> value, ...})</code> asks the data
+   * function for: <code>property</code> without qualifiers, <code>{property, date}</code> with the
+   * qualifier <code>"Date"</code> of a type which has values for a date, if the property depends on
+   * it.
+   *
+   * @return {@link F#NIL} if <code>expr</code> is no property with qualifiers of this type, or if
+   *         nothing answers for one of the qualifiers
+   */
+  public static @AllowNIL IExpr qualifiedProperty(IExpr expr, String type) {
+    if (!isQualifiedProperty(expr, type)) {
+      return F.NIL;
+    }
+    final IExpr property = ((IAST) expr).arg2();
+    final IAST qualifiers = qualifiers(expr);
+    if (qualifiers.isEmpty()) {
+      return property;
+    }
+    if (qualifiers.argSize() == 1 && qualifiers.arg1().isRuleAST()
+        && qualifiers.arg1().first().isString("Date") && DATED_TYPES.contains(type)
+        && !UNDATED_PROPERTIES.contains(property.toString())) {
+      return F.List(property, qualifiers.arg1().second());
+    }
+    return F.NIL;
+  }
+
+  /** Is <code>expr</code> a property of <code>type</code> with a third argument, its qualifiers. */
+  public static boolean isQualifiedProperty(IExpr expr, String type) {
+    return expr.isAST(S.EntityProperty, 4) && expr.first().isString(type);
+  }
+
+  /** The list of the qualifiers of a property, also of a single one without a list. */
+  public static IAST qualifiers(IExpr property) {
+    IExpr qualifiers = ((IAST) property).arg3();
+    return qualifiers.isList() ? (IAST) qualifiers : F.List(qualifiers);
   }
 
   /** The same as {@link #propertyOf(IExpr, IExpr)}, for a caller that compares property names. */

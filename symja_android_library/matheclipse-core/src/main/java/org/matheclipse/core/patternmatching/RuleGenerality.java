@@ -27,9 +27,11 @@ import org.matheclipse.core.interfaces.ISymbol;
  * <p>
  * The test is structural and conservative: <code>false</code> means "not shown". Arguments are
  * compared position by position, with <code>__</code> and <code>___</code> taking runs of
- * arguments. Heads with the attributes <code>Flat</code>, <code>Orderless</code> or
- * <code>OneIdentity</code>, conditions and tests of the more general side, and pattern functions
- * like <code>Except</code> are not compared. A repetition of single expressions is supported on
+ * arguments. For a head with the attribute <code>Orderless</code> only a blank of the more general
+ * side covers a different argument: <code>x_*y_</code> covers <code>x_*(a_+b_)</code>, but
+ * <code>x_/y_</code> doesn't cover <code>x_/(a_+b_)</code>. In the rules of a built-in function, whose
+ * rule files are written in their order, such heads aren't compared. Conditions and tests of the more general side,
+ * and pattern functions like <code>Except</code> are not compared. A repetition of single expressions is supported on
  * the specific side; no generality is inferred for a rule containing a repetition.
  */
 final class RuleGenerality {
@@ -48,7 +50,7 @@ final class RuleGenerality {
       // f[x_, x_] needs equal arguments, so it matches less than its shape says
       return false;
     }
-    return coversExpr(general, specific, false);
+    return coversExpr(general, specific, false, !isBuiltInRule(general));
   }
 
   private static final int UNRELATED = 0;
@@ -343,7 +345,7 @@ final class RuleGenerality {
     if (hasRepeatedPatternName(general, new HashSet<ISymbol>())) {
       return false;
     }
-    return coversExpr(general, specific, true);
+    return coversExpr(general, specific, true, !isBuiltInRule(general));
   }
 
   /**
@@ -415,37 +417,49 @@ final class RuleGenerality {
     return false;
   }
 
-  /** Does the single-expression pattern <code>general</code> cover <code>specific</code>? */
-  private static boolean coversExpr(IExpr general, IExpr specific, boolean literals) {
+  /** Is the rule with this left-hand side a definition for a built-in function? */
+  static boolean isBuiltInRule(IExpr lhs) {
+    return stripCondition(lhs).topHead().isBuiltInSymbol();
+  }
+
+  /**
+   * Does the single-expression pattern <code>general</code> cover <code>specific</code>?
+   *
+   * @param literals see {@link #precedes(IExpr, IExpr)}
+   * @param orderless compare also the arguments of heads with the attributes <code>Flat</code>,
+   *        <code>Orderless</code> or <code>OneIdentity</code>
+   */
+  private static boolean coversExpr(IExpr general, IExpr specific, boolean literals,
+      boolean orderless) {
     if (general.equals(specific)) {
       return true;
     }
     if (general.isAST(S.HoldPattern, 2)) {
-      return coversExpr(((IAST) general).arg1(), specific, literals);
+      return coversExpr(((IAST) general).arg1(), specific, literals, orderless);
     }
     if (specific.isAST(S.HoldPattern, 2)) {
-      return coversExpr(general, ((IAST) specific).arg1(), literals);
+      return coversExpr(general, ((IAST) specific).arg1(), literals, orderless);
     }
     // the specific side only gets narrower by a condition, a test or a name
     if (specific.isCondition() || specific.isAST(S.PatternTest, 3)) {
-      return coversExpr(general, ((IAST) specific).arg1(), literals);
+      return coversExpr(general, ((IAST) specific).arg1(), literals, orderless);
     }
     if (specific instanceof PatternNested) {
-      return coversExpr(general, ((PatternNested) specific).getPatternExpr(), literals);
+      return coversExpr(general, ((PatternNested) specific).getPatternExpr(), literals, orderless);
     }
     if (literals && (general.isCondition() || general.isAST(S.PatternTest, 3))
         && specific.isFreeOfPatterns()) {
       // a literal argument is more specific than a pattern with a test or a condition
-      return coversExpr(((IAST) general).arg1(), specific, literals);
+      return coversExpr(((IAST) general).arg1(), specific, literals, orderless);
     }
     if (specific.isAST(S.Alternatives)) {
-      return ((IAST) specific).forAll(x -> coversExpr(general, x, literals));
+      return ((IAST) specific).forAll(x -> coversExpr(general, x, literals, orderless));
     }
     if (general instanceof PatternNested) {
-      return coversExpr(((PatternNested) general).getPatternExpr(), specific, literals);
+      return coversExpr(((PatternNested) general).getPatternExpr(), specific, literals, orderless);
     }
     if (general.isAST(S.Alternatives)) {
-      return ((IAST) general).exists(x -> coversExpr(x, specific, literals));
+      return ((IAST) general).exists(x -> coversExpr(x, specific, literals, orderless));
     }
     if (general instanceof IPatternSequence || specific instanceof IPatternSequence) {
       // runs of arguments are compared in coversArguments()
@@ -467,13 +481,22 @@ final class RuleGenerality {
     }
     IAST generalAST = (IAST) general;
     IAST specificAST = (IAST) specific;
-    IExpr head = generalAST.head();
-    if (head.isSymbol() && (((ISymbol) head).hasFlatAttribute()
+    final IExpr head = generalAST.head();
+    if (!orderless && head.isSymbol() && (((ISymbol) head).hasFlatAttribute()
         || ((ISymbol) head).hasOrderlessAttribute() || ((ISymbol) head).hasOneIdentityAttribute())) {
       return false;
     }
-    return coversExpr(head, specificAST.head(), literals)
-        && coversArguments(generalAST, specificAST, literals);
+    if (head.isSymbol() && ((ISymbol) head).hasOrderlessAttribute()
+        && generalAST.argSize() == specificAST.argSize()) {
+      for (int i = 1; i < generalAST.size(); i++) {
+        final IExpr argument = generalAST.get(i);
+        if (!(argument instanceof IPatternObject) && !argument.equals(specificAST.get(i))) {
+          return false;
+        }
+      }
+    }
+    return coversExpr(head, specificAST.head(), literals, orderless)
+        && coversArguments(generalAST, specificAST, literals, orderless);
   }
 
   /**
@@ -613,7 +636,8 @@ final class RuleGenerality {
    * of <code>general</code> takes a run of consecutive arguments of <code>specific</code>, each of
    * which must have its head, and at least as many as the run needs.
    */
-  private static boolean coversArguments(IAST general, IAST specific, boolean literals) {
+  private static boolean coversArguments(IAST general, IAST specific, boolean literals,
+      boolean orderless) {
     final int gSize = general.argSize();
     final int sSize = specific.argSize();
     Arity[] g = new Arity[gSize];
@@ -640,7 +664,7 @@ final class RuleGenerality {
           continue;
         }
         if (!g[i].isRun) {
-          if (j < sSize && !s[j].isRun && coversExpr(g[i].element, s[j].element, literals)) {
+          if (j < sSize && !s[j].isRun && coversExpr(g[i].element, s[j].element, literals, orderless)) {
             covered[i + 1][j + 1] = true;
           }
           continue;

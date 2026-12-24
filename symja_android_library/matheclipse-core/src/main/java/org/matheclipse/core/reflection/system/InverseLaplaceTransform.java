@@ -116,6 +116,9 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    if (ast.arg1().isList()) {
+      return ast.arg1().mapThread(ast, 1);
+    }
     // Numeric 2-arg form: InverseLaplaceTransform(f, tVal)
     if (ast.isAST2()) {
       IExpr arg1 = ast.arg1();
@@ -179,6 +182,14 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
       }
     }
 
+    if (!f.isFree(x -> !x.isFree(s) && ((x.isPower() && x.exponent().isMinusOne()
+        && !x.base().isFree(IExpr::isExp, true)) || isHyperbolic(x)), true)) {
+      IExpr periodic = LaplaceInversion.periodic(f, s, t, engine);
+      if (periodic.isPresent()) {
+        return periodic;
+      }
+    }
+
     // ---- Algebraic normalization pipeline (BEFORE time shift) ----
     // This handles: Expand numerator, Factor denominator, Cancel E^(a*s) terms, then Apart
     // This ensures E^(Pi*s) in num/denom cancel before we check for time shifts
@@ -210,6 +221,11 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
       return simpleResult;
     }
 
+    IExpr squareRoot = LaplaceInversion.inSquareRoot(f, s, t, engine);
+    if (squareRoot.isPresent()) {
+      return squareRoot;
+    }
+
     // ---- A rational function which isn't written as one fraction ----
     // e.g. s*(8*s^2/(1+s^2)^3-2/(1+s^2)^2), the form LaplaceTransform returns for t^2*Cos(t):
     // Numerator, Denominator and Apart don't combine the inner sum, Together does.
@@ -225,6 +241,12 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
     }
 
     return F.NIL;
+  }
+
+  /** <code>Sinh, Cosh, Tanh, Coth, Sech</code> or <code>Csch</code> of an argument. */
+  static boolean isHyperbolic(IExpr expr) {
+    return expr.isAST1() && (expr.isAST(S.Sinh) || expr.isAST(S.Cosh) || expr.isAST(S.Tanh)
+        || expr.isAST(S.Coth) || expr.isAST(S.Sech) || expr.isAST(S.Csch));
   }
 
   /**
@@ -298,7 +320,7 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
       }
 
       // If mixed, distribute: (a + E*b + E*c)/den = a/den + E*b/den + E*c/den
-      if (hasExpTerms && hasNonExpTerms) {
+      if (hasExpTerms && (hasNonExpTerms || hasDifferentShifts(plus, s, engine))) {
         IASTAppendable distributedSum = F.PlusAlloc(plus.argSize());
         for (int i = 1; i <= plus.argSize(); i++) {
           IExpr term = plus.get(i);
@@ -366,6 +388,22 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
     }
 
     return f;
+  }
+
+  /** Whether the terms have exponentials <code>E^(a*s)</code> with different <code>a</code>. */
+  private static boolean hasDifferentShifts(IAST terms, IExpr s, EvalEngine engine) {
+    IExpr shift = null;
+    for (IExpr term : terms) {
+      final IExpr exponent = extractExponentialFactor(term, s, engine).exponent;
+      if (exponent == null) {
+        return false;
+      }
+      if (shift != null && !shift.equals(exponent)) {
+        return true;
+      }
+      shift = exponent;
+    }
+    return false;
   }
 
   // =====================================================================
@@ -476,7 +514,7 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
       IExpr exponent = f.exponent();
       // exponent = a * s where a is free of s
       IExpr a = extractLinearCoeff(exponent, s, engine);
-      if (a != null) {
+      if (a != null && !a.isPositiveResult()) {
         // E^(a*s) => DiracDelta(t + a)
         return F.DiracDelta(F.Plus(t, a));
       }
@@ -491,8 +529,21 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
         IExpr factor = times.get(i);
         if (expShift == null && factor.isExp()) {
           IExpr exponent = factor.exponent();
+          if (exponent.isPlus()) {
+            // E^(a*s+b) is the constant E^b times E^(a*s)
+            final IAST sum = (IAST) exponent;
+            final IAST constant = sum.select(x -> x.isFree(s));
+            if (!constant.isEmpty()) {
+              rest.append(F.Exp(constant.oneIdentity0()));
+              exponent = sum.select(x -> !x.isFree(s)).oneIdentity0();
+            }
+          }
           IExpr a = extractLinearCoeff(exponent, s, engine);
           if (a != null) {
+            if (a.isPositiveResult()) {
+              // it would start before t==0
+              return F.NIL;
+            }
             expShift = a;
             continue;
           }
@@ -942,6 +993,12 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     IExpr order = engine.evaluate(F.Subtract(nu, F.C1));
+    if (k.isNegativeSigned() || k.isNegativeResult()) {
+      // s^(-nu)*E^(k/s) for a positive k
+      IExpr positive = engine.evaluate(F.Negate(k));
+      return engine.evaluate(F.Times(F.Power(F.Divide(t, positive), F.Divide(order, F.C2)),
+          F.BesselI(order, F.Times(F.C2, F.Sqrt(F.Times(positive, t))))));
+    }
     return engine.evaluate(F.Times(F.Power(F.Divide(t, k), F.Divide(order, F.C2)),
         F.BesselJ(order, F.Times(F.C2, F.Sqrt(F.Times(k, t))))));
   }

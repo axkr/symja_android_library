@@ -953,7 +953,7 @@ public class PolynomialHomogenization {
     }
     ISymbol symbol = substitutedExpr.get(kernel);
     if (symbol == null) {
-      symbol = F.Dummy(EvalEngine.uniqueName("jas$"));
+      symbol = F.Dummy(EvalEngine.uniqueOrderedName("jas$"));
       substitutedVariables.put(symbol, kernel);
       substitutedExpr.put(kernel, symbol);
     }

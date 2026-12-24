@@ -30,7 +30,7 @@ IIntegrate(7006,Integrate(Times(Exp(Plus(c_DEFAULT,Times(d_DEFAULT,Sqr(x_)))),Po
 IIntegrate(7007,Integrate(Times(Power(FresnelS(Times(b_DEFAULT,x_)),n_DEFAULT),Sin(Times(d_DEFAULT,Sqr(x_)))),x_Symbol),
     Condition(Simp(Dist(Times(Pi,b,Power(Times(C2,d),CN1)),Subst(Integrate(Power(x,n),x),x,FresnelS(Times(b,x))),x),x),And(FreeQ(list(b,d,n),x),EqQ(Sqr(d),Times(C1D4,CPiSqr,Power(b,C4)))))),
 IIntegrate(7008,Integrate(Times(Cos(Times(d_DEFAULT,Sqr(x_))),Power(FresnelC(Times(b_DEFAULT,x_)),n_DEFAULT)),x_Symbol),
-    Condition(Simp(Dist(Times(Pi,b,Power(Times(C2,d),CN1)),Subst(Integrate(Power(x,n),x),x,FresnelC(Times(b,x))),x),x),And(FreeQ(list(b,d,n),x),EqQ(Sqr(d),Times(C1D4,CPiSqr,Power(b,C4)))))),
+    Condition(Simp(Dist(Power(b,CN1),Subst(Integrate(Power(x,n),x),x,FresnelC(Times(b,x))),x),x),And(FreeQ(list(b,d,n),x),EqQ(Sqr(d),Times(C1D4,CPiSqr,Power(b,C4)))))),
 IIntegrate(7009,Integrate(Times(FresnelS(Times(b_DEFAULT,x_)),Sin(Plus(c_,Times(d_DEFAULT,Sqr(x_))))),x_Symbol),
     Condition(Plus(Simp(Dist(Sin(c),Integrate(Times(Cos(Times(d,Sqr(x))),FresnelS(Times(b,x))),x),x),x),Simp(Dist(Cos(c),Integrate(Times(Sin(Times(d,Sqr(x))),FresnelS(Times(b,x))),x),x),x)),And(FreeQ(list(b,c,d),x),EqQ(Sqr(d),Times(C1D4,CPiSqr,Power(b,C4)))))),
 IIntegrate(7010,Integrate(Times(Cos(Plus(c_,Times(d_DEFAULT,Sqr(x_)))),FresnelC(Times(b_DEFAULT,x_))),x_Symbol),

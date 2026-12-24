@@ -223,7 +223,7 @@ public class IntegralRepresentationsTest extends ExprEvaluatorTestCase {
     check("NIntegrate(E^(-a*x)*(Sin(b*x)/x)^2 /. {a->3/2,b->2}, {x,0,Infinity})", //
         "1.63909");
     check("Integrate(E^(-a*x)*Sin(b*x)*Sin(c*x)/x, {x,0,Infinity}, Assumptions->a>0&&b>0&&c>0)", //
-        "1/4*(-Log(a^2+(b-c)^2)+Log(a^2+(b+c)^2))");
+        "Log((a^2+(b+c)^2)/(a^2+(b-c)^2))/4");
     check("N(Integrate(E^(-a*x)*Sin(b*x)*Sin(c*x)/x, {x,0,Infinity}, Assumptions->a>0&&b>0&&c>0) /. {a->3/2,b->2,c->1/3})", //
         "0.10638");
     check("NIntegrate(E^(-a*x)*Sin(b*x)*Sin(c*x)/x /. {a->3/2,b->2,c->1/3}, {x,0,Infinity})", //

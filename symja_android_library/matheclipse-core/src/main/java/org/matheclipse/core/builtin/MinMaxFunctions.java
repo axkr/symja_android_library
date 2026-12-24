@@ -33,8 +33,10 @@ import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.Expr2LP;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.ArgumentTypeStopException;
 import org.matheclipse.core.eval.exception.Validate;
@@ -66,6 +68,7 @@ import org.matheclipse.core.optimization.ILinearOptimizer;
 import org.matheclipse.core.optimization.LinearExtremum;
 import org.matheclipse.core.optimization.OptimizationMethod;
 import org.matheclipse.core.optimization.OptimizationVariables;
+import org.matheclipse.core.optimization.ProblemPrecision;
 import org.matheclipse.core.reflection.system.Maximize;
 import org.matheclipse.core.reflection.system.Minimize;
 import org.matheclipse.core.sympy.calculus.Util;
@@ -568,7 +571,46 @@ public class MinMaxFunctions {
     }
   }
 
+  /**
+   * The intervals in the domain of a function of <code>x</code>: without the integer points of
+   * <code>x^x</code> for negative <code>x</code>, and without families of intervals with an integer
+   * parameter.
+   *
+   * @return a condition for <code>x</code>, or an unevaluated <code>FunctionDomain</code>
+   */
+  public static IExpr intervalDomain(IExpr function, IExpr x, EvalEngine engine) {
+    final IAST call = F.FunctionDomain(function, x);
+    IExpr domain = new FunctionDomain(false).evaluate(call, engine);
+    if (domain.isNIL()) {
+      return call;
+    }
+    domain = engine.evaluate(domain);
+    if (domain.isOr() && !domain.isFree(S.Element, true)) {
+      IASTAppendable intervals = F.OrAlloc(domain.argSize());
+      for (IExpr part : (IAST) domain) {
+        if (!part.makeAST(S.And).exists(condition -> condition.isAST(S.Element))) {
+          intervals.append(part);
+        }
+      }
+      if (!intervals.isAST0()) {
+        return intervals.oneIdentity1();
+      }
+    }
+    return domain;
+  }
+
   private static final class FunctionDomain extends AbstractFunctionEvaluator {
+    /** Write the domain of a periodic function as intervals with an integer parameter. */
+    private final boolean families;
+
+    FunctionDomain() {
+      this(true);
+    }
+
+    FunctionDomain(boolean families) {
+      this.families = families;
+    }
+
     private static final class ComplexesDomain {
       IAST variables;
 
@@ -676,9 +718,17 @@ public class MinMaxFunctions {
             andConditions.append(F.Unequal(z, F.C1));
             andConditions.append(F.Unequal(z, F.CN1));
             break;
+          case ID.Zeta:
+            andConditions.append(F.Unequal(z, F.C1));
+            break;
+          case ID.ArcSec:
+          case ID.ArcCsc:
           case ID.ArcCsch:
           case ID.ArcSech:
           case ID.Log:
+          case ID.ExpIntegralEi:
+          case ID.CosIntegral:
+          case ID.CoshIntegral:
             andConditions.append(F.Unequal(z, F.C0));
             break;
           case ID.Gamma:
@@ -731,16 +781,28 @@ public class MinMaxFunctions {
             IExpr n = ast.arg2();
             boolean evaled = false;
             if (!isFreeOfVariables(n)) {
-              // Case f(x)^g(x) -> requires f(x) > 0: 0^0 of x^x is Indeterminate
+              // Case f(x)^g(x): 0^0 of x^x is Indeterminate
               if (!isFreeOfVariables(x)) {
-                andConditions.append(F.Greater(x, F.C0));
+                if (variables.argSize() == 1) {
+                  IExpr power = powerDomain(x, n, variables.arg1());
+                  if (power.isPresent()) {
+                    andConditions.append(power);
+                    evaled = true;
+                  }
+                }
+              } else if (x.isNegativeResult()) {
+                // a power of a negative number
+                andConditions.append(F.Element(n, S.Integers));
                 evaled = true;
               }
             } else {
               if (n.isIntegerResult()) {
                 if (n.isNegativeResult()) {
                   IExpr denominator = x;
-                  if (variables.argSize() == 1) {
+                  if (denominator.isAST(S.Gamma, 2)) {
+                    // Gamma has no zeros
+                    evaled = true;
+                  } else if (variables.argSize() == 1 && isFreeOfParameters(denominator)) {
                     IExpr rootsCondition = roots(denominator, variables.arg1(), engine);
                     if (rootsCondition.isPresent()) {
                       andConditions.append(rootsCondition);
@@ -761,7 +823,7 @@ public class MinMaxFunctions {
                       : F.GreaterEqual(x, F.C0));
                   evaled = true;
                 }
-              } else {
+              } else if (n.isNumericFunction(true) || n.isNegativeResult()) {
 
                 // Case f(x)^y, y is non-integer constant -> requires f(x) >= 0, and f(x) > 0 for a
                 // negative y
@@ -783,7 +845,7 @@ public class MinMaxFunctions {
               if (argSize == 1) {
                 arg1RealsDomain(ast, andConditions, headID);
               } else if (argSize == 2) {
-
+                arg2RealsDomain(ast, andConditions, headID);
               }
             }
           }
@@ -801,11 +863,113 @@ public class MinMaxFunctions {
       }
 
       /**
+       * The domain of <code>base^n</code>, if both depend on <code>x</code>: where the base is
+       * positive, or <code>0</code> with a positive exponent, and the points with an integer
+       * exponent elsewhere. For <code>x^x</code> it is
+       * <code>(x&#8712;Integers&amp;&amp;x&lt;=-1)||x&gt;0</code>.
+       *
+       * @return {@link F#NIL} if a condition isn't solved by intervals of <code>x</code>
+       */
+      private @AllowNIL IExpr powerDomain(IExpr base, IExpr n, IExpr x) {
+        final IAST positiveBase = intervals(F.Greater(base, F.C0), x);
+        final IAST zeroBase = intervals(F.Equal(base, F.C0), x);
+        final IAST positiveExponent = intervals(F.Greater(n, F.C0), x);
+        final IAST largeExponent = intervals(F.GreaterEqual(n, F.C1), x);
+        if (positiveBase.isNIL() || zeroBase.isNIL() || positiveExponent.isNIL()
+            || largeExponent.isNIL()) {
+          return F.NIL;
+        }
+        final IAST reals = IntervalDataSym.reals();
+        final IAST always = IntervalDataSym.union(positiveBase,
+            IntervalDataSym.intersection(zeroBase, positiveExponent, engine), engine);
+        final IAST outside = IntervalDataSym.intervalDataComplement(reals, always, engine);
+        final IAST excluded = IntervalDataSym.intersection(zeroBase,
+            IntervalDataSym.intervalDataComplement(reals, largeExponent, engine), engine);
+        IAST integerPart = IntervalDataSym.intersection(outside,
+            IntervalDataSym.intervalDataComplement(reals, excluded, engine), engine);
+        final boolean everywhere = integerPart.equals(outside);
+        if (n.equals(x)) {
+          integerPart = withIntegerBounds(integerPart);
+        }
+        final IExpr alwaysCondition =
+            always.isAST0() ? S.False : IntervalDataSym.intervalToOr(always, x);
+        if (integerPart.isNIL() || alwaysCondition.isNIL()) {
+          return F.NIL;
+        }
+        if (integerPart.isAST0()) {
+          return alwaysCondition;
+        }
+        final IExpr integerExponent = F.Element(n, S.Integers);
+        return F.Or(everywhere ? integerExponent
+            : F.And(integerExponent, IntervalDataSym.intervalToOr(integerPart, x)),
+            alwaysCondition);
+      }
+
+      /** The intervals between the first and the last integer in each of the intervals. */
+      private @AllowNIL IAST withIntegerBounds(IAST intervals) {
+        IASTAppendable result = F.IntervalDataAlloc(intervals.argSize());
+        for (IExpr interval : intervals) {
+          final IAST list = (IAST) interval;
+          IExpr low = list.arg1();
+          IExpr high = list.arg4();
+          IExpr lowType = list.arg2();
+          IExpr highType = list.arg3();
+          if (!low.isNegativeInfinity()) {
+            low = engine.evaluate(lowType == S.Less ? F.Plus(F.Floor(low), F.C1) : F.Ceiling(low));
+            lowType = S.LessEqual;
+          }
+          if (!high.isInfinity()) {
+            high = engine
+                .evaluate(highType == S.Less ? F.Plus(F.Ceiling(high), F.CN1) : F.Floor(high));
+            highType = S.LessEqual;
+          }
+          final IExpr nonEmpty = engine.evaluate(F.LessEqual(low, high));
+          if (nonEmpty.isTrue()) {
+            result.append(F.List(low, lowType, highType, high));
+          } else if (!nonEmpty.isFalse()) {
+            return F.NIL;
+          }
+        }
+        return result;
+      }
+
+      /** The solutions of a relation of <code>x</code> as intervals with constant bounds. */
+      private @AllowNIL IAST intervals(IExpr relation, IExpr x) {
+        IExpr condition = engine.evaluate(relation);
+        for (int i = 0; i < 2; i++) {
+          if (condition.isTrue()) {
+            return IntervalDataSym.reals();
+          }
+          if (condition.isFalse()) {
+            return IntervalDataSym.emptySet();
+          }
+          final IExpr data = i == 0 && condition.isEqual() ? F.NIL
+              : IntervalDataSym.toIntervalData(condition, x, engine, false);
+          final IExpr interval = data.isPresent() ? engine.evaluate(data) : F.NIL;
+          if (interval.isIntervalData() && interval.isFree(x, true)) {
+            return (IAST) interval;
+          }
+          if (i == 0) {
+            condition = reducedCondition(condition, x, false);
+            if (condition.isNIL()) {
+              return F.NIL;
+            }
+          }
+        }
+        return F.NIL;
+      }
+
+      /**
        * Is <code>expr</code> free of all {@link #variables}? <code>expr.isFree(variables)</code>
        * would look for the list itself.
        */
       private boolean isFreeOfVariables(IExpr expr) {
         return expr.isFree(x -> variables.contains(x), false);
+      }
+
+      /** Whether the {@link #variables} are the only variables of <code>expr</code>. */
+      private boolean isFreeOfParameters(IExpr expr) {
+        return expr.isFree(x -> x.isVariable() && !variables.contains(x), false);
       }
 
       private void arg1RealsDomain(IAST ast, IASTAppendable andConditions, int headID) {
@@ -860,7 +1024,7 @@ public class MinMaxFunctions {
           case ID.Coth:
           case ID.Csch:
             // x != 0
-            ineq = F.Greater(F.Or(F.Greater(x, F.C0), F.Less(x, F.C0)), F.C0);
+            ineq = F.Or(F.Greater(x, F.C0), F.Less(x, F.C0));
             andConditions.append(reduceRelation(ineq).orElse(ineq));
             break;
           case ID.Csc:
@@ -872,8 +1036,45 @@ public class MinMaxFunctions {
             andConditions.append(F.Or(F.Greater(x, F.C0), F.NotElement(x, F.Integers)));
             break;
           case ID.Log:
-            ineq = F.Greater(x, F.C0);
-            andConditions.append(reduceRelation(ineq).orElse(ineq));
+          case ID.LogGamma:
+          case ID.CosIntegral:
+          case ID.CoshIntegral:
+            appendRelation(andConditions, F.Greater(x, F.C0));
+            break;
+          case ID.Factorial:
+          case ID.HarmonicNumber:
+          case ID.PolyGamma:
+            // no pole at a negative integer
+            andConditions.append(F.Or(F.GreaterEqual(x, headID == ID.PolyGamma ? F.C1 : F.C0),
+                F.NotElement(x, F.Integers)));
+            break;
+          case ID.Zeta:
+            appendRelation(andConditions, F.Or(F.Less(x, F.C1), F.Greater(x, F.C1)));
+            break;
+          case ID.ExpIntegralEi:
+            appendRelation(andConditions, F.Or(F.Less(x, F.C0), F.Greater(x, F.C0)));
+            break;
+          case ID.LogIntegral:
+            appendRelation(andConditions,
+                F.Or(F.And(F.GreaterEqual(x, F.C0), F.Less(x, F.C1)), F.Greater(x, F.C1)));
+            break;
+          case ID.EllipticK:
+            appendRelation(andConditions, F.Less(x, F.C1));
+            break;
+          case ID.EllipticE:
+            appendRelation(andConditions, F.LessEqual(x, F.C1));
+            break;
+          case ID.ProductLog:
+            appendRelation(andConditions, F.GreaterEqual(x, F.Negate(F.Exp(F.CN1))));
+            break;
+          case ID.InverseErf:
+            appendRelation(andConditions, F.And(F.Greater(x, F.CN1), F.Less(x, F.C1)));
+            break;
+          case ID.InverseErfc:
+            appendRelation(andConditions, F.And(F.Greater(x, F.C0), F.Less(x, F.C2)));
+            break;
+          case ID.InverseHaversine:
+            appendRelation(andConditions, F.And(F.GreaterEqual(x, F.C0), F.LessEqual(x, F.C1)));
             break;
           case ID.Sec:
             // x != (k + 1/2) * Pi
@@ -888,6 +1089,51 @@ public class MinMaxFunctions {
           default:
             break;
         }
+      }
+
+      /** The domain of a function of an index and a variable. */
+      private void arg2RealsDomain(IAST ast, IASTAppendable andConditions, int headID) {
+        final IExpr n = ast.arg1();
+        final IExpr x = ast.arg2();
+        if (headID == ID.Surd) {
+          if (x.isInteger() && ((IInteger) x).isEven()) {
+            appendRelation(andConditions, F.GreaterEqual(n, F.C0));
+          }
+          return;
+        }
+        if (!isFreeOfVariables(n)) {
+          return;
+        }
+        switch (headID) {
+          case ID.BesselK:
+          case ID.BesselY:
+          case ID.ExpIntegralE:
+            appendRelation(andConditions, F.Greater(x, F.C0));
+            break;
+          case ID.BesselI:
+          case ID.BesselJ:
+            if (n.isNumericFunction(true) && !n.isInteger()) {
+              appendRelation(andConditions,
+                  n.isNegativeResult() ? F.Greater(x, F.C0) : F.GreaterEqual(x, F.C0));
+            }
+            break;
+          case ID.PolyGamma:
+            if (n.isInteger() && !n.isNegative()) {
+              andConditions.append(F.Or(F.Greater(x, F.C0), F.NotElement(x, F.Integers)));
+            }
+            break;
+          case ID.PolyLog:
+            if (n.isReal() && n.greater(F.C1).isTrue()) {
+              appendRelation(andConditions, F.LessEqual(x, F.C1));
+            }
+            break;
+          default:
+            break;
+        }
+      }
+
+      private void appendRelation(IASTAppendable andConditions, IAST relation) {
+        andConditions.append(reduceRelation(relation).orElse(relation));
       }
 
       private @AllowNIL IExpr reduceRelation(IAST inequation) {
@@ -947,9 +1193,37 @@ public class MinMaxFunctions {
         if (vset.isEmpty()) {
           return S.True;
         }
+        if (domain == S.Reals && hasNonRealConstant(function, variables, engine)) {
+          // the function has no real values
+          return S.False;
+        }
         if (function.isFree(v -> variables.contains(v), false)) {
           // constant w.r.t. the variables -> defined everywhere
           return S.True;
+        }
+        if (domain == S.Reals && variables.exists(v -> !v.isSymbol())) {
+          // a variable like x(1) is replaced by a symbol
+          IASTAppendable symbols = F.ListAlloc(variables.argSize());
+          IExpr newFunction = function;
+          for (int i = 1; i < variables.size(); i++) {
+            IExpr symbol = F.Dummy("x");
+            symbols.append(symbol);
+            newFunction = F.subst(newFunction, variables.get(i), symbol);
+          }
+          IExpr result = engine.evaluate(F.FunctionDomain(newFunction, symbols, S.Reals));
+          if (!result.isFree(S.FunctionDomain, true)) {
+            return F.NIL;
+          }
+          for (int i = 1; i < variables.size(); i++) {
+            result = F.subst(result, symbols.get(i), variables.get(i));
+          }
+          return result;
+        }
+        // parameters are real numbers
+        final VariablesSet parameters = new VariablesSet(function);
+        final boolean hasParameters = parameters.getVarList().exists(v -> !variables.contains(v));
+        if (hasParameters) {
+          vset.addVarList(function);
         }
 
         if (domain != null && function.isNumericFunction(vset)) {
@@ -958,16 +1232,25 @@ public class MinMaxFunctions {
             ComplexesDomain cd = new ComplexesDomain(variables);
             result = cd.complexesDomain(function);
             if (result.isPresent()) {
-              return engine.evaluate(result);
+              return withoutDuplicates(engine.evaluate(result));
             }
           } else {
             RealsDomain rd = new RealsDomain(variables, engine);
             result = rd.realsDomain(function);
             if (result.isPresent()) {
               result = engine.evaluate(result);
-              if (variables.argSize() == 1) {
-                result = IntervalDataSym
-                    .normalizeExpr(result.makeAST(S.And), variables.arg1(), engine).orElse(result);
+              if (variables.argSize() == 1
+                  && result.isFree(x -> x.isVariable() && x != S.Integers
+                      && !variables.contains(x), false)) {
+                IExpr intervals = IntervalDataSym.normalizeExpr(result.makeAST(S.And),
+                    variables.arg1(), engine);
+                if (intervals.isNIL()) {
+                  intervals = reducedCondition(result, variables.arg1(), families);
+                }
+                if (intervals.isNIL()) {
+                  intervals = withoutImpliedConditions(result, variables.arg1(), engine);
+                }
+                result = intervals.orElse(result);
               }
               return chainBoundedIntervals(result);
             }
@@ -991,8 +1274,172 @@ public class MinMaxFunctions {
       return ARGS_2_3;
     }
 
+    /**
+     * The intervals of a condition such as <code>x-Sqrt(x)&gt;=0</code>, which needs its zeros:
+     * <code>x==0||x&gt;=1</code>.
+     *
+     * @param families accept intervals with an integer parameter
+     * @return {@link F#NIL} if the condition isn't reduced to finitely many relations of
+     *         <code>x</code> with constants
+     */
+    private static @AllowNIL IExpr reducedCondition(IExpr condition, IExpr x,
+        boolean families) {
+      if (condition.isTrue() || condition.isFalse() || !condition.isFree(S.Element, true)) {
+        return F.NIL;
+      }
+      IExpr reduced =
+          TimeLimits.evaluateOrNil(F.Reduce(condition, x, S.Reals), REAL_ROOTS_MILLIS);
+      return reduced.isPresent() && isRelationsWithConstants(reduced, x, families) ? reduced
+          : F.NIL;
+    }
+
+    /**
+     * Simplify a conjunction of intervals and of conditions with integer points. A part
+     * <code>n&#8712;Integers&amp;&amp;c</code> is dropped if <code>c</code> doesn't hold in the
+     * intervals, a condition which holds everywhere in them is dropped, and so are the intervals if
+     * they contain all parts of the condition: <code>x&gt;0&amp;&amp;((x&#8712;Integers&amp;&amp;
+     * x&lt;=-1)||x&gt;0)</code> is <code>x&gt;0</code>.
+     *
+     * @return {@link F#NIL} if there is nothing to simplify
+     */
+    private static @AllowNIL IExpr withoutImpliedConditions(IExpr condition, IExpr x,
+        EvalEngine engine) {
+      if (!condition.isAnd() || condition.isFree(S.Element, true)) {
+        return F.NIL;
+      }
+      final IAST and = (IAST) condition;
+      final IASTAppendable plain = F.AndAlloc(and.argSize());
+      final IASTAppendable others = F.AndAlloc(and.argSize());
+      and.forEach(arg -> (arg.isFree(S.Element, true) ? plain : others).append(arg));
+      if (plain.isAST0() || !others.forAll(arg -> arg.isOr())) {
+        return F.NIL;
+      }
+      final IAST window = IntervalDataSym.toIntervalData(plain, x, engine, false);
+      if (!window.isPresent() || !window.isIntervalData()) {
+        return F.NIL;
+      }
+      boolean inside = true;
+      final IASTAppendable result = F.AndAlloc(and.argSize());
+      for (IExpr other : others) {
+        final IASTAppendable parts = F.OrAlloc(other.argSize());
+        boolean implied = false;
+        for (IExpr part : (IAST) other) {
+          final IASTAppendable bounds = F.AndAlloc(2);
+          part.makeAST(S.And).forEach(c -> {
+            if (c.isFree(S.Element, true)) {
+              bounds.append(c);
+            }
+          });
+          final IAST set = bounds.isAST0() ? IntervalDataSym.reals()
+              : IntervalDataSym.toIntervalData(bounds, x, engine, false);
+          if (!set.isPresent() || !set.isIntervalData()) {
+            return F.NIL;
+          }
+          final IAST common = IntervalDataSym.intersection(set, window, engine);
+          if (common.isAST0()) {
+            continue;
+          }
+          if (common.equals(window) && part.isFree(S.Element, true)) {
+            implied = true;
+            break;
+          }
+          inside = inside && common.equals(set);
+          parts.append(part);
+        }
+        if (!implied) {
+          result.append(parts.isAST0() ? S.False : parts.oneIdentity1());
+        }
+      }
+      if (!inside || result.isAST0()) {
+        result.append(IntervalDataSym.intervalToOr(window, x));
+      }
+      return engine.evaluate(result.oneIdentity1());
+    }
+
+    private static boolean isRelationsWithConstants(IExpr expr, IExpr x, boolean families) {
+      if (expr.isTrue() || expr.isFalse()
+          || (families && expr.equals(F.Element(F.C(1), S.Integers)))) {
+        return true;
+      }
+      if (expr.isAnd() || expr.isOr()) {
+        return ((IAST) expr).forAll(arg -> isRelationsWithConstants(arg, x, families));
+      }
+      return (expr.isRelational() || expr.isEqual() || expr.isAST(S.Unequal))
+          && ((IAST) expr).forAll(arg -> arg.equals(x) || arg.isFree(x))
+          && (families || expr.isFree(arg -> arg.isAST(S.C, 2), false));
+    }
+
+    /** A conjunction with each of its conditions only once. */
+    private static IExpr withoutDuplicates(IExpr conditions) {
+      if (!conditions.isAnd()) {
+        return conditions;
+      }
+      Set<IExpr> distinct = new LinkedHashSet<IExpr>();
+      ((IAST) conditions).forEach(distinct::add);
+      if (distinct.size() == conditions.argSize()) {
+        return conditions;
+      }
+      IASTAppendable result = F.ast(S.And, distinct.size());
+      distinct.forEach(result::append);
+      return result.oneIdentity0();
+    }
+
+    /**
+     * Whether <code>expr</code> contains a constant which isn't a real number, like
+     * <code>Sqrt(-2)</code> in <code>x+Sqrt(-2)</code>.
+     */
+    private static boolean hasNonRealConstant(IExpr expr, IAST variables, EvalEngine engine) {
+      if (expr.isIndeterminate() || expr.isDirectedInfinity()) {
+        return true;
+      }
+      if (expr.isComplex() || expr.isComplexNumeric()) {
+        return true;
+      }
+      if (!expr.isAST() || expr.isList()) {
+        return false;
+      }
+      if (expr.isNumericFunction(true)) {
+        IExpr value = engine.evalQuiet(F.N(expr));
+        return value.isComplexNumeric() && Math.abs(value.im().evalf()) > 1.0e-10
+            || value.isDirectedInfinity() || value.isIndeterminate();
+      }
+      return ((IAST) expr).exists(x -> hasNonRealConstant(x, variables, engine));
+    }
+
+    /**
+     * The condition <code>denominator != 0</code> from the real solutions of
+     * <code>denominator == 0</code>, for an equation without a polynomial in <code>x</code>.
+     */
+    private static @AllowNIL IExpr realRoots(IExpr denominator, IExpr x, EvalEngine engine) {
+      IExpr reduced = TimeLimits.evaluateOrNil(
+          F.Reduce(F.Equal(denominator, F.C0), x, S.Reals), REAL_ROOTS_MILLIS);
+      if (reduced.isFalse()) {
+        return S.True;
+      }
+      if (reduced.isNIL()) {
+        return F.NIL;
+      }
+      IASTAppendable condition = F.And();
+      for (IExpr root : reduced.makeAST(S.Or)) {
+        if (!root.isAST(S.Equal, 3) || !root.first().equals(x) || !root.second().isFree(x)) {
+          return F.NIL;
+        }
+        condition.append(
+            F.Or(F.Less(x, root.second()), F.Greater(x, root.second())));
+      }
+      return condition.oneIdentity0();
+    }
+
+    private static final int REAL_ROOTS_MILLIS = 5000;
+
     private static IExpr roots(IExpr denominator, IExpr x, EvalEngine engine)
         throws ArgumentTypeStopException {
+      if (!denominator.isPolynomial(x)) {
+        IExpr condition = realRoots(denominator, x, engine);
+        if (condition.isPresent()) {
+          return condition;
+        }
+      }
       IExpr roots = RootsFunctions.roots(denominator, false, x.makeList(), engine);
       if (roots.isNonEmptyList()) {
         IAST list = (IAST) roots;
@@ -1413,21 +1860,18 @@ public class MinMaxFunctions {
       S.NMaximize.setEvaluator(new NMaximize());
       S.NMinimize.setEvaluator(new NMinimize());
 
-      S.NArgMax.setEvaluator(new NArgMax());
-      S.NArgMin.setEvaluator(new NArgMin());
-      S.NMaxValue.setEvaluator(new NMaxValue());
-      S.NMinValue.setEvaluator(new NMinValue());
-      S.FindMinValue.setEvaluator(new FindLocalExtremum(S.FindMinimum, true));
-      S.FindArgMin.setEvaluator(new FindLocalExtremum(S.FindMinimum, false));
-      S.FindArgMax.setEvaluator(new FindLocalExtremum(S.FindMaximum, false));
+      S.NArgMax.setEvaluator(new GlobalExtremum(GoalType.MAXIMIZE, false));
+      S.NArgMin.setEvaluator(new GlobalExtremum(GoalType.MINIMIZE, false));
+      S.NMaxValue.setEvaluator(new GlobalExtremum(GoalType.MAXIMIZE, true));
+      S.NMinValue.setEvaluator(new GlobalExtremum(GoalType.MINIMIZE, true));
+      S.FindMinValue.setEvaluator(new FindLocalExtremum(GoalType.MINIMIZE, true));
+      S.FindArgMin.setEvaluator(new FindLocalExtremum(GoalType.MINIMIZE, false));
+      S.FindMaxValue.setEvaluator(new FindLocalExtremum(GoalType.MAXIMIZE, true));
+      S.FindArgMax.setEvaluator(new FindLocalExtremum(GoalType.MAXIMIZE, false));
     }
   }
 
 
-  /**
-   * The NArgMax function is used to find the values of the variables that maximize the given
-   * function.
-   */
   /**
    * The range <code>{x, a, b}</code> of a single variable <code>x</code> with numeric bounds, which
    * is only the region where a numerical search starts.
@@ -1483,56 +1927,6 @@ public class MinMaxFunctions {
     }
     return false;
   }
-
-  private static class NArgMax extends AbstractFunctionEvaluator {
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (invalidVariable(S.NArgMax, ast.arg2(), engine)) {
-        return F.NIL;
-      }
-      IExpr maximize = engine.evaluate(F.NMaximize(ast.arg1(), ast.arg2()));
-      return argumentValues(maximize, ast.arg2());
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-  }
-
-
-  /**
-   * The NArgMin function is used to find the values of the variables that minimize the given
-   * function.
-   */
-  private static class NArgMin extends AbstractFunctionEvaluator {
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (invalidVariable(S.NArgMin, ast.arg2(), engine)) {
-        return F.NIL;
-      }
-      IExpr minimize = engine.evaluate(F.NMinimize(ast.arg1(), ast.arg2()));
-      return argumentValues(minimize, ast.arg2());
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-  }
-
 
   /**
    *
@@ -1593,35 +1987,6 @@ public class MinMaxFunctions {
     protected GoalType getGoalType() {
       // override the MINIMIZE goal type from super class NMinimize
       return GoalType.MAXIMIZE;
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-  }
-
-
-  /**
-   * The NMaxValue function is used to find the maximum value for the given function.
-   */
-  private static class NMaxValue extends AbstractFunctionEvaluator {
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (invalidVariable(S.NMaxValue, ast.arg2(), engine)) {
-        return F.NIL;
-      }
-      IExpr maximize = engine.evaluate(F.NMaximize(ast.arg1(), ast.arg2()));
-      if (maximize.isList2() && maximize.second().isListOfRules()) {
-        return maximize.first();
-      }
-      return F.NIL;
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
     }
 
     @Override
@@ -1754,14 +2119,131 @@ public class MinMaxFunctions {
     }
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      final IAST call = withOptions(ast, engine);
+      if (call.isNIL()) {
+        return F.NIL;
+      }
       // switch to numeric calculation
-      return numericEval(ast, engine);
+      final IExpr optimum = numericEval(call, engine);
+      return optimum.isPresent() ? result(optimum, call.arg2()) : F.NIL;
+    }
+
+    /** The options which are accepted and have no influence on the result. */
+    private static final String[] IGNORED_OPTIONS = {"Compiled", "PerformanceGoal"};
+
+    /** The names of the methods; the method which is used depends on the problem. */
+    private static final java.util.List<String> METHODS =
+        java.util.List.of("NelderMead", "DifferentialEvolution", "SimulatedAnnealing",
+            "RandomSearch", "Couenne", OptimizationMethod.ORTOOLS);
+
+    /** The largest number of arguments in front of the options. */
+    protected int maximalArguments() {
+      return 2;
+    }
+
+    /**
+     * The value of the function for the optimum <code>{value, {x -> x0, ...}}</code> of the
+     * <code>variables</code>.
+     */
+    protected @AllowNIL IExpr result(IExpr optimum, IExpr variables) {
+      return optimum;
+    }
+
+    /**
+     * The call <code>head(problem, variables, options)</code> with one rule for each option:
+     * constraints which are an argument of their own belong to the problem, and an option which
+     * isn't given has its default value.
+     *
+     * @return {@link F#NIL} after a message about an invalid argument or option
+     */
+    private @AllowNIL IAST withOptions(IAST original, EvalEngine engine) {
+      final ISymbol head = original.topHead();
+      final IAST ast = ProblemPrecision.withoutOptions(spliceOptionList(original, 3, engine), 3,
+          IGNORED_OPTIONS);
+      int size = ast.argSize();
+      while (size > 0 && ast.get(size).isRuleAST()) {
+        size--;
+      }
+      final int most = maximalArguments();
+      if (size < 2) {
+        return Errors.printArgMessage(ast, new int[] {2, most}, engine);
+      }
+      if (size > most) {
+        int position = most + 1;
+        while (position < size && ast.get(position).isRuleAST()) {
+          position++;
+        }
+        // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
+        // or a list of rules.
+        return Errors.printNonOption(head, ast, position, most, engine);
+      }
+      final IASTAppendable call = F.ast(head);
+      if (size == 3) {
+        final IASTAppendable problem = F.ListAlloc();
+        problem.appendArgs(ast.arg1().makeList());
+        problem.appendArgs(ast.arg2().makeList());
+        call.append(problem);
+        call.append(ast.arg3());
+      } else {
+        call.append(ast.arg1());
+        call.append(ast.arg2());
+      }
+      final org.matheclipse.core.eval.util.OptionTable names =
+          org.matheclipse.core.eval.util.OptionTable.of(head);
+      final IAST defaults = org.matheclipse.core.expression.OptionsPattern.optionsList(head, false);
+      final IASTAppendable options = F.ListAlloc();
+      for (int i = size + 1; i < ast.size(); i++) {
+        final IExpr rule = ast.get(i);
+        final int position = names.indexOf(rule.first());
+        if (position < 0) {
+          return Errors.printUnknownOption(head, rule, ast, engine);
+        }
+        final IExpr name = names.name(position);
+        if (!options.exists(x -> x.first() == name)) {
+          options.append(((IAST) rule).setAtCopy(1, name));
+        }
+      }
+      if (defaults.isList()) {
+        for (IExpr rule : defaults) {
+          if (rule.isRuleAST() && !options.exists(x -> x.first().equals(rule.first()))) {
+            options.append(rule);
+          }
+        }
+      }
+      for (IExpr rule : options) {
+        if (rule.first() == S.WorkingPrecision
+            && !ProblemPrecision.isValidWorkingPrecision(head, rule.second(), engine)) {
+          return F.NIL;
+        }
+        if (rule.first() == S.Method) {
+          final IExpr method =
+              rule.second().isList() && rule.second().argSize() > 0 ? rule.second().first()
+                  : rule.second();
+          if (method.isString() && !method.isString("Automatic")
+              && METHODS.stream().noneMatch(name -> name.equalsIgnoreCase(method.toString()))) {
+            // The value of the option `1` is not Automatic, ... or ...
+            return Errors.printMessage(head, "bdmtd", F.list(rule), engine);
+          }
+        }
+      }
+      call.appendArgs(options);
+      return call;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_INFINITY;
+      // the arguments are counted without the options
+      return ast.argSize() < 2 ? new int[] {2, maximalArguments()} : ARGS_2_INFINITY;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.List(F.Rule(S.AccuracyGoal, S.Automatic),
+          F.Rule(S.EvaluationMonitor, S.None), F.Rule(S.MaxIterations, S.Automatic),
+          F.Rule(S.Method, S.Automatic), F.Rule(S.PrecisionGoal, S.Automatic),
+          F.Rule(S.StepMonitor, S.None), F.Rule(S.WorkingPrecision, S.MachinePrecision)));
+      ProblemPrecision.putMethodMessage(newSymbol, METHODS.toArray(new String[0]));
     }
 
     protected GoalType getGoalType() {
@@ -1785,11 +2267,60 @@ public class MinMaxFunctions {
       /** a problem was found to have no point which satisfies its constraints */
       boolean infeasible = false;
       int nodes = 0;
+      /** the expression of the option <code>EvaluationMonitor</code>, or <code>None</code> */
+      IExpr evaluationMonitor = S.None;
+      /** the expression of the option <code>StepMonitor</code>, or <code>None</code> */
+      IExpr stepMonitor = S.None;
 
-      Search(IAST listOfVariables, VariablesSet vars, EvalEngine engine) {
+      Search(IAST listOfVariables, VariablesSet vars, IAST ast, EvalEngine engine) {
         this.listOfVariables = listOfVariables;
         this.vars = vars;
         this.engine = engine;
+        for (int i = 3; i < ast.size(); i++) {
+          if (ast.get(i).first() == S.EvaluationMonitor) {
+            evaluationMonitor = ast.get(i).second();
+          } else if (ast.get(i).first() == S.StepMonitor) {
+            stepMonitor = ast.get(i).second();
+          }
+        }
+      }
+
+      /** The objective as a function of the point, which runs the monitors. */
+      MultivariateFunction objective(IExpr function, boolean minimize) {
+        final MultivariateFunction func = new MultiVariateNumerical(function, listOfVariables);
+        if (evaluationMonitor == S.None && stepMonitor == S.None) {
+          return func;
+        }
+        final double[] best = {Double.POSITIVE_INFINITY};
+        return point -> {
+          final double value = func.value(point);
+          monitor(evaluationMonitor, point);
+          final double cost = minimize ? value : -value;
+          if (cost < best[0]) {
+            // the search took a step to a better point
+            best[0] = cost;
+            monitor(stepMonitor, point);
+          }
+          return value;
+        };
+      }
+
+      /** Run the monitors at the point of a result <code>{value, {x -> x0, ...}}</code>. */
+      IExpr monitored(IExpr result) {
+        if (result.isList2() && result.second().isListOfRules()) {
+          for (IExpr monitor : new IExpr[] {evaluationMonitor, stepMonitor}) {
+            if (monitor != S.None) {
+              engine.evaluate(F.subst(monitor, (IAST) result.second()));
+            }
+          }
+        }
+        return result;
+      }
+
+      private void monitor(IExpr monitor, double[] point) {
+        if (monitor != S.None) {
+          engine.evaluate(F.subst(monitor, rules(vars.getArrayList(), point)));
+        }
       }
     }
 
@@ -1823,15 +2354,6 @@ public class MinMaxFunctions {
 
     @Override
     public @AllowNIL IExpr numericEval(final IAST ast, EvalEngine engine) {
-      for (int i = 3; i < ast.size(); i++) {
-        // NMinimize(f, vars, Method -> ..., MaxIterations -> ...): the options are accepted, the
-        // method is chosen from the problem
-        if (!ast.get(i).isRuleAST()) {
-          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
-          // or a list of rules.
-          return Errors.printNonOption(ast.topHead(), ast, i, 2, engine);
-        }
-      }
       if (singleVariableRange(ast.arg2()).isPresent()) {
         // NMinimize(f, {x, a, b}) is the range of the single variable x
         return numericEval(ast.setAtCopy(2, F.list(ast.arg2())), engine);
@@ -1864,6 +2386,11 @@ public class MinMaxFunctions {
               : numericEval(problem, engine));
       if (optimum.isPresent()) {
         return optimum == ast ? F.NIL : optimum;
+      }
+      final IExpr problemWithValues =
+          AssignedSymbols.replaceIn(ast.arg1(), ast.arg2().makeList());
+      if (problemWithValues != ast.arg1()) {
+        return numericEval(ast.setAtCopy(1, engine.evaluate(problemWithValues)), engine);
       }
       IExpr method = OptimizationMethod.methodOption(ast, 3);
       if (OptimizationMethod.useORTools(ast.topHead(), method, ILinearOptimizer.isAvailable(),
@@ -1907,7 +2434,7 @@ public class MinMaxFunctions {
           }).orElse(constraints);
           // the search evaluates the objective at points whose coordinates are in the order of
           // vars, the order its result rules name them in
-          Search search = new Search(F.ListAlloc(vars.getArrayList()), vars, engine);
+          Search search = new Search(F.ListAlloc(vars.getArrayList()), vars, ast, engine);
           List<IExpr> integerVariables = new ArrayList<IExpr>();
           constraints = withoutDomains(constraints, integerVariables, engine);
 
@@ -1944,7 +2471,7 @@ public class MinMaxFunctions {
             Errors.printMessage(ast.topHead(), "ubnd", F.CEmptyList, engine);
             return inGivenOrder(best, listOfVariables, F.list(function, constraints));
           }
-          best = inGivenOrder(best, listOfVariables, F.list(function, constraints));
+          best = search.monitored(inGivenOrder(best, listOfVariables, F.list(function, constraints)));
           return withWorkingPrecision(best, function, constraints, ast, engine);
         }
       } catch (ValidateException ve) {
@@ -2028,8 +2555,8 @@ public class MinMaxFunctions {
      * @param best the machine result <code>{value, {x -> x0, ...}}</code>
      * @return <code>best</code> if there is no such option or the refinement fails
      */
-    private @AllowNIL IExpr withWorkingPrecision(IExpr best, IExpr function, IExpr constraints, IAST ast,
-        EvalEngine engine) {
+    private @AllowNIL IExpr withWorkingPrecision(IExpr best, IExpr machineFunction,
+        IExpr machineConstraints, IAST ast, EvalEngine engine) {
       if (!best.isList2() || !best.second().isListOfRules()) {
         return best;
       }
@@ -2042,6 +2569,11 @@ public class MinMaxFunctions {
       if (digits <= 0L) {
         return best;
       }
+      ProblemPrecision.warn(ast.topHead(), machineConstraints.isTrue() //
+          ? machineFunction
+          : F.list(machineFunction, machineConstraints), (int) digits, engine);
+      final IExpr function = ProblemPrecision.exact(machineFunction, (int) digits, engine);
+      final IExpr constraints = ProblemPrecision.exact(machineConstraints, (int) digits, engine);
       IAST rules = (IAST) best.second();
       // a local search in all variables first: an optimum next to a bound may lie inside
       IExpr all = refineAt(best, function, constraints, F.CEmptyList, digits, engine);
@@ -2105,7 +2637,7 @@ public class MinMaxFunctions {
         refinedFree = (IAST) local.second();
         value = local.first();
       } else {
-        value = engine.evalN(reduced, digits);
+        value = ProblemPrecision.numeric(reduced, (int) digits, engine);
         if (!value.isReal()) {
           return F.NIL;
         }
@@ -2322,9 +2854,9 @@ public class MinMaxFunctions {
      * optimum gets the result it always had.
      */
     private @AllowNIL IExpr unconstrainedOptimum(IExpr function, Search search) {
-      final MultivariateFunction func = new MultiVariateNumerical(function, search.listOfVariables);
       final int dimension = search.vars.size();
       final boolean minimize = getGoalType() == GoalType.MINIMIZE;
+      final MultivariateFunction func = search.objective(function, minimize);
       final MultivariateFunction cost = minimize ? func : point -> -func.value(point);
       double[] init = new double[dimension];
       double[] best = null;
@@ -2383,6 +2915,43 @@ public class MinMaxFunctions {
         }
         return F.NIL;
       }
+      double factor = WIDER_REGION_FACTOR;
+      for (int k = 0; k < MAX_WIDER_REGIONS; k++) {
+        // a local search left the regions: search the region it reached as well, and if this finds
+        // nothing better a much larger one
+        final double reached = norm(best);
+        if (reached <= GLOBAL_START_REGIONS[GLOBAL_START_REGIONS.length - 1]
+            || reached > MAX_WIDER_REGION) {
+          break;
+        }
+        java.util.Arrays.fill(lower, -factor * reached);
+        java.util.Arrays.fill(upper, factor * reached);
+        DifferentialEvolution.Result global = DifferentialEvolution.minimize(cost, lower, upper,
+            true, null, populationSize(dimension), GLOBAL_GENERATIONS,
+            GLOBAL_SEED + GLOBAL_START_REGIONS.length + k);
+        if (global == null) {
+          break;
+        }
+        double[] candidate = global.point;
+        try {
+          double[] polished = powell(func, candidate);
+          if (cost.value(polished) <= cost.value(candidate)) {
+            candidate = polished;
+          }
+        } catch (org.hipparchus.exception.MathRuntimeException mre) {
+          // the point of the population search is the candidate
+        }
+        final double candidateCost = cost.value(candidate);
+        if (isBetter(candidateCost, bestCost)) {
+          best = candidate;
+          bestCost = candidateCost;
+          factor = WIDER_REGION_FACTOR;
+        } else if (factor > WIDER_REGION_FACTOR) {
+          break;
+        } else {
+          factor = 10.0 * WIDER_REGION_FACTOR;
+        }
+      }
       if (isUnbounded(cost, best, bestCost, cost.value(init))) {
         return unboundedResult(search);
       }
@@ -2393,6 +2962,15 @@ public class MinMaxFunctions {
     private static final double[] GLOBAL_START_REGIONS = {3.0, 30.0};
 
     private static final int GLOBAL_GENERATIONS = 300;
+
+    /** The number of searches of regions around an optimum outside of the start regions. */
+    private static final int MAX_WIDER_REGIONS = 6;
+
+    /** The size of the next region as a multiple of the distance of the optimum so far. */
+    private static final double WIDER_REGION_FACTOR = 3.0;
+
+    /** An optimum farther away than this is one of an unbounded search. */
+    private static final double MAX_WIDER_REGION = 1.0e6;
 
     /** The seed of the population searches: the same problem gets the same answer every time. */
     private static final long GLOBAL_SEED = 0x5DEECE66DL;
@@ -2599,8 +3177,8 @@ public class MinMaxFunctions {
      */
     private @AllowNIL IExpr sampledSearch(IExpr function, IExpr constraints, Search search) {
       final IExpr variable = search.vars.getArrayList().get(0);
-      final MultivariateFunction func = new MultiVariateNumerical(function, search.listOfVariables);
       final boolean minimize = getGoalType() == GoalType.MINIMIZE;
+      final MultivariateFunction func = search.objective(function, minimize);
       double start = Double.NaN;
       double startCost = Double.POSITIVE_INFINITY;
       for (double magnitude : SAMPLE_MAGNITUDES) {
@@ -2753,7 +3331,7 @@ public class MinMaxFunctions {
       final List<IExpr> variables = search.vars.getArrayList();
       final int dimension = variables.size();
       final boolean minimize = getGoalType() == GoalType.MINIMIZE;
-      final MultivariateFunction func = new MultiVariateNumerical(function, search.listOfVariables);
+      final MultivariateFunction func = search.objective(function, minimize);
       final int perDimension =
           dimension == 1 ? 1000 : dimension == 2 ? 61 : dimension == 3 ? 15 : 0;
       final int samples = perDimension == 0 ? 4000 : (int) Math.pow(perDimension, dimension);
@@ -3207,68 +3785,68 @@ public class MinMaxFunctions {
 
 
   /**
-   * The NMinValue function is used to find the minimum value for the given function.
+   * <code>NMinValue</code>, <code>NMaxValue</code>, <code>NArgMin</code> and <code>NArgMax</code>:
+   * the value or the position of the global extremum which <code>NMinimize</code> or
+   * <code>NMaximize</code> finds with the same arguments and options. The constraints may also be
+   * an argument of their own: <code>NArgMin(f, cons, vars)</code> is
+   * <code>NArgMin({f, cons}, vars)</code>.
    */
-  private static class NMinValue extends AbstractFunctionEvaluator {
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (invalidVariable(S.NMinValue, ast.arg2(), engine)) {
-        return F.NIL;
-      }
-      IExpr minimize = engine.evaluate(F.NMinimize(ast.arg1(), ast.arg2()));
-      if (minimize.isList2() && minimize.second().isListOfRules()) {
-        return minimize.first();
-      }
-      return F.NIL;
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-  }
-
-
-  /**
-   * <code>FindMinValue</code>, <code>FindArgMin</code> and <code>FindArgMax</code>: the value or
-   * the position of the local extremum which <code>FindMinimum</code> or <code>FindMaximum</code>
-   * finds with the same arguments and options.
-   */
-  private static class FindLocalExtremum extends AbstractFunctionEvaluator {
-    private final IBuiltInSymbol search;
+  private static final class GlobalExtremum extends NMinimize {
+    private final GoalType goal;
     private final boolean value;
 
-    FindLocalExtremum(IBuiltInSymbol search, boolean value) {
-      this.search = search;
+    GlobalExtremum(GoalType goal, boolean value) {
+      this.goal = goal;
       this.value = value;
     }
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr extremum = engine.evaluate(ast.setAtCopy(0, search));
+    protected GoalType getGoalType() {
+      return goal;
+    }
+
+    @Override
+    protected int maximalArguments() {
+      return 3;
+    }
+
+    @Override
+    protected @AllowNIL IExpr result(IExpr optimum, IExpr variables) {
+      if (value) {
+        return optimum.isList2() && optimum.second().isListOfRules() ? optimum.first() : F.NIL;
+      }
+      return argumentValues(optimum, variables);
+    }
+  }
+
+  /**
+   * <code>FindMinValue</code>, <code>FindMaxValue</code>, <code>FindArgMin</code> and
+   * <code>FindArgMax</code>: the value or the position of the local extremum which
+   * <code>FindMinimum</code> or <code>FindMaximum</code> finds with the same arguments and options.
+   */
+  private static final class FindLocalExtremum
+      extends org.matheclipse.core.reflection.system.FindMinimum {
+    private final GoalType goal;
+    private final boolean value;
+
+    FindLocalExtremum(GoalType goal, boolean value) {
+      this.goal = goal;
+      this.value = value;
+    }
+
+    @Override
+    protected GoalType goalType() {
+      return goal;
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
+        IAST originalAST) {
+      IExpr extremum = super.evaluate(ast, argSize, options, engine, originalAST);
       if (extremum.isList2() && extremum.second().isListOfRules()) {
-        if (value) {
-          return extremum.first();
-        }
-        return ((IAST) extremum.second()).map(x -> x.second());
+        return value ? extremum.first() : argumentPart(extremum);
       }
       return F.NIL;
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_INFINITY;
-    }
-
-    @Override
-    public void setUp(final ISymbol newSymbol) {
-      newSymbol.setAttributes(Attribute.HOLDALL);
     }
   }
 

@@ -3044,12 +3044,9 @@ public final class BooleanFunctions {
         // the difference Infinity+I is Infinity. Assumptions say nothing about two numeric
         // constants, whose comparison was tried above: asking them again evaluates this comparison
         // once more
-        if (engine.getAssumptions() != null && !isNonRealNumber(arg1) && !isNonRealNumber(arg2)
-            && !(arg1.isNumericFunction(true) && arg2.isNumericFunction(true))) {
-          IExpr temp2 = checkAssumptions(arg1, arg2);
-          if (temp2.isPresent()) {
-            return temp2;
-          }
+        IExpr assumed = assumedRelation(arg1, arg2, engine);
+        if (assumed.isPresent()) {
+          return assumed;
         }
         printInvalidComparison(ast.topHead(), arg1, arg2, engine);
         return F.NIL;
@@ -3066,6 +3063,14 @@ public final class BooleanFunctions {
           return S.Undefined;
         }
         IExpr.COMPARE_TERNARY ternaryCompare = prepareCompare(arg, astEvaled.get(i + 1), engine);
+        if (ternaryCompare == IExpr.COMPARE_TERNARY.UNDECIDABLE) {
+          IExpr assumed = assumedRelation(arg, astEvaled.get(i + 1), engine);
+          if (assumed.isTrue()) {
+            ternaryCompare = IExpr.COMPARE_TERNARY.TRUE;
+          } else if (assumed.isFalse()) {
+            ternaryCompare = IExpr.COMPARE_TERNARY.FALSE;
+          }
+        }
         if (ternaryCompare == IExpr.COMPARE_TERNARY.FALSE) {
           return S.False;
         }
@@ -3112,6 +3117,18 @@ public final class BooleanFunctions {
         return result;
       }
       return F.NIL;
+    }
+
+    /**
+     * The relation between two neighbouring arguments under the assumptions of the engine.
+     *
+     * @return {@link F#NIL} if there are no assumptions or they don't decide the relation
+     */
+    private @AllowNIL IExpr assumedRelation(IExpr arg1, IExpr arg2, EvalEngine engine) {
+      return engine.getAssumptions() != null && !isNonRealNumber(arg1) && !isNonRealNumber(arg2)
+          && !(arg1.isNumericFunction(true) && arg2.isNumericFunction(true))
+              ? checkAssumptions(arg1, arg2)
+              : F.NIL;
     }
 
     private boolean isTernaryFalse(IReal lastArg, IReal currentArg, EvalEngine engine) {
@@ -5942,12 +5959,23 @@ public final class BooleanFunctions {
     return new DNFFactorization();
   }
 
+  /** The names of forms which are accepted in lower case too. */
+  private static final java.util.Set<String> UPPER_CASE_FORMS =
+      java.util.Set.of("DNF", "SOP", "CNF", "POS", "ANF", "NAND", "NOR", "AND", "OR", "ITE", "BDT");
+
   public static @AllowNIL IExpr booleanConvert(final IAST ast, EvalEngine engine) throws ValidateException {
     IExpr arg1 = ast.arg1();
     boolean isFunction = false;
     if (arg1.isAST(S.Function, 2)) {
       arg1 = arg1.first();
       isFunction = true;
+    }
+    if (ast.isAST2() && ast.arg2().isString()) {
+      final String form = ast.arg2().toString();
+      final String upperCase = form.toUpperCase(java.util.Locale.ROOT);
+      if (!form.equals(upperCase) && UPPER_CASE_FORMS.contains(upperCase)) {
+        return booleanConvert(ast.setAtCopy(2, F.stringx(upperCase)), engine);
+      }
     }
     final String method = ast.isAST2() && ast.arg2().isString() ? ast.arg2().toString() : "";
     if (DECISION_TREE_FORMS.contains(method)) {

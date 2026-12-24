@@ -79,6 +79,11 @@ public class GridInterpolatingFunctionExpr
     int dimension() {
       return coordinates.length;
     }
+
+    /** The number of values and derivatives given at the point <code>i</code> of an axis. */
+    int conditions(int i) {
+      return coordinates.length == 1 ? data[i].length : 1;
+    }
   }
 
   /** The order of differentiation along each axis. */
@@ -366,20 +371,16 @@ public class GridInterpolatingFunctionExpr
     IExpr[][] weights = new IExpr[dimension][];
     for (int axis = 0; axis < dimension; axis++) {
       IExpr[] coordinates = model.coordinates[axis];
-      int[] multiplicities = new int[coordinates.length];
-      for (int i = 0; i < coordinates.length; i++) {
-        multiplicities[i] = dimension == 1 ? model.data[i].length : 1;
-      }
       int interval = findInterval(model.coordinatesN[axis], xN[axis]);
       // the points of the piece: both ends, then whole neighbours, the one nearer to the interval
       // first and the right one of two at the same distance - on an evenly spaced axis
       // alternately the right and the left one
       double[] axisN = model.coordinatesN[axis];
-      int count = multiplicities[interval];
+      int count = model.conditions(interval);
       int left = interval - 1;
       int right = interval;
       if (coordinates.length > 1) {
-        count += multiplicities[interval + 1];
+        count += model.conditions(interval + 1);
         right = interval + 1;
       }
       while (count < model.orders[axis] + 1 && (left >= 0 || right < coordinates.length - 1)) {
@@ -396,9 +397,9 @@ public class GridInterpolatingFunctionExpr
         }
         if (takeRight) {
           right++;
-          count += multiplicities[right];
+          count += model.conditions(right);
         } else {
-          count += multiplicities[left];
+          count += model.conditions(left);
           left--;
         }
       }
@@ -408,7 +409,7 @@ public class GridInterpolatingFunctionExpr
       IExpr[] nodes = new IExpr[count];
       int c = 0;
       for (int i = left + 1; i <= right; i++) {
-        for (int k = 0; k < multiplicities[i]; k++) {
+        for (int k = 0; k < model.conditions(i); k++) {
           point[c] = i;
           derivative[c] = k;
           nodes[c] = coordinates[i];
@@ -525,8 +526,8 @@ public class GridInterpolatingFunctionExpr
 
   /**
    * The index <code>i</code> of the interval <code>[axis[i], axis[i+1]]</code> containing
-   * <code>x</code>, the first or the last one for a point outside, <code>0</code> for an axis of a
-   * single point.
+   * <code>x</code>, the left one of two at a grid point, the first or the last one for a point
+   * outside, <code>0</code> for an axis of a single point.
    */
   private static int findInterval(double[] axis, double x) {
     if (axis.length < 2) {
@@ -536,7 +537,7 @@ public class GridInterpolatingFunctionExpr
     int high = axis.length - 2;
     while (low < high) {
       int middle = (low + high + 1) >>> 1;
-      if (axis[middle] <= x) {
+      if (axis[middle] < x) {
         low = middle;
       } else {
         high = middle - 1;
@@ -617,8 +618,14 @@ public class GridInterpolatingFunctionExpr
         }
         return domain;
       }
-      case "InterpolationOrder":
-        return toList(model.orders);
+      case "InterpolationOrder": {
+        // a derivative has polynomials of a lower degree
+        IASTAppendable orders = F.ListAlloc(dimension);
+        for (int axis = 0; axis < dimension; axis++) {
+          orders.append(F.ZZ(Math.max(0, model.orders[axis] - derivativeOrders[axis])));
+        }
+        return orders;
+      }
       case "Coordinates": {
         IASTAppendable coordinates = F.ListAlloc(dimension);
         for (IExpr[] axis : model.coordinates) {

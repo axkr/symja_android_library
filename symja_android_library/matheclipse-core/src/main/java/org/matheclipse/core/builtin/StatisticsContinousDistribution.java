@@ -1596,6 +1596,13 @@ public class StatisticsContinousDistribution {
       implements ICDF, IContinuousDistribution, IPDF, IStatistics {
 
     @Override
+    public @AllowNIL IExpr parameterAssumptions(IAST dist) {
+      return dist.isAST2()
+          ? F.And(F.Greater(dist.arg1(), F.C0), F.Greater(dist.arg2(), F.C0))
+          : F.NIL;
+    }
+
+    @Override
     public @AllowNIL IExpr cdf(IAST dist, IExpr k, EvalEngine engine) {
       if (dist.isAST2()) {
         IExpr n = dist.arg1();
@@ -1689,7 +1696,7 @@ public class StatisticsContinousDistribution {
         IExpr n = dist.arg1();
         IExpr m = dist.arg2();
         IExpr value = machineValue(n, m, k, engine, //
-            (nDouble, mDouble, kDouble) -> //
+            (nDouble, mDouble, kDouble) -> kDouble <= 0.0 ? 0.0 : //
             new org.hipparchus.distribution.continuous.FDistribution(nDouble, mDouble) //
                 .density(kDouble));
                 // CPD-ON
@@ -4458,7 +4465,7 @@ public class StatisticsContinousDistribution {
         IExpr n = dist.arg1();
         IExpr m = dist.arg2();
         IExpr value = machineValue(n, m, k, engine, //
-            (nDouble, mDouble, kDouble) -> //
+            (nDouble, mDouble, kDouble) -> kDouble <= 0.0 ? 0.0 : //
             new org.hipparchus.distribution.continuous.NakagamiDistribution(nDouble, mDouble) //
                 .cumulativeProbability(kDouble));
                 // CPD-ON
@@ -5483,6 +5490,18 @@ public class StatisticsContinousDistribution {
     }
 
     @Override
+    public @AllowNIL IExpr parameterAssumptions(IAST dist) {
+      if (dist.isAST1()) {
+        return F.Greater(dist.arg1(), F.C0);
+      }
+      if (dist.isAST3()) {
+        return F.And(F.Element(dist.arg1(), S.Reals), F.Greater(dist.arg2(), F.C0),
+            F.Greater(dist.arg3(), F.C0));
+      }
+      return F.NIL;
+    }
+
+    @Override
     public @AllowNIL IExpr cdf(IAST dist, IExpr k, EvalEngine engine) {
       if (dist.isAST1()) {
         IExpr n = dist.arg1();
@@ -5757,6 +5776,9 @@ public class StatisticsContinousDistribution {
         IExpr n = dist.arg1();
         if (EvalEngine.get().isDoubleMode() || n.isNumericArgument(true)) {
           double nDouble = n.evalfNaN();
+          if (nDouble <= 2.0) {
+            return S.Indeterminate;
+          }
           if (!Double.isNaN(nDouble)) {
             return F.num(new org.hipparchus.distribution.continuous.TDistribution(nDouble)
                 .getNumericalVariance());
@@ -5771,6 +5793,9 @@ public class StatisticsContinousDistribution {
             || (s.isNumericArgument(true) && v.isNumericArgument(true))) {
           double sDouble = s.evalfNaN();
           double vDouble = v.evalfNaN();
+          if (vDouble <= 2.0) {
+            return S.Indeterminate;
+          }
           if (!Double.isNaN(sDouble) && !Double.isNaN(vDouble)) {
             return F.num(sDouble * sDouble
                 * new org.hipparchus.distribution.continuous.TDistribution(vDouble)
@@ -8009,6 +8034,25 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST1()) {
+        IExpr s = dist.arg1();
+        // the distribution of s*Sqrt(2*X) for X gamma distributed with shape 3/2:
+        // ConditionalExpression(Piecewise({{Sqrt(2)*s*Sqrt(InverseGammaRegularized(3/2, 0, #)),
+        // 0 < # < 1}, {0, # <= 0}}, Infinity), 0 <= # <= 1)&
+        IAST function = quantileFunction(
+            F.Times(F.CSqrt2, s, F.Sqrt(F.InverseGammaRegularized(F.C3D2, F.C0, F.Slot1))),
+            F.C0);
+        return callFunction(function, k);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr inverseSurvivalFunction(IAST dist, IExpr q, EvalEngine engine) {
+      if (dist.isAST1() && q.isReal() && q.isPositive() && ((IReal) q).isLT(F.C1)) {
+        // Sqrt(2)*s*Sqrt(InverseGammaRegularized(3/2, q))
+        return F.Times(F.CSqrt2, dist.arg1(), F.Sqrt(F.InverseGammaRegularized(F.C3D2, q)));
+      }
       return F.NIL;
     }
 
@@ -8020,6 +8064,10 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr median(IAST dist) {
+      if (dist.isAST1()) {
+        return F.Times(dist.arg1(),
+            F.Sqrt(F.Times(F.C2, F.InverseGammaRegularized(F.C3D2, F.C1D2))));
+      }
       return F.NIL;
     }
 
@@ -8462,6 +8510,13 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      if (p != null) {
+        // m - s*Log(2*InverseErfc(#)^2) for 0 < # < 1
+        IExpr quantile = F.Subtract(p[0],
+            F.Times(p[1], F.Log(F.Times(F.C2, F.Sqr(F.InverseErfc(F.Slot1))))));
+        return callFunction(quantileFunction(quantile, F.CNInfinity), k);
+      }
       return F.NIL;
     }
 
@@ -9365,7 +9420,50 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      IExpr[] par = parameters(dist);
+      if (par != null) {
+        // the inverse of the CDF z = BetaRegularized(x/(beta+x), p, q), with x^alpha and
+        // beta^alpha in place of x and beta for the four parameter form
+        IExpr quantile = tailQuantile(dist, par, F.Slot1, F.Subtract(F.C1, F.Slot1));
+        return callFunction(quantileFunction(quantile, F.C0), k);
+      }
       return F.NIL;
+    }
+
+    /**
+     * The quantile <code>beta*(z/(1-z))^(1/alpha)</code> with
+     * <code>z = InverseBetaRegularized(lower, p, q)</code> for the probabilities <code>lower</code>
+     * below and <code>upper</code> above it. The complement <code>1-z</code> is computed as
+     * <code>InverseBetaRegularized(upper, q, p)</code>, as <code>z</code> can be rounded to
+     * <code>1.0</code>.
+     */
+    private static IExpr tailQuantile(IAST dist, IExpr[] par, IExpr lower, IExpr upper) {
+      IExpr ratio = F.Divide(F.InverseBetaRegularized(lower, par[0], par[1]),
+          F.InverseBetaRegularized(upper, par[1], par[0]));
+      return F.Times(par[3],
+          dist.size() == 5 ? F.Power(ratio, F.Power(par[2], F.CN1)) : ratio);
+    }
+
+    @Override
+    public @AllowNIL IExpr inverseSurvivalFunction(IAST dist, IExpr q, EvalEngine engine) {
+      IExpr[] par = parameters(dist);
+      if (par != null && q.isReal() && q.isPositive() && ((IReal) q).isLT(F.C1)) {
+        return tailQuantile(dist, par, F.Subtract(F.C1, q), q);
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The value <code>(beta^r*Gamma(p + r/alpha)*Gamma(q - r/alpha))/(Gamma(p)*Gamma(q))</code> of
+     * the raw moment of order <code>r</code>, which exists for <code>r &lt; alpha*q</code>.
+     */
+    private static IExpr rawMoment(IExpr[] par, IExpr r) {
+      IExpr p = par[0];
+      IExpr q = par[1];
+      IExpr ratio = F.Divide(r, par[2]);
+      return F.Divide(
+          F.Times(F.Power(par[3], r), F.Gamma(F.Plus(p, ratio)), F.Gamma(F.Subtract(q, ratio))),
+          F.Times(F.Gamma(p), F.Gamma(q)));
     }
 
     @Override
@@ -9374,14 +9472,9 @@ public class StatisticsContinousDistribution {
       if (par != null) {
         IExpr p = par[0];
         IExpr q = par[1];
-        IExpr alpha = par[2];
         IExpr beta = par[3];
         if (dist.size() == 5) {
-          // (beta*Gamma(p + 1/alpha)*Gamma(q - 1/alpha))/(Gamma(p)*Gamma(q))
-          IExpr inverseAlpha = F.Power(alpha, F.CN1);
-          return F.Divide(
-              F.Times(beta, F.Gamma(F.Plus(p, inverseAlpha)), F.Gamma(F.Subtract(q, inverseAlpha))),
-              F.Times(F.Gamma(p), F.Gamma(q)));
+          return rawMoment(par, F.C1);
         }
         // Piecewise({{(p*beta)/(q - 1), q > 1}}, Infinity)
         return F.Piecewise(
@@ -9460,6 +9553,12 @@ public class StatisticsContinousDistribution {
             F.Divide(F.Times(p, F.Plus(F.CN1, p, q), F.Sqr(beta)),
                 F.Times(F.Subtract(q, F.C2), F.Sqr(F.Subtract(q, F.C1)))),
             F.Greater(q, F.C2))), S.Indeterminate);
+      }
+      if (par != null) {
+        // Piecewise({{E(x^2) - E(x)^2, alpha*q > 2}}, Indeterminate)
+        return F.Piecewise(F.list(F.list(//
+            F.Subtract(rawMoment(par, F.C2), F.Sqr(rawMoment(par, F.C1))),
+            F.Greater(F.Times(par[2], par[1]), F.C2))), S.Indeterminate);
       }
       return F.NIL;
     }
@@ -9561,6 +9660,21 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr variance(IAST dist) {
+      if (dist.isAST3()) {
+        IExpr q = dist.arg1();
+        IExpr a = dist.arg2();
+        IExpr b = dist.arg3();
+        IExpr first = F.Divide(F.C1, a);
+        IExpr second = F.Divide(F.C2, a);
+        // the raw moment of order r is b^r*Gamma(1 + r/a)*Gamma(q - r/a)/Gamma(q) for a*q > r
+        IExpr numerator = F.Subtract(
+            F.Times(F.Gamma(q), F.Gamma(F.Plus(F.C1, second)), F.Gamma(F.Subtract(q, second))),
+            F.Times(F.Sqr(F.Gamma(F.Plus(F.C1, first))), F.Sqr(F.Gamma(F.Subtract(q, first)))));
+        return F.Piecewise(
+            F.list(F.list(F.Divide(F.Times(F.Sqr(b), numerator), F.Sqr(F.Gamma(q))),
+                F.Greater(F.Times(a, q), F.C2))),
+            S.Indeterminate);
+      }
       return F.NIL;
     }
   }

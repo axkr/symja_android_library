@@ -91,6 +91,12 @@ public class RubiRuleCorrectionsTest extends ExprEvaluatorTestCase {
         "Integrate((3+x)^x*(1+2*x)^x,x)");
     check("Integrate((1+x)^x*Sqrt(2+3*x), x)", //
         "Integrate((1+x)^x*Sqrt(2+3*x),x)");
+    check("Integrate((5+2*x)^(3*x)/(3+x), x)", //
+        "Integrate((5+2*x)^(3*x)/(3+x),x)");
+    check("Integrate(ArcTanh(Tanh(x))^(2*x)/(3+x), x)", //
+        "Integrate(ArcTanh(Tanh(x))^(2*x)/(3+x),x)");
+    check("Integrate(Log(x)*PolyLog(2,x^(2*x))/x, x)", //
+        "Integrate((Log(x)*PolyLog(2,x^(2*x)))/x,x)");
   }
 
   @Test
@@ -101,10 +107,57 @@ public class RubiRuleCorrectionsTest extends ExprEvaluatorTestCase {
         "((2+3*x)^(1+n)*Hypergeometric2F1(-m,1+n,2+n,-2-3*x))/(3^(1+m)*(1+n))");
   }
 
+  @Test
+  public void testFresnelPower() {
+    // the cosine is even, so that the factor is 1/b for both signs of d in Cos(d*x^2)
+    check("Integrate(Cosh(Pi*x^2)*FresnelC((1-I)*x)^2, x)", //
+        "(1/6+I*1/6)*FresnelC((1-I)*x)^3");
+    check("Integrate(Cos(9/2*Pi*x^2)*FresnelC(3*x)^3, x)", //
+        "FresnelC(3*x)^4/12");
+  }
+
+  @Test
+  public void testZetaOfZero() {
+    // Zeta(0,u) is 1/2-u
+    check("Integrate(Zeta(0,2+x)/(1+x)^2, x)", //
+        "1/(2*(1+x))-Log(1+x)");
+    check("Integrate(Zeta(0,x)/x^2, x)", //
+        "-1/(2*x)-Log(x)");
+    check("Integrate(Zeta(0,2+x)/Sqrt(1+x), x)", //
+        "-Sqrt(1+x)-2/3*(1+x)^(3/2)");
+    check("Integrate(Cos(x)*Zeta(0,1+x^2), x)", //
+        "-2*x*Cos(x)+3/2*Sin(x)-x^2*Sin(x)");
+    check("Integrate(Zeta(0,2+x)/(1+x)^2, {x,0,3})", //
+        "-3/8-Log(4)");
+    // the rule for a negative power goes from s to s+1
+    check("Integrate(Zeta(-1,2+x)/(1+x)^3, x)", //
+        "1/(4*(1+x))-Log(1+x)/2-Zeta(-1,2+x)/(2*(1+x)^2)");
+    check("Integrate(Zeta(s,2+x)/(1+x)^2, x)", //
+        "-s*Integrate(Zeta(1+s,2+x)/(1+x),x)-Zeta(s,2+x)/(1+x)");
+  }
+
   /** The difference between the derivative of the antiderivative and the integrand at x=7/5. */
   private void checkDerivative(String integrand) {
-    check("Chop(N(D(Integrate(" + integrand + ", x), x)-(" + integrand + ") /. x->7/5, 30), 10^-12)", //
+    checkDerivative(integrand, "x->7/5");
+  }
+
+  /** The difference between the derivative of the antiderivative and the integrand at a point. */
+  private void checkDerivative(String integrand, String point) {
+    check("Chop(N(D(Integrate(" + integrand + ", x), x)-(" + integrand + ") /. " + point
+        + ", 30), 10^-12)", //
         "0");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testConstantFactorInPower() {
+    // the free factor -1 of -Cot(x) stays inside the fractional power
+    checkDerivative("Sqrt(Cot(x))*(2+Cos(x)^6)");
+    checkDerivative("Cot(x)^(1/3)*(3-Cos(x)^6)");
+    // the factor f of the power (f*x)^m
+    checkDerivative("Sqrt(f*x)*ArcTanh(2*x)/(1-4*x^2)^(7/4)", "{f->3,x->1/5}");
+    checkDerivative("ArcTanh(x)/((f*x)^(3/2)*(1-x^2)^(3/4))", "{f->3,x->1/5}");
+    checkDerivative("ArcCoth(x)/((f*x)^(3/2)*(1-x^2)^(3/4))", "{f->3,x->1/5}");
   }
 
   @Test
@@ -137,5 +190,30 @@ public class RubiRuleCorrectionsTest extends ExprEvaluatorTestCase {
     checkDerivative("Cos(x)^3/(Sin(x)^(1/3)*Sin(2*x)^(2/3))");
     checkDerivative("(2+3*Csc(x))^2*(5*(3*Csc(x))^(5/2))^(1/3)");
     checkDerivative("(6+5*x)^2*Erf(2*Log(1+3*x))");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testHyperbolicTrinomials() {
+    // Tan(I*x) and Cot(I*x) have the free factors I and -I, which the substituted trinomial keeps
+    checkDerivative("Sinh(x)^2/(1+4*Sinh(x)^2+2*Sinh(x)^4)");
+    checkDerivative("Cosh(1+2*x)^4/(1+4*Cosh(1+2*x)^2+2*Cosh(1+2*x)^4)");
+    checkDerivative("Cosh(x)^2/(2+5*Sinh(x)^2+Sinh(x)^4)");
+    checkDerivative("Sinh(x)^4/(1+4*Cosh(x)^2+2*Cosh(x)^4)");
+    checkDerivative("Tanh(x)^4/(1+4*Sinh(x)^2+2*Sinh(x)^4)");
+    checkDerivative("Coth(x)^2/(2+5*Cosh(x)^2+Cosh(x)^4)");
+    checkDerivative("Cosh(x)/(2+5*Tanh(x)^2+Tanh(x)^4)");
+    checkDerivative("Sinh(x)/(2+5*Coth(x)^2+Coth(x)^4)");
+    checkDerivative("Tan(x)^2/(2+5*Sin(x)^2+Sin(x)^4)");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testSquareTrinomials() {
+    // a+b*u^n+c*u^(2*n) with b^2==4*a*c
+    checkDerivative("Sqrt(9+6*Sin(x)^(7/2)+Sin(x)^7)");
+    checkDerivative("Sqrt(9+6*Cos(x)^(7/2)+Cos(x)^7)");
+    checkDerivative("Sqrt(9+6*Sec(x)^(5/2)+Sec(x)^5)");
+    checkDerivative("Sqrt(9+6*Csc(x)^(5/2)+Csc(x)^5)");
   }
 }

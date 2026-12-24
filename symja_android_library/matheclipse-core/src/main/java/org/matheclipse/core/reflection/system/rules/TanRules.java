@@ -106,7 +106,7 @@ public class TanRules {
       Times(x,Power(Subtract(C1,Sqr(x)),CN1D2))),
     // Tan(ArcCos(x_)):=Sqrt(1-x^2)/x
     ISetDelayed(Tan(ArcCos(x_)),
-      Times(Power(x,CN1),Sqrt(Subtract(C1,Sqr(x))))),
+      Times(Sqrt(Subtract(C1,Sqr(x))),Power(x,CN1))),
     // Tan(ArcTan(x_)):=x
     ISetDelayed(Tan(ArcTan(x_)),
       x),

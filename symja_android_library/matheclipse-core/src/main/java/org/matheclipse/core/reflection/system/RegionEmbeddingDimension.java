@@ -46,6 +46,8 @@ public class RegionEmbeddingDimension extends AbstractFunctionEvaluator {
               return ast.arg1().toIntDefault();
             }
             return firstVectorSize(ast.arg1());
+          case ID.Interval:
+            return 1;
           case ID.Parallelepiped:
             if (ast.argSize() == 0) {
               return -1;

@@ -41,7 +41,7 @@ public final class RoutingProblem {
   /** The fixed cost per vehicle, paid if the route is not empty. */
   public long[] fixedCost;
 
-  /** Vehicles whose empty route is still paid for. */
+  /** Vehicles whose empty route is still paid for, without the fixed cost. */
   public boolean[] usedWhenEmpty;
 
   /** The disjunctions: node indices of each disjunction. */
@@ -79,6 +79,14 @@ public final class RoutingProblem {
 
   /** Indices whose active variable is bound to 0. */
   public boolean[] forcedInactive;
+
+  /** Nodes which are unperformed because of their active variable, also without a disjunction. */
+  public boolean[] deactivated;
+
+  /** Whether <code>node</code> must be performed regardless of the disjunctions. */
+  boolean isMandatory(int node) {
+    return forcedActive[node] || (disjunctionsOfNode[node].length == 0 && !deactivated[node]);
+  }
 
   /** The allowed successors per index, <code>null</code> if all are allowed. */
   public BitSet[] allowedNext;

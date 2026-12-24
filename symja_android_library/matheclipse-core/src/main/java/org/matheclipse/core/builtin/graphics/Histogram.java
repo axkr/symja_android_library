@@ -3,6 +3,7 @@ package org.matheclipse.core.builtin.graphics;
 import java.math.BigInteger;
 import java.util.Arrays;
 import org.hipparchus.stat.descriptive.moment.StandardDeviation;
+import org.matheclipse.core.builtin.StatisticsFunctions;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -163,38 +164,52 @@ public class Histogram extends AbstractChart {
       min = Math.min(min, v);
       max = Math.max(max, v);
     }
-    double h = binWidth(all, min, max);
-    // the bins start at a multiple of their width: standard normal data binned at 0.5 then has
-    // its edges at -3, -2.5, ... rather than at the smallest datum
-    double origin = automaticBinOrigin(all, min, max, h, all.length, isIntegerData(datasets));
-    int numBins = (int) Math.ceil((max + h * 0.001 - origin) / h);
-    numBins = Math.max(1, Math.min(numBins, 1000));
+    double[] edges = binEdges(argSize >= 2 ? ast.arg2() : S.Automatic, all, engine);
+    if (edges == null) {
+      double h = binWidth(all, min, max);
+      // the bins start at a multiple of their width: standard normal data binned at 0.5 then has
+      // its edges at -3, -2.5, ... rather than at the smallest datum
+      double origin = automaticBinOrigin(all, min, max, h, all.length, isIntegerData(datasets));
+      int bins = (int) Math.ceil((max + h * 0.001 - origin) / h);
+      bins = Math.max(1, Math.min(bins, MAX_BINS));
+      edges = new double[bins + 1];
+      for (int i = 0; i <= bins; i++) {
+        edges[i] = origin + i * h;
+      }
+      // the largest value belongs to the last bin, also where the last edge was rounded
+      edges[bins] = Math.max(edges[bins], Math.nextUp(max));
+    }
+    final int numBins = edges.length - 1;
 
     int[][] counts = new int[datasetCount][numBins];
+    int[] inside = new int[datasetCount];
     for (int d = 0; d < datasetCount; d++) {
       for (double v : values[d]) {
-        int bin = (int) ((v - origin) / h);
-        if (bin == numBins) {
-          bin = numBins - 1;
+        if (!(v >= edges[0]) || v >= edges[numBins]) {
+          continue;
         }
-        if (bin >= 0 && bin < numBins) {
-          counts[d][bin]++;
-        }
+        int index = Arrays.binarySearch(edges, v);
+        // a value on an edge belongs to the bin which starts there
+        counts[d][index >= 0 ? index : -index - 2]++;
+        inside[d]++;
       }
     }
 
-    // Histogram[data, bins, "Probability"] asks for the share of the data in each bin and "PDF"
-    // for a density; "Count", the default, leaves the bars as the number of values they hold
-    double scale = 1.0;
+    // "Count", the default, leaves the bars as the number of values they hold
+    String heightName = "Count";
     for (int i = 2; i <= argSize; i++) {
-      IExpr spec = ast.get(i);
-      if (spec.isString()) {
-        String name = spec.toString();
-        if (name.equals("Probability") || name.equals("Relative")) {
-          scale = 1.0 / pooled;
-        } else if (name.equals("PDF")) {
-          scale = 1.0 / (pooled * h);
-        }
+      if (ast.get(i).isString()) {
+        heightName = ast.get(i).toString();
+      }
+    }
+    double[][] heights = new double[datasetCount][];
+    boolean countHeights = true;
+    for (int d = 0; d < datasetCount; d++) {
+      heights[d] = barHeights(heightName, counts[d], inside[d], edges);
+      if (heights[d] == null) {
+        heights[d] = barHeights("Count", counts[d], inside[d], edges);
+      } else {
+        countHeights &= isCountHeight(heightName);
       }
     }
 
@@ -208,7 +223,7 @@ public class Histogram extends AbstractChart {
     double tallest = 0;
     for (int d = 0; d < datasetCount; d++) {
       for (int i = 0; i < numBins; i++) {
-        tallest = Math.max(tallest, counts[d][i] * scale);
+        tallest = Math.max(tallest, heights[d][i]);
       }
     }
     PlotColorFunction barColors = PlotColorFunction.of(PlotColorFunction.Family.CHART,
@@ -228,19 +243,19 @@ public class Histogram extends AbstractChart {
       group.append(F.EdgeForm(S.Black));
       group.append(style.isPresent() ? style : F.RGBColor(0.9, 0.6, 0.3));
       for (int i = 0; i < numBins; i++) {
-        if (counts[d][i] <= 0) {
+        if (!(heights[d][i] > 0)) {
           continue;
         }
-        double x0 = origin + i * h;
+        double x0 = edges[i];
         double base = stacked ? stackBase[i] : 0.0;
-        double height = counts[d][i] * scale;
+        double height = heights[d][i];
         double top = base + height;
         if (barColors != null) {
           // one directive per bar, which stays in force until the next one
           group.append(barColors.color(height));
         }
-        IExpr bar = barPrimitive(elementFunction, x0, x0 + h, base, top,
-            scale == 1.0 ? F.ZZ(counts[d][i]) : F.num(height), engine);
+        IExpr bar = barPrimitive(elementFunction, x0, edges[i + 1], base, top,
+            countHeights ? F.ZZ(Math.round(height)) : F.num(height), engine);
         IExpr barLabel = datasetTooltips[d + 1];
         if (barLabel != null && barLabel.isPresent()) {
           // a self labelling wrapper names the bar by what it is worth, which is its count
@@ -260,20 +275,106 @@ public class Histogram extends AbstractChart {
     if (chartLabels.isList()) {
       IAST labels = (IAST) chartLabels;
       for (int i = 0; i < numBins && i < labels.argSize(); i++) {
-        double center = origin + (i + 0.5) * h;
+        double center = 0.5 * (edges[i] + edges[i + 1]);
         primitives.append(F.List(S.Black,
             F.Text(labels.get(i + 1), F.List(F.num(center), F.C0), F.List(F.C0, F.C1))));
       }
     }
 
-    graphicsOptions.setBoundingBox(new double[] {origin, origin + numBins * h, 0, maxY});
+    graphicsOptions.setBoundingBox(new double[] {edges[0], edges[numBins], 0, maxY});
 
     // Explicitly set AxesOrigin to ensure axes (if enabled) start at min-x, 0
     // This reinforces the "left of histogram" look even if user toggles Axes->True
-    graphicsOptions.addOption(F.Rule(S.AxesOrigin, F.List(F.num(origin), F.C0)));
+    graphicsOptions.addOption(F.Rule(S.AxesOrigin, F.List(F.num(edges[0]), F.C0)));
 
     graphicsOptions.setChartLegend(chartLegends, legendColors);
     return createGraphicsFunction(primitives, graphicsOptions, ast);
+  }
+
+  /**
+   * The edges of the bins which a bin specification asks for.
+   *
+   * @param bspec the second argument of the call
+   * @param values the finite values of all the datasets
+   * @return <code>null</code> for automatic bins
+   */
+  private static double[] binEdges(IExpr bspec, double[] values, EvalEngine engine) {
+    if (!bspec.isInteger() && !bspec.isList()) {
+      return null;
+    }
+    IAST data = F.mapRange(0, values.length, i -> {
+      double v = values[i];
+      return v == Math.rint(v) && Math.abs(v) < 1.0e15 ? F.ZZ((long) v) : F.num(v);
+    });
+    IAST edges = StatisticsFunctions.histogramEdges(data, bspec, engine);
+    if (edges.isNIL() || edges.argSize() < 2 || edges.argSize() > MAX_BINS + 1) {
+      return null;
+    }
+    double[] result = new double[edges.argSize()];
+    for (int i = 0; i < result.length; i++) {
+      result[i] = edges.get(i + 1).evalfNaN();
+      if (!Double.isFinite(result[i]) || (i > 0 && !(result[i] > result[i - 1]))) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  /** Whether the bars of the height function <code>name</code> have integer heights. */
+  private static boolean isCountHeight(String name) {
+    return name.equals("Count") || name.equals("CumulativeCount") || name.equals("SurvivalCount");
+  }
+
+  /**
+   * The heights of the bars of one dataset.
+   *
+   * @param name the height function, like <code>"PDF"</code>
+   * @param counts the number of values in each bin
+   * @param inside the number of values in all the bins
+   * @param edges the edges of the bins
+   * @return <code>null</code> if <code>name</code> is no known height function
+   */
+  private static double[] barHeights(String name, int[] counts, int inside, double[] edges) {
+    double[] heights = new double[counts.length];
+    double total = Math.max(1, inside);
+    int before = 0;
+    for (int i = 0; i < counts.length; i++) {
+      int through = before + counts[i];
+      double width = edges[i + 1] - edges[i];
+      switch (name) {
+        case "Count":
+          heights[i] = counts[i];
+          break;
+        case "CumulativeCount":
+          heights[i] = through;
+          break;
+        case "SurvivalCount":
+          // the values in this bin and all later ones
+          heights[i] = inside - before;
+          break;
+        case "Probability":
+        case "Relative":
+          heights[i] = counts[i] / total;
+          break;
+        case "PDF":
+        case "ProbabilityDensity":
+          heights[i] = counts[i] / (total * width);
+          break;
+        case "Intensity":
+          heights[i] = counts[i] / width;
+          break;
+        case "CDF":
+          heights[i] = through / total;
+          break;
+        case "SurvivalFunction":
+          heights[i] = (inside - before) / total;
+          break;
+        default:
+          return null;
+      }
+      before = through;
+    }
+    return heights;
   }
 
   /**
@@ -333,7 +434,7 @@ public class Histogram extends AbstractChart {
   /** Above this many values the width comes from the number of bins rather than the spread. */
   private static final int LARGE_SAMPLE = 2500;
 
-  /** The most bins an automatic width makes. */
+  /** The most bins of a histogram. */
   private static final int MAX_BINS = 1000;
 
   /**

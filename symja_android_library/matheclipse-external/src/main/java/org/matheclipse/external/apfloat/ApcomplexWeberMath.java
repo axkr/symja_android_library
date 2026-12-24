@@ -5,6 +5,7 @@ import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.InfiniteExpansionException;
+import org.apfloat.LossOfPrecisionException;
 
 /**
  * Weber function for {@link Apcomplex} arguments, to the precision of the arguments.<p>
@@ -13,7 +14,8 @@ import org.apfloat.InfiniteExpansionException;
  * -<i>z</i><sup>2</sup>/4, which grow like <i>e</i><sup>|<i>z</i>|</sup> while the function
  * decays: the result is short of a digit or two for a small argument and of five and more
  * for an argument in the hundreds. The method of this class evaluates the function with as
- * many extra digits as it takes for the result to come out the same twice.
+ * many extra digits as it takes for the result to come out the same twice, and by its
+ * expansion for a large argument where that reaches the precision.
  */
 
 public class ApcomplexWeberMath
@@ -41,6 +43,16 @@ public class ApcomplexWeberMath
         if (precision == Apfloat.INFINITE)
         {
             throw new InfiniteExpansionException("Cannot calculate Weber function to infinite precision", "weber.infinitePrecision");
+        }
+        try
+        {
+            // E(nu, -z) = -E(-nu, z)
+            return (z.real().signum() < 0 ? ApcomplexAsymptoticMath.weberELargeArgument(ν.negate(), z.negate()).negate()
+                                          : ApcomplexAsymptoticMath.weberELargeArgument(ν, z));
+        }
+        catch (ArithmeticException | LossOfPrecisionException e)
+        {
+            // The expansion doesn't apply
         }
         return GuardDigitsHelper.evaluate(ApcomplexMath::weberE, ν, z, precision,
                                           ApfloatHelperShim.EXTRA_PRECISION, 16 * ApfloatHelperShim.EXTRA_PRECISION);

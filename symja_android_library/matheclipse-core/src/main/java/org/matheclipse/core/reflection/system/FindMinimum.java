@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import org.hipparchus.linear.LUDecomposition;
 import org.hipparchus.analysis.MultivariateFunction;
 import org.hipparchus.analysis.UnivariateFunction;
 import org.hipparchus.exception.LocalizedCoreFormats;
@@ -50,6 +51,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.RandomFunctions;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.convert.VariablesSet;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -72,6 +74,7 @@ import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.numerics.optim.LocalConstrainedMinimizer;
+import org.matheclipse.core.optimization.ProblemPrecision;
 
 /**
  * <pre>
@@ -228,6 +231,9 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
   public static final String BOBYQA_METHOD = "BOBYQA";
   public static final String CMAES_METHOD = "CMAES";
   public static final String CONJUGATEGRADIENT_METHOD = "ConjugateGradient";
+
+  /** The conjugate gradient method followed by Newton steps, for a sum of squares only. */
+  private static final String LEVENBERG_MARQUARDT_METHOD = "LevenbergMarquardt";
   public static final String POWELL_METHOD = "Powell";
   public static final String SEQUENTIAL_QUADRATIC_METHOD = "SequentialQuadratic";
 
@@ -260,12 +266,41 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
   /** The best value of a search stopped by MaxIterations which went off towards infinity. */
   private static final double RAN_AWAY = 1e100;
 
+  /** The options which are accepted and have no influence on the result. */
+  private static final String[] IGNORED_OPTIONS = {"Compiled", "PerformanceGoal"};
+
+  @Override
+  public IAST withoutIgnoredOptions(IAST ast) {
+    return ProblemPrecision.withoutOptions(ast, 3, IGNORED_OPTIONS);
+  }
+
+  /** Report a <code>PerformanceGoal</code> which isn't known; the search goes on without it. */
+  private static void checkPerformanceGoal(IAST ast, EvalEngine engine) {
+    for (int i = 3; i < ast.size(); i++) {
+      final IExpr option = ast.get(i);
+      if (option.isRuleAST() && "PerformanceGoal".equalsIgnoreCase(option.first().toString())) {
+        final IExpr goal = option.second();
+        if (!goal.isAutomatic() && goal != S.$PerformanceGoal && !goal.isString("Speed")
+            && !goal.isString("Quality")) {
+          // The PerformanceGoal option specification `1` is not supported.
+          Errors.printMessage(ast.topHead(), "nprf", F.list(goal), engine);
+        }
+        return;
+      }
+    }
+  }
+
   @Override
   public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
     if (argSize > 0 && argSize < ast.size()) {
       ast = ast.copyUntil(argSize + 1);
     }
+    if (options.length > 3
+        && !ProblemPrecision.isValidWorkingPrecision(ast.topHead(), options[3], engine)) {
+      return F.NIL;
+    }
+    checkPerformanceGoal(originalAST, engine);
     ast = domainSpecification(ast, engine);
     if (ast == null) {
       return F.NIL;
@@ -292,9 +327,11 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       if (precision > 0 && result.isList2() && result.second().isListOfRules()
           && ast.arg1().isList() && ast.arg1().argSize() >= 2) {
         // with constraints: Newton's method on the conditions of a constrained extremum
-        IAST problem = (IAST) ast.arg1();
-        IExpr refined = refineConstrained(engine.evaluate(problem.arg1()),
-            problem.rest().setAtCopy(0, S.List), (IAST) result.second(), precision,
+        IExpr problem = engine.evaluate(ast.arg1());
+        ProblemPrecision.warn(ast.topHead(), problem, precision, engine);
+        problem = ProblemPrecision.exact(problem, precision, engine);
+        IExpr refined = refineConstrained(problem.first(),
+            ((IAST) problem).rest().setAtCopy(0, S.List), (IAST) result.second(), precision,
             goalType() == GoalType.MAXIMIZE, engine);
         if (refined.isPresent()) {
           return refined;
@@ -305,18 +342,18 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
         // WorkingPrecision -> p for a search without constraints: the machine optimum is the start
         // of a Newton iteration with p digits for the stationary point
         IAST rules = (IAST) result.second();
-        IExpr function = engine.evaluate(ast.arg1());
+        IExpr problem = engine.evaluate(ast.arg1());
+        ProblemPrecision.warn(ast.topHead(), problem, precision, engine);
+        IExpr function = ProblemPrecision.exact(problem, precision, engine);
         IAST gradient = F.mapRange(1, rules.size(), i -> F.D(function, rules.get(i).first()));
         IExpr exact =
             FindRoot.refineExact((IAST) engine.evaluate(gradient), rules, precision, engine);
         if (exact.isPresent()) {
           IAST exactRules = (IAST) exact;
-          return F.list(engine.evalN(F.subst(function, exactRules), precision),
+          return F.list(
+              ProblemPrecision.numeric(F.subst(function, exactRules), precision, engine),
               F.mapRange(1, exactRules.size(), i -> F.Rule(exactRules.get(i).first(),
-                  exactRules.get(i).second().isZero()
-                      // a zero known to the working precision, not a zero of infinite precision
-                      ? org.matheclipse.core.expression.ApfloatNum.zero(precision)
-                      : engine.evalN(exactRules.get(i).second(), precision))));
+                  ProblemPrecision.numeric(exactRules.get(i).second(), precision, engine))));
         }
       }
       return result;
@@ -484,10 +521,9 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
         }
       }
     }
-    return F.list(engine.evalN(F.subst(function, point), precision),
-        F.mapRange(1, n + 1, i -> F.Rule(point.get(i).first(), point.get(i).second().isZero()
-            ? org.matheclipse.core.expression.ApfloatNum.zero(precision)
-            : engine.evalN(point.get(i).second(), precision))));
+    return F.list(ProblemPrecision.numeric(F.subst(function, point), precision, engine),
+        F.mapRange(1, n + 1, i -> F.Rule(point.get(i).first(),
+            ProblemPrecision.numeric(point.get(i).second(), precision, engine))));
   }
 
   /**
@@ -630,7 +666,9 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     String method = POWELL_METHOD;
     boolean automaticMethod = true;
     if (options[1] != S.Automatic) {
-      if (options[1].isSymbol() || options[1].isString()) {
+      if (options[1].isString("Automatic")) {
+        // the name of the symbol Automatic
+      } else if (options[1].isSymbol() || options[1].isString()) {
         // determine option S.Method
         method = options[1].toString();
         automaticMethod = false;
@@ -641,12 +679,22 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       automaticMethod = false;
     }
     final String methodName = method;
-    method = canonicalMethod(methodName);
+    final boolean leastSquares = LEVENBERG_MARQUARDT_METHOD.equalsIgnoreCase(methodName);
+    if (leastSquares) {
+      if (!isSumOfSquares(function)) {
+        // The objective function for the method LevenbergMarquardt must be in a least-squares form.
+        return Errors.printMessage(head, "notlm", F.CEmptyList, engine);
+      }
+      method = CONJUGATEGRADIENT_METHOD;
+    }
+    method = canonicalMethod(method);
     if (method == null) {
-      // `1`.
-      return Errors.printMessage(head, "error",
-          F.list(F.$str("Method " + methodName + " is not one of " + String.join(", ", METHODS))),
+      // The value of the option `1` is not Automatic, ... or ...
+      return Errors.printMessage(head, "bdmtd", F.list(F.Rule(S.Method, F.$str(methodName))),
           engine);
+    }
+    if (leastSquares) {
+      method = LEVENBERG_MARQUARDT_METHOD;
     }
 
     // FindMinimum has attribute HoldAll and localizes its variables like Block does
@@ -669,7 +717,10 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       // FindMinimum(rosen, {{x,-1.2},{y,1}}) - is only replaced by its value here, with the
       // variables localized. Substituting the start values into the symbol itself found no
       // variable.
-      final IExpr evaluatedFunction = engine.evaluate(function);
+      IASTAppendable variables = F.ListAlloc(n);
+      specs.forEach(spec -> variables.append(spec.variable));
+      final IExpr evaluatedFunction =
+          AssignedSymbols.replaceIn(engine.evaluate(function), variables);
       IExpr result = findExtremum(head, evaluatedFunction, relationList, specs, goalType,
           maxIterations, !options[0].isAutomatic(), method, automaticMethod,
           options.length > 2 ? options[2] : S.None,
@@ -853,9 +904,12 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     if (simpleBounds != null) {
       moveIntoBounds(initialValues, simpleBounds);
     }
-    IExpr initialValue = testInitialValue(function, varsList, initialValues, goalType, engine);
+    IExpr initialValue = testInitialValue(head, function, varsList, initialValues, engine);
     if (initialValue.isNIL()) {
       return F.NIL;
+    }
+    if (Double.isInfinite(initialValue.evalf())) {
+      moveToFiniteValue(function, varsList, initialValues, simpleBounds);
     }
     if (n == 1 && method.equals(SEQUENTIAL_QUADRATIC_METHOD) && !constrained) {
       method = POWELL_METHOD;
@@ -1663,6 +1717,34 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Whether every term of the function is a square with a positive factor, or a number which isn't
+   * negative.
+   */
+  private static boolean isSumOfSquares(IExpr function) {
+    final IAST terms = function.isPlus() ? (IAST) function : F.Plus(function);
+    return terms.forAll(term -> {
+      if (term.isReal()) {
+        return !term.isNegative();
+      }
+      if (term.isTimes()) {
+        return ((IAST) term).forAll(factor -> factor.isPositiveResult() || isSquare(factor));
+      }
+      return isSquare(term);
+    });
+  }
+
+  /** <code>x^4</code> is the square of <code>x^2</code>, and <code>E^x</code> the one of <code>E^(x/2)</code>. */
+  private static boolean isSquare(IExpr expr) {
+    if (!expr.isPower()) {
+      return false;
+    }
+    final int exponent = expr.exponent().toIntDefault();
+    return (exponent != Integer.MIN_VALUE && exponent != 0 && (exponent & 1) == 0)
+        || (expr.base().isPositiveResult()
+            && expr.exponent().isFree(x -> x.isComplex() || x.isComplexNumeric(), false));
+  }
+
+  /**
    * The method name in the spelling of the <code>*_METHOD</code> constants or <code>null</code> if
    * there is no such method.
    */
@@ -2267,6 +2349,42 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Move a start point where the function has a value which is too large for a machine number, like
+   * <code>E^x</code> at <code>1000</code>, to a point next to it with a machine value: in steps of
+   * doubling size to both sides for one variable, towards the origin for more of them. The start
+   * point stays as it is if no such point is found.
+   */
+  private static void moveToFiniteValue(IExpr function, IAST variables, double[] start,
+      SimpleBounds bounds) {
+    final MultiVariateNumerical numerical = new MultiVariateNumerical(function, variables);
+    final double[] point = start.clone();
+    double step = 0.05 * Math.max(1.0, Math.abs(start[0]));
+    for (int i = 1; i <= 2 * MAX_START_SHIFTS; i++) {
+      if (start.length == 1) {
+        // to the smaller side first
+        point[0] = start[0] + (i % 2 == 1 ? -Math.signum(start[0]) : Math.signum(start[0])) * step;
+        if (i % 2 == 0) {
+          step *= 2.0;
+        }
+      } else {
+        for (int k = 0; k < point.length; k++) {
+          point[k] = start[k] * Math.pow(0.75, i);
+        }
+      }
+      if (bounds != null) {
+        moveIntoBounds(point, bounds);
+      }
+      if (Double.isFinite(numerical.value(point))) {
+        System.arraycopy(point, 0, start, 0, start.length);
+        return;
+      }
+    }
+  }
+
+  /** The largest number of steps {@link #moveToFiniteValue} takes to each side. */
+  private static final int MAX_START_SHIFTS = 20;
+
+  /**
    * Print message &quot;nrnum&quot; if the function doesn't evaluate to a real number for the
    * initial values.
    * 
@@ -2274,13 +2392,12 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
    * @param variableList
    * @param initialStartValues
    * @param rules
-   * @param goalType
    * @param engine
    * 
    * @return
    */
-  private static IExpr testInitialValue(IExpr function, IAST variableList, double[] initialValues,
-      GoalType goalType, EvalEngine engine) {
+  private static IExpr testInitialValue(ISymbol head, IExpr function, IAST variableList,
+      double[] initialValues, EvalEngine engine) {
     IAST initialStartValues = Convert.toVector(initialValues);
     IASTAppendable rules = F.ListAlloc();
     for (int i = 1; i < initialStartValues.size(); i++) {
@@ -2291,8 +2408,7 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       initialResult = engine.evaluate(F.subst(function, rules));
       if (!initialResult.isNumericFunction(true)) {
         // The Function value `1` is not a real number at `2`=`3`.
-        return Errors.printMessage(goalType == GoalType.MINIMIZE ? S.FindMinimum : S.FindMaximum,
-            "nrnum", F.List(initialResult, variableList, initialStartValues), engine);
+        return Errors.printMessage(head, "nrnum", F.List(initialResult, variableList, initialStartValues), engine);
       }
       IReal realNumber = initialResult.evalReal();
       if (realNumber == null) {
@@ -2302,16 +2418,14 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
           return F.num(value);
         }
         // The Function value `1` is not a real number at `2`=`3`.
-        return Errors.printMessage(goalType == GoalType.MINIMIZE ? S.FindMinimum : S.FindMaximum,
-            "nrnum", F.List(initialResult, variableList, initialStartValues), engine);
+        return Errors.printMessage(head, "nrnum", F.List(initialResult, variableList, initialStartValues), engine);
       }
       return realNumber;
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
     }
     // The Function value `1` is not a real number at `2`=`3`.
-    return Errors.printMessage(goalType == GoalType.MINIMIZE ? S.FindMinimum : S.FindMaximum,
-        "nrnum", F.List(function, variableList, initialStartValues), engine);
+    return Errors.printMessage(head, "nrnum", F.List(function, variableList, initialStartValues), engine);
   }
 
   private static class OptimizeSupplier implements Supplier<IExpr> {
@@ -2350,12 +2464,16 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       this.variableList = variableList;
       this.initialValues = initialValues;
       this.maxIterations = maxIterations;
-      this.method = method;
+      this.leastSquares = method.equals(LEVENBERG_MARQUARDT_METHOD);
+      this.method = leastSquares ? CONJUGATEGRADIENT_METHOD : method;
       this.simpleBounds = simpleBounds;
       this.optimizationData = optimizationData;
       this.constrained = constrained;
       this.engine = engine;
     }
+
+    /** Is the function a sum of squares, whose minimum is improved by Newton steps? */
+    private final boolean leastSquares;
 
     /** The best point any method evaluated the function at, and its value. */
     private double[] bestPoint = null;
@@ -2545,6 +2663,9 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
             Formula formula = NonLinearConjugateGradientOptimizer.Formula.FLETCHER_REEVES;
             optimum = conjugateGradient(multiVariateVectorGradient, multiVariateNumerical, formula,
                 initialGuess, maxEval, maxIter);
+          }
+          if (optimum != null && leastSquares) {
+            optimum = polished(optimum, multiVariateVectorGradient, multiVariateNumerical);
           }
           if (optimum != null && simpleBounds != null && !inBounds(optimum.getPointRef())) {
             // the conjugate gradient method takes no bounds and left them
@@ -2807,6 +2928,52 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       };
     }
 
+    /**
+     * Newton steps for the zero of the gradient, as long as they shorten it and don't make the value
+     * worse than its rounding errors.
+     */
+    private PointValuePair polished(PointValuePair optimum, MultiVariateVectorGradient gradient,
+        MultivariateFunction function) {
+      final int n = variableList.argSize();
+      final MultiVariateNumerical[][] second = new MultiVariateNumerical[n][n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          final IExpr derivative = engine.evaluate(
+              F.D(F.D(originalFunction, variableList.get(i + 1)), variableList.get(j + 1)));
+          second[i][j] = new MultiVariateNumerical(derivative, variableList);
+        }
+      }
+      double[] point = optimum.getPoint();
+      double value = optimum.getValue();
+      double size = new ArrayRealVector(gradient.value(point), false).getNorm();
+      try {
+        for (int step = 0; step < 20 && size > 0.0; step++) {
+          final double[][] hessian = new double[n][n];
+          for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+              hessian[i][j] = second[i][j].value(point);
+            }
+          }
+          final double[] next = new ArrayRealVector(point, false).subtract(
+              new LUDecomposition(new Array2DRowRealMatrix(hessian, false)).getSolver()
+                  .solve(new ArrayRealVector(gradient.value(point), false)))
+              .toArray();
+          final double nextValue = function.value(next);
+          final double nextSize = new ArrayRealVector(gradient.value(next), false).getNorm();
+          if (!(nextSize < size)
+              || !(nextValue <= value + 1.0e-14 * Math.max(1.0, Math.abs(value)))) {
+            break;
+          }
+          point = next;
+          value = nextValue;
+          size = nextSize;
+        }
+      } catch (MathRuntimeException mre) {
+        // a singular matrix: the point stays as it is
+      }
+      return new PointValuePair(point, value);
+    }
+
     private PointValuePair conjugateGradient(MultiVariateVectorGradient multiVariateVectorGradient,
         MultivariateFunction multiVariateNumerical, Formula formula, InitialGuess initialGuess,
         MaxEval maxEval, MaxIter maxIter) {
@@ -2935,6 +3102,12 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     return IFunctionEvaluator.ARGS_2_INFINITY;
   }
 
+  /** A rule behind the first search specification is an option. */
+  @Override
+  public int ruleOptionPosition() {
+    return 3;
+  }
+
   /**
    * The variables of the start specifications are local to the call, also for the refinement with
    * <code>WorkingPrecision</code>: <code>x = 7; FindMinimum(f, {x, 1.0})</code> searches in
@@ -2955,9 +3128,12 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     newSymbol.setAttributes(Attribute.HOLDALL);
     setOptions(newSymbol, //
         new IBuiltInSymbol[] {//
-            S.MaxIterations, S.Method, S.EvaluationMonitor, S.WorkingPrecision, S.StepMonitor}, //
+            S.MaxIterations, S.Method, S.EvaluationMonitor, S.WorkingPrecision, S.StepMonitor,
+            S.AccuracyGoal, S.PrecisionGoal, S.Gradient, S.PerformanceGoal}, //
         new IExpr[] {//
-            S.Automatic, S.Automatic, S.None, S.MachinePrecision, S.None});
+            S.Automatic, S.Automatic, S.None, S.MachinePrecision, S.None, S.Automatic, S.Automatic,
+            S.Automatic, S.$PerformanceGoal});
+    ProblemPrecision.putMethodMessage(newSymbol, METHODS);
   }
 
 }

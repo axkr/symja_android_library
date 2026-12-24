@@ -10,6 +10,7 @@ import org.hipparchus.analysis.UnivariateFunction;
 import org.hipparchus.analysis.solvers.AllowedSolution;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.exception.MathRuntimeException;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.polynomials.SparsePolynomials;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.RootsFunctions;
@@ -34,7 +35,9 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reduce.SparseRealRoots;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
+import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.eval.util.SolveUtils;
+import org.matheclipse.external.apfloat.ApcomplexPolynomialRoots;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApfloatPolynomials;
 
@@ -90,17 +93,37 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     if (argSize > 0 && argSize < ast.argSize()) {
       ast = ast.copyUntil(argSize + 1);
     }
-    if (ast.arg1().isAnd() && ((IAST) ast.arg1()).exists(IExpr::isOr)) {
+    if (Solve.hasDisjunction(ast.arg1()) && !ast.arg1().isOr()) {
       // every branch of the disjunctive normal form is solved on its own
       IExpr disjunction = Solve.solveDisjunction(ast, withOptions, engine);
       if (disjunction.isPresent()) {
         return disjunction;
       }
     }
+    if (argSize >= 2) {
+      IExpr selected =
+          SolveConditions.solve(ast, withOptions, Solve.maxRootsOf(withOptions), engine);
+      if (selected.isPresent()) {
+        return selected;
+      }
+    }
     SolveOptions solveOptions = SolveOptions.of(SolveOptions.NSOLVE_KEYS, options);
     long precision = SolveUtils.workingPrecision(ast, solveOptions.workingPrecision(), engine);
     if (precision == SolveUtils.INVALID_PRECISION) {
       return F.NIL;
+    }
+    if (ast.size() < 5 && ast.argSize() >= 2 && (solveOptions.workingPrecision().isNIL()
+        || solveOptions.workingPrecision().isAutomatic())
+        && DataPrecision.isRefinable(ast.arg1(), ast.arg2())) {
+      // without a working precision the numbers of the equations determine the digits: the roots of
+      // the equations with machine numbers are refined
+      final IExpr equations = ast.arg1();
+      final IExpr variables = ast.arg2();
+      final IAST machineCall = ast.setAtCopy(1, DataPrecision.toMachineNumbers(equations));
+      final IExpr solutions = DataPrecision.withMachineNumbers(equations, engine,
+          () -> solveNumeric(solveOptions, machineCall, precision, engine));
+      return Solve.dropSingularSolutions(equations,
+          DataPrecision.refineSolutions(equations, variables, solutions, engine), engine);
     }
     if (ast.size() == 5) {
       // the working precision was given as the fourth argument
@@ -141,6 +164,10 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       return repeatedRoots;
     }
     if (precision == SolveUtils.MACHINE_PRECISION_REQUESTED) {
+      IExpr families = realRootsOfExactSolution(options, ast, true, engine);
+      if (families.isPresent()) {
+        return families;
+      }
       IExpr trigonometric = solveTrigonometricSystem(ast, engine);
       if (trigonometric == S.$Failed) {
         // The system cannot be solved with the methods available to NSolve.
@@ -152,6 +179,10 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       IExpr bounded = rootsInBoundedInterval(ast, engine);
       if (bounded.isPresent()) {
         return bounded;
+      }
+      IExpr exact = realRootsOfExactSolution(options, ast, false, engine);
+      if (exact.isPresent()) {
+        return exact;
       }
       IExpr sparse = realRootsOfSparsePolynomial(options, ast, engine);
       if (sparse.isPresent()) {
@@ -216,6 +247,68 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     }
     return Solve.sortNumericSolutions(Solve.withNumericValues(result,
         value -> engine.evaluate(F.N(value, precision))));
+  }
+
+  private static final int EXACT_SOLUTION_MILLIS = 5000;
+
+  /**
+   * The real solutions of an exact transcendental equation in one variable from its exact
+   * solutions. The numerical solver inverts a function by its principal inverse only, which gives
+   * one of the two real solutions of <code>Cosh(x)==2</code>.
+   *
+   * @param periodic <code>true</code> for an equation with a circular function: its solutions are
+   *        families <code>x0+T*C(1)</code> for all integers <code>C(1)</code>
+   * @return {@link F#NIL} if the equation is another one or isn't solved exactly by finitely many
+   *         real numbers
+   */
+  private static @AllowNIL IExpr realRootsOfExactSolution(SolveOptions options, IAST ast,
+      boolean periodic, EvalEngine engine) {
+    if (ast.argSize() != 3 || ast.arg3() != S.Reals
+        || !(options.maxRoots().isInfinity() || options.maxRoots().isAutomatic())) {
+      return F.NIL;
+    }
+    IAST variables = ast.arg2().makeList();
+    if (variables.argSize() != 1 || !variables.arg1().isVariable()) {
+      return F.NIL;
+    }
+    IExpr x = variables.arg1();
+    IExpr system =
+        periodic ? engine.evaluate(F.Rationalize(ast.arg1(), F.C0)) : ast.arg1();
+    IExpr equation = system.isList() || system.isAnd() ? system.first() : system;
+    if (!equation.isEqual() || equation.argSize() != 2 || !system.isFree(IExpr::isInexactNumber, false)
+        || (isAlgebraic(equation.first(), x) && isAlgebraic(equation.second(), x))) {
+      return F.NIL;
+    }
+    if (periodic && equation.isFree(f -> f.isAST1()
+        && f.isFunctionID(ID.Sin, ID.Cos, ID.Tan, ID.Cot, ID.Sec, ID.Csc) && !f.isFree(x, true),
+        false)) {
+      return F.NIL;
+    }
+    IExpr solutions =
+        TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.Solve(system, variables, S.Reals)),
+            EXACT_SOLUTION_MILLIS);
+    if (!solutions.isListOfLists() || solutions.isEmptyList()) {
+      return F.NIL;
+    }
+    for (IExpr solution : (IAST) solutions) {
+      if (!solution.isList1() || !solution.first().isRule()
+          || !(solution.first().second().isRealResult()
+              || (periodic && isPeriodicFamily(solution.first().second())))) {
+        return F.NIL;
+      }
+    }
+    if (periodic && ((IAST) solutions).forAll(s -> !isPeriodicFamily(s.first().second()))) {
+      return F.NIL;
+    }
+    return Solve.sortNumericSolutions(
+        Solve.withNumericValues(solutions, value -> engine.evaluate(F.N(value))));
+  }
+
+  /** A value for every integer <code>C(1)</code>. */
+  private static boolean isPeriodicFamily(IExpr value) {
+    return value.isAST(S.ConditionalExpression, 3)
+        && value.second().equals(F.Element(F.C(1), S.Integers))
+        && F.subst(value.first(), F.C(1), F.C1).isRealResult();
   }
 
   /**
@@ -719,9 +812,6 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
   /** The time limit of the refinement of the roots of an exact polynomial in milliseconds. */
   private static final long REFINEMENT_MILLIS = 5000;
 
-  /** The most steps of the simultaneous iteration in {@link #ROOT_PRECISION} digits. */
-  private static final int MAX_ABERTH_ITERATIONS = 1000;
-
   /**
    * A polynomial in one variable with rational coefficients can be ill-conditioned, like
    * <code>Product(x-k, {k,1,20})</code> expanded: its machine roots are then off in many digits,
@@ -876,104 +966,8 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     // converge: the machine roots are kept
     final Apcomplex[] start = z;
     return TimeLimits.call(engine,
-        () -> aberthRoots(a, start, a.length - 1, h, fromStart, engine), REFINEMENT_MILLIS,
-        () -> null);
-  }
-
-  /**
-   * All roots of the polynomial with the coefficients <code>a</code> by the simultaneous iteration
-   * of Aberth and Ehrlich. The start values are the approximations <code>start</code>, each moved
-   * in another direction so that a pair of complex roots can split from two real approximations;
-   * if the iteration doesn't converge from them, or there are none, it starts on a circle around
-   * all roots.
-   *
-   * @param fromStart receives at index 0 whether the roots come from the start values in their
-   *        order
-   * @return <code>null</code> if the iteration doesn't converge to half of the working precision
-   */
-  private static Apcomplex[] aberthRoots(Apcomplex[] a, Apcomplex[] start, int degree,
-      FixedPrecisionApfloatHelper h, boolean[] fromStart, EvalEngine engine) {
-    Apcomplex[] z = new Apcomplex[degree];
-    for (int i = 0; start != null && i < degree; i++) {
-      // a different direction for every start value, so that equal approximations of a cluster
-      // move apart
-      double shift = 1.0e-3 * Math.max(1.0, h.abs(start[i]).doubleValue());
-      double angle = 2.0 * Math.PI * i / degree + 0.4;
-      z[i] = h.add(start[i], new Apcomplex(new Apfloat(shift * Math.cos(angle), ROOT_PRECISION),
-          new Apfloat(shift * Math.sin(angle), ROOT_PRECISION)));
-    }
-    if (start != null) {
-      Apcomplex[] roots = aberthIteration(a, z, h, engine);
-      if (roots != null) {
-        fromStart[0] = true;
-        return roots;
-      }
-    }
-    // start on a circle which encloses all roots instead
-    double radius = 1.0e-3;
-    final double leading = h.abs(a[degree]).doubleValue();
-    for (int k = 0; k < degree; k++) {
-      radius = Math.max(radius,
-          2.0 * Math.pow(h.abs(a[k]).doubleValue() / leading, 1.0 / (degree - k)));
-    }
-    for (int i = 0; i < degree; i++) {
-      double angle = 2.0 * Math.PI * i / degree + 0.4;
-      z[i] = new Apcomplex(new Apfloat(radius * Math.cos(angle), ROOT_PRECISION),
-          new Apfloat(radius * Math.sin(angle), ROOT_PRECISION));
-    }
-    return aberthIteration(a, z, h, engine);
-  }
-
-  /**
-   * The simultaneous iteration of Aberth and Ehrlich from the start values <code>z</code>, which
-   * it overwrites.
-   *
-   * @return the roots, or <code>null</code> if the iteration doesn't converge
-   */
-  private static Apcomplex[] aberthIteration(Apcomplex[] a, Apcomplex[] z,
-      FixedPrecisionApfloatHelper h, EvalEngine engine) {
-    final int degree = z.length;
-    // half of the working digits: the rounding errors of an ill-conditioned polynomial's value
-    // keep the last steps from getting smaller, and machine numbers need far fewer digits
-    final double tolerance = Math.pow(10.0, -(ROOT_PRECISION / 2));
-    for (int iteration = 0; iteration < MAX_ABERTH_ITERATIONS; iteration++) {
-      engine.checkTimeLimit();
-      boolean converged = true;
-      for (int i = 0; i < degree; i++) {
-        Apcomplex[] value = ApfloatPolynomials.valueWithDerivative(a, z[i], h);
-        if (ApfloatNumbers.isZeroValue(value[0])) {
-          continue;
-        }
-        if (ApfloatNumbers.isZeroValue(value[1])) {
-          return null;
-        }
-        Apcomplex ratio = h.divide(value[0], value[1]);
-        Apcomplex sum = Apcomplex.ZERO;
-        for (int j = 0; j < degree; j++) {
-          if (j != i) {
-            Apcomplex difference = h.subtract(z[i], z[j]);
-            if (ApfloatNumbers.isZeroValue(difference)) {
-              return null;
-            }
-            sum = h.add(sum, h.divide(Apcomplex.ONE, difference));
-          }
-        }
-        Apcomplex denominator = h.subtract(Apcomplex.ONE, h.multiply(ratio, sum));
-        if (ApfloatNumbers.isZeroValue(denominator)) {
-          return null;
-        }
-        Apcomplex step = h.divide(ratio, denominator);
-        z[i] = h.subtract(z[i], step);
-        if (!(h.abs(step).doubleValue() <= tolerance
-            * Math.max(1.0, h.abs(z[i]).doubleValue()))) {
-          converged = false;
-        }
-      }
-      if (converged) {
-        return z;
-      }
-    }
-    return null;
+        () -> ApcomplexPolynomialRoots.roots(a, start, h, fromStart, engine::checkTimeLimit),
+        REFINEMENT_MILLIS, () -> null);
   }
 
   /** The number of start points per variable of {@link #multiStartRealRoots}. */

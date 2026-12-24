@@ -104,4 +104,29 @@ public class ApfloatInverseGammaBetaMathTest
         assertClose("Q^-1(3; 1/2, 1/5)", new Apfloat("1.59126906023400852597466320528"),
                     ApfloatInverseGammaBetaMath.inverseGammaRegularized(q(3, 1, 30), q(1, 2, 30), q(1, 5, 30), 30), 28);
     }
+
+    @Test
+    public void testGeneralizedInTheTails()
+    {
+        assertClose("I^-1(2/5, 1/10; 400, 600)", new Apfloat("0.40393227399417056575031399600391736"),
+                    ApfloatInverseGammaBetaMath.inverseBetaRegularized(q(2, 5, 50), q(1, 10, 50), q(400, 1, 50), q(600, 1, 50), 20), 19);
+        // the difference to the first argument has to keep its digits
+        assertClose("Q^-1(2; 10^-20, 10^-30)", new Apfloat("1.4142135624084510545272408586917062e-15"),
+                    ApfloatInverseGammaBetaMath.inverseGammaRegularized(q(2, 1, 50), new Apfloat("1e-20", 50), new Apfloat("1e-30", 50), 20), 19);
+    }
+
+    @Test
+    public void testInverseGammaOfASmallParameter()
+    {
+        assertClose("Q^-1(1/1000, 3/10)", new Apfloat("7.0423151317800823634119628943235794e-156"),
+                    ApfloatInverseGammaBetaMath.inverseGammaRegularized(q(1, 1000, 40), q(3, 10, 40), true, 20, Double.NaN), 19);
+    }
+
+    @Test
+    public void testInverseBetaReflected()
+    {
+        // I(x; 1, 500) == 1-(1-x)^500
+        Apfloat expected = q(1, 1, 60).subtract(ApfloatMath.pow(q(37, 100, 60), q(1, 500, 60)));
+        assertClose("I^-1(63/100; 1, 500)", expected, inverseBeta(q(63, 100, 40), q(1, 1, 40), q(500, 1, 40), 30), 30);
+    }
 }

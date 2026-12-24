@@ -92,4 +92,18 @@ public class ApfloatDoubleExponentialTest
         // a sample without a numerical value
         assertThrows(ApfloatDoubleExponential.Failure.class, () -> ApfloatDoubleExponential.integrate(x -> x.compareTo(new Apfloat("0.5")) > 0 ? null : x, end(0), end(1), PRECISION));
     }
+
+    @Test
+    public void testReversedInterval() throws ApfloatDoubleExponential.Failure
+    {
+        assertClose("Integrate(x^2, {x, 1, 0})", f(-1).divide(f(3)), ApfloatDoubleExponential.integrate(x -> x.multiply(x), end(1), end(0), PRECISION), PRECISION - 2);
+    }
+
+    @Test
+    public void testStrongSingularityAtZero() throws ApfloatDoubleExponential.Failure
+    {
+        // x^(-9/10): most of the integral lies at arguments far below 10^-PRECISION
+        assertClose("Integrate(x^(-9/10), {x, 0, 1})", f(10),
+                    ApfloatDoubleExponential.integrate(x -> ApfloatMath.root(x, 10).divide(x), end(0), end(1), PRECISION), PRECISION - 2);
+    }
 }

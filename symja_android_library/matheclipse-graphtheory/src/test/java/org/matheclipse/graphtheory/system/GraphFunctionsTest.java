@@ -471,6 +471,16 @@ public class GraphFunctionsTest extends AbstractTestCase {
 
   @Test
   public void testCompleteGraph() {
+    // no vertex: the empty graph
+    check("{CompleteGraph(0)===Graph({},{}),PathGraph({})===Graph({},{})}", //
+        "{True,True}");
+    check("{VertexCount(PathGraph({})),EdgeCount(PathGraph({})),PathGraph({})}", //
+        "{0,0,Graph({},{})}");
+    check("{CompleteGraph(0),VertexCount(CompleteGraph(0)),EdgeCount(CompleteGraph(0))}", //
+        "{Graph({},{}),0,0}");
+    // CompleteGraph: Positive machine-sized integer expected at position 1 in CompleteGraph(-1).
+    check("CompleteGraph(-1)", //
+        "CompleteGraph(-1)");
     check("CompleteGraph({7,3}) // AdjacencyMatrix // Normal", //
         "{{0,0,0,0,0,0,0,1,1,1},{0,0,0,0,0,0,0,1,1,1},{0,0,0,0,0,0,0,1,1,1},{0,0,0,0,0,0,\n"
             + "0,1,1,1},{0,0,0,0,0,0,0,1,1,1},{0,0,0,0,0,0,0,1,1,1},{0,0,0,0,0,0,0,1,1,1},{1,1,\n"
@@ -3550,5 +3560,44 @@ public class GraphFunctionsTest extends AbstractTestCase {
         "True");
     check("IsomorphicGraphQ(Graph({1->2,1->2,2->3}),Graph({1->2,2->3,2->3}))", //
         "False");
+  }
+
+  @Test
+  public void testPathGraphDirectedEdges() {
+    check("PathGraph({a,b,c},DirectedEdges->True)", //
+        "Graph({a,b,c},{a->b,b->c})");
+    check("g=PathGraph({c,a,b},DirectedEdges->True);{DirectedGraphQ(g),AcyclicGraphQ(g),TopologicalSort(g)}", //
+        "{True,True,{c,a,b}}");
+    check("PathGraph({1,2},DirectedEdges->False)", //
+        "Graph({1,2},{1<->2})");
+  }
+
+  @Test
+  public void testCompleteStarWheelGraphDirectedEdges() {
+    check("CompleteGraph(3,DirectedEdges->True)", //
+        "Graph({1,2,3},{1->2,1->3,2->1,2->3,3->1,3->2})");
+    check("StarGraph(4,DirectedEdges->True)", //
+        "Graph({1,2,3,4},{1->2,1->3,1->4})");
+    check("WheelGraph(4,DirectedEdges->True)", //
+        "Graph({1,2,3,4},{1->2,1->3,1->4,2->3,3->4,4->2})");
+    check("{EdgeList(CompleteGraph({1,2,1},DirectedEdges->True)),EdgeList(CompleteGraph({1,2}))}", //
+        "{{1->2,1->3,1->4,2->4,3->4},{1<->2,1<->3}}");
+  }
+
+  @Test
+  public void testGridCirculantGraphDirectedEdges() {
+    check("EdgeList(GridGraph({2,3},DirectedEdges->True))", //
+        "{1->2,1->4,2->3,2->5,3->6,4->5,5->6}");
+    check("{EdgeList(GridGraph({1,3},DirectedEdges->True)),EdgeList(GridGraph({2,1,2},DirectedEdges->True))}", //
+        "{{1->2,2->3},{1->2,1->3,2->4,3->4}}");
+    check("EdgeList(GridGraph({2,2},DirectedEdges->False))", //
+        "{1<->2,1<->3,2<->4,3<->4}");
+    check("AcyclicGraphQ(GridGraph({3,3},DirectedEdges->True))", //
+        "True");
+    // these graphs are undirected with the option as well
+    check("{EdgeList(CirculantGraph(6,{2},DirectedEdges->True)),EdgeList(HypercubeGraph(2,DirectedEdges->True))}", //
+        "{{1<->3,1<->5,2<->4,2<->6,3<->5,4<->6},{1<->2,1<->3,2<->4,3<->4}}");
+    check("CirculantGraph(4,{1},DirectedEdges->True)===CirculantGraph(4,{1})", //
+        "True");
   }
 }

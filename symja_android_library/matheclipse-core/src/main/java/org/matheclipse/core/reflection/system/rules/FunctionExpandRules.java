@@ -20,25 +20,25 @@ public class FunctionExpandRules {
       ArcCos(x)),
     // ArcCot(Sqrt(x_^2)):=(Sqrt(x^2)*ArcCot(x))/x
     SetDelayed(ArcCot(Sqrt(Sqr(x_))),
-      Times(Power(x,CN1),Sqrt(Sqr(x)),ArcCot(x))),
+      Times(Sqrt(Sqr(x)),ArcCot(x),Power(x,CN1))),
     // ArcCot(1/x_):=ArcTan(x)
     SetDelayed(ArcCot(Power(x_,CN1)),
       ArcTan(x)),
     // ArcTan(Sqrt(x_^2)):=(Sqrt(x^2)*ArcTan(x))/x
     SetDelayed(ArcTan(Sqrt(Sqr(x_))),
-      Times(Power(x,CN1),Sqrt(Sqr(x)),ArcTan(x))),
+      Times(Sqrt(Sqr(x)),ArcTan(x),Power(x,CN1))),
     // ArcTan(1/x_):=ArcCot(x)
     SetDelayed(ArcTan(Power(x_,CN1)),
       ArcCot(x)),
     // ArcCsc(Sqrt(x_^2)):=(Sqrt(x^2)*ArcCsc(x))/x
     SetDelayed(ArcCsc(Sqrt(Sqr(x_))),
-      Times(Power(x,CN1),Sqrt(Sqr(x)),ArcCsc(x))),
+      Times(Sqrt(Sqr(x)),ArcCsc(x),Power(x,CN1))),
     // ArcCsc(1/x_):=ArcSin(x)
     SetDelayed(ArcCsc(Power(x_,CN1)),
       ArcSin(x)),
     // ArcSin(Sqrt(x_^2)):=(Sqrt(x^2)*ArcSin(x))/x
     SetDelayed(ArcSin(Sqrt(Sqr(x_))),
-      Times(Power(x,CN1),Sqrt(Sqr(x)),ArcSin(x))),
+      Times(Sqrt(Sqr(x)),ArcSin(x),Power(x,CN1))),
     // ArcSin(1/x_):=ArcCsc(x)
     SetDelayed(ArcSin(Power(x_,CN1)),
       ArcCsc(x)),
@@ -50,7 +50,7 @@ public class FunctionExpandRules {
       Condition(ChebyshevT(n,Sqrt(Subtract(C1,Sqr(z)))),Greater(n,C0))),
     // Cos(n_Integer*ArcCot(z_)):=n*Sum(((-1)^k*(-1-k+n)!)/(2^(1+2*k-n)*k!*(-2*k+n)!)*((1+z^2)/z^2)^(k-n/2),{k,0,Floor(n/2)})/;n>0
     SetDelayed(Cos(Times(ArcCot(z_),$p(n, Integer))),
-      Condition(Times(n,Sum(Times(Power(-1,k),Power(Times(Power(C2,Plus(C1,Times(C2,k),Negate(n))),Factorial(k),Factorial(Plus(Times(CN2,k),n))),CN1),Factorial(Plus(CN1,Negate(k),n)),Power(Times(Power(z,CN2),Plus(C1,Sqr(z))),Plus(k,Times(CN1D2,n)))),list(k,C0,Floor(Times(C1D2,n))))),Greater(n,C0))),
+      Condition(Times(n,Sum(Times(Power(-1,k),Factorial(Plus(CN1,Negate(k),n)),Power(Times(Power(C2,Plus(C1,Times(C2,k),Negate(n))),Factorial(k),Factorial(Plus(Times(CN2,k),n))),CN1),Power(Times(Plus(C1,Sqr(z)),Power(z,CN2)),Plus(k,Times(CN1D2,n)))),list(k,C0,Floor(Times(C1D2,n))))),Greater(n,C0))),
     // CosIntegral(Sqrt(z_^n_)):=CosIntegral(z^(n/2))-Log(z^(n/2))+Log(z^n)/2
     SetDelayed(CosIntegral(Sqrt(Power(z_,n_))),
       Plus(CosIntegral(Power(z,Times(C1D2,n))),Negate(Log(Power(z,Times(C1D2,n)))),Times(C1D2,Log(Power(z,n))))),
@@ -59,19 +59,19 @@ public class FunctionExpandRules {
       Plus(CoshIntegral(Power(z,Times(C1D2,n))),Negate(Log(Power(z,Times(C1D2,n)))),Times(C1D2,Log(Power(z,n))))),
     // Erf(Sqrt(a_^b_)):=(Sqrt(a^b)*Erf(a^(b/2)))/a^(b/2)
     SetDelayed(Erf(Sqrt(Power(a_,b_))),
-      Times(Power(Power(a,Times(C1D2,b)),CN1),Sqrt(Power(a,b)),Erf(Power(a,Times(C1D2,b))))),
+      Times(Sqrt(Power(a,b)),Erf(Power(a,Times(C1D2,b))),Power(Power(a,Times(C1D2,b)),CN1))),
     // Erf(1/Sqrt(a_^b_)):=(a^(b/2)*Erf(a^((-1)*1/2*b)))/Sqrt(a^b)
     SetDelayed(Erf(Power(Power(a_,b_),CN1D2)),
-      Times(Power(a,Times(C1D2,b)),Power(Power(a,b),CN1D2),Erf(Power(a,Times(CN1,C1D2,b))))),
+      Times(Power(a,Times(C1D2,b)),Erf(Power(a,Times(CN1,C1D2,b))),Power(Power(a,b),CN1D2))),
     // Erfc(a_^b_):=1-Erf(a^b)
     SetDelayed(Erfc(Power(a_,b_)),
       Subtract(C1,Erf(Power(a,b)))),
     // Erfi(Sqrt(a_^b_)):=(Sqrt(a^b)*Erfi(a^(b/2)))/a^(b/2)
     SetDelayed(Erfi(Sqrt(Power(a_,b_))),
-      Times(Power(Power(a,Times(C1D2,b)),CN1),Sqrt(Power(a,b)),Erfi(Power(a,Times(C1D2,b))))),
+      Times(Sqrt(Power(a,b)),Erfi(Power(a,Times(C1D2,b))),Power(Power(a,Times(C1D2,b)),CN1))),
     // Erfi(1/Sqrt(a_^b_)):=(a^(b/2)*Erfi(a^((-1)*1/2*b)))/Sqrt(a^b)
     SetDelayed(Erfi(Power(Power(a_,b_),CN1D2)),
-      Times(Power(a,Times(C1D2,b)),Power(Power(a,b),CN1D2),Erfi(Power(a,Times(CN1,C1D2,b))))),
+      Times(Power(a,Times(C1D2,b)),Erfi(Power(a,Times(CN1,C1D2,b))),Power(Power(a,b),CN1D2))),
     // ExpIntegralEi(Log(z_)):=LogIntegral(z)
     SetDelayed(ExpIntegralEi(Log(z_)),
       LogIntegral(z)),
@@ -92,7 +92,7 @@ public class FunctionExpandRules {
       Condition(Product(Plus(x,Times(CN1,k,h)),list(k,C0,Plus(n,CN1))),And(Greater(n,C0),UnsameQ(h,C0)))),
     // FactorialPower(x_,n_,h_):=(x^n*Gamma(1+x/h))/((x/h)^n*Gamma(1-n+x/h))/;h=!=0
     SetDelayed(FactorialPower(x_,n_,h_),
-      Condition(Times(Power(x,n),Gamma(Plus(C1,Times(Power(h,CN1),x))),Power(Times(Power(Times(Power(h,CN1),x),n),Gamma(Plus(C1,Negate(n),Times(Power(h,CN1),x)))),CN1)),UnsameQ(h,C0))),
+      Condition(Times(Power(x,n),Gamma(Plus(C1,Times(x,Power(h,CN1)))),Power(Times(Power(Times(x,Power(h,CN1)),n),Gamma(Plus(C1,Negate(n),Times(x,Power(h,CN1))))),CN1)),UnsameQ(h,C0))),
     // (Gamma(a_.Integer+z_)*x_.)/Gamma(b_.Integer+z_):=If(b<a,x*Product(z+i,{i,b,a-1}),x/Product(z+i,{i,a,b-1}))
     SetDelayed(Times(Gamma(Plus($p(a, Integer,true),z_)),Power(Gamma(Plus($p(b, Integer,true),z_)),CN1),x_DEFAULT),
       If(Less(b,a),Times(x,Product(Plus(z,i),list(i,b,Plus(a,CN1)))),Times(x,Power(Product(Plus(z,i),list(i,a,Plus(b,CN1))),CN1)))),
@@ -120,15 +120,15 @@ public class FunctionExpandRules {
     // Hypergeometric2F1(2,b_,c_,-1/2):=1/3*(3-b)/;5/2-b/2==Expand(c)
     SetDelayed(Hypergeometric2F1(C2,b_,c_,CN1D2),
       Condition(Times(C1D3,Subtract(C3,b)),Equal(Plus(C5D2,Times(CN1D2,b)),Expand(c)))),
-    // Hypergeometric2F1(a_,a_+1/2,c_,z_):=(1+Sqrt(1-z))^(1-2*a)/(2^(1-2*a)*Sqrt(1-z))/;2*a==c
+    // Hypergeometric2F1(a_,a_+1/2,c_,z_):=(2^(-1+2*a)*(1+Sqrt(1-z))^(1-2*a))/Sqrt(1-z)/;2*a==c
     SetDelayed(Hypergeometric2F1(a_,Plus(C1D2,a_),c_,z_),
       Condition(Times(Power(C2,Plus(CN1,Times(C2,a))),Power(Plus(C1,Sqrt(Subtract(C1,z))),Plus(C1,Times(CN2,a))),Power(Subtract(C1,z),CN1D2)),Equal(Times(C2,a),c))),
-    // Hypergeometric2F1(a_,b_,b_+n_Integer,z_):=Sum((z^k*Pochhammer(n,k)*Pochhammer(b-a+n,k))/(Pochhammer(b+n,k)*k!),{k,0,-n})/(1-z)^(a-n)/;n<0
+    // Hypergeometric2F1(a_,b_,b_+n_Integer,z_):=Sum((Pochhammer(n,k)*Pochhammer(b-a+n,k)*z^k)/(Pochhammer(b+n,k)*k!),{k,0,-n})/(1-z)^(a-n)/;n<0
     SetDelayed(Hypergeometric2F1(a_,b_,Plus(b_,$p(n, Integer)),z_),
-      Condition(Times(Power(Subtract(C1,z),Plus(Negate(a),n)),Sum(Times(Power(z,k),Power(Times(Pochhammer(Plus(b,n),k),Factorial(k)),CN1),Pochhammer(n,k),Pochhammer(Plus(b,Negate(a),n),k)),list(k,C0,Negate(n)))),Less(n,C0))),
+      Condition(Times(Power(Subtract(C1,z),Plus(Negate(a),n)),Sum(Times(Pochhammer(n,k),Pochhammer(Plus(b,Negate(a),n),k),Power(z,k),Power(Times(Pochhammer(Plus(b,n),k),Factorial(k)),CN1)),list(k,C0,Negate(n)))),Less(n,C0))),
     // Hypergeometric2F1Regularized(a_,b_,c_,z_):=Hypergeometric2F1(a,b,c,z)/Gamma(c)
     SetDelayed(Hypergeometric2F1Regularized(a_,b_,c_,z_),
-      Times(Power(Gamma(c),CN1),Hypergeometric2F1(a,b,c,z))),
+      Times(Hypergeometric2F1(a,b,c,z),Power(Gamma(c),CN1))),
     // InverseGudermannian(z_):=Log(Tan(Pi/4+z/2))
     SetDelayed(InverseGudermannian(z_),
       Log(Tan(Plus(CPiQuarter,Times(C1D2,z))))),
@@ -137,7 +137,7 @@ public class FunctionExpandRules {
       Times(C2,ArcSin(Sqrt(z)))),
     // JacobiP(n_,a_,b_,1):=Gamma(1+a+n)/(Gamma(1+a)*Gamma(1+n))
     SetDelayed(JacobiP(n_,a_,b_,C1),
-      Times(Power(Times(Gamma(Plus(C1,a)),Gamma(Plus(C1,n))),CN1),Gamma(Plus(C1,a,n)))),
+      Times(Gamma(Plus(C1,a,n)),Power(Times(Gamma(Plus(C1,a)),Gamma(Plus(C1,n))),CN1))),
     // JacobiCD(f_,g_):=JacobiCN(f,g)/JacobiDN(f,g)
     SetDelayed(JacobiCD(f_,g_),
       Times(JacobiCN(f,g),Power(JacobiDN(f,g),CN1))),
@@ -146,7 +146,7 @@ public class FunctionExpandRules {
       Times(JacobiCN(f,g),Power(JacobiSN(f,g),CN1))),
     // JacobiDC(f_,g_):=JacobiDN(f,g)/JacobiCN(f,g)
     SetDelayed(JacobiDC(f_,g_),
-      Times(Power(JacobiCN(f,g),CN1),JacobiDN(f,g))),
+      Times(JacobiDN(f,g),Power(JacobiCN(f,g),CN1))),
     // JacobiDS(f_,g_):=JacobiDN(f,g)/JacobiSN(f,g)
     SetDelayed(JacobiDS(f_,g_),
       Times(JacobiDN(f,g),Power(JacobiSN(f,g),CN1))),
@@ -161,10 +161,10 @@ public class FunctionExpandRules {
       Power(JacobiSN(f,g),CN1)),
     // JacobiSC(f_,g_):=JacobiSN(f,g)/JacobiCN(f,g)
     SetDelayed(JacobiSC(f_,g_),
-      Times(Power(JacobiCN(f,g),CN1),JacobiSN(f,g))),
+      Times(JacobiSN(f,g),Power(JacobiCN(f,g),CN1))),
     // JacobiSD(f_,g_):=JacobiSN(f,g)/JacobiDN(f,g)
     SetDelayed(JacobiSD(f_,g_),
-      Times(Power(JacobiDN(f,g),CN1),JacobiSN(f,g))),
+      Times(JacobiSN(f,g),Power(JacobiDN(f,g),CN1))),
     // Log(1/2*(1+I*Sqrt(3)))=I*Pi/3
     Set(Log(Times(C1D2,Plus(C1,Times(CI,CSqrt3)))),
       Times(CC(0L,1L,1L,3L),Pi)),
@@ -266,46 +266,46 @@ public class FunctionExpandRules {
       Condition(Times(z,ChebyshevU(Plus(n,CN1),Sqrt(Subtract(C1,Sqr(z))))),Greater(n,C0))),
     // Sin(n_Integer*ArcTan(z_)):=Sum((-1)^k*Binomial(n,2*k+1)*z^(2*k+1),{k,0,Floor(1/2*(n-1))})/(1+z^2)^(n/2)/;n>0
     SetDelayed(Sin(Times(ArcTan(z_),$p(n, Integer))),
-      Condition(Times(Power(Power(Plus(C1,Sqr(z)),Times(C1D2,n)),CN1),Sum(Times(Power(-1,k),Binomial(n,Plus(Times(C2,k),C1)),Power(z,Plus(Times(C2,k),C1))),list(k,C0,Floor(Times(C1D2,Plus(n,CN1)))))),Greater(n,C0))),
+      Condition(Times(Sum(Times(Power(-1,k),Binomial(n,Plus(Times(C2,k),C1)),Power(z,Plus(Times(C2,k),C1))),list(k,C0,Floor(Times(C1D2,Plus(n,CN1))))),Power(Power(Plus(C1,Sqr(z)),Times(C1D2,n)),CN1)),Greater(n,C0))),
     // SinIntegral(Sqrt(z_^n_)):=(Sqrt(z^n)*SinIntegral(z^(n/2)))/z^(n/2)
     SetDelayed(SinIntegral(Sqrt(Power(z_,n_))),
-      Times(Power(Power(z,Times(C1D2,n)),CN1),Sqrt(Power(z,n)),SinIntegral(Power(z,Times(C1D2,n))))),
+      Times(Sqrt(Power(z,n)),SinIntegral(Power(z,Times(C1D2,n))),Power(Power(z,Times(C1D2,n)),CN1))),
     // SinhIntegral(Sqrt(z_^n_)):=(Sqrt(z^n)*SinhIntegral(z^(n/2)))/z^(n/2)
     SetDelayed(SinhIntegral(Sqrt(Power(z_,n_))),
-      Times(Power(Power(z,Times(C1D2,n)),CN1),Sqrt(Power(z,n)),SinhIntegral(Power(z,Times(C1D2,n))))),
+      Times(Sqrt(Power(z,n)),SinhIntegral(Power(z,Times(C1D2,n))),Power(Power(z,Times(C1D2,n)),CN1))),
     // SphericalHarmonicY(l_,0,t_,p_):=(Sqrt(1+2*l)*LegendreP(l,Cos(t)))/(2*Sqrt(Pi))
     SetDelayed(SphericalHarmonicY(l_,C0,t_,p_),
-      Times(Sqrt(Plus(C1,Times(C2,l))),Power(Times(C2,CSqrtPi),CN1),LegendreP(l,Cos(t)))),
+      Times(Sqrt(Plus(C1,Times(C2,l))),LegendreP(l,Cos(t)),Power(Times(C2,CSqrtPi),CN1))),
     // SphericalHarmonicY(l_,1,t_,p_):=(-E^(I*p)*l*(1+l)*Sqrt(1+2*l)*Sqrt(Gamma(l))*Hypergeometric2F1(1-l,2+l,2,Sin(t/2)^2)*Sin(t))/(4*Sqrt(Pi)*Sqrt(Gamma(2+l)))
     SetDelayed(SphericalHarmonicY(l_,C1,t_,p_),
-      Times(CN1,Exp(Times(CI,p)),l,Plus(C1,l),Sqrt(Plus(C1,Times(C2,l))),Sqrt(Gamma(l)),Power(Times(C4,CSqrtPi,Sqrt(Gamma(Plus(C2,l)))),CN1),Hypergeometric2F1(Subtract(C1,l),Plus(C2,l),C2,Sqr(Sin(Times(C1D2,t)))),Sin(t))),
+      Times(CN1,Exp(Times(CI,p)),l,Plus(C1,l),Sqrt(Plus(C1,Times(C2,l))),Sqrt(Gamma(l)),Hypergeometric2F1(Subtract(C1,l),Plus(C2,l),C2,Sqr(Sin(Times(C1D2,t)))),Sin(t),Power(Times(C4,CSqrtPi,Sqrt(Gamma(Plus(C2,l)))),CN1))),
     // SphericalHarmonicY(l_,m_,t_,p_):=(E^(I*m*p)*Sqrt(1+2*l)*Sqrt(Gamma(1+l-m))*Hypergeometric2F1(-l,1+l,1-m,Sin(t/2)^2)*Sin(t)^m)/((1-Cos(t))^m*2*Sqrt(Pi)*Gamma(1-m)*Sqrt(Gamma(1+l+m)))
     SetDelayed(SphericalHarmonicY(l_,m_,t_,p_),
-      Times(Exp(Times(CI,m,p)),Sqrt(Plus(C1,Times(C2,l))),Sqrt(Gamma(Plus(C1,l,Negate(m)))),Power(Times(Power(Subtract(C1,Cos(t)),m),C2,CSqrtPi,Gamma(Subtract(C1,m)),Sqrt(Gamma(Plus(C1,l,m)))),CN1),Hypergeometric2F1(Negate(l),Plus(C1,l),Subtract(C1,m),Sqr(Sin(Times(C1D2,t)))),Power(Sin(t),m))),
+      Times(Exp(Times(CI,m,p)),Sqrt(Plus(C1,Times(C2,l))),Sqrt(Gamma(Plus(C1,l,Negate(m)))),Hypergeometric2F1(Negate(l),Plus(C1,l),Subtract(C1,m),Sqr(Sin(Times(C1D2,t)))),Power(Sin(t),m),Power(Times(Power(Subtract(C1,Cos(t)),m),C2,CSqrtPi,Gamma(Subtract(C1,m)),Sqrt(Gamma(Plus(C1,l,m)))),CN1))),
     // WhittakerM(0,m_,z_):=4^m*Sqrt(z)*BesselI(m,z/2)*Gamma(1+m)
     SetDelayed(WhittakerM(C0,m_,z_),
       Times(Power(C4,m),Sqrt(z),BesselI(m,Times(C1D2,z)),Gamma(Plus(C1,m)))),
     // WhittakerM(k_,0,z_):=(Sqrt(z)*LaguerreL(-1/2+k,z))/E^(z/2)
     SetDelayed(WhittakerM(k_,C0,z_),
-      Times(Power(Exp(Times(C1D2,z)),CN1),Sqrt(z),LaguerreL(Plus(CN1D2,k),z))),
+      Times(Sqrt(z),LaguerreL(Plus(CN1D2,k),z),Power(Exp(Times(C1D2,z)),CN1))),
     // WhittakerM(k_,m_,z_):=(z^(1/2+m)*Hypergeometric1F1(1/2-k+m,1+2*m,z))/E^(z/2)
     SetDelayed(WhittakerM(k_,m_,z_),
-      Times(Power(Exp(Times(C1D2,z)),CN1),Power(z,Plus(C1D2,m)),Hypergeometric1F1(Plus(C1D2,Negate(k),m),Plus(C1,Times(C2,m)),z))),
+      Times(Power(z,Plus(C1D2,m)),Hypergeometric1F1(Plus(C1D2,Negate(k),m),Plus(C1,Times(C2,m)),z),Power(Exp(Times(C1D2,z)),CN1))),
     // WhittakerW(0,m_,z_):=(Sqrt(z)*BesselK(m,z/2))/Sqrt(Pi)
     SetDelayed(WhittakerW(C0,m_,z_),
-      Times(C1DSqrtPi,Sqrt(z),BesselK(m,Times(C1D2,z)))),
+      Times(Sqrt(z),BesselK(m,Times(C1D2,z)),C1DSqrtPi)),
     // WhittakerW(k_,0,z_):=(Sqrt(z)*HypergeometricU(1/2-k,1,z))/E^(z/2)
     SetDelayed(WhittakerW(k_,C0,z_),
-      Times(Power(Exp(Times(C1D2,z)),CN1),Sqrt(z),HypergeometricU(Subtract(C1D2,k),C1,z))),
+      Times(Sqrt(z),HypergeometricU(Subtract(C1D2,k),C1,z),Power(Exp(Times(C1D2,z)),CN1))),
     // WhittakerW(k_,m_,z_):=(z^(1/2+m)*HypergeometricU(1/2-k+m,1+2*m,z))/E^(z/2)
     SetDelayed(WhittakerW(k_,m_,z_),
-      Times(Power(Exp(Times(C1D2,z)),CN1),Power(z,Plus(C1D2,m)),HypergeometricU(Plus(C1D2,Negate(k),m),Plus(C1,Times(C2,m)),z))),
+      Times(Power(z,Plus(C1D2,m)),HypergeometricU(Plus(C1D2,Negate(k),m),Plus(C1,Times(C2,m)),z),Power(Exp(Times(C1D2,z)),CN1))),
     // Zeta(n_Integer,x_):=PolyGamma(n-1,x)/((-1)^n*(n-1)!)/;EvenQ(n)&&n>1
     SetDelayed(Zeta($p(n, Integer),x_),
       Condition(Times(Power(Times(Power(-1,n),Factorial(Plus(n,CN1))),CN1),PolyGamma(Plus(n,CN1),x)),And(EvenQ(n),Greater(n,C1)))),
     // Zeta'(m_Integer):=With({n=-m/2},1/2*(-1)^n*(2*n)!/(2*Pi)^(2*n)*Zeta(2*n+1)/;EvenQ(m)&&m<-1)
     SetDelayed($($(CDerivative1,Zeta),$p(m, Integer)),
-      With(list(Set(n,Times(CN1D2,m))),Condition(Times(C1D2,Power(-1,n),Power(Power(C2Pi,Times(C2,n)),CN1),Factorial(Times(C2,n)),Zeta(Plus(Times(C2,n),C1))),And(EvenQ(m),Less(m,CN1))))),
+      With(list(Set(n,Times(CN1D2,m))),Condition(Times(C1D2,Power(-1,n),Factorial(Times(C2,n)),Power(Power(C2Pi,Times(C2,n)),CN1),Zeta(Plus(Times(C2,n),C1))),And(EvenQ(m),Less(m,CN1))))),
     // Zeta'(2):=1/6*Pi^2*(EulerGamma+Log(2)-12*Log(Glaisher)+Log(Pi))
     SetDelayed($($(CDerivative1,Zeta),C2),
       Times(C1D6,CPiSqr,Plus(EulerGamma,CLog2,Times(ZZ(-12L),Log(Glaisher)),Log(Pi))))

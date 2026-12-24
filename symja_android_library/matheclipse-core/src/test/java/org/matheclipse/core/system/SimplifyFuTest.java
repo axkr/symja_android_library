@@ -59,7 +59,7 @@ public class SimplifyFuTest extends ExprEvaluatorTestCase {
 
     // CTR4
     check("TrigSimplifyFu(Sqrt(3)*Cos(x)/2 + Sin(x)/2)", //
-        "Sin(Pi/3+x)");
+        "Cos(Pi/6-x)");
 
     // Example 1
     check("TrigSimplifyFu(1-Sin(2*x)^2/4-Sin(y)^2-Cos(x)^4)", //
@@ -75,7 +75,7 @@ public class SimplifyFuTest extends ExprEvaluatorTestCase {
         "3/2");
 
     check("TrigSimplifyFu(Sqrt(6)*Cos(x) + Sqrt(2)*Sin(x))", //
-        "2*Sqrt(2)*Sin(Pi/3+x)");
+        "2*Sqrt(2)*Cos(Pi/6-x)");
 
     check("TrigSimplifyFu(sin(x)^4 - cos(y)^2 + sin(y)^2 + 2*cos(x)^2)", //
         "2+Cos(x)^4-2*Cos(y)^2");
@@ -87,7 +87,7 @@ public class SimplifyFuTest extends ExprEvaluatorTestCase {
         "Cos(a+b)+Sin(a+b)");
 
     check("TrigSimplifyFu(sqrt(3)*cos(x)/2 + sin(x)/2)", //
-        "Sin(Pi/3+x)");
+        "Cos(Pi/6-x)");
 
     check("TrigSimplifyFu(1 - sin(2*x)^2/4 - sin(y)^2 - cos(x)^4)", //
         "1-Cos(x)^4-Sin(2*x)^2/4-Sin(y)^2");

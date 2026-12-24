@@ -1,17 +1,16 @@
 package org.matheclipse.external.apfloat;
 
 import org.apfloat.Apfloat;
-import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
+import org.apfloat.Apint;
 import org.apfloat.InfiniteExpansionException;
 
 /**
  * Dawson's integral <i>F</i>(<i>x</i>) = e<sup>-<i>x</i><sup>2</sup></sup> &int;<sub>0</sub><sup><i>x</i></sup> e<sup><i>t</i><sup>2</sup></sup> d<i>t</i>
  * of a real argument.<p>
  *
- * For a large argument the product of the small and the large exponential loses digits, about as
- * many as the square of the argument has before its radix point. The asymptotic series has none
- * to lose.
+ * A large argument has the asymptotic series, the other ones a series with positive terms only:
+ * no digits are lost in either.
  *
  * @see <a href="https://dlmf.nist.gov/7.12#E1">DLMF 7.12</a>
  */
@@ -56,9 +55,7 @@ public class ApfloatDawsonMath
         }
         if (!asymptotic)
         {
-            long scale = Math.max(0, x.scale());
-            Apfloat result = ApfloatMath.dawsonF(ApfloatHelperShim.ensurePrecision(x, ApfloatHelperShim.extendPrecision(workingPrecision, 2 * scale)));
-            return ApfloatHelperShim.limitPrecision(result, precision);
+            return ApfloatHelperShim.limitPrecision(series(x, workingPrecision), precision);
         }
         x = ApfloatHelperShim.ensurePrecision(x, workingPrecision);
         // 1 / (2 x) sum (2 k - 1)!! / (2 x^2)^k
@@ -68,6 +65,7 @@ public class ApfloatDawsonMath
                 sum = one;
         for (long k = 1; ; k++)
         {
+            ApfloatHelperShim.checkInterrupted();
             term = term.multiply(new Apfloat(2 * k - 1, workingPrecision, radix)).divide(twoSquare);
             if (term.signum() == 0 || term.scale() < -workingPrecision)
             {
@@ -77,5 +75,24 @@ public class ApfloatDawsonMath
         }
         Apfloat result = sum.divide(x.multiply(new Apfloat(2, workingPrecision, radix)));
         return ApfloatHelperShim.limitPrecision(result, precision);
+    }
+
+    // e^(-x^2) x sum x^(2k) / (k! (2k + 1)), whose terms are all positive
+    private static Apfloat series(Apfloat x, long workingPrecision)
+    {
+        int radix = x.radix();
+        x = ApfloatHelperShim.ensurePrecision(x, workingPrecision);
+        Apfloat square = x.multiply(x),
+                term = new Apfloat(1, workingPrecision, radix),
+                sum = term;
+        double value = square.doubleValue();
+        // The terms grow up to k = x^2
+        for (long k = 1; k <= value || term.scale() >= sum.scale() - workingPrecision; k++)
+        {
+            ApfloatHelperShim.checkInterrupted();
+            term = term.multiply(square).divide(new Apint(k, radix));
+            sum = sum.add(term.divide(new Apint(2 * k + 1, radix)));
+        }
+        return sum.multiply(x).multiply(ApfloatFastExpLog.exp(square.negate(), workingPrecision));
     }
 }

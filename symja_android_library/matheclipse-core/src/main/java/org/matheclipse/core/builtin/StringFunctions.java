@@ -43,13 +43,16 @@ import org.matheclipse.core.form.output.CodeFormPrinter;
 import org.matheclipse.core.form.output.NumberFormPrinter;
 import org.matheclipse.core.form.output.OutputFormFactory;
 import org.matheclipse.core.form.tex.TeXParser;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IDataExpr;
+import org.matheclipse.core.expression.data.DateObjectExpr;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IPredicate;
 import org.matheclipse.core.interfaces.IStringX;
@@ -2853,6 +2856,10 @@ public final class StringFunctions {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       if (ast.isAST1() && ast.arg1().isString()) {
         return ast.arg1();
       }
@@ -2887,6 +2894,18 @@ public final class StringFunctions {
      */
     @AllowNIL
     private static IAST joinAdjacentStrings(IAST ast) {
+      if (ast.exists(x -> x.isList())) {
+        // the elements of the lists take part
+        IASTAppendable flat = F.ast(ast.head(), ast.argSize());
+        ast.forEach(x -> {
+          if (x.isList()) {
+            flat.appendArgs((IAST) x);
+          } else {
+            flat.append(x);
+          }
+        });
+        return flat;
+      }
       IASTAppendable merged = F.ast(ast.head(), ast.argSize());
       StringBuilder run = null;
       boolean joined = false;
@@ -3143,8 +3162,12 @@ public final class StringFunctions {
       }
       String padding = " ";
       if (ast.argSize() >= 3) {
-        if (!ast.arg3().isString() || ast.arg3().toString().isEmpty()) {
+        if (!ast.arg3().isString()) {
           return F.NIL;
+        }
+        if (ast.arg3().toString().isEmpty()) {
+          // String of non-zero length expected at position `1` in `2`.
+          return Errors.printMessage(ast.topHead(), "stringnz", F.List(F.C3, ast), engine);
         }
         padding = ast.arg3().toString();
       }
@@ -3167,7 +3190,8 @@ public final class StringFunctions {
             return F.NIL;
           }
           if (longest) {
-            n = Math.max(n, s.toString().length());
+            final String str = s.toString();
+            n = Math.max(n, str.codePointCount(0, str.length()));
           }
         }
         IASTAppendable result = F.ListAlloc(list.argSize());
@@ -3193,24 +3217,26 @@ public final class StringFunctions {
 
     /** <code>s</code> padded, or cut, to <code>n</code> characters. */
     private String pad(String s, int n, String padding) {
-      int length = s.length();
+      final int length = s.codePointCount(0, s.length());
       if (n <= length) {
-        return left ? s.substring(length - n) : s.substring(0, n);
+        return left ? s.substring(s.offsetByCodePoints(0, length - n))
+            : s.substring(0, s.offsetByCodePoints(0, n));
       }
-      int m = padding.length();
+      final int[] pad = padding.codePoints().toArray();
+      final int m = pad.length;
       StringBuilder buf = new StringBuilder(n);
       if (left) {
         for (int k = 0; k < n - length; k++) {
           // counted from the right end of the finished string
           int fromRight = n - 1 - k;
-          buf.append(padding.charAt(m - 1 - (fromRight % m)));
+          buf.appendCodePoint(pad[m - 1 - (fromRight % m)]);
         }
         buf.append(s);
       } else {
         buf.append(s);
         for (int k = length; k < n; k++) {
           // counted from the left end of the finished string
-          buf.append(padding.charAt(k % m));
+          buf.appendCodePoint(pad[k % m]);
         }
       }
       return buf.toString();
@@ -3522,23 +3548,15 @@ public final class StringFunctions {
         if (n == 0 || max == 0 || str.length() == 0) {
           return F.CEmptyString;
         }
-        int maxLength = n * str.length();
-        if (maxLength < 0 || maxLength > Config.MAX_AST_SIZE) {
-          throw new ASTElementLimitExceeded(maxLength);
+        // the characters which are left after the restriction to max
+        final int length = str.codePointCount(0, str.length());
+        final long maxLength = Math.min((long) n * length, max);
+        if (maxLength > Config.MAX_AST_SIZE) {
+          ASTElementLimitExceeded.throwIt(maxLength);
         }
-        StringBuilder buf = new StringBuilder(maxLength);
-        for (int i = 0; i < n; i++) {
-          buf.append(str);
-          if (buf.length() > max) {
-            break;
-          }
-        }
-        if (max < maxLength) {
-          return F.$str(buf.substring(0, max));
-        }
-        return F.$str(buf.toString());
-
-
+        final int copies = (int) (maxLength / length);
+        final int rest = (int) (maxLength % length);
+        return F.$str(str.repeat(copies) + str.substring(0, str.offsetByCodePoints(0, rest)));
       }
       return F.NIL;
     }
@@ -4659,14 +4677,42 @@ public final class StringFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-
       final IExpr head = ast.head();
       if (head.isAST(templateHead) && head.argSize() >= 1) {
-        if (ast.isAST1()) {
-          return S.TemplateApply.of(engine, head, ast.arg1());
+        // the arguments fill the slots in order; TemplateObject holds them
+        IExpr arguments = engine.evaluate(ast.setAtCopy(0, S.List));
+        return arguments.isList()
+            ? TemplateApply.apply(head, (IAST) arguments, F.CEmptyList, engine)
+            : F.NIL;
+      }
+      if (ast.isAST0() || head != templateHead) {
+        return F.NIL;
+      }
+      if (templateHead == S.StringTemplate || templateHead == S.XMLTemplate) {
+        IExpr arg1 = ast.arg1();
+        if (arg1.isList()) {
+          return arg1.mapThread(ast, 1);
         }
-        // more than one argument fills the slots in order, as TemplateApply does from a list
-        return S.TemplateApply.of(engine, head, ast.setAtCopy(0, S.List));
+        if (ast.exists(x -> x.isList() && x.argSize() > 0 && ((IAST) x)
+            .forAll(StringTemplates::isTemplateOption))) {
+          // the options may stand in a list
+          IASTAppendable flat = F.ast(templateHead, ast.argSize());
+          ast.forEach(x -> {
+            if (x.isList() && x.argSize() > 0
+                && ((IAST) x).forAll(StringTemplates::isTemplateOption)) {
+              flat.appendArgs((IAST) x);
+            } else {
+              flat.append(x);
+            }
+          });
+          return flat;
+        }
+        String text = TemplateApply.templateText(ast, engine);
+        if (text != null) {
+          return StringTemplates.templateObject(text, ast,
+              templateHead == S.XMLTemplate ? F.stringx("HTMLFragment") : S.TextString,
+              engine);
+        }
       }
       return F.NIL;
     }
@@ -4873,168 +4919,63 @@ public final class StringFunctions {
 
   private static class TemplateApply extends AbstractFunctionEvaluator {
 
-    /** A slot of a string template: its name, which may be empty, between two backquotes. */
-    private static final java.util.regex.Pattern TEMPLATE_SLOT =
-        java.util.regex.Pattern.compile("`([^`]*)`");
-
-    private static @AllowNIL IExpr replaceSingleTemplateSlot(final Map<IExpr, IExpr> map, IAST templateSlot) {
-      IExpr defaultValue = F.Missing(S.SlotAbsent, templateSlot.first());
-      if (templateSlot.size() > 2) {
-        final OptionArgs options =
-            new OptionArgs(S.TemplateSlot, templateSlot, 2, EvalEngine.get(), true);
-        IExpr option = options.getOption(S.DefaultValue);
-        if (option.isPresent()) {
-          defaultValue = option;
-        }
-        IExpr insertionFunction = options.getOption(S.InsertionFunction);
-        if (insertionFunction.isPresent()) {
-          IExpr result = map.get(templateSlot.first());
-          if (result == null) {
-            if (defaultValue.isPresent()) {
-              return F.unaryAST1(insertionFunction, defaultValue);
-            }
-            return F.NIL;
-          }
-          return F.unaryAST1(insertionFunction, result);
-        }
-      }
-
-      IExpr result = map.get(templateSlot.first());
-      return result == null ? defaultValue : result;
-    }
-
-    /**
-     * Lambda function for replacing all {@link S#TemplateSlot} expressions in an {@link IAST} tree.
-     *
-     * @param expr the current expression
-     * @param map the replacement map
-     * @return {@link F#NIL} if no replacement was found
-     */
-    private static @AllowNIL IExpr replaceTemplateSlotFunction(IExpr expr, final Map<IExpr, IExpr> map) {
-      if (expr.isASTSizeGE(S.TemplateIf, 3)) {
-        IAST templateIf = (IAST) expr;
-        IExpr condition = templateIf.arg1();
-        IExpr thenExpr = templateIf.arg2();
-        IExpr elseExpr = F.CEmptySequence;
-        if (templateIf.size() > 3) {
-          elseExpr = templateIf.arg3();
-        }
-        condition = F.subst(condition, x -> replaceTemplateSlotFunction(x, map));
-        boolean b = EvalEngine.get().evalTrue(condition);
-        if (b) {
-          return thenExpr.replaceAll(x -> replaceTemplateSlotFunction(x, map)).orElse(thenExpr);
-        }
-        return elseExpr.replaceAll(x -> replaceTemplateSlotFunction(x, map)).orElse(elseExpr);
-      }
-      if (expr.isASTSizeGE(S.TemplateSlot, 2)) {
-        IAST templateSlot = (IAST) expr;
-        return replaceSingleTemplateSlot(map, templateSlot);
-      }
-      if (expr.isAST(S.TemplateExpression, 2)) {
-        // the expression with its slots filled, evaluated
-        IExpr body = F.subst(expr.first(), x -> replaceTemplateSlotFunction(x, map));
-        return EvalEngine.get().evaluate(body);
-      }
-      if (expr.isAST(S.TemplateSequence, 3) || expr.isAST(S.TemplateSequence, 4)) {
-        // the template applied to each element, with the separator between them
-        EvalEngine engine = EvalEngine.get();
-        IExpr elements =
-            engine.evaluate(F.subst(expr.second(), x -> replaceTemplateSlotFunction(x, map)));
-        if (!elements.isList()) {
+    /** The template applied to the values of its slots. */
+    static @AllowNIL IExpr apply(IExpr template, IAST arguments, IAST options, EvalEngine engine) {
+      if (template.isAST(S.FileTemplate) && template.argSize() >= 1) {
+        String text = templateText((IAST) template, engine);
+        if (text == null) {
           return F.NIL;
         }
-        IASTAppendable sequence = F.ast(S.Sequence, 2 * elements.argSize());
-        for (int i = 1; i < elements.size(); i++) {
-          if (i > 1 && expr.argSize() == 3) {
-            sequence.append(((IAST) expr).arg3());
-          }
-          sequence.append(templateApplyTemplateSlot(expr.first(), ((IAST) elements).get(i)));
+        template =
+            StringTemplates.templateObject(text, (IAST) template, S.TextString, engine);
+      } else if (template.isString()) {
+        template = StringTemplates.templateObject(template.toString(),
+            F.unaryAST1(S.StringTemplate, template), S.TextString, engine);
+        if (options.argSize() > 0 && template.isAST()) {
+          // the options of the call replace the defaults
+          template = ((IAST) template).setAtCopy(0, S.TemplateObject);
+          IASTAppendable object = F.ast(S.TemplateObject);
+          object.append(template.first());
+          object.appendArgs(options);
+          object.appendAll((IAST) template, 2, template.argSize() + 1);
+          template = object;
         }
-        return sequence;
       }
-      return F.NIL;
+      return StringTemplates.apply(template, arguments, options, engine);
     }
 
     /**
-     * Replace all {@link S#TemplateSlot} expressions in an {@link IAST} tree.
+     * The text of <code>StringTemplate(text)</code>, <code>XMLTemplate(text)</code> or
+     * <code>FileTemplate(file)</code>, or of the file <code>File(name)</code>.
      *
-     * @param templateExpr
-     * @param args
-     * @return
+     * @return <code>null</code> if there is no such text
      */
-    protected static IExpr templateApplyTemplateSlot(IExpr templateExpr, IExpr args) {
-      final Map<IExpr, IExpr> context = new HashMap<>();
-      if (args.isListOrAssociation()) {
-        if (args.isAssociation()) {
-          IAssociation assoc = (IAssociation) args;
-          for (int i = 1; i < assoc.size(); i++) {
-            IAST rule = assoc.getRule(i);
-            IExpr lhs = rule.arg1();
-            IExpr rhs = rule.arg2();
-            context.put(lhs, rhs);
-          }
-          // the association is also the one positional argument
-          context.putIfAbsent(F.C1, args);
-        } else if (args.isList()) {
-          IAST list = (IAST) args;
-          for (int i = 1; i < list.size(); i++) {
-            IExpr expr = list.get(i);
-            context.put(F.ZZ(i), expr);
-          }
-          // a named slot takes the first matching key of an association among the arguments
-          for (int i = 1; i < list.size(); i++) {
-            if (list.get(i).isAssociation()) {
-              IAssociation assoc = (IAssociation) list.get(i);
-              for (int j = 1; j < assoc.size(); j++) {
-                IAST rule = assoc.getRule(j);
-                context.putIfAbsent(rule.arg1(), rule.arg2());
-              }
-            }
-          }
-        }
-      } else if (args.isPresent()) {
-        // one parameter which is not a list fills the first slot
-        context.put(F.C1, args);
-      }
-      return F.subst(templateExpr, x -> replaceTemplateSlotFunction(x, context));
+    static String templateText(IAST template, EvalEngine engine) {
+      IExpr source = template.arg1();
+      String text = source.isString() && !template.isAST(S.FileTemplate) ? source.toString()
+          : source.isAST(S.File, 2) || template.isAST(S.FileTemplate)
+              ? templateFileText(source, engine)
+              : null;
+      return text != null && template.isAST(S.XMLTemplate) ? xmlSlots(text) : text;
     }
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr arg1 = ast.arg1();
-      IExpr arg2 = F.NIL;
-      if (ast.isAST2()) {
-        arg2 = ast.arg2();
-      }
-      if (arg1.isString()) {
-        return Errors.templateApply(arg1.toString(), arg2);
-      } else if (arg1.isAST(S.StringTemplate, 2) && arg1.first().isString()) {
-        return Errors.templateApply(arg1.first().toString(), arg2);
-      } else if (arg1.isAST(S.StringTemplate, 3) && arg1.first().isString()
-          && arg1.second().isAssociation() && (arg2.isNIL() || arg2.isAssociation())) {
-        return templateWithDefaults((IAST) arg1, arg2, engine);
-      } else if (arg1.isAST(S.StringTemplate) && arg1.argSize() > 1 && arg1.first().isString()) {
-        return templateWithOptions((IAST) arg1, arg2, engine);
-      } else if (arg1.isAST(S.TemplateObject) && arg1.argSize() >= 1) {
-        // the held expression with its slots filled, evaluated
-        return engine.evaluate(templateApplyTemplateSlot(arg1.first(), arg2));
-      } else if ((arg1.isAST(S.FileTemplate) || arg1.isAST(S.XMLTemplate)) && arg1.argSize() >= 1) {
-        String text = arg1.isAST(S.XMLTemplate) && arg1.first().isString() ? arg1.first().toString()
-            : templateFileText(arg1.first(), engine);
-        if (text == null) {
+      IAST arguments = F.CEmptyList;
+      IAST options = F.CEmptyList;
+      if (ast.argSize() >= 2) {
+        arguments = StringTemplates.valuesOf(ast.arg2());
+        options = ast.subList(3).setAtCopy(0, S.List);
+        if (!options.forAll(x -> x.isRuleAST())) {
           return F.NIL;
         }
-        if (arg1.isAST(S.XMLTemplate)) {
-          text = xmlSlots(text);
-        }
-        return Errors.templateApply(text, arg2);
       }
-      return templateApplyTemplateSlot(arg1, arg2);
+      return apply(ast.arg1(), arguments, options, engine);
     }
 
     /** An XML slot element <code>&lt;wolfram:slot id="name"/&gt;</code> or with a body. */
     private static final java.util.regex.Pattern XML_SLOT = java.util.regex.Pattern.compile(
-        "<wolfram:slot(?:\\s+id=\"([^\"]*)\")?\\s*(?:/>|>([^<]*)</wolfram:slot>)");
+        "<wolfram:slot(?:\\s+id\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'))?\\s*(?:/>|>([^<]*)</wolfram:slot>)");
 
     /** The XML template with its slot elements written as <code>`name`</code> slots. */
     private static String xmlSlots(String xml) {
@@ -5042,7 +4983,8 @@ public final class StringFunctions {
       StringBuilder buf = new StringBuilder();
       while (slots.find()) {
         String name = slots.group(1) != null ? slots.group(1)
-            : slots.group(2) != null ? slots.group(2).trim() : "";
+            : slots.group(2) != null ? slots.group(2)
+                : slots.group(3) != null ? slots.group(3).trim() : "";
         slots.appendReplacement(buf, java.util.regex.Matcher.quoteReplacement("`" + name + "`"));
       }
       slots.appendTail(buf);
@@ -5068,89 +5010,9 @@ public final class StringFunctions {
       }
     }
 
-    /**
-     * Fill the template <code>StringTemplate(str, options)</code>: the option
-     * <code>InsertionFunction</code> is applied to the value of each slot, and the option
-     * <code>CombinerFunction</code> to the list of the pieces of the result.
-     */
-    private static IExpr templateWithOptions(IAST template, IExpr args, EvalEngine engine) {
-      OptionArgs options = new OptionArgs(S.StringTemplate, template, 2, engine);
-      IExpr insertion = options.getOption(S.InsertionFunction);
-      IExpr combiner = options.getOption(S.CombinerFunction);
-      IASTAppendable pieces = F.ListAlloc();
-      String str = template.first().toString();
-      int slotCounter = 0;
-      int position = 0;
-      java.util.regex.Matcher slots = TEMPLATE_SLOT.matcher(str);
-      while (slots.find()) {
-        if (slots.start() > position) {
-          pieces.append(F.stringx(str.substring(position, slots.start())));
-        }
-        position = slots.end();
-        String name = slots.group(1);
-        IExpr value = templateValue(name.isEmpty() ? Integer.toString(++slotCounter) : name, args);
-        if (insertion.isPresent()) {
-          value = engine.evaluate(F.unaryAST1(insertion, value));
-        }
-        pieces.append(value.isString() ? value : F.stringx(value.toString()));
-      }
-      if (position < str.length()) {
-        pieces.append(F.stringx(str.substring(position)));
-      }
-      return combiner.isPresent() ? F.unaryAST1(combiner, pieces)
-          : pieces.setAtCopy(0, S.StringJoin);
-    }
-
-    /**
-     * Fill the template <code>StringTemplate(str, defaults)</code> with the association
-     * <code>args</code>: the values of the association <code>defaults</code> take precedence, a
-     * delayed value is evaluated each time, and a slot without a value stays empty.
-     */
-    private static IExpr templateWithDefaults(IAST template, IExpr args, EvalEngine engine) {
-      IAssociation values = args.isAssociation() ? ((IAssociation) args).copy() : F.assoc();
-      IAssociation defaults = (IAssociation) template.second();
-      for (int i = 1; i < defaults.size(); i++) {
-        IAST rule = defaults.getRule(i);
-        values.appendRule(F.Rule(rule.first(), engine.evaluate(rule.second())));
-      }
-      StringBuilder buf = new StringBuilder();
-      String str = template.first().toString();
-      int slotCounter = 0;
-      int position = 0;
-      java.util.regex.Matcher slots = TEMPLATE_SLOT.matcher(str);
-      while (slots.find()) {
-        buf.append(str, position, slots.start());
-        position = slots.end();
-        String name = slots.group(1);
-        IExpr value = templateValue(name.isEmpty() ? Integer.toString(++slotCounter) : name,
-            values);
-        if (!value.isAST(S.Missing)) {
-          buf.append(value.toString());
-        }
-      }
-      buf.append(str.substring(position));
-      return F.stringx(buf.toString());
-    }
-
-    /** The value of the named slot in a list, an association or a single value. */
-    private static IExpr templateValue(String name, IExpr args) {
-      int index = name.matches("\\d{1,9}") ? Integer.parseInt(name) : -1;
-      if (args.isAssociation()) {
-        IExpr value = ((IAssociation) args).getValue(F.stringx(name));
-        if (value.isPresent()) {
-          return value;
-        }
-      } else if (args.isList() && index >= 1 && index < args.size()) {
-        return ((IAST) args).get(index);
-      } else if (args.isPresent() && !args.isList() && index == 1) {
-        return args;
-      }
-      return F.Missing(S.SlotAbsent, index >= 0 ? F.ZZ(index) : F.stringx(name));
-    }
-
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2;
+      return ARGS_1_INFINITY;
     }
 
     @Override
@@ -5245,7 +5107,7 @@ public final class StringFunctions {
       String missing = "";
       /** The heads whose arguments are elided; <code>null</code> elides all of them. */
       java.util.Set<IExpr> elided = new java.util.HashSet<IExpr>(
-          java.util.Arrays.asList(S.Graphics, S.Graphics3D));
+          java.util.Arrays.asList(S.Graphics, S.Graphics3D, S.Dataset, S.Failure, S.Sound));
     }
 
     /** The strings of a list of strings, or <code>null</code>. */
@@ -5261,15 +5123,61 @@ public final class StringFunctions {
       return result;
     }
 
+    /** The heads of the wrappers which don't show in the text. */
+    private static final java.util.Set<IExpr> PLAIN_WRAPPERS =
+        java.util.Set.of(S.HoldForm, S.NumberForm, S.URL);
+
+    /** The objects shown by an ellipsis only. */
+    private static boolean isElided(IExpr expr) {
+      return expr.isSparseArray() || expr.head() == S.Graph || expr instanceof ByteArrayExpr;
+    }
+
+    /**
+     * The abbreviation of a unit, or its name if the abbreviation has an exponent, which a plain
+     * text can't show: <code>m</code> and <code>meters per second squared</code>.
+     */
+    private static String unitText(IExpr unit, IExpr magnitude) {
+      final boolean exponents =
+          unit.has(x -> x.isPower() && !x.exponent().isMinusOne(), true);
+      return org.matheclipse.core.units.Units.renderUnit(unit,
+          !exponents ? "Abbreviation" : magnitude.isOne() ? "SingularForm" : "");
+    }
+
     private static void text(IExpr expr, TextFormat format, StringBuilder buf) {
       if (expr.isString()) {
         buf.append(expr.toString());
+      } else if (expr.isDateOrTimeObject()) {
+        IExpr date = EvalEngine.get().evaluate(expr instanceof DateObjectExpr
+            ? F.binaryAST2(S.DateString, expr, F.stringx("DateTimeShort"))
+            : F.unaryAST1(S.DateString, expr));
+        buf.append(date.toString());
+      } else if (isElided(expr)) {
+        buf.append('\u2026');
+      } else if (expr.isAST1() && PLAIN_WRAPPERS.contains(expr.head())) {
+        text(expr.first(), format, buf);
+      } else if (expr.isAST1() && expr.head() == S.ScientificForm) {
+        if (expr.first().isReal()) {
+          buf.append(F.binaryAST2(S.ScientificForm, expr.first(), F.C6).toString()
+              .replace('\u00D7', '*'));
+        } else {
+          text(expr.first(), format, buf);
+        }
+      } else if (expr instanceof IPatternObject) {
+        callText(((IPatternObject) expr).toFullFormAST(), format, buf);
+      } else if (expr.isAST1() && (expr.head() == S.Row || expr.head() == S.Column)
+          && expr.first().isList()) {
+        IAST list = (IAST) expr.first();
+        for (int i = 1; i < list.size(); i++) {
+          if (i > 1 && expr.head() == S.Column) {
+            buf.append('\n');
+          }
+          text(list.get(i), format, buf);
+        }
       } else if (expr.isQuantity()
           && org.matheclipse.core.units.Units.isKnownUnit(expr.second())) {
         IExpr magnitude = expr.first();
         text(magnitude.isFraction() ? EvalEngine.get().evalN(magnitude) : magnitude, format, buf);
-        buf.append(' ').append(
-            org.matheclipse.core.units.Units.renderUnit(expr.second(), "Abbreviation"));
+        buf.append(' ').append(unitText(expr.second(), magnitude));
       } else if (format.booleans != null && (expr.isTrue() || expr.isFalse())) {
         buf.append(expr.isTrue() ? format.booleans[0] : format.booleans[1]);
       } else if (expr.isAST(S.Missing)) {
@@ -5304,12 +5212,50 @@ public final class StringFunctions {
       } else if (expr.isAST() && expr.head().isSymbol()
           && (format.elided == null || format.elided.contains(expr.head()))) {
         buf.append(expr.head().toString()).append("[\u2026]");
-      } else if (expr.isReal() && expr.isMachineNumber() && (Math.abs(expr.evalf()) >= LARGE_REAL
-          || (expr.evalf() != 0.0 && Math.abs(expr.evalf()) < SMALL_REAL))) {
-        buf.append(largeReal(expr.evalf()));
+      } else if (expr.isRuleAST()) {
+        text(expr.first(), format, buf);
+        buf.append(expr.isRuleDelayed() ? " :> " : " -> ");
+        text(expr.second(), format, buf);
+      } else if (expr.isReal()) {
+        double value = expr.isFraction() || expr.isMachineNumber() ? expr.evalf() : Double.NaN;
+        if (Double.isFinite(value) && !expr.isInteger() && (Math.abs(value) >= LARGE_REAL
+            || (value != 0.0 && Math.abs(value) < SMALL_REAL))) {
+          buf.append(largeReal(value));
+        } else {
+          buf.append(expr.isFraction() ? F.num(value).toString() : expr.toString());
+        }
+      } else if (expr.isComplex() || expr.isComplexNumeric()) {
+        // the imaginary part is a decimal number: 2+I is 2 + 1.0i
+        IExpr imaginary = expr.im();
+        text(expr.re(), format, buf);
+        buf.append(imaginary.isNegative() ? " - " : " + ");
+        double value = Math.abs(imaginary.evalf());
+        text(F.num(value), format, buf);
+        buf.append('i');
+      } else if (expr.isInfinity() || expr.isComplexInfinity()) {
+        buf.append('\u221E');
+      } else if (expr.isSymbol()) {
+        buf.append(((ISymbol) expr).getSymbolName().isEmpty() ? expr.toString()
+            : expr.isBuiltInSymbol() ? expr.toString() : ((ISymbol) expr).getSymbolName());
+      } else if (expr.isAST()) {
+        callText((IAST) expr, format, buf);
       } else {
         buf.append(expr.toString());
       }
+    }
+
+    /** An expression without a format of its own is written as a call. */
+    private static void callText(IAST ast, TextFormat format, StringBuilder buf) {
+      final boolean relaxed = EvalEngine.get().isRelaxedSyntax() && !ast.head().isAST();
+      text(ast.head(), format, buf);
+      buf.append(relaxed ? '(' : '[');
+      for (int i = 1; i < ast.size(); i++) {
+        if (i > 1) {
+          buf.append(", ");
+        }
+        text(ast.get(i), format, buf);
+      }
+      buf.append(relaxed ? ')' : ']');
     }
 
     /** From this value on a machine real is written without a power of ten. */
@@ -5892,7 +5838,11 @@ public final class StringFunctions {
           case ID.HoldForm:
           case ID.StandardForm:
           case ID.TraditionalForm:
-            IExpr result = engine.evaluate(F.unaryAST1(form, expr));
+            // the argument is already evaluated, or an Unevaluated one
+            IExpr result = engine.evaluate(F.unaryAST1(form, F.Unevaluated(expr)));
+            if (!result.isString()) {
+              result = engine.evaluate(F.unaryAST1(form, expr));
+            }
             if (result.isString()) {
               return result;
             }
