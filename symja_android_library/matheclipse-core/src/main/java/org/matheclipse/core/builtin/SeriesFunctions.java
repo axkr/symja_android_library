@@ -44,6 +44,7 @@ import org.matheclipse.core.reflection.system.rulesets.SeriesCoefficientRules;
 import org.matheclipse.core.series.BesselSeriesAtInfinity;
 import org.matheclipse.core.series.IndexedSumSeries;
 import com.google.common.base.Suppliers;
+import com.google.common.math.LongMath;
 import edu.jas.arith.BigRational;
 import edu.jas.poly.ExpVector;
 import edu.jas.poly.GenPolynomial;
@@ -2376,6 +2377,130 @@ public class SeriesFunctions {
     }
 
     /**
+     * The series of a product of <code>E^z</code> and <code>Gamma(a, z)</code> or
+     * <code>ExpIntegralE(m, z)</code>, or of <code>E^(-z)</code> and
+     * <code>ExpIntegralEi(z)</code>, with integers <code>a</code> and <code>m</code> where
+     * <code>z</code> is <code>c*x^k</code> at <code>Infinity</code> or <code>c/(x-x0)^k</code> at a
+     * finite <code>x0</code>. The exponential factors cancel:
+     * <code>E^z*ExpIntegralE(m, z) ~ Sum((-1)^j*Pochhammer(m, j)/z^(j+1))</code> (DLMF 8.20.2).
+     * Terms smaller than every power, like <code>I*Pi*E^z</code> for a negative <code>z</code>, are
+     * dropped. A further factor may be a power of <code>x-x0</code>.
+     *
+     * @return {@link F#NIL} if the product has not this form
+     */
+    private static @AllowNIL IExpr scaledExponentialIntegral(IAST times, IExpr x, IExpr x0, int n,
+        EvalEngine engine) {
+      final Predicate<IExpr> isIntegral = f -> (f.isAST(S.Gamma, 3) || f.isAST(S.ExpIntegralE, 3))
+          && f.first().isInteger() && !f.second().isFree(x)
+          || f.isAST(S.ExpIntegralEi, 2) && !f.first().isFree(x);
+      if (!x0.isInfinity() && x0.isDirectedInfinity() || !times.exists(isIntegral)) {
+        return F.NIL;
+      }
+      // t is 1/x at Infinity and x-x0 at a finite point
+      final ISymbol t = F.Dummy("t");
+      final IExpr product = engine.evaluate(
+          F.subst(times, x, x0.isInfinity() ? F.Power(t, F.CN1) : F.Plus(x0, t)));
+      if (!product.isTimes()) {
+        return F.NIL;
+      }
+      IExpr integral = F.NIL;
+      final IASTAppendable exponents = F.PlusAlloc(4);
+      final IASTAppendable factors = F.TimesAlloc(4);
+      for (IExpr factor : (IAST) product) {
+        if (factor.isAST(S.Gamma, 3) || factor.isAST(S.ExpIntegralE, 3)
+            || factor.isAST(S.ExpIntegralEi, 2)) {
+          if (integral.isPresent()) {
+            return F.NIL;
+          }
+          integral = factor;
+        } else if (factor.isPower() && factor.base().isE()) {
+          exponents.append(factor.exponent());
+        } else {
+          factors.append(factor);
+        }
+      }
+      if (integral.isNIL()) {
+        return F.NIL;
+      }
+      final boolean isEi = integral.isAST(S.ExpIntegralEi, 2);
+      final boolean isGamma = integral.isAST(S.Gamma, 3);
+      // Ei(u) is -E1(-u) up to a constant, Gamma(a, z) is z^a*E(1-a, z)
+      final IExpr z =
+          isEi ? engine.evaluate(F.Negate(integral.first())) : integral.second();
+      final int index = isEi ? 1
+          : F.isPresent(integral.first().toIntDefault())
+              ? isGamma ? 1 - integral.first().toIntDefault() : integral.first().toIntDefault()
+              : Config.INVALID_INT;
+      final IExpr constant =
+          engine.evaluate(F.Expand(F.Subtract(exponents.oneIdentity0(), z)));
+      if (F.isNotPresent(index) || Math.abs((long) index) > MAX_ASYMPTOTIC_TERMS
+          || !constant.isFree(t)) {
+        return F.NIL;
+      }
+      if (isGamma) {
+        factors.append(F.Power(z, F.ZZ(1 - index)));
+      }
+      final int[] exponent = new int[1];
+      final IExpr c = monomialCoefficient(z, t, exponent);
+      final long k = -(long) exponent[0];
+      final IExpr scale = monomialCoefficient(engine.evaluate(factors.oneIdentity1()), t, exponent);
+      final long shift = exponent[0];
+      if (c.isNIL() || scale.isNIL() || k < 1) {
+        return F.NIL;
+      }
+      // the term j has the order k*(j+1)+shift
+      final long first = k + shift;
+      final long end = Math.max(n + 1L, first + 1);
+      if (end - first > MAX_ASYMPTOTIC_TERMS || Math.abs(first) > Short.MAX_VALUE) {
+        return F.NIL;
+      }
+      final IASTAppendable coefficients = F.ListAlloc((int) (end - first));
+      IExpr coefficient = engine.evaluate(F.Times(isEi ? F.CN1 : F.C1, F.Exp(constant), scale,
+          F.Power(c, F.CN1)));
+      for (long order = first; order < end; order++) {
+        if ((order - first) % k != 0) {
+          coefficients.append(F.C0);
+          continue;
+        }
+        coefficients.append(coefficient);
+        final long j = (order - first) / k;
+        coefficient =
+            engine.evaluate(F.Times(F.CN1, F.ZZ(index + j), F.Power(c, F.CN1), coefficient));
+      }
+      return new ASTSeriesData(x, x0, coefficients, (int) first, (int) end, 1);
+    }
+
+    /**
+     * The coefficient <code>c</code> of <code>c*t^k</code> with an integer <code>k</code>.
+     *
+     * @param exponent <code>exponent[0]</code> is set to <code>k</code>
+     * @return {@link F#NIL} if <code>f</code> has not this form
+     */
+    private static @AllowNIL IExpr monomialCoefficient(IExpr f, IExpr t, int[] exponent) {
+      exponent[0] = 0;
+      final IAST factors = f.isTimes() ? (IAST) f : F.Times(f);
+      final IASTAppendable constants = F.TimesAlloc(factors.argSize());
+      long k = 0;
+      for (IExpr factor : factors) {
+        if (factor.isFree(t)) {
+          constants.append(factor);
+        } else if (factor.equals(t)) {
+          k++;
+        } else if (factor.isPower() && factor.base().equals(t)
+            && F.isPresent(factor.exponent().toIntDefault())) {
+          k += factor.exponent().toIntDefault();
+        } else {
+          return F.NIL;
+        }
+      }
+      if (Math.abs(k) > Short.MAX_VALUE) {
+        return F.NIL;
+      }
+      exponent[0] = (int) k;
+      return constants.oneIdentity1();
+    }
+
+    /**
      * Expansions at <code>Infinity</code> which the substitution <code>x -&gt; 1/x</code> can't
      * do: <code>ArcSinh(c*x)</code> and <code>ArcCosh(c*x)</code> have a logarithm in their
      * leading term, <code>ExpIntegralE(1, c*x)</code>, <code>Gamma(0, c*x)</code>,
@@ -2694,6 +2819,15 @@ public class SeriesFunctions {
             ? (x0.isInfinity() || x0.isNegativeInfinity())
             : x0.isDirectedInfinity();
         final int direction = seriesDirection(x0);
+
+        if (!leadingTermMode && currentExpr.isTimes()) {
+          IExpr exponentialIntegral =
+              scaledExponentialIntegral((IAST) currentExpr, x, x0, n, engine);
+          if (exponentialIntegral.isPresent()) {
+            currentExpr = exponentialIntegral;
+            continue;
+          }
+        }
 
         // Expand the eight Arc* heads at their branch points (returns a composite IExpr for the
         // logarithmic / complex branches).
@@ -3818,6 +3952,88 @@ public class SeriesFunctions {
     private static final ThreadLocal<java.util.Set<IExpr>> HOLONOMIC_GUARD =
         ThreadLocal.withInitial(java.util.HashSet::new);
 
+    /** Set while {@link #probe} evaluates. */
+    private static final ThreadLocal<Boolean> IS_PROBING = ThreadLocal.withInitial(() -> false);
+
+    /**
+     * <code>SeriesCoefficient(function, {x, x0, n})</code> for the terms of a series, in quiet mode: a
+     * negative order stays unevaluated if the function has a value at <code>x0</code>, which tells
+     * the series to use the derivatives.
+     */
+    public static IExpr probe(IExpr function, IExpr x, IExpr x0, IExpr n, EvalEngine engine) {
+      final boolean isProbing = IS_PROBING.get();
+      IS_PROBING.set(true);
+      try {
+        return engine.evalQuiet(F.SeriesCoefficient(function, F.list(x, x0, n)));
+      } finally {
+        IS_PROBING.set(isProbing);
+      }
+    }
+
+    /**
+     * The coefficient of an integer order <code>n</code>, which has no other rule: <code>0</code>
+     * for a negative <code>n</code> if the function has a value at <code>x0</code>, and the
+     * coefficient of order <code>-n</code> of <code>g</code> for an entire function <code>g</code>
+     * of <code>1/(x-x0)</code>, like <code>E^(1/x)</code>.
+     */
+    private static @AllowNIL IExpr laurentCoefficientOfOtherFunction(IExpr function, IExpr x,
+        IExpr x0, IExpr n, EvalEngine engine) {
+      if (!n.isInteger() || x0.isDirectedInfinity() || IS_PROBING.get()) {
+        return F.NIL;
+      }
+      if (!isSingularValue(engine.evalQuiet(F.subst(function, x, x0)), engine)) {
+        return n.isNegative() ? F.C0 : F.NIL;
+      }
+      final IExpr reciprocal =
+          engine.evalQuiet(F.subst(function, x, F.Plus(x0, F.Power(x, F.CN1))));
+      if (!isEntire(reciprocal, x)) {
+        return F.NIL;
+      }
+      if (n.isPositive()) {
+        return F.C0;
+      }
+      if (n.toIntDefault() < -MAX_LAURENT_ORDER) {
+        return F.NIL;
+      }
+      final IExpr coefficient = TimeLimits.evaluateOrNil(
+          F.SeriesCoefficient(reciprocal, F.list(x, F.C0, n.negate())),
+          MachineProfile.millis(SYMBOLIC_COEFFICIENT_MILLIS));
+      return coefficient.isFree(S.SeriesCoefficient, true) ? coefficient : F.NIL;
+    }
+
+    /**
+     * Whether <code>coefficient</code> has a value: no infinity or <code>Indeterminate</code>, and
+     * no power of <code>0</code>, like the <code>0^(-n)</code> of a function with a singularity at
+     * the expansion point.
+     */
+    private static boolean isDefinedCoefficient(IExpr coefficient) {
+      return coefficient.isSpecialsFree()
+          && coefficient.isFree(e -> e.isPower() && e.base().isZero(), true);
+    }
+
+    /**
+     * Test if <code>f</code> is built from <code>x</code> and constants by sums, products, positive
+     * integer powers, exponentials, <code>Sin, Cos, Sinh</code> and <code>Cosh</code>.
+     */
+    private static boolean isEntire(IExpr f, IExpr x) {
+      if (f.isFree(x)) {
+        return f.isSpecialsFree();
+      }
+      if (f.equals(x)) {
+        return true;
+      }
+      if (f.isPlus() || f.isTimes()) {
+        return ((IAST) f).forAll(t -> isEntire(t, x));
+      }
+      if (f.isPower()) {
+        return f.exponent().isInteger() ? f.exponent().isPositive() && isEntire(f.base(), x)
+            : (f.base().isE() || f.base().isRational() && f.base().isPositive())
+                && isEntire(f.exponent(), x);
+      }
+      return (f.isSin() || f.isCos() || f.isAST(S.Sinh, 2) || f.isAST(S.Cosh, 2))
+          && isEntire(f.first(), x);
+    }
+
     /**
      * Whether {@code spec} names a variable to expand in: either the variable itself, or a
      * <code>{x, x0, n}</code> list whose first element is one.
@@ -3840,6 +4056,18 @@ public class SeriesFunctions {
 
     /** Time budget of the series at a removable singularity of a derivative, in milliseconds. */
     private static final long REMOVABLE_SINGULARITY_MILLIS = 1000L;
+
+    /**
+     * Time budget of a coefficient which is computed from the ones of another function, in
+     * milliseconds.
+     */
+    private static final long SYMBOLIC_COEFFICIENT_MILLIS = 2000L;
+
+    /**
+     * The largest number of terms of an expanded product or power whose coefficients of a symbolic
+     * order are added.
+     */
+    private static final int MAX_EXPANDED_TERMS = 200;
 
     /** Time budget of {@link #polynomialMonomialCoefficient(IAST, EvalEngine)} in milliseconds. */
     private static final long MONOMIAL_COEFFICIENT_MILLIS = 2000L;
@@ -4401,7 +4629,11 @@ public class SeriesFunctions {
           }
           IExpr matched = matcher1().apply(ast);
           if (matched.isPresent()) {
-            return matched;
+            // the rule for Log(x) at x0 gives powers of 1/x0, which are no coefficients at 0
+            final IExpr coefficient = engine.evalQuiet(matched);
+            if (isDefinedCoefficient(coefficient)) {
+              return coefficient;
+            }
           }
           IExpr function = ast.arg1();
 
@@ -4432,6 +4664,7 @@ public class SeriesFunctions {
               && functionCoefficient.isFree(f -> f.isIndeterminate(), true)) {
             return functionCoefficient;
           }
+          return laurentCoefficientOfOtherFunction(function, x, x0, n, engine);
         }
       }
 
@@ -4500,13 +4733,23 @@ public class SeriesFunctions {
 
       IExpr temp = polynomialSeriesCoefficient(function, x, x0, n, ast, engine);
       if (temp.isPresent()) {
-        return temp;
+        return function.isPlus() && !n.isNumber()
+            ? withMergedPiecewise(engine.evaluate(temp), n, engine)
+            : temp;
       }
 
       // --- 1. Linearity over Plus Fast-Path ---
       if (function.isPlus()) {
         IAST plus = (IAST) function;
-        return engine.evaluate(plus.mapThread(F.SeriesCoefficient(F.Slot1, F.List(x, x0, n)), 1));
+        IExpr sum =
+            engine.evaluate(plus.mapThread(F.SeriesCoefficient(F.Slot1, F.List(x, x0, n)), 1));
+        return n.isNumber() ? sum : withMergedPiecewise(sum, n, engine);
+      }
+      if (!n.isNumber()) {
+        IExpr scaled = scaledCoefficient(function, x, x0, n, engine);
+        if (scaled.isPresent()) {
+          return scaled;
+        }
       }
 
       final IExpr point = x0;
@@ -4528,6 +4771,12 @@ public class SeriesFunctions {
       IExpr holonomicCoeff = holonomicSeriesCoefficient(function, x, x0, n, engine);
       if (holonomicCoeff.isPresent()) {
         return holonomicCoeff;
+      }
+      if (!n.isNumber()) {
+        IExpr expandedCoeff = expandedCoefficient(function, x, x0, n, engine);
+        if (expandedCoeff.isPresent()) {
+          return expandedCoeff;
+        }
       }
 
       // --- Series Multiplication (Cauchy Product) Fast-Path ---
@@ -4675,6 +4924,13 @@ public class SeriesFunctions {
                       F.Power(F.Times(c, F.Log(b)), n)), F.GreaterEqual(n, F.C0))), F.C0);
             } else if (linear[0].isZero() && linear[1].isOne()) {
               return expSeriesCoefficient(b, x0, n);
+            } else if (!n.isNumber()) {
+              final IExpr value =
+                  engine.evaluate(F.Power(b, F.Plus(linear[0], F.Times(linear[1], x0))));
+              return F.Piecewise(F.list(F.list(
+                  F.Times(value, F.Power(F.Factorial(n), F.CN1),
+                      F.Power(F.Times(linear[1], F.Log(b)), n)),
+                  F.GreaterEqual(n, F.C0))), F.C0);
             }
           }
         } else if (b.equals(exponent) && x0.isZero()) {
@@ -4693,6 +4949,300 @@ public class SeriesFunctions {
       }
 
       return taylorCoefficient(function, x, x0, n, engine);
+    }
+
+    /**
+     * The coefficient of <code>(x-x0)^n</code> for a symbolic <code>n</code> in
+     * <code>c*f(x)</code> from the one of <code>f(x)</code>, and in <code>f(a+b*x)</code> from the
+     * one of <code>f(x)</code> at <code>a+b*x0</code>.
+     *
+     * @return {@link F#NIL} if the function has another form or the coefficient of
+     *         <code>f(x)</code> isn't known
+     */
+    private static @AllowNIL IExpr scaledCoefficient(IExpr function, IExpr x, IExpr x0, IExpr n,
+        EvalEngine engine) {
+      if (function.isTimes()) {
+        final IAST times = (IAST) function;
+        final IASTAppendable constants = F.TimesAlloc(times.argSize());
+        final IASTAppendable rest = F.TimesAlloc(times.argSize());
+        times.filter(constants, rest, factor -> factor.isFree(x));
+        if (constants.argSize() > 0) {
+          return timesCoefficient(rest.oneIdentity1(), constants.oneIdentity1(), x, x0, n, engine);
+        }
+      }
+      if (function.isAST1() && function.head().isFree(x)) {
+        final IExpr[] linear = function.first().linear(x);
+        if (linear == null || linear[1].isZero() || linear[0].isZero() && linear[1].isOne()) {
+          return F.NIL;
+        }
+        // f(a+b*x) at x0 is f(y) at y0==a+b*x0 with y-y0==b*(x-x0)
+        final IExpr y0 = engine.evaluate(F.Plus(linear[0], F.Times(linear[1], x0)));
+        return timesCoefficient(F.unaryAST1(function.head(), x), F.Power(linear[1], n), x, y0, n,
+            engine);
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The coefficient of <code>(x-x0)^n</code> for a symbolic <code>n</code> in a product or power
+     * like <code>(E^x-1)^2</code> from the ones of the expanded terms.
+     *
+     * @return {@link F#NIL} if there is nothing to expand or the coefficient of a term isn't known
+     */
+    private static @AllowNIL IExpr expandedCoefficient(IExpr function, IExpr x, IExpr x0, IExpr n,
+        EvalEngine engine) {
+      if (function.isTimes() || function.isPower()) {
+        if (expandedTerms(function) > MAX_EXPANDED_TERMS) {
+          return F.NIL;
+        }
+        return TimeLimits.callOrNil(engine, () -> {
+          final IExpr expanded = engine.evaluate(F.Expand(function));
+          if (expanded.isPlus()) {
+            final IExpr sum = engine.evaluate(F.SeriesCoefficient(expanded, F.List(x, x0, n)));
+            return sum.isFree(S.SeriesCoefficient, true) ? sum : F.NIL;
+          }
+          return F.NIL;
+        }, MachineProfile.millis(SYMBOLIC_COEFFICIENT_MILLIS));
+      }
+      return F.NIL;
+    }
+
+    /**
+     * A bound for the number of terms of the expanded <code>expr</code>, at most
+     * {@link Long#MAX_VALUE}.
+     */
+    private static long expandedTerms(IExpr expr) {
+      if (expr.isPlus()) {
+        long sum = 0L;
+        for (IExpr term : (IAST) expr) {
+          sum = LongMath.saturatedAdd(sum, expandedTerms(term));
+        }
+        return sum;
+      }
+      if (expr.isTimes()) {
+        long product = 1L;
+        for (IExpr factor : (IAST) expr) {
+          product = LongMath.saturatedMultiply(product, expandedTerms(factor));
+        }
+        return product;
+      }
+      if (expr.isPower() && expr.exponent().isInteger()) {
+        final long terms = expandedTerms(expr.base());
+        if (terms > 1L) {
+          final int exponent = expr.exponent().toIntDefault();
+          if (F.isNotPresent(exponent) || Math.abs(exponent) > MAX_EXPANDED_TERMS
+              || terms > MAX_EXPANDED_TERMS) {
+            return Long.MAX_VALUE;
+          }
+          // the number of monomials of the degree exponent
+          final int degree = Math.abs(exponent);
+          return LongMath.binomial(degree + (int) terms - 1, degree);
+        }
+      }
+      return 1L;
+    }
+
+    /**
+     * The coefficient of <code>(x-x0)^n</code> in <code>function</code> times
+     * <code>factor</code>, which is free of <code>x</code>.
+     *
+     * @return {@link F#NIL} if the coefficient isn't known
+     */
+    private static @AllowNIL IExpr timesCoefficient(IExpr function, IExpr factor, IExpr x, IExpr x0,
+        IExpr n, EvalEngine engine) {
+      final IExpr coefficient =
+          engine.evaluate(F.SeriesCoefficient(function, F.List(x, x0, n)));
+      if (!coefficient.isFree(S.SeriesCoefficient, true) || !isDefinedCoefficient(coefficient)) {
+        return F.NIL;
+      }
+      final IAST cases = casesOrZero(coefficient);
+      if (cases.isNIL()) {
+        return engine.evaluate(F.Times(factor, coefficient));
+      }
+      final IASTAppendable result = F.ListAlloc(cases.argSize());
+      for (IExpr element : cases) {
+        final IExpr condition = element.second();
+        // c^n is c^k in the case n==k
+        final IExpr value = condition.isAST(S.Equal, 3) && condition.first().equals(n)
+            ? F.subst(factor, n, condition.second())
+            : factor;
+        result.append(
+            F.list(engine.evaluate(F.Times(value, element.first())), condition));
+      }
+      return F.Piecewise(result, F.C0);
+    }
+
+    /**
+     * The list <code>{{v1, c1}, {v2, c2},...}</code> of a <code>Piecewise</code> function which is
+     * <code>0</code> otherwise.
+     *
+     * @return {@link F#NIL} for other expressions
+     */
+    private static @AllowNIL IAST casesOrZero(IExpr expr) {
+      if (expr.isAST(S.Piecewise) && expr.argSize() >= 1 && expr.argSize() <= 2
+          && expr.first().isList() && (expr.argSize() == 1 || expr.second().isZero())
+          && ((IAST) expr.first()).forAll(element -> element.isList2())) {
+        return (IAST) expr.first();
+      }
+      return F.NIL;
+    }
+
+    /** The largest number of orders written as cases of their own when cases are combined. */
+    private static final int MAX_SINGLE_ORDERS = 10;
+
+    /**
+     * Write the <code>Piecewise</code> terms of a sum as one: the coefficient of
+     * <code>E^(2*x)+E^(5*x)</code> is <code>Piecewise({{(2^n+5^n)/n!, n&gt;=0}}, 0)</code>, the one
+     * of <code>(1+x)*E^x</code> is
+     * <code>Piecewise({{1, n==0}, {1/(-1+n)!+1/n!, n&gt;=1}}, 0)</code>. Terms with other conditions
+     * than <code>n==k, n&gt;k, n&gt;=k</code> for an integer <code>k</code> are only combined with
+     * those of the same condition.
+     */
+    private static IExpr withMergedPiecewise(IExpr sum, IExpr n, EvalEngine engine) {
+      if (!sum.isPlus()) {
+        return sum;
+      }
+      final Map<IExpr, IASTAppendable> values = new java.util.LinkedHashMap<IExpr, IASTAppendable>();
+      final IASTAppendable result = F.PlusAlloc(sum.argSize());
+      final IASTAppendable ordered = F.PlusAlloc(sum.argSize());
+      for (IExpr term : (IAST) sum) {
+        final IAST cases = casesOrZero(term);
+        if (cases.isPresent() && isOrderedCases(cases, n)) {
+          ordered.append(term);
+        } else if (cases.argSize() == 1) {
+          values.computeIfAbsent(cases.arg1().second(), c -> F.PlusAlloc(sum.argSize()))
+              .append(cases.arg1().first());
+        } else {
+          result.append(term);
+        }
+      }
+      if (ordered.argSize() > 1) {
+        final IExpr merged = mergedOrders(ordered, n, engine);
+        if (merged.isPresent()) {
+          result.append(merged);
+        } else {
+          result.appendArgs(ordered);
+        }
+      } else {
+        result.appendArgs(ordered);
+      }
+      if (values.size() + result.argSize() == sum.argSize()) {
+        return sum;
+      }
+      values.forEach((condition, plus) -> result
+          .append(F.Piecewise(F.list(F.list(sumOfValues(plus, engine), condition)), F.C0)));
+      return engine.evaluate(result.oneIdentity0());
+    }
+
+    /**
+     * The first integer <code>k</code> of the condition <code>n&gt;=k</code> or
+     * <code>n&gt;k-1</code>, or {@link Config#INVALID_INT}.
+     */
+    private static int firstOrder(IExpr condition, IExpr n) {
+      if ((condition.isAST(S.GreaterEqual, 3) || condition.isAST(S.Greater, 3))
+          && condition.first().equals(n) && condition.second().isInteger()) {
+        final int k = condition.second().toIntDefault();
+        return F.isPresent(k) && condition.isAST(S.Greater) ? k + 1 : k;
+      }
+      return Config.INVALID_INT;
+    }
+
+    /** The integer <code>k</code> of the condition <code>n==k</code>, or {@link Config#INVALID_INT}. */
+    private static int singleOrder(IExpr condition, IExpr n) {
+      return condition.isAST(S.Equal, 3) && condition.first().equals(n)
+          && condition.second().isInteger() ? condition.second().toIntDefault()
+              : Config.INVALID_INT;
+    }
+
+    /** Test for disjoint conditions <code>n==k</code> and at most one <code>n&gt;=k</code>. */
+    private static boolean isOrderedCases(IAST cases, IExpr n) {
+      final java.util.Set<Integer> single = new java.util.HashSet<Integer>();
+      int first = Config.INVALID_INT;
+      for (IExpr element : cases) {
+        final int k = singleOrder(element.second(), n);
+        if (F.isPresent(k)) {
+          if (!single.add(k)) {
+            return false;
+          }
+        } else if (F.isPresent(first) || F.isNotPresent(first = firstOrder(element.second(), n))) {
+          return false;
+        }
+      }
+      final int start = first;
+      return F.isNotPresent(start) || single.stream().allMatch(k -> k < start);
+    }
+
+    /**
+     * The sum of <code>Piecewise</code> functions whose conditions satisfy
+     * {@link #isOrderedCases(IAST, IExpr)} as one <code>Piecewise</code> function.
+     *
+     * @return {@link F#NIL} if none has a condition <code>n&gt;=k</code>, there are too many single
+     *         orders or a value isn't defined
+     */
+    private static @AllowNIL IExpr mergedOrders(IAST terms, IExpr n, EvalEngine engine) {
+      final java.util.TreeMap<Integer, IASTAppendable> single =
+          new java.util.TreeMap<Integer, IASTAppendable>();
+      final java.util.TreeMap<Integer, IASTAppendable> ranges =
+          new java.util.TreeMap<Integer, IASTAppendable>();
+      for (IExpr term : terms) {
+        for (IExpr element : casesOrZero(term)) {
+          final int k = singleOrder(element.second(), n);
+          (F.isPresent(k) ? single : ranges)
+              .computeIfAbsent(F.isPresent(k) ? k : firstOrder(element.second(), n),
+                  key -> F.PlusAlloc(4))
+              .append(element.first());
+        }
+      }
+      if (ranges.isEmpty()) {
+        return F.NIL;
+      }
+      int last = ranges.lastKey();
+      if ((long) last - ranges.firstKey() + single.size() > MAX_SINGLE_ORDERS) {
+        return F.NIL;
+      }
+      final java.util.TreeSet<Integer> orders = new java.util.TreeSet<Integer>(single.keySet());
+      for (int k = ranges.firstKey(); k < last; k++) {
+        orders.add(k);
+      }
+      while (orders.contains(last)) {
+        last++;
+      }
+      final IASTAppendable cases = F.ListAlloc(orders.size() + 1);
+      for (int k : orders) {
+        final IASTAppendable value = F.PlusAlloc(4);
+        if (single.containsKey(k)) {
+          value.appendArgs(single.get(k));
+        }
+        for (IAST range : ranges.headMap(k, true).values()) {
+          value.append(F.subst(range, n, F.ZZ(k)));
+        }
+        final IExpr coefficient = engine.evalQuiet(value);
+        if (!coefficient.isSpecialsFree()) {
+          return F.NIL;
+        }
+        if (k > last || !coefficient.isZero()) {
+          cases.append(F.list(coefficient, F.Equal(n, F.ZZ(k))));
+        }
+      }
+      final IASTAppendable all = F.PlusAlloc(terms.argSize());
+      ranges.values().forEach(all::appendArgs);
+      cases.append(F.list(sumOfValues(all, engine), F.GreaterEqual(n, F.ZZ(last))));
+      return F.Piecewise(cases, F.C0);
+    }
+
+    /** The sum of the terms, over a common denominator like <code>n!</code> if that is shorter. */
+    private static IExpr sumOfValues(IAST plus, EvalEngine engine) {
+      final IExpr sum = engine.evaluate(plus.oneIdentity0());
+      if (!sum.isPlus()) {
+        return sum;
+      }
+      final IExpr denominator = engine.evaluate(F.Denominator(sum.first()));
+      if (denominator.isNumber()) {
+        return sum;
+      }
+      final IExpr numerator = engine.evaluate(((IAST) sum).map(t -> F.Times(t, denominator), 1));
+      final IExpr quotient = engine.evaluate(F.Divide(numerator, denominator));
+      return quotient.leafCount() < sum.leafCount() ? quotient : sum;
     }
 
     /**

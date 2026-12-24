@@ -2800,9 +2800,9 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     // a removable singularity
     check("SeriesCoefficient(Sin(z)/z, {z,0,2})", //
         "-1/6");
-    // an essential singularity has no Laurent coefficients here
+    // an essential singularity: an entire function of 1/z
     check("SeriesCoefficient(E^(1/z), {z,0,0})", //
-        "SeriesCoefficient(E^(1/z),{z,0,0})");
+        "1");
     check("Residue(E^(1/z), {z,0})", //
         "1");
   }

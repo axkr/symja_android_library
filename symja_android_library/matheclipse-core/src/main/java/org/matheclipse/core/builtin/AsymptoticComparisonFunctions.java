@@ -191,7 +191,8 @@ public final class AsymptoticComparisonFunctions {
    * converges, <code>False</code> if it diverges. A rational function converges if the degree of
    * its denominator exceeds that of its numerator by at least 2, an alternating one
    * <code>(-1)^n r(n)</code> if <code>r</code> tends to <code>0</code>; otherwise the terms must
-   * tend to <code>0</code> and the ratio test decides. <code>x^n</code> converges for
+   * tend to <code>0</code> and the ratio test or the comparison with <code>1/n</code> decides.
+   * <code>x^n</code> converges for
    * <code>Abs(x) &lt; 1</code> and <code>1/n^p</code> for <code>Re(p) &gt; 1</code>.
    */
   private static final class SumConvergence extends AbstractFunctionEvaluator {
@@ -233,6 +234,15 @@ public final class AsymptoticComparisonFunctions {
           return S.False;
         }
       } else if (ratio.isInfinity()) {
+        return S.False;
+      }
+      // n*f tends to a number other than 0 or to an infinity: the terms have the same sign from
+      // some n on and aren't smaller than c/n
+      IExpr multiple = TimeLimits.callOrNil(engine,
+          () -> limit(F.Times(n, f), rule, F.NIL, engine), LIMIT_MILLIS);
+      if (multiple.isInfinity() || multiple.isNegativeInfinity() || multiple.isPresent()
+          && multiple.isNumericFunction() && multiple.isSpecialsFree()
+          && engine.evalQuiet(F.PossibleZeroQ(multiple)).isFalse()) {
         return S.False;
       }
       return F.NIL;

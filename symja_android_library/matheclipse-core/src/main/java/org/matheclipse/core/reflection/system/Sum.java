@@ -786,20 +786,51 @@ public class Sum extends ListFunctions.Table implements SumRules {
     // evaluates it for each value: a function of j whose definition has a sum over j of its own
     // would capture the variable. A summand written as a sum is still split into its terms.
     if (arg1.isAST() && !hasNumericIterators(ast)) {
-      arg1 = F.expand(arg1, false, false, false);
+      final IExpr expanded = F.expand(arg1, false, false, false);
+      if (expanded.isPlus() && !expanded.equals(arg1)) {
+        // the terms 1 and -1 of (1+2^(-k))^2-1 cancel: their sums are Infinity and -Infinity
+        final IExpr combined = engine.evaluate(expanded);
+        if (!combined.isPlus()) {
+          final IExpr sum = engine.evaluate(ast.setAtCopy(1, combined));
+          return hasUnevaluatedSum(sum, combined) ? F.NIL : sum;
+        }
+        arg1 = combined;
+      } else {
+        arg1 = expanded;
+      }
     }
     if (arg1.isPlus()) {
       // a sum is split into the sums of its terms only if all of them have a closed form: a sum
       // with a part which has none stays unevaluated as a whole with its summand as it is written,
       // Sum(k+g(k), {k,1,n}) isn't n*(1+n)/2+Sum(g(k), {k,1,n})
+      final boolean isSeries = forcedMethod == null && isInfiniteSeries(ast);
       IASTAppendable split = F.PlusAlloc(arg1.argSize());
+      IExpr infinity = F.NIL;
       for (IExpr term : (IAST) arg1) {
-        IExpr termSum = engine.evaluate(ast.setAtCopy(1, term));
-        if (hasUnevaluatedSum(termSum, term)) {
+        final IAST sum = ast.setAtCopy(1, term);
+        // the series of a single term may diverge where the whole one converges
+        IExpr termSum = isSeries ? engine.evalQuiet(sum) : engine.evaluate(sum);
+        if (isSeries && !termSum.isSpecialsFree()) {
+          termSum = engine.evaluate(sum);
+        }
+        final boolean isOpposite = termSum.isDirectedInfinity() && infinity.isPresent()
+            && !infinity.equals(termSum);
+        if (isOpposite || hasUnevaluatedSum(termSum, term)) {
           // the remaining terms are not summed: their sums would be dropped anyway
-          return telescopingSum((IAST) arg1, ast, forcedMethod, engine);
+          IExpr telescoping = telescopingSum((IAST) arg1, ast, forcedMethod, engine);
+          return telescoping.isPresent() || !isSeries ? telescoping
+              : seriesWithRationalPart((IAST) arg1, ast, engine);
+        }
+        if (termSum.isDirectedInfinity()) {
+          infinity = termSum;
         }
         split.append(termSum);
+      }
+      if (isSeries && infinity.isPresent() && split.argSize() > 1
+          && !engine.evalQuiet(split).isDirectedInfinity()) {
+        // Infinity-x/(-1+x) is no value of the sum of 1+x^k
+        // Sum does not converge.
+        return Errors.printMessage(S.Sum, "div", F.List(), engine);
       }
       return split;
     }
@@ -837,6 +868,153 @@ public class Sum extends ListFunctions.Table implements SumRules {
         MachineProfile.millis(DIVERGENCE_TEST_MILLIS));
     return condition.isPresent() && condition.isFree(S.SumConvergence, true)
         && engine.evalQuiet(F.Refine(condition, assumptions)).isFalse();
+  }
+
+  /** Test for <code>Sum(f, {k, a, Infinity})</code> or <code>Sum(f, {k, Infinity})</code>. */
+  private static boolean isInfiniteSeries(IAST sum) {
+    return sum.isAST2() && sum.arg2().isList() && sum.arg2().argSize() >= 2
+        && sum.arg2().argSize() <= 3 && sum.arg2().first().isSymbol()
+        && ((IAST) sum.arg2()).last().isInfinity();
+  }
+
+  /**
+   * An infinite series of several terms, some of which have no closed form of their own: the
+   * rational terms are summed together, because <code>1/k-1/(k+3)</code> converges, but
+   * <code>1/k</code> doesn't.
+   *
+   * @param plus the terms
+   * @param sum <code>Sum(f, {k, a, Infinity})</code>
+   * @return {@link F#NIL} if there is no closed form; <code>Sum::div</code> is printed if the series
+   *         is known to diverge
+   */
+  private static @AllowNIL IExpr seriesWithRationalPart(IAST plus, IAST sum, EvalEngine engine) {
+    final ISymbol k = (ISymbol) sum.arg2().first();
+    final IASTAppendable rational = F.PlusAlloc(plus.argSize());
+    final IASTAppendable others = F.PlusAlloc(plus.argSize());
+    for (IExpr term : plus) {
+      (isRationalFunction(term, k, engine) ? rational : others).append(term);
+    }
+    if (rational.argSize() > 1) {
+      if (hasPoleInRange(rational, k, sum.arg2(), engine)) {
+        // the pole of 1/(k-3)-1/(k-3)^2+... at k==3 may cancel in Together, but the term is undefined
+        // Sum does not converge.
+        return Errors.printMessage(S.Sum, "div", F.List(), engine);
+      }
+      final IExpr together = engine.evaluate(F.Together(rational));
+      final IASTAppendable result = F.PlusAlloc(others.argSize() + 1);
+      boolean isClosed = true;
+      if (!together.isZero()) {
+        // a polynomial, which diverges, would be split into its terms again
+        isClosed = !together.isPlus() && !isDivergentRational(together, k, engine)
+            && appendTermSum(result, together, sum, engine);
+      }
+      for (int i = 1; i < others.size() && isClosed; i++) {
+        isClosed = appendTermSum(result, others.get(i), sum, engine);
+      }
+      if (isClosed) {
+        return result.oneIdentity0();
+      }
+    }
+    if (!others.isEmpty()) {
+      // (1+2^k)^2/4^k has a closed form as 4^(-k)+2^(1-k)+1
+      final IExpr expanded = engine.evaluate(F.Expand(plus));
+      if (expanded.isPlus() && !expanded.equals(plus)) {
+        final IASTAppendable result = F.PlusAlloc(1);
+        if (appendTermSum(result, expanded, sum, engine)) {
+          return result.oneIdentity0();
+        }
+      }
+    }
+    // the convergence can't be decided for terms with an unevaluated product or sum
+    if (Errors.isHeard(S.Sum, "div", engine) && !engine.isNumericMode()
+        && plus.isFree(x -> (x.isAST(S.Product) || x.isAST(S.Sum)) && !x.isFree(k), false)) {
+      final IExpr diverges = TimeLimits.callOrNil(engine,
+          () -> F.booleSymbol(isDivergentSeries(plus, rational, others, k, engine)),
+          MachineProfile.millis(DIVERGENCE_TEST_MILLIS));
+      if (diverges.isTrue()) {
+        // Sum does not converge.
+        return Errors.printMessage(S.Sum, "div", F.List(), engine);
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * Whether one of the rational <code>terms</code> has a pole at an index of the infinite range
+   * <code>iterator</code>.
+   */
+  private static boolean hasPoleInRange(IAST terms, ISymbol k, IExpr iterator, EvalEngine engine) {
+    final IExpr from =
+        iterator.argSize() == 2 ? F.C1 : engine.evaluate(((IAST) iterator).arg2());
+    for (IExpr term : terms) {
+      IExpr denominator = engine.evaluate(F.Denominator(term));
+      if (denominator.isFree(k)) {
+        continue;
+      }
+      if (!from.isInteger()) {
+        // the indices are from, from+1, from+2,...
+        denominator = engine.evaluate(F.subst(denominator, k, F.Plus(from, k)));
+      }
+      if (hasIntegerRootFrom(denominator, k, from.isInteger() ? (IInteger) from : F.C0, engine)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether the infinite series of the rational function <code>f</code> of <code>k</code>, which
+   * isn't <code>0</code>, diverges: the degree of its denominator isn't larger than the one of its
+   * numerator by at least <code>2</code>.
+   */
+  private static boolean isDivergentRational(IExpr f, ISymbol k, EvalEngine engine) {
+    final int numerator = engine.evaluate(F.Exponent(F.Numerator(f), k)).toIntDefault();
+    final int denominator = engine.evaluate(F.Exponent(F.Denominator(f), k)).toIntDefault();
+    return F.isPresent(numerator) && F.isPresent(denominator)
+        && (long) denominator - numerator < 2L;
+  }
+
+  /**
+   * Whether the infinite series of <code>plus</code> diverges: one part of it diverges and the
+   * others converge, at least for some values of their parameters, or {@link S#SumConvergence}
+   * decides it for the whole summand, where divergent parts may cancel.
+   *
+   * @param rational the rational terms of <code>plus</code>, which are one part
+   * @param others the other terms
+   */
+  private static boolean isDivergentSeries(IAST plus, IAST rational, IAST others, ISymbol k,
+      EvalEngine engine) {
+    int divergent = 0;
+    boolean isDecided = true;
+    final IExpr together = engine.evaluate(F.Together(rational));
+    if (!together.isZero()) {
+      divergent += isDivergentRational(together, k, engine) ? 1 : 0;
+    }
+    for (int i = 1; i < others.size() && isDecided && divergent < 2; i++) {
+      final IExpr converges = engine.evalQuiet(F.binaryAST2(S.SumConvergence, others.get(i), k));
+      divergent += converges.isFalse() ? 1 : 0;
+      isDecided = converges.isFree(S.SumConvergence, true);
+    }
+    if (isDecided && divergent < 2) {
+      return divergent == 1;
+    }
+    return engine.evalQuiet(F.binaryAST2(S.SumConvergence, plus, k)).isFalse();
+  }
+
+  /**
+   * Append the sum of <code>term</code> over the iterator of <code>sum</code> to
+   * <code>result</code>.
+   *
+   * @return <code>false</code> if it has no finite closed form
+   */
+  private static boolean appendTermSum(IASTAppendable result, IExpr term, IAST sum,
+      EvalEngine engine) {
+    final IExpr termSum = engine.evalQuiet(sum.setAtCopy(1, term));
+    if (hasUnevaluatedSum(termSum, term) || !termSum.isSpecialsFree()) {
+      return false;
+    }
+    result.append(termSum);
+    return true;
   }
 
   /** A sum with one iterator whose summand is a difference <code>g(k)-g(k+s)</code>. */

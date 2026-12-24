@@ -408,6 +408,13 @@ public final class IndexedSumSeries {
     if (expr.isAST(S.QPochhammer, 4)) {
       return splitQPochhammer((IAST) expr);
     }
+    if (expr.isAST(S.QPochhammer, 3)) {
+      // Product(1 - a*q^i, {i, 0, Infinity}), where both arguments vanish
+      Split q = split(expr.second());
+      Split a = q == null ? null : split(expr.first());
+      return a != null && a.constant.isZero() && isPositiveOrder(a.bounds) && q.constant.isZero()
+          && isPositiveOrder(q.bounds) ? new Split(F.C1, a.bounds) : null;
+    }
     if (expr.isAST(S.Sum, 3) || expr.isAST(S.Product, 3)) {
       // the arguments of the outer sum are held: a finite sum isn't added yet
       IExpr value = engine.evaluate(expr);
@@ -664,11 +671,23 @@ public final class IndexedSumSeries {
     return engine.evaluate(F.ExpandAll(sum));
   }
 
-  /** Test if <code>p</code> is a polynomial in <code>t</code> with rational coefficients >= 0. */
+  /**
+   * Test if <code>p</code> is a polynomial in <code>t</code> whose coefficients are rational numbers
+   * <code>&gt;= 0</code>, or polynomials in the index of the enclosing sum or product which are
+   * <code>&gt;= 0</code> for all of its values, like <code>k</code> in <code>x^(j*k)</code>.
+   */
   private boolean hasNonNegativeCoefficients(IExpr p, ISymbol t) {
     IExpr coefficients = engine.evaluate(F.CoefficientList(p, t));
-    return coefficients.isList()
-        && ((IAST) coefficients).forAll(c -> c.isRational() && !c.isNegative());
+    return coefficients.isList() && ((IAST) coefficients)
+        .forAll(c -> c.isRational() ? !c.isNegative() : isAtLeastInOuterIndex(c, 0));
+  }
+
+  /**
+   * Test if <code>p</code>, which is free of the index {@link #k}, is at least <code>minimum</code>
+   * for all values of the index of the enclosing sum or product.
+   */
+  private boolean isAtLeastInOuterIndex(IExpr p, long minimum) {
+    return outer != null && !p.isRational() && outer.isAtLeast(p, minimum);
   }
 
   /** A function <code>f(c + u)</code> which is analytic at <code>c</code>. */
@@ -771,7 +790,9 @@ public final class IndexedSumSeries {
   /**
    * <code>Product(f, {j, j0, m})</code> if every factor <code>f</code> is nonzero at
    * <code>x = 0</code> for <code>j &gt;= j0</code>, <code>m</code> is free of <code>x</code> and
-   * the range isn't negative (<code>m &gt;= j0 - 1</code>).
+   * the range isn't negative (<code>m &gt;= j0 - 1</code>). The factors of an infinite product have
+   * to be <code>1</code> at <code>x = 0</code> and differ from it by an order which grows with
+   * <code>j</code>.
    */
   @Nullable
   private Split splitProduct(IAST product) {
@@ -785,8 +806,9 @@ public final class IndexedSumSeries {
         || !j0.isInteger() || !iterator.arg3().isFree(x)) {
       return null;
     }
+    final boolean infinite = iterator.arg3().isInfinity();
     long jFrom = j0.toLongDefault();
-    if (jFrom == Long.MIN_VALUE || !isAtLeast(iterator.arg3(), jFrom - 1)) {
+    if (jFrom == Long.MIN_VALUE || !infinite && !isAtLeast(iterator.arg3(), jFrom - 1)) {
       return null;
     }
     // a new symbol without a value, the index may have one
@@ -798,6 +820,10 @@ public final class IndexedSumSeries {
         || !factorAnalysis.isNonZero(factor.constant)) {
       return null;
     }
+    if (infinite && (!factor.constant.isOne() || factor.bounds.stream()
+        .anyMatch(bound -> factorAnalysis.firstIndexBeyond(bound, n + 1) == Long.MIN_VALUE))) {
+      return null;
+    }
     IExpr constant = F.C1;
     if (!factor.constant.isOne()) {
       constant = F.Product(factor.constant, F.list(j, j0, iterator.arg3()));
@@ -807,8 +833,14 @@ public final class IndexedSumSeries {
       }
       nonZeroProducts.add(constant);
     }
-    // the bounds of the factors depend on j
-    return new Split(constant, single(F.C1));
+    List<IExpr> bounds = new ArrayList<IExpr>(factor.bounds.size());
+    for (IExpr bound : factor.bounds) {
+      // a bound which doesn't decrease with j is the least for the first factor
+      bounds.add(factorAnalysis.isAtLeastFrom(bound, jFrom, 1)
+          ? engine.evaluate(F.subst(bound, j, j0))
+          : F.C1);
+    }
+    return new Split(constant, bounds);
   }
 
   /**
@@ -996,7 +1028,8 @@ public final class IndexedSumSeries {
    */
   private boolean isAtLeastFrom(IExpr p, long start, long minimum) {
     if (p.isFree(k)) {
-      return p.isRational() && !p.minus(F.ZZ(minimum)).isNegative();
+      return p.isRational() ? !p.minus(F.ZZ(minimum)).isNegative()
+          : isAtLeastInOuterIndex(p, minimum);
     }
     ISymbol t = F.Dummy("t");
     IExpr bound = lowerBound(p, start, t);

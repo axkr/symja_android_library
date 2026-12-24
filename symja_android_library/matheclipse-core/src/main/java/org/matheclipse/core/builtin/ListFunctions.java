@@ -11658,16 +11658,14 @@ public final class ListFunctions {
         result.append(
             padRecursive(origElement, dims, margins, padElements, depth + 1, isLeftArr, head));
       } else {
-        // The cycle of the padding is lined up with the far end: counted from the end of the list
-        // on the left, from its start on the right:
+        // The cycle of the padding runs on under the list, on both sides of it with a margin. Its
+        // last element meets the last one of the list for PadLeft, its first the first one for
+        // PadRight:
         // PadLeft[{a, b, c}, 9, {x, y}] is {y, x, y, x, y, x, a, b, c} and
-        // PadRight[{a, b, c}, 9, {x, y}] is {a, b, c, y, x, y, x, y, x}.
-        int cyclicIndex;
-        if (origIndex < 0) {
-          cyclicIndex = Math.floorMod(origIndex - origSize, padElements.length);
-        } else {
-          cyclicIndex = Math.floorMod(origIndex, padElements.length);
-        }
+        // PadRight[{a, b, c}, 9, {x, y}] is {a, b, c, y, x, y, x, y, x},
+        // PadLeft[{a, b, c}, 9, {x, y}, 2] is {y, x, y, x, a, b, c, x, y}.
+        final int cyclicIndex = Math.floorMod(currentIsLeft ? origIndex - origSize : origIndex,
+            padElements.length);
 
         result.append(buildPadding(dims, padElements, cyclicIndex, depth + 1, head));
       }

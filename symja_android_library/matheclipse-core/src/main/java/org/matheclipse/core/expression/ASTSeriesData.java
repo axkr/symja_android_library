@@ -12,6 +12,7 @@ import java.util.Optional;
 import org.hipparchus.util.ArithmeticUtils;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.basic.MachineProfile;
+import org.matheclipse.core.builtin.SeriesFunctions;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
@@ -1591,7 +1592,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     int maxProbe = Math.max(n, 0) + 10;
     int targetN = n;
     ISymbol power = F.Dummy("$$$n");
-    IExpr temp = engine.evalQuiet(F.SeriesCoefficient(function, F.list(x, x0, power)));
+    IExpr temp = SeriesFunctions.SeriesCoefficient.probe(function, x, x0, power, engine);
 
     if (temp.isPresent() && temp.isFree(S.SeriesCoefficient, true)) {
       boolean foundNonZero = false;
@@ -1622,7 +1623,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       ASTSeriesData ps = new ASTSeriesData(x, x0, startN, maxProbe + denominator, denominator);
 
       for (int i = startN; i <= Math.max(targetN, maxProbe); i++) {
-        temp = engine.evalQuiet(F.SeriesCoefficient(function, F.list(x, x0, F.ZZ(i))));
+        temp = SeriesFunctions.SeriesCoefficient.probe(function, x, x0, F.ZZ(i), engine);
 
         if (temp.isPresent() && temp.isFree(S.SeriesCoefficient, true)) {
           ps.setCoeff(i, temp);
