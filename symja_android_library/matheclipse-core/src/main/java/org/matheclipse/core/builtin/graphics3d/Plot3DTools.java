@@ -1,6 +1,8 @@
 package org.matheclipse.core.builtin.graphics3d;
 
 import java.util.List;
+import java.util.function.UnaryOperator;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -1684,37 +1686,22 @@ public final class Plot3DTools {
    * @param graphic a <code>Graphics3D</code>, possibly inside <code>Legended</code>
    */
   private static IExpr withSymmetricPlotRange(IExpr graphic) {
-    if (graphic.isAST(S.Legended) && graphic.argSize() >= 1) {
-      IExpr inner = withSymmetricPlotRange(graphic.first());
-      return inner == graphic.first() ? graphic : ((IAST) graphic).setAtCopy(1, inner);
-    }
-    if (!graphic.isAST(S.Graphics3D)) {
-      return graphic;
-    }
-    IAST g = (IAST) graphic;
-    for (int i = 2; i < g.size(); i++) {
-      IExpr option = g.get(i);
-      if (option.isRuleAST() && option.first() == S.PlotRange) {
-        IExpr value = option.second();
-        IExpr side = F.NIL;
-        if (value.isReal()) {
-          IReal r = ((IReal) value).abs();
-          if (!Double.isFinite(r.evalf()) || r.isZero()) {
-            return graphic;
-          }
-          // the number keeps the form it was given in
-          side = F.List(r.negate(), r);
-        } else if (value.isList2() && !value.first().isList() && !value.second().isList()) {
-          // a bare {min, max} is the range of each of the three axes
-          side = value;
-        }
-        if (side.isPresent()) {
-          return g.setAtCopy(i, F.Rule(S.PlotRange, F.List(side, side, side)));
-        }
-        return graphic;
+    return withPlotRange(graphic, Plot3DTools::symmetricPlotRange);
+  }
+
+  /** The box a number or a bare pair stands for, {@link F#NIL} for any other plot range. */
+  private static @AllowNIL IExpr symmetricPlotRange(IExpr plotRange) {
+    IExpr side = F.NIL;
+    if (plotRange.isReal()) {
+      IReal r = ((IReal) plotRange).abs();
+      if (Double.isFinite(r.evalf()) && !r.isZero()) {
+        side = F.List(r.negate(), r);
       }
+    } else if (plotRange.isList2() && !plotRange.first().isList()
+        && !plotRange.second().isList()) {
+      side = plotRange;
     }
-    return graphic;
+    return side.isPresent() ? F.List(side, side, side) : F.NIL;
   }
 
   /**
@@ -1724,9 +1711,27 @@ public final class Plot3DTools {
    * @param graphic a <code>Graphics3D</code>, possibly inside <code>Legended</code>
    */
   static IExpr withVerticalPlotRange(IExpr graphic, IExpr xRange, IExpr yRange) {
+    return withPlotRange(graphic, plotRange -> verticalPlotRange(plotRange, xRange, yRange));
+  }
+
+  /** The box a number stands for, {@link F#NIL} for any other plot range. */
+  private static @AllowNIL IExpr verticalPlotRange(IExpr plotRange, IExpr xRange, IExpr yRange) {
+    double r = plotRange.isList() ? Double.NaN : Math.abs(plotRange.evalfNaN());
+    return Double.isFinite(r) && r > 0.0
+        ? F.List(xRange, yRange, F.List(F.num(-r), F.num(r)))
+        : F.NIL;
+  }
+
+  /**
+   * The graphic with another value of its <code>PlotRange</code> option.
+   *
+   * @param graphic a <code>Graphics3D</code>, possibly inside <code>Legended</code>
+   * @param newRange the new value for the current one, or {@link F#NIL} to keep it
+   */
+  private static IExpr withPlotRange(IExpr graphic, UnaryOperator<IExpr> newRange) {
     if (graphic.isAST(S.Legended) && graphic.argSize() >= 1) {
-      return ((IAST) graphic).setAtCopy(1,
-          withVerticalPlotRange(graphic.first(), xRange, yRange));
+      IExpr inner = withPlotRange(graphic.first(), newRange);
+      return inner == graphic.first() ? graphic : ((IAST) graphic).setAtCopy(1, inner);
     }
     if (!graphic.isAST(S.Graphics3D)) {
       return graphic;
@@ -1735,11 +1740,8 @@ public final class Plot3DTools {
     for (int i = 2; i < g.size(); i++) {
       IExpr option = g.get(i);
       if (option.isRuleAST() && option.first() == S.PlotRange) {
-        double r = option.second().isList() ? Double.NaN : Math.abs(option.second().evalfNaN());
-        return Double.isFinite(r) && r > 0.0
-            ? g.setAtCopy(i,
-                F.Rule(S.PlotRange, F.List(xRange, yRange, F.List(F.num(-r), F.num(r)))))
-            : graphic;
+        IExpr range = newRange.apply(option.second());
+        return range.isPresent() ? g.setAtCopy(i, F.Rule(S.PlotRange, range)) : graphic;
       }
     }
     return graphic;

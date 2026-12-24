@@ -1,6 +1,5 @@
 package org.matheclipse.core.builtin.graphics;
 
-import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -21,9 +20,8 @@ public class ListLinePlot extends ListPlot {
     ast = withQuantityMagnitudes(withDatasetRows(ast), originalAST, engine);
     IExpr arg1 = ast.arg1();
     boolean empty = arg1.isEmptyList() && ast.topHead() == S.ListLinePlot;
-    if (!empty && !checkList(engine, arg1)) {
-      // `1` is not a list of numbers or pairs of numbers.
-      return Errors.printMessage(ast.topHead(), "lpn", F.List(arg1), engine);
+    if (!empty && !checkList(ast.topHead(), arg1, engine)) {
+      return F.NIL;
     }
     originalAST = withScalarPlotRange(originalAST, options, S.Automatic, engine);
     IExpr panels = plotLayoutPanels(arg1, originalAST, engine);

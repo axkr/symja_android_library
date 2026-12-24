@@ -178,8 +178,8 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
       arg1 = F.list(arg1);
       ast = ast.setAtCopy(1, arg1);
     }
-    if (!checkList(engine, arg1)) {
-      return Errors.printMessage(ast.topHead(), "lpn", F.List(arg1), engine);
+    if (!checkList(ast.topHead(), arg1, engine)) {
+      return F.NIL;
     }
     originalAST = withScalarPlotRange(originalAST, options, S.Automatic, engine);
     IExpr panels = plotLayoutPanels(arg1, originalAST, engine);
@@ -727,17 +727,17 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     return hasCurveLabels;
   }
 
-  protected static boolean checkList(final EvalEngine engine, IExpr arg1) {
-    if (arg1.isListOfLists()) {
-      IAST list = (IAST) arg1;
-      for (int i = 1; i < list.size(); i++) {
-        IExpr temp = list.get(i);
-        if (temp.isList()) {
-          if (temp.isEmpty()) {
-            return false;
-          }
-        }
-      }
+  /**
+   * Whether <code>data</code> can be plotted: a list of datasets must not contain an empty one.
+   *
+   * @param head the head of the plot, for the message
+   * @return <code>false</code> after printing the message <code>lpn</code>
+   */
+  protected static boolean checkList(ISymbol head, IExpr data, EvalEngine engine) {
+    if (data.isListOfLists() && ((IAST) data).exists(IExpr::isEmptyList)) {
+      // `1` is not a list of numbers or pairs of numbers.
+      Errors.printMessage(head, "lpn", F.List(data), engine);
+      return false;
     }
     return true;
   }
