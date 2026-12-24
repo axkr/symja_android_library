@@ -37,6 +37,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reflection.system.NDSolve.FirstODE;
 import org.matheclipse.core.reflection.system.NDSolve.FirstOrderSystem;
 import org.matheclipse.core.reflection.system.NDSolve.MethodSettings;
+import org.matheclipse.external.apfloat.ApfloatArrays;
 import org.matheclipse.external.apfloat.ApfloatTaylorModel;
 
 /**
@@ -864,7 +865,7 @@ final class NDSolveSwitching {
     for (int i = 0; i < state.length; i++) {
       state[i] = numbers.number(system.exactState[i]);
     }
-    choose(t.doubleValue(), machine(state), NOTHING, 0.0);
+    choose(t.doubleValue(), ApfloatArrays.doubleValues(state), NOTHING, 0.0);
     final int first = pieces.size();
     final double progress =
         1.0e-10 * Math.max(1.0, Math.abs(target.doubleValue() - t.doubleValue()));
@@ -896,16 +897,8 @@ final class NDSolveSwitching {
       fFired = watch.term;
       fFiredExit = watch.exit;
       fFiredOther = watch.other;
-      toNextValues(t.doubleValue(), machine(state));
+      toNextValues(t.doubleValue(), ApfloatArrays.doubleValues(state));
     }
-  }
-
-  private static double[] machine(Apfloat[] state) {
-    final double[] result = new double[state.length];
-    for (int i = 0; i < result.length; i++) {
-      result[i] = state[i].doubleValue();
-    }
-    return result;
   }
 
   /** The functions which are positive in the stretch with the current values. */

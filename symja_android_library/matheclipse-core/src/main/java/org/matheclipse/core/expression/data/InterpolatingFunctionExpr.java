@@ -1,7 +1,6 @@
 package org.matheclipse.core.expression.data;
 
 import java.util.function.IntFunction;
-import org.apfloat.Apfloat;
 import org.hipparchus.analysis.interpolation.FieldHermiteInterpolator;
 import org.hipparchus.ode.DenseOutputModel;
 import org.hipparchus.stat.regression.SimpleRegression;
@@ -942,8 +941,7 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     IExpr valueAt(IExpr x) {
       final ApfloatTaylorModel model = toData();
       if (x.isMachineNumber()) {
-        return F.num(model.valueAt(new Apfloat(x.evalf(), model.workingDigits()), component,
-            derivativeOrder).doubleValue());
+        return F.num(model.valueAt(x.evalf(), component, derivativeOrder));
       }
       final IExpr number = EvalEngine.get().evalN(x, model.workingDigits());
       if (!(number instanceof IReal)) {
@@ -953,8 +951,8 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
       if (x instanceof INum) {
         digits = Math.min(digits, ((INum) x).precision());
       }
-      return F.num(model.valueAt(((IReal) number).apfloatValue(), component, derivativeOrder)
-          .precision(digits));
+      return F.num(
+          model.valueAt(((IReal) number).apfloatValue(), component, derivativeOrder, digits));
     }
 
     @Override

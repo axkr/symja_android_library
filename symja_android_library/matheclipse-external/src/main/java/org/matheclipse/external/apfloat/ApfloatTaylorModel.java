@@ -87,6 +87,19 @@ public final class ApfloatTaylorModel implements Serializable {
     return sum;
   }
 
+  /** The derivative <code>order</code> of the component at the machine number <code>t</code>. */
+  public double valueAt(double t, int component, int order) {
+    return valueAt(new Apfloat(t, workingDigits), component, order).doubleValue();
+  }
+
+  /**
+   * The derivative <code>order</code> of the component at <code>t</code>, with <code>digits</code>
+   * digits.
+   */
+  public Apfloat valueAt(Apfloat t, int component, int order, long digits) {
+    return valueAt(t, component, order).precision(digits);
+  }
+
   /** The natural logarithm of the magnitude, which may be beyond the range of a machine number. */
   public static double logarithm(Apfloat x) {
     if (x.signum() == 0) {
