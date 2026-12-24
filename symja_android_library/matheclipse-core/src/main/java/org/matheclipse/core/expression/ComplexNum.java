@@ -49,7 +49,6 @@ import org.matheclipse.core.numerics.functions.FresnelIntegrals;
 import org.matheclipse.core.numerics.functions.HurwitzZetaKernel;
 import org.matheclipse.core.numerics.functions.GammaJS;
 import org.matheclipse.core.numerics.functions.HypergeometricJS;
-import org.matheclipse.core.numerics.functions.LegendreFunctions;
 import org.matheclipse.core.numerics.functions.PolyLog;
 import org.matheclipse.core.visit.IVisitor;
 import org.matheclipse.core.visit.IVisitorBoolean;
@@ -1801,26 +1800,6 @@ public class ComplexNum implements IComplexNum {
   @Override
   public long leafCountSimplify() {
     return 5;
-  }
-
-  @Override
-  public IExpr legendreP(IExpr z) {
-    return LegendreFunctions.legendreP(this, F.C0, 1, z);
-  }
-
-  @Override
-  public IExpr legendreP(IExpr m, IExpr z) {
-    return LegendreFunctions.legendreP(this, m, 1, z);
-  }
-
-  @Override
-  public IExpr legendreQ(IExpr z) {
-    return LegendreFunctions.legendreQ(this, F.C0, 1, z);
-  }
-
-  @Override
-  public IExpr legendreQ(IExpr m, IExpr z) {
-    return LegendreFunctions.legendreQ(this, m, 1, z);
   }
 
   @Override

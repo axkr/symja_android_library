@@ -51,7 +51,6 @@ import org.matheclipse.core.numerics.functions.PolyLog;
 import org.matheclipse.core.numerics.functions.TricomiU;
 import org.matheclipse.core.numerics.functions.ZetaJS;
 import org.matheclipse.core.numerics.functions.HypergeometricJS;
-import org.matheclipse.core.numerics.functions.LegendreFunctions;
 import org.matheclipse.core.visit.IVisitor;
 import org.matheclipse.core.visit.IVisitorBoolean;
 import org.matheclipse.core.visit.IVisitorInt;
@@ -2241,26 +2240,6 @@ public class Num implements INum {
   @Override
   public long leafCountSimplify() {
     return 2;
-  }
-
-  @Override
-  public IExpr legendreP(IExpr z) {
-    return LegendreFunctions.legendreP(this, F.C0, 1, z);
-  }
-
-  @Override
-  public IExpr legendreP(IExpr m, IExpr z) {
-    return LegendreFunctions.legendreP(this, m, 1, z);
-  }
-
-  @Override
-  public IExpr legendreQ(IExpr z) {
-    return LegendreFunctions.legendreQ(this, F.C0, 1, z);
-  }
-
-  @Override
-  public IExpr legendreQ(IExpr m, IExpr z) {
-    return LegendreFunctions.legendreQ(this, m, 1, z);
   }
 
   @Override

@@ -1,6 +1,9 @@
 package org.matheclipse.core.interfaces;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.expression.F;
+import org.matheclipse.core.numerics.functions.LegendreFunctions;
 
 /**
  * The IInexactNumber interface represents an inexact number in the system. It extends the INumber
@@ -38,6 +41,26 @@ public interface IInexactNumber extends INumber {
 
   @Override
   public IInexactNumber exp();
+
+  @Override
+  default @AllowNIL IExpr legendreP(IExpr z) {
+    return LegendreFunctions.legendreP(this, F.C0, 1, z);
+  }
+
+  @Override
+  default @AllowNIL IExpr legendreP(IExpr m, IExpr z) {
+    return LegendreFunctions.legendreP(this, m, 1, z);
+  }
+
+  @Override
+  default @AllowNIL IExpr legendreQ(IExpr z) {
+    return LegendreFunctions.legendreQ(this, F.C0, 1, z);
+  }
+
+  @Override
+  default @AllowNIL IExpr legendreQ(IExpr m, IExpr z) {
+    return LegendreFunctions.legendreQ(this, m, 1, z);
+  }
 
   @Override
   public IInexactNumber log();

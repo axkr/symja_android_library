@@ -51,7 +51,6 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
-import org.matheclipse.core.numerics.functions.LegendreFunctions;
 import org.matheclipse.core.visit.IVisitor;
 import org.matheclipse.core.visit.IVisitorBoolean;
 import org.matheclipse.core.visit.IVisitorInt;
@@ -2143,26 +2142,6 @@ public class ApcomplexNum implements IComplexNum {
   @Override
   public long leafCountSimplify() {
     return 5;
-  }
-
-  @Override
-  public IExpr legendreP(IExpr z) {
-    return LegendreFunctions.legendreP(this, F.C0, 1, z);
-  }
-
-  @Override
-  public IExpr legendreP(IExpr m, IExpr z) {
-    return LegendreFunctions.legendreP(this, m, 1, z);
-  }
-
-  @Override
-  public IExpr legendreQ(IExpr z) {
-    return LegendreFunctions.legendreQ(this, F.C0, 1, z);
-  }
-
-  @Override
-  public IExpr legendreQ(IExpr m, IExpr z) {
-    return LegendreFunctions.legendreQ(this, m, 1, z);
   }
 
   @Override

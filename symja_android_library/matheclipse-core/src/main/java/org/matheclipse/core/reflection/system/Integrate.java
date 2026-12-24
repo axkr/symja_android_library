@@ -45,6 +45,7 @@ import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.generic.PowerTimesFunction;
 import org.matheclipse.core.integrate.AntiderivativeCheck;
+import org.matheclipse.core.integrate.BesselAngleIntegration;
 import org.matheclipse.core.integrate.ChebyshevIntegration;
 import org.matheclipse.core.integrate.DerivativeDivides;
 import org.matheclipse.core.integrate.DiffUnderIntegral;
@@ -459,10 +460,123 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     }
     final IExpr inRange = IAssumptions.withExtended(assumptions.oneIdentity(S.True), engine,
         () -> engine.evaluateNIL(integral));
-    return inRange.isPresent()
-        && inRange.isFree(x -> x.isAST(S.Integrate) || x.isConditionalExpression(), true)
-            ? inRange
-            : value;
+    if (inRange.isNIL() || !inRange.isFreeAST(S.Integrate)) {
+      return value;
+    }
+    if (inRange.isFree(IExpr::isConditionalExpression, true)) {
+      return inRange;
+    }
+    if (inRange.isConditionalExpression()
+        && inRange.first().isFree(IExpr::isConditionalExpression, true)) {
+      // a condition on the parameters alone holds for the outer integrals too
+      final IExpr condition =
+          IAssumptions.withExtended(assumptions.oneIdentity(S.True), engine, () -> {
+            IExpr c = withoutPositiveFactors(inRange.second(), engine);
+            for (int i = position - 1; i >= 2 && c.isPresent(); i--) {
+              c = onWholeRange(c, engine.evalQuiet(ranges.get(i)), engine);
+            }
+            return c;
+          });
+      if (condition.isPresent()) {
+        return F.ConditionalExpression(inRange.first(), condition);
+      }
+    }
+    return value;
+  }
+
+  /**
+   * A relation <code>c*u>0</code> (or with <code><, >=, <=</code>) with a factor <code>c</code>
+   * which is positive under the assumptions in force as <code>u>0</code>. In a conjunction every
+   * relation is rewritten.
+   */
+  private static IExpr withoutPositiveFactors(IExpr condition, EvalEngine engine) {
+    if (condition.isAnd()) {
+      return engine.evaluate(((IAST) condition).map(c -> withoutPositiveFactors(c, engine)));
+    }
+    if (!condition.isAST2() || !condition.second().isZero() || !condition.first().isTimes()
+        || !(condition.isAST(S.Greater) || condition.isAST(S.GreaterEqual)
+            || condition.isAST(S.Less) || condition.isAST(S.LessEqual))) {
+      return condition;
+    }
+    final IAST rest = ((IAST) condition.first())
+        .removeIf(factor -> holds(F.Greater(factor, F.C0), engine));
+    return rest.argSize() == condition.first().argSize() ? condition
+        : engine.evaluate(((IAST) condition).setAtCopy(1, rest.oneIdentity1()));
+  }
+
+  /**
+   * The condition under which <code>condition</code> holds for every value of the variable of
+   * <code>range</code>. A relation which is linear in the variable, such as <code>x+Re(c)>0</code>,
+   * holds on the whole range if it holds at that end where it is weakest.
+   *
+   * @return {@link F#NIL} if the condition depends on the variable in another way
+   */
+  private static @AllowNIL IExpr onWholeRange(IExpr condition, IExpr range, EvalEngine engine) {
+    final IExpr x = range.isList() ? range.first() : range;
+    if (condition.isFree(x, true)) {
+      return condition;
+    }
+    if (condition.isAnd()) {
+      final IASTAppendable result = F.ast(S.And);
+      for (IExpr part : (IAST) condition) {
+        final IExpr c = onWholeRange(part, range, engine);
+        if (c.isNIL()) {
+          return F.NIL;
+        }
+        result.append(c);
+      }
+      return engine.evaluate(result);
+    }
+    final boolean greater =
+        condition.isAST(S.Greater, 3) || condition.isAST(S.GreaterEqual, 3);
+    if (!range.isList3() || !x.isVariable()
+        || !(greater || condition.isAST(S.Less, 3) || condition.isAST(S.LessEqual, 3))) {
+      return F.NIL;
+    }
+    final IExpr[] linear =
+        engine.evaluate(F.Subtract(condition.first(), condition.second())).linear(x);
+    if (linear == null || !linear[0].isFree(x, true) || !linear[1].isReal()) {
+      return F.NIL;
+    }
+    final IExpr from = range.second();
+    final IExpr to = ((IAST) range).arg3();
+    final boolean ascending = holds(F.LessEqual(from, to), engine);
+    if (!ascending && !holds(F.GreaterEqual(from, to), engine)) {
+      return F.NIL;
+    }
+    final boolean atLowerEnd = linear[1].isPositive() == greater;
+    final IExpr end = atLowerEnd == ascending ? from : to;
+    return end.isDirectedInfinity() ? F.NIL : engine.evaluate(F.subst(condition, x, end));
+  }
+
+  /** The conjunction of two conditions, without the one which follows from the other. */
+  private static IExpr bothConditions(IExpr first, IExpr second, EvalEngine engine) {
+    if (follows(second, first, engine)) {
+      return first;
+    }
+    if (follows(first, second, engine)) {
+      return second;
+    }
+    return F.And(first, second);
+  }
+
+  /** Whether <code>condition</code> is known to hold if <code>assumption</code> does. */
+  private static boolean follows(IExpr condition, IExpr assumption, EvalEngine engine) {
+    if (IAssumptions.withExtended(assumption, engine, () -> holds(condition, engine))) {
+      return true;
+    }
+    if (condition.isOr()) {
+      // u∉Reals||c holds if c holds for every real u
+      final int index = ((IAST) condition)
+          .indexOf(c -> c.isAST(S.NotElement, 3) && c.second() == S.Reals && c.first().isVariable());
+      if (index > 0) {
+        final IExpr u = condition.getAt(index).first();
+        final IExpr real = engine.evaluate(F.subst(assumption, F.Re(u), u));
+        return follows(((IAST) condition).removeAtCopy(index).oneIdentity(S.False),
+            F.And(F.Element(u, S.Reals), real), engine);
+      }
+    }
+    return false;
   }
 
   /**
@@ -1248,7 +1362,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             return F.NIL;
           }
           if (value.isAST(S.ConditionalExpression, 3)) {
-            return F.ConditionalExpression(value.first(), F.And(condition, value.second()));
+            return F.ConditionalExpression(value.first(),
+                bothConditions(condition, value.second(), engine));
           }
           return F.ConditionalExpression(value, condition);
         }
@@ -1412,6 +1527,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
                 engine);
             if (periodic.isPresent()) {
               return periodic;
+            }
+            // Integrate(Cos(k*Cos(x)), {x,0,Pi}) - Bessel's integrals over quarter periods
+            IExpr angle = BesselAngleIntegration.integrate(arg1, xList.arg1(), xList.arg2(),
+                xList.arg3(), engine);
+            if (angle.isPresent()) {
+              return angle;
             }
           }
           IAST realParameters = F.CEmptyList;
@@ -4521,7 +4642,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (value.isConditionalExpression()) {
       // one condition: both have to hold
       return engine.evaluate(
-          F.ConditionalExpression(value.first(), F.And(condition, value.second())));
+          F.ConditionalExpression(value.first(),
+              bothConditions(condition, value.second(), engine)));
     }
     return F.ConditionalExpression(value, condition);
   }
