@@ -11,6 +11,7 @@ import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -129,6 +130,8 @@ public final class ArrayFilterFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       final IExpr function = ast.arg1();
+      final SparseArrayExpr sparse =
+          ast.arg2() instanceof SparseArrayExpr ? (SparseArrayExpr) ast.arg2() : null;
       int[] radii;
       int rank;
       if (ast.arg3().isList()) {
@@ -143,12 +146,19 @@ public final class ArrayFilterFunctions {
         }
       } else {
         int r = ast.arg3().toIntDefault();
-        if (r < 0 || !ast.arg2().isList()) {
+        if (r < 0 || !(ast.arg2().isList() || sparse != null)) {
           return F.NIL;
         }
-        rank = LinearAlgebraUtil.dimensions((IAST) ast.arg2()).size();
+        rank = sparse != null ? sparse.getDimension().length
+            : LinearAlgebraUtil.dimensions((IAST) ast.arg2()).size();
         radii = new int[rank];
         java.util.Arrays.fill(radii, r);
+      }
+      if (sparse != null) {
+        final SparseArrayExpr result = rank != sparse.getDimension().length ? null
+            : sparse.filterBlocks(radii,
+                block -> engine.evaluate(F.unaryAST1(function, block)));
+        return result != null ? result : SparseArrayExpr.evalNormal(ast, true, engine);
       }
       FlatArray array = FlatArray.of(ast.arg2(), rank);
       if (array == null) {

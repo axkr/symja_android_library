@@ -164,9 +164,14 @@ public class TrieNode<S, T> implements Entry<S, T>, Serializable {
 
     int childCount = (children == null ? 0 : children.size());
 
-    // When there are no children, remove this node from it's parent.
+    // When there are no children, remove this node from it's parent. A parent which only was a
+    // branch to this node is removed too: an iteration would end at a branch without children.
     if (childCount == 0) {
-      parent.children.remove(sequencer.hashOf(sequence, start));
+      TrieNode<S, T> node = this;
+      while (node.parent != null && node.value == null && !node.hasChildren()) {
+        node.parent.children.remove(sequencer.hashOf(node.sequence, node.start));
+        node = node.parent;
+      }
     }
     // With one child, become the child!
     else if (childCount == 1) {

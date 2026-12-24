@@ -34,7 +34,6 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IArraySymbol;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
-import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IReal;
@@ -208,108 +207,76 @@ public class TensorFunctions {
   }
 
   private static final class ArrayReduce extends AbstractEvaluator {
-    private @AllowNIL IExpr arrayReduce(IExpr f, ITensorAccess array, int[] levels, EvalEngine engine) {
-      ITensorAccess currentArray = array;
-      Arrays.sort(levels);
-      IntList dimensions = LinearAlgebraUtil.dimensions(array, S.List, Integer.MAX_VALUE, false);
-      int iDepth = dimensions.size();
-      int length = levels.length;
-
-      for (int i = length - 1; i >= 0; i--) {
-        int level = levels[i];
-        currentArray = arrayReduce(f, currentArray, dimensions, level, engine, i == 0);
-        if (currentArray.isNIL()) {
-          return F.NIL;
-        }
-        dimensions = LinearAlgebraUtil.dimensions(currentArray, S.List, --iDepth, false);
-        dimensions = dimensions.subList(0, iDepth);
-      }
-      return currentArray;
-    }
-
     /**
-     * Reduce {@code array} along {@code level} by rotating that level outermost, applying {@code f}
-     * to each slice and rotating back.
+     * Reduce a sparse array, with one evaluation of <code>f</code> for all the vectors which only
+     * have default values.
      *
-     * @param dimensions the dimensions of the array, or <code>null</code> to compute them here
-     * @param doMap apply {@code f} to each slice; otherwise flatten the slices together
-     * @return the reduced array, or {@link F#NIL} if a sub-evaluation did not produce one
+     * @return {@link F#NIL} if a value of <code>f</code> isn't an element or if no level is left
      */
-    private ITensorAccess arrayReduce(IExpr f, ITensorAccess array, IntList dimensions, int level,
-        EvalEngine engine, boolean doMap) {
-      int iDepth = dimensions == null ? LinearAlgebraUtil.arrayDepth(array) : dimensions.size();
-      IAST range = IAST.range(iDepth + 1);
-      IAST rotateRight = range.rotateRight(F.NIL, level);
-      if (dimensions == null) {
-        dimensions = LinearAlgebraUtil.dimensions(array, S.List, iDepth, false);
-      }
-      IExpr transposed = LinearAlgebra.transpose(array, rotateRight, dimensions, x -> x,
-          F.Transpose(array, rotateRight), engine);
-      if (transposed.isNIL()) {
-        // transpose already reported why; do not carry a NIL into the map below
-        return F.NIL;
-      }
-      IExpr normalized = ((ITensorAccess) transposed).normal(false);
-      if (!normalized.isAST()) {
-        return F.NIL;
-      }
-      IAST reduced = (IAST) normalized;
-      if (doMap) {
-        IExpr temp = F.Map(f, reduced, F.List(F.ZZ(iDepth - 1))).eval(engine);
-        if (temp.isAST()) {
-          reduced = (IAST) temp;
-        } else {
-          return F.NIL;
-        }
-      } else {
-        // flatten lists
-        VisitorLevelSpecification levelSpec =
-            new VisitorLevelSpecification(x -> F.Apply(S.Sequence, x), iDepth - 1, false);
-        IExpr flattened = reduced.accept(levelSpec);
-        if (!flattened.isAST()) {
-          return F.NIL;
-        }
-        reduced = (IAST) flattened;
-      }
-      if (level == 1) {
-        return reduced;
-      }
-      IAST rotateLeft = IAST.range(iDepth).rotateLeft(F.NIL, level - 1);
-      dimensions = LinearAlgebraUtil.dimensions(reduced, S.List, Integer.MAX_VALUE, false);
-      if (dimensions.size() < iDepth - 1) {
-        // if the dimensions are less than the depth, we can not rotate
-        return F.NIL;
-      }
-      dimensions = dimensions.subList(0, iDepth - 1);
-
-      return (IAST) LinearAlgebra.transpose(reduced, rotateLeft, dimensions, x -> x,
-          F.Transpose(reduced, rotateLeft), engine);
+    private static @AllowNIL IExpr reduceSparse(IExpr f, SparseArrayExpr array, int[] levels,
+        EvalEngine engine) {
+      final SparseArrayExpr reduced =
+          array.reduceLevels(levels, list -> engine.evaluate(F.unaryAST1(f, list)));
+      return reduced != null ? reduced.normal(false) : F.NIL;
     }
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr arg2 = ast.arg2();
-      if (arg2.isList() || arg2.isSparseArray()) {
-        final IExpr f = ast.arg1();
-        ITensorAccess tensor = (ITensorAccess) ast.arg2();
-        final IntList dims = LinearAlgebraUtil.dimensions(tensor, S.List);
-        IExpr arg3 = ast.arg3();
-        if (arg3.isList()) {
-          int[] ni = Validate.checkListOfInts(ast, arg3, 1, dims.size(), engine);
-          if (ni == null) {
-            return F.NIL;
-          }
-          return arrayReduce(f, tensor, ni, engine);
+      final IExpr array = ast.arg2();
+      if (!array.isList() && !array.isSparseArray()) {
+        return F.NIL;
+      }
+      final IExpr f = ast.arg1();
+      final IntList dimensions = LinearAlgebraUtil.dimensions((ITensorAccess) array, S.List);
+      final int depth = dimensions.size();
+      final IExpr arg3 = ast.arg3();
+      final int[] levels;
+      if (arg3.isList()) {
+        if (arg3.isEmptyList()) {
+          // no level is reduced: f of every element
+          return F.Map(f, array.normal(false), F.list(F.ZZ(depth)));
         }
-        int n = arg3.toIntDefault();
-        if (F.isPresent(n) && n > 0) {
-          if (n == 1 && dims.size() == 1) {
-            return tensor;
-          }
-          return arrayReduce(f, tensor, null, n, engine, true);
+        final int[] list = Validate.checkListOfInts(ast, arg3, 1, depth, engine);
+        if (list == null) {
+          return F.NIL;
+        }
+        levels = Arrays.stream(list).distinct().toArray();
+      } else {
+        levels = new int[] {arg3.toIntDefault()};
+        if (levels[0] < 1 || levels[0] > depth) {
+          return F.NIL;
         }
       }
-      return F.NIL;
+      if (array instanceof SparseArrayExpr) {
+        final IExpr reduced = reduceSparse(f, (SparseArrayExpr) array, levels, engine);
+        if (reduced.isPresent()) {
+          return reduced;
+        }
+      }
+      // the elements at the levels become lists at the last level, in the order of the levels
+      final IASTAppendable groups = F.ListAlloc(depth);
+      for (int i = 1; i <= depth; i++) {
+        final int level = i;
+        if (Arrays.stream(levels).noneMatch(x -> x == level)) {
+          groups.append(F.list(F.ZZ(i)));
+        }
+      }
+      final int otherLevels = groups.argSize();
+      if (otherLevels > 0 && dimensions.contains(0)) {
+        // nested lists without elements don't show the dimensions of the result
+        return F.NIL;
+      }
+      groups.append(F.mapRange(0, levels.length, i -> F.ZZ(levels[i])));
+      final IExpr lists = engine.evaluate(F.Flatten(array, groups));
+      if (!lists.isList() && !lists.isSparseArray()) {
+        return F.NIL;
+      }
+      if (otherLevels == 0) {
+        return F.unaryAST1(f, lists);
+      }
+      return F.Map(f, lists instanceof SparseArrayExpr
+          ? ((SparseArrayExpr) lists).nestedParts(otherLevels)
+          : lists, F.list(F.ZZ(otherLevels)));
     }
 
     @Override
@@ -407,8 +374,17 @@ public class TensorFunctions {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (arg1 instanceof SparseArrayExpr) {
+        final int[] newDimension = dimensions(ast.arg2());
+        if (newDimension != null && newDimension.length > 0) {
+          final SparseArrayExpr reshaped = ((SparseArrayExpr) arg1).reshape(newDimension,
+              ast.isAST3() ? ast.arg3() : F.C0);
+          if (reshaped != null) {
+            return reshaped;
+          }
+        }
+      }
       if (!arg1.isList()) {
-        // TODO "native" implementation for SparseArray
         arg1 = arg1.normal(false);
       }
       if (!arg1.isList()) {
@@ -777,46 +753,8 @@ public class TensorFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
-      if (ast.argSize() >= 2 && ast.exists(IExpr::isSparseArray)
-          && ast.forAll(x -> x.isSparseArray() || (x.isList() && x.isMatrix(false) != null))) {
-        // the lists of a product with a sparse matrix are sparse matrices too
-        final IASTMutable factors = ast.copy();
-        for (int i = 1; i < ast.size(); i++) {
-          if (ast.get(i).isList()) {
-            final IExpr factor = org.matheclipse.core.expression.data.SparseArrayExpr
-                .newDenseList((IAST) ast.get(i), F.C0);
-            if (factor != null) {
-              factors.set(i, factor);
-            }
-          }
-        }
-        ast = factors;
-      }
-      if (ast.argSize() >= 2 && ast.forAll(
-          x -> x instanceof org.matheclipse.core.expression.data.SparseArrayExpr)) {
-        // sparse matrices: the products of the stored entries only
-        long rows = 1L;
-        long columns = 1L;
-        for (int i = 1; i < ast.size(); i++) {
-          int[] d = ((org.matheclipse.core.expression.data.SparseArrayExpr) ast.get(i))
-              .getDimension();
-          if (d.length == 2) {
-            rows *= d[0];
-            columns *= d[1];
-            if (rows > Integer.MAX_VALUE || columns > Integer.MAX_VALUE) {
-              // neither a sparse nor a dense array has that many rows or columns
-              return Errors.printMessage(S.KroneckerProduct, "error",
-                  F.list(F.$str("The product has more rows or columns than an array can hold.")),
-                  engine);
-            }
-          }
-        }
-        org.matheclipse.core.expression.data.SparseArrayExpr product =
-            (org.matheclipse.core.expression.data.SparseArrayExpr) ast.arg1();
-        for (int i = 2; i < ast.size() && product != null; i++) {
-          product = org.matheclipse.core.expression.data.SparseArrayExpr.kroneckerProduct(product,
-              (org.matheclipse.core.expression.data.SparseArrayExpr) ast.get(i), engine);
-        }
+      if (ast.argSize() >= 2 && ast.exists(IExpr::isSparseArray)) {
+        final IExpr product = sparseProduct(ast, engine);
         if (product != null) {
           return product;
         }
@@ -824,10 +762,9 @@ public class TensorFunctions {
       if (ast.exists(x -> x.isSparseArray())) {
         // sparse when a factor is sparse
         IExpr dense =
-            org.matheclipse.core.expression.data.SparseArrayExpr.evalNormal(ast, false, engine);
+            SparseArrayExpr.evalNormal(ast, false, engine);
         if (dense.isList()) {
-          IExpr sparse =
-              org.matheclipse.core.expression.data.SparseArrayExpr.newDenseList((IAST) dense, F.C0);
+          IExpr sparse = SparseArrayExpr.newDenseList((IAST) dense, F.C0);
           return sparse != null ? sparse : dense;
         }
         return dense;
@@ -865,6 +802,122 @@ public class TensorFunctions {
     }
 
     /**
+     * The product of sparse arrays and lists: the products of the stored elements only.
+     *
+     * @return <code>null</code> if a factor isn't a full array or has another default value than 0
+     *         and {@link F#NIL} if the product is too large, which is reported
+     */
+    private static @AllowNIL IExpr sparseProduct(IAST ast, EvalEngine engine) {
+      SparseArrayExpr product = null;
+      for (int i = 1; i < ast.size(); i++) {
+        final IExpr arg = ast.get(i);
+        // the lists of a product with a sparse array are sparse arrays too
+        final SparseArrayExpr factor = arg instanceof SparseArrayExpr ? (SparseArrayExpr) arg
+            : arg.isList() ? SparseArrayExpr.newDenseList((IAST) arg, F.C0) : null;
+        if (factor == null || (ast.argSize() > 2 && i < ast.argSize()
+            && factor.getDimension().length > 2)) {
+          return null;
+        }
+        if (product == null) {
+          product = factor;
+          continue;
+        }
+        final int ra = product.getDimension().length;
+        final int rb = factor.getDimension().length;
+        final Layout layout = Layout.of(product.getDimension(), factor.getDimension());
+        if (layout == null
+            || Arrays.stream(layout.dimension).anyMatch(n -> n > Integer.MAX_VALUE)) {
+          // neither a sparse nor a dense array has that many rows or columns
+          return Errors.printMessage(S.KroneckerProduct, "error",
+              F.list(F.$str("The product has more rows or columns than an array can hold.")),
+              engine);
+        }
+        final int r = layout.stride.length;
+        product = SparseArrayExpr.kroneckerProduct(product, factor,
+            Arrays.stream(layout.dimension).mapToInt(n -> (int) n).toArray(),
+            Arrays.copyOf(layout.stride, ra), Arrays.copyOfRange(layout.stride, r - rb, r),
+            engine);
+        if (product == null) {
+          return null;
+        }
+      }
+      return product;
+    }
+
+    /** The dimensions of a product of two arrays and the places of the products in it. */
+    private static final class Layout {
+      /** The dimensions of the factors, one behind the other. */
+      final long[] factorDimension;
+      /** The distance in the product of two neighbouring positions of each of these levels. */
+      final long[] stride;
+      final long[] dimension;
+
+      private Layout(long[] factorDimension, long[] stride, long[] dimension) {
+        this.factorDimension = factorDimension;
+        this.stride = stride;
+        this.dimension = dimension;
+      }
+
+      /** Return <code>null</code> if the product has too many elements to count them. */
+      static Layout of(int[] dimsA, int[] dimsB) {
+        final int ra = dimsA.length;
+        final int rb = dimsB.length;
+        final boolean row = ra == 2 && rb == 1;
+        final int r = ra + rb + (row ? 1 : 0);
+        long[] d = new long[r];
+        for (int i = 0; i < ra; i++) {
+          d[i] = dimsA[i];
+        }
+        final int bStart = ra + (row ? 1 : 0);
+        if (row) {
+          d[ra] = 1;
+        }
+        for (int i = 0; i < rb; i++) {
+          d[bStart + i] = dimsB[i];
+        }
+        final boolean outer = (ra == 1 && rb == 1) || (ra == 1 && rb >= 4 && rb % 2 == 0)
+            || (rb == 1 && ra >= 4 && ra % 2 == 0);
+        long[] stride = new long[r];
+        long[] dims;
+        try {
+          if (outer) {
+            dims = d;
+            long s = 1;
+            for (int t = r - 1; t >= 0; t--) {
+              stride[t] = s;
+              s = Math.multiplyExact(s, Math.max(d[t], 1));
+            }
+          } else {
+            final int h = r / 2;
+            dims = new long[r - h];
+            for (int j = 0; j < h; j++) {
+              dims[j] = Math.multiplyExact(d[j], d[h + j]);
+            }
+            if ((r & 1) == 1) {
+              dims[h] = d[r - 1];
+            }
+            long[] rowMajor = new long[dims.length];
+            long s = 1;
+            for (int j = dims.length - 1; j >= 0; j--) {
+              rowMajor[j] = s;
+              s = Math.multiplyExact(s, Math.max(dims[j], 1));
+            }
+            for (int t = 0; t < h; t++) {
+              stride[t] = Math.multiplyExact(d[h + t], rowMajor[t]);
+              stride[h + t] = rowMajor[t];
+            }
+            if ((r & 1) == 1) {
+              stride[r - 1] = rowMajor[h];
+            }
+          }
+        } catch (ArithmeticException ae) {
+          return null;
+        }
+        return new Layout(d, stride, dims);
+      }
+    }
+
+    /**
      * The Kronecker product of two rectangular arrays of ranks <code>ra</code> and
      * <code>rb</code>, or {@link F#NIL}. It regroups the indices of the tensor product (the
      * indices of <code>a</code> followed by the indices of <code>b</code>):
@@ -881,59 +934,17 @@ public class TensorFunctions {
     private static @AllowNIL IExpr kronecker(IAST a, IAST b, EvalEngine engine) {
       int[] dimsA = LinearAlgebraUtil.dimensions(a, S.List, Integer.MAX_VALUE, true).toIntArray();
       int[] dimsB = LinearAlgebraUtil.dimensions(b, S.List, Integer.MAX_VALUE, true).toIntArray();
-      final int ra = dimsA.length;
-      final int rb = dimsB.length;
-      final boolean row = ra == 2 && rb == 1;
-      final int r = ra + rb + (row ? 1 : 0);
-      long[] d = new long[r];
-      for (int i = 0; i < ra; i++) {
-        d[i] = dimsA[i];
-      }
-      final int bStart = ra + (row ? 1 : 0);
-      if (row) {
-        d[ra] = 1;
-      }
-      for (int i = 0; i < rb; i++) {
-        d[bStart + i] = dimsB[i];
-      }
-      final boolean outer = (ra == 1 && rb == 1) || (ra == 1 && rb >= 4 && rb % 2 == 0)
-          || (rb == 1 && ra >= 4 && ra % 2 == 0);
-      long[] stride = new long[r];
-      long[] dims;
-      try {
-        if (outer) {
-          dims = d;
-          long s = 1;
-          for (int t = r - 1; t >= 0; t--) {
-            stride[t] = s;
-            s = Math.multiplyExact(s, Math.max(d[t], 1));
-          }
-        } else {
-          final int h = r / 2;
-          dims = new long[r - h];
-          for (int j = 0; j < h; j++) {
-            dims[j] = Math.multiplyExact(d[j], d[h + j]);
-          }
-          if ((r & 1) == 1) {
-            dims[h] = d[r - 1];
-          }
-          long[] rowMajor = new long[dims.length];
-          long s = 1;
-          for (int j = dims.length - 1; j >= 0; j--) {
-            rowMajor[j] = s;
-            s = Math.multiplyExact(s, Math.max(dims[j], 1));
-          }
-          for (int t = 0; t < h; t++) {
-            stride[t] = Math.multiplyExact(d[h + t], rowMajor[t]);
-            stride[h + t] = rowMajor[t];
-          }
-          if ((r & 1) == 1) {
-            stride[r - 1] = rowMajor[h];
-          }
-        }
-      } catch (ArithmeticException ae) {
+      final Layout layout = Layout.of(dimsA, dimsB);
+      if (layout == null) {
         return F.NIL;
       }
+      final int ra = dimsA.length;
+      final int rb = dimsB.length;
+      final int r = layout.factorDimension.length;
+      final long[] d = layout.factorDimension;
+      final int bStart = r - rb;
+      final long[] stride = layout.stride;
+      final long[] dims = layout.dimension;
       long total = 1;
       for (long dim : dims) {
         total *= dim;
@@ -1419,6 +1430,10 @@ public class TensorFunctions {
       if (ast.isAST2()) {
         // normalize both arguments, as ListCorrelate does, so that a SparseArray kernel is
         // accepted rather than left unevaluated
+        final IExpr sparse = ListCorrelate.correlateSparse(ast, true, engine);
+        if (sparse.isPresent()) {
+          return sparse;
+        }
         IExpr k = ast.arg1().normal(false);
         IExpr t = ast.arg2().normal(false);
         if (k.isAST() && t.isAST()) {
@@ -1525,6 +1540,10 @@ public class TensorFunctions {
         return aligned(ast, false);
       }
       if (ast.isAST2()) {
+        final IExpr sparse = correlateSparse(ast, false, engine);
+        if (sparse.isPresent()) {
+          return sparse;
+        }
         IExpr k = ast.arg1().normal(false);
         IExpr t = ast.arg2().normal(false);
         if (k.isAST() && t.isAST()) {
@@ -1543,6 +1562,30 @@ public class TensorFunctions {
           // CPD-ON
         }
 
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The correlation or convolution with a sparse array, from the stored elements.
+     *
+     * @return {@link F#NIL} if the last argument isn't a sparse array or if the kernel doesn't fit
+     */
+    static @AllowNIL IExpr correlateSparse(IAST ast, boolean convolve, EvalEngine engine) {
+      if (ast.arg2() instanceof SparseArrayExpr) {
+        final SparseArrayExpr array = (SparseArrayExpr) ast.arg2();
+        final IExpr arg1 = ast.arg1();
+        final SparseArrayExpr kernel = arg1 instanceof SparseArrayExpr ? (SparseArrayExpr) arg1
+            : arg1.isList() ? SparseArrayExpr.newDenseList((IAST) arg1, F.C0) : null;
+        // the machine numbers of a list with inexact numbers have inexact zeros too
+        if (kernel != null && !array.exists(IExpr::isInexactNumber)
+            && !kernel.exists(IExpr::isInexactNumber)) {
+          final SparseArrayExpr result =
+              SparseArrayExpr.correlate(kernel, array, convolve, engine);
+          if (result != null) {
+            return result.normal(false);
+          }
+        }
       }
       return F.NIL;
     }
@@ -2430,6 +2473,16 @@ public class TensorFunctions {
         // a scalar has no slots to permute
         return F.CEmptyList;
       }
+      if (arg1 instanceof SparseArrayExpr) {
+        final SparseArrayExpr array = (SparseArrayExpr) arg1;
+        final int[] dimension = array.getDimension();
+        if (dimension.length == 1 || (dimension.length == 2 && dimension[0] != dimension[1])) {
+          return F.CEmptyList;
+        }
+        if (dimension.length == 2) {
+          return sparseSquareMatrixSymmetry(array, sameTest(sameTest, engine));
+        }
+      }
       arg1 = arg1.normal(false);
       if (arg1.isAST()) {
         IAST tensor = (IAST) arg1;
@@ -2497,6 +2550,21 @@ public class TensorFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
+    }
+
+    /** The symmetry of a square sparse matrix, from the stored elements and their mirror images. */
+    private static IExpr sparseSquareMatrixSymmetry(SparseArrayExpr matrix,
+        BiPredicate<IExpr, IExpr> same) {
+      if (matrix.isZeroTensor()) {
+        return F.ZeroSymmetric(F.CEmptyList);
+      }
+      if (matrix.getDimension()[0] == 1 || matrix.forAllMirrored(same)) {
+        return F.Symmetric(F.list(F.C1, F.C2));
+      }
+      if (matrix.forAllMirrored((x, y) -> same.test(x, y.negate()))) {
+        return F.Antisymmetric(F.list(F.C1, F.C2));
+      }
+      return F.CEmptyList;
     }
 
     /**

@@ -9,6 +9,7 @@ import org.matheclipse.core.eval.util.PerLevelIntSpec;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -21,8 +22,9 @@ public class Partition extends AbstractFunctionEvaluator {
   public IExpr evaluate(final IAST ast, final EvalEngine engine) {
     // Arguments: list, n, d, {kL, kR}, pad
     IExpr listExpr = ast.arg1();
-    if (listExpr.isSparseArray()) {
-      return org.matheclipse.core.expression.data.SparseArrayExpr.evalNormal(ast, true, engine);
+    if (listExpr instanceof SparseArrayExpr) {
+      final SparseArrayExpr partition = partitionSparse((SparseArrayExpr) listExpr, ast);
+      return partition != null ? partition : SparseArrayExpr.evalNormal(ast, true, engine);
     }
     // Use isAST() to allow f(x), not just List
     if (!listExpr.isAST()) {
@@ -107,6 +109,27 @@ public class Partition extends AbstractFunctionEvaluator {
       }
       return F.NIL;
     }
+  }
+
+  /**
+   * The partition of a sparse array into the blocks inside of the array.
+   *
+   * @return <code>null</code> for another partition
+   */
+  private static SparseArrayExpr partitionSparse(SparseArrayExpr array, IAST ast) {
+    final PerLevelIntSpec size = PerLevelIntSpec.create(ast.arg2());
+    final PerLevelIntSpec offset = ast.argSize() == 3 ? PerLevelIntSpec.create(ast.arg3()) : size;
+    if (ast.argSize() > 3 || size == null || offset == null || size.levels() == 0
+        || (size.isScalar() && !offset.isScalar()) || offset.levels() > size.levels()
+        || !size.allMatch(n -> n >= 1) || !offset.allMatch(n -> n >= 1)) {
+      return null;
+    }
+    final int[] sizes = size.toArray();
+    final int[] offsets = new int[sizes.length];
+    for (int i = 0; i < sizes.length; i++) {
+      offsets[i] = offset.isScalar() ? offset.get(1) : offset.get(i + 1, sizes[i]);
+    }
+    return array.partition(sizes, offsets);
   }
 
   /**

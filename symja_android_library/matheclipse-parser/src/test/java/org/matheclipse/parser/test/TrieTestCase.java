@@ -393,4 +393,29 @@ public class TrieTestCase {
       assertEquals(3, trie.size());
     }
   }
+
+  /** Removing all the sequences of a branch must not end the iteration at this branch. */
+  @Test
+  public void testRemoveSequencesOfABranch() {
+    Random random = new Random(7);
+    for (int round = 0; round < 200; round++) {
+      Trie<int[], String> trie = newTrie();
+      java.util.TreeMap<String, String> expected = new java.util.TreeMap<String, String>();
+      for (int i = 0; i < 120; i++) {
+        int[] key =
+            new int[] {1 + random.nextInt(3), 1 + random.nextInt(3), 1 + random.nextInt(2)};
+        if (random.nextInt(5) < 3) {
+          assertEquals(expected.remove(Arrays.toString(key)), trie.remove(key));
+        } else {
+          assertEquals(expected.put(Arrays.toString(key), "v" + i), trie.put(key, "v" + i));
+        }
+        java.util.TreeMap<String, String> actual = new java.util.TreeMap<String, String>();
+        for (TrieNode<int[], String> node : trie.nodeSet()) {
+          actual.put(Arrays.toString(node.getKey()), node.getValue());
+        }
+        assertEquals(expected, actual);
+        assertEquals(expected.size(), trie.size());
+      }
+    }
+  }
 }

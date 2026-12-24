@@ -1012,6 +1012,9 @@ public class PiecewiseFunctions {
       if (arg1.isList()) {
         return ((IAST) arg1).mapThread(F.RealSign(F.Slot1), 1);
       }
+      if (arg1 instanceof SparseArrayExpr) {
+        return ((SparseArrayExpr) arg1).mapThreadSparse(F.RealSign(F.Slot1), 1);
+      }
       if (arg1.isReal()) {
         if (arg1.isPositiveResult()) {
           return F.C1;

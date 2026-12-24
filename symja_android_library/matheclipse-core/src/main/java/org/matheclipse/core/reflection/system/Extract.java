@@ -1,5 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.builtin.ListFunctions;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -54,6 +56,12 @@ public final class Extract extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(IAST ast, EvalEngine engine) {
+    if (ast.arg1() instanceof SparseArrayExpr) {
+      final IExpr parts = extractSparse((SparseArrayExpr) ast.arg1(), ast);
+      if (parts.isPresent()) {
+        return parts;
+      }
+    }
     IAST dense = SparseArrayExpr.withDenseArguments(ast);
     if (dense.isPresent()) {
       return dense;
@@ -151,6 +159,29 @@ public final class Extract extends AbstractFunctionEvaluator {
       }
     }
     return true;
+  }
+
+  /**
+   * The parts of a sparse array at literal positions; a part which isn't an element is a sparse
+   * array.
+   *
+   * @return {@link F#NIL} for other positions
+   */
+  private static @AllowNIL IExpr extractSparse(SparseArrayExpr array, IAST ast) {
+    final IExpr positions = ast.arg2();
+    final boolean several = positions.isListOfLists();
+    final IAST list = several ? (IAST) positions : F.list(positions);
+    final IASTAppendable result = F.ListAlloc(list.argSize());
+    for (IExpr indices : list) {
+      final int[] literal = ListFunctions.literalPosition(indices);
+      final int[] position = literal == null ? null : array.resolvePositions(literal);
+      if (position == null) {
+        return F.NIL;
+      }
+      final IExpr part = array.getPart(position);
+      result.append(ast.isAST3() ? F.unaryAST1(ast.arg3(), part) : part);
+    }
+    return several ? result : result.arg1();
   }
 
   @Override

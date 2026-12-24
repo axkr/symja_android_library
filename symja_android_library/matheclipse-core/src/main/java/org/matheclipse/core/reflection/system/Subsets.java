@@ -12,12 +12,17 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.ISparseArray;
 
 public class Subsets extends AbstractFunctionEvaluator {
 
   /** {@inheritDoc} */
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    if (ast.arg1().isSparseArray()) {
+      // the rows of a matrix stay sparse arrays
+      return ast.setAtCopy(1, ((ISparseArray) ast.arg1()).parts());
+    }
     if (ast.arg1().isAST()) {
       final IAST f = (IAST) ast.arg1();
       int n = f.argSize();

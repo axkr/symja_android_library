@@ -1151,10 +1151,41 @@ public final class Combinatoric {
       return F.NIL;
     }
 
+    /**
+     * Permute the parts at level 1 of a sparse array as the positions <code>1,2,...</code> are
+     * permuted.
+     */
+    private static @AllowNIL IExpr permuteSparse(SparseArrayExpr array, IExpr permutation,
+        EvalEngine engine) {
+      final int size = array.getDimension()[0];
+      final IExpr images = engine
+          .evaluate(F.binaryAST2(S.Permute, F.mapRange(1, size + 1, i -> F.ZZ(i)), permutation));
+      if (!images.isList()) {
+        return F.NIL;
+      }
+      if (images.isListOfLists()) {
+        // one array for each element of a group
+        return ((IAST) images).map(x -> partsAt(array, (IAST) x), 1);
+      }
+      return partsAt(array, (IAST) images);
+    }
+
+    /** The array of the parts of <code>array</code> at a permutation of its positions. */
+    private static SparseArrayExpr partsAt(SparseArrayExpr array, IAST positions) {
+      final int[] newPosition = new int[positions.size()];
+      for (int i = 1; i < positions.size(); i++) {
+        newPosition[positions.get(i).toIntDefault()] = i;
+      }
+      return array.moveParts(position -> newPosition[position], positions.argSize());
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       IExpr arg2 = ast.arg2();
+      if (arg1 instanceof SparseArrayExpr) {
+        return permuteSparse((SparseArrayExpr) arg1, arg2, engine);
+      }
       if (arg1.isAST()) {
         if (arg2.isAST(S.PermutationGroup, 2) || arg2.isAST(S.CyclicGroup, 2)
             || arg2.isAST(S.DihedralGroup, 2) || arg2.isAST(S.AlternatingGroup, 2)

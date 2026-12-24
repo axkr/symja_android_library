@@ -2617,41 +2617,41 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
   }
 
   /**
-   * The Kronecker product of two sparse matrices with the default value <code>0</code>, as a sparse
-   * matrix: the product of every stored entry of <code>a</code> with every stored entry of
-   * <code>b</code>.
+   * The product of every stored entry of <code>a</code> with every stored entry of <code>b</code>
+   * as a sparse array, for arrays with the default value <code>0</code>. This is the Kronecker
+   * product or the outer product, depending on the strides.
    *
-   * @return <code>null</code> if the arrays aren't matrices of this kind
+   * @param dimension the dimensions of the result
+   * @param strideA the distance in the row-major order of the result of two neighbouring positions
+   *        for each level of <code>a</code>
+   * @param strideB the same for each level of <code>b</code>
+   * @return <code>null</code> if the arrays have another default value
    */
   public static SparseArrayExpr kroneckerProduct(SparseArrayExpr a, SparseArrayExpr b,
-      EvalEngine engine) {
-    if (a.fDimension.length != 2 || b.fDimension.length != 2 || !a.fDefaultValue.isZero()
-        || !b.fDefaultValue.isZero()) {
-      return null;
-    }
-    final int m = b.fDimension[0];
-    final int n = b.fDimension[1];
-    final int[] dimension;
-    try {
-      dimension = new int[] {Math.multiplyExact(a.fDimension[0], m),
-          Math.multiplyExact(a.fDimension[1], n)};
-    } catch (ArithmeticException ae) {
-      // more rows or columns than an int counts
+      int[] dimension, long[] strideA, long[] strideB, EvalEngine engine) {
+    if (!a.fDefaultValue.isZero() || !b.fDefaultValue.isZero()) {
       return null;
     }
     final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
     for (TrieNode<int[], IExpr> x : a.fData.nodeSet()) {
       engine.checkTimeLimit();
-      int[] ka = x.getKey();
+      final long offset = stridedIndex(x.getKey(), strideA);
       for (TrieNode<int[], IExpr> y : b.fData.nodeSet()) {
-        int[] kb = y.getKey();
-        IExpr value = engine.evaluate(F.Times(x.getValue(), y.getValue()));
+        final IExpr value = product(x.getValue(), y.getValue(), engine);
         if (!value.isZero()) {
-          trie.put(new int[] {(ka[0] - 1) * m + kb[0], (ka[1] - 1) * n + kb[1]}, value);
+          trie.put(positionOf(offset + stridedIndex(y.getKey(), strideB), dimension), value);
         }
       }
     }
     return new SparseArrayExpr(trie, dimension, F.C0, false);
+  }
+
+  private static long stridedIndex(int[] key, long[] stride) {
+    long index = 0;
+    for (int i = 0; i < key.length; i++) {
+      index += (key[i] - 1) * stride[i];
+    }
+    return index;
   }
 
   /**
@@ -3093,6 +3093,730 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
         false);
   }
 
+  /** A copy of the stored entries, which can be changed. */
+  private Trie<int[], IExpr> copyOfEntries() {
+    return copyOfData(Integer.MAX_VALUE, F.NIL);
+  }
+
+  /** The linear 0-based index of a position in the row-major order of the elements. */
+  private long linearIndex(int[] key) {
+    long index = 0;
+    for (int i = 0; i < key.length; i++) {
+      index = index * fDimension[i] + (key[i] - 1);
+    }
+    return index;
+  }
+
+  /** The position with the 0-based row-major <code>index</code> in an array. */
+  private static int[] positionOf(long index, int[] dimension) {
+    final int[] key = new int[dimension.length];
+    for (int i = dimension.length - 1; i >= 0; i--) {
+      key[i] = (int) (index % dimension[i]) + 1;
+      index /= dimension[i];
+    }
+    return key;
+  }
+
+  /**
+   * The array without the positions <code>start[l], start[l] + step[l], ...</code> (<code>count[l]
+   * </code> of them) of each level <code>l</code>; the levels behind <code>start.length</code> are
+   * kept. This is the opposite of {@link #takeRanges(int[], int[], int[])}.
+   *
+   * @param start the first position (1-based) of each selected level
+   * @param step the step of each selected level (negative to count downwards)
+   * @param count the number of positions of each selected level, which may be 0
+   */
+  public SparseArrayExpr dropRanges(int[] start, int[] step, int[] count) {
+    final int[] newDimension = fDimension.clone();
+    for (int l = 0; l < start.length; l++) {
+      newDimension[l] -= count[l];
+    }
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    nextEntry: for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
+      final int[] key = entry.getKey().clone();
+      for (int l = 0; l < start.length; l++) {
+        if (count[l] > 0) {
+          final int absStep = Math.abs(step[l]);
+          final int distance =
+              key[l] - (step[l] > 0 ? start[l] : start[l] - (count[l] - 1) * absStep);
+          if (distance >= 0) {
+            final int before = distance / absStep;
+            if (distance % absStep == 0 && before < count[l]) {
+              continue nextEntry;
+            }
+            key[l] -= Math.min(before + 1, count[l]);
+          }
+        }
+      }
+      trie.put(key, entry.getValue());
+    }
+    return new SparseArrayExpr(trie, newDimension, fDefaultValue, false);
+  }
+
+  /**
+   * The array of the size <code>dimension</code> with the elements of this array moved by
+   * <code>before[l]</code> positions at each level <code>l</code>. Elements which are moved outside
+   * are dropped and the new positions get the element <code>padding</code>.
+   */
+  public SparseArrayExpr pad(int[] before, int[] dimension, IExpr padding) {
+    final int rank = fDimension.length;
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
+      final int[] key = entry.getKey().clone();
+      boolean inside = true;
+      for (int l = 0; l < rank && inside; l++) {
+        key[l] += before[l];
+        inside = key[l] >= 1 && key[l] <= dimension[l];
+      }
+      if (inside) {
+        trie.put(key, entry.getValue());
+      }
+    }
+    if (!padding.equals(fDefaultValue)) {
+      // the new elements differ from the default value, so each of them is stored
+      final long[] sizes = Arrays.stream(dimension).asLongStream().toArray();
+      ASTElementLimitExceeded.checkAllocation(sizes);
+      final EvalEngine engine = EvalEngine.get();
+      final long total = totalSize(dimension);
+      final int[] key = new int[rank];
+      Arrays.fill(key, 1);
+      for (long i = 0; i < total; i++) {
+        if ((i & 0xFFFF) == 0) {
+          engine.checkTimeLimit();
+        }
+        for (int l = 0; l < rank; l++) {
+          if (key[l] <= before[l] || key[l] > before[l] + fDimension[l]) {
+            trie.put(key.clone(), padding);
+            break;
+          }
+        }
+        incrementKey(key, dimension);
+      }
+    }
+    return new SparseArrayExpr(trie, dimension, fDefaultValue, false);
+  }
+
+  /**
+   * The array with <code>value</code> as an additional last or first part.
+   *
+   * @param value an element for a vector, otherwise an array of the size of the other parts
+   * @return <code>null</code> if the value isn't such a part
+   */
+  public SparseArrayExpr append(IExpr value, boolean front) {
+    final int[] dimension = fDimension.clone();
+    if (dimension[0] == Integer.MAX_VALUE) {
+      return null;
+    }
+    dimension[0]++;
+    final int[] before = new int[dimension.length];
+    before[0] = front ? 1 : 0;
+    final SparseArrayExpr result = pad(before, dimension, fDefaultValue);
+    return result.setPart(new int[] {front ? 1 : dimension[0]}, value) ? result : null;
+  }
+
+  /**
+   * Set the element at <code>position</code> of this new array, which isn't used elsewhere, or a
+   * part of a lower rank for a position with fewer levels.
+   *
+   * @return <code>false</code> if <code>value</code> isn't an element or a part with the dimensions
+   *         and the default value of the array
+   */
+  private boolean setPart(int[] position, IExpr value) {
+    if (position.length == fDimension.length) {
+      if (value.isList() || value.isSparseArray() || value.isSequence() || value == S.Nothing) {
+        return false;
+      }
+      if (value.equals(fDefaultValue)) {
+        fData.remove(position);
+      } else {
+        fData.put(position, value);
+      }
+      return true;
+    }
+    SparseArrayExpr part = null;
+    if (value instanceof SparseArrayExpr) {
+      part = (SparseArrayExpr) value;
+    } else if (value.isList()) {
+      part = newDenseList((IAST) value, fDefaultValue);
+    }
+    if (part == null || !part.fDefaultValue.equals(fDefaultValue) || !Arrays.equals(part.fDimension,
+        Arrays.copyOfRange(fDimension, position.length, fDimension.length))) {
+      return false;
+    }
+    final java.util.List<int[]> oldKeys = new java.util.ArrayList<>();
+    for (TrieNode<int[], IExpr> entry : fData.nodeSet(position, TrieMatch.PARTIAL)) {
+      oldKeys.add(entry.getKey());
+    }
+    oldKeys.forEach(fData::remove);
+    for (TrieNode<int[], IExpr> entry : part.fData.nodeSet()) {
+      final int[] key = Arrays.copyOf(position, fDimension.length);
+      System.arraycopy(entry.getKey(), 0, key, position.length, entry.getKey().length);
+      fData.put(key, entry.getValue());
+    }
+    return true;
+  }
+
+  /**
+   * The 1-based position which a list of integers selects; a negative integer counts from the end.
+   *
+   * @return <code>null</code> if there is no such position in this array
+   */
+  public int[] resolvePositions(int[] indices) {
+    if (indices.length == 0 || indices.length > fDimension.length) {
+      return null;
+    }
+    final int[] result = new int[indices.length];
+    for (int i = 0; i < indices.length; i++) {
+      result[i] = resolvePosition(indices[i], fDimension[i]);
+      if (result[i] < 1) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The array with <code>values[i]</code> as the element or the part at the position
+   * <code>positions[i]</code>, set in the order of the array.
+   *
+   * @param positions 1-based positions of this array
+   * @return <code>null</code> if a value doesn't fit into an array at its position
+   */
+  public SparseArrayExpr replaceParts(int[][] positions, IExpr[] values) {
+    final SparseArrayExpr result =
+        new SparseArrayExpr(copyOfEntries(), fDimension, fDefaultValue, false);
+    for (int i = 0; i < positions.length; i++) {
+      if (!result.setPart(positions[i], values[i])) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The array with the parts at level 1 moved to other positions. The positions which no part moves
+   * to get the default value.
+   *
+   * @param newPosition the new 1-based position for the position of a part, or 0 to drop the part
+   * @param size the number of parts of the new array
+   */
+  public SparseArrayExpr moveParts(java.util.function.IntUnaryOperator newPosition, int size) {
+    final int[] dimension = fDimension.clone();
+    dimension[0] = size;
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
+      final int[] key = entry.getKey().clone();
+      key[0] = newPosition.applyAsInt(key[0]);
+      if (key[0] > 0) {
+        trie.put(key, entry.getValue());
+      }
+    }
+    return new SparseArrayExpr(trie, dimension, fDefaultValue, false);
+  }
+
+  /**
+   * The array without some of its parts at level 1.
+   *
+   * @param positions 1-based positions in ascending order without repetitions
+   */
+  public SparseArrayExpr deleteParts(int[] positions) {
+    return moveParts(position -> {
+      final int index = Arrays.binarySearch(positions, position);
+      return index >= 0 ? 0 : position + index + 1;
+    }, fDimension[0] - positions.length);
+  }
+
+  /**
+   * The array with <code>value</code> inserted as a new part in front of the parts at the
+   * <code>positions</code> of level 1.
+   *
+   * @param positions 1-based positions in ascending order; the position behind the last part
+   *        appends the value
+   * @return <code>null</code> if the value isn't an element or a part of the size of the others
+   */
+  public SparseArrayExpr insertParts(IExpr value, int[] positions) {
+    if ((long) fDimension[0] + positions.length > Integer.MAX_VALUE) {
+      return null;
+    }
+    final SparseArrayExpr result = moveParts(position -> {
+      int before = 0;
+      while (before < positions.length && positions[before] <= position) {
+        before++;
+      }
+      return position + before;
+    }, fDimension[0] + positions.length);
+    for (int i = 0; i < positions.length; i++) {
+      if (!result.setPart(new int[] {positions[i] + i}, value)) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The elements of this vector in their order, but only the first <code>maximum</code> of the
+   * elements which aren't stored. The <code>maximum</code> largest or smallest elements of the
+   * vector are among them.
+   */
+  public IAST elementsWithFewDefaults(int maximum) {
+    final IASTAppendable result = F.ListAlloc(fData.size());
+    int next = 1;
+    int defaults = 0;
+    for (int[] position : nonzeroPositions()) {
+      for (; next < position[0] && defaults < maximum; next++, defaults++) {
+        result.append(fDefaultValue);
+      }
+      result.append(fData.get(position));
+      next = position[0] + 1;
+    }
+    for (; next <= fDimension[0] && defaults < maximum; next++, defaults++) {
+      result.append(fDefaultValue);
+    }
+    return result;
+  }
+
+  /**
+   * <code>function</code> of the block around every element. The block has
+   * <code>2*radii[l]+1</code> elements at each level <code>l</code>; a position outside of the
+   * array stands for the nearest position inside. The function is evaluated once for all blocks
+   * without a stored element.
+   *
+   * @param radii the radius for each level of this array
+   * @param function gets the block as nested lists
+   * @return <code>null</code> if a value isn't an element
+   */
+  public SparseArrayExpr filterBlocks(int[] radii, Function<IAST, IExpr> function) {
+    final int rank = fDimension.length;
+    final int[] block = new int[rank];
+    for (int i = 0; i < rank; i++) {
+      block[i] = 2 * radii[i] + 1;
+    }
+    ASTElementLimitExceeded.checkAllocation(Arrays.stream(block).asLongStream().toArray());
+    final long blockSize = totalSize(block);
+    final EvalEngine engine = EvalEngine.get();
+    // the centers of the blocks with a stored element
+    final java.util.Set<int[]> centers = new java.util.TreeSet<int[]>(Arrays::compare);
+    for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
+      engine.checkTimeLimit();
+      final int[] key = entry.getKey();
+      nextOffset: for (long b = 0; b < blockSize; b++) {
+        final int[] center = positionOf(b, block);
+        for (int i = 0; i < rank; i++) {
+          center[i] += key[i] - radii[i] - 1;
+          if (center[i] < 1 || center[i] > fDimension[i]) {
+            continue nextOffset;
+          }
+        }
+        centers.add(center);
+      }
+    }
+    IExpr defaultValue = fDefaultValue;
+    if (centers.size() < totalSize(fDimension)) {
+      defaultValue = function.apply(Tensors.build(() -> fDefaultValue, block));
+      if (defaultValue.isList() || defaultValue.isSparseArray()) {
+        return null;
+      }
+    }
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    for (int[] center : centers) {
+      engine.checkTimeLimit();
+      final int[] position = new int[rank];
+      final IExpr value = function.apply(Tensors.build(index -> {
+        for (int i = 0; i < rank; i++) {
+          position[i] =
+              Math.max(1, Math.min(fDimension[i], center[i] + index[i] - radii[i] - 1));
+        }
+        return getIndex(position);
+      }, block));
+      if (value.isList() || value.isSparseArray()) {
+        return null;
+      }
+      if (!value.equals(defaultValue)) {
+        trie.put(center, value);
+      }
+    }
+    return new SparseArrayExpr(trie, fDimension.clone(), defaultValue, false);
+  }
+
+  /**
+   * The array of the size <code>dimension</code> with the elements of this array in the same
+   * row-major order.
+   *
+   * @param padding the element for the positions behind the last element of this array
+   * @return <code>null</code> if a dimension is 0 or if the array has too many elements
+   */
+  public SparseArrayExpr reshape(int[] dimension, IExpr padding) {
+    final long size = totalSize(fDimension);
+    long newSize = 1;
+    for (int d : dimension) {
+      if (d == 0 || newSize > Long.MAX_VALUE / d) {
+        return null;
+      }
+      newSize *= d;
+    }
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
+      final long index = linearIndex(entry.getKey());
+      if (index < newSize) {
+        trie.put(positionOf(index, dimension), entry.getValue());
+      }
+    }
+    if (newSize > size && !padding.equals(fDefaultValue)) {
+      ASTElementLimitExceeded.checkAllocation(newSize - size);
+      for (long index = size; index < newSize; index++) {
+        trie.put(positionOf(index, dimension), padding);
+      }
+    }
+    return new SparseArrayExpr(trie, dimension, fDefaultValue, false);
+  }
+
+  /**
+   * The array with a level for each group of levels, whose elements are numbered by the positions
+   * of the group; the last level of a group counts fastest.
+   *
+   * @param groups the 1-based levels of each group; each of the first levels is in one group, and
+   *        the levels which aren't mentioned follow unchanged
+   * @return <code>null</code> if a new level is too large
+   */
+  public SparseArrayExpr flattenLevels(int[][] groups) {
+    int grouped = 0;
+    for (int[] group : groups) {
+      grouped += group.length;
+    }
+    final int rest = fDimension.length - grouped;
+    final int[] dimension = new int[groups.length + rest];
+    for (int g = 0; g < groups.length; g++) {
+      long size = 1;
+      for (int level : groups[g]) {
+        size *= fDimension[level - 1];
+        if (size > Integer.MAX_VALUE) {
+          return null;
+        }
+      }
+      dimension[g] = (int) size;
+    }
+    System.arraycopy(fDimension, grouped, dimension, groups.length, rest);
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
+      final int[] key = entry.getKey();
+      final int[] newKey = new int[dimension.length];
+      for (int g = 0; g < groups.length; g++) {
+        int index = 0;
+        for (int level : groups[g]) {
+          index = index * fDimension[level - 1] + key[level - 1] - 1;
+        }
+        newKey[g] = index + 1;
+      }
+      System.arraycopy(key, grouped, newKey, groups.length, rest);
+      trie.put(newKey, entry.getValue());
+    }
+    return new SparseArrayExpr(trie, dimension, fDefaultValue, false);
+  }
+
+  /**
+   * The array of the blocks with <code>size[l]</code> elements at each of the first levels, which
+   * start at every <code>offset[l]</code>-th position and lie inside of this array.
+   *
+   * @return <code>null</code> if there is no such block
+   */
+  public SparseArrayExpr partition(int[] size, int[] offset) {
+    final int levels = size.length;
+    final int rank = fDimension.length;
+    if (levels > rank) {
+      return null;
+    }
+    final int[] dimension = new int[levels + rank];
+    for (int l = 0; l < levels; l++) {
+      if (size[l] > fDimension[l]) {
+        return null;
+      }
+      dimension[l] = (fDimension[l] - size[l]) / offset[l] + 1;
+      dimension[levels + l] = size[l];
+    }
+    System.arraycopy(fDimension, levels, dimension, 2 * levels, rank - levels);
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    final EvalEngine engine = EvalEngine.get();
+    for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
+      engine.checkTimeLimit();
+      final int[] newKey = new int[levels + rank];
+      System.arraycopy(entry.getKey(), levels, newKey, 2 * levels, rank - levels);
+      putInBlocks(trie, entry, size, offset, dimension, newKey, 0);
+    }
+    return new SparseArrayExpr(trie, dimension, fDefaultValue, false);
+  }
+
+  /** Store the element of <code>entry</code> in each block of the partition which contains it. */
+  private static void putInBlocks(Trie<int[], IExpr> trie, TrieNode<int[], IExpr> entry,
+      int[] size, int[] offset, int[] dimension, int[] newKey, int level) {
+    if (level == size.length) {
+      trie.put(newKey.clone(), entry.getValue());
+      return;
+    }
+    // the block i starts behind the position i * offset
+    final int position = entry.getKey()[level];
+    final int last = Math.min(dimension[level] - 1, (position - 1) / offset[level]);
+    for (int i = last; i >= 0 && position <= (long) i * offset[level] + size[level]; i--) {
+      newKey[level] = i + 1;
+      newKey[size.length + level] = position - i * offset[level];
+      putInBlocks(trie, entry, size, offset, dimension, newKey, level + 1);
+    }
+  }
+
+  /**
+   * The differences of the elements which are <code>step</code> positions apart at the 1-based
+   * <code>level</code>.
+   *
+   * @return an array of the length <code>n - Abs(step)</code> at the level, at least 0
+   */
+  public SparseArrayExpr differences(int level, int step, EvalEngine engine) {
+    final int axis = level - 1;
+    final int n = fDimension[axis];
+    final long first = Math.max(1L, 1L - step);
+    final long last = Math.min(n, (long) n - step);
+    final int[] dimension = fDimension.clone();
+    dimension[axis] = (int) Math.max(0L, last - first + 1L);
+    final IExpr defaultValue = engine.evaluate(F.Subtract(fDefaultValue, fDefaultValue));
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    int count = 0;
+    for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
+      if ((++count & 1023) == 0) {
+        engine.checkTimeLimit();
+      }
+      // a stored element is the subtrahend of one difference and the minuend of another one
+      final int[] key = entry.getKey();
+      for (int k = 0; k < (step == 0 ? 1 : 2); k++) {
+        final long position = k == 0 ? key[axis] : (long) key[axis] - step;
+        if (position < first || position > last) {
+          continue;
+        }
+        final int[] other = key.clone();
+        other[axis] = (int) (k == 0 ? position + step : position);
+        final IExpr otherValue = fData.get(other);
+        if (k == 1 && otherValue != null) {
+          // already computed for the other stored element
+          continue;
+        }
+        final IExpr value = otherValue == null ? fDefaultValue : otherValue;
+        final IExpr difference = engine.evaluate(k == 0 ? F.Subtract(value, entry.getValue())
+            : F.Subtract(entry.getValue(), value));
+        if (!difference.equals(defaultValue)) {
+          final int[] newKey = key.clone();
+          newKey[axis] = (int) (position - first + 1);
+          trie.put(newKey, difference);
+        }
+      }
+    }
+    return new SparseArrayExpr(trie, dimension, defaultValue, false);
+  }
+
+  /**
+   * <code>function</code> of the vectors of the elements at the <code>levels</code> for every
+   * position of the other levels. The elements of a position without a stored element are the
+   * default value, so the function is evaluated once for all these positions.
+   *
+   * @param levels the 1-based levels; the elements of the last one are neighbours in the vectors
+   * @param function gets the sparse vector of the elements
+   * @return <code>null</code> if a value isn't an element or if no other level is left
+   */
+  public SparseArrayExpr reduceLevels(int[] levels, Function<IExpr, IExpr> function) {
+    final int rank = fDimension.length;
+    if (levels.length >= rank) {
+      return null;
+    }
+    final boolean[] reduced = new boolean[rank];
+    long size = 1;
+    for (int level : levels) {
+      if (level < 1 || level > rank || reduced[level - 1]) {
+        return null;
+      }
+      reduced[level - 1] = true;
+      size *= fDimension[level - 1];
+      if (size > Integer.MAX_VALUE) {
+        return null;
+      }
+    }
+    final int[] dimension = new int[rank - levels.length];
+    for (int i = 0, j = 0; i < rank; i++) {
+      if (!reduced[i]) {
+        dimension[j++] = fDimension[i];
+      }
+    }
+    final java.util.Map<int[], Trie<int[], IExpr>> fibers =
+        new java.util.TreeMap<int[], Trie<int[], IExpr>>(Arrays::compare);
+    final int[] fiberDimension = {(int) size};
+    for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
+      final int[] key = entry.getKey();
+      int index = 0;
+      for (int level : levels) {
+        index = index * fDimension[level - 1] + key[level - 1] - 1;
+      }
+      final int[] rest = new int[dimension.length];
+      for (int i = 0, j = 0; i < rank; i++) {
+        if (!reduced[i]) {
+          rest[j++] = key[i];
+        }
+      }
+      fibers.computeIfAbsent(rest, k -> Config.TRIE_INT2EXPR_BUILDER.build())
+          .put(new int[] {index + 1}, entry.getValue());
+    }
+    IExpr defaultValue = F.C0;
+    if (fibers.size() < totalSize(dimension)) {
+      defaultValue = function.apply(new SparseArrayExpr(Config.TRIE_INT2EXPR_BUILDER.build(),
+          fiberDimension, fDefaultValue, false));
+      if (defaultValue.isList() || defaultValue.isSparseArray()) {
+        return null;
+      }
+    }
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    for (java.util.Map.Entry<int[], Trie<int[], IExpr>> fiber : fibers.entrySet()) {
+      final IExpr value = function
+          .apply(new SparseArrayExpr(fiber.getValue(), fiberDimension, fDefaultValue, false));
+      if (value.isList() || value.isSparseArray()) {
+        return null;
+      }
+      if (!value.equals(defaultValue)) {
+        trie.put(fiber.getKey(), value);
+      }
+    }
+    return new SparseArrayExpr(trie, dimension, defaultValue, false);
+  }
+
+  /**
+   * Nested lists of the parts at a level. The parts are sparse arrays, or elements if
+   * <code>level</code> is the last level.
+   *
+   * @param level the 1-based level
+   */
+  public IAST nestedParts(int level) {
+    if (level >= fDimension.length) {
+      return normal(false);
+    }
+    final IAST parts = parts();
+    return level <= 1 ? parts : parts.map(x -> ((SparseArrayExpr) x).nestedParts(level - 1), 1);
+  }
+
+  /**
+   * The parts at level 1 as lists, without the repetitions of a part which only has default
+   * values. The parts are in their order, so the first ones of equal parts are unchanged.
+   */
+  public IAST partsWithoutRepeatedDefaults() {
+    final java.util.TreeSet<Integer> stored = new java.util.TreeSet<>();
+    for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
+      stored.add(entry.getKey()[0]);
+    }
+    for (int i = 1; i <= fDimension[0]; i++) {
+      if (stored.add(i)) {
+        // the first part without a stored element
+        break;
+      }
+    }
+    final IASTAppendable result = F.ListAlloc(stored.size());
+    for (int i : stored) {
+      final IExpr part = getPart(i);
+      result.append(part.isSparseArray() ? part.normal(false) : part);
+    }
+    return result;
+  }
+
+  /**
+   * The correlation or the convolution of a kernel and an array of the same rank with the default
+   * value <code>0</code>, for the positions at which the kernel lies inside of the array.
+   *
+   * @return <code>null</code> if the arrays aren't of this kind
+   */
+  public static SparseArrayExpr correlate(SparseArrayExpr kernel, SparseArrayExpr array,
+      boolean convolve, EvalEngine engine) {
+    final int rank = array.fDimension.length;
+    if (kernel.fDimension.length != rank || !kernel.fDefaultValue.equals(F.C0)
+        || !array.fDefaultValue.equals(F.C0)) {
+      return null;
+    }
+    final int[] dimension = new int[rank];
+    for (int i = 0; i < rank; i++) {
+      dimension[i] = array.fDimension[i] - kernel.fDimension[i] + 1;
+      if (dimension[i] <= 0) {
+        return null;
+      }
+    }
+    final java.util.Map<int[], IASTAppendable> sums =
+        new java.util.TreeMap<int[], IASTAppendable>(Arrays::compare);
+    for (TrieNode<int[], IExpr> entry : array.fData.nodeSet()) {
+      engine.checkTimeLimit();
+      nextFactor: for (TrieNode<int[], IExpr> factor : kernel.fData.nodeSet()) {
+        final int[] key = new int[rank];
+        for (int i = 0; i < rank; i++) {
+          final int offset = convolve ? kernel.fDimension[i] - factor.getKey()[i]
+              : factor.getKey()[i] - 1;
+          key[i] = entry.getKey()[i] - offset;
+          if (key[i] < 1 || key[i] > dimension[i]) {
+            continue nextFactor;
+          }
+        }
+        sums.computeIfAbsent(key, k -> F.PlusAlloc(4))
+            .append(product(factor.getValue(), entry.getValue(), engine));
+      }
+    }
+    return ofSums(sums, dimension, engine);
+  }
+
+  /**
+   * The contraction of the last level of <code>a</code> with the first level of <code>b</code>,
+   * for arrays with the default value <code>0</code>.
+   *
+   * @return <code>null</code> if the arrays aren't of this kind or if both are vectors
+   */
+  public static SparseArrayExpr dot(SparseArrayExpr a, SparseArrayExpr b, EvalEngine engine) {
+    final int restA = a.fDimension.length - 1;
+    final int restB = b.fDimension.length - 1;
+    if (restA + restB == 0 || a.fDimension[restA] != b.fDimension[0]
+        || !a.fDefaultValue.equals(F.C0) || !b.fDefaultValue.equals(F.C0)) {
+      return null;
+    }
+    final int[] dimension = Arrays.copyOf(a.fDimension, restA + restB);
+    System.arraycopy(b.fDimension, 1, dimension, restA, restB);
+    final java.util.Map<Integer, java.util.List<TrieNode<int[], IExpr>>> parts =
+        new java.util.HashMap<>();
+    for (TrieNode<int[], IExpr> entry : b.fData.nodeSet()) {
+      parts.computeIfAbsent(entry.getKey()[0], k -> new java.util.ArrayList<>()).add(entry);
+    }
+    final java.util.Map<int[], IASTAppendable> sums =
+        new java.util.TreeMap<int[], IASTAppendable>(Arrays::compare);
+    for (TrieNode<int[], IExpr> x : a.fData.nodeSet()) {
+      engine.checkTimeLimit();
+      for (TrieNode<int[], IExpr> y : parts.getOrDefault(x.getKey()[restA],
+          java.util.List.of())) {
+        final int[] key = Arrays.copyOf(x.getKey(), restA + restB);
+        System.arraycopy(y.getKey(), 1, key, restA, restB);
+        sums.computeIfAbsent(key, k -> F.PlusAlloc(4))
+            .append(product(x.getValue(), y.getValue(), engine));
+      }
+    }
+    return ofSums(sums, dimension, engine);
+  }
+
+  /** The array with the default value <code>0</code> and the evaluated sums as elements. */
+  private static SparseArrayExpr ofSums(java.util.Map<int[], IASTAppendable> sums,
+      int[] dimension, EvalEngine engine) {
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    int count = 0;
+    for (java.util.Map.Entry<int[], IASTAppendable> sum : sums.entrySet()) {
+      if ((++count & 1023) == 0) {
+        engine.checkTimeLimit();
+      }
+      final IExpr value = engine.evaluate(sum.getValue());
+      if (!value.equals(F.C0)) {
+        trie.put(sum.getKey(), value);
+      }
+    }
+    return new SparseArrayExpr(trie, dimension, F.C0, false);
+  }
+
+  /** The product of two elements, without the evaluation of a call for numbers. */
+  private static IExpr product(IExpr x, IExpr y, EvalEngine engine) {
+    return x.isNumber() && y.isNumber() ? ((INumber) x).times((INumber) y)
+        : engine.evaluate(F.Times(x, y));
+  }
+
   /** The array with the elements of the given (1-based) levels in reversed order. */
   public SparseArrayExpr reverse(int... levels) {
     final boolean[] reversed = new boolean[fDimension.length];
@@ -3491,6 +4215,11 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
 
   @Override
   public IASTMutable normal(boolean nilIfUnevaluated) {
+    if (nilIfUnevaluated && (fDefaultValue.isAST()
+        || fData.values().stream().anyMatch(IExpr::isAST))) {
+      // like in a list, sparse arrays inside of the elements are converted, too
+      return map(x -> x.normal(true).orElse(x)).normal(fDimension);
+    }
     return normal(fDimension);
   }
 
@@ -4100,7 +4829,9 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
         putProduct(trie, newPositions, new int[keptLevels], 0, entry.getValue());
       }
     }
-    return new SparseArrayExpr(trie, newDimension, fDefaultValue, false);
+    final SparseArrayExpr part = new SparseArrayExpr(trie, newDimension, fDefaultValue, false);
+    // without an element the part is a list
+    return Arrays.stream(newDimension).anyMatch(n -> n == 0) ? part.normal(false) : part;
   }
 
   /**

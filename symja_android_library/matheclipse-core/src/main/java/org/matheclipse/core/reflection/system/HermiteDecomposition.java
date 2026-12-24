@@ -7,6 +7,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -25,6 +26,9 @@ public class HermiteDecomposition extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, final EvalEngine engine) {
+    if (ast.arg1().isSparseArray()) {
+      return SparseArrayExpr.evalNormal(ast, false, engine);
+    }
     IExpr arg1 = ast.arg1();
     if (!arg1.isList()) {
       return F.NIL;

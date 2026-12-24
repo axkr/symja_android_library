@@ -6,6 +6,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISparseArray;
 
 /**
  * The hooks of a predicate with one argument and possible options, as
@@ -37,14 +38,15 @@ public interface IPredicateHooks {
 
   /**
    * Apply the predicate to <code>arg1</code>, the first argument of <code>ast</code>, threading
-   * over a list or association if the function is <code>Listable</code>. A second argument of
-   * <code>ast</code> holds the options.
+   * over a list, an association or a sparse array if the function is <code>Listable</code>. A
+   * second argument of <code>ast</code> holds the options.
    */
   default IExpr evaluatePredicate(final IAST ast, IExpr arg1, final EvalEngine engine) {
-    if (arg1.isList() || arg1.isAssociation()) {
+    if (arg1.isList() || arg1.isAssociation() || arg1.isSparseArray()) {
       // thread over list?
       if (Attribute.LISTABLE.isSetIn(ast.topHead().getAttributes())) {
-        return arg1.mapThread(ast, 1);
+        return arg1.isSparseArray() ? ((ISparseArray) arg1).mapThreadSparse(ast, 1)
+            : arg1.mapThread(ast, 1);
       }
     }
     if (ast.size() == 3) {

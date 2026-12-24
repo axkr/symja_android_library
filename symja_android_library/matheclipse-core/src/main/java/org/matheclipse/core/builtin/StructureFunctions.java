@@ -33,6 +33,7 @@ import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.generic.Comparators;
 import org.matheclipse.core.generic.Functors;
 import org.matheclipse.core.generic.PredicateSort;
@@ -594,6 +595,13 @@ public class StructureFunctions {
           return sparseArray.flatten();
         }
       }
+      if (arg1 instanceof SparseArrayExpr && (ast.isAST2() || ast.arg3() == S.List)) {
+        final SparseArrayExpr flattened =
+            flattenSparse((SparseArrayExpr) arg1, engine.evaluate(ast.arg2()));
+        if (flattened != null) {
+          return flattened;
+        }
+      }
       arg1 = denseArrays(arg1);
       if (arg1.isAST()) {
         final IAST arg1AST = (IAST) arg1;
@@ -647,6 +655,31 @@ public class StructureFunctions {
       newSymbol.setAttributes(Attribute.HOLDALL);
     }
 
+    /**
+     * Flatten the levels of a sparse array for a number of levels or groups of levels.
+     *
+     * @return <code>null</code> for an invalid specification or if the result is too large
+     */
+    private static SparseArrayExpr flattenSparse(SparseArrayExpr array, IExpr spec) {
+      final int rank = array.getDimension().length;
+      if (spec.isList()) {
+        final int[][] groups = levelGroups((IAST) spec);
+        final int maxLevel = groups == null ? 0 : maxLevel(groups);
+        if (maxLevel == 0 || maxLevel > rank
+            || Arrays.stream(groups).anyMatch(g -> g.length == 0)) {
+          return null;
+        }
+        return array.flattenLevels(completeGroups(groups, maxLevel));
+      }
+      final int level = spec.isInfinity() ? rank : spec.toIntDefault();
+      if (level <= 0) {
+        return null;
+      }
+      return array.flattenLevels(
+          new int[][] {java.util.stream.IntStream.rangeClosed(1, Math.min(level, rank - 1) + 1)
+              .toArray()});
+    }
+
     /** Replace the sparse arrays in the nested lists <code>expr</code> by lists. */
     private static IExpr denseArrays(IExpr expr) {
       if (expr.isSparseArray()) {
@@ -673,69 +706,17 @@ public class StructureFunctions {
      * @return the flattened expression or {@link F#NIL} if the specification is invalid
      */
     private static @AllowNIL IExpr flattenIndexSpec(IAST list, IAST spec, ISymbol head, EvalEngine engine) {
-      if (spec.isEmpty()) {
-        return F.NIL;
-      }
-      // parse the specification into groups of (positive integer) original levels
-      boolean allLists = true;
-      boolean allIntegers = true;
-      for (int i = 1; i < spec.size(); i++) {
-        IExpr element = spec.get(i);
-        if (!element.isList()) {
-          allLists = false;
-        }
-        if (!element.isInteger()) {
-          allIntegers = false;
-        }
-      }
-      int[][] groups;
-      if (allLists) {
-        groups = new int[spec.argSize()][];
-        for (int i = 1; i < spec.size(); i++) {
-          int[] group = toLevelArray((IAST) spec.get(i));
-          if (group == null) {
-            return F.NIL;
-          }
-          groups[i - 1] = group;
-        }
-      } else if (allIntegers) {
-        int[] group = toLevelArray(spec);
-        if (group == null) {
-          return F.NIL;
-        }
-        groups = new int[][] {group};
-      } else {
-        return F.NIL;
-      }
-
-      // determine the maximum referenced level and reject duplicated levels
-      int maxLevel = 0;
-      for (int[] group : groups) {
-        for (int level : group) {
-          if (level > maxLevel) {
-            maxLevel = level;
-          }
-        }
-      }
+      final int[][] groups = levelGroups(spec);
+      final int maxLevel = groups == null ? 0 : maxLevel(groups);
       if (maxLevel == 0) {
         return F.NIL;
-      }
-      boolean[] mentioned = new boolean[maxLevel + 1];
-      for (int[] group : groups) {
-        for (int level : group) {
-          if (mentioned[level]) {
-            // a level must not be used more than once
-            return F.NIL;
-          }
-          mentioned[level] = true;
-        }
       }
 
       int minDepth = minListDepth(list, head);
       if (maxLevel > minDepth) {
         int exceeding = maxLevel;
         for (int level = 1; level <= maxLevel; level++) {
-          if (mentioned[level] && level > minDepth) {
+          if (isMentioned(groups, level) && level > minDepth) {
             exceeding = level;
             break;
           }
@@ -746,24 +727,7 @@ public class StructureFunctions {
             F.List(F.ZZ(exceeding), spec, F.ZZ(minDepth), list), engine);
       }
 
-      // append the levels which are not mentioned as trailing single-level groups
-      int notMentioned = 0;
-      for (int level = 1; level <= maxLevel; level++) {
-        if (!mentioned[level]) {
-          notMentioned++;
-        }
-      }
-      int[][] allGroups = groups;
-      if (notMentioned > 0) {
-        allGroups = new int[groups.length + notMentioned][];
-        System.arraycopy(groups, 0, allGroups, 0, groups.length);
-        int index = groups.length;
-        for (int level = 1; level <= maxLevel; level++) {
-          if (!mentioned[level]) {
-            allGroups[index++] = new int[] {level};
-          }
-        }
-      }
+      final int[][] allGroups = completeGroups(groups, maxLevel);
 
       // enumerate all existing position tuples (of length maxLevel) with their leaf elements
       List<int[]> positions = new ArrayList<int[]>();
@@ -802,6 +766,53 @@ public class StructureFunctions {
       }
       return buildNested(order, 0, order.length, positions, leaves, permutation, groupLengths, 0, 0,
           head);
+    }
+
+    /**
+     * The groups of (positive integer) levels of a list of integers or a list of lists of integers.
+     *
+     * @return <code>null</code> if the specification is invalid or if a level is used twice
+     */
+    private static int[][] levelGroups(IAST spec) {
+      final int[][] groups;
+      if (spec.isEmpty()) {
+        return null;
+      } else if (spec.forAll(x -> x.isList())) {
+        groups = new int[spec.argSize()][];
+        for (int i = 1; i < spec.size(); i++) {
+          groups[i - 1] = toLevelArray((IAST) spec.get(i));
+          if (groups[i - 1] == null) {
+            return null;
+          }
+        }
+      } else {
+        groups = new int[][] {toLevelArray(spec)};
+        if (groups[0] == null) {
+          return null;
+        }
+      }
+      final int[] levels = Arrays.stream(groups).flatMapToInt(Arrays::stream).toArray();
+      return Arrays.stream(levels).distinct().count() == levels.length ? groups : null;
+    }
+
+    /** The largest level of the groups or 0 if there is no level. */
+    private static int maxLevel(int[][] groups) {
+      return Arrays.stream(groups).flatMapToInt(Arrays::stream).max().orElse(0);
+    }
+
+    private static boolean isMentioned(int[][] groups, int level) {
+      return Arrays.stream(groups).flatMapToInt(Arrays::stream).anyMatch(l -> l == level);
+    }
+
+    /** The groups followed by a group for each level up to maxLevel which isn't mentioned. */
+    private static int[][] completeGroups(int[][] groups, int maxLevel) {
+      final List<int[]> result = new ArrayList<int[]>(Arrays.asList(groups));
+      for (int level = 1; level <= maxLevel; level++) {
+        if (!isMentioned(groups, level)) {
+          result.add(new int[] {level});
+        }
+      }
+      return result.toArray(new int[0][]);
     }
 
     /**
@@ -1348,7 +1359,18 @@ public class StructureFunctions {
       if (ast.isAST3()) {
         IExpr arg2 = ast.arg2();
         if (arg2.isSparseArray()) {
-          arg2 = arg2.normal(false);
+          // the result is a list; a position with fewer levels than the array has selects a sparse
+          // array
+          final IExpr spec = ast.arg3();
+          int level = spec.isList() ? spec.argSize() : 1;
+          if (spec.isListOfLists()) {
+            level = 1;
+            for (IExpr position : (IAST) spec) {
+              level = Math.max(level, position.argSize());
+            }
+          }
+          arg2 = arg2 instanceof SparseArrayExpr ? ((SparseArrayExpr) arg2).nestedParts(level)
+              : arg2.normal(false);
         }
         if (arg2.isAssociation()) {
           final int position = ast.arg3().toIntDefault();

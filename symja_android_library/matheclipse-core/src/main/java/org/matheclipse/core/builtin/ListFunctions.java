@@ -875,6 +875,13 @@ public final class ListFunctions {
    */
   private static IExpr appendSparse(IBuiltInSymbol head, IExpr sparseArray, IExpr value,
       EvalEngine engine) {
+    if (sparseArray instanceof SparseArrayExpr) {
+      final SparseArrayExpr result =
+          ((SparseArrayExpr) sparseArray).append(value, head == S.Prepend);
+      if (result != null) {
+        return result;
+      }
+    }
     return SparseArrayExpr.evalNormal(F.binaryAST2(head, sparseArray, value), true, engine);
   }
 
@@ -1530,6 +1537,9 @@ public final class ListFunctions {
         Errors.printMessage(S.ArrayPad, "arr", F.list(ast.arg1(), S.ArrayPad), engine);
         return ast.arg1();
       }
+      if (ast.arg1() instanceof SparseArrayExpr) {
+        return padSparse(ast, (SparseArrayExpr) ast.arg1(), engine);
+      }
       if (ast.arg1().isAST()) {
         IAST arg1 = (IAST) ast.arg1();
         IExpr general = padLevels(ast, arg1, engine);
@@ -1563,6 +1573,32 @@ public final class ListFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_4;
+    }
+
+    /** A sparse array padded with a single element is computed from the stored elements. */
+    private static @AllowNIL IExpr padSparse(IAST ast, SparseArrayExpr array, EvalEngine engine) {
+      final IExpr padding = ast.argSize() > 2 ? ast.arg3() : F.C0;
+      if (!padding.isString() && !padding.isList() && !padding.isSparseArray()) {
+        final int[] oldDimension = array.getDimension();
+        final boolean perLevel = ast.arg2().isList() && ast.arg2().argSize() > 0
+            && ((IAST) ast.arg2()).forAll(x -> x.isList());
+        final int[][] margins = padMargins(ast.arg2(), perLevel, oldDimension.length);
+        if (margins == null) {
+          return F.NIL;
+        }
+        final int[] before = new int[oldDimension.length];
+        final int[] dimension = oldDimension.clone();
+        for (int i = 0; i < margins.length; i++) {
+          final long size = (long) dimension[i] + margins[i][0] + margins[i][1];
+          if (size > Integer.MAX_VALUE) {
+            ASTElementLimitExceeded.throwIt(size);
+          }
+          before[i] = margins[i][0];
+          dimension[i] = (int) Math.max(size, 0L);
+        }
+        return array.pad(before, dimension, padding);
+      }
+      return SparseArrayExpr.evalNormal(ast, true, engine);
     }
 
     /**
@@ -2248,6 +2284,9 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1().isSparseArray()) {
+        return SparseArrayExpr.evalNormal(ast, false, engine);
+      }
       IExpr arg1 = ast.arg1();
       if (arg1.isRealVector() && ast.isAST1()) {
         double[] values = arg1.toDoubleVector();
@@ -3090,7 +3129,44 @@ public final class ListFunctions {
               return temp.isPresent() ? keepHeadDeletionSequence(temp) : F.NIL;
             }, engine);
       }
+      if (arg1 instanceof SparseArrayExpr) {
+        final SparseArrayExpr array = (SparseArrayExpr) arg1;
+        final int[] parts = partPositions(array, arg2, false);
+        final int[] distinct = parts == null ? null : Arrays.stream(parts).distinct().toArray();
+        if (distinct != null && distinct.length < array.getDimension()[0]) {
+          return array.deleteParts(distinct);
+        }
+        return SparseArrayExpr.evalNormal(ast, false, engine);
+      }
       return F.NIL;
+    }
+
+    /**
+     * The parts at level 1 of a sparse array which a position specification of <code>Delete</code>
+     * or <code>Insert</code> selects.
+     *
+     * @param behind whether the position behind the last part is a position, too
+     * @return the 1-based positions in ascending order; <code>null</code> if a position is no part
+     *         at level 1
+     */
+    private static int[] partPositions(SparseArrayExpr array, IExpr spec, boolean behind) {
+      final IAST list = spec.isListOfLists() ? (IAST) spec : F.list(spec);
+      final int size = array.getDimension()[0];
+      final int[] result = new int[list.argSize()];
+      for (int i = 0; i < result.length; i++) {
+        final int[] position = literalPosition(list.get(i + 1));
+        if (position == null || position.length != 1) {
+          return null;
+        }
+        final long last = behind ? size + 1L : size;
+        final long part = position[0] < 0 ? last + 1 + position[0] : position[0];
+        if (part < 1 || part > last) {
+          return null;
+        }
+        result[i] = (int) part;
+      }
+      Arrays.sort(result);
+      return result;
     }
 
     /**
@@ -3275,6 +3351,10 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST1() && ast.arg1() instanceof SparseArrayExpr) {
+        return F.DeleteDuplicates(
+            ((SparseArrayExpr) ast.arg1()).partsWithoutRepeatedDefaults());
+      }
       IAST dense = SparseArrayExpr.withDenseArguments(ast);
       if (dense.isPresent()) {
         return dense;
@@ -3504,6 +3584,14 @@ public final class ListFunctions {
         IAssociation association = (IAssociation) ast.arg1();
         return ast.setAtCopy(1, F.mapRange(1, association.size(), i -> association.getValue(i)));
       }
+      if (ast.arg1() instanceof SparseArrayExpr) {
+        final SparseArrayExpr array = (SparseArrayExpr) ast.arg1();
+        if (ast.isAST1()) {
+          final IAST parts = array.partsWithoutRepeatedDefaults();
+          return parts.argSize() < array.getDimension()[0] ? S.False : ast.setAtCopy(1, parts);
+        }
+        return SparseArrayExpr.evalNormal(ast, false, engine);
+      }
       if (ast.arg1().isAtom()) {
         // Nonatomic expression expected at position `1` in `2`.
         return Errors.printPositionMessage(S.DuplicateFreeQ, "normal", ast, 1, engine);
@@ -3649,10 +3737,7 @@ public final class ListFunctions {
           drop(resultList, 0, sequ);
           return resultList;
         } else if (arg1.isSparseArray()) {
-          // TODO return sparse array instead of lists
-          final IASTAppendable resultList = ((ISparseArray) arg1).normal(false).copyAppendable();
-          drop(resultList, 0, sequ);
-          return resultList;
+          return dropSparse((SparseArrayExpr) arg1, sequ, engine);
         }
       } catch (ValidateException ve) {
         Errors.printMessage(ast.topHead(), ve, engine);
@@ -3670,6 +3755,38 @@ public final class ListFunctions {
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.NHOLDREST);
+    }
+
+    /** Drop from a sparse array; the result is a sparse array with the same default value. */
+    private static @AllowNIL IExpr dropSparse(SparseArrayExpr array, ISequence[] sequ,
+        EvalEngine engine) {
+      final int[] dimension = array.getDimension();
+      if (sequ.length > dimension.length) {
+        throw new ArgumentTypeException(
+            "Cannot execute drop for argument: " + array.getDefaultValue().toString());
+      }
+      final int[] start = new int[sequ.length];
+      final int[] step = new int[sequ.length];
+      final int[] count = new int[sequ.length];
+      for (int l = 0; l < sequ.length; l++) {
+        final int[] range = Sequence.range(sequ[l], dimension[l]);
+        if (range == null) {
+          // Cannot drop positions `1` through `2` in `3`.
+          throw new ArgumentTypeException(
+              Errors.getMessage("drop", F.list(F.ZZ(sequ[l].getStartOffset()),
+                  F.ZZ(Sequence.reportedEnd(sequ[l])), array), EvalEngine.get()));
+        }
+        start[l] = range[0];
+        step[l] = range[2];
+        count[l] = Sequence.rangeCount(range);
+        if (count[l] == dimension[l]) {
+          // a sparse array has at least one position at each level
+          // Cannot drop positions `1` through `2` in `3`.
+          return Errors.printMessage(S.Drop, "drop", F.list(F.ZZ(sequ[l].getStartOffset()),
+              F.ZZ(Sequence.reportedEnd(sequ[l])), array), engine);
+        }
+      }
+      return array.dropRanges(start, step, count);
     }
 
     /**
@@ -4579,6 +4696,9 @@ public final class ListFunctions {
       final IExpr function = ast.arg1();
       final IExpr expr = ast.arg2();
       final IExpr spec = ast.arg3();
+      if (expr instanceof SparseArrayExpr) {
+        return subsetMapSparse(ast, (SparseArrayExpr) expr, engine);
+      }
       if (!expr.isAST() || expr.isAssociation()) {
         return F.NIL;
       }
@@ -4626,6 +4746,56 @@ public final class ListFunctions {
         result = setPart(result, positions.get(i), 1, values.get(i));
         if (result.isNIL()) {
           return F.NIL;
+        }
+      }
+      return result;
+    }
+
+    /**
+     * Change parts of a sparse array. The result is a sparse array with the same default value, or
+     * a list if a new value doesn't fit into it.
+     */
+    private static @AllowNIL IExpr subsetMapSparse(IAST ast, SparseArrayExpr array,
+        EvalEngine engine) {
+      final int[][] positions = literalPositions(array, ast.arg3());
+      if (positions != null) {
+        final IExpr mapped = engine.evaluate(F.unaryAST1(ast.arg1(),
+            F.mapRange(0, positions.length, i -> array.getPart(positions[i])))).normal(false);
+        if (mapped.isList() && mapped.argSize() == positions.length) {
+          final IExpr[] values = new IExpr[positions.length];
+          for (int i = 0; i < values.length; i++) {
+            values[i] = ((IAST) mapped).get(i + 1);
+          }
+          final SparseArrayExpr result = array.replaceParts(positions, values);
+          if (result != null) {
+            return result;
+          }
+        }
+      }
+      final IExpr result = SparseArrayExpr.evalNormal(ast, false, engine);
+      final SparseArrayExpr sparse = result.isList()
+          ? SparseArrayExpr.newDenseList((IAST) result, array.getDefaultValue())
+          : null;
+      return sparse != null ? sparse : result;
+    }
+
+    /**
+     * The positions of a list of integers or of a list of positions in a sparse array.
+     *
+     * @return <code>null</code> for another specification
+     */
+    private static int[][] literalPositions(SparseArrayExpr array, IExpr spec) {
+      if (!spec.isList() || spec.argSize() == 0) {
+        return null;
+      }
+      final boolean several = spec.isListOfLists();
+      final int[][] result = new int[spec.argSize()][];
+      for (int i = 0; i < result.length; i++) {
+        final IExpr position = ((IAST) spec).get(i + 1);
+        final int[] literal = several || position.isInteger() ? literalPosition(position) : null;
+        result[i] = literal == null ? null : array.resolvePositions(literal);
+        if (result[i] == null) {
+          return null;
         }
       }
       return result;
@@ -5244,6 +5414,12 @@ public final class ListFunctions {
               positions -> InsertPositions.insertListOfPositions(ast1, arg2, positions),
               position -> InsertPositions.insertPositions(ast1, arg2, position), engine);
         }
+        if (arg1 instanceof SparseArrayExpr) {
+          final SparseArrayExpr array = (SparseArrayExpr) arg1;
+          final int[] parts = Delete.partPositions(array, arg3, true);
+          final SparseArrayExpr result = parts == null ? null : array.insertParts(arg2, parts);
+          return result != null ? result : SparseArrayExpr.evalNormal(ast, false, engine);
+        }
       }
       return F.NIL;
     }
@@ -5399,7 +5575,7 @@ public final class ListFunctions {
      * <code>Join(array1, array2, ..., level)</code>; the result is a sparse array if all the
      * arrays are sparse arrays with the same default value.
      */
-    private static IExpr joinArrays(IAST ast, int level, EvalEngine engine) {
+    private static @AllowNIL IExpr joinArrays(IAST ast, int level, EvalEngine engine) {
       IAST arrays = ast.most();
       if (arrays.forAll(x -> x instanceof SparseArrayExpr)) {
         final java.util.List<SparseArrayExpr> sparseArrays = new java.util.ArrayList<>();
@@ -5407,6 +5583,11 @@ public final class ListFunctions {
         final SparseArrayExpr joinedArray = SparseArrayExpr.join(sparseArrays, level);
         if (joinedArray != null) {
           return joinedArray;
+        }
+        final IExpr defaultValue = sparseArrays.get(0).getDefaultValue();
+        if (!sparseArrays.stream().allMatch(x -> x.getDefaultValue().equals(defaultValue))) {
+          // there is no common default value for the result
+          return F.NIL;
         }
       }
       boolean sparse = arrays.forAll(x -> x.isSparseArray() && ((ISparseArray) x).getDefaultValue()
@@ -7529,10 +7710,30 @@ public final class ListFunctions {
     }
   }
 
+  /**
+   * The call of a function which looks for the <code>n</code> largest or smallest elements, with a
+   * list in place of the sparse array: the list has only as many of the default values as can be
+   * among these elements.
+   *
+   * @param position the position of the argument <code>n</code>
+   */
+  private static @AllowNIL IExpr ofFewDefaults(IAST ast, int position, EvalEngine engine) {
+    final SparseArrayExpr array = (SparseArrayExpr) ast.arg1();
+    final int n = ast.get(position).toIntDefault();
+    if (array.getDimension().length == 1 && F.isPresent(n)) {
+      return ast.setAtCopy(1, array.elementsWithFewDefaults(Math.abs(n)));
+    }
+    return SparseArrayExpr.evalNormal(ast, false, engine);
+  }
+
   private static class RankedMax extends AbstractFunctionEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
 
+      if (ast.arg1() instanceof SparseArrayExpr) {
+        // only the elements of a vector are ranked
+        return ast.arg1().isVector() < 0 ? F.NIL : ofFewDefaults(ast, 2, engine);
+      }
       IExpr arg1 = ast.arg1();
       IExpr arg2 = ast.arg2();
       if (arg1.isList()) {
@@ -7578,6 +7779,10 @@ public final class ListFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
 
+      if (ast.arg1() instanceof SparseArrayExpr) {
+        // only the elements of a vector are ranked
+        return ast.arg1().isVector() < 0 ? F.NIL : ofFewDefaults(ast, 2, engine);
+      }
       IExpr arg1 = ast.arg1();
       IExpr arg2 = ast.arg2();
       if (arg1.isListOrAssociation()) {
@@ -8020,17 +8225,10 @@ public final class ListFunctions {
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] option, EvalEngine engine,
         IAST originalAST) {
       IExpr result = ast.arg1();
-      if (result.isSparseArray() && argSize == 2) {
-        // replace the parts of the dense array and keep the result sparse with the same background
-        ISparseArray sparseArray = (ISparseArray) result;
-        IExpr normal = sparseArray.normal(false);
-        if (normal.isList()) {
-          IExpr replaced = engine.evaluate(ast.setAtCopy(1, normal));
-          if (replaced.isList()) {
-            return SparseArrayExpr.newDenseList((IAST) replaced, sparseArray.getDefaultValue());
-          }
-        }
-        return F.NIL;
+      if (result instanceof SparseArrayExpr) {
+        // the result has the same background
+        final SparseArrayExpr replaced = replaceSparseParts((SparseArrayExpr) result, ast, argSize);
+        return replaced != null ? replaced : SparseArrayExpr.evalNormal(originalAST, true, engine);
       }
       COMPARE_TERNARY heads = COMPARE_TERNARY.UNDECIDABLE;
       IExpr headsOption = option[0];
@@ -8148,6 +8346,50 @@ public final class ListFunctions {
       // The expression `1` cannot be used as a part specification
       Errors.printMessage(S.ReplacePart, "pkspec1", F.List(arg2), engine);
       return result;
+    }
+
+    /**
+     * Replace the parts of a sparse array for rules or a new value with literal integer positions
+     * of the same length.
+     *
+     * @return <code>null</code> for other positions or if the result isn't an array
+     */
+    private static SparseArrayExpr replaceSparseParts(SparseArrayExpr array, IAST ast,
+        int argSize) {
+      IAST rules;
+      if (argSize == 2) {
+        rules = ast.arg2().isRuleAST() ? F.list(ast.arg2())
+            : ast.arg2().isListOfRules() ? (IAST) ast.arg2() : F.NIL;
+      } else if (argSize == 3) {
+        final IExpr value = ast.arg2();
+        rules = ast.arg3().isListOfLists() ? ((IAST) ast.arg3()).map(x -> F.Rule(x, value), 1)
+            : F.list(F.Rule(ast.arg3(), value));
+      } else {
+        return null;
+      }
+      if (rules.isNIL() || rules.argSize() == 0) {
+        return null;
+      }
+      final java.util.List<int[]> positions = new ArrayList<>();
+      final java.util.List<IExpr> values = new ArrayList<>();
+      // the first rule for a position wins, so the rules are applied from the last one
+      for (int i = rules.argSize(); i >= 1; i--) {
+        final IExpr rule = rules.get(i);
+        final int[] indices = rule.isAST(S.Rule, 3) ? literalPosition(rule.first()) : null;
+        if (indices == null || (i < rules.argSize()
+            && indices.length != literalPosition(rules.last().first()).length)) {
+          return null;
+        }
+        final int[] position = array.resolvePositions(indices);
+        if (position != null) {
+          positions.add(position);
+          values.add(rule.second());
+        } else if (argSize == 3) {
+          // a position which doesn't exist is reported
+          return null;
+        }
+      }
+      return array.replaceParts(positions.toArray(new int[0][]), values.toArray(new IExpr[0]));
     }
 
     /**
@@ -8574,6 +8816,9 @@ public final class ListFunctions {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = engine.evaluate(ast.arg1());
+      if (arg1.isSparseArray()) {
+        arg1 = arg1.normal(false);
+      }
       if (!arg1.isAST()) {
         // List expected at position `1` in `2`.
         return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
@@ -9053,10 +9298,13 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
-      if (!ast.arg1().isASTOrAssociation()) {
+      // the rows of a sparse matrix are sparse arrays
+      final IExpr arg1 =
+          ast.arg1().isSparseArray() ? ((ISparseArray) ast.arg1()).parts() : ast.arg1();
+      if (!arg1.isASTOrAssociation()) {
         return F.NIL;
       }
-      IAST list = (IAST) ast.arg1();
+      IAST list = (IAST) arg1;
       IExpr crit = ast.arg2();
       int n = Integer.MAX_VALUE;
       if (ast.isAST3() && !ast.arg3().isInfinity() && !isBeyondMachineCount(ast.arg3())) {
@@ -9916,8 +10164,9 @@ public final class ListFunctions {
             for (int d : sparseArray.getDimension()) {
               totalSize *= d;
             }
-            if (totalSize > Config.MAX_AST_SIZE && invalidLevel[0] >= 0) {
-              ISequence invalid = sequ[invalidLevel[0]];
+            final ISequence invalid = invalidLevel[0] < 0 ? null : sequ[invalidLevel[0]];
+            if (invalid != null && (totalSize > Config.MAX_AST_SIZE || Sequence.range(invalid,
+                sparseArray.getDimension()[invalidLevel[0]]) != null)) {
               // Cannot take positions `1` through `2` in `3`.
               return Errors.printMessage(S.Take, "take",
                   F.List(F.ZZ(invalid.getStartOffset()), F.ZZ(invalid.getEndOffset()),
@@ -9999,8 +10248,12 @@ public final class ListFunctions {
           invalidLevel[0] = l;
           return null;
         }
-        // no position, as Take(s, 0), gives an empty level
         count[l] = Sequence.rangeCount(range);
+        if (count[l] == 0) {
+          // a sparse array has at least one position at each level
+          invalidLevel[0] = l;
+          return null;
+        }
         start[l] = range[0];
         step[l] = range[2];
       }
@@ -10182,6 +10435,9 @@ public final class ListFunctions {
         if (onRows.isPresent()) {
           return onRows;
         }
+        if (ast.arg1() instanceof SparseArrayExpr) {
+          return ofFewDefaults(ast, 2, engine);
+        }
         try {
           if (ast.arg1().isASTOrAssociation()) {
             IAST cleanedList = cleanList((IAST) ast.arg1());
@@ -10234,6 +10490,9 @@ public final class ListFunctions {
         return onRows;
       }
       if (ast.isAST3() || ast.argSize() == 4) {
+        if (ast.arg1() instanceof SparseArrayExpr) {
+          return ofFewDefaults(ast, 3, engine);
+        }
         try {
           if (ast.arg1().isASTOrAssociation()) {
             IAST cleanedList = cleanList((IAST) ast.arg1());
@@ -11203,10 +11462,57 @@ public final class ListFunctions {
     }
   }
 
+  /**
+   * <code>PadLeft</code> or <code>PadRight</code> of a sparse array with a length for every level
+   * and a single element as the padding.
+   *
+   * @return <code>null</code> if the call isn't of this form
+   */
+  private static SparseArrayExpr padSparse(IAST ast, SparseArrayExpr array, boolean isLeft) {
+    final IExpr padding = ast.argSize() >= 3 ? ast.arg3() : F.C0;
+    if (ast.argSize() < 2 || ast.argSize() > 3 || padding.isList() || padding.isSparseArray()) {
+      return null;
+    }
+    final PerLevelIntSpec lengths = PerLevelIntSpec.create(ast.arg2());
+    final int[] oldDimension = array.getDimension();
+    if (lengths == null || lengths.levels() != oldDimension.length
+        || !lengths.allMatch(n -> n != Integer.MIN_VALUE)) {
+      return null;
+    }
+    final int[] dimension = lengths.toArray();
+    final int[] before = new int[dimension.length];
+    for (int i = 0; i < dimension.length; i++) {
+      // a negative length pads on the opposite side of this level
+      final boolean left = dimension[i] < 0 ? !isLeft : isLeft;
+      dimension[i] = Math.abs(dimension[i]);
+      before[i] = left ? dimension[i] - oldDimension[i] : 0;
+    }
+    return array.pad(before, dimension, padding);
+  }
+
+  /**
+   * The literal position of a part: an integer or a non-empty list of integers.
+   *
+   * @return <code>null</code> if <code>expr</code> is another position specification
+   */
+  public static int[] literalPosition(IExpr expr) {
+    final IAST list = expr.isList() ? (IAST) expr : F.list(expr);
+    final int[] position = new int[list.argSize()];
+    for (int i = 0; i < position.length; i++) {
+      final IExpr index = list.get(i + 1);
+      position[i] = index.isInteger() ? index.toIntDefault() : 0;
+      if (position[i] == 0 || F.isNotPresent(position[i])) {
+        return null;
+      }
+    }
+    return position.length == 0 ? null : position;
+  }
+
   private static @AllowNIL IExpr padEvaluate(final IAST ast, EvalEngine engine, boolean isLeft) {
     IExpr list = ast.arg1();
-    if (list.isSparseArray()) {
-      return SparseArrayExpr.evalNormal(ast, true, engine);
+    if (list instanceof SparseArrayExpr) {
+      final SparseArrayExpr padded = padSparse(ast, (SparseArrayExpr) list, isLeft);
+      return padded != null ? padded : SparseArrayExpr.evalNormal(ast, true, engine);
     }
     if (!list.isAST()) {
       return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);

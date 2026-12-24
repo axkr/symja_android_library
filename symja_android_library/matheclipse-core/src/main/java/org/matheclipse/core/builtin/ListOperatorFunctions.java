@@ -1,17 +1,20 @@
 package org.matheclipse.core.builtin;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IAssociation;
@@ -377,6 +380,7 @@ public final class ListOperatorFunctions {
    * elements of <code>list</code> (an incomplete last block is dropped);
    * <code>BlockMap(f, list, n, d)</code> uses blocks with offset <code>d</code>. Same as
    * <code>Map(f, Partition(list, n, d))</code>.
+   * With block sizes <code>{n1, n2, ...}</code> the function gets the blocks of the nested list.
    */
   private static final class BlockMap extends AbstractFunctionEvaluator {
 
@@ -385,10 +389,35 @@ public final class ListOperatorFunctions {
       IASTAppendable partition = F.ast(S.Partition, ast.argSize() - 1);
       partition.appendArgs(2, ast.size(), i -> ast.get(i));
       IExpr blocks = engine.evaluate(partition);
+      // a list of block sizes gives an array of blocks with as many levels
+      final int level = ast.arg3().isList() ? ast.arg3().argSize() : 1;
+      if (blocks instanceof SparseArrayExpr) {
+        return mapBlocks(ast.arg1(), (SparseArrayExpr) blocks, level, engine);
+      }
       if (!blocks.isAST() || blocks.isAST(S.Partition)) {
         return F.NIL;
       }
-      return F.Map(ast.arg1(), blocks);
+      return F.Map(ast.arg1(), blocks, F.list(F.ZZ(level)));
+    }
+
+    /**
+     * The function of the blocks, which are the parts at <code>level</code> of a sparse array. The
+     * result is a sparse array if the values are elements.
+     */
+    private static IExpr mapBlocks(IExpr function, SparseArrayExpr blocks, int level,
+        EvalEngine engine) {
+      final int[] dimension = blocks.getDimension();
+      if (level > 0 && level < dimension.length) {
+        final int[] blockSize = Arrays.copyOfRange(dimension, level, dimension.length);
+        final SparseArrayExpr result = blocks.reduceLevels(
+            IntStream.rangeClosed(level + 1, dimension.length).toArray(),
+            block -> engine.evaluate(F.unaryAST1(function, blockSize.length == 1 ? block
+                : ((SparseArrayExpr) block).reshape(blockSize, F.C0))));
+        if (result != null) {
+          return result;
+        }
+      }
+      return F.Map(function, blocks.nestedParts(level), F.list(F.ZZ(level)));
     }
 
     @Override
@@ -464,6 +493,9 @@ public final class ListOperatorFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg2().isSparseArray()) {
+        return SparseArrayExpr.evalNormal(ast, false, engine);
+      }
       if (!ast.arg2().isList()) {
         return F.NIL;
       }

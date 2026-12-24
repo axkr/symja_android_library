@@ -3203,6 +3203,9 @@ public class IntegerFunctions {
         if (expr.isList()) {
           return expr.mapThread(ast.setAtCopy(1, F.Slot1), 1);
         }
+        if (expr instanceof SparseArrayExpr) {
+          return ((SparseArrayExpr) expr).mapThreadSparse(ast, 1);
+        }
         if (ast.isAST2()) {
           // Round(expr, k)
           IExpr k = ast.arg2();

@@ -1891,6 +1891,9 @@ public class StatisticsFunctions {
         return super.evaluate(ast, engine);
       }
 
+      if (ast.exists(IExpr::isSparseArray)) {
+        return SparseArrayExpr.evalNormal(ast, false, engine);
+      }
       try {
         if (ast.size() == 3 && ast.arg1().isAST() && ast.arg2().isAST()) {
           final IAST arg1 = (IAST) ast.arg1();
@@ -3524,7 +3527,7 @@ public class StatisticsFunctions {
         }
         final IntList dimensions =
             LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
-        if (arg1.isSparseArray() && dimensions.size() >= 2) {
+        if (arg1.isSparseArray() && dimensions.size() >= 1 && dimensions.getInt(0) > 0) {
           return F.Times(F.QQ(1, dimensions.getInt(0)), F.Total(arg1));
         }
         if (dimensions.size() >= 2) {
@@ -6074,6 +6077,14 @@ public class StatisticsFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (arg1 instanceof SparseArrayExpr) {
+        final SparseArrayExpr array = (SparseArrayExpr) arg1;
+        final SparseArrayExpr columns = array.getDimension().length != 2 ? null
+            : array.reduceLevels(new int[] {1},
+                column -> engine.evaluate(rootMeanSquareVector((IAST) column.normal(false))));
+        return columns != null ? columns.normal(false)
+            : SparseArrayExpr.evalNormal(ast, false, engine);
+      }
       if (arg1.isList()) {
         IAST list = (IAST) arg1;
         if (list.isEmpty()) {

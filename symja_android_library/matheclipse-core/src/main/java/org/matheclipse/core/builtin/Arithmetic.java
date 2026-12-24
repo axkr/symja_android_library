@@ -86,6 +86,7 @@ import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.NumberAccumulator;
 import org.matheclipse.core.eval.util.OpenIntToIExprHashMap;
+import org.matheclipse.core.eval.util.PerLevelIntSpec;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.ASTRealVector;
 import org.matheclipse.core.expression.ASTSeriesData;
@@ -100,6 +101,7 @@ import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.IntervalSym;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.expression.UniformFlags;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.EvalFlags.Flag;
@@ -1134,6 +1136,10 @@ public final class Arithmetic {
       if (arg1.isRealResult() || arg1.isRealVector() || arg1.isRealMatrix()) {
         return arg1;
       }
+      if (arg1.isAbs() || arg1.isAST(S.Re, 2) || arg1.isAST(S.Im, 2) || arg1.isAST(S.Arg, 2)) {
+        // real for every number
+        return arg1;
+      }
       if (arg1.isDirectedInfinity()) {
         IAST directedInfininty = (IAST) arg1;
         if (directedInfininty.isComplexInfinity()) {
@@ -1429,6 +1435,14 @@ public final class Arithmetic {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (arg1 instanceof SparseArrayExpr) {
+        final SparseArrayExpr differences =
+            sparseDifferences((SparseArrayExpr) arg1, ast, engine);
+        if (differences != null) {
+          // the differences are a list
+          return differences.normal(false);
+        }
+      }
       int c = 1;
       if (ast.isAST3() || (ast.isAST2() && ast.arg2().isList())) {
         if (arg1.isSparseArray()) {
@@ -1483,6 +1497,41 @@ public final class Arithmetic {
       }
 
       return F.NIL;
+    }
+
+    /**
+     * The differences of a sparse array for an order and a step or lists of them for the levels.
+     *
+     * @return <code>null</code> for an invalid specification
+     */
+    private static SparseArrayExpr sparseDifferences(SparseArrayExpr array, IAST ast,
+        EvalEngine engine) {
+      final IExpr orderSpec = ast.argSize() >= 2 ? ast.arg2() : F.C1;
+      final IExpr stepSpec = ast.isAST3() ? ast.arg3() : F.C1;
+      final PerLevelIntSpec orders = PerLevelIntSpec.create(orderSpec);
+      final PerLevelIntSpec steps = PerLevelIntSpec.create(stepSpec);
+      if (orders == null || steps == null || !orders.allMatch(n -> n >= 0)) {
+        return null;
+      }
+      final int levels = Math.max(orders.levels(), steps.levels());
+      if (levels > array.getDimension().length) {
+        return null;
+      }
+      SparseArrayExpr result = array;
+      for (int level = 1; level <= levels; level++) {
+        // a single order or step is the one of every level
+        final int order = orders.levels() == 1 ? orders.get(1) : orders.get(level, 0);
+        final int step = steps.levels() == 1 ? steps.get(1) : steps.get(level, 1);
+        for (int k = 0; k < order && result.getDimension()[level - 1] > 0; k++) {
+          engine.checkTimeLimit();
+          final SparseArrayExpr next = result.differences(level, step, engine);
+          if (next.equals(result)) {
+            break;
+          }
+          result = next;
+        }
+      }
+      return result;
     }
 
     /**
@@ -7424,6 +7473,9 @@ public final class Arithmetic {
       }
       if (arg1.isList()) {
         return arg1.mapThread(F.Sign(F.Slot1), 1);
+      }
+      if (arg1 instanceof SparseArrayExpr) {
+        return ((SparseArrayExpr) arg1).mapThreadSparse(F.Sign(F.Slot1), 1);
       }
 
       if (arg1.isAST() && !arg1.isIntervalData() && !arg1.isFree(IExpr::isIntervalData, false)) {

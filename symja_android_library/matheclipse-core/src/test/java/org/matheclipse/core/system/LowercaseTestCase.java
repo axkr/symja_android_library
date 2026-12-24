@@ -1953,7 +1953,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("ArrayReduce(f, tst, 1)", //
         "ArrayReduce(f,tst,1)");
     check("ArrayReduce(f, {a,b}, 1)", //
-        "{a,b}");
+        "f({a,b})");
     check("ArrayReduce(f, {{a,b}}, 1)", //
         "{f({a}),f({b})}");
     check("ArrayReduce(f, {{a,b},{c,d}}, 1)", //
@@ -2009,7 +2009,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testArrayReshape() {
-    check("ArrayReshape(SparseArray({1 -> 1, 4 -> 5}, 10), {2, 6}, x)", //
+    check("ArrayReshape(SparseArray({1 -> 1, 4 -> 5}, 10), {2, 6}, x)//Normal", //
         "{{1,0,0,5,0,0},{0,0,0,0,x,x}}");
     check("ArrayReshape({}, {})", //
         "0");
@@ -7737,7 +7737,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Drop({1,2,3}, {3, x})", //
         "Drop({1,2,3},{3,x})");
 
-    check("Drop(SparseArray(Range(1000)), {3, -4})", //
+    check("Drop(SparseArray(Range(1000)), {3, -4})//Normal", //
         "{1,2,998,999,1000}");
     check("Drop({a,b,c,d},1317624576693539401)", //
         "Drop({a,b,c,d},1317624576693539401)");
@@ -17278,12 +17278,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testSparseArrayEmptyTake() {
-    check("Dimensions(Take(SparseArray({}, {10^7, 10^7}), 0))", //
-        "{0,10000000}");
-    check("Dimensions(SparseArray({{2, 3} -> 4}, {10^7, 10^7})[[{}]])", //
-        "{0,10000000}");
-    check("Normal(Take(SparseArray({2 -> 4, 4 -> 8}, 6), 0))", //
+    // a sparse array has at least one position at each level
+    check("Head(Take(SparseArray({}, {10^7, 10^7}), 0))", //
+        "Take");
+    check("SparseArray({{2, 3} -> 4}, {10^7, 10^7})[[{}]]", //
         "{}");
+    check("Take(SparseArray({2 -> 4, 4 -> 8}, 6), 0)", //
+        "Take(SparseArray(Number of elements: 2 Dimensions: {6} Default value: 0),0)");
+    check("Drop(SparseArray({2 -> 4, 4 -> 8}, 6), 6)", //
+        "Drop(SparseArray(Number of elements: 2 Dimensions: {6} Default value: 0),6)");
   }
 
   @Test

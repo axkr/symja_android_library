@@ -1958,6 +1958,13 @@ public final class LinearAlgebra {
           }
         }
 
+        if ((dims1Size > 2 || dims2Size > 2)
+            && (arg1.isSparseArray() || arg2.isSparseArray())) {
+          final IExpr product = sparseTensorDot(arg1, arg2, engine);
+          if (product.isPresent()) {
+            return product;
+          }
+        }
         return S.Inner.ofNIL(EvalEngine.get(), S.Times, arg1, arg2, S.Plus);
       } catch (IllegalArgumentException iae) {
         // print message: Nonrectangular tensor encountered
@@ -1969,7 +1976,29 @@ public final class LinearAlgebra {
       }
     }
 
-    /** The product is a sparse array only if both factors are sparse arrays, otherwise a list. */
+    /**
+     * The product with a sparse array of rank 3 or more, from the stored elements. It is a sparse
+     * array, also if one of the factors is a list.
+     *
+     * @return {@link F#NIL} if a factor isn't a full array with the default value 0
+     */
+    private static @AllowNIL IExpr sparseTensorDot(IExpr arg1, IExpr arg2, EvalEngine engine) {
+      final IExpr a = arg1.isList() ? SparseArrayExpr.newDenseList((IAST) arg1, F.C0) : arg1;
+      final IExpr b = arg2.isList() ? SparseArrayExpr.newDenseList((IAST) arg2, F.C0) : arg2;
+      if (a instanceof SparseArrayExpr && b instanceof SparseArrayExpr) {
+        final SparseArrayExpr product =
+            SparseArrayExpr.dot((SparseArrayExpr) a, (SparseArrayExpr) b, engine);
+        if (product != null) {
+          return product;
+        }
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The product of vectors and matrices is a sparse array only if both factors are sparse arrays,
+     * otherwise a list.
+     */
     private static IExpr sparseIfBoth(IExpr product, IExpr arg1, IExpr arg2) {
       if (!product.isSparseArray() || (arg1.isSparseArray() && arg2.isSparseArray())) {
         return product;
@@ -8811,6 +8840,10 @@ public final class LinearAlgebra {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.exists(IExpr::isSparseArray)) {
+        // both matrices of the decomposition are lists
+        return SparseArrayExpr.evalNormal(ast, false, engine);
+      }
       if (ast.isAST2()) {
         return ast.arg2() == S.Full ? fullDecomposition(ast.arg1(), engine) : F.NIL;
       }
@@ -10149,6 +10182,9 @@ public final class LinearAlgebra {
 
     @Override
     protected @AllowNIL IExpr generate(final IAST ast, EvalEngine engine) {
+      if (ast.exists(IExpr::isSparseArray)) {
+        return generate(SparseArrayExpr.withDenseArguments(ast), engine);
+      }
       if (ast.isAST2()) {
         if (ast.arg1().isList() && ast.arg2().isList()) {
           IAST vector1 = (IAST) ast.arg1();

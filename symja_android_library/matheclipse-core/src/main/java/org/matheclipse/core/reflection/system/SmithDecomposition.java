@@ -8,6 +8,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.sympy.matrices.NormalForms;
@@ -32,6 +33,9 @@ public class SmithDecomposition extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, final EvalEngine engine) {
+    if (ast.arg1().isSparseArray()) {
+      return SparseArrayExpr.evalNormal(ast, false, engine);
+    }
     IExpr arg1 = ast.arg1();
     int[] dimensions = arg1.isMatrix();
     if (dimensions == null || dimensions[0] == 0 || dimensions[1] == 0) {
