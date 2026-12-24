@@ -529,6 +529,8 @@ public class Primality implements IPrimality {
    * @param exponent the exponent which should be used for the collected primes
    * @param map a map which collects the prime integer factors less equal than 1021 in the form
    *        <code>prime-factor -> prime-count * exponent</code>
+   * @param setEvaled if <code>true</code>, a factor which divides the base more than once is a
+   *        transformation
    * @param evaled if <code>evaled[0]</code> is <code>true</code> a transformations was done
    * @return the rest factor or one, if the number could be factored completely into primes less
    *         equal then 1021
@@ -541,7 +543,7 @@ public class Primality implements IPrimality {
     if (base instanceof IntegerSym) {
       return countPrimes1021(base.intValue(), exponent, map, setEvaled, evaled);
     }
-    return countPrimes1021(base.toBigNumerator(), exponent, map, evaled);
+    return countPrimes1021(base.toBigNumerator(), exponent, map, setEvaled, evaled);
   }
 
   /**
@@ -551,12 +553,14 @@ public class Primality implements IPrimality {
    * @param exponent the exponent which should be used for the collected primes
    * @param map a map which collects the prime integer factors less equal than 1021 in the form
    *        <code>prime-factor -> prime-count * exponent</code>
+   * @param setEvaled if <code>true</code>, a factor which divides the base more than once is a
+   *        transformation
    * @param evaled if <code>evaled[0]</code> is <code>true</code> a transformations was done
    * @return the rest factor or one, if the number could be factored completely into primes less
    *         equal then 1021
    */
   private static IInteger countPrimes1021(final BigInteger base, IExpr exponent,
-      OpenIntToIExprHashMap<IExpr> map, boolean[] evaled) {
+      OpenIntToIExprHashMap<IExpr> map, boolean setEvaled, boolean[] evaled) {
     BigInteger result = base;
     final int[] count = new int[1];
     final BigInteger residue = base.mod(PRIMORIAL_1021);
@@ -580,6 +584,9 @@ public class Primality implements IPrimality {
         IExpr exp = map.get(PRIMES_2_1021[i]);
         final IExpr countMulExponent = F.ZZ(count[0]).times(exponent);
         if (exp == null) {
+          if (setEvaled && count[0] > 1) {
+            evaled[0] = true;
+          }
           map.put(PRIMES_2_1021[i], countMulExponent);
         } else {
           evaled[0] = true;
@@ -598,6 +605,8 @@ public class Primality implements IPrimality {
    * @param exponent the exponent which should be used for the collected primes
    * @param map a map which collects the prime integer factors less equal than 1021 in the form
    *        <code>prime-factor -> prime-count * exponent</code>
+   * @param setEvaled if <code>true</code>, a factor which divides the base more than once is a
+   *        transformation
    * @param evaled if <code>evaled[0]</code> is <code>true</code> a transformations was done
    * @return the rest factor or one, if the number could be factored completely into primes less
    *         equal then 1021

@@ -3133,7 +3133,19 @@ public class Algebra {
         // an input which is a product already is no result of its own
         IExpr normalized =
             positiveLeadingCoefficients(result.orElse(ast.arg1()), ast.arg1(), engine);
-        return normalized == ast.arg1() ? result : normalized;
+        if (normalized == ast.arg1()) {
+          return result;
+        }
+        for (int i = 0; i < 3; i++) {
+          // the sign which one factor gives to the coefficient may change the other factors
+          IExpr evaluated = engine.evaluate(normalized);
+          IExpr signed = engine.evaluate(AlgebraUtil.stableFactorSigns(evaluated, engine));
+          if (signed.equals(evaluated) || !AlgebraUtil.hasNoNegativePower(evaluated)) {
+            break;
+          }
+          normalized = positiveLeadingCoefficients(signed, ast.arg1(), engine);
+        }
+        return normalized;
       }
       return result;
     }
@@ -3428,7 +3440,7 @@ public class Algebra {
           factorization = AlgebraUtil.factor(ast, arg1, eVar, false, true, true, trig, engine);
         }
         if (factorization.isPresent()) {
-          factorization = AlgebraUtil.factorSigns(factorization, engine);
+          factorization = AlgebraUtil.stableFactorSigns(factorization, engine);
           // cache what is returned, so that the cache hit above gives the same form
           engine.putCache(ast, factorization);
         }

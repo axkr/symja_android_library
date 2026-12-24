@@ -282,7 +282,53 @@ public class AssumptionFunctions {
         }
         return assumeDomain(arg1, domain, engine);
       }
+      if (arg2.isAST()) {
+        if (arg1.isAST(S.Alternatives) && arg1.argSize() > 0) {
+          return pointsInRegion((IAST) arg1, arg2, engine);
+        }
+        return pointInRegion(arg1, arg2, engine);
+      }
       return F.NIL;
+    }
+
+    /**
+     * Whether a point with numeric coordinates lies in a region.
+     *
+     * @return {@link F#NIL} if that isn't decided
+     */
+    private static @AllowNIL IExpr pointInRegion(IExpr point, IExpr region, EvalEngine engine) {
+      if (point.isList() && !point.isEmptyList()
+          && ((IAST) point).forAll(x -> !x.isList() && x.isNumericFunction(true))) {
+        IExpr member = engine.evalQuiet(F.RegionMember(region, point));
+        if (member.isTrue() || member.isFalse()) {
+          return member;
+        }
+      }
+      return F.NIL;
+    }
+
+    /**
+     * Whether every one of the points <code>p1 | p2 | ...</code> lies in a region. The points which
+     * lie in it are left out of an undecided result.
+     */
+    private static @AllowNIL IExpr pointsInRegion(IAST points, IExpr region, EvalEngine engine) {
+      IASTAppendable undecided = F.ast(S.Alternatives, points.size());
+      for (IExpr point : points) {
+        IExpr member = pointInRegion(point, region, engine);
+        if (member.isFalse()) {
+          return S.False;
+        }
+        if (member.isNIL()) {
+          undecided.append(point);
+        }
+      }
+      if (undecided.argSize() == 0) {
+        return S.True;
+      }
+      if (undecided.argSize() == points.argSize()) {
+        return F.NIL;
+      }
+      return F.Element(undecided.oneIdentity1(), region);
     }
 
     @Override

@@ -104,4 +104,36 @@ public class PerfectPowerRootTest extends ExprEvaluatorTestCase {
     pp = Primality.perfectPower(p.pow(3).multiply(BigInteger.valueOf(1031)), 11);
     assertEquals(BigInteger.ONE, pp[1]);
   }
+
+  /** The prime powers of a radicand beyond the int range are split like those of a small one. */
+  @Test
+  public void testPrimePowersOfLargeRadicand() {
+    check("285311670611^(1/15)", //
+        "11^(11/15)");
+    check("88^(26/15)", //
+        "352*2^(1/5)*11^(11/15)");
+    check("(13^9)^(1/10)", //
+        "13^(9/10)");
+    check("(2^4*11^11)^(1/15)", //
+        "2^(4/15)*11^(11/15)");
+    check("(2^11*11^11)^(1/15)", //
+        "22^(11/15)");
+    check("88^(7/3)*88^(-3/5)-88^(26/15)", //
+        "0");
+  }
+
+  /** The rest without prime factors up to 1021 is split, if it is a perfect power. */
+  @Test
+  public void testPowerOfLargePrimeInRadicand() {
+    check("(1000003^5)^(1/7)", //
+        "1000003^(5/7)");
+    check("(2^4*1000003^5)^(1/7)", //
+        "2^(4/7)*1000003^(5/7)");
+    check("(1000003^9)^(1/7)", //
+        "1000003*1000003^(2/7)");
+    check("(-1000003^5)^(1/7)", //
+        "(-1)^(1/7)*1000003^(5/7)");
+    check("(1000003*1000033)^(1/3)", //
+        "1000036000099^(1/3)");
+  }
 }

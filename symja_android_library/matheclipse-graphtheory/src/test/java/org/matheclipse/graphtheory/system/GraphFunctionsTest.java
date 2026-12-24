@@ -3600,4 +3600,30 @@ public class GraphFunctionsTest extends AbstractTestCase {
     check("CirculantGraph(4,{1},DirectedEdges->True)===CirculantGraph(4,{1})", //
         "True");
   }
+
+  /** Edges as the second argument stand for their end vertices, in the order they are written. */
+  @Test
+  public void testSubgraphOfEdges() {
+    check("Subgraph(Graph({1,2,3,4},{1<->2,2<->3,3<->4}),{2<->1,3<->4})", //
+        "Graph({2,1,3,4},{1<->2,2<->3,3<->4})");
+    check("Subgraph(Graph({1,2,3,4},{1->2,2->3,3->4}),{1->2,4})", //
+        "Graph({1,2,4},{1->2})");
+    check("Subgraph(Graph({1,2,3,4},{1->2,2->3,3->4}),{1->2,3})", //
+        "Graph({1,2,3},{1->2,2->3})");
+    check("Subgraph(Graph({1,2,3},{1->2,2->3}),{2->1})", //
+        "Graph({},{})");
+    check("Subgraph(Graph({1,2,3},{1->2,2->3},EdgeWeight->{5,7}),2->3)", //
+        "Graph({2,3},{2->3},{EdgeWeight->{7}})");
+  }
+
+  /** A graph without edges is directed and undirected. */
+  @Test
+  public void testGraphWithoutEdgesIsDirectedAndUndirected() {
+    check("{DirectedGraphQ(#),UndirectedGraphQ(#)}&(GraphUnion(Graph({1},{}),Graph({2},{})))", //
+        "{True,True}");
+    check("{DirectedGraphQ(#),UndirectedGraphQ(#)}&(EdgeDelete(Graph({1<->2}),1<->2))", //
+        "{True,True}");
+    check("{DirectedGraphQ(#),UndirectedGraphQ(#)}&(Graph({1<->2}))", //
+        "{False,True}");
+  }
 }

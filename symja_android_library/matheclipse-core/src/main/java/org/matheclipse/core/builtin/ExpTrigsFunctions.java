@@ -2834,7 +2834,11 @@ public class ExpTrigsFunctions {
       if (arg1 == 0.0) {
         return F.CComplexInfinity;
       }
-      return F.num(1.0D / Math.sinh(arg1));
+      final double result = 1.0D / Math.sinh(arg1);
+      if (Double.isFinite(arg1)) {
+        EvalEngine.get().machineUnderflow().check(result, F.Csch(F.num(arg1)));
+      }
+      return F.num(result);
     }
 
     @Override
@@ -3828,7 +3832,11 @@ public class ExpTrigsFunctions {
 
     @Override
     public IExpr e1DblArg(final double arg1) {
-      return F.num(1.0D / Math.cosh(arg1));
+      final double result = 1.0D / Math.cosh(arg1);
+      if (Double.isFinite(arg1)) {
+        EvalEngine.get().machineUnderflow().check(result, F.Sech(F.num(arg1)));
+      }
+      return F.num(result);
     }
 
     @Override

@@ -255,8 +255,9 @@ public class GreatestCommonDivisorModEval<MOD extends GcdRingElem<MOD> & Modular
                     continue; // evaluation point not ok
                 }
             }
-            // prepare interpolation algorithm
-            cm = cm.multiply(nf);
+            // prepare interpolation algorithm: the leading coefficient of each image is the value of
+            // the normalization factor, so the image has to be monic before
+            cm = cm.monic().multiply(nf);
             if (M == null) {
                 // initialize interpolation
                 M = ufac.getONE();
@@ -276,18 +277,19 @@ public class GreatestCommonDivisorModEval<MOD extends GcdRingElem<MOD> & Modular
             // test for divisibility
             boolean tt = false;
             if (cp.leadingBaseCoefficient().equals(cc)) {
-                cp = recursivePrimitivePart(cp).abs();
-                logger.debug("test cp == cc: {} == {}", cp, cc);
-                tt = PolyUtil.<MOD> recursiveSparsePseudoRemainder(qr, cp).isZERO();
-                tt = tt && PolyUtil.<MOD> recursiveSparsePseudoRemainder(rr, cp).isZERO();
+                // the interpolation goes on with cp if the primitive part isn't the gcd
+                GenPolynomial<GenPolynomial<MOD>> pp = recursivePrimitivePart(cp).abs();
+                logger.debug("test cp == cc: {} == {}", pp, cc);
+                tt = PolyUtil.<MOD> recursiveSparsePseudoRemainder(qr, pp).isZERO();
+                tt = tt && PolyUtil.<MOD> recursiveSparsePseudoRemainder(rr, pp).isZERO();
                 if (tt) {
                     logger.debug("break: is gcd");
+                    cp = pp;
                     break;
                 }
                 if (M.degree(0) > G) { // no && cp.degree(0) > Gm
-                    logger.debug("break: fail 1, cp = {}", cp);
-                    cp = rfac.getONE();
-                    break;
+                    logger.debug("break: fail 1, cp = {}", pp);
+                    return mufd.gcd(P, S);
                 }
             }
             // test for completion
@@ -298,7 +300,7 @@ public class GreatestCommonDivisorModEval<MOD extends GcdRingElem<MOD> & Modular
                 tt = tt && PolyUtil.<MOD> recursiveSparsePseudoRemainder(rr, cp).isZERO();
                 if (!tt) {
                     logger.debug("break: fail 2, cp = {}", cp);
-                    cp = rfac.getONE();
+                    return mufd.gcd(P, S);
                 }
                 break;
             }

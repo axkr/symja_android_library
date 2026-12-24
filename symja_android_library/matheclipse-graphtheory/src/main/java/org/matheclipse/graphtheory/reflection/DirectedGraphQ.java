@@ -26,6 +26,10 @@ public class DirectedGraphQ extends AbstractFunctionEvaluator {
 
     Graph<IExpr, ?> g = gex.toData();
 
+    if (g.edgeSet().isEmpty()) {
+      // a graph without edges is directed and undirected
+      return F.True;
+    }
     // a mixed graph is stored as a directed pseudograph, but is not directed
     return F.booleSymbol(g.getType().isDirected() && !GraphExpr.isMixedGraph(g));
   }

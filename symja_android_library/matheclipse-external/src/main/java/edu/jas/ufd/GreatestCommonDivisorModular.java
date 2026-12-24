@@ -210,7 +210,6 @@ public class GreatestCommonDivisorModular<MOD extends GcdRingElem<MOD> & Modular
         BigInteger cfe = null;
         GenPolynomial<MOD> cp = null;
         GenPolynomial<MOD> cm = null;
-        GenPolynomial<BigInteger> cpi = null;
         if (debug) {
             logger.debug("c = {}", c);
             logger.debug("cc = {}", cc);
@@ -285,8 +284,9 @@ public class GreatestCommonDivisorModular<MOD extends GcdRingElem<MOD> & Modular
                 }
             }
             //--wdegv = mdegv;
-            // prepare chinese remainder algorithm
-            cm = cm.multiply(nf);
+            // prepare chinese remainder algorithm: the leading coefficient of each image is the
+            // normalization factor, so the image has to be monic before
+            cm = cm.monic().multiply(nf);
             if (M == null) {
                 // initialize chinese remainder algorithm
                 M = new BigInteger(p);
@@ -331,20 +331,9 @@ public class GreatestCommonDivisorModular<MOD extends GcdRingElem<MOD> & Modular
                 }
                 cp = PolyUtil.<MOD> chineseRemainder(rfac, cp, mi, cm);
             }
-            // test for completion
-            if (n.compareTo(M) <= 0) {
-                break;
-            }
-            // must use integer.sumNorm
-            cpi = PolyUtil.<MOD> integerFromModularCoefficients(fac, cp);
-            BigInteger cmn = cpi.sumNorm();
-            cmn = cmn.multiply(cmn.fromInteger(4));
-            //if ( cmn.compareTo( M ) <= 0 ) {
-            // does not work: only if cofactors are also considered?
-            // break;
-            //}
-            if (i % 2 != 0 && !cp.isZERO()) {
-                // check if done on every second prime
+            if ((n.compareTo(M) <= 0 || i % 2 != 0) && !cp.isZERO()) {
+                // check if done on every second prime, and beyond the bound n, which is no bound for
+                // the coefficients of a factor
                 GenPolynomial<BigInteger> x;
                 x = PolyUtil.<MOD> integerFromModularCoefficients(fac, cp);
                 x = basePrimitivePart(x);

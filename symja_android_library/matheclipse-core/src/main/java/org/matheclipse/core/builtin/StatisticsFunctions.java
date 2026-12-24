@@ -3699,9 +3699,19 @@ public class StatisticsFunctions {
           return hazard;
         }
       }
+      if (x.isInexactNumber() && x.isReal()) {
+        IExpr hazard = underflowHazard(dist, x, engine);
+        if (hazard.isPresent()) {
+          return hazard;
+        }
+      }
       IExpr pdf = engine.evaluate(F.PDF(dist, x));
       if (pdf.isAST(S.PDF)) {
         return F.NIL;
+      }
+      if (pdf.isExactNumber() && pdf.isZero()) {
+        // outside of the support, where the survival function may be 0 too
+        return x.isInexactNumber() ? F.CD0 : F.C0;
       }
       IExpr survival = engine.evaluate(F.SurvivalFunction(dist, x));
       if (survival.isAST(S.SurvivalFunction)) {
@@ -3715,6 +3725,34 @@ public class StatisticsFunctions {
         }
       }
       return F.Divide(pdf, survival);
+    }
+
+    /**
+     * The hazard at a machine number where the survival function is too small for a machine number:
+     * the quotient of the exact values, calculated with more digits, has a usual magnitude.
+     *
+     * @return {@link F#NIL} if the survival function has a machine value
+     */
+    private static @AllowNIL IExpr underflowHazard(IAST dist, IExpr x, EvalEngine engine) {
+      IExpr survival = engine.evalQuiet(F.SurvivalFunction(dist, x));
+      if (!survival.isReal() || ((IReal) survival).doubleValue() > Double.MIN_NORMAL) {
+        return F.NIL;
+      }
+      IExpr exactDist = engine.evalQuiet(F.binaryAST2(S.SetPrecision, dist, F.CInfinity));
+      IExpr exactX = engine.evalQuiet(F.binaryAST2(S.SetPrecision, x, F.CInfinity));
+      if (!exactDist.isAST() || !exactX.isRational()) {
+        return F.NIL;
+      }
+      IExpr pdf = engine.evalQuiet(F.PDF(exactDist, exactX));
+      if (pdf.isExactNumber() && pdf.isZero()) {
+        return F.CD0;
+      }
+      IExpr quotient = engine
+          .evalQuiet(F.N(F.Divide(pdf, F.SurvivalFunction(exactDist, exactX)), F.ZZ(20)));
+      // a quotient 0 of a positive density is an underflow
+      return quotient.isReal() && quotient.isPositive()
+          ? F.num(((IReal) quotient).doubleValue())
+          : F.NIL;
     }
 
     /** The time limit of the simplification of a hazard function in milliseconds. */
@@ -3749,13 +3787,16 @@ public class StatisticsFunctions {
     }
 
     /**
-     * Divide two {@link S#Piecewise} expressions which use exactly the same conditions, by dividing
-     * the values of the corresponding branches.
+     * Divide two {@link S#Piecewise} expressions which use the same conditions, by dividing the
+     * values of the corresponding branches. The survival function may have more branches at the end,
+     * if the density is 0 there: the quotient is 0 too.
      */
     private static @AllowNIL IExpr dividePiecewise(IAST pdf, IAST survival, EvalEngine engine) {
       IAST pdfBranches = (IAST) pdf.arg1();
       IAST survivalBranches = (IAST) survival.arg1();
-      if (pdfBranches.size() != survivalBranches.size()) {
+      final boolean zeroRest = pdf.arg2().isZero();
+      if (pdfBranches.size() != survivalBranches.size()
+          && !(zeroRest && pdfBranches.size() < survivalBranches.size())) {
         return F.NIL;
       }
       IASTAppendable branches = F.ListAlloc(pdfBranches.argSize());
@@ -3767,7 +3808,8 @@ public class StatisticsFunctions {
         }
         branches.append(F.list(engine.evaluate(F.Divide(p.first(), s.first())), p.second()));
       }
-      return F.Piecewise(branches, engine.evaluate(F.Divide(pdf.arg2(), survival.arg2())));
+      return F.Piecewise(branches,
+          zeroRest ? F.C0 : engine.evaluate(F.Divide(pdf.arg2(), survival.arg2())));
     }
 
     @Override
@@ -6398,7 +6440,7 @@ public class StatisticsFunctions {
           if (closedForm.isPresent()) {
             return IPDF.operatorForm(closedForm);
           }
-          return IPDF.operatorForm(F.Expand(F.Subtract(F.C1, F.CDF(dist, F.Slot1))));
+          return IPDF.operatorForm(complementOfCDF(dist, F.Slot1, engine));
         }
         return F.NIL;
       }
@@ -6412,11 +6454,89 @@ public class StatisticsFunctions {
           if (closedForm.isPresent()) {
             return closedForm;
           }
-          return F.Expand(F.Subtract(F.C1, F.CDF(dist, ast.arg2())));
+          return complementOfCDF(dist, ast.arg2(), engine);
         }
         return F.NIL;
       }
       return F.NIL;
+    }
+
+    /**
+     * <code>1 - CDF(dist, x)</code>, with the values of a piecewise defined distribution function
+     * subtracted one by one and written without a difference where a complementary function exists:
+     * the difference has no digits left where the distribution function is nearly 1.
+     */
+    private static IExpr complementOfCDF(IAST dist, IExpr x, EvalEngine engine) {
+      ISymbol t = F.Dummy("t");
+      // the exact value of a discrete distribution function at a number is a finite sum
+      final IExpr difference = F.Expand(F.Subtract(F.C1, F.CDF(dist, x)));
+      if (x.isDirectedInfinity()
+          || x.isNumber() && x.isExactNumber() && !dist.isContinuousDistribution()) {
+        return difference;
+      }
+      IExpr cdf = engine.evalQuiet(F.CDF(dist, t));
+      if (!cdf.isFree(S.CDF)) {
+        return difference;
+      }
+      IExpr survival;
+      if ((cdf.isAST(S.Piecewise, 2) || cdf.isAST(S.Piecewise, 3)) && cdf.first().isList()
+          && ((IAST) cdf.first()).forAll(b -> b.isList2())) {
+        IAST branches = ((IAST) cdf.first())
+            .map(b -> F.list(engine.evaluate(complement(b.first(), t, engine)), b.second()), 1);
+        IExpr rest = cdf.isAST2() ? cdf.second() : F.C0;
+        survival = F.Piecewise(branches, engine.evaluate(complement(rest, t, engine)));
+      } else {
+        survival = complement(cdf, t, engine);
+      }
+      IExpr result = F.subst(survival, t, x);
+      if (x.isInexactNumber() || !dist.isFree(y -> y.isInexactNumber(), false)) {
+        // the exact 1 or 0 outside of the support is an approximate number here
+        result = engine.evaluate(result);
+        return result.isExactNumber() && result.isReal() ? F.num(((IReal) result).doubleValue()) : result;
+      }
+      return result;
+    }
+
+    /** <code>1 - p</code> for a value <code>p</code> of a distribution function. */
+    private static IExpr complement(IExpr p, IExpr t, EvalEngine engine) {
+      IExpr difference = F.Subtract(F.C1, p);
+      if (p.isAST(S.Erf, 2)) {
+        return F.Erfc(p.first());
+      }
+      if (p.isAST(S.GammaRegularized, 4) && p.second().isZero()) {
+        return F.GammaRegularized(p.first(), ((IAST) p).arg3());
+      }
+      if (p.isAST(S.BetaRegularized, 4)) {
+        IAST beta = (IAST) p;
+        return F.BetaRegularized(F.Together(F.Subtract(F.C1, beta.arg1())), beta.arg3(),
+            beta.arg2());
+      }
+      if (p.isPower() && p.exponent().isMinusOne() && p.base().isPlus2() && p.base().first().isOne()
+          && p.base().second().isPower() && p.base().second().base() == S.E) {
+        // 1/(1+E^(-x)) is 1-1/(1+E^x)
+        return F.Power(
+            F.Plus(F.C1, F.Exp(F.Expand(F.Negate(p.base().second().exponent())))), F.CN1);
+      }
+      if (p.isTimes2() && p.first().equals(F.C1D2)) {
+        IExpr factor = p.second();
+        if (factor.isAST(S.Erfc, 2)) {
+          return F.Times(F.C1D2, F.Erfc(F.Negate(factor.first())));
+        }
+        if (factor.isPlus2() && factor.first().isOne()) {
+          return F.Times(F.C1D2, complement(factor.second(), t, engine));
+        }
+      }
+      if (!p.isNumber() && p.isPolynomial(F.list(t)) && p.isFree(IExpr::isInexactNumber, false)) {
+        return F.Factor(difference);
+      }
+      if (p.isPlus()) {
+        int erf = ((IAST) p).indexOf(x -> x.isAST(S.Erf, 2));
+        if (erf > 0) {
+          // 1-(Erf(x)+r) is Erfc(x)-r
+          return F.Expand(F.Subtract(F.Erfc(((IAST) p).get(erf).first()), ((IAST) p).splice(erf)));
+        }
+      }
+      return F.Expand(difference);
     }
 
     /**

@@ -47,6 +47,7 @@ import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.basic.ToggleFeature;
 import org.matheclipse.core.combinatoric.KSubsetsIterable;
 import org.matheclipse.core.convert.Convert;
+import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.JASIExpr;
 import org.matheclipse.core.eval.CombinatoricUtil;
@@ -7054,6 +7055,53 @@ public final class LinearAlgebra {
    */
   public static class MatrixRank extends AbstractFunctionOptionEvaluator {
 
+    /**
+     * Whether a matrix of rational functions has the full rank if its variables are replaced by
+     * numbers. The rank at a point isn't larger than the rank of the symbolic matrix, so that is the
+     * full one too, and the elimination with growing symbolic fractions isn't needed.
+     *
+     * @return <code>false</code> if the matrix has other entries, no variables, or a smaller rank at
+     *         the point, which decides nothing
+     */
+    private static boolean hasFullRankAtPoint(IAST matrix, EvalEngine engine) {
+      final int size = Math.min(matrix.argSize(), ((IAST) matrix.arg1()).argSize());
+      if (size < 3) {
+        return false;
+      }
+      IAST variables = new VariablesSet(matrix).getVarList();
+      if (variables.isEmptyList() || !variables.forAll(x -> x.isVariable())
+          || !matrix.forAll(row -> ((IAST) row).forAll(x -> isRationalFunction(x)))) {
+        return false;
+      }
+      IASTAppendable rules = F.ListAlloc(variables.argSize());
+      int value = 101;
+      for (IExpr variable : variables) {
+        rules.append(F.Rule(variable, F.ZZ(value)));
+        value = 7 * value + 30;
+        if (value > 100_000_000) {
+          return false;
+        }
+      }
+      IExpr numbers = engine.evalQuiet(F.ReplaceAll(matrix, rules));
+      if (!numbers.isList()
+          || !((IAST) numbers).forAll(row -> row.isList() && ((IAST) row).forAll(IExpr::isRational))) {
+        return false;
+      }
+      IInteger rank = matrixRank((IAST) numbers, IExpr::isZero);
+      return rank != null && rank.equalsInt(size);
+    }
+
+    /** Sums, products and integer powers of rational numbers and variables. */
+    private static boolean isRationalFunction(IExpr expr) {
+      if (expr.isPlus() || expr.isTimes()) {
+        return ((IAST) expr).forAll(x -> isRationalFunction(x));
+      }
+      if (expr.isPower()) {
+        return expr.exponent().isInteger() && isRationalFunction(expr.base());
+      }
+      return expr.isRational() || expr.isVariable();
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
@@ -7072,6 +7120,10 @@ public final class LinearAlgebra {
               return modularFailed(S.MatrixRank, normal, modulus, engine);
             }
             return F.ZZ(pivotColumns.length);
+          }
+          if (options[0] == S.Automatic && options[1] == S.Automatic
+              && hasFullRankAtPoint(normal, engine)) {
+            return F.ZZ(Math.min(normal.argSize(), ((IAST) normal.arg1()).argSize()));
           }
           // the zero test depends on the numbers of the evaluated matrix
           Predicate<IExpr> zeroChecker =

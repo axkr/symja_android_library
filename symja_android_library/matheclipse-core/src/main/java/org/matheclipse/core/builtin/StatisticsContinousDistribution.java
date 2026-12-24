@@ -1627,6 +1627,23 @@ public class StatisticsContinousDistribution {
     }
 
     @Override
+    public @AllowNIL IExpr survivalFunction(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST2()) {
+        if (k.isReal() && k.isInexactNumber() && !k.isPositive()) {
+          return F.CD1;
+        }
+        IExpr n = dist.arg1();
+        IExpr m = dist.arg2();
+        // Piecewise({{BetaRegularized(m/(m + #*n), m/2, n/2), # > 0}}, 1) &
+        return callFunction(F.Function(F.Piecewise(F.list(F.list(
+            F.BetaRegularized(F.Divide(m, F.Plus(m, F.Times(F.Slot1, n))), F.Times(F.C1D2, m),
+                F.Times(F.C1D2, n)),
+            F.Greater(F.Slot1, F.C0))), F.C1)), k);
+      }
+      return F.NIL;
+    }
+
+    @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       return F.NIL;
     }

@@ -12,6 +12,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.graphtheory.expression.data.ExprEdge;
 import org.matheclipse.graphtheory.expression.data.ExprWeightedEdge;
 import org.matheclipse.graphtheory.expression.data.GraphExpr;
@@ -20,7 +21,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 
 /**
- * Returns the subgraph induced by a specified set of vertices.
+ * Returns the subgraph induced by a specified set of vertices, or by the end vertices of a set of edges.
  */
 public class Subgraph extends AbstractFunctionEvaluator {
 
@@ -41,11 +42,18 @@ public class Subgraph extends AbstractFunctionEvaluator {
       // Extract the target vertices to form the induced subgraph
       if (arg2.isList()) {
         for (IExpr v : (IAST) arg2) {
-          vertexSet.add(v);
+          if (isEdge(v) && !gex.toData().containsVertex(v)) {
+            addEndVertices(v, gex.toData(), vertexSet);
+          } else {
+            vertexSet.add(v);
+          }
         }
       } else if (gex.toData().containsVertex(arg2)) {
         // a single vertex argument
         vertexSet.add(arg2);
+      } else if (isEdge(arg2) && arg2.isFreeOfPatterns()) {
+        // a single edge argument
+        addEndVertices(arg2, gex.toData(), vertexSet);
       } else {
         // the vertices which match a pattern
         IPatternMatcher matcher = engine.evalPatternMatcher(arg2);
@@ -125,6 +133,23 @@ public class Subgraph extends AbstractFunctionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  private static boolean isEdge(IExpr expr) {
+    return expr.isRuleAST() || expr.isAST(S.DirectedEdge, 3) || expr.isAST(S.UndirectedEdge, 3)
+        || expr.isAST(S.TwoWayRule, 3);
+  }
+
+  /**
+   * Add the end vertices of an edge of the graph in the order in which the edge is written. An
+   * undirected edge may be written either way round; an edge which isn't in the graph adds nothing.
+   */
+  private static void addEndVertices(IExpr edge, Graph<IExpr, ?> g, Set<IExpr> vertexSet) {
+    final boolean directed = edge.isRuleAST() || edge.isAST(S.DirectedEdge, 3);
+    if (directed == g.getType().isDirected() && g.containsEdge(edge.first(), edge.second())) {
+      vertexSet.add(edge.first());
+      vertexSet.add(edge.second());
+    }
   }
 
   @Override

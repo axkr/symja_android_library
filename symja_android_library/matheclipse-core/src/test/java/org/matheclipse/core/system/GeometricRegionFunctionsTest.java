@@ -929,4 +929,28 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
     check("{RegionDisjoint(Interval({1,2},{4,5}),Point({3})),RegionDisjoint(Interval({1,2},{4,5}),Point({4.5})),RegionDisjoint(Interval({1,2},{4,5}),Point({a}))}", //
         "{True,False,!((1<=a&&a<=2)||(4<=a&&a<=5))}");
   }
+
+  /** A point with numeric coordinates is an element of a region or not. */
+  @Test
+  public void testElementOfRegion() {
+    check("Element({1/2,1/3},Disk({0,0},1))", //
+        "True");
+    check("Element({3,1/3},Disk({0,0},1))", //
+        "False");
+    check("Element({p,1/3},Disk({0,0},1))", //
+        "{p,1/3}∈Disk({0,0},1)");
+  }
+
+  /** The points of alternatives lie in a region, if every one of them does. */
+  @Test
+  public void testElementOfAlternativePoints() {
+    check("Element({0,0}|{1,0},Disk({0,0},1))", //
+        "True");
+    check("Element({0,0}|{3,0},Disk({0,0},1))", //
+        "False");
+    check("Element({0,0}|{p,0},Disk({0,0},1))", //
+        "{p,0}∈Disk({0,0},1)");
+    check("Element({q,0}|{p,0},Disk({0,0},1))", //
+        "({q,0}|{p,0})∈Disk({0,0},1)");
+  }
 }

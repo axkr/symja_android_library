@@ -31,6 +31,7 @@ import static org.matheclipse.core.expression.S.Power;
 import static org.matheclipse.core.expression.S.Times;
 import static org.matheclipse.core.expression.S.x;
 import static org.matheclipse.core.expression.S.y;
+import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -9668,14 +9669,16 @@ public final class Arithmetic {
     OpenIntToIExprHashMap<IExpr> fn1Map = new OpenIntToIExprHashMap<IExpr>();
     IInteger fn1Rest = Primality.countPrimes1021(p1Numer, p1Exp, fn1Map, true, evaled);
     IInteger fd1Rest = Primality.countPrimes1021(p1Denom, p1Exp.negate(), fn1Map, true, evaled);
+    IExpr numerator = powerOfPerfectPower(fn1Rest, p1Exp, evaled);
+    IExpr denominator = powerOfPerfectPower(fd1Rest, p1Exp.negate(), evaled);
 
     if (evaled[0]) {
       IASTAppendable times1 = F.TimesAlloc(fn1Map.size() + 4);
       if (!fn1Rest.isOne()) {
-        times1.append(F.Power(fn1Rest, p1Exp));
+        times1.append(numerator);
       }
       if (!fd1Rest.isOne()) {
-        times1.append(F.Power(fd1Rest, p1Exp.negate()));
+        times1.append(denominator);
       }
       OpenIntToIExprHashMap<IExpr>.Iterator iter = fn1Map.iterator();
       while (iter.hasNext()) {
@@ -9690,6 +9693,26 @@ public final class Arithmetic {
     }
 
     return F.NIL;
+  }
+
+  /** The bit length up to which a radicand is tested for a perfect power of a large integer. */
+  private static final int MAX_PERFECT_POWER_BITS = 2048;
+
+  /**
+   * <code>(r^k)^exponent</code> written as <code>r^(k*exponent)</code>, for an integer without prime
+   * factors less equal than 1021: <code>(1000003^5)^(1/7)</code> is <code>1000003^(5/7)</code>.
+   *
+   * @param evaled <code>evaled[0]</code> is set, if <code>rest</code> is a perfect power
+   */
+  private static IExpr powerOfPerfectPower(IInteger rest, IRational exponent, boolean[] evaled) {
+    if (rest.bitLength() > 20 && rest.bitLength() <= MAX_PERFECT_POWER_BITS) {
+      BigInteger[] power = Primality.perfectPower(rest.toBigNumerator(), 11);
+      if (!power[1].equals(BigInteger.ONE)) {
+        evaled[0] = true;
+        return F.Power(F.ZZ(power[0]), F.ZZ(power[1]).times(exponent));
+      }
+    }
+    return F.Power(rest, exponent);
   }
 
   /**

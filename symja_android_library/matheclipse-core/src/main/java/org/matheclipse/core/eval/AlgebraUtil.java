@@ -2993,6 +2993,50 @@ public class AlgebraUtil {
   }
 
   /**
+   * The signs of the factors of a factorization, see {@link #factorSigns(IExpr, EvalEngine)}. For a
+   * polynomial they are determined until they don't change, so that the factorization of a
+   * factorization is the same expression: the evaluation of <code>(-6*(-x+y))^2</code> gives
+   * <code>36*(-x+y)^2</code>, which is <code>36*(x-y)^2</code>. A quotient keeps the signs of the
+   * first pass.
+   */
+  public static IExpr stableFactorSigns(IExpr factorization, EvalEngine engine) {
+    IExpr result = factorSigns(factorization, engine);
+    for (int i = 0; i < 4; i++) {
+      IExpr evaluated = engine.evaluate(result);
+      if (!hasNoNegativePower(evaluated)) {
+        return result;
+      }
+      IExpr signed = factorSigns(evaluated, engine);
+      signed = signed.isTimes()
+          ? ((IAST) signed).map(factor -> positiveEvenPower(factor, engine), 1)
+          : positiveEvenPower(signed, engine);
+      if (signed.equals(evaluated)) {
+        return result;
+      }
+      result = signed;
+    }
+    return result;
+  }
+
+  /** Whether the expression contains no power with a negative exponent. */
+  public static boolean hasNoNegativePower(IExpr expr) {
+    return expr.isFree(x -> x.isPower() && x.exponent().isNegative(), false);
+  }
+
+  /** An even power of a sum with a positive first term, which doesn't change the other factors. */
+  private static IExpr positiveEvenPower(IExpr factor, EvalEngine engine) {
+    if (factor.isPower() && factor.base().isPlus() && factor.exponent().isInteger()
+        && factor.exponent().isPositive() && ((IInteger) factor.exponent()).isEven()
+        && hasNegativeLeadingTerm((IAST) factor.base(), engine)) {
+      IExpr negated = engine.evaluate(F.Distribute(F.Times(F.CN1, factor.base())));
+      if (negated.isPlus()) {
+        return F.Power(negated, factor.exponent());
+      }
+    }
+    return factor;
+  }
+
+  /**
    * The factors of a factorization with the sign they are written with: in every factor which is a
    * sum, the term which comes first in the lexicographic order of the generators - the first
    * generator in its highest power - has a positive coefficient. The signs which are taken out of
@@ -3051,6 +3095,7 @@ public class AlgebraUtil {
   }
 
   private static IExpr factorSigns(IExpr factorization, IAST factors, EvalEngine engine) {
+    final boolean polynomial = hasNoNegativePower(factorization);
     boolean negative = false;
     boolean changed = false;
     IASTAppendable result = F.TimesAlloc(factors.argSize() + 1);
@@ -3079,8 +3124,10 @@ public class AlgebraUtil {
       return factorization;
     }
     if (negative) {
+      // a negative coefficient takes the factor -1: -y*(1-x)^3*(x+y) is y*(-1+x)^3*(x+y)
+      final boolean absorbed = polynomial && factors.arg1().isReal() && factors.arg1().isNegative();
       result.append(1, F.CN1);
-      if (result.exists(x -> x.isPlus())) {
+      if (!absorbed && result.exists(x -> x.isPlus())) {
         // a factor -1 in front of a sum is multiplied into the sum when the product is evaluated,
         // -(x-y)*(x+2*y) is (-x+y)*(x+2*y): such a product keeps the signs it had - unless the
         // equal signs let a numerator factor cancel a denominator one: (1-x)*(1+x)/(-1+x) is -1-x
@@ -4235,6 +4282,8 @@ public class AlgebraUtil {
     if (temp.isTimes()) {
       temp = mergeProportionalFactors((IAST) temp, variable, engine);
     }
+    temp = temp.isTimes() ? ((IAST) temp).map(t -> evenPowerInVariable(t, variable, engine), 1)
+        : evenPowerInVariable(temp, variable, engine);
     if (temp.isTimes()) {
       IExpr linear = linearFactorsApart(parts[0], (IAST) temp, variable, engine);
       if (linear.isPresent()) {
@@ -4242,6 +4291,13 @@ public class AlgebraUtil {
       }
       IAST[] split = ((IAST) temp).filter(t -> t.isFree(variable));
       final IExpr constant = split[0].oneIdentity1();
+      if (split[1].argSize() == 1 && constant.isRational()) {
+        // -(x-a)^3: the number goes into the numerator, one factor is left
+        return collectPartialFractions(
+            singleFactorApart(engine.evaluate(F.Times(((IRational) constant).inverse(), parts[0])),
+                split[1].arg1(), variable, engine),
+            variable, engine);
+      }
       if (split[1].argSize() == 1 && !constant.isNumber()) {
         // b*(x-a)^2: the constant divides every term of the decomposition
         IExpr single = collectPartialFractions(
@@ -4258,6 +4314,28 @@ public class AlgebraUtil {
     }
     return collectPartialFractions(singleFactorApart(parts[0], temp, variable, engine), variable,
         engine);
+  }
+
+  /**
+   * An even power of a polynomial whose leading coefficient in the variable is a negative number
+   * gets the other sign: <code>(a-x)^2</code> is <code>(-a+x)^2</code> for the variable
+   * <code>x</code>, so that the partial fractions have the denominators <code>-a+x</code>.
+   * A function like <code>Cos(x)</code> in the place of the variable keeps the sign.
+   *
+   * @return the factor with the other sign, or <code>factor</code>
+   */
+  private static IExpr evenPowerInVariable(IExpr factor, IExpr variable, EvalEngine engine) {
+    if (variable.isSymbol() && factor.isPower() && factor.exponent().isInteger()
+        && ((IInteger) factor.exponent()).isEven() && factor.base().isPlus()
+        && factor.base().isPolynomial(variable)) {
+      IExpr base = factor.base();
+      IExpr leading = engine.evaluate(
+          F.Coefficient(base, variable, engine.evaluate(F.Exponent(base, variable))));
+      if (leading.isReal() && leading.isNegative()) {
+        return F.Power(engine.evaluate(F.Distribute(F.Times(F.CN1, base))), factor.exponent());
+      }
+    }
+    return factor;
   }
 
   /**

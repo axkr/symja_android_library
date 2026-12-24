@@ -4819,4 +4819,15 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("VectorAngle({0.0,0.0},{1.0,1.0})", //
         "Indeterminate");
   }
+
+  /** The rank at a point is a lower bound, which decides a symbolic matrix of full rank. */
+  @Test
+  public void testMatrixRankSymbolic() {
+    check("MatrixRank({{p,q,1,x},{q,p,x,1},{1,x,p,q},{x,1,q,p+y}})", //
+        "4");
+    check("MatrixRank({{p,q,1},{2*p,2*q,2},{x,1,q}})", //
+        "2");
+    check("MatrixRank(Table(1/(x^i+y^j+i*p-j*q),{i,7},{j,8}))", //
+        "7");
+  }
 }

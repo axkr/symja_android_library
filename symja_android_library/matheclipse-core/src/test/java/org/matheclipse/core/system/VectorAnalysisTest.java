@@ -373,7 +373,7 @@ public class VectorAnalysisTest extends ExprEvaluatorTestCase {
         "CoordinateTransformData({Bipolar,{2}}->Cartesian,Mapping)");
     check("CoordinateTransformData({{\"Bipolar\", {2}} -> \"Cartesian\", \"Euclidean\", 2}, "
         + "\"MappingJacobianDeterminant\", {s, t})", //
-        "4/(-Cos(s)+Cosh(t))^2");
+        "4/(Cos(s)-Cosh(t))^2");
     check("CoordinateTransformData({\"Cylindrical\", 3} -> \"Cartesian\", \"Mapping\", {2, Pi, h})", //
         "{-2,0,h}");
     // the Cartesian chart exists in several dimensions
