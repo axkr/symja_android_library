@@ -97,8 +97,11 @@ public class InterpolatingFunctionDerivativeTest extends ExprEvaluatorTestCase {
   @Test
   public void testHigherDerivativeOutsideOfTheSolvedRange() {
     // the derivative of the polynomial which continues y' there, no rounding errors
-    check("s = NDSolveValue({y'(t)==-y(t)+Sin(20*t), y(0)==1}, y, {t,0,6}); "
-        + "Quiet(Table(Abs(s''(t)-(s'(t+0.0001)-s'(t-0.0001))/0.0002) < 0.05, {t,{6.1,6.2}}))", //
+    // the polynomial of the last step grows fast beyond its end: the steps have a fixed length,
+    // because otherwise the length of the last one depends on the rounding errors of the platform
+    check("s = NDSolveValue({y'(t)==-y(t)+Sin(20*t), y(0)==1}, y, {t,0,6}, "
+        + "StartingStepSize->1/128, MaxStepSize->1/128); "
+        + "Quiet(Table(Abs(s''(t)-(s'(t+0.0001)-s'(t-0.0001))/0.0002) < 0.01, {t,{6+4/128.0,6+8/128.0}}))", //
         "{True,True}");
   }
 

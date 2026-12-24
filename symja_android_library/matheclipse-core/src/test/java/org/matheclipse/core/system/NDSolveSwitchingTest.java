@@ -10,9 +10,12 @@ import org.junit.jupiter.api.Test;
  */
 public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
 
-  /** Checks that <code>value</code> differs from <code>exact</code> by less than 10^-7. */
+  /**
+   * Checks that <code>value</code> differs from <code>exact</code> by less than 10^-7; a larger
+   * difference is shown in the failure.
+   */
   private void checkValue(String value, String exact) {
-    check("Max(Abs(Flatten({" + value + "-(" + exact + ")})))<10^-7", //
+    check("Replace(Max(Abs(Flatten({" + value + "-(" + exact + ")}))),d_/;d<10^-7->True)", //
         "True");
   }
 
