@@ -1999,12 +1999,8 @@ public class SeriesFunctions {
       }
       IAssumptions oldAssumptions = engine.getAssumptions();
       try {
-        IAssumptions assumptions = oldAssumptions != null
-            ? oldAssumptions.copy().addAssumption(assumptionExpr)
-            : org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr);
-        if (assumptions != null) {
-          engine.setAssumptions(assumptions);
-        }
+        final IAssumptions assumptions = IAssumptions.extend(oldAssumptions, assumptionExpr);
+        engine.setAssumptions(assumptions);
         IExpr series = withoutAbsDerivatives(seriesToOrder(seriesAST, engine), seriesAST);
         if (series instanceof ASTSeriesData && assumptions != null) {
           // the assumptions also decide the coefficients: Sqrt(a^2) is a for a > 0

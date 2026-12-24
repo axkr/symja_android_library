@@ -888,14 +888,7 @@ public class ComplexExpand extends AbstractFunctionOptionEvaluator {
       }
       return F.Element(variable, S.Reals);
     });
-    IAssumptions assumptions;
-    if (oldAssumptions == null) {
-      assumptions = org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr);
-    } else {
-      assumptions = oldAssumptions.copy();
-      assumptions = assumptions.addAssumption(assumptionExpr);
-    }
-    engine.setAssumptions(assumptions);
+    engine.setAssumptions(IAssumptions.extend(oldAssumptions, assumptionExpr));
   }
 
   @Override

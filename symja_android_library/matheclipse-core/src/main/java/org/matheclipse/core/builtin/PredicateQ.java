@@ -1621,21 +1621,16 @@ public class PredicateQ {
       implements IPredicate, IEvaluatedArguments {
     @Override
     public boolean evalArg1Boole(final IExpr arg1, EvalEngine engine, OptionArgs options) {
-      IExpr assumptionExpr = options.getOption(S.Assumptions);
-      if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {
-        IAssumptions oldAssumptions = engine.getAssumptions();
-        try {
-          IAssumptions assumptions =
-              org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr);
-          if (assumptions != null) {
-            engine.setAssumptions(assumptions);
-            return evalArg1Boole(arg1, engine);
-          }
-        } finally {
-          engine.setAssumptions(oldAssumptions);
-        }
+      IExpr assumptionExpr = OptionArgs.determineAssumptions(options.getOption(S.Assumptions));
+      if (!assumptionExpr.isAST()) {
+        return evalArg1Boole(arg1, engine);
       }
-      return evalArg1Boole(arg1, engine);
+      // the test at sample points knows nothing of the assumptions: Sqrt(x^2)-x is 0 for x>0
+      return IAssumptions.with(assumptionExpr, engine, () -> {
+        final IAssumptions assumptions = engine.getAssumptions();
+        return evalArg1Boole(assumptions == null ? arg1
+            : AssumptionFunctions.refineAssumptions(arg1, assumptions, engine), engine);
+      });
     }
 
     /**

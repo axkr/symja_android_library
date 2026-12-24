@@ -2185,6 +2185,11 @@ public final class NumberTheory {
           IExpr currentMultiplier = F.C1;
           IExpr newArg = arg;
 
+          if (arg.isRealResult() && arg.isNonZeroComplexResult()) {
+            // a real value which the assumptions keep away from 0
+            return F.C0;
+          }
+
           // 2. DiracDelta(a * x) -> 1/Abs(a) * DiracDelta(x)
           if (arg.isTimes()) {
             IAST times = (IAST) arg;

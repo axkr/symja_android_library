@@ -7741,10 +7741,12 @@ public class Algebra {
         IExpr y = x1.exponent();
         if (assumptions) {
           // E^(2*I*Pi*z*Floor(1/2-Im(y*Log(x))/(2*Pi)))*x^(y*z)
+          final IExpr phase =
+              y.isReal() ? F.Times(y, F.Arg(x)) : F.Im(F.Times(y, F.Log(x)));
           return F.Times(
               F.Exp(F.Times(F.C2, F.CI, F.Pi, z,
                   F.Floor(F.Plus(F.C1D2,
-                      F.Times(F.CN1, F.Power(F.C2Pi, F.CN1), F.Im(F.Times(y, F.Log(x)))))))),
+                      F.Times(F.CN1, F.Power(F.C2Pi, F.CN1), phase))))),
               F.Power(x, F.Times(y, z)));
 
         }
@@ -7883,8 +7885,14 @@ public class Algebra {
         return tempAST;
       }
       if (arg1.isAST()) {
-        boolean assumptions = options[0].isTrue();
-        return powerExpand((IAST) arg1, assumptions);
+        if (options[0].isAST()) {
+          // what the assumptions decide, Sqrt(x^2) is Abs(x) for a real x, and then the expansion
+          // which holds for all values
+          final IExpr refined = engine.evaluate(F.Refine(arg1, options[0]));
+          return refined.isAST() ? engine.evaluate(
+              F.Refine(powerExpand((IAST) refined, true).orElse(refined), options[0])) : refined;
+        }
+        return powerExpand((IAST) arg1, options[0].isTrue());
       }
       return arg1;
     }

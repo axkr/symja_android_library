@@ -679,7 +679,8 @@ public abstract class AbstractAssumptions implements IAssumptions {
    *         prime number or no prime number. In all other cases return <code>F.NIL</code>.
    */
   public static IExpr assumePrime(final IExpr expr) {
-    if (expr.isInteger() && ((IInteger) expr).isProbablePrime()) {
+    if (expr.isInteger() && expr.isPositive() && ((IInteger) expr).isProbablePrime()) {
+      // PrimeQ(-3) is True, but the domain has positive numbers only
       return S.True;
     }
     if (expr.isTrue()//
@@ -1067,9 +1068,8 @@ public abstract class AbstractAssumptions implements IAssumptions {
           IExpr x = ast.get(i);
           if (x.isNonNegativeResult() || assumeNonNegative(x)) {
           } else {
-            if (x.isNegativeResult()) {
-            } else if (assumeNegative(x)) {
-            } else {
+            if (!x.isNegativeResult() && !assumeNegative(x) && !x.isNonPositiveResult()
+                && !assumeNonPositive(x)) {
               return false;
             }
             flag = !flag;
@@ -1091,7 +1091,9 @@ public abstract class AbstractAssumptions implements IAssumptions {
             return true;
           }
         }
-        return false;
+        // 0^r is 0 for a positive r only; 1/a is non negative for a>0, not for a>=0
+        return ((base.isNonNegativeResult() || assumeNonNegative(base))
+            && exponent.isPositiveResult()) || isPositiveResult(ast);
       }
     }
     IExpr value = assumeFunctionValue(ast, false);

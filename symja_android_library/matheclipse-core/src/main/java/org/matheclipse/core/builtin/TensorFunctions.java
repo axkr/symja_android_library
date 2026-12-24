@@ -2012,28 +2012,10 @@ public class TensorFunctions {
    *
    * @return the dimensions list, or {@link F#NIL} if the shape is not known
    */
-  private static @AllowNIL IExpr dimensionsUnderAssumptions(IAST ast, IExpr tensor, EvalEngine engine) {
-    IAssumptions oldAssumptions = engine.getAssumptions();
-    OptionArgs options = null;
-    if (ast.size() > 2) {
-      options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
-      if (options.isUnknownOption()) {
-        return F.NIL;
-      }
-    }
-    try {
-      IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
-      if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {
-        IAssumptions assumptions =
-            org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr);
-        if (assumptions != null) {
-          engine.setAssumptions(assumptions);
-        }
-      }
-      return SymbolicArrayUtil.tensorDimensions(tensor, engine);
-    } finally {
-      engine.setAssumptions(oldAssumptions);
-    }
+  private static @AllowNIL IExpr dimensionsUnderAssumptions(IAST ast, IExpr tensor,
+      EvalEngine engine) {
+    return SymbolicArrayFunctions.withAssumptions(ast, engine,
+        () -> SymbolicArrayUtil.tensorDimensions(tensor, engine));
   }
 
   private static class TensorDimensions extends AbstractEvaluator {

@@ -1762,17 +1762,9 @@ public class RegionPrimitives {
     IExpr assumptions = options.length > MEASURE_OPTION_ASSUMPTIONS //
         ? options[MEASURE_OPTION_ASSUMPTIONS]
         : F.NIL;
-    if (assumptions != null && assumptions.isPresent() && assumptions.isAST()) {
-      IAssumptions oldAssumptions = engine.getAssumptions();
-      try {
-        IAssumptions newAssumptions = Assumptions.getInstance(assumptions);
-        if (newAssumptions != null) {
-          engine.setAssumptions(newAssumptions);
-          value = engine.evaluate(F.Refine(value, assumptions));
-        }
-      } finally {
-        engine.setAssumptions(oldAssumptions);
-      }
+    if (assumptions != null && assumptions.isAST()) {
+      value = IAssumptions.with(assumptions, engine,
+          () -> engine.evaluate(F.Refine(result, assumptions)));
     }
     IExpr workingPrecision = options.length > MEASURE_OPTION_WORKING_PRECISION //
         ? options[MEASURE_OPTION_WORKING_PRECISION]

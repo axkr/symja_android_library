@@ -18,9 +18,9 @@
    /; FreeQ({a,s}, t),
  LaplaceTransform(a_*DiracDelta(t_), t_, s_) := a
    /; FreeQ({a,s}, t),
- LaplaceTransform(a_.*DiracDelta(b_.+t_), t_, s_) := a*E^(b*s)*HeavisideTheta(-b)
+ LaplaceTransform(a_.*DiracDelta(b_.+t_), t_, s_) := Refine(a*E^(b*s)*HeavisideTheta(-b))
    /; FreeQ({a,b,s}, t) && b=!=0,
-  LaplaceTransform(a_.*HeavisideTheta(b_.+c_.*t_), t_, s_) := a*Which(Sign(c)==1,1/(E^(s*Max(0,-(b/c)))*s),Sign(c)==-1,0,True,0)
+  LaplaceTransform(a_.*HeavisideTheta(b_.+c_.*t_), t_, s_) := Refine(a*Which(Sign(c)==1,1/(E^(s*Max(0,-(b/c)))*s),Sign(c)==-1,0,True,0))
    /; FreeQ({a,b,c,s}, t),
  LaplaceTransform(E^t_, t_, s_) := 1/(s-1)
    /; FreeQ(s, t),
@@ -32,7 +32,7 @@
    /; FreeQ(s, t),
  LaplaceTransform(Erf(t_^(1/2)), t_, s_) := 1/(Sqrt(s+1)*s)
    /; FreeQ(s, t),
- LaplaceTransform(UnitStep(a_.*t_),t_,s_):=Which(Sign(a)==1,1/s,Sign(a)==-1,0,True,0)
+ LaplaceTransform(UnitStep(a_.*t_),t_,s_):=Refine(Which(Sign(a)==1,1/s,Sign(a)==-1,0,True,0))
    /; FreeQ({a,s}, t),
     
  LaplaceTransform(f_'(t_), t_, s_) := s*LaplaceTransform(f(t),t,s)-f(0)

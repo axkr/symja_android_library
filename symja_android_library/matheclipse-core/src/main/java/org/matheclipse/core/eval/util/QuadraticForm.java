@@ -70,7 +70,9 @@ public final class QuadraticForm {
    */
   public static QuadraticForm of(IExpr expr, IAST variables, EvalEngine engine) {
     final int n = variables.argSize();
-    if (n < 1) {
+    if (n < 1 || !expr.isFree(x -> x.isPower() && !x.exponent().isInteger(), false)
+        || !expr.isPolynomial(variables)) {
+      // the derivative of a root would ask for the sign of its radicand, which leads here again
       return null;
     }
     IASTAppendable zeroRules = F.ListAlloc(n);

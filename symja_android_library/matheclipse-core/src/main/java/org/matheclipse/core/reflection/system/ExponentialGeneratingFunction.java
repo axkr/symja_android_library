@@ -1,11 +1,13 @@
 package org.matheclipse.core.reflection.system;
 
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
@@ -31,9 +33,15 @@ public class ExponentialGeneratingFunction extends AbstractFunctionOptionEvaluat
 
   public ExponentialGeneratingFunction() {}
 
+  // CPD-OFF argument dispatch of the sibling function GeneratingFunction
   @Override
   public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
+    return OptionArgs.underAssumptions(options[0], engine,
+        () -> compute(ast, argSize, options, engine));
+  }
+
+  private @AllowNIL IExpr compute(IAST ast, int argSize, IExpr[] options, EvalEngine engine) {
     if (ast.argSize() < 3) {
       return F.NIL;
     }
@@ -41,6 +49,7 @@ public class ExponentialGeneratingFunction extends AbstractFunctionOptionEvaluat
     IExpr expr = ast.arg1();
     IExpr n = ast.arg2();
     IExpr x = ast.arg3();
+    // CPD-ON
     IExpr assumptions = options[0];
     IExpr generateConditions = options[1];
 

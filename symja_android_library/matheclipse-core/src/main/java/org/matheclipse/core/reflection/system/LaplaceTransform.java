@@ -7,6 +7,7 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -61,6 +62,17 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    final IExpr result = transform(ast, engine);
+    final IExpr assumptions = OptionArgs.assumptionsInForce(S.$Assumptions);
+    if (result.isPresent() && assumptions.isAST()
+        && !result.isFree(x -> x == S.Max || x == S.HeavisideTheta || x == S.UnitStep, true)) {
+      // the position of a step or an impulse, decided by the assumptions
+      return engine.evaluate(F.Refine(result, assumptions));
+    }
+    return result;
+  }
+
+  private @AllowNIL IExpr transform(final IAST ast, EvalEngine engine) {
     IExpr a1 = ast.arg1();
     IExpr t = ast.arg2();
     IExpr s = ast.arg3();

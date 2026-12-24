@@ -42,6 +42,7 @@ import org.matheclipse.core.eval.util.Assumptions;
 import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.InverseFunctionExpander;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.eval.util.TrigEqualFamilies;
 import org.matheclipse.core.expression.ExprAnalyzer;
@@ -3701,9 +3702,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         try {
           IAssumptions assum =
               solveAssumptions(variables, domain, options.assumptions(), oldAssumptions, engine);
-          if (assum != null) {
-            engine.setAssumptions(assum);
-          }
+          engine.setAssumptions(assum);
           IAST termsList =
               Validate.checkEquationsAndInequations(ast, 1, bareExpressionsAreEquations);
           IASTMutable[] lists = SolveUtils.filterSolveLists(termsList, F.NIL, isNumeric);
@@ -8049,6 +8048,29 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] options, final EvalEngine engine,
       IAST originalAST) {
+    final IExpr result = OptionArgs.withOptionAsGlobal(options[0],
+        () -> solutions(ast, argSize, options, engine, originalAST));
+    if (!result.isListOfLists()) {
+      return result;
+    }
+    final IExpr assumptions = OptionArgs.determineAssumptions(options[0]);
+    return assumptions.isAST() ? withoutViolatedAssumptions((IAST) result, assumptions, engine)
+        : result;
+  }
+
+  /**
+   * The <code>solutions</code> without the ones which contradict the option
+   * <code>Assumptions</code> or <code>$Assumptions</code>: <code>x-&gt;-2</code> is no solution
+   * for <code>x&gt;0</code>.
+   */
+  private static IExpr withoutViolatedAssumptions(IAST solutions, IExpr assumptions,
+      EvalEngine engine) {
+    return solutions.removeIf(solution -> solution.forAll(x -> x.isRule())
+        && engine.evalQuiet(F.subst(assumptions, (IAST) solution)).isFalse());
+  }
+
+  private @AllowNIL IExpr solutions(IAST ast, final int argSize, final IExpr[] options,
+      final EvalEngine engine, IAST originalAST) {
     if (ast.argSize() < 2 || argSize == 1) {
       return evaluateSolve(ast, argSize, options, engine, originalAST);
     }
@@ -9651,33 +9673,6 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * If <code>domain</code> is {@link S#Reals} create the {@link F#Element(IExpr, Reals)} assumption
-   * for each variable.
-   * 
-   * @param userDefinedVariables
-   * @param domain
-   * @return <code>null</code> if no assumption was created
-   */
-  /**
-   * Build the assumptions which apply while the equations are solved: the {@link S#Reals} domain
-   * assumption for the solved variables, combined with the conditions of the {@link S#Assumptions}
-   * option.
-   *
-   * <p>
-   * The option adds to the assumptions the engine already carries (the global
-   * <code>$Assumptions</code> and any enclosing <code>Assuming(...)</code>) rather than replacing
-   * them, so that <code>Solve(..., Assumptions -&gt; a != 0)</code> constrains the parameters in
-   * addition to whatever was assumed around the call.
-   *
-   * @param userDefinedVariables the variables to solve for
-   * @param domain the domain of the solution
-   * @param assumptionsOption the value of the {@link S#Assumptions} option, {@link S#Automatic} if
-   *        the caller didn't write one down
-   * @param currentAssumptions the assumptions the engine carries, may be <code>null</code>
-   * @param engine the evaluation engine
-   * @return the assumptions to solve under, or <code>null</code> if there are none to add
-   */
-  /**
    * Append the solutions which hold only under equations on the parameters of the system, as far as
    * the {@link S#MaxExtraConditions} option allows them.
    *
@@ -9770,27 +9765,31 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     return false;
   }
 
+  /**
+   * Build the assumptions which apply while the equations are solved: the {@link S#Reals} domain
+   * assumption for the solved variables, combined with the conditions of the {@link S#Assumptions}
+   * option.
+   *
+   * <p>
+   * The option replaces <code>$Assumptions</code>, its default, and adds to the assumptions which
+   * the engine carries because another function like <code>Refine</code> evaluates the call.
+   *
+   * @param userDefinedVariables the variables to solve for
+   * @param domain the domain of the solution
+   * @param assumptionsOption the value of the {@link S#Assumptions} option, {@link S#Automatic} if
+   *        the caller didn't write one down
+   * @param currentAssumptions the assumptions the engine carries, may be <code>null</code>
+   * @param engine the evaluation engine
+   * @return the assumptions to solve under, or <code>null</code> if there are none
+   */
   private static IAssumptions solveAssumptions(IAST userDefinedVariables, ISymbol domain,
       IExpr assumptionsOption, IAssumptions currentAssumptions, EvalEngine engine) {
-    IAssumptions assumptions = setVariablesReals(userDefinedVariables, domain);
-    if (assumptionsOption.isNIL() || assumptionsOption.isAutomatic()
-        || assumptionsOption.isTrue()) {
-      return assumptions;
-    }
-    if (assumptions == null) {
-      assumptions = currentAssumptions != null ? currentAssumptions.copy() : null;
-    }
-    if (assumptions == null) {
-      return Assumptions.getInstance(assumptionsOption, engine);
-    }
-    return assumptions.addAssumption(assumptionsOption);
-  }
-
-  private static IAssumptions setVariablesReals(IAST userDefinedVariables, ISymbol domain) {
+    IAssumptions assumptions = currentAssumptions;
     if (domain == S.Reals) {
-      return Assumptions.getInstance(F.mapList(userDefinedVariables, t -> F.Element(t, domain)));
+      assumptions = IAssumptions.extend(assumptions,
+          F.mapList(userDefinedVariables, t -> F.Element(t, domain)));
     }
-    return null;
+    return IAssumptions.extend(assumptions, OptionArgs.determineAssumptions(assumptionsOption));
   }
 
   @Override

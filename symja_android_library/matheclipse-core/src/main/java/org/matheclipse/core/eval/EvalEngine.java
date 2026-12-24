@@ -889,7 +889,7 @@ public class EvalEngine implements Serializable {
    * </code> result to indicate that a new evaluation of a function is unnecessary. See:
    * <a href="https://en.wikipedia.org/wiki/Memoization">Wikipedia - Memoization</a>
    */
-  private transient Cache<IAST, IExpr> globalASTCache;
+  private transient Cache<Object, IExpr> globalASTCache;
   // CacheBuilder.newBuilder().maximumSize(500).build();
 
   private transient static Cache<IAST, INumber> doublePrecisionCache;
@@ -6273,18 +6273,53 @@ public class EvalEngine implements Serializable {
     return fAssumptions;
   }
 
+  /** The key of a result which was computed under assumptions. */
+  private record AssumptionsKey(IAST ast, IExpr globalAssumptions, IAssumptions assumptions) {
+  }
+
   /**
-   * Returns the value associated with key in the {@link EvalEngine#globalASTCache}, or null if
-   * there is no cached value for key.
-   * 
-   * @param key
+   * The key for the result of <code>ast</code> under the assumptions which are in force now:
+   * <code>Simplify(Sqrt(x^2))</code> has another result inside of
+   * <code>Assuming(x&gt;0, ...)</code>. A function which changes the assumptions while it computes
+   * its result has to determine the key before, and to use it with
+   * {@link #putCacheForKey(Object, IExpr)}.
    */
-  public IExpr getCache(IAST key) {
+  public Object cacheKey(IAST ast) {
+    final IExpr globalAssumptions = getDollarValue((IBuiltInSymbol) S.$Assumptions);
+    if (fAssumptions == null && !globalAssumptions.isAST()) {
+      return ast;
+    }
+    return new AssumptionsKey(ast, globalAssumptions, fAssumptions);
+  }
+
+  /**
+   * Returns the value associated with the key {@link #cacheKey(IAST)} in the
+   * {@link EvalEngine#globalASTCache}, or null if there is no cached value.
+   */
+  public IExpr getCacheForKey(Object cacheKey) {
     if (sBuiltinOptions && hasOwnOptions()) {
       // the cached values belong to the default options of the functions
       return null;
     }
-    return globalASTCache.getIfPresent(key);
+    return globalASTCache.getIfPresent(cacheKey);
+  }
+
+  /** Associates value with the key {@link #cacheKey(IAST)}. */
+  public void putCacheForKey(Object cacheKey, IExpr value) {
+    if (sBuiltinOptions && hasOwnOptions()) {
+      return;
+    }
+    globalASTCache.put(cacheKey, value);
+  }
+
+  /**
+   * Returns the value associated with key and the assumptions in force in the
+   * {@link EvalEngine#globalASTCache}, or null if there is no cached value for key.
+   * 
+   * @param key
+   */
+  public IExpr getCache(IAST key) {
+    return getCacheForKey(cacheKey(key));
   }
 
   public int getConstantCounter() {
@@ -7715,17 +7750,15 @@ public class EvalEngine implements Serializable {
   }
 
   /**
-   * Associates value with key in the {@link EvalEngine#globalASTCache}. If the cache previously
-   * contained a value associated with key, the old value is replaced by value.
+   * Associates value with key and the assumptions in force in the
+   * {@link EvalEngine#globalASTCache}. If the cache previously contained a value associated with
+   * key, the old value is replaced by value.
    * 
    * @param key
    * @param value
    */
   public void putCache(IAST key, IExpr value) {
-    if (sBuiltinOptions && hasOwnOptions()) {
-      return;
-    }
-    globalASTCache.put(key, value);
+    putCacheForKey(cacheKey(key), value);
   }
 
   /**

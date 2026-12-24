@@ -34,6 +34,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractMatrix1Expr;
 import org.matheclipse.core.eval.interfaces.AbstractTrigArg1;
 import org.matheclipse.core.eval.util.DistributionRegion;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.ASTRealVector;
 import org.matheclipse.core.expression.F;
@@ -2067,6 +2068,17 @@ public class StatisticsFunctions {
    */
   private abstract static class AbstractDistributionQuery extends AbstractFunctionOptionEvaluator {
 
+    /** The value without the option <code>Assumptions</code>. */
+    protected abstract @AllowNIL IExpr query(IAST ast, int argSize, IExpr[] options,
+        EvalEngine engine);
+
+    @Override
+    public final @AllowNIL IExpr evaluate(final IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine, IAST originalAST) {
+      // the assumptions are about the parameters, not about the random variables
+      return OptionArgs.refined(query(ast, argSize, options, engine), options[1], engine);
+    }
+
     @Override
     public void setUp(final ISymbol newSymbol) {
       setOptions(newSymbol,
@@ -2099,8 +2111,8 @@ public class StatisticsFunctions {
 
     @Override
     // CPD-OFF sibling distribution functions with their own dispatch
-    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
-        final EvalEngine engine, IAST originalAST) {
+    protected @AllowNIL IExpr query(final IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine) {
       if (argSize != 2) {
         return F.NIL;
       }
@@ -2471,8 +2483,8 @@ public class StatisticsFunctions {
 
     @Override
     // CPD-OFF sibling distribution functions with their own dispatch
-    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
-        final EvalEngine engine, IAST originalAST) {
+    protected @AllowNIL IExpr query(final IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine) {
       if (argSize != 2) {
         return F.NIL;
       }
@@ -2723,8 +2735,8 @@ public class StatisticsFunctions {
   private static class NProbability extends AbstractDistributionQuery {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
-        final EvalEngine engine, IAST originalAST) {
+    protected @AllowNIL IExpr query(final IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine) {
       if (argSize != 2) {
         return F.NIL;
       }
@@ -4298,8 +4310,8 @@ public class StatisticsFunctions {
   private static class Probability extends AbstractDistributionQuery {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
-        final EvalEngine engine, IAST originalAST) {
+    protected @AllowNIL IExpr query(final IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine) {
       if (argSize != 2) {
         return F.NIL;
       }

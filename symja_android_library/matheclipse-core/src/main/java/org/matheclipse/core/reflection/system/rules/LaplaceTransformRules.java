@@ -44,12 +44,12 @@ public class LaplaceTransformRules {
     // LaplaceTransform(DiracDelta(t_)*a_,t_,s_):=a/;FreeQ({a,s},t)
     ISetDelayed(LaplaceTransform(Times(DiracDelta(t_),a_),t_,s_),
       Condition(a,FreeQ(list(a,s),t))),
-    // LaplaceTransform(DiracDelta(b_.+t_)*a_.,t_,s_):=a*E^(b*s)*HeavisideTheta(-b)/;FreeQ({a,b,s},t)&&b=!=0
+    // LaplaceTransform(DiracDelta(b_.+t_)*a_.,t_,s_):=Refine(a*E^(b*s)*HeavisideTheta(-b))/;FreeQ({a,b,s},t)&&b=!=0
     ISetDelayed(LaplaceTransform(Times(DiracDelta(Plus(b_DEFAULT,t_)),a_DEFAULT),t_,s_),
-      Condition(Times(a,Exp(Times(b,s)),HeavisideTheta(Negate(b))),And(FreeQ(list(a,b,s),t),UnsameQ(b,C0)))),
-    // LaplaceTransform(HeavisideTheta(b_.+c_.*t_)*a_.,t_,s_):=a*Which(Sign(c)==1,1/(E^(s*Max(0,-b/c))*s),Sign(c)==-1,0,True,0)/;FreeQ({a,b,c,s},t)
+      Condition(Refine(Times(a,Exp(Times(b,s)),HeavisideTheta(Negate(b)))),And(FreeQ(list(a,b,s),t),UnsameQ(b,C0)))),
+    // LaplaceTransform(HeavisideTheta(b_.+c_.*t_)*a_.,t_,s_):=Refine(a*Which(Sign(c)==1,1/(E^(s*Max(0,-b/c))*s),Sign(c)==-1,0,True,0))/;FreeQ({a,b,c,s},t)
     ISetDelayed(LaplaceTransform(Times(HeavisideTheta(Plus(b_DEFAULT,Times(c_DEFAULT,t_))),a_DEFAULT),t_,s_),
-      Condition(Times(a,Which(Equal(Sign(c),C1),Power(Times(Exp(Times(s,Max(C0,Times(CN1,b,Power(c,CN1))))),s),CN1),Equal(Sign(c),CN1),C0,True,C0)),FreeQ(List(a,b,c,s),t))),
+      Condition(Refine(Times(a,Which(Equal(Sign(c),C1),Power(Times(Exp(Times(s,Max(C0,Times(CN1,b,Power(c,CN1))))),s),CN1),Equal(Sign(c),CN1),C0,True,C0))),FreeQ(List(a,b,c,s),t))),
     // LaplaceTransform(E^t_,t_,s_):=1/(s-1)/;FreeQ(s,t)
     ISetDelayed(LaplaceTransform(Exp(t_),t_,s_),
       Condition(Power(Plus(s,CN1),CN1),FreeQ(s,t))),
@@ -65,9 +65,9 @@ public class LaplaceTransformRules {
     // LaplaceTransform(Erf(Sqrt(t_)),t_,s_):=1/(Sqrt(s+1)*s)/;FreeQ(s,t)
     ISetDelayed(LaplaceTransform(Erf(Sqrt(t_)),t_,s_),
       Condition(Power(Times(Sqrt(Plus(s,C1)),s),CN1),FreeQ(s,t))),
-    // LaplaceTransform(UnitStep(a_.*t_),t_,s_):=Which(Sign(a)==1,1/s,Sign(a)==-1,0,True,0)/;FreeQ({a,s},t)
+    // LaplaceTransform(UnitStep(a_.*t_),t_,s_):=Refine(Which(Sign(a)==1,1/s,Sign(a)==-1,0,True,0))/;FreeQ({a,s},t)
     ISetDelayed(LaplaceTransform(UnitStep(Times(a_DEFAULT,t_)),t_,s_),
-      Condition(Which(Equal(Sign(a),C1),Power(s,CN1),Equal(Sign(a),CN1),C0,True,C0),FreeQ(list(a,s),t))),
+      Condition(Refine(Which(Equal(Sign(a),C1),Power(s,CN1),Equal(Sign(a),CN1),C0,True,C0)),FreeQ(list(a,s),t))),
     // LaplaceTransform(Derivative(1)[f_][t_],t_,s_):=s*LaplaceTransform(f(t),t,s)-f(0)/;FreeQ(f,t)&&f=!=DiracDelta
     ISetDelayed(LaplaceTransform($($(CDerivative1,f_),t_),t_,s_),
       Condition(Subtract(Times(s,LaplaceTransform($(f,t),t,s)),$(f,C0)),And(FreeQ(f,t),UnsameQ(f,DiracDelta)))),

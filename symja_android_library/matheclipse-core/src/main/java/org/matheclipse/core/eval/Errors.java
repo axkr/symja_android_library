@@ -262,6 +262,7 @@ public class Errors {
       "bdomv", "Warning: `1` is not a valid domain specification.", //
       "cdelay",
       "The method currently implemented for delay differential equations does not support delays that depend directly on the time variable or dependent variables.", //
+      "avars", "Warning: assumptions that involve the variables `1` are ignored.", //
       "bvnc", "The boundary value problem could not be solved by shooting from `1`.", //
       "bvls",
       "Unable to resolve the conditions derived from the given boundary conditions. It is possible there is no solution for the given boundary value problem.", //
@@ -269,7 +270,8 @@ public class Errors {
       "bvfail", "For some branches of the general solution, unable to solve for the conditions", //
       "bvnul",
       "For some branches of the general solution, the given boundary conditions lead to an empty solution.", //
-      "cas", "Warning contradictory assumption(s) `1` encountered.", //
+      "cas", "Warning: contradictory assumption(s) `1` encountered.", //
+      "fas", "Warning: one or more assumptions evaluated to False.", //
       "cfco",
       "Value of option CompilationOptions -> `1` should be Automatic, a rule or a list of rules.", //
       "cfct", "The number of arguments `1` does not match the length `2` of the argument template.", //

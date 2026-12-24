@@ -352,6 +352,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         return F.NIL;
       }
       IExpr result = evaluateIntegrate(holdallAST, argSize, option, engine, originalAST);
+      if (argSize == 2 && result.isConditionalExpression()) {
+        result = forBothSigns((IAST) result, holdallAST, option[0], engine).orElse(result);
+      }
       if (result.isPresent() && option.length > 3 && option[3].isFalse()) {
         // GenerateConditions->False
         result = result.replaceAll(
@@ -443,21 +446,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (assumptions.isEmpty()) {
       return value;
     }
-    final IAssumptions oldAssumptions = engine.getAssumptions();
-    try {
-      final IExpr assumption = assumptions.oneIdentity(S.True);
-      engine.setAssumptions(oldAssumptions != null //
-          ? oldAssumptions.copy().addAssumption(assumption) //
-          : org.matheclipse.core.eval.util.Assumptions.getInstance(assumption));
-      final IExpr inRange = engine.evaluateNIL(integral);
-      if (inRange.isPresent()
-          && inRange.isFree(x -> x.isAST(S.Integrate) || x.isConditionalExpression(), true)) {
-        return inRange;
-      }
-    } finally {
-      engine.setAssumptions(oldAssumptions);
-    }
-    return value;
+    final IExpr inRange = IAssumptions.withExtended(assumptions.oneIdentity(S.True), engine,
+        () -> engine.evaluateNIL(integral));
+    return inRange.isPresent()
+        && inRange.isFree(x -> x.isAST(S.Integrate) || x.isConditionalExpression(), true)
+            ? inRange
+            : value;
   }
 
   /**
@@ -1014,6 +1008,83 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     }
   }
 
+  /**
+   * Whether something is assumed about the variable of the <code>range {x, a, b}</code> which
+   * doesn't follow from the range. Such an assumption is about another <code>x</code>, outside of
+   * the integral: <code>Assuming(x&gt;0, Integrate(Abs(x), {x,-1,1}))</code> is <code>1</code>.
+   */
+  private static boolean isAssumedOutside(IAST range, IExpr assumptions,
+      IAssumptions engineAssumptions, EvalEngine engine) {
+    final IExpr x = range.arg1();
+    if (!x.isVariable()) {
+      return false;
+    }
+    if (EVAL_DEPTH.get() == 1 && engineAssumptions != null && !engineAssumptions.isFree(x)) {
+      return true;
+    }
+    if (!assumptions.isAST() || assumptions.isFree(x)) {
+      return false;
+    }
+    final IExpr refine = F.ternaryAST3(S.Refine, assumptions,
+        F.And(F.Less(range.arg2(), x), F.Less(x, range.arg3())), F.Rule(S.Assumptions, S.True));
+    final IExpr inRange =
+        IAssumptions.with((IAssumptions) null, engine, () -> engine.evalQuiet(refine));
+    return !inRange.isFree(x);
+  }
+
+  /**
+   * An integral with the condition <code>a&gt;0</code> about a real parameter <code>a</code>, which
+   * is assumed to be nonzero but may be negative. If the integrand is an even or odd function of
+   * <code>a</code>, the value for <code>Abs(a)</code> gives the integral for both signs:
+   * <code>1/(x^2+a^2)</code> over the real numbers is <code>Pi/Abs(a)</code>.
+   *
+   * @return {@link F#NIL} if there is no such parameter
+   */
+  private static @AllowNIL IExpr forBothSigns(IAST conditional, IAST integral,
+      IExpr assumptionOption, EvalEngine engine) {
+    final IExpr assumptions = OptionArgs.assumptionsInForce(assumptionOption);
+    if (!assumptions.isAST() || !integral.arg2().isList3()) {
+      return F.NIL;
+    }
+    final IExpr condition = conditional.arg2();
+    return IAssumptions.withExtended(assumptions, engine, () -> {
+      for (IExpr a : new VariablesSet(condition).getVarList()) {
+        if (!a.isSymbol() || !integral.arg2().isFree(a) || !a.isRealResult()
+            || !engine.evalQuiet(F.Refine(F.Unequal(a, F.C0), assumptions)).isTrue()) {
+          continue;
+        }
+        final IExpr abs = F.Abs(a);
+        if (!engine.evalQuiet(F.Refine(F.subst(condition, a, abs), assumptions)).isTrue()) {
+          continue;
+        }
+        final IExpr f = engine.evaluate(integral.arg1());
+        final IExpr mirrored = engine.evaluate(F.subst(f, a, F.Negate(a)));
+        final IExpr value = F.subst(conditional.arg1(), a, abs);
+        if (engine.evalQuiet(F.Together(F.Subtract(f, mirrored))).isZero()) {
+          return engine.evaluate(value);
+        }
+        if (engine.evalQuiet(F.Together(F.Plus(f, mirrored))).isZero()) {
+          return engine.evaluate(F.Times(F.Sign(a), value));
+        }
+      }
+      return F.NIL;
+    });
+  }
+
+  /** The integral over the <code>range {x, a, b}</code> with a new symbol for <code>x</code>. */
+  private static @AllowNIL IExpr withNewVariable(IAST originalAST, IAST range,
+      EvalEngine engine) {
+    final IExpr x = range.arg1();
+    final IExpr integrand = IAssumptions.with((IAssumptions) null, engine,
+        () -> engine.evaluate(originalAST.arg1()));
+    final ISymbol dummy = F.Dummy("t");
+    final IASTMutable integral = originalAST.copy();
+    integral.set(1, F.subst(integrand, x, dummy));
+    integral.set(2, range.setAtCopy(1, dummy));
+    final IExpr value = engine.evaluate(integral);
+    return value.isFree(dummy) ? value : F.NIL;
+  }
+
   private IExpr evaluateIntegrate(IAST holdallAST, final int argSize, final IExpr[] option,
       final EvalEngine engine, IAST originalAST) {
     if (Config.JAS_NO_THREADS) {
@@ -1033,17 +1104,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     IAST inProgressKey = null;
     try {
       IExpr assumptionOption = option[0];
-      // The option adds to the assumptions which are in force, as in Solve and Limit: the ones
-      // of an enclosing Assuming() or of $Assumptions, and the ones of the engine.
-      IExpr assumptionExpr = assumptionsInForce(assumptionOption);
-      if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {
-        IAssumptions assumptions = oldAssumptions != null //
-            ? oldAssumptions.copy().addAssumption(assumptionExpr) //
-            : org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr);
-        if (assumptions != null) {
-          engine.setAssumptions(assumptions);
-        }
-      }
+      // The option adds to the assumptions which are in force: the ones of an enclosing Assuming()
+      // or of $Assumptions, and the ones of the engine.
+      IExpr assumptionExpr = OptionArgs.assumptionsInForce(assumptionOption);
+      engine.setAssumptions(IAssumptions.extend(oldAssumptions, assumptionExpr));
       final String forcedMethod = parseIntegrateMethod(option);
 
       boolean evaled = false;
@@ -1082,6 +1146,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         IExpr limits = engine.evaluateNIL(holdallAST.arg2());
         if (limits.isList3()) {
           return engine.evaluate(holdallAST.setAtCopy(2, limits));
+        }
+        if (holdallAST.arg2().isList3()
+            && isAssumedOutside((IAST) holdallAST.arg2(), assumptionExpr, oldAssumptions, engine)) {
+          return withNewVariable(originalAST, (IAST) holdallAST.arg2(), engine);
         }
       }
 
@@ -3001,35 +3069,6 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    *
    * @return {@link F#NIL} if the integrand is not of this form
    */
-  /**
-   * The value of the <code>Assumptions</code> option together with <code>$Assumptions</code>, as
-   * one expression: the stages for definite integrals read the conditions of convergence from
-   * it.
-   *
-   * @return {@link F#NIL} or <code>True</code> if nothing is assumed
-   */
-  static IExpr assumptionsInForce(IExpr assumptionOption) {
-    IExpr global = S.$Assumptions.assignedValue();
-    global = global == null ? F.NIL : conjunction(global);
-    if (assumptionOption == S.$Assumptions) {
-      return global;
-    }
-    IExpr option = conjunction(assumptionOption);
-    if (!global.isAST() || global.equals(option) || !option.isAST()) {
-      return option;
-    }
-    return F.And(option, global);
-  }
-
-  /** A list of assumptions, which is the form <code>Assuming</code> keeps them in, as one. */
-  private static IExpr conjunction(IExpr assumptions) {
-    if (assumptions.isList()) {
-      IAST list = (IAST) assumptions;
-      return list.argSize() == 0 ? S.True : list.argSize() == 1 ? list.arg1() : list.apply(S.And);
-    }
-    return assumptions;
-  }
-
   /** The time for the ordinary integral when a principal value was asked for. */
   private static final long PRINCIPAL_VALUE_FALLBACK_SECONDS = 4L;
 

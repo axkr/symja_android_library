@@ -440,7 +440,8 @@ public class SimplifyFunctions {
       }
 
       // Note: this should also cache FullSimplify calls
-      IExpr defaultResult = engine.getCache(ast);
+      final Object cacheKey = engine.cacheKey(ast);
+      IExpr defaultResult = engine.getCacheForKey(cacheKey);
       if (defaultResult != null) {
         return defaultResult;
       }
@@ -470,7 +471,7 @@ public class SimplifyFunctions {
         if (arg1.isAST()) {
           IExpr relational = simplifyRelational((IAST) arg1, ast, complexityFunction, engine);
           if (relational.isPresent()) {
-            engine.putCache(ast, relational);
+            engine.putCacheForKey(cacheKey, relational);
             return relational;
           }
         }
@@ -530,7 +531,7 @@ public class SimplifyFunctions {
         if (arg1.isPlus() && ZeroIdentity.isZero((IAST) arg1,
             assumptionExpr.isPresent() && assumptionExpr.isAST() ? assumptionExpr : F.NIL,
             isFullSimplifyMode(), engine)) {
-          engine.putCache(ast, F.C0);
+          engine.putCacheForKey(cacheKey, F.C0);
           return F.C0;
         }
 
@@ -549,7 +550,7 @@ public class SimplifyFunctions {
           IExpr normalized =
               normalizeDirectedInfinity((IAST) arg1, complexityFunction, minCounter, engine);
           if (normalized.isPresent()) {
-            engine.putCache(ast, normalized);
+            engine.putCacheForKey(cacheKey, normalized);
             return normalized;
           }
         }
@@ -590,7 +591,7 @@ public class SimplifyFunctions {
                 : ZeroIdentity.isZero((IAST) currentResult,
                     assumptionExpr, isFullSimplifyMode(), engine))) {
           // the simplified form is a sum which the assumptions show to be 0
-          engine.putCache(ast, F.C0);
+          engine.putCacheForKey(cacheKey, F.C0);
           return F.C0;
         }
 
@@ -651,7 +652,7 @@ public class SimplifyFunctions {
         }
 
         if (temp.isPresent()) {
-          engine.putCache(ast, temp);
+          engine.putCacheForKey(cacheKey, temp);
           return temp;
         }
 

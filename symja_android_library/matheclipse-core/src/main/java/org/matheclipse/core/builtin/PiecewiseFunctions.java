@@ -632,6 +632,15 @@ public class PiecewiseFunctions {
             if (isUnequal(arg1, expr, engine)) {
               return F.C0;
             }
+            if (engine.getAssumptions() != null) {
+              final IExpr isEqual = engine.evaluate(F.Equal(arg1, expr));
+              if (isEqual.isFalse()) {
+                return F.C0;
+              }
+              if (isEqual.isTrue()) {
+                continue;
+              }
+            }
             return hasDifferentSigns(ast, engine) ? F.C0 : F.NIL;
           } else {
             // the arguments are equal as Equal sees them: KroneckerDelta(0.1+0.2, 0.3) is 1

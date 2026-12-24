@@ -1,6 +1,7 @@
 package org.matheclipse.core.eval.util;
 
 import java.util.Map;
+import java.util.function.Supplier;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.F;
@@ -12,25 +13,65 @@ import org.matheclipse.external.fastutil.ints.IntArrayList;
 
 public interface IAssumptions {
 
-  public static void assign(IExpr arg1, final IAST assumptionExpr, IAssumptions oldAssumptions,
-      final EvalEngine engine) {
-    engine.setAssumptions(extend(oldAssumptions, assumptionExpr));
-  }
-
   /**
    * The assumptions <code>oldAssumptions</code> extended by <code>assumptionExpr</code>. The old
    * assumptions are copied and not modified.
    *
    * @param oldAssumptions the current assumptions, may be <code>null</code>
    * @param assumptionExpr the assumptions which should be added
-   * @return <code>null</code> if there are no old assumptions and <code>assumptionExpr</code> is
-   *         not a valid assumption
+   * @return <code>oldAssumptions</code> if <code>assumptionExpr</code> assumes nothing or
+   *         contradicts them
    */
   public static IAssumptions extend(IAssumptions oldAssumptions, IExpr assumptionExpr) {
+    if (!assumptionExpr.isAST()) {
+      return oldAssumptions;
+    }
     if (oldAssumptions == null) {
       return Assumptions.getInstance(assumptionExpr);
     }
-    return oldAssumptions.copy().addAssumption(assumptionExpr);
+    IAssumptions extended = oldAssumptions.copy().addAssumption(assumptionExpr);
+    return extended.isContradictory() ? oldAssumptions : extended;
+  }
+
+  /**
+   * Run <code>body</code> with the <code>assumptions</code> in force and restore the previous ones
+   * afterwards.
+   *
+   * @param assumptions <code>null</code> for no assumptions
+   */
+  public static <T> T with(IAssumptions assumptions, EvalEngine engine, Supplier<T> body) {
+    final IAssumptions oldAssumptions = engine.getAssumptions();
+    try {
+      engine.setAssumptions(assumptions);
+      return body.get();
+    } finally {
+      engine.setAssumptions(oldAssumptions);
+    }
+  }
+
+  /**
+   * Run <code>body</code> with the assumptions of the expression <code>assumptionExpr</code> in
+   * force, which replace the previous ones for that time. If the expression assumes nothing, the
+   * previous ones stay in force.
+   */
+  public static <T> T with(IExpr assumptionExpr, EvalEngine engine, Supplier<T> body) {
+    if (assumptionExpr.isAST()) {
+      final IAssumptions assumptions = Assumptions.getInstance(assumptionExpr, engine);
+      if (assumptions != null) {
+        return with(assumptions, engine, body);
+      }
+    }
+    return body.get();
+  }
+
+  /**
+   * Run <code>body</code> with the assumptions of the expression <code>assumptionExpr</code> in
+   * force in addition to the previous ones.
+   */
+  public static <T> T withExtended(IExpr assumptionExpr, EvalEngine engine, Supplier<T> body) {
+    final IAssumptions oldAssumptions = engine.getAssumptions();
+    final IAssumptions assumptions = extend(oldAssumptions, assumptionExpr);
+    return assumptions == oldAssumptions ? body.get() : with(assumptions, engine, body);
   }
 
   /**
@@ -137,6 +178,13 @@ public interface IAssumptions {
    * @return
    */
   public boolean isContradictory();
+
+  /**
+   * Test if nothing is assumed about an expression which contains <code>x</code>.
+   */
+  default boolean isFree(IExpr x) {
+    return true;
+  }
 
   /**
    * Test if the assumptions contain equal, unequal or inequality relations.

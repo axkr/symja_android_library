@@ -1881,22 +1881,9 @@ public class TrigSimplifyFu extends AbstractFunctionEvaluator {
       assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
     }
     // arg1 = engine.evaluate(F.ExpandAll(arg1));
-    if (assumptionExpr.isPresent()) {
-      if (assumptionExpr.isAST()) {
-        IAssumptions oldAssumptions = engine.getAssumptions();
-        IAssumptions assumptions = IAssumptions.extend(oldAssumptions, assumptionExpr);
-        if (assumptions != null) {
-          try {
-            engine.setAssumptions(assumptions);
-            return simplifyFu(arg1, complexityFunctionHead, engine);
-          } finally {
-            engine.setAssumptions(oldAssumptions);
-          }
-        }
-      }
-    }
-
-    return simplifyFu(arg1, complexityFunctionHead, engine);
+    final IExpr complexityFunction = complexityFunctionHead;
+    return IAssumptions.withExtended(assumptionExpr, engine,
+        () -> simplifyFu(arg1, complexityFunction, engine));
   }
 
   @Override

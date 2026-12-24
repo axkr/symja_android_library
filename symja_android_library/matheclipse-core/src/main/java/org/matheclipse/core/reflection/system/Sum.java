@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.function.Predicate;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.ListFunctions;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
@@ -22,6 +23,7 @@ import org.matheclipse.core.eval.exception.RecursionLimitExceeded;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.util.Iterator;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -801,6 +803,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
       return split;
     }
+    if (forcedMethod == null && isDivergentUnderAssumptions(preevaledSum, engine)) {
+      // Sum does not converge.
+      return Errors.printMessage(S.Sum, "div", F.List(), engine);
+    }
     if (forcedMethod == null && preevaledSum.isAST2()) {
       IExpr byFactorial = sumGammaAsFactorial(preevaledSum, engine);
       if (byFactorial.isPresent()) {
@@ -808,6 +814,29 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
     }
     return evaluateSum(preevaledSum, forcedMethod, engine);
+  }
+
+  /**
+   * Whether <code>$Assumptions</code> about the parameters contradict the condition for the
+   * convergence of an infinite sum: <code>Sum(r^k, {k,0,Infinity})</code> for <code>r&gt;1</code>.
+   */
+  private static boolean isDivergentUnderAssumptions(IAST sum, EvalEngine engine) {
+    final IExpr assumptions = OptionArgs.determineAssumptions(S.$Assumptions);
+    if (!assumptions.isAST() || !sum.isAST2() || !sum.arg2().isList3()
+        || !((IAST) sum.arg2()).arg3().isInfinity()) {
+      return false;
+    }
+    final IExpr k = sum.arg2().first();
+    final IExpr f = sum.arg1();
+    if (!k.isSymbol() || new VariablesSet(f).getVarList()
+        .forAll(x -> x.equals(k) || assumptions.isFree(x))) {
+      return false;
+    }
+    final IExpr condition = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.binaryAST2(S.SumConvergence, f, k)),
+        MachineProfile.millis(DIVERGENCE_TEST_MILLIS));
+    return condition.isPresent() && condition.isFree(S.SumConvergence, true)
+        && engine.evalQuiet(F.Refine(condition, assumptions)).isFalse();
   }
 
   /** A sum with one iterator whose summand is a difference <code>g(k)-g(k+s)</code>. */

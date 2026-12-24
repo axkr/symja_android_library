@@ -5339,9 +5339,9 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
     }
     if (isPower() && !(exponent().isZero() || base().isZero())) {
       final IExpr base = base();
-      // a base which may be negative, like -x for x>=0, isn't excluded by !isNegativeResult()
-      return base.isRealResult() && !base.isNegativeResult() && !base.isNonPositiveResult()
-          && exponent().isRealResult();
+      // the root of a real number which may be negative isn't known to be real
+      return base.isRealResult() && (exponent().isIntegerResult()
+          || (exponent().isRealResult() && base.isNonNegativeResult()));
     }
     if (isInfinity() || isNegativeInfinity()) {
       return true;

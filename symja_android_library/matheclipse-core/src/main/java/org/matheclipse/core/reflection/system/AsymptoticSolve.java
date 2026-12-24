@@ -1,6 +1,8 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import org.hipparchus.util.ArithmeticUtils;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
@@ -9,6 +11,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
@@ -44,6 +47,42 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
+    return OptionArgs.underAssumptions(aboutParameters(options[0], ast, engine), engine,
+        () -> compute(ast, argSize, options, engine));
+  }
+
+  /**
+   * The assumptions without the ones about the variables of the equation, with the message
+   * <code>avars</code> if there are such assumptions.
+   */
+  private static IExpr aboutParameters(IExpr assumptions, IAST ast, EvalEngine engine) {
+    if (!assumptions.isAST() || ast.argSize() < 3) {
+      return assumptions;
+    }
+    final Set<IExpr> variables = new LinkedHashSet<IExpr>();
+    final IExpr spec = ast.arg3();
+    if (spec.isRule() || (spec.isList() && spec.first().isSymbol())) {
+      variables.add(spec.first());
+    } else if (spec.isList()) {
+      for (IExpr x : spec.first().isList() ? (IAST) spec.first() : (IAST) spec) {
+        variables.add(x.isRule() ? x.first() : x);
+      }
+    }
+    for (IExpr y : ast.arg2().makeList()) {
+      variables.add(y.isRule() ? y.first() : y);
+    }
+    final IAST parts = OptionArgs.conjunction(assumptions, S.True).makeAST(S.And);
+    final IAST kept = parts.removeIf(part -> !part.isFree(variables::contains, true));
+    if (kept.argSize() == parts.argSize()) {
+      return assumptions;
+    }
+    // Warning: assumptions that involve the variables `1` are ignored.
+    Errors.printMessage(S.AsymptoticSolve, "avars",
+        F.list(F.ListAlloc(variables)), engine);
+    return kept.oneIdentity(S.True);
+  }
+
+  private @AllowNIL IExpr compute(IAST ast, int argSize, IExpr[] options, EvalEngine engine) {
 
     // Parse equations
     IAST eqns = ast.arg1().makeList();

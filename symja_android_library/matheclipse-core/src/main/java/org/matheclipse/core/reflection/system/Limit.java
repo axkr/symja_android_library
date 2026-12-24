@@ -7685,6 +7685,37 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         && f.hasEvenRootIn(rule.arg1());
   }
 
+  /**
+   * Whether the assumptions about the limit variable are wrong near the limit point, like
+   * <code>x&gt;0</code> for <code>x-&gt;-Infinity</code>. They are about another <code>x</code>,
+   * outside of the limit.
+   */
+  private static boolean isAssumedElsewhere(IAST rule, Direction direction, IExpr assumptions,
+      EvalEngine engine) {
+    final IExpr x = rule.arg1();
+    if (!assumptions.isAST() || assumptions.isFree(x)) {
+      return false;
+    }
+    final IExpr point = rule.arg2();
+    final IExpr near;
+    if (point.isInfinity()) {
+      near = F.Greater(x, F.Power(F.C10, F.ZZ(100)));
+    } else if (point.isNegativeInfinity()) {
+      near = F.Less(x, F.Negate(F.Power(F.C10, F.ZZ(100))));
+    } else if (point.isRealResult() && point.isNumericFunction(true)) {
+      final IExpr epsilon = F.Power(F.C10, F.ZZ(-100));
+      near = F.And(
+          F.Greater(x, direction == Direction.FROM_ABOVE ? point : F.Subtract(point, epsilon)),
+          F.Less(x, direction == Direction.FROM_BELOW ? point : F.Plus(point, epsilon)));
+    } else {
+      return false;
+    }
+    final IExpr refine =
+        F.ternaryAST3(S.Refine, assumptions, near, F.Rule(S.Assumptions, S.True));
+    return IAssumptions.with((IAssumptions) null, engine, () -> engine.evalQuiet(refine))
+        .isFalse();
+  }
+
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] option,
       final EvalEngine engine, IAST originalAST) {
@@ -7692,7 +7723,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (absDerivative.isPresent()) {
       ast = ast.setAtCopy(1, engine.evaluate(absDerivative));
     }
-    IExpr result = evaluateLimit(ast, option, engine, originalAST);
+    final IAST limit = ast;
+    IExpr result = OptionArgs.withOptionAsGlobal(option[1],
+        () -> evaluateLimit(limit, option, engine, originalAST));
     if (result.isPresent() && !isWellFormedLimitValue(result)) {
       return F.NIL;
     }
@@ -7875,18 +7908,17 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       IExpr assumptionOption = option[1];
       // IExpr generateConditionOption = option[2];
 
-      IExpr assumptionExpr = OptionArgs.determineAssumptions(assumptionOption);
-      if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {
-        if (oldAssumptions != null) {
-          engine.setAssumptions(oldAssumptions.copy().addAssumption(assumptionExpr));
-        } else {
-          IAssumptions assumptions =
-              org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr);
-          if (assumptions != null) {
-            engine.setAssumptions(assumptions);
-          }
-        }
+      // the option replaces the assumptions of an enclosing Assuming()
+      final IExpr assumptionExpr = OptionArgs.determineAssumptions(assumptionOption);
+      if (isAssumedElsewhere(rule, direction, assumptionExpr, engine)) {
+        final ISymbol dummy = F.Dummy("t");
+        final IASTMutable limit = originalAST.copy();
+        limit.set(1, F.subst(arg1, rule.arg1(), dummy));
+        limit.set(2, rule.setAtCopy(1, dummy));
+        final IExpr value = engine.evaluate(limit);
+        return value.isFree(dummy) ? value : F.NIL;
       }
+      engine.setAssumptions(IAssumptions.extend(oldAssumptions, assumptionExpr));
 
       IExpr withoutZeros = withoutHiddenZeros(arg1, engine);
       if (withoutZeros != arg1) {
@@ -8218,8 +8250,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             // 0*ExpIntegralE(n, 0) with an unknown order is the 0 which is refused here
             && !(temp.isZero() && hasUndecidedPole(arg1, rule, true, engine))) {
           if (assumptionExpr.isPresent() && assumptionExpr.isAST()
-              && temp.has(t -> t.isAST(S.Sign, 2) || t.isAST(S.Abs, 2), true)) {
-            // the direction Sign(a)/Sign(b) of an infinite limit, decided by the assumptions
+              && ((temp.isTimes() && temp.first().isDirectedInfinity())
+                  || temp.has(t -> t.isAST(S.Sign, 2) || t.isAST(S.Abs, 2), true))) {
+            // the direction Sign(a)/Sign(b) or a*b of an infinite limit, decided by the assumptions
             IExpr refined = engine.evalQuiet(F.Refine(temp, assumptionExpr));
             if (refined.isPresent() && refined.isFree(S.Refine, true)) {
               temp = refined;

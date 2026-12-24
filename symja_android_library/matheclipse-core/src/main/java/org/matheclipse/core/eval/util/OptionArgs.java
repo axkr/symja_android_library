@@ -1,6 +1,8 @@
 package org.matheclipse.core.eval.util;
 
 import static org.matheclipse.core.expression.F.ReplaceAll;
+import java.util.function.Supplier;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -37,17 +39,33 @@ public class OptionArgs {
   }
 
   /**
-   * The assumptions of a call: the argument at <code>position</code> together with
-   * <code>$Assumptions</code>, or the option <code>Assumptions</code>, or <code>$Assumptions</code>.
+   * The assumptions of a call: the argument at <code>position</code> together with the value of the
+   * option <code>Assumptions</code>, which is <code>$Assumptions</code> by default.
    *
+   * @param position the position of the argument with assumptions, <code>0</code> if there is none
+   * @param options the options of the call, <code>null</code> if it has none
    * @return {@link F#NIL} if there are none
    */
   public static IExpr determineAssumptions(final IAST ast, int position, OptionArgs options) {
-    IExpr assumptions = givenAssumptions(ast, position, options);
-    IExpr global = S.$Assumptions.assignedValue();
-    if (global != null && global.isAST() && assumptions.isAST() && !assumptions.equals(global)
-        && position > 0 && ast.size() > position && !ast.get(position).isRuleAST()) {
-      return conjunction(assumptions, global);
+    IExpr option = S.$Assumptions;
+    if (options != null) {
+      option = options.getOption(S.Assumptions).orElse(S.$Assumptions);
+      if (option == S.$Assumptions) {
+        // the options object may have been created for the last argument only
+        for (int i = position > 0 ? position : 2; i < ast.size(); i++) {
+          if (ast.get(i).isRuleAST() && ast.get(i).first() == S.Assumptions) {
+            option = ast.get(i).second();
+            break;
+          }
+        }
+      }
+    }
+    final IExpr assumptions = determineAssumptions(option);
+    if (position > 0 && ast.size() > position && !ast.get(position).isRuleAST()) {
+      final IExpr positional = ast.get(position);
+      return assumptions.isPresent() && !positional.equals(assumptions)
+          ? conjunction(positional, assumptions)
+          : positional;
     }
     return assumptions;
   }
@@ -70,64 +88,81 @@ public class OptionArgs {
     return result.isEmpty() ? S.True : result.oneIdentity1();
   }
 
-  private static IExpr givenAssumptions(final IAST ast, int position, OptionArgs options) {
-    IExpr assumptionExpr = F.NIL;
-    if (options != null) {
-      if (options.fInvalidPosition > 0 && options.fInvalidPosition <= position
-          && ast.size() > position) {
-        assumptionExpr = ast.get(position);
-      } else {
-        IExpr option = options.getOption(S.Assumptions);
-        if (option.isPresent()) {
-          if (option == S.$Assumptions) {
-            assumptionExpr = S.$Assumptions.assignedValue();
-            if (assumptionExpr == null) {
-              // no global assumptions: the argument at the position holds them, if it isn't an
-              // option itself
-              assumptionExpr = position > 0 && ast.size() > position
-                  && !ast.get(position).isRuleAST() ? ast.get(position) : F.NIL;
-            }
-          } else {
-            assumptionExpr = option;
-            if (option.isTrue()) {
-              if (position > 0 && ast.size() > position) {
-                assumptionExpr = ast.get(position);
-              }
-            }
-          }
-        } else if (position > 0 && ast.size() > position) {
-          assumptionExpr = ast.get(position);
-        }
-      }
-      if (position > 0 && ast.size() > position && !ast.get(position).isRuleAST()) {
-        // positional assumptions and the assumptions of an option behind them hold together
-        IExpr positional = ast.get(position);
-        for (int i = position + 1; i < ast.size(); i++) {
-          IExpr option = ast.get(i);
-          if (option.isRuleAST() && option.first() == S.Assumptions && option.second().isAST()
-              && !option.second().equals(positional)) {
-            return F.And(positional, option.second());
-          }
-        }
-      }
-    } else {
-      assumptionExpr = S.$Assumptions.assignedValue();
-      if (assumptionExpr == null) {
-        assumptionExpr = F.NIL;
-      }
+  /**
+   * The value of the option <code>Assumptions</code>.
+   *
+   * @return {@link F#NIL} for the default <code>$Assumptions</code> without a value
+   */
+  public static IExpr determineAssumptions(IExpr assumptionOption) {
+    if (assumptionOption == S.$Assumptions || assumptionOption.isAutomatic()) {
+      final IExpr global = S.$Assumptions.assignedValue();
+      return global == null ? F.NIL : global;
     }
-    return assumptionExpr;
+    return assumptionOption;
   }
 
-  public static IExpr determineAssumptions(IExpr assumptionOption) {
-    IExpr assumptionExpr = assumptionOption;
-    if (assumptionOption == S.$Assumptions) {
-      assumptionExpr = S.$Assumptions.assignedValue();
-      if (assumptionExpr == null) {
-        assumptionExpr = F.NIL;
-      }
+  /**
+   * Run <code>body</code> for a function in which the option <code>Assumptions</code> replaces
+   * <code>$Assumptions</code>. The functions which <code>body</code> evaluates see the value of the
+   * option as <code>$Assumptions</code>, too.
+   */
+  public static <T> T withOptionAsGlobal(IExpr assumptionOption, Supplier<T> body) {
+    final IExpr global = S.$Assumptions.assignedValue();
+    if (global == null || assumptionOption == S.$Assumptions || !assumptionOption.isPresent()
+        || assumptionOption.isAutomatic() || assumptionOption.equals(global)) {
+      return body.get();
     }
-    return assumptionExpr;
+    try {
+      S.$Assumptions.assignValue(assumptionOption);
+      return body.get();
+    } finally {
+      S.$Assumptions.assignValue(global);
+    }
+  }
+
+  /**
+   * The value of the option <code>Assumptions</code> together with <code>$Assumptions</code>, for
+   * the functions in which the option adds to the assumptions of an enclosing
+   * <code>Assuming</code>.
+   *
+   * @return {@link F#NIL} or <code>True</code> if nothing is assumed
+   */
+  public static IExpr assumptionsInForce(IExpr assumptionOption) {
+    final IExpr global = determineAssumptions(S.$Assumptions);
+    if (assumptionOption != S.$Assumptions && assumptionOption.isPresent()
+        && !assumptionOption.isAutomatic()) {
+      if (!assumptionOption.isAST()) {
+        return assumptionOption;
+      }
+      return conjunction(assumptionOption,
+          global.isAST() && !global.equals(assumptionOption) ? global : S.True);
+    }
+    return global.isAST() ? conjunction(global, S.True) : global;
+  }
+
+  /**
+   * The result of <code>body</code> under the value of the option <code>Assumptions</code> and
+   * <code>$Assumptions</code>.
+   *
+   * @return {@link F#NIL} if <code>body</code> has no result
+   */
+  public static @AllowNIL IExpr underAssumptions(IExpr assumptionOption, EvalEngine engine,
+      Supplier<IExpr> body) {
+    return refined(
+        IAssumptions.withExtended(assumptionsInForce(assumptionOption), engine, body),
+        assumptionOption, engine);
+  }
+
+  /**
+   * The <code>result</code> refined by the value of the option <code>Assumptions</code> and
+   * <code>$Assumptions</code>.
+   */
+  public static @AllowNIL IExpr refined(IExpr result, IExpr assumptionOption,
+      EvalEngine engine) {
+    final IExpr assumptions = assumptionsInForce(assumptionOption);
+    return result.isPresent() && assumptions.isAST()
+        ? engine.evaluate(F.Refine(result, assumptions))
+        : result;
   }
 
   /** The default options list determined by evaluating {@link F#Options(symbol)} */

@@ -39799,7 +39799,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "3");
     check("Refine(Ceiling(x), 2<x&&x<=3)", //
         "3");
-    // print message:$Assumptions: Warning contradictory assumption(s) x>5&&x<2 encountered.
+    // print message: Refine: Warning: contradictory assumption(s) x>5&&x<2 encountered.
     check("Refine(x<=5,x > 5 && x < 2)", //
         "x<=5");
     check("Refine(x<=5,x>=5)", //
@@ -39995,7 +39995,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Refine(x^4<0,x<0)", //
         "False");
     check("Refine(x^(1/2)>=0, x>=0)", //
-        "Sqrt(x)>=0");
+        "True");
     check("Refine(x^4>=0,Element(x, Reals))", //
         "True");
     check("Refine(x^4>0,Element(x, Reals))", //
