@@ -206,6 +206,7 @@ public class NumberLinePlot extends ListPlot {
       result.appendArgs(graphicsOptions.getGraphicsRules());
       return GraphicsOptions.legended(result);
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       return Errors.printMessage(S.NumberLinePlot, rex);
     }
   }

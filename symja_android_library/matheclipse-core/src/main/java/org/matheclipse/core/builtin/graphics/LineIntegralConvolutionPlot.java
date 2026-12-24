@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin.graphics;
 
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -84,6 +85,7 @@ public class LineIntegralConvolutionPlot extends AbstractFunctionEvaluator {
       y0 = engine.evalDouble(((IAST) ast.arg3()).arg2());
       y1 = engine.evalDouble(((IAST) ast.arg3()).arg3());
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
     if (!(x1 > x0) || !(y1 > y0)) {

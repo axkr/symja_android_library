@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin.graphics;
 
+import org.matheclipse.core.eval.Errors;
 import java.util.ArrayList;
 import java.util.List;
 import org.matheclipse.core.eval.EvalEngine;
@@ -71,6 +72,7 @@ public final class DependentRange {
         try {
           bounds[k] = new double[] {engine.evalDouble(lo), engine.evalDouble(hi)};
         } catch (RuntimeException rex) {
+          Errors.rethrowsInterruptException(rex);
           return call;
         }
         continue;
@@ -144,6 +146,7 @@ public final class DependentRange {
           max = Math.max(max, b);
         }
       } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
         return null;
       }
       int j = 0;

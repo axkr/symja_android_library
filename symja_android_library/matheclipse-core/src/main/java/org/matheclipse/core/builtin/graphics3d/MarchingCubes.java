@@ -1,5 +1,9 @@
 package org.matheclipse.core.builtin.graphics3d;
 
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.ToDoubleFunction;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -35,6 +39,12 @@ public final class MarchingCubes {
       Errors.rethrowsInterruptException(rex);
       return null;
     }
+    return sample(function::value, min, max, monitor, points, engine, region);
+  }
+
+  /** The samples of any <code>function</code> of the points of space, as above. */
+  static double[][][] sample(ToDoubleFunction<double[]> function, double[] min, double[] max,
+      IExpr monitor, int points, EvalEngine engine, RegionFunctionFilter region) {
     double[] step = new double[3];
     for (int i = 0; i < 3; i++) {
       step[i] = (max[i] - min[i]) / (points - 1);
@@ -42,13 +52,15 @@ public final class MarchingCubes {
     double[][][] grid = new double[points][points][points];
     double[] at = new double[3];
     for (int i = 0; i < points; i++) {
-      at[0] = min[0] + i * step[0];
+      // the last sample lies on the end of the range, also where the steps are rounded
+      at[0] = i == points - 1 ? max[0] : min[0] + i * step[0];
       for (int j = 0; j < points; j++) {
-        at[1] = min[1] + j * step[1];
+        engine.checkTimeLimit();
+        at[1] = j == points - 1 ? max[1] : min[1] + j * step[1];
         for (int k = 0; k < points; k++) {
-          at[2] = min[2] + k * step[2];
+          at[2] = k == points - 1 ? max[2] : min[2] + k * step[2];
           Plot3DTools.monitor(monitor, engine);
-          double value = function.value(at);
+          double value = function.applyAsDouble(at);
           if (!Double.isFinite(value)
               || (region != null && !region.accepts(at[0], at[1], at[2], value))) {
             // a sample the region rejects is treated as one the function has no value at, and
@@ -86,6 +98,21 @@ public final class MarchingCubes {
    */
   public static void marchingCubes(GraphicsComplexBuilder builder, double[][][] grid,
       double contour, double[][] axis) {
+    marchingCubes(builder, grid, contour, axis, null, false);
+  }
+
+  /**
+   * Marching cubes as above; the crossing of an edge which the samples at its ends place badly - at
+   * a jump, or where the function has no value at one end - is looked for with more samples.
+   *
+   * @param function the sampled function, or <code>null</code> to interpolate the samples only
+   * @param solid whether the surface bounds the solid where the samples are below
+   *        <code>contour</code>: its faces and normals then point out of that part, not into it
+   */
+  static void marchingCubes(GraphicsComplexBuilder builder, double[][][] grid, double contour,
+      double[][] axis, ToDoubleFunction<double[]> function, boolean solid) {
+    final double side = solid ? -1.0 : 1.0;
+    final Map<List<Double>, Double> crossings = function == null ? null : new HashMap<>();
     double[] step = new double[3];
     for (int c = 0; c < 3; c++) {
       step[c] = axis[c].length > 2 ? axis[c][2] - axis[c][1] : axis[c][1] - axis[c][0];
@@ -114,6 +141,9 @@ public final class MarchingCubes {
               cubeIndex |= 1 << c;
             }
           }
+          if (cubeIndex == 0 && !solid) {
+            cubeIndex = contourOnBox(corner, contour, i, j, k, axis);
+          }
           if (cubeIndex == 0 || cubeIndex == 255) {
             continue;
           }
@@ -126,9 +156,11 @@ public final class MarchingCubes {
             int[] face = new int[3];
             for (int v = 0; v < 3; v++) {
               double[] pointAndNormal = interpolateEdge(contour, corner, edges[e + v], i, j, k,
-                  axis[0], axis[1], axis[2], grid, step[0], step[1], step[2]);
+                  axis[0], axis[1], axis[2], grid, step[0], step[1], step[2], function, crossings);
               face[v] = builder.addVertex(pointAndNormal[0], pointAndNormal[1], pointAndNormal[2],
-                  new double[] {pointAndNormal[3], pointAndNormal[4], pointAndNormal[5]}, null);
+                  new double[] {side * pointAndNormal[3], side * pointAndNormal[4],
+                      side * pointAndNormal[5]},
+                  null);
             }
             // A crossing that lands exactly on a grid corner is shared by the edges meeting
             // there, so two corners of the triangle weld to one vertex and it covers no area.
@@ -136,15 +168,52 @@ public final class MarchingCubes {
             if (face[0] == face[1] || face[1] == face[2] || face[0] == face[2]) {
               continue;
             }
-            // The table already winds each triangle so that its front face points away from the
-            // region below the contour, which is the direction the normals point in too. They
-            // have to agree: where they do not, the renderer treats every visible fragment as a
-            // back face, flips the normal it was given, and the surface comes out unlit.
-            builder.addPolygon(face[0], face[1], face[2]);
+            // The table winds each triangle so that its front face points into the part below the
+            // contour, which is the direction the normals point in too. They have to agree: where
+            // they do not, the renderer treats every visible fragment as a back face, flips the
+            // normal it was given, and the surface comes out unlit.
+            if (solid) {
+              builder.addPolygon(face[0], face[2], face[1]);
+            } else {
+              builder.addPolygon(face[0], face[1], face[2]);
+            }
           }
         }
       }
     }
+  }
+
+  /**
+   * The corners of a cell which has no sample below <code>contour</code>, but lies with one side on
+   * the box and has the value <code>contour</code> at all corners of this side: these corners count
+   * as below, so that a surface which covers a side of the box is drawn.
+   *
+   * @return the corners as bits, or <code>0</code>
+   */
+  private static int contourOnBox(double[] corner, double contour, int i, int j, int k,
+      double[][] axis) {
+    int[] cell = {i, j, k};
+    for (int c = 0; c < 3; c++) {
+      for (int end = 0; end <= 1; end++) {
+        if (cell[c] != (end == 0 ? 0 : axis[c].length - 2)) {
+          continue;
+        }
+        int side = 0;
+        boolean onSide = true;
+        for (int v = 0; v < 8 && onSide; v++) {
+          if (MarchingCubesTables.VERTEX_OFFSETS[v][c] == end) {
+            onSide = corner[v] == contour;
+            side |= 1 << v;
+          } else {
+            onSide = corner[v] > contour;
+          }
+        }
+        if (onSide) {
+          return side;
+        }
+      }
+    }
+    return 0;
   }
 
   /**
@@ -156,7 +225,8 @@ public final class MarchingCubes {
    */
   private static double[] interpolateEdge(double target, double[] val, int edge, int i, int j,
       int k, double[] xVals, double[] yVals, double[] zVals, double[][][] grid, double dx,
-      double dy, double dz) {
+      double dy, double dz, ToDoubleFunction<double[]> function,
+      Map<List<Double>, Double> crossings) {
     // the same numbering the triangle table is written against, taken from it rather than
     // repeated here, because a private copy that drifts from the table shreds the surface
     int[][] edgeToVertices = MarchingCubesTables.EDGE_VERTICES;
@@ -177,6 +247,19 @@ public final class MarchingCubes {
     double x2 = xVals[i + o2[0]];
     double y2 = yVals[j + o2[1]];
     double z2 = zVals[k + o2[2]];
+    if (function != null && (x1 != x2 || y1 != y2 || z1 != z2)) {
+      // the cubes around an edge may go along it either way, and have to agree on the point
+      boolean swap = x1 > x2 || (x1 == x2 && (y1 > y2 || (y1 == y2 && z1 > z2)));
+      double[] from = swap ? new double[] {x2, y2, z2} : new double[] {x1, y1, z1};
+      double[] to = swap ? new double[] {x1, y1, z1} : new double[] {x2, y2, z2};
+      final double start = swap ? 1.0 - t : t;
+      final double fromValue = (swap ? value2 : value1) - target;
+      final double toValue = (swap ? value1 : value2) - target;
+      double at = crossings.computeIfAbsent(
+          List.of(from[0], from[1], from[2], to[0], to[1], to[2]),
+          key -> crossing(function, target, from, to, fromValue, toValue, start));
+      t = swap ? 1.0 - at : at;
+    }
 
     double[] n1 = gradient(grid, i + o1[0], j + o1[1], k + o1[2], dx, dy, dz);
     double[] n2 = gradient(grid, i + o2[0], j + o2[1], k + o2[2], dx, dy, dz);
@@ -195,6 +278,56 @@ public final class MarchingCubes {
       nz = 1;
     }
     return new double[] {x1 + t * (x2 - x1), y1 + t * (y2 - y1), z1 + t * (z2 - z1), nx, ny, nz};
+  }
+
+  /**
+   * Where <code>function</code> crosses <code>target</code> between <code>from</code> and
+   * <code>to</code>, as a part of the way. The interpolated position <code>start</code> is kept if
+   * the function is about as small there as a smooth one has to be; otherwise the edge is searched,
+   * by turns with a secant for a function which bends and by halves for one which jumps.
+   */
+  private static double crossing(ToDoubleFunction<double[]> function, double target, double[] from,
+      double[] to, double fromValue, double toValue, double start) {
+    final double small = CROSSING_TOLERANCE * Math.min(Math.abs(fromValue), Math.abs(toValue));
+    final boolean fromBelow = fromValue < 0.0;
+    double low = 0.0;
+    double high = 1.0;
+    double lowValue = fromValue;
+    double highValue = toValue;
+    double at = start;
+    for (int n = 0; n < CROSSING_STEPS; n++) {
+      double there = function.applyAsDouble(between(from, to, at)) - target;
+      if (Math.abs(there) <= small) {
+        return at;
+      }
+      // a point without a value is not below
+      if (there < 0.0 == fromBelow) {
+        low = at;
+        lowValue = there;
+      } else {
+        high = at;
+        highValue = there;
+      }
+      at = 0.5 * (low + high);
+      if ((n & 1) == 1) {
+        double secant = low + (high - low) * lowValue / (lowValue - highValue);
+        if (secant > low && secant < high) {
+          at = secant;
+        }
+      }
+    }
+    return 0.5 * (low + high);
+  }
+
+  /** The part of the smaller sample which the function may still have at a crossing. */
+  private static final double CROSSING_TOLERANCE = 0.02;
+
+  /** How often an edge is divided at most to find a crossing. */
+  private static final int CROSSING_STEPS = 24;
+
+  private static double[] between(double[] from, double[] to, double t) {
+    return new double[] {from[0] + t * (to[0] - from[0]), from[1] + t * (to[1] - from[1]),
+        from[2] + t * (to[2] - from[2])};
   }
 
   /** A central difference gradient of the sampled field, one sided at the edges of the grid. */

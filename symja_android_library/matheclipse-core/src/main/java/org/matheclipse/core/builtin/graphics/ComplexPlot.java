@@ -109,6 +109,7 @@ public class ComplexPlot extends ListPlot {
       x1 = cMax.getRealPart();
       y1 = cMax.getImaginaryPart();
     } catch (Exception e) {
+      Errors.rethrowsInterruptException(e);
       return F.NIL;
     }
     if (PlotEndpoints.degenerateCorners(S.ComplexPlot, (IAST) rangeSpec, x0, y0, x1, y1, engine)) {
@@ -142,8 +143,8 @@ public class ComplexPlot extends ListPlot {
 
         try {
           // Evaluate f[z]
-          IExpr valExpr = f.replaceAll(F.List(F.Rule(zVar, zVal)));
-          IExpr res = engine.evaluate(valExpr);
+          IExpr valExpr = F.subst(f, F.List(F.Rule(zVar, zVal)));
+          IExpr res = engine.evalQuiet(valExpr);
           if (region != null && !region.accepts(zVal, res)) {
             // a cell the region rejects stays transparent, the same way one whose value is not a
             // number does
@@ -158,6 +159,7 @@ public class ComplexPlot extends ListPlot {
           painted[i][j] = true;
           coloring.observe(rMid, iMid, value[0], value[1]);
         } catch (RuntimeException rex) {
+          Errors.rethrowsInterruptException(rex);
           return Errors.printMessage(S.ComplexPlot, rex);
         }
       }
@@ -208,6 +210,7 @@ public class ComplexPlot extends ListPlot {
       Complex c = value.evalfc();
       return new double[] {c.getRealPart(), c.getImaginaryPart()};
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       return null;
     }
   }
@@ -220,6 +223,11 @@ public class ComplexPlot extends ListPlot {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return IFunctionEvaluator.ARGS_2_INFINITY;
+  }
+
+  @Override
+  protected boolean samplesQuietly() {
+    return true;
   }
 
   @Override

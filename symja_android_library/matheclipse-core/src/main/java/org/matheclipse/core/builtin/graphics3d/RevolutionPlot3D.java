@@ -45,19 +45,22 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     if (argSize < 2 || !ast.arg2().isList()) {
       return F.NIL;
     }
-    double[] t = iterator(ast.arg2(), 0.0, 1.0, engine);
+    double[] t = iterator(ast.arg2());
     if (t == null) {
-      return F.NIL;
+      // Range specification `1` is not of the form {x, xmin, xmax}.
+      return Errors.printMessage(S.RevolutionPlot3D, "pllim", F.list(ast.arg2()), engine);
     }
     IExpr tVar = ((IAST) ast.arg2()).arg1();
 
     double[] theta = {0.0, 2.0 * Math.PI};
+    IExpr thetaVar = F.NIL;
     if (argSize > 2 && ast.arg3().isList()) {
-      double[] parsed = iterator(ast.arg3(), 0.0, 2.0 * Math.PI, engine);
+      double[] parsed = iterator(ast.arg3());
       if (parsed == null) {
-        return F.NIL;
+        return Errors.printMessage(S.RevolutionPlot3D, "pllim", F.list(ast.arg3()), engine);
       }
       theta = parsed;
+      thetaVar = ast.arg3().first();
     }
 
     double[] axis = revolutionAxis(options[Plot3DTools.X_REVOLUTION_AXIS]);
@@ -76,8 +79,8 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     IASTAppendable graphicsList = F.ListAlloc(functions.size());
     options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.size());
     for (int k = 0; k < functions.size(); k++) {
-      IExpr surface = buildSurface(functions.get(k), k, tVar, t, theta, axis, samples, options,
-          colorBuilder, engine);
+      IExpr surface = buildSurface(functions.get(k), k, tVar, t, thetaVar, theta, axis, samples,
+          options, colorBuilder, engine);
       if (surface.isPresent()) {
         graphicsList.append(surface);
       }
@@ -88,29 +91,40 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     return Plot3DTools.surfaceGraphics3D(graphicsList, originalAST, argSize, options);
   }
 
-  private static double[] iterator(IExpr expr, double defaultMin, double defaultMax,
-      EvalEngine engine) {
-    IAST list = (IAST) expr;
-    if (list.argSize() < 2) {
+  /**
+   * The range of <code>{t, tmin, tmax}</code> from its lower to its upper end, or <code>null</code>
+   * if it is no such range.
+   */
+  private static double[] iterator(IExpr range) {
+    if (!range.isList3() || !range.first().isSymbol()) {
       return null;
     }
-    double min = defaultMin;
-    double max;
-    if (list.argSize() >= 3) {
-      min = list.arg2().evalfNaN();
-      max = list.arg3().evalfNaN();
-    } else {
-      max = list.arg2().evalfNaN();
-    }
-    if (!Double.isFinite(min) || !Double.isFinite(max) || max <= min) {
-      return null;
-    }
-    return new double[] {min, max};
+    double min = range.second().evalfNaN();
+    double max = ((IAST) range).arg3().evalfNaN();
+    return Double.isFinite(min) && Double.isFinite(max) ? ParametricPlot3D.increasing(min, max)
+        : null;
   }
 
-  /** {@code RevolutionAxis}, normalised; the default is the z axis. */
+  /**
+   * {@code RevolutionAxis}, normalised: {@code "X"}, {@code "Y"}, {@code "Z"}, a direction
+   * {@code {x, z}} in the plane of the profile or a direction {@code {x, y, z}} in space; the
+   * default is the z axis.
+   */
   private static double[] revolutionAxis(IExpr option) {
     double[] axis = {0, 0, 1};
+    if (option != null && option.isString()) {
+      switch (option.toString()) {
+        case "X":
+          return new double[] {1, 0, 0};
+        case "Y":
+          return new double[] {0, 1, 0};
+        default:
+          return axis;
+      }
+    }
+    if (option != null && option.isList() && option.argSize() == 2) {
+      option = F.List(option.first(), F.C0, option.second());
+    }
     if (option != null && option.isList() && ((IAST) option).argSize() >= 3) {
       IAST list = (IAST) option;
       double x = list.arg1().evalfNaN();
@@ -126,17 +140,16 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     return axis;
   }
 
-  private static IExpr buildSurface(IExpr func, int index, IExpr tVar, double[] t, double[] theta,
-      double[] axis, int[] samples, IExpr[] options, PlotColorFunction.Builder colorBuilder,
-      EvalEngine engine) {
+  private static IExpr buildSurface(IExpr func, int index, IExpr tVar, double[] t,
+      IExpr thetaVar, double[] theta, double[] axis, int[] samples, IExpr[] options,
+      PlotColorFunction.Builder colorBuilder, EvalEngine engine) {
     int nT = samples[0];
     int nTheta = samples[1];
     double tStep = (t[1] - t[0]) / (nT - 1);
     double thetaStep = (theta[1] - theta[0]) / (nTheta - 1);
 
-    // an orthonormal frame in the plane the curve is rotated through
-    double[] u = perpendicular(axis);
-    double[] w = Vec3.cross(axis, u);
+    // the profile may change with the angle it is turned by
+    final boolean turning = thetaVar.isPresent() && !func.isFree(thetaVar, true);
 
     RegionFunctionFilter region =
         RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
@@ -150,15 +163,24 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
 
     for (int i = 0; i < nT; i++) {
       double tValue = t[0] + i * tStep;
-      double[] curve =
-          evaluateCurve(func, tVar, tValue, engine, options[Plot3DTools.X_EVALUATION_MONITOR]);
-      if (curve == null) {
+      double[] curve = turning ? null
+          : evaluateCurve(func, tVar, tValue, thetaVar, theta[0], engine,
+              options[Plot3DTools.X_EVALUATION_MONITOR]);
+      if (curve == null && !turning) {
         continue;
       }
-      double radius = radiusOf(curve, axis);
       for (int j = 0; j < nTheta; j++) {
         double angle = theta[0] + j * thetaStep;
-        double[] point = revolve(curve, axis, u, w, angle);
+        if (turning) {
+          engine.checkTimeLimit();
+          curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine,
+              options[Plot3DTools.X_EVALUATION_MONITOR]);
+          if (curve == null) {
+            continue;
+          }
+        }
+        double radius = radiusOf(curve, axis);
+        double[] point = revolve(curve, axis, angle);
         if (region != null) {
           unmasked[i][j] = point;
           insideGrid[i][j] =
@@ -215,25 +237,23 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     Plot3DTools.applyStyle(builder,
         Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE]),
         options[Plot3DTools.X_MESH]);
-    boolean wrapTheta = Math.abs((theta[1] - theta[0]) - 2 * Math.PI) < 1e-9;
+    boolean wrapTheta = !turning && Math.abs((theta[1] - theta[0]) - 2 * Math.PI) < 1e-9;
     // the boundary is placed by halving the curve parameter and the angle rather than the
     // coordinates, so that every trial point stays on the surface of revolution
-    final double[] frameU = u;
-    final double[] frameW = w;
     Plot3DTools.RegionEdge edge = region == null ? null
         : Plot3DTools.parameterEdge(new Plot3DTools.SurfaceSampler() {
           @Override
           public double[] point(double tValue, double angle) {
-            double[] curve = evaluateCurve(func, tVar, tValue, engine, F.NIL);
+            double[] curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine, F.NIL);
             if (curve == null) {
               return null;
             }
-            return revolve(curve, axis, frameU, frameW, angle);
+            return revolve(curve, axis, angle);
           }
 
           @Override
           public boolean inside(double[] at, double tValue, double angle) {
-            double[] curve = evaluateCurve(func, tVar, tValue, engine, F.NIL);
+            double[] curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine, F.NIL);
             return curve != null
                 && region.accepts(at[0], at[1], at[2], tValue, angle, radiusOf(curve, axis));
           }
@@ -271,22 +291,13 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * The curve point {@code {x, y, z}} turned by {@code angle} about {@code axis}. About the z axis
-   * the circles start in the direction {@code u} of the given frame; about any other axis the curve
-   * point itself is the start of its circle.
+   * The curve point {@code {x, y, z}} turned by {@code angle} about {@code axis}; the curve point
+   * itself is the start of its circle, so about the z axis {@code angle} is the azimuth.
    */
-  private static double[] revolve(double[] curve, double[] axis, double[] u, double[] w,
-      double angle) {
+  private static double[] revolve(double[] curve, double[] axis, double angle) {
     double cos = Math.cos(angle);
     double sin = Math.sin(angle);
     double[] point = new double[3];
-    if (isZAxis(axis)) {
-      double radius = radiusOf(curve, axis);
-      for (int c = 0; c < 3; c++) {
-        point[c] = radius * (cos * u[c] + sin * w[c]) + curve[2] * axis[c];
-      }
-      return point;
-    }
     double h = curve[0] * axis[0] + curve[1] * axis[1] + curve[2] * axis[2];
     double[] radial = new double[3];
     for (int c = 0; c < 3; c++) {
@@ -307,11 +318,15 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
    * the point
    * {@code {fx, 0, fz}}; a triple is a space curve.
    */
-  private static double[] evaluateCurve(IExpr func, IExpr tVar, double t, EvalEngine engine,
-      IExpr monitor) {
+  private static double[] evaluateCurve(IExpr func, IExpr tVar, double t, IExpr thetaVar,
+      double theta, EvalEngine engine, IExpr monitor) {
     Plot3DTools.monitor(monitor, engine);
     try {
-      IExpr value = engine.evaluate(F.subst(func, F.List(F.Rule(tVar, F.num(t)))));
+      IASTAppendable rules = F.ListAlloc(F.Rule(tVar, F.num(t)));
+      if (thetaVar.isPresent()) {
+        rules.append(F.Rule(thetaVar, F.num(theta)));
+      }
+      IExpr value = engine.evalQuiet(F.subst(func, rules));
       if (value.isList() && value.argSize() == 1) {
         // a profile {fz} of a list of profiles is the bare height fz
         value = value.first();
@@ -336,14 +351,6 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     }
   }
 
-  /** Any unit vector perpendicular to {@code axis}. */
-  private static double[] perpendicular(double[] axis) {
-    double[] candidate = Math.abs(axis[0]) < 0.9 ? new double[] {1, 0, 0} : new double[] {0, 1, 0};
-    double[] p = Vec3.cross(axis, candidate);
-    double length = Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
-    return new double[] {p[0] / length, p[1] / length, p[2] / length};
-  }
-
   @Override
   public int[] expectedArgSize(IAST ast) {
     return ARGS_2_INFINITY;
@@ -357,6 +364,11 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
   @Override
   protected int dependentRangeOffset() {
     return 3;
+  }
+
+  @Override
+  protected boolean samplesQuietly() {
+    return true;
   }
 
   @Override

@@ -71,6 +71,7 @@ public class VectorPlot extends AbstractFunctionEvaluator {
         min[d] = engine.evalDouble(((IAST) iterator).arg2());
         max[d] = engine.evalDouble(((IAST) iterator).arg3());
       } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
         return limitingValue((ISymbol) ast.topHead(), (IAST) iterator, engine);
       }
       if (!(max[d] > min[d])) {
@@ -866,6 +867,7 @@ public class VectorPlot extends AbstractFunctionEvaluator {
     try {
       value = engine.evalQuiet(F.N(F.Block(assignments, field)));
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       return null;
     }
     if (!value.isList() || value.argSize() != dimension) {

@@ -1488,6 +1488,17 @@ public class Symbol implements ISymbol, Serializable {
 
   /** {@inheritDoc} */
   @Override
+  public boolean removeMessage(String messageName) {
+    ensureRulesLoaded();
+    if (fRulesData == null || fRulesData.getMessages().remove(messageName) == null) {
+      return false;
+    }
+    rulesChanged();
+    return true;
+  }
+
+  /** {@inheritDoc} */
+  @Override
   public final IPatternMatcher putUpRule(int setSymbol, boolean equalRule, IAST leftHandSide,
       IExpr rightHandSide) {
     return putUpRule(setSymbol, equalRule, leftHandSide, rightHandSide,

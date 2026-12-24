@@ -90,7 +90,7 @@ public class Plot extends ListPlot {
     }
     // the first argument as written tells a function whose value is a list from a list written out
     IExpr heldFunction = heldFirstArgument();
-    originalAST = withScalarPlotRangeAsVertical(originalAST, options, engine);
+    originalAST = withScalarPlotRange(originalAST, options, F.NIL, engine);
 
     GraphicsOptions graphicsOptions = setGraphicsOptions(options, engine, originalAST);
     readSampledCurveOptions(graphicsOptions, originalAST, null);
@@ -220,35 +220,8 @@ public class Plot extends ListPlot {
     graphicsOptions.setPlotLegends(placed.isPresent() ? placed.setAtCopy(1, labels) : labels);
   }
 
-  /**
-   * A single number <code>r</code> as the <code>PlotRange</code> of a function plot is the vertical
-   * range <code>{-r, r}</code>; the horizontal axis keeps the iterator range. The call and its
-   * option values are rewritten so that the curves are cut, filled and ranged exactly as for
-   * <code>PlotRange -&gt; {-r, r}</code>.
-   *
-   * @param originalAST the plot call with its options
-   * @param options the option values of the call, updated in place
-   * @return the call with the rewritten option, or <code>originalAST</code> if it has no single
-   *         number as <code>PlotRange</code>
-   */
-  private static IAST withScalarPlotRangeAsVertical(IAST originalAST, IExpr[] options,
-      EvalEngine engine) {
-    IExpr plotRange = GraphicsOptions.optionValue(originalAST, S.PlotRange, F.NIL);
-    if (plotRange.isNIL() || plotRange.isList() || !plotRange.isNumericFunction(true)) {
-      return originalAST;
-    }
-    double r = plotRange.evalfNaN();
-    if (!Double.isFinite(r) || r == 0.0) {
-      return originalAST;
-    }
-    IExpr top = engine.evaluate(F.Abs(plotRange));
-    IExpr pair = F.list(engine.evaluate(F.Negate(top)), top);
-    if (options != null && options.length > GraphicsOptions.X_PLOTRANGE
-        && plotRange.equals(options[GraphicsOptions.X_PLOTRANGE])) {
-      options[GraphicsOptions.X_PLOTRANGE] = pair;
-    }
-    return withOption(originalAST, S.PlotRange, pair);
-  }
+  /** The padding below and above the curves for <code>PlotRange -&gt; All</code>. */
+  private static final IExpr ALL_VALUES_PADDING = F.Scaled(0.05);
 
   /**
    * The plot with the range it settled on written as its <code>PlotRange</code>, axis by axis:
@@ -355,8 +328,10 @@ public class Plot extends ListPlot {
         yRange = reaching(yRange, axesOrigin.second().evalfNaN());
       }
     }
+    // where every value is asked for, there is more room above and below the curves
+    IExpr yPadding = ySpec == S.All ? ALL_VALUES_PADDING : resolvedAxisPadding(ySpec, yRange);
     return withPlotRange(graphics, originalAST, xRange, resolvedAxisPadding(xSpec, xRange), yRange,
-        resolvedAxisPadding(ySpec, yRange));
+        yPadding);
   }
 
 
@@ -615,6 +590,7 @@ public class Plot extends ListPlot {
         }
       }
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       // an exclusion that cannot be solved simply does not break the curve
     }
   }
@@ -807,6 +783,11 @@ public class Plot extends ListPlot {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return ARGS_2_INFINITY;
+  }
+
+  @Override
+  protected boolean samplesQuietly() {
+    return true;
   }
 
   @Override

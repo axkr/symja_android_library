@@ -70,7 +70,7 @@ public final class DialogStepsListener extends StepsListener {
       // everything on the way to where the reader stopped is kept, see tearDown
       aborting = true;
       finished = true;
-      throw AbortException.ABORTED;
+      throw AbortException.REQUESTED;
     }
     if (command == DialogCommand.FINISH) {
       finished = true;

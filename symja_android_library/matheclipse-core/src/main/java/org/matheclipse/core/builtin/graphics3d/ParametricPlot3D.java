@@ -399,7 +399,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
   static double[] evaluatePoint(IExpr func, EvalEngine engine, IAST rules, IExpr monitor) {
     Plot3DTools.monitor(monitor, engine);
     try {
-      IExpr result = engine.evaluate(F.subst(func, rules));
+      IExpr result = engine.evalQuiet(F.subst(func, rules));
       if (!result.isList() || ((IAST) result).argSize() < 3) {
         return null;
       }
@@ -429,6 +429,11 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
   @Override
   protected boolean samplesFirstArgument() {
     // evaluated in evaluate(), which also keeps the body as written
+    return true;
+  }
+
+  @Override
+  protected boolean samplesQuietly() {
     return true;
   }
 

@@ -775,10 +775,13 @@ public class WebGLGraphics3DTest {
         "a stem is the darkened palette entry");
   }
 
-  /** A curve or a scatter of points follows the ordinary plot cycle, which starts at blue. */
+  /**
+   * A curve or a scatter of points follows the ordinary plot cycle, which starts at blue; the points
+   * are darkened like the markers of a chart.
+   */
   @Test
   public void curvesAndPointsUseThePlotCycle() {
-    assertEquals(rgb(0.24, 0.6, 0.8),
+    assertEquals(rgb(0.216, 0.54, 0.72),
         element(scene("ListPointPlot3D[{{1,1,1},{2,2,2}}]"), "Point").get("color").asInt());
     assertEquals(rgb(0.24, 0.6, 0.8),
         element(scene("ParametricPlot3D[{Cos[t],Sin[t],t},{t,0,6},PlotPoints->8]"), "Line")

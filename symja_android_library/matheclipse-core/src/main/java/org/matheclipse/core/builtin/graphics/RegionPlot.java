@@ -10,6 +10,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.graphics.GraphicsOptions;
 import org.matheclipse.core.graphics.RegionClip;
+import org.matheclipse.core.graphics.RegionFunctionFilter;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -79,6 +80,9 @@ public class RegionPlot extends ContourPlot {
     IExpr plotStyle = GraphicsOptions.optionValue(originalAST, S.PlotStyle, S.Automatic);
     IExpr boundaryStyle = GraphicsOptions.optionValue(originalAST, S.BoundaryStyle, S.Automatic);
 
+    final RegionFunctionFilter region = RegionFunctionFilter
+        .of(GraphicsOptions.optionValue(originalAST, S.RegionFunction, S.Automatic), engine);
+
     IAST conditions = ast.arg1().isList() ? (IAST) ast.arg1() : F.list(ast.arg1());
     // the regions share the points of one GraphicsComplex; every fill comes before the boundary
     // lines, so that no region is painted over the outline of another
@@ -88,8 +92,9 @@ public class RegionPlot extends ContourPlot {
     for (int k = 1; k < conditions.size(); k++) {
       engine.checkTimeLimit();
       final IExpr condition = conditions.get(k);
-      RegionClip.Membership member = (x, y) -> engine.evalTrue(
-          condition.replaceAll(F.List(F.Rule(xVar, F.num(x)), F.Rule(yVar, F.num(y)))));
+      RegionClip.Membership member =
+          (x, y) -> (region == null || region.accepts(x, y)) && engine.evalQuiet(
+              F.subst(condition, F.List(F.Rule(xVar, F.num(x)), F.Rule(yVar, F.num(y))))).isTrue();
       IExpr color = k == 1 ? REGION_COLOR : GraphicsOptions.plotStyleColorExpr(k - 1, F.NIL);
       IExpr style = plotStyle;
       if (style.isList()) {
@@ -212,8 +217,12 @@ public class RegionPlot extends ContourPlot {
       if (plotStyle.isAutomatic() || plotStyle.isNone()) {
         fillStyle = F.Directive(color, THICKNESS, F.Opacity(F.num(0.3)));
       } else {
-        // a style that is given is opaque unless it says otherwise
+        // a style that is given is opaque unless it says otherwise, and keeps the default colour if
+        // it names none
         IASTAppendable directive = F.ast(S.Directive);
+        if (GraphicsOptions.isColorlessStyle(plotStyle)) {
+          directive.append(color);
+        }
         directive.append(THICKNESS);
         IASTAppendable given = F.ast(S.Directive);
         flattenDirective(plotStyle, given);

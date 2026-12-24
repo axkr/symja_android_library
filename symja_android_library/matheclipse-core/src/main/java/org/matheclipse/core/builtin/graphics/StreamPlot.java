@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin.graphics;
 
+import org.matheclipse.core.eval.Errors;
 import java.util.List;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -62,6 +63,7 @@ public class StreamPlot extends AbstractFunctionEvaluator {
       y0 = engine.evalDouble(((IAST) yIterator).arg2());
       y1 = engine.evalDouble(((IAST) yIterator).arg3());
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       IAST xRange = (IAST) xIterator;
       boolean xNumeric =
           xRange.arg2().isNumericFunction(true) && xRange.arg3().isNumericFunction(true);

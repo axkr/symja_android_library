@@ -816,9 +816,23 @@ public final class Plot3DTools {
    * An index of zero has to come out as the first plot colour. The shared counter that the 2D code
    * uses is stateful, and calling it with an explicit index used to skip past the first entry, so
    * every 3D surface came out orange while the equivalent 2D curve came out blue.
+   *
+   * <p>
+   * The highlight belongs to the default colour: a style with a colour of its own is used as it is.
    */
   public static IExpr surfaceStyle(int index, IExpr plotStyle) {
-    return F.Directive(SURFACE_SPECULARITY, surfaceColor(index, plotStyle));
+    IExpr explicit = explicitStyle(index, plotStyle);
+    IExpr style = surfaceColor(index, plotStyle);
+    IASTAppendable directive = F.ast(S.Directive, style.argSize() + 2);
+    if (explicit.isNIL() || GraphicsOptions.isColorlessStyle(explicit)) {
+      directive.append(SURFACE_SPECULARITY);
+    }
+    if (style.isList() || style.isAST(S.Directive)) {
+      directive.appendArgs((IAST) style);
+    } else {
+      directive.append(style);
+    }
+    return directive;
   }
 
   /**
@@ -845,12 +859,31 @@ public final class Plot3DTools {
 
   /** The colour of surface number {@code index}, without the highlight that goes with it. */
   public static IExpr surfaceColor(int index, IExpr plotStyle) {
-    IExpr explicit = explicitStyle(index, plotStyle);
-    if (explicit.isPresent()) {
+    double[] rgb = SURFACE_COLORS[Math.floorMod(index, SURFACE_COLORS.length)];
+    return styleWithColor(explicitStyle(index, plotStyle), F.RGBColor(rgb[0], rgb[1], rgb[2]));
+  }
+
+  /**
+   * The style the user asked for, behind the default colour if it names none: an opacity or a
+   * thickness changes how the surface or curve is drawn and leaves its colour alone.
+   *
+   * @param explicit the given style or {@link F#NIL} for none
+   */
+  private static IExpr styleWithColor(IExpr explicit, IExpr defaultColor) {
+    if (explicit.isNIL()) {
+      return defaultColor;
+    }
+    if (!GraphicsOptions.isColorlessStyle(explicit)) {
       return explicit;
     }
-    double[] rgb = SURFACE_COLORS[Math.floorMod(index, SURFACE_COLORS.length)];
-    return F.RGBColor(rgb[0], rgb[1], rgb[2]);
+    IASTAppendable directive = F.ast(S.Directive, explicit.argSize() + 1);
+    directive.append(defaultColor);
+    if (explicit.isList() || explicit.isAST(S.Directive)) {
+      directive.appendArgs((IAST) explicit);
+    } else {
+      directive.append(explicit);
+    }
+    return directive;
   }
 
   /**
@@ -861,8 +894,13 @@ public final class Plot3DTools {
    * surface starts at gold.
    */
   public static IExpr curveStyle(int index, IExpr plotStyle) {
-    IExpr explicit = explicitStyle(index, plotStyle);
-    return explicit.isPresent() ? explicit : GraphicsOptions.plotStyleColorExpr(index, F.NIL);
+    return styleWithColor(explicitStyle(index, plotStyle),
+        GraphicsOptions.plotStyleColorExpr(index, F.NIL));
+  }
+
+  /** The style of point set number {@code index}: its default colour is that of a chart's marker. */
+  public static IExpr pointStyle(int index, IExpr plotStyle) {
+    return styleWithColor(explicitStyle(index, plotStyle), chartStyle(index, S.Automatic));
   }
 
   /**
@@ -929,7 +967,12 @@ public final class Plot3DTools {
   private static IAST darker(org.matheclipse.core.convert.RGBColor color, double fraction) {
     float[] rgb = color.getRGBColorComponents(null);
     double scale = 1.0 - fraction;
-    return F.RGBColor(rgb[0] * scale, rgb[1] * scale, rgb[2] * scale);
+    return F.RGBColor(channel(rgb[0] * scale), channel(rgb[1] * scale), channel(rgb[2] * scale));
+  }
+
+  /** The palette is stored in <code>float</code>, whose digits after the sixth are noise. */
+  private static double channel(double value) {
+    return Math.rint(value * 1.0e6) / 1.0e6;
   }
 
   /**
@@ -1669,6 +1712,34 @@ public final class Plot3DTools {
           return g.setAtCopy(i, F.Rule(S.PlotRange, F.List(side, side, side)));
         }
         return graphic;
+      }
+    }
+    return graphic;
+  }
+
+  /**
+   * The graphic with a single number <code>PlotRange -&gt; r</code> written out as
+   * <code>{xRange, yRange, {-r, r}}</code>: the range of the values plotted over the plane.
+   *
+   * @param graphic a <code>Graphics3D</code>, possibly inside <code>Legended</code>
+   */
+  static IExpr withVerticalPlotRange(IExpr graphic, IExpr xRange, IExpr yRange) {
+    if (graphic.isAST(S.Legended) && graphic.argSize() >= 1) {
+      return ((IAST) graphic).setAtCopy(1,
+          withVerticalPlotRange(graphic.first(), xRange, yRange));
+    }
+    if (!graphic.isAST(S.Graphics3D)) {
+      return graphic;
+    }
+    IAST g = (IAST) graphic;
+    for (int i = 2; i < g.size(); i++) {
+      IExpr option = g.get(i);
+      if (option.isRuleAST() && option.first() == S.PlotRange) {
+        double r = option.second().isList() ? Double.NaN : Math.abs(option.second().evalfNaN());
+        return Double.isFinite(r) && r > 0.0
+            ? g.setAtCopy(i,
+                F.Rule(S.PlotRange, F.List(xRange, yRange, F.List(F.num(-r), F.num(r)))))
+            : graphic;
       }
     }
     return graphic;

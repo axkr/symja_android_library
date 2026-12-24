@@ -273,8 +273,8 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    return Plot3DTools.graphics3D(graphicsComplex, originalAST, argSize,
-        surfaceDefaults(plotRangeOpt, boxRatiosOpt));
+    return Plot3DTools.withVerticalPlotRange(Plot3DTools.graphics3D(graphicsComplex, originalAST,
+        argSize, surfaceDefaults(plotRangeOpt, boxRatiosOpt)), S.All, S.All);
   }
 
   /** Whether <code>expr</code> is a non-empty list of <code>{x, y, z}</code> number triples. */
@@ -493,8 +493,8 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    return Plot3DTools.graphics3D(graphicsComplex, originalAST, argSize,
-        surfaceDefaults(plotRangeOpt, boxRatiosOpt));
+    return Plot3DTools.withVerticalPlotRange(Plot3DTools.graphics3D(graphicsComplex, originalAST,
+        argSize, surfaceDefaults(plotRangeOpt, boxRatiosOpt)), S.All, S.All);
   }
 
   /**

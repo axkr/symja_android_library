@@ -147,7 +147,7 @@ public class ListPointPlot3D extends AbstractFunctionOptionEvaluator {
           indices.append(index);
         }
       }
-      IExpr style = Plot3DTools.curveStyle(i, plotStyle);
+      IExpr style = Plot3DTools.pointStyle(i, plotStyle);
       if (pointColors == null) {
         // a ColorFunction colours each point itself, and outranks PlotStyle where it does
         builder.addPrimitive(style);

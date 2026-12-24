@@ -133,10 +133,12 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       // itself, which only one of them can be - a list of surfaces has no single name, so that
       // axis stays unlabelled rather than reading as one of them.
       IExpr zLabel = functions.argSize() == 1 ? ((IAST) functions).arg1() : F.NIL;
-      return Plot3DTools.graphics3D(surfaces, originalAST, argSize,
+      IExpr graphics = Plot3DTools.graphics3D(surfaces, originalAST, argSize,
           new IExpr[] {F.Rule(S.PlotRange, options[X_PLOT_RANGE]), F.Rule(S.BoxRatios, boxRatios),
               F.Rule(S.Axes, S.True), F.Rule(S.Lighting, Plot3DTools.PLOT_LIGHTING)},
           false, new IExpr[] {xVar, yVar, zLabel});
+      return Plot3DTools.withVerticalPlotRange(graphics, F.List(F.num(xMinD), F.num(xMaxD)),
+          F.List(F.num(yMinD), F.num(yMaxD)));
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return Errors.printMessage(S.Plot3D, rex, engine);
@@ -878,6 +880,11 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
   protected long symbolicFirstArgumentMillis() {
     // D(f, x) or an expansion is still done once with symbolic coordinates, if it finishes
     return PLOT_SYMBOLIC_MILLIS;
+  }
+
+  @Override
+  protected boolean samplesQuietly() {
+    return true;
   }
 
   @Override

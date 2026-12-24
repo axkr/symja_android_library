@@ -100,4 +100,87 @@ public class RegionPlot3DTest {
     assertEquals("0", eval("Length(Cases(RegionPlot3D(x^2<-1,{x,-1,1},{y,-1,1},{z,-1,1}),"
         + "_Polygon,Infinity))"));
   }
+
+  /**
+   * The volume the surface of the condition encloses in the box from -1 to 2 along every axis. It
+   * is positive, for the faces are wound to point out of the solid.
+   */
+  private static void checkVolume(double expected, double tolerance, String condition) {
+    IExpr volume = evaluator.eval("Module({m=First(Cases(RegionPlot3D(" + condition
+        + ",{x,-1,2},{y,-1,2},{z,-1,2},PlotPoints->12),GraphicsComplex(v_,__):>v,Infinity)),"
+        + "f=Join@@Cases(RegionPlot3D(" + condition
+        + ",{x,-1,2},{y,-1,2},{z,-1,2},PlotPoints->12),Polygon(l_):>l,Infinity)},"
+        + "Total(Map(Det(m[[#]])&,f))/6)");
+    assertEquals(expected, volume.evalf(), tolerance, condition + " gave " + volume);
+  }
+
+  @Test
+  public void testPartOfAnOrWithoutAValue() {
+    // Sqrt(x) is no real number for x<0, where the other part of the Or holds
+    checkVolume(9.0 * (1.0 + 0.49), 0.03, "x<0||Sqrt(x)<0.7");
+  }
+
+  @Test
+  public void testConditionWithoutAValueIsOutside() {
+    checkVolume(9.0, 0.03, "Log(y)<0&&y<1.5");
+    checkVolume(9.0, 0.03, "!(Log(y)>=0)");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testInfiniteSides() {
+    checkVolume(27.0, 1.0e-9, "z<Infinity");
+    checkVolume(9.0, 0.01, "-Infinity<z<0");
+    // an overflow of the machine numbers
+    checkVolume(9.0, 0.01, "Exp(2000*x)<1");
+  }
+
+  @Test
+  public void testEquationsHaveNoVolume() {
+    checkVolume(27.0, 1.0e-9, "y!=0.3");
+    checkVolume(9.0, 0.01, "y!=0.3&&x<0");
+    assertEquals("0", eval("Length(Cases(RegionPlot3D(y==0.3,{x,-1,1},{y,-1,1},{z,-1,1},"
+        + "PlotPoints->6),_Polygon,Infinity))"));
+  }
+
+  @Test
+  public void testOtherPredicates() {
+    checkVolume(13.5, 0.1, "Xor(x<0.5,y<0.5)");
+    checkVolume(4.5, 0.02, "-0.25<z<=0.25");
+    evaluator.eval("inShell(a_?NumericQ):=1/4<a<5/4");
+    checkVolume(9.0, 0.01, "inShell(x)");
+    evaluator.eval("ClearAll(inShell)");
+    // no condition at all
+    assertEquals("RegionPlot3D",
+        eval("Head(RegionPlot3D(undefinedF(x),{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->4))"));
+  }
+
+  @Test
+  public void testNormalsPointOutOfTheSolid() {
+    evaluator.eval("p=RegionPlot3D(x^2+2*y^2+z^2<1,{x,-1.2,1.2},{y,-1.2,1.2},{z,-1.2,1.2},"
+        + "PlotPoints->10)");
+    assertEquals("True", eval("g=First(Cases(p,_GraphicsComplex,Infinity));"
+        + "Min(Total/@(g[[1]]*(VertexNormals/.Cases(g,_Rule))))>0"));
+  }
+
+  @Test
+  public void testSeveralConditions() {
+    evaluator.eval("p=RegionPlot3D({x<-1/2,y>1/4,x>7},{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->6,"
+        + "PlotStyle->{Automatic,Red})");
+    assertEquals("{{-1.0,-0.5},{0.25,1.0}}",
+        eval("c=Cases(p,_GraphicsComplex,Infinity);Round({MinMax(c[[1,1,All,1]]),"
+            + "MinMax(c[[2,1,All,2]])},0.001)"));
+    assertEquals("{Directive(RGBColor(1,0,0))}",
+        eval("Cases(c[[2]],_Directive,Infinity)"));
+  }
+
+  @Test
+  public void testNoCondition() {
+    assertEquals("{RegionPlot3D,{RegionPlot3D::boolf: cond(x) must be a Boolean function.}}",
+        eval("q=EvaluationData(RegionPlot3D(cond(x),{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->4));"
+            + "{Head(q[\"Result\"]),q[\"MessagesText\"]}"));
+    assertEquals("{RegionPlot3D::boolf: x+y must be a Boolean function.}",
+        eval("EvaluationData(RegionPlot3D({x<0,x+y},{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->4))"
+            + "[\"MessagesText\"]"));
+  }
 }

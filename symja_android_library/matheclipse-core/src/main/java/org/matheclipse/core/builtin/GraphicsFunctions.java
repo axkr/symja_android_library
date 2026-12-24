@@ -352,7 +352,7 @@ public class GraphicsFunctions {
       for (int i = 1; i < ast.size(); i++) {
         IExpr arg = ast.get(i);
         if (arg.isRuleAST()
-            || (arg.isListOfRules(true) && arg.argSize() > 0 && graphics.argSize() > 0)) {
+            || (graphics.argSize() > 0 && arg.argSize() > 0 && isOptionList(arg))) {
           addOptions(arg, options, false);
         } else if (!collect(arg, graphics, legends, engine)) {
           if (arg.isList() || arg.isNumber() || arg.isString()) {
@@ -405,7 +405,9 @@ public class GraphicsFunctions {
         first = false;
       }
       IASTAppendable result = F.ast(head, options.argSize() + 1);
-      result.append(primitives);
+      // the primitives of a single graphic stay as they are
+      result.append(graphics.argSize() == 1 && primitives.argSize() == 1 ? primitives.arg1()
+          : primitives);
       java.util.Set<IExpr> seen = new java.util.HashSet<IExpr>();
       for (IExpr option : options) {
         // the first setting of an option wins
@@ -458,6 +460,11 @@ public class GraphicsFunctions {
         return true;
       }
       return false;
+    }
+
+    /** Whether <code>arg</code> is a list of rules, or of such lists at any depth. */
+    private static boolean isOptionList(IExpr arg) {
+      return arg.isList() && ((IAST) arg).forAll(x -> x.isRuleAST() || isOptionList(x));
     }
 
     /**

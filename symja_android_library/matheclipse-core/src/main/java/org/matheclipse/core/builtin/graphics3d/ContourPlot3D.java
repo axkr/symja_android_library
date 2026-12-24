@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin.graphics3d;
 
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -57,6 +58,11 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
     double[] max = new double[3];
     if (!Plot3DTools.readBox(ast, S.ContourPlot3D, vars, min, max, engine)) {
       return F.NIL;
+    }
+
+    if (!isContourSpecification(options[Plot3DTools.X_CONTOURS])) {
+      // `1` is not a valid contour specification.
+      Errors.printMessage(S.Contours, "ilevels", F.list(options[Plot3DTools.X_CONTOURS]), engine);
     }
 
     int points = plotPoints(options[Plot3DTools.X_PLOT_POINTS]);
@@ -432,7 +438,7 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
       axis[c] = new double[counts[c]];
       double step = (max[c] - min[c]) / (counts[c] - 1);
       for (int i = 0; i < counts[c]; i++) {
-        axis[c][i] = min[c] + i * step;
+        axis[c][i] = i == counts[c] - 1 ? max[c] : min[c] + i * step;
       }
     }
     return axis;
@@ -495,6 +501,15 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
   private static int plotPoints(IExpr option) {
     int points = Plot3DTools.plotPoints(option, DEFAULT_PLOT_POINTS)[0];
     return Math.max(2, Math.min(points, MAX_PLOT_POINTS));
+  }
+
+  /** Whether <code>Contours</code> is no negative number and no list without a real number. */
+  private static boolean isContourSpecification(IExpr contours) {
+    if (contours.isReal()) {
+      return !contours.isNegative();
+    }
+    return !contours.isList() || contours.isEmptyList() || ((IAST) contours).forAll(
+        c -> Double.isFinite((c.isList() && c.argSize() > 0 ? c.first() : c).evalfNaN()));
   }
 
   /**
@@ -580,6 +595,11 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
   protected long symbolicFirstArgumentMillis() {
     // D(f, x) or an expansion is still done once with symbolic coordinates, if it finishes
     return PLOT_SYMBOLIC_MILLIS;
+  }
+
+  @Override
+  protected boolean samplesQuietly() {
+    return true;
   }
 
   @Override

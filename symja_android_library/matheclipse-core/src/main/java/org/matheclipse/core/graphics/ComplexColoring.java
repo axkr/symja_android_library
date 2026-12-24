@@ -279,6 +279,7 @@ public final class ComplexColoring {
       IExpr gradient = engine.evaluate(F.ColorData(name));
       return gradient.isAST() && !gradient.isAST(S.ColorData) ? gradient : null;
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       return null;
     }
   }
@@ -535,6 +536,7 @@ public final class ComplexColoring {
         return new float[] {color.getRed() / 255.0f, color.getGreen() / 255.0f,
             color.getBlue() / 255.0f};
       } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
         return null;
       }
     }

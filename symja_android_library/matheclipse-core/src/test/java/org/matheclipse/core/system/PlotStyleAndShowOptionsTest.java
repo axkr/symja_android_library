@@ -37,13 +37,83 @@ public class PlotStyleAndShowOptionsTest extends ExprEvaluatorTestCase {
   @Test
   public void testShowOptionsInList() {
     check("InputForm(Show(Graphics({Point({1,2})}),{Axes->True,Frame->False}))", //
-        "Graphics({{Point({1,2})}},Axes->True,Frame->False)");
+        "Graphics({Point({1,2})},Axes->True,Frame->False)");
     check("InputForm(Show(Graphics({Point({1,2})}),{Axes->True},PlotRange->All))", //
-        "Graphics({{Point({1,2})}},Axes->True,PlotRange->All)");
+        "Graphics({Point({1,2})},Axes->True,PlotRange->All)");
     check("InputForm(Show(Graphics({Point({1,2})}),{}))", //
         "Graphics({Point({1,2})})");
     // the options follow a graphic
     check("Show({Axes->True})", //
         "Show({Axes->True})");
+  }
+
+  @Test
+  public void testShowOptionsInNestedLists() {
+    check("InputForm(Show(Graphics({Point({1,2})}),{{Axes->True},{{Frame->False}},PlotRange->All}))", //
+        "Graphics({Point({1,2})},Axes->True,Frame->False,PlotRange->All)");
+    // not only options
+    check("Head(Quiet(Show(Graphics({Point({1,2})}),{{Axes->True},7})))", //
+        "Show");
+  }
+
+  @Test
+  public void testStyleWithoutColorKeepsTheDefaultColor() {
+    // one of two surfaces, whose colours differ
+    check("Length(Union(Cases(Plot3D({x,y},{x,0,1},{y,0,1},PlotPoints->4,"
+        + "PlotStyle->Opacity(0.25)), _RGBColor, Infinity)))", //
+        "2");
+    check("Cases(Plot3D({x,y},{x,0,1},{y,0,1},PlotPoints->4,PlotStyle->{Red,Opacity(0.25)}),"
+        + " _RGBColor, Infinity) === {RGBColor(1,0,0), RGBColor(0.368417,0.506779,0.709798)}", //
+        "True");
+    check("Cases(ParametricPlot3D({t,1-t,t^2},{t,0,1},PlotPoints->4,PlotStyle->Dashed),"
+        + " _RGBColor, Infinity) === Cases(ParametricPlot3D({t,1-t,t^2},{t,0,1},PlotPoints->4),"
+        + " _RGBColor, Infinity)", //
+        "True");
+    check("Cases(RegionPlot(x>y,{x,0,1},{y,0,1},PlotPoints->4,PlotStyle->Opacity(0.125),"
+        + "BoundaryStyle->None), _Opacity|_RGBColor, Infinity)", //
+        "{RGBColor(0.24,0.6,0.8),Opacity(0.125)}");
+    // a style with a colour is opaque
+    check("Cases(RegionPlot(x>y,{x,0,1},{y,0,1},PlotPoints->4,PlotStyle->Green,"
+        + "BoundaryStyle->None), _Opacity|_RGBColor, Infinity)", //
+        "{Opacity(1),RGBColor(0,1,0)}");
+  }
+
+  /** A style that is given makes the filling opaque, whether it names a colour or not. */
+  @Test
+  public void testRegionPlotOpacity() {
+    check("Cases(RegionPlot(x+y<1,{x,0,1},{y,0,1},PlotPoints->4,PlotStyle->Dashed,"
+        + "BoundaryStyle->None), _Directive, Infinity)", //
+        "{Directive(RGBColor(0.24,0.6,0.8),AbsoluteThickness(2.0),Opacity(1),"
+            + "Dashing({Small,Small}))}");
+    check("Cases(RegionPlot(x+y<1,{x,0,1},{y,0,1},PlotPoints->4,BoundaryStyle->None),"
+        + " _Opacity, Infinity)", //
+        "{Opacity(0.3)}");
+  }
+
+  /** The highlight belongs to the default colour of a surface. */
+  @Test
+  public void testHighlightOfSurfaces() {
+    check("Cases(Plot3D({x,y},{x,0,1},{y,0,1},PlotPoints->4,PlotStyle->{Red,Opacity(0.25)}),"
+        + " _Directive, Infinity)", //
+        "{Directive(RGBColor(1,0,0)),Directive(Specularity(GrayLevel(1),3),"
+            + "RGBColor(0.368417,0.506779,0.709798),Opacity(0.25))}");
+    check("Cases(RegionPlot3D(z<0,{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->4,"
+        + "PlotStyle->Opacity(0.25)), _Directive, Infinity)", //
+        "{Directive(Specularity(GrayLevel(1),3),RGBColor(0.880722,0.611041,0.142051),"
+            + "Opacity(0.25))}");
+  }
+
+  @Test
+  public void testColorOfPoints() {
+    check("Cases(ListPointPlot3D({{1,2,3},{2,3,7}}), _RGBColor, Infinity)", //
+        "{RGBColor(0.216,0.54,0.72)}");
+  }
+
+  /** The ranges of the angles may run downwards. */
+  @Test
+  public void testSphericalPlot3DReversedRange() {
+    check("g=SphericalPlot3D(2,{a,Pi/2,0},{b,Pi,0},PlotPoints->9); "
+        + "Round(MinMax/@Transpose(First(Cases(g,GraphicsComplex(v_,__):>v,{0,Infinity}))),0.01)", //
+        "{{-2.0,2.0},{0.0,2.0},{0.0,2.0}}");
   }
 }

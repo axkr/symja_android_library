@@ -1347,6 +1347,15 @@ public interface ISymbol extends IExpr {
   public void putMessage(final int setSymbol, String messageName, IStringX message);
 
   /**
+   * Remove the text of the message <code>symbol::messageName</code>.
+   *
+   * @return <code>false</code> if this symbol has no such message
+   */
+  default boolean removeMessage(String messageName) {
+    return false;
+  }
+
+  /**
    * Associate a new &quot;up value&quot; rule with default priority to this symbol.
    *
    * @param setSymbol which of the symbols <code>Set, SetDelayed, UpSet, UpSetDelayed</code> was

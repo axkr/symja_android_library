@@ -976,6 +976,24 @@ public class GraphicsOptions {
     return expr.isAST(S.Directive) && isDirectiveList((IAST) expr);
   }
 
+  /**
+   * Whether a style only sets properties other than the colour - an opacity, a thickness, a
+   * dashing, ... - so that the default colour stays in force beside it.
+   */
+  public static boolean isColorlessStyle(IExpr style) {
+    if (style.isList() || style.isAST(S.Directive)) {
+      return style.argSize() > 0 && ((IAST) style).forAll(GraphicsOptions::isColorlessStyle);
+    }
+    if (style.isBuiltInSymbol()) {
+      return style == S.Dashed || style == S.Dotted || style == S.DotDashed || style == S.Thick
+          || style == S.Thin;
+    }
+    return style.isAST(S.Opacity, 2) || style.isAST(S.Thickness) || style.isAST(S.AbsoluteThickness)
+        || style.isAST(S.Dashing) || style.isAST(S.AbsoluteDashing) || style.isAST(S.PointSize)
+        || style.isAST(S.AbsolutePointSize) || style.isAST(S.EdgeForm)
+        || style.isAST(S.Specularity);
+  }
+
   /** Whether every part of a {@code Directive} is something a renderer can act on. */
   private static boolean isDirectiveList(IAST directive) {
     if (directive.argSize() == 1 && directive.arg1().isList()) {
@@ -2924,6 +2942,20 @@ public class GraphicsOptions {
 
   public double[] boundingBox() {
     return boundingbox;
+  }
+
+  /**
+   * The x range and the automatic y range of the curves before they were cut at the
+   * <code>PlotRange</code>, or <code>null</code>.
+   */
+  private double[][] uncutRange = null;
+
+  public double[][] uncutRange() {
+    return uncutRange;
+  }
+
+  public void setUncutRange(double[][] range) {
+    this.uncutRange = range;
   }
 
   public IExpr chartLegends() {

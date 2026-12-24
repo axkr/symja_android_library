@@ -1,7 +1,10 @@
 package org.matheclipse.core.builtin.graphics;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import org.matheclipse.core.builtin.QuantityFunctions;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -30,6 +33,7 @@ public class DiscretePlot extends ListPlot {
     final PlotWrapper outerWrapper = PlotWrapper.of(ast.arg1());
     IExpr function = outerWrapper.datum;
     IExpr arg2 = engine.evaluate(ast.arg2());
+    originalAST = withScalarPlotRange(originalAST, options, S.Automatic, engine);
     if (arg2.isAST(S.List, 3, 5)) {
       IAST iteratorList = (IAST) arg2;
       IExpr variable = iteratorList.arg1();
@@ -52,9 +56,12 @@ public class DiscretePlot extends ListPlot {
           IASTMutable listPlotPoints = ((IAST) function).copy();
           for (int i = 1; i < listPlotPoints.size(); i++) {
             PlotWrapper each = PlotWrapper.of(listPlotPoints.get(i));
-            tableValues = S.Table.ofNIL(engine, F.List(variable, each.datum), iteratorList);
+            tableValues = samples(variable, each.datum, iteratorList, engine);
             if (!tableValues.isList()) {
               return F.NIL;
+            }
+            if (tableValues.isEmptyList()) {
+              return emptyIterator(iteratorList, engine);
             }
             listPlotPoints.set(i,
                 labelStems((IAST) tableValues, outerWrapper.tooltipOf(each),
@@ -62,7 +69,10 @@ public class DiscretePlot extends ListPlot {
           }
           tableValues = listPlotPoints;
         } else {
-          tableValues = S.Table.ofNIL(engine, F.List(variable, function), iteratorList);
+          tableValues = samples(variable, function, iteratorList, engine);
+          if (tableValues.isEmptyList()) {
+            return emptyIterator(iteratorList, engine);
+          }
           IAST sequences = tableValues.isList() ? splitListValues((IAST) tableValues) : F.NIL;
           if (sequences.isPresent()) {
             tableValues = sequences;
@@ -114,6 +124,43 @@ public class DiscretePlot extends ListPlot {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The pairs <code>{n, body}</code> of the values <code>n</code> of the iterator, in increasing
+   * order of <code>n</code>. A sample which gives a message is no mistake in the call, so the body
+   * is evaluated quietly.
+   */
+  private static IExpr samples(IExpr variable, IExpr body, IAST iterator, EvalEngine engine) {
+    final IAST pair = F.List(variable, body);
+    IExpr pairs = engine.withQuietMode(() -> S.Table.ofNIL(engine, pair, iterator));
+    if (!pairs.isList()) {
+      // an iterator which can't be read is a mistake in the call
+      return S.Table.ofNIL(engine, pair, iterator);
+    }
+    IAST list = (IAST) pairs;
+    boolean ordered = true;
+    double previous = Double.NEGATIVE_INFINITY;
+    for (IExpr item : list) {
+      double n = item.isList2() ? item.first().evalfNaN() : Double.NaN;
+      if (Double.isNaN(n)) {
+        return pairs;
+      }
+      ordered &= previous <= n;
+      previous = n;
+    }
+    if (ordered) {
+      return pairs;
+    }
+    List<IExpr> sorted = new ArrayList<>(list.asArgsList());
+    sorted.sort(Comparator.comparingDouble(item -> item.first().evalfNaN()));
+    return F.List(sorted.toArray(new IExpr[0]));
+  }
+
+  /** The message for an iterator without a value; the call stays as it is. */
+  private static IExpr emptyIterator(IAST iterator, EvalEngine engine) {
+    // The iterator `1` should correspond to a nonempty set of numbers.
+    return Errors.printMessage(S.DiscretePlot, "eitr", F.list(iterator), engine);
   }
 
   /**

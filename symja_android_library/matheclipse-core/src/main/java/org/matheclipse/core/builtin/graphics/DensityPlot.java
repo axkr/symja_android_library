@@ -118,11 +118,11 @@ public class DensityPlot extends ListPlot {
         double yVal = yRange[0] + j * stepY;
 
         IExpr valExpr =
-            function.replaceAll(F.List(F.Rule(xVar, F.num(xVal)), F.Rule(yVar, F.num(yVal))));
+            F.subst(function, F.List(F.Rule(xVar, F.num(xVal)), F.Rule(yVar, F.num(yVal))));
 
         double z = Double.NaN;
         try {
-          IExpr result = engine.evaluate(valExpr);
+          IExpr result = engine.evalQuiet(valExpr);
           // Use evalf() per user guidelines, then extract value
           z = result.evalfNaN();
           // CPD-ON
@@ -130,6 +130,7 @@ public class DensityPlot extends ListPlot {
           // z = ((INumber) num).reDoubleValue();
           // }
         } catch (Exception e) {
+          Errors.rethrowsInterruptException(e);
           z = Double.NaN;
         }
 
@@ -371,6 +372,11 @@ public class DensityPlot extends ListPlot {
   protected long symbolicFirstArgumentMillis() {
     // D(f, x) or an expansion is still done once with symbolic coordinates, if it finishes
     return PLOT_SYMBOLIC_MILLIS;
+  }
+
+  @Override
+  protected boolean samplesQuietly() {
+    return true;
   }
 
   @Override

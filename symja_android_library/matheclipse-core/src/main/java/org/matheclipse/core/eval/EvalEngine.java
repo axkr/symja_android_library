@@ -4229,7 +4229,7 @@ public class EvalEngine implements Serializable {
       // the epoch cache - all answer without reaching the rest of the loop, and a loop written in
       // the scripts language spends its time in exactly those.
       fAbortRequested = false;
-      throw AbortException.ABORTED;
+      throw AbortException.REQUESTED;
     }
     if (expr instanceof IAtomicEvaluate) {
       return expr.evaluate(this);
@@ -8280,7 +8280,7 @@ public class EvalEngine implements Serializable {
       fAbortRequested = true;
       return true;
     }
-    throw AbortException.ABORTED;
+    throw AbortException.REQUESTED;
   }
 
   /**
@@ -8310,7 +8310,7 @@ public class EvalEngine implements Serializable {
       if (!exiting && fAbortProtectDepth == 0 && fAbortRequested) {
         // also when a Throw or another exception leaves the region: the abort takes precedence
         fAbortRequested = false;
-        throw AbortException.ABORTED;
+        throw AbortException.REQUESTED;
       }
     }
   }

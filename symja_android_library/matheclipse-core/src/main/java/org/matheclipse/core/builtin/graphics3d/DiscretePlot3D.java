@@ -339,6 +339,7 @@ public class DiscretePlot3D extends AbstractFunctionOptionEvaluator {
       }
 
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       if (Config.SHOW_STACKTRACE) {
         rex.printStackTrace();
       }
@@ -347,11 +348,13 @@ public class DiscretePlot3D extends AbstractFunctionOptionEvaluator {
 
     // this symbol is HOLDALL so its option values arrive unevaluated; a rule written straight
     // into the graphic would reach the renderer as an unevaluated expression
-    return Plot3DTools.graphics3D(graphicsList, originalAST, argSize,
-        new IExpr[] {F.Rule(S.BoxRatios, F.List(F.C1, F.C1, F.num(0.5))),
-            F.Rule(S.ScalingFunctions, engine.evaluate(options[4])),
-            F.Rule(S.PlotRange, engine.evaluate(options[1])),
-            F.Rule(S.Axes, engine.evaluate(options[5]))});
+    return Plot3DTools.withVerticalPlotRange(
+        Plot3DTools.graphics3D(graphicsList, originalAST, argSize,
+            new IExpr[] {F.Rule(S.BoxRatios, F.List(F.C1, F.C1, F.num(0.5))),
+                F.Rule(S.ScalingFunctions, engine.evaluate(options[4])),
+                F.Rule(S.PlotRange, engine.evaluate(options[1])),
+                F.Rule(S.Axes, engine.evaluate(options[5]))}),
+        S.All, S.All);
   }
 
   /**
@@ -372,7 +375,7 @@ public class DiscretePlot3D extends AbstractFunctionOptionEvaluator {
         for (INumber jv : jValues) {
           Plot3DTools.monitor(monitor, engine);
           IExpr result =
-              engine.evalN(engine.evaluate(F.Block(F.List(iSet, F.Set(jVar, jv)), f)));
+              engine.evalN(engine.evalQuiet(F.Block(F.List(iSet, F.Set(jVar, jv)), f)));
           if (result.isNumber()) {
             double z = result.evalf();
             double px = iv.evalf();
@@ -384,7 +387,7 @@ public class DiscretePlot3D extends AbstractFunctionOptionEvaluator {
         }
       } else {
         Plot3DTools.monitor(monitor, engine);
-        IExpr result = engine.evalN(engine.evaluate(F.Block(F.List(iSet), f)));
+        IExpr result = engine.evalN(engine.evalQuiet(F.Block(F.List(iSet), f)));
         if (result.isList() && result.argSize() >= 3) {
           double px = result.first().evalf();
           double py = result.second().evalf();

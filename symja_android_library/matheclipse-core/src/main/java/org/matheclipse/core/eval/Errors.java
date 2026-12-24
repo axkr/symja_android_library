@@ -268,6 +268,7 @@ public class Errors {
       "Unable to resolve the conditions derived from the given boundary conditions. It is possible there is no solution for the given boundary value problem.", //
       "bspec", "`1` is not a valid `2` specification.", //
       "bvfail", "For some branches of the general solution, unable to solve for the conditions", //
+      "boolf", "`1` must be a Boolean function.", //
       "bvnul",
       "For some branches of the general solution, the given boundary conditions lead to an empty solution.", //
       "cas", "Warning: contradictory assumption(s) `1` encountered.", //
@@ -423,6 +424,10 @@ public class Errors {
       "hbins",
       "The bin specification `1` cannot be used to determine either how many or which bins to use.", //
       "hdiv", "`1` does not exist. Arguments  are not consistent.", //
+      "hspec",
+      "The height specification `1` is not one of the named height functions or a function that can be used to compute the heights for each bin.", //
+      "ilevels", "`1` is not a valid contour specification.", //
+      "eitr", "The iterator `1` should correspond to a nonempty set of numbers.", //
       "hdmpow2", "The order `1` in `2` is restricted to a power of 2.", //
       "heads", "Heads `1` and `2` at positions `3` and `4` are expected to be the same.", //
       "heads2", "Heads `1` and `2` at positions `3` and `4` are expected to be the same.", //
@@ -2329,7 +2334,18 @@ public class Errors {
     }
   }
 
+  /**
+   * Rethrow an exception which no evaluation step may swallow: an interrupt, a time or memory
+   * limit, <code>Exit</code>, and the control flow of the user's program, <code>Throw</code> and
+   * <code>Abort</code>. To be called first in a <code>catch (RuntimeException rex)</code> which
+   * takes any other failure for "no value". An evaluation which was aborted because of an internal
+   * failure is such a failure too.
+   */
   public static void rethrowsInterruptException(Exception e) {
+    if (e instanceof ThrowException
+        || (e instanceof AbortException && ((AbortException) e).isRequested())) {
+      throw (RuntimeException) e;
+    }
     if (e instanceof ApfloatInterruptedException || e instanceof PreemptingException
         || e instanceof TimeoutException || MemoryLimits.isExceeded(e)) {
       throw (RuntimeException) e;

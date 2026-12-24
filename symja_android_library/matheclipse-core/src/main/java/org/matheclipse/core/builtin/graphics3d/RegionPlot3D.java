@@ -1,6 +1,8 @@
 package org.matheclipse.core.builtin.graphics3d;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.graphics.PlotEndpoints;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -21,11 +23,10 @@ import org.matheclipse.core.interfaces.ISymbol;
  * where the condition <code>pred</code> holds, drawn as its surface.
  *
  * <p>
- * The condition becomes a field that is negative inside and positive outside - <code>a &lt; b</code>
- * is <code>a - b</code>, <code>And</code> the largest and <code>Or</code> the smallest of its
- * parts - and the surface is its zero level, extracted with {@link MarchingCubes}. Around the samples lies one layer of "outside" on the very faces of the
- * box, so where the solid meets the box its surface is closed by a flat cap, as Mathematica draws
- * it.
+ * The condition becomes a {@link RegionField} that is negative inside and positive outside, and the
+ * surface is its zero level, extracted with {@link MarchingCubes}. Around the samples lies one layer
+ * of "outside" on the very faces of the box, so where the solid meets the box its surface is closed
+ * by a flat cap.
  */
 public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
 
@@ -47,11 +48,6 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     if (argSize < 4 || !Plot3DTools.validRanges3D(ast, S.RegionPlot3D, engine)) {
       return F.NIL;
     }
-    IExpr field = outsideField(ast.arg1());
-    if (field.isNIL()) {
-      return F.NIL;
-    }
-
     ISymbol[] vars = new ISymbol[3];
     double[] min = new double[3];
     double[] max = new double[3];
@@ -62,13 +58,50 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     int points = Math.max(2, Math.min(
         Plot3DTools.plotPoints(options[Plot3DTools.X_PLOT_POINTS], DEFAULT_PLOT_POINTS)[0],
         MAX_PLOT_POINTS));
-    double[][][] samples = MarchingCubes.sample(field, vars, min, max,
-        options[Plot3DTools.X_EVALUATION_MONITOR], points, engine,
-        RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine));
-    if (samples == null) {
-      return F.NIL;
+    // several conditions are several solids, each in a colour of its own
+    IAST conditions = ast.arg1().isList() ? (IAST) ast.arg1() : F.list(ast.arg1());
+    options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, conditions.argSize());
+    if (options[Plot3DTools.X_PLOT_STYLE].isNone()) {
+      options[Plot3DTools.X_PLOT_STYLE] = S.Automatic;
+    }
+    IASTAppendable solids = F.ListAlloc(conditions.argSize());
+    for (int i = 1; i <= conditions.argSize(); i++) {
+      IExpr condition = conditions.get(i);
+      RegionField field = RegionField.of(condition, RegionField.variables(vars), engine);
+      double[][][] samples = null;
+      if (field != null) {
+        samples = MarchingCubes.sample(field::value, min, max,
+            options[Plot3DTools.X_EVALUATION_MONITOR], points, engine,
+            RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine));
+      }
+      if (field == null || !field.isDecided()) {
+        // f(x, y, z) with an undefined f is no condition
+        return Errors.printMessage(S.RegionPlot3D, "boolf", F.list(condition), engine);
+      }
+      IExpr solid = solid(field, samples, i - 1, min, max, points, options, engine);
+      if (solid.isPresent()) {
+        solids.append(solid);
+      }
     }
 
+    IExpr[] defaults = Plot3DTools.cubeDefaults(min, max, true);
+    // an empty region gives two empty lists of primitives
+    IExpr result = Plot3DTools.graphics3D(
+        solids.argSize() > 0 ? solids : F.list(F.CEmptyList, F.CEmptyList), originalAST, argSize,
+        defaults);
+    return optionsInAList(result);
+  }
+
+  /**
+   * The closed surface of condition number <code>index</code>.
+   *
+   * @return {@link F#NIL} for an empty region
+   */
+  @AllowNIL
+  private static IExpr solid(RegionField field, double[][][] samples, int index, double[] min,
+      double[] max, int points, IExpr[] options, EvalEngine engine) {
+    RegionFunctionFilter region =
+        RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
     // the samples inside a layer of "outside" that lies on the faces of the box
     int n = points + 2;
     double outside = 1.0;
@@ -102,35 +135,19 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
       axis[c][n - 1] = max[c];
     }
 
-    // A style of its own is used as given, in one flat Directive; Mathematica adds no highlight to
-    // it. The lights of the plot go into that Directive as well, as Mathematica puts them there.
-    IExpr plotStyle = options[Plot3DTools.X_PLOT_STYLE];
-    if (plotStyle != null && plotStyle.isList() && plotStyle.argSize() > 0) {
-      plotStyle = plotStyle.first();
-    }
-    boolean ownStyle =
-        plotStyle != null && !plotStyle.isAutomatic() && !plotStyle.isNone() && !plotStyle.isList();
+    // the lights of the plot go into the style of the surface as well
     IExpr lighting = options[Plot3DTools.X_LIGHTING];
     boolean ownLights = lighting != null && lighting.isList();
-    IExpr style;
-    if (ownStyle || ownLights) {
-      IASTAppendable directive = F.ast(S.Directive);
-      if (ownLights) {
-        directive.append(F.Rule(S.Lighting, lighting));
-      }
-      IExpr parts = ownStyle ? plotStyle : Plot3DTools.surfaceStyle(0, S.Automatic);
-      if (parts.isAST(S.Directive)) {
-        directive.appendArgs((IAST) parts);
-      } else {
-        directive.append(parts);
-      }
-      style = directive;
-    } else {
-      style = Plot3DTools.surfaceStyle(0, S.Automatic);
+    IExpr style = Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE]);
+    if (ownLights) {
+      style = ((IAST) style).appendAtClone(1, F.Rule(S.Lighting, lighting));
     }
 
     GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
-    MarchingCubes.marchingCubes(builder, grid, 0.0, axis);
+    MarchingCubes.marchingCubes(builder, grid, 0.0, axis, at -> {
+      double value = field.value(at);
+      return region == null || region.accepts(at[0], at[1], at[2], value) ? value : Double.NaN;
+    }, true);
     // a ColorFunction of x, y and z colours the surface at its vertices, in place of the colour
     // of the style
     PlotColorFunction colors = Plot3DTools
@@ -151,20 +168,12 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
       // the vertices carry the colours
       builder.setStyle(F.EdgeForm(S.None));
     }
-    IExpr complex = builder.build();
-
-    IExpr[] defaults = Plot3DTools.cubeDefaults(min, max, true);
-    // an empty region gives two empty lists of primitives
-    IExpr result = Plot3DTools.graphics3D(
-        complex.isPresent() ? F.List(complex) : F.list(F.CEmptyList, F.CEmptyList), originalAST,
-        argSize, defaults);
-    return optionsInAList(result);
+    return builder.build();
   }
 
   /**
-   * <code>Graphics3D({primitives}, {options})</code>: the surface in a list and the options
-   * gathered in a list, as Mathematica's <code>RegionPlot3D</code> writes them. The WLJS notebook relies on that shape:
-   * its demo adds an option with <code>Insert(plot, "Renderer" -> "PathTracing", {2, -1})</code>,
+   * <code>Graphics3D({primitives}, {options})</code>: the surfaces in a list and the options
+   * gathered in a list. The WLJS notebook relies on that shape: its demo adds an option with <code>Insert(plot, "Renderer" -> "PathTracing", {2, -1})</code>,
    * which put the rule into the first option when the options followed one by one.
    */
   private static IExpr optionsInAList(IExpr graphics) {
@@ -189,53 +198,6 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     return F.binaryAST2(S.Graphics3D, content, options);
   }
 
-  /**
-   * A field that is negative where <code>condition</code> holds and positive where it does not.
-   *
-   * @return the field or {@link F#NIL} if the condition is not made of comparisons, <code>And</code>,
-   *         <code>Or</code> and <code>Not</code>
-   */
-  static IExpr outsideField(IExpr condition) {
-    if (condition.isTrue()) {
-      return F.CN1;
-    }
-    if (condition.isFalse()) {
-      return F.C1;
-    }
-    if (!condition.isAST() || condition.argSize() < 1) {
-      return F.NIL;
-    }
-    IAST ast = (IAST) condition;
-    if (ast.isAST(S.Not, 2)) {
-      IExpr inner = outsideField(ast.arg1());
-      return inner.isPresent() ? F.Negate(inner) : F.NIL;
-    }
-    if (ast.isAnd() || ast.isOr()) {
-      IASTAppendable parts = F.ast(ast.isAnd() ? S.Max : S.Min, ast.argSize());
-      for (IExpr arg : ast) {
-        IExpr part = outsideField(arg);
-        if (part.isNIL()) {
-          return F.NIL;
-        }
-        parts.append(part);
-      }
-      return parts;
-    }
-    boolean less = ast.isAST(S.Less) || ast.isAST(S.LessEqual);
-    boolean greater = ast.isAST(S.Greater) || ast.isAST(S.GreaterEqual);
-    if ((less || greater) && ast.argSize() >= 2) {
-      // a < b < c holds where both a < b and b < c do
-      IASTAppendable parts = F.ast(S.Max, ast.argSize() - 1);
-      for (int i = 1; i < ast.argSize(); i++) {
-        IExpr a = ast.get(i);
-        IExpr b = ast.get(i + 1);
-        parts.append(less ? F.Subtract(a, b) : F.Subtract(b, a));
-      }
-      return parts.argSize() == 1 ? parts.arg1() : parts;
-    }
-    return F.NIL;
-  }
-
   @Override
   public int[] expectedArgSize(IAST ast) {
     return new int[] {4, Integer.MAX_VALUE};
@@ -249,6 +211,11 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
   @Override
   protected int dependentRangeOffset() {
     return org.matheclipse.core.builtin.graphics.DependentRange.PREDICATE;
+  }
+
+  @Override
+  protected boolean samplesQuietly() {
+    return true;
   }
 
   @Override

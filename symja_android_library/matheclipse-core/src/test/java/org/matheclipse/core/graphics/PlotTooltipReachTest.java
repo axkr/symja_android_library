@@ -151,8 +151,6 @@ public class PlotTooltipReachTest {
   public void testFieldPlotFamilyLabelsThePicture() {
     assertLabelled("DensityPlot(Tooltip(x*y,\"lbl\"),{x,0,1},{y,0,1})",
         "DensityPlot(x*y,{x,0,1},{y,0,1})");
-    assertLabelled("ContourPlot(Tooltip(x^2+y^2,\"lbl\"),{x,-1,1},{y,-1,1})",
-        "ContourPlot(x^2+y^2,{x,-1,1},{y,-1,1})");
     assertLabelled("ArrayPlot(Tooltip({{1,2},{3,4}},\"lbl\"))", "ArrayPlot({{1,2},{3,4}})");
     assertLabelled("MatrixPlot(Tooltip({{1,2},{3,4}},\"lbl\"))", "MatrixPlot({{1,2},{3,4}})");
     assertLabelled("ListDensityPlot(Tooltip({{1,1,1},{2,2,4},{1,2,3},{2,1,2}},\"lbl\"))",
@@ -164,6 +162,17 @@ public class PlotTooltipReachTest {
     assertLabelled("DensityHistogram(Tooltip({{1,1},{2,2},{1,2}},\"lbl\"))",
         "DensityHistogram({{1,1},{2,2},{1,2}})");
     assertLabelled("NumberLinePlot(Tooltip({1,2,3},\"lbl\"))", "NumberLinePlot({1,2,3})");
+  }
+
+  /** Without a label of the plot each contour tells its value. */
+  @Test
+  public void testContoursTellTheirValue() {
+    String plain = svg("ContourPlot(x^2+y^2,{x,-1,1},{y,-1,1},Contours->{1/2,3/2})");
+    assertEquals(2, count(plain, "<title>"));
+    assertEquals(1, count(plain, "<title>0.5</title>"));
+    assertEquals(1, count(plain, "<title>1.5</title>"));
+    String labelled = svg("ContourPlot(Tooltip(x^2+y^2,\"lbl\"),{x,-1,1},{y,-1,1})");
+    assertEquals(count(labelled, "<title>"), count(labelled, "<title>lbl</title>"));
   }
 
   /**

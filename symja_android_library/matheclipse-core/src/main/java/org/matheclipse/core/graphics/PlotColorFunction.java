@@ -327,6 +327,7 @@ public final class PlotColorFunction {
         // an unknown name leaves ColorData unevaluated, which is how it is recognised
         return resolved.isAST() && !resolved.isAST(S.ColorData) ? resolved : null;
       } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
         return null;
       }
     }
@@ -454,6 +455,7 @@ public final class PlotColorFunction {
       }
       return sink == Sink.FLAT ? flatten(result, coordinates) : result;
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
   }

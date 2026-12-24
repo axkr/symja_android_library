@@ -624,7 +624,7 @@ public final class Programming {
           IExpr result = engine.evalCheckAbort(ast.arg1(), aborted);
           if (result == aborted) {
             engine.evaluate(ast.arg2());
-            throw new AbortException();
+            throw AbortException.REQUESTED;
           }
           return result;
         }
@@ -1718,7 +1718,7 @@ public final class Programming {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST0()) {
-        throw new AbortException();
+        throw AbortException.REQUESTED;
       }
       return engine.checkBuiltinArgsSize(ast, this);
     }

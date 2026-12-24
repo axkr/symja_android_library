@@ -120,6 +120,7 @@ public class ParametricPlot extends Plot {
       }
 
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       if (Config.SHOW_STACKTRACE) {
         rex.printStackTrace();
       }
@@ -398,6 +399,7 @@ public class ParametricPlot extends Plot {
         return F.List(F.num(x), F.num(y));
       }
     } catch (RuntimeException e) {
+      Errors.rethrowsInterruptException(e);
       // Ignore evaluation errors (singularities)
     }
     return F.NIL;
@@ -543,8 +545,10 @@ public class ParametricPlot extends Plot {
       // which only a sampled value can say; a curve that is not written as {fx, fy} is read
       // coordinate by coordinate
       for (IExpr curveSpec : PlotShapeProbe.split(each.datum, probes, 2, true, engine)) {
-        if (!curveSpec.isList() || ((IAST) curveSpec).size() < 3)
+        if (!curveSpec.isList2()) {
+          // a point of the plane has two coordinates
           continue;
+        }
         // quantity valued components are plotted by their magnitudes, one unit per axis
         final IAST samplePoint = F.List(F.Rule(tSym, F.num((tMinD + tMaxD) / 2.0)));
         IExpr targetUnits = GraphicsOptions.optionValue(ast, S.TargetUnits, S.Automatic);
@@ -677,6 +681,7 @@ public class ParametricPlot extends Plot {
       try {
         fm = engine.evalDouble(F.subst(f, F.Rule(tSym, F.num(mid))));
       } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
         return true;
       }
       if (!Double.isFinite(fm)) {
@@ -951,6 +956,7 @@ public class ParametricPlot extends Plot {
         try {
           return engine.evalDouble(F.subst(difference, F.Rule(tSym, F.num(t))));
         } catch (RuntimeException rex) {
+          Errors.rethrowsInterruptException(rex);
           return Double.NaN;
         }
       };

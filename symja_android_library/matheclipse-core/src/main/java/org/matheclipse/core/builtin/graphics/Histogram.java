@@ -46,6 +46,12 @@ public class Histogram extends AbstractChart {
       "SurvivalFunction", "HazardFunction", "CumulativeCount", "SurvivalCount", "ProbabilityDensity",
       "Intensity", "LogCount", "LogProbability", "LogCDF", "LogPDF", "Raw", "Relative");
 
+  /** The names of the height functions. */
+  private static final java.util.Set<String> HEIGHT_NAMES = java.util.Set.of("Count",
+      "CumulativeCount", "SurvivalCount", "Probability", "ProbabilityDensity", "Relative",
+      "Intensity", "PDF", "CDF", "SF", "SurvivalFunction", "HF", "HazardFunction", "CHF",
+      "LogCount", "LogProbability", "LogIntensity", "LogPDF", "LogCDF", "Raw");
+
   /**
    * Check the bin specification of a histogram: a non-positive number of bins or a list which is
    * none of <code>{dx}</code>, <code>{{b1, b2, ...}}</code> and <code>{min, max, dx}</code> leaves
@@ -104,6 +110,11 @@ public class Histogram extends AbstractChart {
     }
     if (argSize >= 2 && checkBinSpecification(S.Histogram, ast.arg2(), engine) == BINS_UNEVALUATED) {
       return F.NIL;
+    }
+    if (argSize >= 3 && ast.arg3().isString() && !HEIGHT_NAMES.contains(ast.arg3().toString())) {
+      // The height specification `1` is not one of the named height functions or a function that
+      // can be used to compute the heights for each bin.
+      return Errors.printMessage(S.Histogram, "hspec", F.list(ast.arg3()), engine);
     }
 
     // a Dataset plots its rows and an Association its values, labelled by its keys

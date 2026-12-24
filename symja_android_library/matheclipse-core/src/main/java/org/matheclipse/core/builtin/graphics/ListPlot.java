@@ -131,6 +131,37 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     return data == ast.arg1() ? ast : ast.setAtCopy(1, data);
   }
 
+  /**
+   * A single number <code>r</code> as the <code>PlotRange</code> of a plot of functions or values
+   * is the vertical range <code>{-r, r}</code> or <code>{low, r}</code>; the horizontal axis keeps
+   * its range. The call and its option values are rewritten so that the curves are cut, filled and
+   * ranged exactly as for <code>PlotRange -&gt; {-r, r}</code>.
+   *
+   * @param originalAST the plot call with its options
+   * @param options the option values of the call, updated in place
+   * @param low the lower end of the range, or {@link F#NIL} for <code>-r</code>
+   * @return the call with the rewritten option, or <code>originalAST</code> if it has no single
+   *         number as <code>PlotRange</code>
+   */
+  protected static IAST withScalarPlotRange(IAST originalAST, IExpr[] options, IExpr low,
+      EvalEngine engine) {
+    IExpr plotRange = GraphicsOptions.optionValue(originalAST, S.PlotRange, F.NIL);
+    if (plotRange.isNIL() || plotRange.isList() || !plotRange.isNumericFunction(true)) {
+      return originalAST;
+    }
+    double r = plotRange.evalfNaN();
+    if (!Double.isFinite(r) || r == 0.0) {
+      return originalAST;
+    }
+    IExpr top = engine.evaluate(F.Abs(plotRange));
+    IExpr pair = F.list(low.orElseGet(() -> engine.evaluate(F.Negate(top))), top);
+    if (options != null && options.length > GraphicsOptions.X_PLOTRANGE
+        && plotRange.equals(options[GraphicsOptions.X_PLOTRANGE])) {
+      options[GraphicsOptions.X_PLOTRANGE] = pair;
+    }
+    return withOption(originalAST, S.PlotRange, pair);
+  }
+
   /** The default point size of a list plot, as a fraction of the width of the plot. */
   private static final double LIST_PLOT_POINT_SIZE = 0.012833333333333334;
 
@@ -150,6 +181,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     if (!checkList(engine, arg1)) {
       return Errors.printMessage(ast.topHead(), "lpn", F.List(arg1), engine);
     }
+    originalAST = withScalarPlotRange(originalAST, options, S.Automatic, engine);
     IExpr panels = plotLayoutPanels(arg1, originalAST, engine);
     if (panels.isPresent()) {
       return panels;
@@ -427,6 +459,14 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     if (drawn == null) {
       return graphics;
     }
+    // a curve cut at the range of y keeps its range of x, and an open end of y is the one it had
+    final double[][] uncut = graphicsOptions.uncutRange();
+    if (uncut != null) {
+      drawn[0] = uncut[0].clone();
+      if (yOpen) {
+        drawn[1] = uncut[1].clone();
+      }
+    }
     // a logarithmic axis keeps the drawn range, which never reaches 0
     IAST xAutomatic = log[0] ? F.list(F.num(drawn[0][0]), F.num(drawn[0][1]))
         : valueData ? F.list(F.num(Math.min(0.0, drawn[0][0])), F.num(drawn[0][1]))
@@ -444,6 +484,9 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
       double[][] all = org.matheclipse.core.graphics.svg.SvgGraphics2D
           .plotRange(withOption(plot, S.PlotRange, S.All));
       if (all != null) {
+        if (uncut != null) {
+          all[0] = uncut[0].clone();
+        }
         if (xOpen) {
           xRange = resolveRangeEnds((IAST) xSpec, rangeValues(xAutomatic), all[0]);
         }
@@ -888,6 +931,12 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
       double[] bounds = org.matheclipse.core.graphics.CurveClipper
           .verticalBounds(GraphicsOptions.optionValue(callAST, S.PlotRange, S.Automatic));
       if (bounds != null) {
+        double[][] all = org.matheclipse.core.graphics.svg.SvgGraphics2D
+            .plotRange(F.Graphics(graphicsPrimitives, F.Rule(S.PlotRange, S.All)));
+        double[][] automatic = org.matheclipse.core.graphics.svg.SvgGraphics2D
+            .plotRange(F.Graphics(graphicsPrimitives, F.Rule(S.PlotRange, S.Automatic)));
+        graphicsOptions.setUncutRange(
+            all == null || automatic == null ? null : new double[][] {all[0], automatic[1]});
         graphicsPrimitives = org.matheclipse.core.graphics.CurveClipper.clip(graphicsPrimitives,
             bounds, GraphicsOptions.optionValue(callAST, S.ClippingStyle, S.None));
       }

@@ -193,6 +193,8 @@ public class ContourPlot extends ListPlot {
       }
     }
 
+    // a label given for the whole plot takes the place of the values of the contours
+    final boolean labelled = PlotWrapper.isWrapper(wrappedAST.arg1());
     boolean shaded = false;
     // the least and the greatest value of the shaded functions, for a legend of their colours
     final double[] valueRange = {Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
@@ -219,7 +221,7 @@ public class ContourPlot extends ListPlot {
 
         generateContours(primitives, func, xRange, yRange, xVar, yVar, cells, null,
             numberOfContours, explicitLevels,
-            style, listShading, colorFunctionScaling, colorFunctionOpt, engine, true,
+            style, listShading, colorFunctionScaling, colorFunctionOpt, engine, true, labelled,
             contourLines, contourLabels, func.isAST(S.Equal, 3) ? region : valueRegion,
             boundaryStyle, valueRange);
         count++;
@@ -229,7 +231,7 @@ public class ContourPlot extends ListPlot {
       shaded = isShaded(functionArg, contourShading);
       generateContours(primitives, functionArg, xRange, yRange, xVar, yVar, cells, middle,
           numberOfContours, explicitLevels, contourStyle, contourShading, colorFunctionScaling, colorFunctionOpt,
-          engine, false, contourLines, contourLabels,
+          engine, false, labelled, contourLines, contourLabels,
           functionArg.isAST(S.Equal, 3) ? region : valueRegion, boundaryStyle, valueRange);
     }
 
@@ -361,8 +363,8 @@ public class ContourPlot extends ListPlot {
       double y = yRange[0] + row * ((yRange[1] - yRange[0]) / cells[1]);
       IExpr value;
       try {
-        value = engine.evaluate(
-            function.replaceAll(F.List(F.Rule(xVar, F.num(x)), F.Rule(yVar, F.num(y)))));
+        value = engine.evalQuiet(
+            F.subst(function, F.List(F.Rule(xVar, F.num(x)), F.Rule(yVar, F.num(y)))));
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
         return null;
@@ -565,8 +567,8 @@ public class ContourPlot extends ListPlot {
       double[] yRange, ISymbol xVar, ISymbol yVar, int[] cells, KnownSample known,
       int numberOfContours, ExplicitContours explicitLevels,
       IExpr contourStyle, IExpr contourShading, boolean colorFunctionScaling,
-      IExpr colorFunctionOpt, EvalEngine engine, boolean isMulti, boolean contourLines,
-      boolean contourLabels, RegionFunctionFilter region, IExpr boundaryStyle,
+      IExpr colorFunctionOpt, EvalEngine engine, boolean isMulti, boolean labelled,
+      boolean contourLines, boolean contourLabels, RegionFunctionFilter region, IExpr boundaryStyle,
       double[] valueRange) {
     // an equation is not shaded unless the shading is specified
     final boolean shaded = isShaded(function, contourShading);
@@ -603,12 +605,13 @@ public class ContourPlot extends ListPlot {
             // the sample the shape of the function was read from is not evaluated again
             result = known.value;
           } else {
-            IExpr valExpr = function
-                .replaceAll(F.List(F.Rule(xVar, F.num(xVal)), F.Rule(yVar, F.num(yVal))));
-            result = engine.evaluate(valExpr);
+            IExpr valExpr = F.subst(function,
+                F.List(F.Rule(xVar, F.num(xVal)), F.Rule(yVar, F.num(yVal))));
+            result = engine.evalQuiet(valExpr);
           }
           z = result.evalf();
         } catch (Exception e) {
+          Errors.rethrowsInterruptException(e);
           z = Double.NaN;
         }
         // CPD-ON
@@ -743,7 +746,9 @@ public class ContourPlot extends ListPlot {
 
           for (IExpr line : lineSegments)
             group.append(line);
-          primitives.append(group);
+          // the lines of a level tell their value, the curve of an equation has none
+          primitives.append(
+              isEquation || labelled ? group : F.binaryAST2(S.Tooltip, group, F.num(level)));
           if (contourLabels) {
             IExpr label = levelLabel(lineSegments, level);
             if (label.isPresent()) {
@@ -1386,6 +1391,7 @@ public class ContourPlot extends ListPlot {
         double max = engine.evalDouble(((IAST) iter).arg3());
         return new double[] {min, max};
       } catch (Exception e) {
+        Errors.rethrowsInterruptException(e);
       }
     }
     return null;
@@ -1413,6 +1419,11 @@ public class ContourPlot extends ListPlot {
   protected long symbolicFirstArgumentMillis() {
     // D(f, x) or an expansion is still done once with symbolic coordinates, if it finishes
     return PLOT_SYMBOLIC_MILLIS;
+  }
+
+  @Override
+  protected boolean samplesQuietly() {
+    return true;
   }
 
   @Override

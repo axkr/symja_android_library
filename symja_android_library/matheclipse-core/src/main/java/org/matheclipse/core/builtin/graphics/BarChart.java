@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin.graphics;
 
+import org.matheclipse.core.eval.Errors;
 import java.util.ArrayList;
 import java.util.List;
 import org.matheclipse.core.eval.EvalEngine;
@@ -435,6 +436,7 @@ public class BarChart extends AbstractChart {
       }
       return expr.evalf();
     } catch (RuntimeException e) {
+      Errors.rethrowsInterruptException(e);
       return Double.NaN;
     }
   }

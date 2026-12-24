@@ -1688,6 +1688,27 @@ public final class PatternMatching {
     }
 
     @Override
+    public @AllowNIL IExpr evaluateUnset(final IExpr leftHandSide, EvalEngine engine) {
+      if (leftHandSide.isAST(S.MessageName, 3, 4) && leftHandSide.first().isSymbol()) {
+        ISymbol symbol = (ISymbol) leftHandSide.first();
+        String tag = leftHandSide.second().toString();
+        if (!symbol.evalMessage(tag).isPresent()) {
+          // Assignment on `2` for `1` not found.
+          Errors.printMessage(S.Unset, "norep", F.list(leftHandSide, symbol), engine);
+          return S.$Failed;
+        }
+        if (symbol.hasProtectedAttribute()) {
+          // Symbol `1` is Protected.
+          Errors.printMessage(S.Unset, "wrsym", F.list(symbol), engine);
+          return S.$Failed;
+        }
+        symbol.removeMessage(tag);
+        return S.Null;
+      }
+      return F.NIL;
+    }
+
+    @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_2;
     }

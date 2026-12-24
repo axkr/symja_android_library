@@ -1,9 +1,12 @@
 package org.matheclipse.core.eval.interfaces;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.F;
@@ -46,6 +49,34 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
    */
   protected long symbolicFirstArgumentMillis() {
     return 0L;
+  }
+
+  /**
+   * Whether the function of a call with {@link #localIterators()} is sampled without the messages
+   * of the arithmetic at a singularity, such as <code>Power::infy</code>: a sample that happens to
+   * lie on a pole is a gap in the picture, not a mistake in the call. Any other message is printed,
+   * unless the plot function evaluates its samples quietly.
+   */
+  protected boolean samplesQuietly() {
+    return false;
+  }
+
+  /** The messages of {@link #samplesQuietly()}. */
+  private static final Set<String> SINGULARITY_MESSAGES = singularityMessages();
+
+  private static Set<String> singularityMessages() {
+    Set<String> names = new HashSet<>();
+    for (String head : new String[] {"General", "Power", "Times", "Plus", "Infinity", "Divide",
+        "Log", "ArcTan", "Arg"}) {
+      for (String tag : new String[] {"infy", "indet", "ovfl", "munfl"}) {
+        names.add(head + "::" + tag);
+      }
+    }
+    for (String head : new String[] {"Less", "LessEqual", "Greater", "GreaterEqual", "Max", "Min"}) {
+      names.add(head + "::nord");
+      names.add(head + "::nord2");
+    }
+    return names;
   }
 
   /** The time a plot gives its function to evaluate with symbolic variables before sampling it. */
@@ -202,6 +233,8 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
       call.appendArgs((IAST) arguments);
       IExpr previous = HELD_FIRST_ARGUMENT.get();
       HELD_FIRST_ARGUMENT.set(held.argSize() > 0 ? held.arg1() : null);
+      final Errors.CheckScope quiet =
+          samplesQuietly() ? Errors.enterQuiet(SINGULARITY_MESSAGES) : null;
       try {
         int regionOffset = dependentRangeOffset();
         if (regionOffset != org.matheclipse.core.builtin.graphics.DependentRange.UNSUPPORTED) {
@@ -211,6 +244,9 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
         }
         return body.apply(call);
       } finally {
+        if (quiet != null) {
+          Errors.exitCheck(quiet);
+        }
         HELD_FIRST_ARGUMENT.set(previous);
       }
     }, variables);

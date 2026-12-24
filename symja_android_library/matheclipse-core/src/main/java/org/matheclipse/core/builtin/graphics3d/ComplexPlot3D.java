@@ -299,6 +299,11 @@ public class ComplexPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   @Override
+  protected boolean samplesQuietly() {
+    return true;
+  }
+
+  @Override
   public boolean localIterators() {
     // the plot variable is local to the plot
     return true;

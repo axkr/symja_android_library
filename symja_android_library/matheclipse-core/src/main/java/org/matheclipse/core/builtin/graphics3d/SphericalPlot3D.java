@@ -80,7 +80,8 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * The {@code {min, max}} of an iterator, or {@code null} when it is not one.
+   * The {@code {start, end}} of an iterator, which may run downwards, or {@code null} when it is
+   * not one.
    *
    * <p>
    * The shape is checked before anything is cast. The previous version cast the first element to a
@@ -102,7 +103,7 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
       min = list.arg2().evalfNaN();
       max = list.arg3().evalfNaN();
     }
-    if (!Double.isFinite(min) || !Double.isFinite(max) || max <= min) {
+    if (!Double.isFinite(min) || !Double.isFinite(max) || max == min) {
       Errors.printMessage(caller, "pllim", F.list(expr), engine);
       return null;
     }
@@ -137,7 +138,7 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
         double p = phi[0] + j * phiStep;
         double r = Double.NaN;
         try {
-          IExpr value = engine.evaluate(
+          IExpr value = engine.evalQuiet(
               F.subst(radius, F.List(F.Rule(thetaVar, F.num(t)), F.Rule(phiVar, F.num(p)))));
           r = value.evalfNaN();
         } catch (RuntimeException rex) {
@@ -194,7 +195,7 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
         Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE]),
         options[Plot3DTools.X_MESH]);
     // a full azimuth closes the surface, so the seam at phi = 2 Pi is welded to the one at 0
-    boolean wrapPhi = Math.abs((phi[1] - phi[0]) - 2 * Math.PI) < 1e-9;
+    boolean wrapPhi = Math.abs(Math.abs(phi[1] - phi[0]) - 2 * Math.PI) < 1e-9;
     // the boundary is placed by halving the angles rather than the coordinates, so that every
     // trial point stays on the surface
     Plot3DTools.RegionEdge edge = region == null ? null
@@ -251,6 +252,11 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
   @Override
   protected int dependentRangeOffset() {
     return 3;
+  }
+
+  @Override
+  protected boolean samplesQuietly() {
+    return true;
   }
 
   @Override

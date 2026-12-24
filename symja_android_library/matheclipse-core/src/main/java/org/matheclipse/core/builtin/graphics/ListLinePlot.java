@@ -25,6 +25,7 @@ public class ListLinePlot extends ListPlot {
       // `1` is not a list of numbers or pairs of numbers.
       return Errors.printMessage(ast.topHead(), "lpn", F.List(arg1), engine);
     }
+    originalAST = withScalarPlotRange(originalAST, options, S.Automatic, engine);
     IExpr panels = plotLayoutPanels(arg1, originalAST, engine);
     if (panels.isPresent()) {
       return panels;
