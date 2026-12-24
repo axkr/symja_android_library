@@ -2267,6 +2267,11 @@ public class MinMaxFunctions {
       /** a problem was found to have no point which satisfies its constraints */
       boolean infeasible = false;
       int nodes = 0;
+      /**
+       * the point <code>{x -> x0, ...}</code> of the problem a node of the branch and bound search
+       * was split from, or {@link F#NIL} for a problem which is no part of another one
+       */
+      IAST parentPoint = F.NIL;
       /** the expression of the option <code>EvaluationMonitor</code>, or <code>None</code> */
       IExpr evaluationMonitor = S.None;
       /** the expression of the option <code>StepMonitor</code>, or <code>None</code> */
@@ -2815,7 +2820,8 @@ public class MinMaxFunctions {
      * <li>a linear objective and linear constraints: the simplex algorithm,
      * <li>every variable in a finite interval: local searches from the best points of a scan of the
      * box, so that the answer is the global optimum and not the local one next to the origin,
-     * <li>else the local constrained search from a few start points.
+     * <li>else the local constrained search from a few start points and from the best points of
+     * population searches.
      * </ul>
      *
      * @return {@link F#NIL} if no point which satisfies the constraints was found
@@ -3099,9 +3105,9 @@ public class MinMaxFunctions {
       final EvalEngine engine = search.engine;
       final List<IExpr> variables = search.vars.getArrayList();
       boolean[] onlyBounds = new boolean[1];
-      double[][] box = box(constraints, variables, onlyBounds, engine);
-      if (box != null) {
-        return boxOptimum(function, constraints, box, onlyBounds[0], search);
+      final double[][] bounds = bounds(constraints, variables, onlyBounds, engine);
+      if (isFiniteBox(bounds)) {
+        return boxOptimum(function, constraints, bounds, onlyBounds[0], search);
       }
       boolean violated = false;
       final IExpr[] starts = {F.C0, F.C1, F.CN1};
@@ -3115,12 +3121,15 @@ public class MinMaxFunctions {
       IExpr best = F.NIL;
       double bestCost = Double.POSITIVE_INFINITY;
       final boolean minimize = getGoalType() == GoalType.MINIMIZE;
-      final int startCount = variables.size() >= 2 ? starts.length + 2 : starts.length;
+      final int fixedCount = variables.size() >= 2 ? starts.length + 2 : starts.length;
+      final boolean isPart = search.parentPoint.isPresent();
+      final int startCount = isPart ? fixedCount + 1 : fixedCount;
       for (int i = 0; i < startCount; i++) {
         IASTAppendable specs = F.ListAlloc(variables.size());
         for (int d = 0; d < variables.size(); d++) {
-          IExpr start = i < starts.length ? starts[i]
-              : (d % 2 == 0) == (i == starts.length) ? F.C1 : F.CN1;
+          IExpr start = i == fixedCount ? parentStart(search.parentPoint, variables.get(d), bounds[d])
+              : i < starts.length ? starts[i]
+                  : (d % 2 == 0) == (i == starts.length) ? F.C1 : F.CN1;
           specs.append(F.list(variables.get(d), start));
         }
         lastSpecs = specs;
@@ -3143,6 +3152,10 @@ public class MinMaxFunctions {
           }
         }
       }
+      if (!isPart) {
+        // hundreds of problems may be parts of one, too many for a population search in each
+        best = populationSearch(function, constraints, bounds, onlyBounds[0], best, search);
+      }
       if (best.isNIL() && variables.size() == 1) {
         // the objective may be no number at any of the fixed starts, like a logarithm of an
         // exponential which underflows: start where it is one
@@ -3163,6 +3176,139 @@ public class MinMaxFunctions {
         search.infeasible = true;
       }
       return F.NIL;
+    }
+
+    /** The value of a variable at the point, moved into the bounds of the variable. */
+    private static IExpr parentStart(IAST point, IExpr variable, double[] bounds) {
+      for (IExpr rule : point) {
+        if (rule.first().equals(variable)) {
+          final double value =
+              Math.min(bounds[1], Math.max(bounds[0], rule.second().evalfNaN()));
+          return Double.isFinite(value) ? F.num(value) : F.C0;
+        }
+      }
+      return F.C0;
+    }
+
+    /**
+     * The optimum of population searches in regions which the bounds of the single variables cut
+     * off. The local searches from fixed starts all end in the optimum next to the origin:
+     * <code>NMinimize({x^2-10*Cos(4*x), x>=1}, x)</code> stopped at the bound <code>x == 1</code>.
+     * 
+     * @param bounds the lower and upper bounds of the variables, which may be infinite
+     * @param onlyBounds <code>true</code> if the constraints are these bounds and nothing else
+     * @param best the best result <code>{value, {x -> x0, ...}}</code> so far or {@link F#NIL}
+     * @return <code>best</code> if the searches find nothing better
+     */
+    private @AllowNIL IExpr populationSearch(IExpr function, IExpr constraints, double[][] bounds,
+        boolean onlyBounds, @AllowNIL IExpr best, Search search) {
+      final IExpr violation = onlyBounds ? F.C0 : violationOf(constraints);
+      if (violation.isNIL()) {
+        return best;
+      }
+      final List<IExpr> variables = search.vars.getArrayList();
+      final int dimension = variables.size();
+      final boolean minimize = getGoalType() == GoalType.MINIMIZE;
+      final MultivariateFunction func = search.objective(function, minimize);
+      final MultivariateFunction violated =
+          onlyBounds ? point -> 0.0 : new MultiVariateNumerical(violation, search.listOfVariables);
+      // A point inside of the tolerance of an inequality has a better value than the optimum on the
+      // boundary, so the population has to satisfy the inequalities exactly. It can only come near
+      // to the points of an equation: the best one is a start for the local search and no result.
+      final boolean equations = !constraints.isFree(S.Equal, true);
+      final double tolerance = equations ? FEASIBILITY_TOLERANCE * FEASIBILITY_TOLERANCE : 0.0;
+      double bestCost = Double.POSITIVE_INFINITY;
+      if (best.isPresent()) {
+        final double value = best.first().evalfNaN();
+        bestCost = minimize ? value : -value;
+      }
+      final double[] lower = new double[dimension];
+      final double[] upper = new double[dimension];
+      for (int k = 0; k < CONSTRAINED_START_REGIONS.length + MAX_WIDER_REGIONS; k++) {
+        final double region;
+        if (k < CONSTRAINED_START_REGIONS.length) {
+          region = CONSTRAINED_START_REGIONS[k];
+        } else {
+          // the optimum is outside of the regions so far: search the region it is in as well
+          final double reached = best.isPresent() ? distance(variables, best, bounds) : Double.NaN;
+          if (!(reached > CONSTRAINED_START_REGIONS[CONSTRAINED_START_REGIONS.length - 1]
+              && reached <= MAX_WIDER_REGION)) {
+            break;
+          }
+          region = WIDER_REGION_FACTOR * reached;
+        }
+        for (int d = 0; d < dimension; d++) {
+          lower[d] = Double.isFinite(bounds[d][0]) ? bounds[d][0]
+              : Double.isFinite(bounds[d][1]) ? bounds[d][1] - 2.0 * region : -region;
+          upper[d] = Double.isFinite(bounds[d][1]) ? bounds[d][1] : lower[d] + 2.0 * region;
+          if (!(lower[d] <= upper[d])) {
+            return best;
+          }
+        }
+        // Every point which satisfies the constraints is better than one which doesn't, and of
+        // those the one with the smaller violation. Of equal optima the one next to the origin.
+        final MultivariateFunction cost = point -> {
+          final double violationOfPoint = violated.value(point);
+          if (!(violationOfPoint <= tolerance)) {
+            return 1e100 * (1.0 + violationOfPoint);
+          }
+          final double value = func.value(point);
+          return (minimize ? value : -value) + 1e-9 * norm(point) / region;
+        };
+        DifferentialEvolution.Result global = DifferentialEvolution.minimize(cost, lower, upper,
+            true, null, populationSize(dimension), GLOBAL_GENERATIONS, GLOBAL_SEED + k);
+        boolean improved = false;
+        if (global != null) {
+          final IAST point = rules(variables, global.point);
+          IASTAppendable specs = F.ListAlloc(dimension);
+          for (int d = 0; d < dimension; d++) {
+            specs.append(F.list(variables.get(d), F.num(global.point[d])));
+          }
+          final boolean isResult = !equations && violated.value(global.point) == 0.0;
+          for (IExpr candidate : new IExpr[] {
+              isResult ? F.list(F.num(func.value(global.point)), point) : F.NIL,
+              localSearch(function, constraints, specs, true, search.engine)}) {
+            if (candidate.isPresent()
+                && isFeasible(constraints, (IAST) candidate.second(), search.engine)) {
+              final double value = candidate.first().evalfNaN();
+              final double candidateCost = minimize ? value : -value;
+              if (improved ? candidateCost < bestCost : isBetter(candidateCost, bestCost)) {
+                best = candidate;
+                bestCost = candidateCost;
+                improved = true;
+              }
+            }
+          }
+        }
+        if (!improved && k >= CONSTRAINED_START_REGIONS.length) {
+          break;
+        }
+      }
+      return best;
+    }
+
+    /**
+     * The half widths of the regions of the population searches under constraints. They need one
+     * more than the searches without: a constraint often moves the optimum out of the first.
+     */
+    private static final double[] CONSTRAINED_START_REGIONS = {3.0, 10.0, 30.0};
+
+    /** The largest distance of a variable from its bound, or from 0 if it has none. */
+    private static double distance(List<IExpr> variables, IExpr optimum, double[][] bounds) {
+      double distance = 0.0;
+      for (IExpr rule : (IAST) optimum.second()) {
+        final int d = variables.indexOf(rule.first());
+        if (d < 0) {
+          return Double.NaN;
+        }
+        if (Double.isFinite(bounds[d][0]) && Double.isFinite(bounds[d][1])) {
+          continue;
+        }
+        final double origin = Double.isFinite(bounds[d][0]) ? bounds[d][0]
+            : Double.isFinite(bounds[d][1]) ? bounds[d][1] : 0.0;
+        distance = Math.max(distance, Math.abs(rule.second().evalfNaN() - origin));
+      }
+      return distance;
     }
 
     /** The magnitudes of the sample points of {@link #sampledSearch}. */
@@ -3566,13 +3712,14 @@ public class MinMaxFunctions {
     }
 
     /**
-     * The finite interval of every variable which the constraints state as bounds of the single
-     * variable, like <code>0 <= x <= 16</code> or <code>x >= -3 && x < 5</code>.
+     * The interval of every variable which the constraints state as bounds of the single variable,
+     * like <code>0 <= x <= 16</code> or <code>x >= -3 && x < 5</code>.
      *
-     * @return <code>{{lower, upper}, ...}</code> in the order of the variables, or
-     *         <code>null</code> if a variable has no finite interval
+     * @param onlyBounds is set to <code>true</code> if the constraints are such bounds only
+     * @return <code>{{lower, upper}, ...}</code> in the order of the variables; a bound which is not
+     *         stated is infinite
      */
-    private static double[][] box(IExpr constraints, List<IExpr> variables, boolean[] onlyBounds,
+    private static double[][] bounds(IExpr constraints, List<IExpr> variables, boolean[] onlyBounds,
         EvalEngine engine) {
       onlyBounds[0] = true;
       final int n = variables.size();
@@ -3622,12 +3769,17 @@ public class MinMaxFunctions {
           }
         }
       }
-      for (int i = 0; i < n; i++) {
-        if (Double.isInfinite(box[i][0]) || Double.isInfinite(box[i][1]) || box[i][0] > box[i][1]) {
-          return null;
+      return box;
+    }
+
+    /** <code>true</code> if every variable has a finite interval which isn't empty. */
+    private static boolean isFiniteBox(double[][] bounds) {
+      for (double[] bound : bounds) {
+        if (Double.isInfinite(bound[0]) || Double.isInfinite(bound[1]) || bound[0] > bound[1]) {
+          return false;
         }
       }
-      return box;
+      return true;
     }
 
     /**
@@ -3686,23 +3838,42 @@ public class MinMaxFunctions {
       return F.And(constraints, relation);
     }
 
+    /** A problem of the branch and bound search and the optimum of the one it is a part of. */
+    private static final class BranchNode {
+      final IExpr constraints;
+      final IAST parentPoint;
+
+      BranchNode(IExpr constraints, IAST parentPoint) {
+        this.constraints = constraints;
+        this.parentPoint = parentPoint;
+      }
+    }
+
     /**
      * The optimum with integer values for the <code>integerVariables</code> by branch and bound:
      * solve the problem without the integer conditions, and where an integer variable comes out as
      * <code>v</code> with a fractional part, solve the two problems with <code>x <= Floor(v)</code>
-     * and with <code>x >= Ceiling(v)</code>.
+     * and with <code>x >= Ceiling(v)</code>. The global search runs for the first problem only: the
+     * parts of it start their local searches at its optimum as well.
      */
     private @AllowNIL IExpr branchAndBound(IExpr function, IExpr constraints, List<IExpr> integerVariables,
         Search search) {
       final boolean minimize = getGoalType() == GoalType.MINIMIZE;
       IExpr incumbent = F.NIL;
-      java.util.ArrayDeque<IExpr> open = new java.util.ArrayDeque<IExpr>();
-      open.push(constraints);
+      java.util.ArrayDeque<BranchNode> open = new java.util.ArrayDeque<BranchNode>();
+      open.push(new BranchNode(constraints, F.NIL));
       while (!open.isEmpty() && search.nodes < MAX_BRANCH_AND_BOUND_NODES) {
         search.engine.checkTimeLimit();
         search.nodes++;
-        IExpr node = open.pop();
-        IExpr relaxed = optimum(function, node, search);
+        final BranchNode next = open.pop();
+        final IExpr node = next.constraints;
+        final IExpr relaxed;
+        search.parentPoint = next.parentPoint;
+        try {
+          relaxed = optimum(function, node, search);
+        } finally {
+          search.parentPoint = F.NIL;
+        }
         if (relaxed.isNIL()) {
           continue;
         }
@@ -3750,9 +3921,11 @@ public class MinMaxFunctions {
               IExpr variable = rules.get(i).first();
               if (integerVariables.contains(variable) && !isFixed(node, variable)) {
                 IInteger r = (IInteger) integerRules.get(i).second();
-                open.push(and(node, F.LessEqual(variable, r.subtract(F.C1))));
-                open.push(and(node, F.GreaterEqual(variable, r.add(F.C1))));
-                open.push(and(node, F.Equal(variable, r)));
+                open.push(
+                    new BranchNode(and(node, F.LessEqual(variable, r.subtract(F.C1))), rules));
+                open.push(
+                    new BranchNode(and(node, F.GreaterEqual(variable, r.add(F.C1))), rules));
+                open.push(new BranchNode(and(node, F.Equal(variable, r)), rules));
                 break;
               }
             }
@@ -3767,8 +3940,8 @@ public class MinMaxFunctions {
         }
         IExpr upper = F.LessEqual(fractional, F.ZZ((long) Math.floor(fractionalValue)));
         IExpr lower = F.GreaterEqual(fractional, F.ZZ((long) Math.ceil(fractionalValue)));
-        open.push(and(node, upper));
-        open.push(and(node, lower));
+        open.push(new BranchNode(and(node, upper), rules));
+        open.push(new BranchNode(and(node, lower), rules));
       }
       if (incumbent.isPresent()) {
         // a branch without points is no failure once an integer point is known

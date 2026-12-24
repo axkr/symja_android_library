@@ -54,6 +54,7 @@ import org.matheclipse.core.integrate.GlasserIntegration;
 import org.matheclipse.core.integrate.HolonomicIntegration;
 import org.matheclipse.core.integrate.IntegralTable;
 import org.matheclipse.core.integrate.IntegrateTimeBudget;
+import org.matheclipse.core.integrate.LaurentSubstitution;
 import org.matheclipse.core.integrate.MeijerAntiderivative;
 import org.matheclipse.core.integrate.NestedRootEuler;
 import org.matheclipse.core.integrate.PerfectPowerRadical;
@@ -319,7 +320,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    * and over.
    */
   /**
-   * The pairs <code>{integrand, x}</code> {@link SquareRootLogIntegration} has no answer for,
+   * The pairs <code>{integrand, x}</code> {@link LaurentSubstitution} and
+   * {@link SquareRootLogIntegration} have no answer for,
    * forgotten when the outermost integral ends.
    */
   private static final ThreadLocal<java.util.Set<IExpr>> SQUARE_ROOT_LOG_DECLINED =
@@ -1918,6 +1920,19 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           if (result.isPresent()) {
             return result;
           }
+          // Stage: substitution t = p(x)^(1/n) for a polynomial p whose derivative is a factor of
+          // the integrand. The rules split the derivative into terms without an antiderivative.
+          result = quietStage(engine, fx, x, "substituting for the radical of a polynomial",
+              () -> PolynomialRadicalSubstitution.integrate(fx, x, engine));
+          if (result.isPresent()) {
+            return result;
+          }
+          // Stage: a rational function times the root of a polynomial, whose integral becomes one of
+          // a rational function or of the root of a quadratic for a Laurent polynomial as the new
+          // variable. The rules have elliptic integrals or no answer for these. The stage gives
+          // up in milliseconds if there is no such variable; an answer with parameters may take
+          // seconds.
+          //
           // Stage: a rational function times the root of a polynomial of degree >= 3 with poles
           // outside its roots, whose logarithmic part is Log((u+v*y)/(u-v*y)) with y the root. The
           // rules have no answer for these and search until the deadline; the stage answers or
@@ -1926,6 +1941,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           // the stage declined is declined at once until the outermost integral ends.
           final IAST declinedKey = F.list(fx, x);
           if (!SQUARE_ROOT_LOG_DECLINED.get().contains(declinedKey)) {
+            result = quietStage(engine, fx, x, "substituting a Laurent polynomial",
+                () -> IntegrateTimeBudget.runWithin(
+                    () -> LaurentSubstitution.integrate(fx, x, true, engine),
+                    MachineProfile.millis(LAURENT_SUBSTITUTION_TIMELIMIT_MILLIS)));
+            if (result.isPresent()) {
+              return result;
+            }
             result = quietStage(engine, fx, x, "a logarithm over the square root of a polynomial",
                 () -> IntegrateTimeBudget.runWithin(
                     () -> SquareRootLogIntegration.integrate(fx, x, engine),
@@ -1934,13 +1956,6 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               return result;
             }
             SQUARE_ROOT_LOG_DECLINED.get().add(declinedKey);
-          }
-          // Stage: substitution t = p(x)^(1/n) for a polynomial p whose derivative is a factor of
-          // the integrand. The rules split the derivative into terms without an antiderivative.
-          result = quietStage(engine, fx, x, "substituting for the radical of a polynomial",
-              () -> PolynomialRadicalSubstitution.integrate(fx, x, engine));
-          if (result.isPresent()) {
-            return result;
           }
           // Stage: a denominator with a sum of a polynomial and the square root of a quadratic. The
           // rules rationalize such a denominator as well, or search for seconds without an answer.
@@ -2615,6 +2630,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       case "SurdRationalization":
       case "ConjugateRationalization":
         return SurdRationalization.integrate(fx, x, engine);
+      case "LaurentPolynomialReduction":
+        return LaurentSubstitution.integrate(fx, x, false, engine);
       case "RadicalDerivative":
         return RadicalDerivative.integrate(fx, x, engine);
       case "RootParametrization":
@@ -3216,6 +3233,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
 
   /** The time for the holonomic ansatz of a product of Bessel or Airy functions. */
   private static final long HOLONOMIC_TIMELIMIT_MILLIS = 8000L;
+
+  /**
+   * The time for the substitution of a Laurent polynomial. It takes milliseconds, apart from an
+   * answer with parameters and the first call, which may load the rules for a rational integral. The
+   * rules need much longer for these integrands.
+   */
+  private static final long LAURENT_SUBSTITUTION_TIMELIMIT_MILLIS = 10000L;
 
   /** The time for the logarithms over the square root of a polynomial. */
   private static final long SQUARE_ROOT_LOG_TIMELIMIT_MILLIS = 3000L;

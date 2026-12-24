@@ -634,6 +634,12 @@ public class Config {
    */
   public static boolean INTEGRATE_ALGORITHM_SQUARE_ROOT_LOG = true;
 
+  /**
+   * Enable the stage for a rational function times the root of a polynomial, which a substitution
+   * with a Laurent polynomial reduces to an elementary integral, in <code>Integrate()</code>.
+   */
+  public static boolean INTEGRATE_ALGORITHM_LAURENT_SUBSTITUTION = true;
+
   /** Enable the derivative-divides (Geddes) heuristic stage in <code>Integrate()</code>. */
   public static boolean INTEGRATE_ALGORITHM_DERIVATIVE_DIVIDES = true;
 

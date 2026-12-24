@@ -91,6 +91,56 @@ public class NMinimizeGlobalTest extends ExprEvaluatorTestCase {
         "{0.0,{v(1)->0.0,v(2)->0.0,v(3)->0.0}}");
   }
 
+  @Test
+  public void testBoundsOfSomeVariables() {
+    // a bound cuts off the optimum next to the origin; the others are far from the fixed starts
+    check("NMinimize({x^2-10*Cos(4*x), x>=1}, x)", //
+        "{-7.56308,{x->1.55138}}");
+    check("NMinimize({x^2-10*Cos(4*x), x<=-2}, x)", //
+        "{-0.252486,{x->-3.10265}}");
+    check("NMinimize({x^2+y^2-11*Cos(3*x)-11*Cos(3*y), x>=1}, {x,y})[[1]]", //
+        "-17.70048");
+    check("NMaximize({10*Cos(4*x)-x^2, x>=1}, x)", //
+        "{7.56308,{x->1.55138}}");
+    // outside of the start regions
+    check("NMinimize({(x-200)^2-10*Cos(x), x>=1}, x)", //
+        "{-9.06067,{x->200.8842}}");
+  }
+
+  @Test
+  public void testConstraintsOfSeveralVariables() {
+    // a point inside of the tolerance of a constraint is not better than the one on the boundary
+    check("NMinimize({x-y+1/2*x^2, x^2+y^2<=1}, {x,y})", //
+        "{-1.24222,{x->-0.46899,y->0.883204}}");
+    check("NMinimize({x^2+y^2-7*x*Sin(4*y), x*y>=5}, {x,y})", //
+        "{-8.41427,{x->3.49721,y->1.95352}}");
+    check("NMinimize({x^2+y^2-7*x*Sin(4*y), x-y==2}, {x,y})", //
+        "{-10.87342,{x->2.39794,y->0.397937}}");
+    check("NMinimize({(x+2)^2+(y+3)^2-14*Cos(4*x)-5*Cos(5*y), x*y>=2}, {x,y})", //
+        "{-18.58424,{x->-1.57459,y->-2.52094}}");
+    // no point and no minimum
+    check("NMinimize({x^2+y^2, x+y>=3 && x+y<=1}, {x,y})", //
+        "{Infinity,{x->Indeterminate,y->Indeterminate}}");
+    check("NMinimize({x^3-x, x<=1}, x)", //
+        "{-Infinity,{x->Indeterminate}}");
+  }
+
+  @Tag(TestTags.SLOW)
+  @Test
+  public void testManyIntegerVariables() {
+    // one population search for the whole problem, not one for each of its parts
+    check("TimeConstrained(NMinimize({Sum((v(i)-i/3)^2,{i,8})+v(1)*v(2), Sum(v(i),{i,8})>=20" //
+        + " && Element(Array(v,8),Integers)}, Array(v,8))[[1]], 30)", //
+        "10.33333");
+  }
+
+  @Test
+  public void testIntegerVariables() {
+    // the local searches from the fixed starts end at x==2 with the value 7.48
+    check("NMinimize({x^2+y^2-30*Cos(x)-9*Cos(2*y), x>=2 && Element({x,y},Integers)}, {x,y})", //
+        "{-1.80511,{x->6,y->0}}");
+  }
+
   /** The population search has random numbers of its own: a call gives the same answer again. */
   @Test
   public void testDeterministic() {
