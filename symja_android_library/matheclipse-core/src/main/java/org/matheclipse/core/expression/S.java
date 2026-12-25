@@ -509,6 +509,16 @@ public class S {
       S.initFinalSymbol("$ProcessorType", ID.$ProcessorType);
 
   /**
+   * $ProgressReporting(x) - TODO describe `$ProgressReporting`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/$ProgressReporting.md">$ProgressReporting
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol $ProgressReporting =
+      S.initFinalSymbol("$ProgressReporting", ID.$ProgressReporting);
+
+  /**
    * $RecursionLimit - holds the current input line number
    * 
    * @see <a href=
@@ -937,6 +947,16 @@ public class S {
    */
   public final static IBuiltInSymbol AdjustmentBox =
       S.initFinalSymbol("AdjustmentBox", ID.AdjustmentBox);
+
+  /**
+   * AffineStateSpaceModel(x) - TODO describe `AffineStateSpaceModel`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/AffineStateSpaceModel.md">AffineStateSpaceModel
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol AffineStateSpaceModel =
+      S.initFinalSymbol("AffineStateSpaceModel", ID.AffineStateSpaceModel);
 
   /**
    * AffineTransform(m) - gives a `TransformationFunction` that represents an affine transform that
@@ -3567,6 +3587,16 @@ public class S {
    */
   public final static IBuiltInSymbol BipartiteGraphQ =
       S.initFinalSymbol("BipartiteGraphQ", ID.BipartiteGraphQ);
+
+  /**
+   * BirnbaumImportance(x) - TODO describe `BirnbaumImportance`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/BirnbaumImportance.md">BirnbaumImportance
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol BirnbaumImportance =
+      S.initFinalSymbol("BirnbaumImportance", ID.BirnbaumImportance);
 
   /**
    * BirnbaumSaundersDistribution(x) - TODO describe `BirnbaumSaundersDistribution`.
@@ -6389,6 +6419,26 @@ public class S {
       S.initFinalSymbol("ConnectedMoleculeQ", ID.ConnectedMoleculeQ);
 
   /**
+   * ConnectSystemModelComponents(x) - TODO describe `ConnectSystemModelComponents`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ConnectSystemModelComponents.md">ConnectSystemModelComponents
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ConnectSystemModelComponents =
+      S.initFinalSymbol("ConnectSystemModelComponents", ID.ConnectSystemModelComponents);
+
+  /**
+   * ConnectSystemModelController(x) - TODO describe `ConnectSystemModelController`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ConnectSystemModelController.md">ConnectSystemModelController
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ConnectSystemModelController =
+      S.initFinalSymbol("ConnectSystemModelController", ID.ConnectSystemModelController);
+
+  /**
    * ConnesWindow(x) - TODO describe `ConnesWindow`.
    * 
    * @see <a href=
@@ -7200,6 +7250,16 @@ public class S {
   public final static IBuiltInSymbol CreateDataStructure =
       S.initFinalSymbol("CreateDataStructure", ID.CreateDataStructure);
 
+  /**
+   * CreateDataSystemModel(x) - TODO describe `CreateDataSystemModel`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/CreateDataSystemModel.md">CreateDataSystemModel
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol CreateDataSystemModel =
+      S.initFinalSymbol("CreateDataSystemModel", ID.CreateDataSystemModel);
+
   public final static IBuiltInSymbol CreateDirectory =
       S.initFinalSymbol("CreateDirectory", ID.CreateDirectory);
 
@@ -7214,6 +7274,16 @@ public class S {
    */
   public final static IBuiltInSymbol CreateIntermediateDirectories =
       S.initFinalSymbol("CreateIntermediateDirectories", ID.CreateIntermediateDirectories);
+
+  /**
+   * CreateSystemModel(x) - TODO describe `CreateSystemModel`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/CreateSystemModel.md">CreateSystemModel
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol CreateSystemModel =
+      S.initFinalSymbol("CreateSystemModel", ID.CreateSystemModel);
 
   /**
    * CreateTemporary(x) - TODO describe `CreateTemporary`.
@@ -8948,6 +9018,16 @@ public class S {
    */
   public final static IBuiltInSymbol DiscreteIndicator =
       S.initFinalSymbol("DiscreteIndicator", ID.DiscreteIndicator);
+
+  /**
+   * DiscreteInputOutputModel(x) - TODO describe `DiscreteInputOutputModel`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/DiscreteInputOutputModel.md">DiscreteInputOutputModel
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol DiscreteInputOutputModel =
+      S.initFinalSymbol("DiscreteInputOutputModel", ID.DiscreteInputOutputModel);
 
   /**
    * DiscreteLimit(f, n -> Infinity) - computes the limit of the sequence `f` as the integer
@@ -12290,6 +12370,16 @@ public class S {
    */
   public final static IBuiltInSymbol FindVertexCover =
       S.initFinalSymbol("FindVertexCover", ID.FindVertexCover);
+
+  /**
+   * FindSystemModelEquilibrium(x) - TODO describe `FindSystemModelEquilibrium`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/FindSystemModelEquilibrium.md">FindSystemModelEquilibrium
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol FindSystemModelEquilibrium =
+      S.initFinalSymbol("FindSystemModelEquilibrium", ID.FindSystemModelEquilibrium);
 
   /**
    * FindThreshold(x) - TODO describe `FindThreshold`.
@@ -22331,6 +22421,15 @@ public class S {
       S.initFinalSymbol("NestWhileList", ID.NestWhileList);
 
   /**
+   * NetChain(x) - TODO describe `NetChain`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/NetChain.md">NetChain
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol NetChain = S.initFinalSymbol("NetChain", ID.NetChain);
+
+  /**
    * NetEncoder(x) - TODO describe `NetEncoder`.
    * 
    * @see <a href=
@@ -22621,6 +22720,16 @@ public class S {
    */
   public final static IBuiltInSymbol NonlinearModelFit =
       S.initFinalSymbol("NonlinearModelFit", ID.NonlinearModelFit);
+
+  /**
+   * NonlinearStateSpaceModel(x) - TODO describe `NonlinearStateSpaceModel`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/NonlinearStateSpaceModel.md">NonlinearStateSpaceModel
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol NonlinearStateSpaceModel =
+      S.initFinalSymbol("NonlinearStateSpaceModel", ID.NonlinearStateSpaceModel);
 
   /**
    * NonNegative(x) - returns `True` if `x` is a positive real number or zero.
@@ -25112,6 +25221,24 @@ public class S {
    *      documentation</a>
    */
   public final static IBuiltInSymbol Pick = S.initFinalSymbol("Pick", ID.Pick);
+
+  /**
+   * PIDData(x) - TODO describe `PIDData`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/PIDData.md">PIDData
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol PIDData = S.initFinalSymbol("PIDData", ID.PIDData);
+
+  /**
+   * PIDTune(x) - TODO describe `PIDTune`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/PIDTune.md">PIDTune
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol PIDTune = S.initFinalSymbol("PIDTune", ID.PIDTune);
 
   /**
    * Piecewise({{expr1, cond1}, ...}) - represents a piecewise function.
@@ -29332,6 +29459,16 @@ public class S {
   public final static IBuiltInSymbol SetStreamPosition =
       S.initFinalSymbol("SetStreamPosition", ID.SetStreamPosition);
 
+  /**
+   * SetSystemModel(x) - TODO describe `SetSystemModel`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SetSystemModel.md">SetSystemModel
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SetSystemModel =
+      S.initFinalSymbol("SetSystemModel", ID.SetSystemModel);
+
   public final static IBuiltInSymbol SetSystemOptions =
       S.initFinalSymbol("SetSystemOptions", ID.SetSystemOptions);
 
@@ -31334,6 +31471,16 @@ public class S {
   public final static IBuiltInSymbol StripWrapperBoxes =
       S.initFinalSymbol("StripWrapperBoxes", ID.StripWrapperBoxes);
 
+  /**
+   * StructuralImportance(x) - TODO describe `StructuralImportance`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/StructuralImportance.md">StructuralImportance
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol StructuralImportance =
+      S.initFinalSymbol("StructuralImportance", ID.StructuralImportance);
+
   public final static IBuiltInSymbol Structure = S.initFinalSymbol("Structure", ID.Structure);
 
   /**
@@ -31993,8 +32140,257 @@ public class S {
   public final static IBuiltInSymbol SystemDialogInput =
       S.initFinalSymbol("SystemDialogInput", ID.SystemDialogInput);
 
+  /**
+   * SystemModel(x) - TODO describe `SystemModel`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModel.md">SystemModel
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModel = S.initFinalSymbol("SystemModel", ID.SystemModel);
+
+  /**
+   * SystemModelAlways(x) - TODO describe `SystemModelAlways`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelAlways.md">SystemModelAlways
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelAlways =
+      S.initFinalSymbol("SystemModelAlways", ID.SystemModelAlways);
+
+  /**
+   * SystemModelCalibrate(x) - TODO describe `SystemModelCalibrate`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelCalibrate.md">SystemModelCalibrate
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelCalibrate =
+      S.initFinalSymbol("SystemModelCalibrate", ID.SystemModelCalibrate);
+
+  /**
+   * SystemModelDelay(x) - TODO describe `SystemModelDelay`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelDelay.md">SystemModelDelay
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelDelay =
+      S.initFinalSymbol("SystemModelDelay", ID.SystemModelDelay);
+
+  /**
+   * SystemModeler(x) - TODO describe `SystemModeler`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModeler.md">SystemModeler
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModeler =
+      S.initFinalSymbol("SystemModeler", ID.SystemModeler);
+
+  /**
+   * SystemModelEventually(x) - TODO describe `SystemModelEventually`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelEventually.md">SystemModelEventually
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelEventually =
+      S.initFinalSymbol("SystemModelEventually", ID.SystemModelEventually);
+
+  /**
+   * SystemModelExamples(x) - TODO describe `SystemModelExamples`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelExamples.md">SystemModelExamples
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelExamples =
+      S.initFinalSymbol("SystemModelExamples", ID.SystemModelExamples);
+
+  /**
+   * SystemModelLinearize(x) - TODO describe `SystemModelLinearize`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelLinearize.md">SystemModelLinearize
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelLinearize =
+      S.initFinalSymbol("SystemModelLinearize", ID.SystemModelLinearize);
+
+  /**
+   * SystemModelMeasurements(x) - TODO describe `SystemModelMeasurements`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelMeasurements.md">SystemModelMeasurements
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelMeasurements =
+      S.initFinalSymbol("SystemModelMeasurements", ID.SystemModelMeasurements);
+
+  /**
+   * SystemModelParametricSimulate(x) - TODO describe `SystemModelParametricSimulate`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelParametricSimulate.md">SystemModelParametricSimulate
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelParametricSimulate =
+      S.initFinalSymbol("SystemModelParametricSimulate", ID.SystemModelParametricSimulate);
+
+  /**
+   * SystemModelPlot(x) - TODO describe `SystemModelPlot`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelPlot.md">SystemModelPlot
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelPlot =
+      S.initFinalSymbol("SystemModelPlot", ID.SystemModelPlot);
+
+  /**
+   * SystemModelProgressReporting(x) - TODO describe `SystemModelProgressReporting`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelProgressReporting.md">SystemModelProgressReporting
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelProgressReporting =
+      S.initFinalSymbol("SystemModelProgressReporting", ID.SystemModelProgressReporting);
+
+  /**
+   * SystemModelReliability(x) - TODO describe `SystemModelReliability`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelReliability.md">SystemModelReliability
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelReliability =
+      S.initFinalSymbol("SystemModelReliability", ID.SystemModelReliability);
+
+  /**
+   * SystemModels(x) - TODO describe `SystemModels`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModels.md">SystemModels
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModels =
+      S.initFinalSymbol("SystemModels", ID.SystemModels);
+
+  /**
+   * SystemModelSimulate(x) - TODO describe `SystemModelSimulate`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelSimulate.md">SystemModelSimulate
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelSimulate =
+      S.initFinalSymbol("SystemModelSimulate", ID.SystemModelSimulate);
+
+  /**
+   * SystemModelSimulateSensitivity(x) - TODO describe `SystemModelSimulateSensitivity`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelSimulateSensitivity.md">SystemModelSimulateSensitivity
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelSimulateSensitivity =
+      S.initFinalSymbol("SystemModelSimulateSensitivity", ID.SystemModelSimulateSensitivity);
+
+  /**
+   * SystemModelSimulationData(x) - TODO describe `SystemModelSimulationData`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelSimulationData.md">SystemModelSimulationData
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelSimulationData =
+      S.initFinalSymbol("SystemModelSimulationData", ID.SystemModelSimulationData);
+
+  /**
+   * SystemModelSurrogate(x) - TODO describe `SystemModelSurrogate`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelSurrogate.md">SystemModelSurrogate
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelSurrogate =
+      S.initFinalSymbol("SystemModelSurrogate", ID.SystemModelSurrogate);
+
+  /**
+   * SystemModelSurrogateTrain(x) - TODO describe `SystemModelSurrogateTrain`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelSurrogateTrain.md">SystemModelSurrogateTrain
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelSurrogateTrain =
+      S.initFinalSymbol("SystemModelSurrogateTrain", ID.SystemModelSurrogateTrain);
+
+  /**
+   * SystemModelSustain(x) - TODO describe `SystemModelSustain`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelSustain.md">SystemModelSustain
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelSustain =
+      S.initFinalSymbol("SystemModelSustain", ID.SystemModelSustain);
+
+  /**
+   * SystemModelUncertaintyPlot(x) - TODO describe `SystemModelUncertaintyPlot`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelUncertaintyPlot.md">SystemModelUncertaintyPlot
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelUncertaintyPlot =
+      S.initFinalSymbol("SystemModelUncertaintyPlot", ID.SystemModelUncertaintyPlot);
+
+  /**
+   * SystemModelUntil(x) - TODO describe `SystemModelUntil`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelUntil.md">SystemModelUntil
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelUntil =
+      S.initFinalSymbol("SystemModelUntil", ID.SystemModelUntil);
+
+  /**
+   * SystemModelValidate(x) - TODO describe `SystemModelValidate`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelValidate.md">SystemModelValidate
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelValidate =
+      S.initFinalSymbol("SystemModelValidate", ID.SystemModelValidate);
+
+  /**
+   * SystemModelValidationData(x) - TODO describe `SystemModelValidationData`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemModelValidationData.md">SystemModelValidationData
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemModelValidationData =
+      S.initFinalSymbol("SystemModelValidationData", ID.SystemModelValidationData);
+
   public final static IBuiltInSymbol SystemOptions =
       S.initFinalSymbol("SystemOptions", ID.SystemOptions);
+
+  /**
+   * SystemsModelControllerData(x) - TODO describe `SystemsModelControllerData`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelControllerData.md">SystemsModelControllerData
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelControllerData =
+      S.initFinalSymbol("SystemsModelControllerData", ID.SystemsModelControllerData);
 
   /**
    * SystemsModelDelay(x) - TODO describe `SystemsModelDelay`.
@@ -32015,6 +32411,16 @@ public class S {
    */
   public final static IBuiltInSymbol SystemsModelFeedbackConnect =
       S.initFinalSymbol("SystemsModelFeedbackConnect", ID.SystemsModelFeedbackConnect);
+
+  /**
+   * SystemsModelLabels(x) - TODO describe `SystemsModelLabels`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelLabels.md">SystemsModelLabels
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelLabels =
+      S.initFinalSymbol("SystemsModelLabels", ID.SystemsModelLabels);
 
   /**
    * SystemsModelParallelConnect(x) - TODO describe `SystemsModelParallelConnect`.
