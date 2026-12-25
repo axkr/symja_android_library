@@ -53,30 +53,30 @@ public class Hypergeometric2F1Rules {
     // Hypergeometric2F1(-1/2,3/2,3/2,z_):=Sqrt(1-z)
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,C3D2,z_),
       Sqrt(Subtract(C1,z))),
-    // Hypergeometric2F1(-1/2,3/2,2,z_):=(4*((-1+2*z)*EllipticE(z)-(-1+z)*EllipticK(z)))/(3*Pi*z)
+    // Hypergeometric2F1(-1/2,3/2,2,z_):=(4*((-1+2*z)*EllipticE(z)-(-1+z)*EllipticK(z)))/(3*Pi*z)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,C2,z_),
-      Times(C4,Plus(Times(Plus(CN1,Times(C2,z)),EllipticE(z)),Times(CN1,Plus(CN1,z),EllipticK(z))),Power(Times(C3,Pi,z),CN1))),
-    // Hypergeometric2F1(-1/2,3/2,5/2,a_.*z_^n_.):=(1-a*z^n)^(3/2)*(3/(4*(1-a*z^n))+(3*(-2*a*z^n+(2*Sqrt(a)*z^(n/2)*ArcSin(Sqrt(a)*z^(n/2)))/Sqrt(1-a*z^n)))/(z^(2*n)*16*a^2*(1-a*z^n)))
+      Condition(Times(C4,Plus(Times(Plus(CN1,Times(C2,z)),EllipticE(z)),Times(CN1,Plus(CN1,z),EllipticK(z))),Power(Times(C3,Pi,z),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(-1/2,3/2,5/2,a_.*z_^n_.):=(1-a*z^n)^(3/2)*(3/(4*(1-a*z^n))+(3*(-2*a*z^n+(2*Sqrt(a)*z^(n/2)*ArcSin(Sqrt(a)*z^(n/2)))/Sqrt(1-a*z^n)))/(z^(2*n)*16*a^2*(1-a*z^n)))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,C5D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Times(Power(Plus(C1,Times(CN1,a,Power(z,n))),C3D2),Plus(Times(C3,Power(Times(C4,Plus(C1,Times(CN1,a,Power(z,n)))),CN1)),Times(C3,Plus(Times(CN2,a,Power(z,n)),Times(C2,Sqrt(a),Power(z,Times(C1D2,n)),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Plus(C1,Times(CN1,a,Power(z,n))),CN1D2))),Power(Times(Power(z,Times(C2,n)),C16,Sqr(a),Plus(C1,Times(CN1,a,Power(z,n)))),CN1))))),
-    // Hypergeometric2F1(-1/2,3/2,3,z_):=(16*(2*(1-z+z^2)*EllipticE(z)-(2-3*z+z^2)*EllipticK(z)))/(15*Pi*z^2)
+      Condition(Times(Power(Plus(C1,Times(CN1,a,Power(z,n))),C3D2),Plus(Times(C3,Power(Times(C4,Plus(C1,Times(CN1,a,Power(z,n)))),CN1)),Times(C3,Plus(Times(CN2,a,Power(z,n)),Times(C2,Sqrt(a),Power(z,Times(C1D2,n)),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Plus(C1,Times(CN1,a,Power(z,n))),CN1D2))),Power(Times(Power(z,Times(C2,n)),C16,Sqr(a),Plus(C1,Times(CN1,a,Power(z,n)))),CN1)))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(-1/2,3/2,3,z_):=(16*(2*(1-z+z^2)*EllipticE(z)-(2-3*z+z^2)*EllipticK(z)))/(15*Pi*z^2)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,C3,z_),
-      Times(Power(Times(C15,Pi,Sqr(z)),CN1),C16,Plus(Times(C2,Plus(C1,Negate(z),Sqr(z)),EllipticE(z)),Times(CN1,Plus(C2,Times(CN3,z),Sqr(z)),EllipticK(z))))),
-    // Hypergeometric2F1(-1/2,3/2,7/2,a_.*z_^n_.):=(5*(3-4*a*z^n+4*a^2*z^(2*n))*Sqrt(1-a*z^n))/(z^(2*n)*32*a^2)+(15*(-1+2*a*z^n)*ArcSin(Sqrt(a)*z^(n/2)))/(z^(1/2*5*n)*32*a^(5/2))
+      Condition(Times(Power(Times(C15,Pi,Sqr(z)),CN1),C16,Plus(Times(C2,Plus(C1,Negate(z),Sqr(z)),EllipticE(z)),Times(CN1,Plus(C2,Times(CN3,z),Sqr(z)),EllipticK(z)))),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(-1/2,3/2,7/2,a_.*z_^n_.):=(5*(3-4*a*z^n+4*a^2*z^(2*n))*Sqrt(1-a*z^n))/(z^(2*n)*32*a^2)+(15*(-1+2*a*z^n)*ArcSin(Sqrt(a)*z^(n/2)))/(z^(1/2*5*n)*32*a^(5/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,C7D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Plus(Times(C5,Plus(C3,Times(CN4,a,Power(z,n)),Times(C4,Sqr(a),Power(z,Times(C2,n)))),Sqrt(Plus(C1,Times(CN1,a,Power(z,n)))),Power(Times(Power(z,Times(C2,n)),ZZ(32L),Sqr(a)),CN1)),Times(C15,Plus(CN1,Times(C2,a,Power(z,n))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C5,n)),ZZ(32L),Power(a,C5D2)),CN1)))),
-    // Hypergeometric2F1(-1/2,3/2,4,z_):=32/(105*Pi*z^3)*((-8+19*z-9*z^2+6*z^3)*EllipticE(z)+(8-23*z+18*z^2-3*z^3)*EllipticK(z))
+      Condition(Plus(Times(C5,Plus(C3,Times(CN4,a,Power(z,n)),Times(C4,Sqr(a),Power(z,Times(C2,n)))),Sqrt(Plus(C1,Times(CN1,a,Power(z,n)))),Power(Times(Power(z,Times(C2,n)),ZZ(32L),Sqr(a)),CN1)),Times(C15,Plus(CN1,Times(C2,a,Power(z,n))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C5,n)),ZZ(32L),Power(a,C5D2)),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(-1/2,3/2,4,z_):=32/(105*Pi*z^3)*((-8+19*z-9*z^2+6*z^3)*EllipticE(z)+(8-23*z+18*z^2-3*z^3)*EllipticK(z))/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,C4,z_),
-      Times(ZZ(32L),Power(Times(ZZ(105L),Pi,Power(z,C3)),CN1),Plus(Times(Plus(CN8,Times(ZZ(19L),z),Times(CN9,Sqr(z)),Times(C6,Power(z,C3))),EllipticE(z)),Times(Plus(C8,Times(ZZ(-23L),z),Times(C18,Sqr(z)),Times(CN3,Power(z,C3))),EllipticK(z))))),
-    // Hypergeometric2F1(-1/2,3/2,9/2,a_.*z_^n_.):=(35*(-15+38*a*z^n-24*a^2*z^(2*n)+16*a^3*z^(3*n))*Sqrt(1-a*z^n))/(z^(3*n)*1024*a^3)+(105*(5-16*a*z^n+16*a^2*z^(2*n))*ArcSin(Sqrt(a)*z^(n/2)))/(z^(1/2*7*n)*1024*a^(7/2))
+      Condition(Times(ZZ(32L),Power(Times(ZZ(105L),Pi,Power(z,C3)),CN1),Plus(Times(Plus(CN8,Times(ZZ(19L),z),Times(CN9,Sqr(z)),Times(C6,Power(z,C3))),EllipticE(z)),Times(Plus(C8,Times(ZZ(-23L),z),Times(C18,Sqr(z)),Times(CN3,Power(z,C3))),EllipticK(z)))),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(-1/2,3/2,9/2,a_.*z_^n_.):=(35*(-15+38*a*z^n-24*a^2*z^(2*n)+16*a^3*z^(3*n))*Sqrt(1-a*z^n))/(z^(3*n)*1024*a^3)+(105*(5-16*a*z^n+16*a^2*z^(2*n))*ArcSin(Sqrt(a)*z^(n/2)))/(z^(1/2*7*n)*1024*a^(7/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,QQ(9L,2L),Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Plus(Times(C35,Plus(ZZ(-15L),Times(ZZ(38L),a,Power(z,n)),Times(ZZ(-24L),Sqr(a),Power(z,Times(C2,n))),Times(C16,Power(a,C3),Power(z,Times(C3,n)))),Sqrt(Plus(C1,Times(CN1,a,Power(z,n)))),Power(Times(Power(z,Times(C3,n)),ZZ(1024L),Power(a,C3)),CN1)),Times(ZZ(105L),Plus(C5,Times(ZZ(-16L),a,Power(z,n)),Times(C16,Sqr(a),Power(z,Times(C2,n)))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C7,n)),ZZ(1024L),Power(a,C7D2)),CN1)))),
-    // Hypergeometric2F1(-1/2,3/2,5,z_):=(256*(2*(8+(-1+z)*z*(28+5*(-1+z)*z))*EllipticE(z)+(-16+z*(64+z*(-93-5*(-10+z)*z)))*EllipticK(z)))/(1575*Pi*z^4)
+      Condition(Plus(Times(C35,Plus(ZZ(-15L),Times(ZZ(38L),a,Power(z,n)),Times(ZZ(-24L),Sqr(a),Power(z,Times(C2,n))),Times(C16,Power(a,C3),Power(z,Times(C3,n)))),Sqrt(Plus(C1,Times(CN1,a,Power(z,n)))),Power(Times(Power(z,Times(C3,n)),ZZ(1024L),Power(a,C3)),CN1)),Times(ZZ(105L),Plus(C5,Times(ZZ(-16L),a,Power(z,n)),Times(C16,Sqr(a),Power(z,Times(C2,n)))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C7,n)),ZZ(1024L),Power(a,C7D2)),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(-1/2,3/2,5,z_):=(256*(2*(8+(-1+z)*z*(28+5*(-1+z)*z))*EllipticE(z)+(-16+z*(64+z*(-93-5*(-10+z)*z)))*EllipticK(z)))/(1575*Pi*z^4)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,C5,z_),
-      Times(Power(Times(ZZ(1575L),Pi,Power(z,C4)),CN1),ZZ(256L),Plus(Times(C2,Plus(C8,Times(Plus(CN1,z),z,Plus(ZZ(28L),Times(C5,Plus(CN1,z),z)))),EllipticE(z)),Times(Plus(ZZ(-16L),Times(z,Plus(ZZ(64L),Times(z,Plus(ZZ(-93L),Times(CN5,Plus(CN10,z),z)))))),EllipticK(z))))),
-    // Hypergeometric2F1(-1/2,3/2,11/2,a_.*z_^n_.):=(21*(105-380*a*z^n+476*a^2*z^(2*n)-192*a^3*z^(3*n)+96*a^4*z^(4*n))*Sqrt(1-a*z^n))/(z^(4*n)*4096*a^4)+(315*(-7+30*a*z^n-48*a^2*z^(2*n)+32*a^3*z^(3*n))*ArcSin(Sqrt(a)*z^(n/2)))/(z^(1/2*9*n)*4096*a^(9/2))
+      Condition(Times(Power(Times(ZZ(1575L),Pi,Power(z,C4)),CN1),ZZ(256L),Plus(Times(C2,Plus(C8,Times(Plus(CN1,z),z,Plus(ZZ(28L),Times(C5,Plus(CN1,z),z)))),EllipticE(z)),Times(Plus(ZZ(-16L),Times(z,Plus(ZZ(64L),Times(z,Plus(ZZ(-93L),Times(CN5,Plus(CN10,z),z)))))),EllipticK(z)))),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(-1/2,3/2,11/2,a_.*z_^n_.):=(21*(105-380*a*z^n+476*a^2*z^(2*n)-192*a^3*z^(3*n)+96*a^4*z^(4*n))*Sqrt(1-a*z^n))/(z^(4*n)*4096*a^4)+(315*(-7+30*a*z^n-48*a^2*z^(2*n)+32*a^3*z^(3*n))*ArcSin(Sqrt(a)*z^(n/2)))/(z^(1/2*9*n)*4096*a^(9/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,QQ(11L,2L),Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Plus(Times(ZZ(21L),Plus(ZZ(105L),Times(ZZ(-380L),a,Power(z,n)),Times(ZZ(476L),Sqr(a),Power(z,Times(C2,n))),Times(ZZ(-192L),Power(a,C3),Power(z,Times(C3,n))),Times(ZZ(96L),Power(a,C4),Power(z,Times(C4,n)))),Sqrt(Plus(C1,Times(CN1,a,Power(z,n)))),Power(Times(Power(z,Times(C4,n)),ZZ(4096L),Power(a,C4)),CN1)),Times(ZZ(315L),Plus(CN7,Times(ZZ(30L),a,Power(z,n)),Times(ZZ(-48L),Sqr(a),Power(z,Times(C2,n))),Times(ZZ(32L),Power(a,C3),Power(z,Times(C3,n)))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C9,n)),ZZ(4096L),Power(a,QQ(9L,2L))),CN1)))),
+      Condition(Plus(Times(ZZ(21L),Plus(ZZ(105L),Times(ZZ(-380L),a,Power(z,n)),Times(ZZ(476L),Sqr(a),Power(z,Times(C2,n))),Times(ZZ(-192L),Power(a,C3),Power(z,Times(C3,n))),Times(ZZ(96L),Power(a,C4),Power(z,Times(C4,n)))),Sqrt(Plus(C1,Times(CN1,a,Power(z,n)))),Power(Times(Power(z,Times(C4,n)),ZZ(4096L),Power(a,C4)),CN1)),Times(ZZ(315L),Plus(CN7,Times(ZZ(30L),a,Power(z,n)),Times(ZZ(-48L),Sqr(a),Power(z,Times(C2,n))),Times(ZZ(32L),Power(a,C3),Power(z,Times(C3,n)))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C9,n)),ZZ(4096L),Power(a,QQ(9L,2L))),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
     // Hypergeometric2F1(1/2,1/2,-11/2,z_):=(231+8*(-1+z)*z*(189+16*(-1+z)*z*(21+8*(-1+z)*z)))/(231*(1-z)^(13/2))
     ISetDelayed(Hypergeometric2F1(C1D2,C1D2,QQ(-11L,2L),z_),
       Times(Plus(ZZ(231L),Times(C8,Plus(CN1,z),z,Plus(ZZ(189L),Times(C16,Plus(CN1,z),z,Plus(ZZ(21L),Times(C8,Plus(CN1,z),z)))))),Power(Times(ZZ(231L),Power(Subtract(C1,z),QQ(13L,2L))),CN1))),
@@ -101,24 +101,24 @@ public class Hypergeometric2F1Rules {
     // Hypergeometric2F1(1/2,1/2,1,z_):=(2*EllipticK(z))/Pi
     ISetDelayed(Hypergeometric2F1(C1D2,C1D2,C1,z_),
       Times(C2,EllipticK(z),C1DPi)),
-    // Hypergeometric2F1(1/2,1/2,3/2,a_.*z_^n_.):=(ArcSin(Sqrt(a)*z^(n/2))*1/Sqrt(a))/z^(n/2)
+    // Hypergeometric2F1(1/2,1/2,3/2,a_.*z_^n_.):=(ArcSin(Sqrt(a)*z^(n/2))*1/Sqrt(a))/z^(n/2)/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1D2,C3D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Times(Power(z,Times(CN1,C1D2,n)),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(a,CN1D2))),
-    // Hypergeometric2F1(1/2,1/2,2,z_):=(4*(EllipticE(z)+(-1+z)*EllipticK(z)))/(Pi*z)
+      Condition(Times(Power(z,Times(CN1,C1D2,n)),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(a,CN1D2)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,1/2,2,z_):=(4*(EllipticE(z)+(-1+z)*EllipticK(z)))/(Pi*z)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1D2,C2,z_),
-      Times(C4,Plus(EllipticE(z),Times(Plus(CN1,z),EllipticK(z))),Power(Times(Pi,z),CN1))),
-    // Hypergeometric2F1(1/2,1/2,5/2,a_.*z_^n_.):=(3*Sqrt(1-a*z^n))/(z^n*4*a)+(3*(-1+2*a*z^n)*ArcSin(Sqrt(a)*z^(n/2)))/(z^(1/2*3*n)*4*a^(3/2))
+      Condition(Times(C4,Plus(EllipticE(z),Times(Plus(CN1,z),EllipticK(z))),Power(Times(Pi,z),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1/2,1/2,5/2,a_.*z_^n_.):=(3*Sqrt(1-a*z^n))/(z^n*4*a)+(3*(-1+2*a*z^n)*ArcSin(Sqrt(a)*z^(n/2)))/(z^(1/2*3*n)*4*a^(3/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1D2,C5D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Plus(Times(C3,Sqrt(Plus(C1,Times(CN1,a,Power(z,n)))),Power(Times(Power(z,n),C4,a),CN1)),Times(C3,Plus(CN1,Times(C2,a,Power(z,n))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C3,n)),C4,Power(a,C3D2)),CN1)))),
-    // Hypergeometric2F1(1/2,1/2,3,z_):=16/(9*Pi*z^2)*((-2+4*z)*EllipticE(z)+(2-5*z+3*z^2)*EllipticK(z))
+      Condition(Plus(Times(C3,Sqrt(Plus(C1,Times(CN1,a,Power(z,n)))),Power(Times(Power(z,n),C4,a),CN1)),Times(C3,Plus(CN1,Times(C2,a,Power(z,n))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C3,n)),C4,Power(a,C3D2)),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,1/2,3,z_):=16/(9*Pi*z^2)*((-2+4*z)*EllipticE(z)+(2-5*z+3*z^2)*EllipticK(z))/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1D2,C3,z_),
-      Times(C16,Power(Times(C9,Pi,Sqr(z)),CN1),Plus(Times(Plus(CN2,Times(C4,z)),EllipticE(z)),Times(Plus(C2,Times(CN5,z),Times(C3,Sqr(z))),EllipticK(z))))),
-    // Hypergeometric2F1(1/2,1/2,7/2,a_.*z_^n_.):=(45*(-1+2*a*z^n)*Sqrt(1-a*z^n))/(z^(2*n)*64*a^2)+(15*(3-8*a*z^n+8*a^2*z^(2*n))*ArcSin(Sqrt(a)*z^(n/2)))/(z^(1/2*5*n)*64*a^(5/2))
+      Condition(Times(C16,Power(Times(C9,Pi,Sqr(z)),CN1),Plus(Times(Plus(CN2,Times(C4,z)),EllipticE(z)),Times(Plus(C2,Times(CN5,z),Times(C3,Sqr(z))),EllipticK(z)))),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1/2,1/2,7/2,a_.*z_^n_.):=(45*(-1+2*a*z^n)*Sqrt(1-a*z^n))/(z^(2*n)*64*a^2)+(15*(3-8*a*z^n+8*a^2*z^(2*n))*ArcSin(Sqrt(a)*z^(n/2)))/(z^(1/2*5*n)*64*a^(5/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1D2,C7D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Plus(Times(ZZ(45L),Plus(CN1,Times(C2,a,Power(z,n))),Sqrt(Plus(C1,Times(CN1,a,Power(z,n)))),Power(Times(Power(z,Times(C2,n)),ZZ(64L),Sqr(a)),CN1)),Times(C15,Plus(C3,Times(CN8,a,Power(z,n)),Times(C8,Sqr(a),Power(z,Times(C2,n)))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C5,n)),ZZ(64L),Power(a,C5D2)),CN1)))),
-    // Hypergeometric2F1(1/2,1/2,4,z_):=32/(75*Pi*z^3)*((8-23*z+23*z^2)*EllipticE(z)+(-8+27*z-34*z^2+15*z^3)*EllipticK(z))
+      Condition(Plus(Times(ZZ(45L),Plus(CN1,Times(C2,a,Power(z,n))),Sqrt(Plus(C1,Times(CN1,a,Power(z,n)))),Power(Times(Power(z,Times(C2,n)),ZZ(64L),Sqr(a)),CN1)),Times(C15,Plus(C3,Times(CN8,a,Power(z,n)),Times(C8,Sqr(a),Power(z,Times(C2,n)))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C5,n)),ZZ(64L),Power(a,C5D2)),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,1/2,4,z_):=32/(75*Pi*z^3)*((8-23*z+23*z^2)*EllipticE(z)+(-8+27*z-34*z^2+15*z^3)*EllipticK(z))/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1D2,C4,z_),
-      Times(ZZ(32L),Power(Times(ZZ(75L),Pi,Power(z,C3)),CN1),Plus(Times(Plus(C8,Times(ZZ(-23L),z),Times(ZZ(23L),Sqr(z))),EllipticE(z)),Times(Plus(CN8,Times(C27,z),Times(ZZ(-34L),Sqr(z)),Times(C15,Power(z,C3))),EllipticK(z))))),
+      Condition(Times(ZZ(32L),Power(Times(ZZ(75L),Pi,Power(z,C3)),CN1),Plus(Times(Plus(C8,Times(ZZ(-23L),z),Times(ZZ(23L),Sqr(z))),EllipticE(z)),Times(Plus(CN8,Times(C27,z),Times(ZZ(-34L),Sqr(z)),Times(C15,Power(z,C3))),EllipticK(z)))),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
     // Hypergeometric2F1(1/2,1,-11/2,z_):=-(231+13*z*(-126+11*z*(35+3*z*(-20+7*z*(3+(-2+z)*z)))))/(231*(-1+z)^7)
     ISetDelayed(Hypergeometric2F1(C1D2,C1,QQ(-11L,2L),z_),
       Times(CN1,Power(Times(ZZ(231L),Power(Plus(CN1,z),C7)),CN1),Plus(ZZ(231L),Times(ZZ(13L),z,Plus(ZZ(-126L),Times(ZZ(11L),z,Plus(C35,Times(C3,z,Plus(ZZ(-20L),Times(C7,z,Plus(C3,Times(Plus(CN2,z),z)))))))))))),
@@ -143,36 +143,36 @@ public class Hypergeometric2F1Rules {
     // Hypergeometric2F1(1/2,1,1,z_):=1/Sqrt(1-z)
     ISetDelayed(Hypergeometric2F1(C1D2,C1,C1,z_),
       Power(Subtract(C1,z),CN1D2)),
-    // Hypergeometric2F1(1/2,1,3/2,z_?RealValuedNumericQ):=ArcTanh(Sqrt(z))/Sqrt(z)
+    // Hypergeometric2F1(1/2,1,3/2,z_?RealValuedNumericQ):=ArcTanh(Sqrt(z))/Sqrt(z)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1,C3D2,PatternTest(z_,RealValuedNumericQ)),
-      Times(ArcTanh(Sqrt(z)),Power(z,CN1D2))),
-    // Hypergeometric2F1(1/2,1,3/2,a_.*z_^n_.):=(ArcTanh(Sqrt(a)*z^(n/2))*1/Sqrt(a))/z^(n/2)
+      Condition(Times(ArcTanh(Sqrt(z)),Power(z,CN1D2)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1/2,1,3/2,a_.*z_^n_.):=(ArcTanh(Sqrt(a)*z^(n/2))*1/Sqrt(a))/z^(n/2)/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1,C3D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Times(Power(z,Times(CN1,C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(a,CN1D2))),
-    // Hypergeometric2F1(1/2,1,2,z_):=(2-2*Sqrt(1-z))/z
+      Condition(Times(Power(z,Times(CN1,C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(a,CN1D2)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,1,2,z_):=(2-2*Sqrt(1-z))/z/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1,C2,z_),
-      Times(Plus(C2,Times(CN2,Sqrt(Subtract(C1,z)))),Power(z,CN1))),
-    // Hypergeometric2F1(1/2,1,5/2,a_.*z_^n_.):=(3*(Sqrt(a)*z^(n/2)-ArcTanh(Sqrt(a)*z^(n/2))+a*z^n*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(1/2*3*n)*2*a^(3/2))
+      Condition(Times(Plus(C2,Times(CN2,Sqrt(Subtract(C1,z)))),Power(z,CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1/2,1,5/2,a_.*z_^n_.):=(3*(Sqrt(a)*z^(n/2)-ArcTanh(Sqrt(a)*z^(n/2))+a*z^n*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(1/2*3*n)*2*a^(3/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1,C5D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Times(C3,Plus(Times(Sqrt(a),Power(z,Times(C1D2,n))),Negate(ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n))))),Times(a,Power(z,n),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C1D2,C3,n)),C2,Power(a,C3D2)),CN1))),
-    // Hypergeometric2F1(1/2,1,3,z_):=-4*(2-2*Sqrt(1-z)+(-3+2*Sqrt(1-z))*z)/(3*z^2)
+      Condition(Times(C3,Plus(Times(Sqrt(a),Power(z,Times(C1D2,n))),Negate(ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n))))),Times(a,Power(z,n),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C1D2,C3,n)),C2,Power(a,C3D2)),CN1)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,1,3,z_):=-4*(2-2*Sqrt(1-z)+(-3+2*Sqrt(1-z))*z)/(3*z^2)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1,C3,z_),
-      Times(CN1,Power(Times(C3,Sqr(z)),CN1),C4,Plus(C2,Times(CN2,Sqrt(Subtract(C1,z))),Times(Plus(CN3,Times(C2,Sqrt(Subtract(C1,z)))),z)))),
-    // Hypergeometric2F1(1/2,1,7/2,a_.*z_^n_.):=(15*(-1+a*z^n)^2*((4*a^2*z^(2*n))/(3*(-1+a*z^n)^2)+(2*a*z^n)/(-1+a*z^n)+2*Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(3*n)*16*a^3)
+      Condition(Times(CN1,Power(Times(C3,Sqr(z)),CN1),C4,Plus(C2,Times(CN2,Sqrt(Subtract(C1,z))),Times(Plus(CN3,Times(C2,Sqrt(Subtract(C1,z)))),z))),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1/2,1,7/2,a_.*z_^n_.):=(15*(-1+a*z^n)^2*((4*a^2*z^(2*n))/(3*(-1+a*z^n)^2)+(2*a*z^n)/(-1+a*z^n)+2*Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(3*n)*16*a^3)/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1,C7D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Times(C15,Sqr(Plus(CN1,Times(a,Power(z,n)))),Plus(Times(C4,Sqr(a),Power(z,Times(C2,n)),Power(Times(C3,Sqr(Plus(CN1,Times(a,Power(z,n))))),CN1)),Times(C2,a,Power(z,n),Power(Plus(CN1,Times(a,Power(z,n))),CN1)),Times(C2,Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C3,n)),C16,Power(a,C3)),CN1))),
-    // Hypergeometric2F1(1/2,1,4,z_):=(2*(-8*(1-z)^(5/2)+15*z^2-20*z+8))/(5*z^3)
+      Condition(Times(C15,Sqr(Plus(CN1,Times(a,Power(z,n)))),Plus(Times(C4,Sqr(a),Power(z,Times(C2,n)),Power(Times(C3,Sqr(Plus(CN1,Times(a,Power(z,n))))),CN1)),Times(C2,a,Power(z,n),Power(Plus(CN1,Times(a,Power(z,n))),CN1)),Times(C2,Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C3,n)),C16,Power(a,C3)),CN1)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,1,4,z_):=(2*(-8*(1-z)^(5/2)+15*z^2-20*z+8))/(5*z^3)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1,C4,z_),
-      Times(C2,Plus(Times(CN8,Power(Subtract(C1,z),C5D2)),Times(C15,Sqr(z)),Times(ZZ(-20L),z),C8),Power(Times(C5,Power(z,C3)),CN1))),
-    // Hypergeometric2F1(1/2,1,9/2,a_.*z_^n_.):=(35*(-1+a*z^n)^3*((16*a^3*z^(3*n))/(15*(-1+a*z^n)^3)+(4*a^2*z^(2*n))/(3*(-1+a*z^n)^2)+(2*a*z^n)/(-1+a*z^n)+2*Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(4*n)*32*a^4)
+      Condition(Times(C2,Plus(Times(CN8,Power(Subtract(C1,z),C5D2)),Times(C15,Sqr(z)),Times(ZZ(-20L),z),C8),Power(Times(C5,Power(z,C3)),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1/2,1,9/2,a_.*z_^n_.):=(35*(-1+a*z^n)^3*((16*a^3*z^(3*n))/(15*(-1+a*z^n)^3)+(4*a^2*z^(2*n))/(3*(-1+a*z^n)^2)+(2*a*z^n)/(-1+a*z^n)+2*Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(4*n)*32*a^4)/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1,QQ(9L,2L),Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Times(C35,Power(Plus(CN1,Times(a,Power(z,n))),C3),Plus(Times(C16,Power(a,C3),Power(z,Times(C3,n)),Power(Times(C15,Power(Plus(CN1,Times(a,Power(z,n))),C3)),CN1)),Times(C4,Sqr(a),Power(z,Times(C2,n)),Power(Times(C3,Sqr(Plus(CN1,Times(a,Power(z,n))))),CN1)),Times(C2,a,Power(z,n),Power(Plus(CN1,Times(a,Power(z,n))),CN1)),Times(C2,Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C4,n)),ZZ(32L),Power(a,C4)),CN1))),
-    // Hypergeometric2F1(1/2,1,5,z_):=-8*(-16*(-1+Sqrt(1-z))+z*(8*(-7+6*Sqrt(1-z))+z*(70-48*Sqrt(1-z)+(-35+16*Sqrt(1-z))*z)))/(35*z^4)
+      Condition(Times(C35,Power(Plus(CN1,Times(a,Power(z,n))),C3),Plus(Times(C16,Power(a,C3),Power(z,Times(C3,n)),Power(Times(C15,Power(Plus(CN1,Times(a,Power(z,n))),C3)),CN1)),Times(C4,Sqr(a),Power(z,Times(C2,n)),Power(Times(C3,Sqr(Plus(CN1,Times(a,Power(z,n))))),CN1)),Times(C2,a,Power(z,n),Power(Plus(CN1,Times(a,Power(z,n))),CN1)),Times(C2,Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C4,n)),ZZ(32L),Power(a,C4)),CN1)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,1,5,z_):=-8*(-16*(-1+Sqrt(1-z))+z*(8*(-7+6*Sqrt(1-z))+z*(70-48*Sqrt(1-z)+(-35+16*Sqrt(1-z))*z)))/(35*z^4)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1,C5,z_),
-      Times(CN1,Power(Times(C35,Power(z,C4)),CN1),C8,Plus(Times(ZZ(-16L),Plus(CN1,Sqrt(Subtract(C1,z)))),Times(z,Plus(Times(C8,Plus(CN7,Times(C6,Sqrt(Subtract(C1,z))))),Times(z,Plus(ZZ(70L),Times(ZZ(-48L),Sqrt(Subtract(C1,z))),Times(Plus(ZZ(-35L),Times(C16,Sqrt(Subtract(C1,z)))),z)))))))),
-    // Hypergeometric2F1(1/2,1,11/2,a_.*z_^n_.):=(315*(-1+a*z^n)^4*((32*a^4*z^(4*n))/(35*(-1+a*z^n)^4)+(16*a^3*z^(3*n))/(15*(-1+a*z^n)^3)+(4*a^2*z^(2*n))/(3*(-1+a*z^n)^2)+(2*a*z^n)/(-1+a*z^n)+2*Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(5*n)*256*a^5)
+      Condition(Times(CN1,Power(Times(C35,Power(z,C4)),CN1),C8,Plus(Times(ZZ(-16L),Plus(CN1,Sqrt(Subtract(C1,z)))),Times(z,Plus(Times(C8,Plus(CN7,Times(C6,Sqrt(Subtract(C1,z))))),Times(z,Plus(ZZ(70L),Times(ZZ(-48L),Sqrt(Subtract(C1,z))),Times(Plus(ZZ(-35L),Times(C16,Sqrt(Subtract(C1,z)))),z))))))),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1/2,1,11/2,a_.*z_^n_.):=(315*(-1+a*z^n)^4*((32*a^4*z^(4*n))/(35*(-1+a*z^n)^4)+(16*a^3*z^(3*n))/(15*(-1+a*z^n)^3)+(4*a^2*z^(2*n))/(3*(-1+a*z^n)^2)+(2*a*z^n)/(-1+a*z^n)+2*Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(5*n)*256*a^5)/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C1,QQ(11L,2L),Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Times(ZZ(315L),Power(Plus(CN1,Times(a,Power(z,n))),C4),Plus(Times(ZZ(32L),Power(a,C4),Power(z,Times(C4,n)),Power(Times(C35,Power(Plus(CN1,Times(a,Power(z,n))),C4)),CN1)),Times(C16,Power(a,C3),Power(z,Times(C3,n)),Power(Times(C15,Power(Plus(CN1,Times(a,Power(z,n))),C3)),CN1)),Times(C4,Sqr(a),Power(z,Times(C2,n)),Power(Times(C3,Sqr(Plus(CN1,Times(a,Power(z,n))))),CN1)),Times(C2,a,Power(z,n),Power(Plus(CN1,Times(a,Power(z,n))),CN1)),Times(C2,Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C5,n)),ZZ(256L),Power(a,C5)),CN1))),
+      Condition(Times(ZZ(315L),Power(Plus(CN1,Times(a,Power(z,n))),C4),Plus(Times(ZZ(32L),Power(a,C4),Power(z,Times(C4,n)),Power(Times(C35,Power(Plus(CN1,Times(a,Power(z,n))),C4)),CN1)),Times(C16,Power(a,C3),Power(z,Times(C3,n)),Power(Times(C15,Power(Plus(CN1,Times(a,Power(z,n))),C3)),CN1)),Times(C4,Sqr(a),Power(z,Times(C2,n)),Power(Times(C3,Sqr(Plus(CN1,Times(a,Power(z,n))))),CN1)),Times(C2,a,Power(z,n),Power(Plus(CN1,Times(a,Power(z,n))),CN1)),Times(C2,Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C5,n)),ZZ(256L),Power(a,C5)),CN1)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
     // Hypergeometric2F1(1/2,2,-11/2,z_):=(231+z*(-1890+13*z*(525+11*z*(-100+3*z*(45+7*z*(-6+5*z))))))/(231*(-1+z)^8)
     ISetDelayed(Hypergeometric2F1(C1D2,C2,QQ(-11L,2L),z_),
       Times(Plus(ZZ(231L),Times(z,Plus(ZZ(-1890L),Times(ZZ(13L),z,Plus(ZZ(525L),Times(ZZ(11L),z,Plus(ZZ(-100L),Times(C3,z,Plus(ZZ(45L),Times(C7,z,Plus(CN6,Times(C5,z)))))))))))),Power(Times(ZZ(231L),Power(Plus(CN1,z),C8)),CN1))),
@@ -197,45 +197,45 @@ public class Hypergeometric2F1Rules {
     // Hypergeometric2F1(1/2,2,1,z_):=(2-z)/(2*(1-z)^(3/2))
     ISetDelayed(Hypergeometric2F1(C1D2,C2,C1,z_),
       Times(Subtract(C2,z),Power(Times(C2,Power(Subtract(C1,z),C3D2)),CN1))),
-    // Hypergeometric2F1(1/2,2,3/2,a_.*z_^n_.):=1/(2*(1-a*z^n))+ArcTanh(Sqrt(a)*z^(n/2))/(z^(n/2)*2*Sqrt(a))
+    // Hypergeometric2F1(1/2,2,3/2,a_.*z_^n_.):=1/(2*(1-a*z^n))+ArcTanh(Sqrt(a)*z^(n/2))/(z^(n/2)*2*Sqrt(a))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C2,C3D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Plus(Power(Times(C2,Plus(C1,Times(CN1,a,Power(z,n)))),CN1),Times(ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,n)),C2,Sqrt(a)),CN1)))),
+      Condition(Plus(Power(Times(C2,Plus(C1,Times(CN1,a,Power(z,n)))),CN1),Times(ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,n)),C2,Sqrt(a)),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
     // Hypergeometric2F1(1/2,2,2,z_):=1/Sqrt(1-z)
     ISetDelayed(Hypergeometric2F1(C1D2,C2,C2,z_),
       Power(Subtract(C1,z),CN1D2)),
-    // Hypergeometric2F1(1/2,2,5/2,a_.*z_^n_.):=-3/(z^n*4*a)+(3*(1+a*z^n)*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*3*n)*4*a^(3/2))
+    // Hypergeometric2F1(1/2,2,5/2,a_.*z_^n_.):=-3/(z^n*4*a)+(3*(1+a*z^n)*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*3*n)*4*a^(3/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C2,C5D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Plus(Times(CN3,Power(Times(Power(z,n),C4,a),CN1)),Times(C3,Plus(C1,Times(a,Power(z,n))),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C3,n)),C4,Power(a,C3D2)),CN1)))),
-    // Hypergeometric2F1(1/2,2,3,z_):=(4*(2-(2+z)*Sqrt(1-z)))/(3*z^2)
+      Condition(Plus(Times(CN3,Power(Times(Power(z,n),C4,a),CN1)),Times(C3,Plus(C1,Times(a,Power(z,n))),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C3,n)),C4,Power(a,C3D2)),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,2,3,z_):=(4*(2-(2+z)*Sqrt(1-z)))/(3*z^2)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C2,C3,z_),
-      Times(C4,Plus(C2,Times(CN1,Plus(C2,z),Sqrt(Subtract(C1,z)))),Power(Times(C3,Sqr(z)),CN1))),
-    // Hypergeometric2F1(1/2,2,7/2,a_.*z_^n_.):=((-1)*15*(-3+a*z^n))/(z^(2*n)*16*a^2)+(15*(-1+a*z^n)*(3+a*z^n)*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*5*n)*16*a^(5/2))
+      Condition(Times(C4,Plus(C2,Times(CN1,Plus(C2,z),Sqrt(Subtract(C1,z)))),Power(Times(C3,Sqr(z)),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1/2,2,7/2,a_.*z_^n_.):=((-1)*15*(-3+a*z^n))/(z^(2*n)*16*a^2)+(15*(-1+a*z^n)*(3+a*z^n)*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*5*n)*16*a^(5/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C2,C7D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Plus(Times(CN1,C15,Plus(CN3,Times(a,Power(z,n))),Power(Times(Power(z,Times(C2,n)),C16,Sqr(a)),CN1)),Times(C15,Plus(CN1,Times(a,Power(z,n))),Plus(C3,Times(a,Power(z,n))),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C5,n)),C16,Power(a,C5D2)),CN1)))),
-    // Hypergeometric2F1(1/2,2,4,z_):=(8*(-4+4*Sqrt(1-z)+(5-3*Sqrt(1-z))*z-Sqrt(1-z)*z^2))/(5*z^3)
+      Condition(Plus(Times(CN1,C15,Plus(CN3,Times(a,Power(z,n))),Power(Times(Power(z,Times(C2,n)),C16,Sqr(a)),CN1)),Times(C15,Plus(CN1,Times(a,Power(z,n))),Plus(C3,Times(a,Power(z,n))),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C5,n)),C16,Power(a,C5D2)),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,2,4,z_):=(8*(-4+4*Sqrt(1-z)+(5-3*Sqrt(1-z))*z-Sqrt(1-z)*z^2))/(5*z^3)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C2,C4,z_),
-      Times(C8,Plus(CN4,Times(C4,Sqrt(Subtract(C1,z))),Times(Plus(C5,Times(CN3,Sqrt(Subtract(C1,z)))),z),Times(CN1,Sqrt(Subtract(C1,z)),Sqr(z))),Power(Times(C5,Power(z,C3)),CN1))),
-    // Hypergeometric2F1(1/2,2,9/2,a_.*z_^n_.):=((-1)*35*(15-22*a*z^n+3*a^2*z^(2*n)))/(z^(3*n)*96*a^3)+(35*(5+a*z^n)*(-1+a*z^n)^2*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*7*n)*32*a^(7/2))
+      Condition(Times(C8,Plus(CN4,Times(C4,Sqrt(Subtract(C1,z))),Times(Plus(C5,Times(CN3,Sqrt(Subtract(C1,z)))),z),Times(CN1,Sqrt(Subtract(C1,z)),Sqr(z))),Power(Times(C5,Power(z,C3)),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1/2,2,9/2,a_.*z_^n_.):=((-1)*35*(15-22*a*z^n+3*a^2*z^(2*n)))/(z^(3*n)*96*a^3)+(35*(5+a*z^n)*(-1+a*z^n)^2*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*7*n)*32*a^(7/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C2,QQ(9L,2L),Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Plus(Times(CN1,C35,Plus(C15,Times(ZZ(-22L),a,Power(z,n)),Times(C3,Sqr(a),Power(z,Times(C2,n)))),Power(Times(Power(z,Times(C3,n)),ZZ(96L),Power(a,C3)),CN1)),Times(C35,Plus(C5,Times(a,Power(z,n))),Sqr(Plus(CN1,Times(a,Power(z,n)))),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C7,n)),ZZ(32L),Power(a,C7D2)),CN1)))),
-    // Hypergeometric2F1(1/2,2,5,z_):=-16*(24*(-1+Sqrt(1-z))+z*(56-44*Sqrt(1-z)+z*(-35+16*Sqrt(1-z)+4*Sqrt(1-z)*z)))/(35*z^4)
+      Condition(Plus(Times(CN1,C35,Plus(C15,Times(ZZ(-22L),a,Power(z,n)),Times(C3,Sqr(a),Power(z,Times(C2,n)))),Power(Times(Power(z,Times(C3,n)),ZZ(96L),Power(a,C3)),CN1)),Times(C35,Plus(C5,Times(a,Power(z,n))),Sqr(Plus(CN1,Times(a,Power(z,n)))),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C7,n)),ZZ(32L),Power(a,C7D2)),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,2,5,z_):=-16*(24*(-1+Sqrt(1-z))+z*(56-44*Sqrt(1-z)+z*(-35+16*Sqrt(1-z)+4*Sqrt(1-z)*z)))/(35*z^4)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C2,C5,z_),
-      Times(CN1,Power(Times(C35,Power(z,C4)),CN1),C16,Plus(Times(ZZ(24L),Plus(CN1,Sqrt(Subtract(C1,z)))),Times(z,Plus(ZZ(56L),Times(ZZ(-44L),Sqrt(Subtract(C1,z))),Times(z,Plus(ZZ(-35L),Times(C16,Sqrt(Subtract(C1,z))),Times(C4,Sqrt(Subtract(C1,z)),z)))))))),
-    // Hypergeometric2F1(1/2,2,11/2,a_.*z_^n_.):=((-1)*21*(-105+265*a*z^n-191*a^2*z^(2*n)+15*a^3*z^(3*n)))/(z^(4*n)*256*a^4)+(315*(7+a*z^n)*(-1+a*z^n)^3*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*9*n)*256*a^(9/2))
+      Condition(Times(CN1,Power(Times(C35,Power(z,C4)),CN1),C16,Plus(Times(ZZ(24L),Plus(CN1,Sqrt(Subtract(C1,z)))),Times(z,Plus(ZZ(56L),Times(ZZ(-44L),Sqrt(Subtract(C1,z))),Times(z,Plus(ZZ(-35L),Times(C16,Sqrt(Subtract(C1,z))),Times(C4,Sqrt(Subtract(C1,z)),z))))))),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1/2,2,11/2,a_.*z_^n_.):=((-1)*21*(-105+265*a*z^n-191*a^2*z^(2*n)+15*a^3*z^(3*n)))/(z^(4*n)*256*a^4)+(315*(7+a*z^n)*(-1+a*z^n)^3*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*9*n)*256*a^(9/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C2,QQ(11L,2L),Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Plus(Times(CN1,ZZ(21L),Plus(ZZ(-105L),Times(ZZ(265L),a,Power(z,n)),Times(ZZ(-191L),Sqr(a),Power(z,Times(C2,n))),Times(C15,Power(a,C3),Power(z,Times(C3,n)))),Power(Times(Power(z,Times(C4,n)),ZZ(256L),Power(a,C4)),CN1)),Times(ZZ(315L),Plus(C7,Times(a,Power(z,n))),Power(Plus(CN1,Times(a,Power(z,n))),C3),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C9,n)),ZZ(256L),Power(a,QQ(9L,2L))),CN1)))),
-    // Hypergeometric2F1(1/2,3/2,5/2,a_.*z_.^n_.):=((-1)*3*(Sqrt(a)*z^(n/2)*Sqrt(1-a*z^n)-ArcSin(Sqrt(a)*z^(n/2))))/(z^(1/2*3*n)*2*a^(3/2))
+      Condition(Plus(Times(CN1,ZZ(21L),Plus(ZZ(-105L),Times(ZZ(265L),a,Power(z,n)),Times(ZZ(-191L),Sqr(a),Power(z,Times(C2,n))),Times(C15,Power(a,C3),Power(z,Times(C3,n)))),Power(Times(Power(z,Times(C4,n)),ZZ(256L),Power(a,C4)),CN1)),Times(ZZ(315L),Plus(C7,Times(a,Power(z,n))),Power(Plus(CN1,Times(a,Power(z,n))),C3),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C9,n)),ZZ(256L),Power(a,QQ(9L,2L))),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1/2,3/2,5/2,a_.*z_.^n_.):=((-1)*3*(Sqrt(a)*z^(n/2)*Sqrt(1-a*z^n)-ArcSin(Sqrt(a)*z^(n/2))))/(z^(1/2*3*n)*2*a^(3/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1D2,C3D2,C5D2,Times(a_DEFAULT,Power(z_DEFAULT,n_DEFAULT))),
-      Times(CN1,C3,Subtract(Times(Sqrt(a),Power(z,Times(C1D2,n)),Sqrt(Plus(C1,Times(CN1,a,Power(z,n))))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n))))),Power(Times(Power(z,Times(C1D2,C3,n)),C2,Power(a,C3D2)),CN1))),
-    // Hypergeometric2F1(1,1/2,3/2,a_.*z_.^n_.):=ArcTanh(Sqrt(a)*z^(n/2))/(z^(n/2)*Sqrt(a))
+      Condition(Times(CN1,C3,Subtract(Times(Sqrt(a),Power(z,Times(C1D2,n)),Sqrt(Plus(C1,Times(CN1,a,Power(z,n))))),ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n))))),Power(Times(Power(z,Times(C1D2,C3,n)),C2,Power(a,C3D2)),CN1)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1,1/2,3/2,a_.*z_.^n_.):=ArcTanh(Sqrt(a)*z^(n/2))/(z^(n/2)*Sqrt(a))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1,C1D2,C3D2,Times(a_DEFAULT,Power(z_DEFAULT,n_DEFAULT))),
-      Times(ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,n)),Sqrt(a)),CN1))),
-    // Hypergeometric2F1(1,3/2,-5/2,z_):=(-5+7*z*(4+5*z(-2+z*(4+z))))/(5*(-1+z)^5)
+      Condition(Times(ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,n)),Sqrt(a)),CN1)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1,3/2,-5/2,z_):=(-5+7*z*(4+5*z*(-2+z*(4+z))))/(5*(-1+z)^5)
     ISetDelayed(Hypergeometric2F1(C1,C3D2,CN5D2,z_),
-      Times(Plus(CN5,Times(C7,z,Plus(C4,Times(C5,$(z,Plus(CN2,Times(z,Plus(C4,z)))))))),Power(Times(C5,Power(Plus(CN1,z),C5)),CN1))),
-    // Hypergeometric2F1(1,3/2,-3/2,z_):=(1+5*z(-1+z*(3+z)))/(-1+z)^4
+      Times(Plus(CN5,Times(C7,z,Plus(C4,Times(C5,z,Plus(CN2,Times(z,Plus(C4,z))))))),Power(Times(C5,Power(Plus(CN1,z),C5)),CN1))),
+    // Hypergeometric2F1(1,3/2,-3/2,z_):=(1+5*z*(-1+z*(3+z)))/(-1+z)^4
     ISetDelayed(Hypergeometric2F1(C1,C3D2,CN3D2,z_),
-      Times(Plus(C1,Times(C5,$(z,Plus(CN1,Times(z,Plus(C3,z)))))),Power(Plus(CN1,z),CN4))),
+      Times(Plus(C1,Times(C5,z,Plus(CN1,Times(z,Plus(C3,z))))),Power(Plus(CN1,z),CN4))),
     // Hypergeometric2F1(1,3/2,-1/2,z_):=(-1+6*z+3*z^2)/(-1+z)^3
     ISetDelayed(Hypergeometric2F1(C1,C3D2,CN1D2,z_),
       Times(Plus(CN1,Times(C6,z),Times(C3,Sqr(z))),Power(Plus(CN1,z),CN3))),
@@ -245,12 +245,12 @@ public class Hypergeometric2F1Rules {
     // Hypergeometric2F1(1,3/2,1,z_):=1/(1-z)^(3/2)
     ISetDelayed(Hypergeometric2F1(C1,C3D2,C1,z_),
       Power(Subtract(C1,z),CN3D2)),
-    // Hypergeometric2F1(1,3/2,2,z_):=1/(1-z)^(3/2)
+    // Hypergeometric2F1(1,3/2,2,z_):=(2*(1-Sqrt(1-z)))/(z*Sqrt(1-z))/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1,C3D2,C2,z_),
-      Power(Subtract(C1,z),CN3D2)),
-    // Hypergeometric2F1(1,3/2,5/2,a_.*z_.^n_.):=(3*(-a*z^n+Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(2*n)*a^2)
+      Condition(Times(C2,Subtract(C1,Sqrt(Subtract(C1,z))),Power(Times(z,Sqrt(Subtract(C1,z))),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1,3/2,5/2,a_.*z_.^n_.):=(3*(-a*z^n+Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(2*n)*a^2)/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1,C3D2,C5D2,Times(a_DEFAULT,Power(z_DEFAULT,n_DEFAULT))),
-      Times(C3,Plus(Times(CN1,a,Power(z,n)),Times(Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C2,n)),Sqr(a)),CN1))),
+      Condition(Times(C3,Plus(Times(CN1,a,Power(z,n)),Times(Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C2,n)),Sqr(a)),CN1)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
     // Hypergeometric2F1(1,7/2,-11/2,z_):=(55+13*z*(-45+11*z*(20+z*(-60+z*(126+z*(-210+z*(420+z*(180+(-15+z)*z))))))))/(55*(-1+z)^10)
     ISetDelayed(Hypergeometric2F1(C1,C7D2,QQ(-11L,2L),z_),
       Times(Power(Times(ZZ(55L),Power(Plus(CN1,z),C10)),CN1),Plus(ZZ(55L),Times(ZZ(13L),z,Plus(ZZ(-45L),Times(ZZ(11L),z,Plus(C20,Times(z,Plus(ZZ(-60L),Times(z,Plus(ZZ(126L),Times(z,Plus(ZZ(-210L),Times(z,Plus(ZZ(420L),Times(z,Plus(ZZ(180L),Times(Plus(ZZ(-15L),z),z)))))))))))))))))),
@@ -278,42 +278,42 @@ public class Hypergeometric2F1Rules {
     // Hypergeometric2F1(1,7/2,3/2,z_):=(-15+10*z-3*z^2)/(15*(-1+z)^3)
     ISetDelayed(Hypergeometric2F1(C1,C7D2,C3D2,z_),
       Times(Plus(ZZ(-15L),Times(C10,z),Times(CN3,Sqr(z))),Power(Times(C15,Power(Plus(CN1,z),C3)),CN1))),
-    // Hypergeometric2F1(1,7/2,2,z_):=(2*(1-(1-z)^(5/2)))/(5*(1-z)^(5/2)*z)
+    // Hypergeometric2F1(1,7/2,2,z_):=(2*(1-(1-z)^(5/2)))/(5*(1-z)^(5/2)*z)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1,C7D2,C2,z_),
-      Times(C2,Subtract(C1,Power(Subtract(C1,z),C5D2)),Power(Times(C5,Power(Subtract(C1,z),C5D2),z),CN1))),
+      Condition(Times(C2,Subtract(C1,Power(Subtract(C1,z),C5D2)),Power(Times(C5,Power(Subtract(C1,z),C5D2),z),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
     // Hypergeometric2F1(1,7/2,5/2,z_):=(5-3*z)/(5*(-1+z)^2)
     ISetDelayed(Hypergeometric2F1(C1,C7D2,C5D2,z_),
       Times(Plus(C5,Times(CN3,z)),Power(Times(C5,Sqr(Plus(CN1,z))),CN1))),
-    // Hypergeometric2F1(1,7/2,3,z_):=(4*(2-(1-z)^(3/2)*(2+3*z)))/(15*(1-z)^(3/2)*z^2)
+    // Hypergeometric2F1(1,7/2,3,z_):=(4*(2-(1-z)^(3/2)*(2+3*z)))/(15*(1-z)^(3/2)*z^2)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1,C7D2,C3,z_),
-      Times(C4,Plus(C2,Times(CN1,Power(Subtract(C1,z),C3D2),Plus(C2,Times(C3,z)))),Power(Times(C15,Power(Subtract(C1,z),C3D2),Sqr(z)),CN1))),
-    // Hypergeometric2F1(1,7/2,4,z_):=(2*(8-Sqrt(1-z)*(8+4*z+3*z^2)))/(5*Sqrt(1-z)*z^3)
+      Condition(Times(C4,Plus(C2,Times(CN1,Power(Subtract(C1,z),C3D2),Plus(C2,Times(C3,z)))),Power(Times(C15,Power(Subtract(C1,z),C3D2),Sqr(z)),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1,7/2,4,z_):=(2*(8-Sqrt(1-z)*(8+4*z+3*z^2)))/(5*Sqrt(1-z)*z^3)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1,C7D2,C4,z_),
-      Times(C2,Plus(C8,Times(CN1,Sqrt(Subtract(C1,z)),Plus(C8,Times(C4,z),Times(C3,Sqr(z))))),Power(Times(C5,Sqrt(Subtract(C1,z)),Power(z,C3)),CN1))),
-    // Hypergeometric2F1(1,7/2,9/2,a_.*z_.^n_.):=(7*(-a*z^n-1/3*a^2*z^(2*n)-1/5*a^3*z^(3*n)+Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(4*n)*a^4)
+      Condition(Times(C2,Plus(C8,Times(CN1,Sqrt(Subtract(C1,z)),Plus(C8,Times(C4,z),Times(C3,Sqr(z))))),Power(Times(C5,Sqrt(Subtract(C1,z)),Power(z,C3)),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1,7/2,9/2,a_.*z_.^n_.):=(7*(-a*z^n-1/3*a^2*z^(2*n)-1/5*a^3*z^(3*n)+Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(4*n)*a^4)/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1,C7D2,QQ(9L,2L),Times(a_DEFAULT,Power(z_DEFAULT,n_DEFAULT))),
-      Times(C7,Plus(Times(CN1,a,Power(z,n)),Times(CN1D3,Sqr(a),Power(z,Times(C2,n))),Times(CN1D5,Power(a,C3),Power(z,Times(C3,n))),Times(Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C4,n)),Power(a,C4)),CN1))),
-    // Hypergeometric2F1(1,7/2,5,z_):=-8*(16*(-1+Sqrt(1-z))+z*(8+z*(2+z)))/(5*z^4)
+      Condition(Times(C7,Plus(Times(CN1,a,Power(z,n)),Times(CN1D3,Sqr(a),Power(z,Times(C2,n))),Times(CN1D5,Power(a,C3),Power(z,Times(C3,n))),Times(Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C4,n)),Power(a,C4)),CN1)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1,7/2,5,z_):=-8*(16*(-1+Sqrt(1-z))+z*(8+z*(2+z)))/(5*z^4)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1,C7D2,C5,z_),
-      Times(CN1,Power(Times(C5,Power(z,C4)),CN1),C8,Plus(Times(C16,Plus(CN1,Sqrt(Subtract(C1,z)))),Times(z,Plus(C8,Times(z,Plus(C2,z))))))),
-    // Hypergeometric2F1(1,7/2,11/2,a_.*z_.^n_.):=((-1)*3*(-105+70*a*z^n+14*a^2*z^(2*n)+6*a^3*z^(3*n)))/(z^(4*n)*10*a^4)+(63*(-1+a*z^n)*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*9*n)*2*a^(9/2))
+      Condition(Times(CN1,Power(Times(C5,Power(z,C4)),CN1),C8,Plus(Times(C16,Plus(CN1,Sqrt(Subtract(C1,z)))),Times(z,Plus(C8,Times(z,Plus(C2,z)))))),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1,7/2,11/2,a_.*z_.^n_.):=((-1)*3*(-105+70*a*z^n+14*a^2*z^(2*n)+6*a^3*z^(3*n)))/(z^(4*n)*10*a^4)+(63*(-1+a*z^n)*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*9*n)*2*a^(9/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1,C7D2,QQ(11L,2L),Times(a_DEFAULT,Power(z_DEFAULT,n_DEFAULT))),
-      Plus(Times(CN1,C3,Plus(ZZ(-105L),Times(ZZ(70L),a,Power(z,n)),Times(ZZ(14L),Sqr(a),Power(z,Times(C2,n))),Times(C6,Power(a,C3),Power(z,Times(C3,n)))),Power(Times(Power(z,Times(C4,n)),C10,Power(a,C4)),CN1)),Times(ZZ(63L),Plus(CN1,Times(a,Power(z,n))),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C9,n)),C2,Power(a,QQ(9L,2L))),CN1)))),
+      Condition(Plus(Times(CN1,C3,Plus(ZZ(-105L),Times(ZZ(70L),a,Power(z,n)),Times(ZZ(14L),Sqr(a),Power(z,Times(C2,n))),Times(C6,Power(a,C3),Power(z,Times(C3,n)))),Power(Times(Power(z,Times(C4,n)),C10,Power(a,C4)),CN1)),Times(ZZ(63L),Plus(CN1,Times(a,Power(z,n))),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,C9,n)),C2,Power(a,QQ(9L,2L))),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
     // Hypergeometric2F1(1,1,1/2,z_):=-(1+(Sqrt(z)*ArcSin(Sqrt(z)))/Sqrt(1-z))/(-1+z)
     ISetDelayed(Hypergeometric2F1(C1,C1,C1D2,z_),
       Times(CN1,Plus(C1,Times(Sqrt(z),ArcSin(Sqrt(z)),Power(Subtract(C1,z),CN1D2))),Power(Plus(CN1,z),CN1))),
-    // Hypergeometric2F1(1,b_?(#1=!=1&&!(IntegerQ(#1)&&#1>2)&),2,z_):=-(-1+(1-z)^b+z)/((1-z)^b*(-1+b)*z)
+    // Hypergeometric2F1(1,b_?(#1=!=1&&!(IntegerQ(#1)&&#1>2)&),2,z_):=-(-1+(1-z)^b+z)/((1-z)^b*(-1+b)*z)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1,PatternTest(b_,Function(And(UnsameQ(Slot1,C1),Not(And(IntegerQ(Slot1),Greater(Slot1,C2)))))),C2,z_),
-      Times(CN1,Power(Times(Power(Subtract(C1,z),b),Plus(CN1,b),z),CN1),Plus(CN1,Power(Subtract(C1,z),b),z))),
-    // Hypergeometric2F1(1,2,3/2,a_.*z_.^n_.):=1/(2*(1-a*z^n))+ArcSin(Sqrt(a)*z^(n/2))/(z^(n/2)*2*Sqrt(a)*(1-a*z^n)^(3/2))
+      Condition(Times(CN1,Power(Times(Power(Subtract(C1,z),b),Plus(CN1,b),z),CN1),Plus(CN1,Power(Subtract(C1,z),b),z)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(1,2,3/2,a_.*z_.^n_.):=1/(2*(1-a*z^n))+ArcSin(Sqrt(a)*z^(n/2))/(z^(n/2)*2*Sqrt(a)*(1-a*z^n)^(3/2))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1,C2,C3D2,Times(a_DEFAULT,Power(z_DEFAULT,n_DEFAULT))),
-      Plus(Power(Times(C2,Plus(C1,Times(CN1,a,Power(z,n)))),CN1),Times(ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,n)),C2,Sqrt(a),Power(Plus(C1,Times(CN1,a,Power(z,n))),C3D2)),CN1)))),
-    // Hypergeometric2F1(1,2,5/2,z_):=(3*(-2*z+(2*Sqrt(z)*ArcSin(Sqrt(z)))/Sqrt(1-z)))/(4*z^2)
+      Condition(Plus(Power(Times(C2,Plus(C1,Times(CN1,a,Power(z,n)))),CN1),Times(ArcSin(Times(Sqrt(a),Power(z,Times(C1D2,n)))),Power(Times(Power(z,Times(C1D2,n)),C2,Sqrt(a),Power(Plus(C1,Times(CN1,a,Power(z,n))),C3D2)),CN1))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
+    // Hypergeometric2F1(1,2,5/2,z_):=(3*(-2*z+(2*Sqrt(z)*ArcSin(Sqrt(z)))/Sqrt(1-z)))/(4*z^2)/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1,C2,C5D2,z_),
-      Times(C3,Plus(Times(CN2,z),Times(C2,Sqrt(z),ArcSin(Sqrt(z)),Power(Subtract(C1,z),CN1D2))),Power(Times(C4,Sqr(z)),CN1))),
-    // Hypergeometric2F1(3/2,2,5/2,a_.*z_^n_.):=-3*(Sqrt(a)*z^(n/2)-ArcTanh(Sqrt(a)*z^(n/2))+a*z^n*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*3*n)*2*a^(3/2)*(-1+a*z^n))
+      Condition(Times(C3,Plus(Times(CN2,z),Times(C2,Sqrt(z),ArcSin(Sqrt(z)),Power(Subtract(C1,z),CN1D2))),Power(Times(C4,Sqr(z)),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+    // Hypergeometric2F1(3/2,2,5/2,a_.*z_^n_.):=-3*(Sqrt(a)*z^(n/2)-ArcTanh(Sqrt(a)*z^(n/2))+a*z^n*ArcTanh(Sqrt(a)*z^(n/2)))/(z^(1/2*3*n)*2*a^(3/2)*(-1+a*z^n))/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C3D2,C2,C5D2,Times(a_DEFAULT,Power(z_,n_DEFAULT))),
-      Times(CN1,Power(Times(Power(z,Times(C1D2,C3,n)),C2,Power(a,C3D2),Plus(CN1,Times(a,Power(z,n)))),CN1),C3,Plus(Times(Sqrt(a),Power(z,Times(C1D2,n))),Negate(ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n))))),Times(a,Power(z,n),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))))),
+      Condition(Times(CN1,Power(Times(Power(z,Times(C1D2,C3,n)),C2,Power(a,C3D2),Plus(CN1,Times(a,Power(z,n)))),CN1),C3,Plus(Times(Sqrt(a),Power(z,Times(C1D2,n))),Negate(ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n))))),Times(a,Power(z,n),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n))))))),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),
     // Hypergeometric2F1(m_Integer,n_Integer,2,1):=CatalanNumber(-n)/;n<0&&m==n+1
     ISetDelayed(Hypergeometric2F1($p(m, Integer),$p(n, Integer),C2,C1),
       Condition(CatalanNumber(Negate(n)),And(Less(n,C0),Equal(m,Plus(n,C1))))),

@@ -306,6 +306,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
           // a lower limit past 0 adds parameters: y^k/k!^2 from 2 is 1F2(1; 3, 3; y)
           return fromZero(term, var, from, engine);
         }
+        if (p == q + 1 && z.isOne() && result.isSpecialsFree()) {
+          // the partial sums converge too slowly to be compared with the result
+          return convergesAtOne(term, var, from, firstTerm, aList, bList, engine) ? result : F.NIL;
+        }
         if (!numericallyVerify(term, var, from, result, p <= q ? F.NIL : z, aList, bList,
             engine)) {
           return F.NIL;
@@ -314,6 +318,51 @@ public class Sum extends ListFunctions.Table implements SumRules {
       } catch (RuntimeException rex) {
         return F.NIL;
       }
+    }
+
+    /** The number of terms compared in {@link #convergesAtOne}. */
+    private static final int VERIFY_TERMS_AT_ONE = 24;
+
+    /**
+     * Whether the hypergeometric series with the numeric parameters <code>aList</code>,
+     * <code>bList</code> converges at <code>1</code> and, times <code>firstTerm</code>, has the
+     * terms of <code>Sum(term, {var, from, Infinity})</code>.
+     */
+    private static boolean convergesAtOne(IExpr term, ISymbol var, IExpr from, IExpr firstTerm,
+        IAST aList, IAST bList, EvalEngine engine) {
+      final org.hipparchus.complex.Complex[] a = numericValues(aList, F.CEmptyList, engine);
+      final org.hipparchus.complex.Complex[] b = numericValues(bList, F.CEmptyList, engine);
+      final int first = from.toIntDefault();
+      if (a == null || b == null || F.isNotPresent(first)) {
+        return false;
+      }
+      double excess = 0.0;
+      for (org.hipparchus.complex.Complex ai : a) {
+        excess -= ai.getReal();
+      }
+      for (org.hipparchus.complex.Complex bj : b) {
+        excess += bj.getReal();
+      }
+      if (!(excess > 1.0e-9)) {
+        return false;
+      }
+      org.hipparchus.complex.Complex expected = engine.evalQuiet(F.N(firstTerm)).evalfcNaN();
+      for (int n = 0; n < VERIFY_TERMS_AT_ONE; n++) {
+        final org.hipparchus.complex.Complex value =
+            engine.evalQuiet(F.N(F.xreplace(term, var, F.ZZ(first + n)))).evalfcNaN();
+        if (value.isNaN() || expected.isNaN()
+            || !(value.subtract(expected).norm() <= 1.0e-9 * expected.norm())) {
+          return false;
+        }
+        expected = expected.divide(n + 1.0);
+        for (org.hipparchus.complex.Complex ai : a) {
+          expected = expected.multiply(ai.add(n));
+        }
+        for (org.hipparchus.complex.Complex bj : b) {
+          expected = expected.divide(bj.add(n));
+        }
+      }
+      return true;
     }
 
     /** The largest lower limit {@link #fromZero} subtracts the terms below. */
@@ -588,6 +637,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
   /** The largest sum whose head terms are expanded against the sum from 1. */
   private static final int MAX_SPLIT_EXPAND_LEAVES = 200;
 
+  /** The largest power of a sum in the summand which is multiplied out. */
+  private static final int MAX_SPLIT_EXPAND_POWER = 8;
+
+  /** The largest number of terms of the multiplied out summand which are summed one by one. */
+  private static final int MAX_SPLIT_EXPAND_TERMS = 24;
+
   /** The largest step for which the root of unity filter is tried. */
   private static final int ROOT_FILTER_MAX_STEP = 12;
 
@@ -844,7 +899,55 @@ public class Sum extends ListFunctions.Table implements SumRules {
         return byFactorial;
       }
     }
-    return evaluateSum(preevaledSum, forcedMethod, engine);
+    final IExpr result = evaluateSum(preevaledSum, forcedMethod, engine);
+    if (forcedMethod == null
+        && (result.isNIL() || hasUnevaluatedSum(result, preevaledSum.arg1()))) {
+      final IExpr byTerms = sumOfExpandedTerms(preevaledSum, engine);
+      if (byTerms.isPresent()) {
+        return byTerms;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * A sum whose summand is a product or power which only splits into terms with a closed form if it
+   * is multiplied out, like <code>(3^k+2^k)/k!</code> or <code>(2^k+1)^2/5^k</code>.
+   *
+   * @param sum a sum without a closed form
+   * @return {@link F#NIL} if one of the terms has no finite closed form
+   */
+  private static @AllowNIL IExpr sumOfExpandedTerms(IAST sum, EvalEngine engine) {
+    final IExpr summand = sum.arg1();
+    if (!sum.isAST2() || !sum.arg2().isList() || !sum.arg2().first().isSymbol()
+        || !(summand.isTimes() || summand.isPower()) || hasNumericIterators(sum)
+        || summand.leafCount() > MAX_SPLIT_EXPAND_LEAVES) {
+      return F.NIL;
+    }
+    final IExpr k = sum.arg2().first();
+    // only a sum which depends on the index gives terms with sums of their own
+    if (!summand.has(x -> x.isPlus() && x.exists(term -> isExponentialIn(term, k)), false)
+        || summand.has(x -> x.isPower() && x.base().isPlus() && x.exponent().isInteger()
+            && !(x.exponent().toIntDefault() <= MAX_SPLIT_EXPAND_POWER), false)) {
+      return F.NIL;
+    }
+    final IExpr expanded = engine.evaluate(F.Expand(summand));
+    if (!expanded.isPlus() || expanded.argSize() > MAX_SPLIT_EXPAND_TERMS) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.PlusAlloc(expanded.argSize());
+    for (IExpr term : (IAST) expanded) {
+      if (!appendTermSum(result, term, sum, engine)) {
+        return F.NIL;
+      }
+    }
+    return engine.evaluate(result);
+  }
+
+  /** Whether <code>term</code> has a factor <code>a^(b*k+c)</code>. */
+  private static boolean isExponentialIn(IExpr term, IExpr k) {
+    return term.isPower() && term.base().isFree(k) && !term.exponent().isFree(k)
+        || term.isTimes() && ((IAST) term).exists(factor -> isExponentialIn(factor, k));
   }
 
   /**

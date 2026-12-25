@@ -683,7 +683,9 @@ public class PolynomialFunctions {
           }
         }
         ExpVectorSymbolic expArr = new ExpVectorSymbolic(exponents);
-        IExpr expr = F.evalExpandAll(ast.arg1(), engine).normal(false);
+        IExpr expr = F
+            .evalExpandAll(withCancelledPowers(ast.arg1(), listOfVariables, engine), engine)
+            .normal(false);
         IAST subst =
             Algebra.substituteVariablesInPolynomial(expr, listOfVariables, "§Coefficient", false);
         if (subst.isPresent()) {
@@ -1229,7 +1231,7 @@ public class PolynomialFunctions {
 
       IExpr expr = arg1.normal(false);
       if (expr.isAST() && !expr.isFree(x -> list.indexOf(x) > 0, true)) {
-        expr = F.evalExpandAll(expr, engine);
+        expr = F.evalExpandAll(withCancelledPowers(expr, list, engine), engine);
         // expr = engine.evaluate(expr.normal(false));
       }
       if (hasDegreeBeyondListSize(expr, list)) {
@@ -1363,6 +1365,61 @@ public class PolynomialFunctions {
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_3;
     }
+  }
+
+  /**
+   * Multiply the powers of a sum in the <code>variables</code> into a sibling sum with negative
+   * powers of the same sum: <code>(1-x)^(5/2)*(3/(1-x)^(3/2)+x/(1-x)^(5/2))</code> is
+   * <code>3*(1-x)+x</code>, a polynomial, but the powers would not cancel anymore once
+   * <code>(1-x)^(5/2)</code> is multiplied out.
+   *
+   * @return <code>expr</code> if there are no such factors
+   */
+  private static IExpr withCancelledPowers(IExpr expr, IAST variables, EvalEngine engine) {
+    if (expr.isPlus()) {
+      final IAST mapped = ((IAST) expr).map(t -> withCancelledPowers(t, variables, engine), 1);
+      return mapped.equals(expr) ? expr : engine.evaluate(mapped);
+    }
+    if (!expr.isTimes()) {
+      return expr;
+    }
+    final IAST times = (IAST) expr;
+    for (int i = 1; i < times.size(); i++) {
+      final IExpr sum = times.get(i);
+      if (!sum.isPlus()) {
+        continue;
+      }
+      final int position = times.indexOf(factor -> {
+        final IExpr base = factor.isPower() ? factor.base() : factor;
+        return factor != sum && base.isPlus()
+            && (!factor.isPower() || factor.exponent().isPositiveResult())
+            && !base.isFree(v -> variables.indexOf(v) > 0, true)
+            && ((IAST) sum).exists(term -> hasNegativePower(term, base));
+      });
+      if (position > 0) {
+        final IExpr power = times.get(position);
+        final IExpr product =
+            engine.evaluate(((IAST) sum).map(term -> F.Times(power, term), 1));
+        final IASTAppendable rest = F.TimesAlloc(times.argSize());
+        for (int j = 1; j < times.size(); j++) {
+          if (j != i && j != position) {
+            rest.append(times.get(j));
+          }
+        }
+        rest.append(product);
+        // one factor less which can cancel
+        return withCancelledPowers(engine.evaluate(rest.oneIdentity1()), variables, engine);
+      }
+    }
+    return expr;
+  }
+
+  /** Whether <code>term</code> has a factor <code>base^e</code> with a negative <code>e</code>. */
+  private static boolean hasNegativePower(IExpr term, IExpr base) {
+    if (term.isTimes()) {
+      return ((IAST) term).exists(factor -> hasNegativePower(factor, base));
+    }
+    return term.isPower() && term.base().equals(base) && term.exponent().isNegativeResult();
   }
 
   /**
@@ -2272,7 +2329,7 @@ public class PolynomialFunctions {
       Set<IExpr> collector = new TreeSet<IExpr>();
 
       // Prevent eager expansion of the polynomial to preserve grouped structural forms
-      IExpr expr = ast.arg1();
+      IExpr expr = withCancelledPowers(ast.arg1(), F.list(form), engine);
       IAST subst = Algebra.substituteVariablesInPolynomial(expr, F.list(form), "§Exponent", false);
 
       if (subst.isPresent()) {

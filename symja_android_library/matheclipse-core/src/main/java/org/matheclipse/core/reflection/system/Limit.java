@@ -368,7 +368,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     PLUS_POLYNOMIAL, PLUS_MAP, TIMES_LIMIT, POWER_LIMIT, PIECEWISE, DIRECTED_INFINITY, LHOSPITAL,
     RATIONAL_DEGREE, SUBSTITUTE_INFINITY, RECIPROCAL_ZERO, RULE_TABLE, OSC_ENVELOPE, RADICAL_RETRY,
     EI_NEAR_ZERO, ERFC_ASYMPTOTIC, DOMINANT_TERM, TOWER_DIFF, LEADING_LOG_GAMMA, STIRLING,
-    GAMMA_POLE_SHIFT, LEAK_GUARD, NESTED_INFINITY_REJECT, SERIES_RETRY, SERIES_FIRST,
+    GAMMA_POLE_SHIFT, DOMINANT_EXPONENTIAL, LEAK_GUARD, NESTED_INFINITY_REJECT,
+    SERIES_RETRY, SERIES_FIRST,
     // sign tiers, in the order LimitGruntz.signInf tries them
     SIGN_STRUCTURAL, SIGN_LIMIT, SIGN_INTERVAL, SIGN_EXP, SIGN_TIMES, SIGN_POWER,
     SIGN_SAMPLED_SHALLOW, SIGN_SAMPLED_DEEP, SIGN_LEADTERM, SIGN_DERIVATIVE, SIGN_UNDECIDED
@@ -625,6 +626,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (DEBUG) {
       System.out.println("Evaluating limit of " + evaledExpr + " as " + data.variable()
           + " approaches " + limitValue);
+    }
+
+    if (limitValue.isInfinity() && (evaledExpr.isTimes() || evaledExpr.isPower())) {
+      IExpr dominant = dominantExponentialLimit(evaledExpr, data, engine);
+      if (dominant.isPresent()) {
+        return hit(Strategy.DOMINANT_EXPONENTIAL, dominant);
+      }
     }
 
     // LEADING TERM FAST PATH.
@@ -3985,6 +3993,136 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return result;
     }
     return F.NIL;
+  }
+
+  /**
+   * At <code>Infinity</code>: the limit of a product whose factors are powers of sums with an
+   * exponential function of a negative base, like <code>3^(n+1)/(3^n+(-2)^n)</code>. Such a sum is
+   * asymptotically equal to its term of the largest absolute growth <code>r^n*n^d</code>.
+   *
+   * @return {@link F#NIL} if there is no such sum or the limit with the largest terms isn't found
+   */
+  private static @AllowNIL IExpr dominantExponentialLimit(IExpr expr, LimitData data,
+      EvalEngine engine) {
+    final ISymbol x = data.variable();
+    if (!expr.has(e -> isNegativeExponential(e, x), false)) {
+      return F.NIL;
+    }
+    final IAST factors = expr.isTimes() ? (IAST) expr : F.unaryAST1(S.Times, expr);
+    final IASTAppendable result = F.TimesAlloc(factors.argSize());
+    boolean changed = false;
+    for (IExpr factor : factors) {
+      final IExpr base = factor.isPower() ? factor.base() : factor;
+      final IExpr exponent = factor.isPower() ? factor.exponent() : F.C1;
+      if (base.isPlus() && !base.isFree(x) && exponent.isInteger()) {
+        final IExpr term = dominantExponentialTerm((IAST) base, x, engine);
+        if (term.isPresent()) {
+          result.append(F.Power(term, exponent));
+          changed = true;
+          continue;
+        }
+      }
+      result.append(factor);
+    }
+    if (!changed) {
+      return F.NIL;
+    }
+    final IExpr limit = evalLimitQuiet(engine.evalQuiet(result.oneIdentity1()), data);
+    return limit.isPresent() && limit.isFree(S.Limit) && limit.isIndeterminateFree()
+        && limit.isFree(x) ? limit : F.NIL;
+  }
+
+  /** Test for <code>c^(a*x+b)</code> with a negative number <code>c</code>. */
+  private static boolean isNegativeExponential(IExpr expr, IExpr x) {
+    return expr.isPower() && !expr.exponent().isFree(x) && expr.base().isNegativeResult()
+        && expr.base().isNumericFunction(true) && expr.exponent().linear(x) != null;
+  }
+
+  /**
+   * The term of <code>sum</code> with the largest growth <code>r^x*x^d</code> of its absolute value
+   * for <code>x-&gt;Infinity</code>.
+   *
+   * @return {@link F#NIL} if a term has another form or two terms can't be told apart
+   */
+  private static @AllowNIL IExpr dominantExponentialTerm(IAST sum, ISymbol x, EvalEngine engine) {
+    IExpr largest = F.NIL;
+    double[] largestGrowth = null;
+    boolean isUnique = false;
+    boolean hasNegativeBase = false;
+    for (IExpr term : sum) {
+      final double[] growth = exponentialGrowth(term, x);
+      if (growth == null) {
+        return F.NIL;
+      }
+      hasNegativeBase |= term.has(e -> isNegativeExponential(e, x), false);
+      if (largestGrowth == null) {
+        largest = term;
+        largestGrowth = growth;
+        isUnique = true;
+        continue;
+      }
+      double difference = growth[0] - largestGrowth[0];
+      if (Math.abs(difference) <= 1.0e-9 * (1.0 + Math.abs(growth[0]))) {
+        if (difference != 0.0) {
+          // the same rate or two rates which are too close: not decided
+          return F.NIL;
+        }
+        difference = growth[1] - largestGrowth[1];
+      }
+      if (difference > 0.0) {
+        largest = term;
+        largestGrowth = growth;
+        isUnique = true;
+      } else if (difference == 0.0) {
+        isUnique = false;
+      }
+    }
+    if (!isUnique || !hasNegativeBase) {
+      return F.NIL;
+    }
+    // a parameter in the coefficient may be zero
+    final IAST factors = largest.isTimes() ? (IAST) largest : F.unaryAST1(S.Times, largest);
+    return factors.forAll(e -> !e.isFree(x) || e.isNumericFunction(true) && !e.isZero()) //
+        ? largest
+        : F.NIL;
+  }
+
+  /**
+   * The pair <code>{Log(r), d}</code> for a product of constants, powers <code>c^(a*x+b)</code> of
+   * real numbers and real powers of polynomials in <code>x</code>, whose absolute value grows like
+   * <code>r^x*x^d</code>.
+   *
+   * @return <code>null</code> if <code>term</code> has another form
+   */
+  private static double[] exponentialGrowth(IExpr term, ISymbol x) {
+    double rate = 0.0;
+    double degree = 0.0;
+    final IAST factors = term.isTimes() ? (IAST) term : F.unaryAST1(S.Times, term);
+    for (IExpr factor : factors) {
+      if (factor.isFree(x)) {
+        continue;
+      }
+      final IExpr base = factor.isPower() ? factor.base() : factor;
+      final IExpr exponent = factor.isPower() ? factor.exponent() : F.C1;
+      if (base.isFree(x)) {
+        final IExpr[] linear = exponent.linear(x);
+        if (linear == null || !linear[1].isReal() || !base.isNumericFunction(true)
+            || !base.isRealResult() || base.isZero()) {
+          return null;
+        }
+        rate += linear[1].evalf() * Math.log(Math.abs(base.evalf()));
+      } else if (exponent.isReal() && base.isPolynomial(x)) {
+        final int polynomialDegree =
+            EvalEngine.get().evalQuiet(F.Exponent(base, x)).toIntDefault();
+        if (F.isNotPresent(polynomialDegree) || polynomialDegree < 1) {
+          return null;
+        }
+        degree += polynomialDegree * exponent.evalf();
+      } else {
+        return null;
+      }
+    }
+    return Double.isFinite(rate) && Double.isFinite(degree) ? new double[] {rate, degree} : null;
   }
 
   /**

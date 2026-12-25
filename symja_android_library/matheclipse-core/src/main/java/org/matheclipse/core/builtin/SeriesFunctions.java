@@ -5017,6 +5017,10 @@ public class SeriesFunctions {
         if (expandedCoeff.isPresent()) {
           return expandedCoeff;
         }
+        IExpr trigCoeff = trigProductCoefficient(function, x, x0, n, engine);
+        if (trigCoeff.isPresent()) {
+          return trigCoeff;
+        }
       }
 
       // --- Series Multiplication (Cauchy Product) Fast-Path ---
@@ -5248,6 +5252,86 @@ public class SeriesFunctions {
     }
 
     /**
+     * The coefficient of <code>(x-x0)^n</code> for a symbolic <code>n</code> in a product of
+     * sines, cosines, exponential functions with linear arguments and powers of <code>x</code>,
+     * like <code>Sin(x)^2</code> or <code>E^(2*x)*Cosh(3*x)</code>, from the ones of the sum which
+     * is equal to it.
+     *
+     * @return {@link F#NIL} if the function has another form or the coefficient of a term isn't
+     *         known
+     */
+    private static @AllowNIL IExpr trigProductCoefficient(IExpr function, IExpr x, IExpr x0,
+        IExpr n, EvalEngine engine) {
+      if (!function.isTimes() && !function.isPower()) {
+        return F.NIL;
+      }
+      final IAST factors = function.isTimes() ? (IAST) function : F.unaryAST1(S.Times, function);
+      int trigDegree = 0;
+      boolean isTrigOnly = true;
+      boolean hasExponential = false;
+      for (IExpr factor : factors) {
+        if (factor.isFree(x)) {
+          continue;
+        }
+        final boolean isPower = factor.isPower() && factor.exponent().isInteger();
+        final IExpr base = isPower ? factor.base() : factor;
+        if (base.isAST1() && (base.isSin() || base.isCos() || base.isSinh() || base.isCosh())
+            && base.first().linear(x) != null) {
+          final int degree = isPower ? factor.exponent().toIntDefault() : 1;
+          if (degree < 1 || degree > MAX_EXPANDED_TERMS) {
+            return F.NIL;
+          }
+          trigDegree += degree;
+          continue;
+        }
+        isTrigOnly = false;
+        if (base.equals(x)) {
+          continue;
+        }
+        if (!factor.isPower() || !factor.base().isFree(x) || factor.exponent().linear(x) == null) {
+          return F.NIL;
+        }
+        hasExponential = true;
+      }
+      if (trigDegree == 0 || trigDegree > MAX_EXPANDED_TERMS
+          // nothing to expand in x^k*Sin(x)
+          || trigDegree == 1 && !hasExponential) {
+        return F.NIL;
+      }
+      final boolean isReduced = isTrigOnly;
+      return TimeLimits.callOrNil(engine, () -> {
+        if (isReduced) {
+          // the multiple angles have real coefficients
+          final IExpr reduced = engine.evaluate(F.TrigReduce(function));
+          final IExpr coefficient = coefficientOfSum(reduced, x, x0, n, engine);
+          if (coefficient.isPresent()) {
+            return coefficient;
+          }
+        }
+        return coefficientOfSum(engine.evaluate(F.Expand(F.TrigToExp(function))), x, x0, n, engine);
+      }, MachineProfile.millis(SYMBOLIC_COEFFICIENT_MILLIS));
+    }
+
+    /** The coefficient in the sum <code>sum</code> or {@link F#NIL} if it isn't known. */
+    private static @AllowNIL IExpr coefficientOfSum(IExpr sum, IExpr x, IExpr x0, IExpr n,
+        EvalEngine engine) {
+      if (sum.has(y -> y.isTimes() && ((IAST) y).count(z -> z.isPlus() && !z.isFree(x)) > 0,
+          false)) {
+        sum = engine.evaluate(F.Expand(sum));
+      }
+      if (!sum.isPlus()) {
+        final IExpr single = sum;
+        if (sum.has(y -> y.isTimes() && ((IAST) y).count(z -> z.isAST1() && !z.isFree(x)) > 1
+            || y.isPower() && y.base().isAST1() && !y.base().isFree(x), false)
+            || single.isFree(x)) {
+          return F.NIL;
+        }
+      }
+      final IExpr coefficient = engine.evaluate(F.SeriesCoefficient(sum, F.List(x, x0, n)));
+      return coefficient.isFree(S.SeriesCoefficient, true) ? coefficient : F.NIL;
+    }
+
+    /**
      * A bound for the number of terms of the expanded <code>expr</code>, at most
      * {@link Long#MAX_VALUE}.
      */
@@ -5456,9 +5540,16 @@ public class SeriesFunctions {
         for (IAST range : ranges.headMap(k, true).values()) {
           value.append(F.subst(range, n, F.ZZ(k)));
         }
-        final IExpr coefficient = engine.evalQuiet(value);
+        IExpr coefficient = engine.evalQuiet(value);
         if (!coefficient.isSpecialsFree()) {
           return F.NIL;
+        }
+        if (coefficient.isPlus() && coefficient.isNumericFunction()) {
+          // (3+Sqrt(2))*(1-Sqrt(2))+... of a sum of powers of conjugate radicals
+          final IExpr expanded = engine.evalQuiet(F.Expand(coefficient));
+          if (expanded.leafCount() < coefficient.leafCount()) {
+            coefficient = expanded;
+          }
         }
         if (k > last || !coefficient.isZero()) {
           cases.append(F.list(coefficient, F.Equal(n, F.ZZ(k))));
@@ -5629,6 +5720,14 @@ public class SeriesFunctions {
                 }
               }
 
+              if (!n.isNumber()) {
+                final IExpr quadratic =
+                    quadraticTermCoefficient(funcToExpand, x, F.C0, n, engine);
+                if (quadratic.isPresent()) {
+                  return quadratic;
+                }
+              }
+
               // Only generate explicit DifferenceRoot if 'n' is symbolic
               if (!n.isNumber()) {
                 int d = denCoeffs.argSize() - 1; // degree of denominator
@@ -5710,50 +5809,21 @@ public class SeriesFunctions {
       IExpr apart = engine.evaluate(F.Apart(function, x));
 
       if (apart.isPlus()) {
-        IAST apartPlus = (IAST) apart;
-        Map<IExpr, IASTAppendable> condMap = new HashMap<IExpr, IASTAppendable>();
-        boolean canMerge = true;
-        IASTAppendable fallbackSum = F.PlusAlloc(apartPlus.argSize());
-
-        for (int i = 1; i <= apartPlus.argSize(); i++) {
-          IExpr termCoeff = rationalTermCoefficient(apartPlus.get(i), x, x0, n, engine);
-          if (!termCoeff.isPresent()) {
+        final IAST apartPlus = (IAST) apart;
+        final IASTAppendable sum = F.PlusAlloc(apartPlus.argSize());
+        for (IExpr term : apartPlus) {
+          IExpr termCoeff = rationalTermCoefficient(term, x, x0, n, engine);
+          if (termCoeff.isNIL() && !n.isNumber()) {
+            termCoeff = quadraticTermCoefficient(term, x, x0, n, engine);
+          }
+          if (termCoeff.isNIL()) {
             return F.NIL;
           }
-          fallbackSum.append(termCoeff);
-
-          if (canMerge && termCoeff.isAST(S.Piecewise, 3)) {
-            IAST pw = (IAST) termCoeff;
-            if (pw.arg1().isList1() && pw.arg1().first().isList2() && pw.arg2().isZero()) {
-              IAST rule = (IAST) pw.arg1().first();
-              IExpr val = rule.arg1();
-              IExpr cond = rule.arg2();
-
-              IASTAppendable sumForCond = condMap.get(cond);
-              if (sumForCond == null) {
-                sumForCond = F.PlusAlloc();
-                condMap.put(cond, sumForCond);
-              }
-              sumForCond.append(val);
-            } else {
-              canMerge = false;
-            }
-          } else {
-            canMerge = false;
-          }
+          sum.append(termCoeff);
         }
-
-        if (canMerge) {
-          IASTAppendable mergedRules = F.ListAlloc(condMap.size());
-          for (Map.Entry<IExpr, IASTAppendable> entry : condMap.entrySet()) {
-            IExpr cond = entry.getKey();
-            IExpr mergedVal = engine.evaluate(entry.getValue().oneIdentity1());
-            mergedRules.append(F.List(mergedVal, cond));
-          }
-          return F.Piecewise(mergedRules, F.C0);
-        }
-
-        return engine.evaluate(fallbackSum);
+        final IExpr coefficient = engine.evaluate(sum);
+        // the conditions n==0 and n>=0 of a constant and a geometric series aren't disjoint
+        return n.isNumber() ? coefficient : withMergedPiecewise(coefficient, n, engine);
       } else {
         return rationalTermCoefficient(apart, x, x0, n, engine);
       }
@@ -5844,8 +5914,77 @@ public class SeriesFunctions {
         return F.Piecewise(F.list(F.list(engine.evaluate(F.Times(c, core)), F.Equal(n, F.C0))),
             F.C0);
       }
+      if (x0.isZero() && (core.equals(x) || core.isPower() && core.base().equals(x)
+          && core.exponent().isInteger() && core.exponent().isPositive())) {
+        // a term of the polynomial part
+        final IExpr degree = core.equals(x) ? F.C1 : core.exponent();
+        return F.Piecewise(F.list(F.list(c, F.Equal(n, degree))), F.C0);
+      }
 
       return F.NIL;
+    }
+
+    /**
+     * The coefficient of <code>(x-x0)^n</code> for a symbolic <code>n</code> in
+     * <code>(p0+p1*x)/(e0+e1*x+e2*x^2)</code> with rational coefficients, whose denominator has no
+     * rational roots, as a combination of the <code>n</code>-th powers of the inverse roots.
+     *
+     * @return {@link F#NIL} if <code>function</code> has another form
+     */
+    private static @AllowNIL IExpr quadraticTermCoefficient(IExpr function, IExpr x, IExpr x0,
+        IExpr n, EvalEngine engine) {
+      if (x0.isDirectedInfinity()) {
+        return F.NIL;
+      }
+      final IExpr shifted = engine.evaluate(
+          F.Together(x0.isZero() ? function : F.subst(function, x, F.Plus(x, x0))));
+      final IExpr numerator = engine.evaluate(F.Numerator(shifted));
+      final IExpr denominator = engine.evaluate(F.Denominator(shifted));
+      if (!numerator.isPolynomial(x) || !denominator.isPolynomial(x)) {
+        return F.NIL;
+      }
+      final IAST p = ASTSeriesData.coefficientList(engine.evaluate(F.Expand(numerator)), F.List(x));
+      final IAST e =
+          ASTSeriesData.coefficientList(engine.evaluate(F.Expand(denominator)), F.List(x));
+      if (!p.isList() || p.argSize() < 1 || p.argSize() > 2 || !e.isList() || e.argSize() != 3
+          || e.arg1().isZero() || !p.forAll(y -> y.isRational())
+          || !e.forAll(y -> y.isRational())) {
+        return F.NIL;
+      }
+      // y(n) == a*y(n-1) - b*y(n-2)
+      final IRational e0 = (IRational) e.arg1();
+      final IRational a = ((IRational) e.arg2()).divideBy(e0).negate();
+      final IRational b = ((IRational) e.arg3()).divideBy(e0);
+      final IRational p0 = ((IRational) p.arg1()).divideBy(e0);
+      final IRational p1 = p.argSize() == 2 ? ((IRational) p.arg2()).divideBy(e0) : F.C0;
+      final IRational discriminant = a.multiply(a).subtract(b.multiply(F.C4));
+      final IExpr root = engine.evaluate(F.Sqrt(discriminant));
+      if (discriminant.isZero() || root.isRational()) {
+        return F.NIL;
+      }
+      final IExpr value;
+      if (a.isOne() && b.isMinusOne()) {
+        value = F.Plus(F.Times(p0, F.Fibonacci(F.Plus(n, F.C1))), F.Times(p1, F.Fibonacci(n)));
+      } else {
+        final IExpr scale = engine.evaluate(F.Sqrt(b));
+        if (discriminant.isNegative() && scale.isRational()) {
+          final IExpr t = engine.evaluate(F.Divide(a, F.Times(F.C2, scale)));
+          value = F.Times(F.Power(scale, n),
+              F.Plus(F.Times(p0, F.ChebyshevU(n, t)), F.Times(p1, F.Power(scale, F.CN1),
+                  F.ChebyshevU(F.Subtract(n, F.C1), t))));
+        } else {
+          // c1*r1^n+c2*r2^n with r=(a+-root)/2, c=p0/2+-(p0*a/2+p1)/root
+          final IExpr half = F.Times(F.C1D2, p0);
+          final IExpr factor =
+              F.Times(p0.multiply(a).multiply(F.C1D2).add(p1), F.Power(root, F.CN1));
+          value = F.Plus(
+              F.Times(F.Plus(half, factor),
+                  F.Power(F.Expand(F.Times(F.C1D2, F.Plus(a, root))), n)),
+              F.Times(F.Subtract(half, factor),
+                  F.Power(F.Expand(F.Times(F.C1D2, F.Subtract(a, root))), n)));
+        }
+      }
+      return F.Piecewise(F.list(F.list(engine.evaluate(value), F.GreaterEqual(n, F.C0))), F.C0);
     }
 
     private static @AllowNIL IExpr compositeSeriesCoefficient(IExpr function, IExpr x, IExpr x0, IExpr n,

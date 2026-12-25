@@ -135,7 +135,8 @@ public class AssociationFunctions {
         if (symbolValue.isAssociation()) {
           if (value.isRuleAST() || value.isListOfRules() || value.isAssociation()) {
             IAssociation result = ((IAssociation) symbolValue); // .copy();
-            result.appendRules((IAST) value);
+            EvalEngine.get().changeRules(result, (IAST) value,
+                () -> result.appendRules((IAST) value));
             return result;
           } else {
             // The argument is not a rule or a list of rules.
@@ -416,8 +417,9 @@ public class AssociationFunctions {
         // `a[k] := v` keeps v unevaluated until the key is read, the same way `f[x] := v` does.
         // Storing it eagerly made `a[\"Self\"] := a` an association that contains itself, and
         // evaluating that never ends.
-        result.appendRule(builtinSymbol == S.SetDelayed ? F.RuleDelayed(key, value)
-            : F.Rule(key, value));
+        final IAST rule =
+            builtinSymbol == S.SetDelayed ? F.RuleDelayed(key, value) : F.Rule(key, value);
+        engine.changeRules(result, rule, () -> result.appendRule(rule));
         return result;
       }
       final int index = assoc.getRulePosition(key);
@@ -436,7 +438,8 @@ public class AssociationFunctions {
         return F.NIL;
       }
       IAssociation result = assoc.copy();
-      result.setValue(index, temp);
+      final IAST rule = assoc.getRule(index).setAtCopy(2, temp);
+      engine.changeRules(result, rule, () -> result.appendRule(rule));
       return result;
     }
   }

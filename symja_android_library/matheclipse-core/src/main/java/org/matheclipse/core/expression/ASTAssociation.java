@@ -4,10 +4,14 @@ import java.io.IOException;
 import java.io.ObjectInput;
 import java.io.ObjectOutput;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.function.ObjIntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -26,8 +30,9 @@ import org.matheclipse.core.patternmatching.PatternMatcher;
 import org.matheclipse.core.visit.IVisitor;
 import org.matheclipse.core.visit.IVisitorBoolean;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
-import org.organicdesign.fp.StaticImports;
+import org.organicdesign.fp.collections.ImMap;
 import org.organicdesign.fp.collections.MutMap;
+import org.organicdesign.fp.collections.PersistentHashMap;
 import org.organicdesign.fp.collections.RrbTree;
 import org.organicdesign.fp.collections.UnmodIterator;
 import org.organicdesign.fp.collections.UnmodListIterator;
@@ -37,23 +42,27 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
 
   /**
    * Map the <code>IExpr()</code> keys to the index of the values in this AST, or <code>null</code>
-   * in a copy which has not looked up a key yet. Read it through {@link #keyMap()}.
+   * if the index has to be built from the rules. Read it through {@link #keyMap()}.
    * <p>
-   * Volatile, because the index of a copy is built by whichever thread asks first.
+   * The map is persistent, so that a copy shares it: a change makes a new map, which has most of
+   * its nodes in common with the old one. Assigning a new key to a copy costs the same whatever the
+   * number of keys is, and so does a loop of <code>s(k)=v</code> for each step.
+   * <p>
+   * Volatile, because a missing index is built by whichever thread asks first.
    */
-  private transient volatile MutMap<IExpr, Integer> keyToIndexMap;
+  private transient volatile ImMap<IExpr, Integer> keyToIndexMap;
 
   /** Public no-arg constructor needed for serialization. */
   public ASTAssociation() {
     super(10, false);
-    keyToIndexMap = StaticImports.mutableMap();
     append(S.Association);
+    keyToIndexMap = PersistentHashMap.empty();
   }
 
   public ASTAssociation(int capacity) {
     super(capacity, false);
-    keyToIndexMap = StaticImports.mutableMap();
     append(S.Association);
+    keyToIndexMap = PersistentHashMap.empty();
   }
 
   /**
@@ -63,8 +72,8 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
    */
   /* package private */ ASTAssociation(IAST listOfRules) {
     super(listOfRules.size(), false);
-    keyToIndexMap = StaticImports.mutableMap();
     append(S.Association);
+    keyToIndexMap = PersistentHashMap.empty();
 
     appendRules(listOfRules);
   }
@@ -123,9 +132,14 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
     return F.CEmptyString.compareTo(rhsExpr) > 0 ? 1 : -1;
   }
 
+  /**
+   * Append a rule whose key may be in this association already. {@link #appendRule(IExpr)} replaces
+   * the value of such a key.
+   */
   @Override
   public boolean append(IExpr expr) throws ArgumentTypeException {
     if (expr.isRuleAST() || size() == 0) {
+      keyToIndexMap = null;
       return super.append(expr);
     }
     // The argument `1` is not a rule or a list of rules.
@@ -144,8 +158,7 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
       final int index = size();
       final int value = getRulePosition(rule.first());
       if (value == 0) {
-        append(rule);
-        keyMap().assoc(rule.first(), index);
+        appendNewKey(rule, index);
       } else {
         set(value, rule);
       }
@@ -154,6 +167,13 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
     } else {
       throw new ArgumentTypeException("rule expression expected instead of " + rule.toString());
     }
+  }
+
+  /** Append a rule whose key isn't in this association at the position <code>index</code>. */
+  private void appendNewKey(IExpr rule, int index) {
+    final ImMap<IExpr, Integer> map = keyMap();
+    super.append(rule);
+    keyToIndexMap = map.assoc(rule.first(), index);
   }
 
   private static final int appendRule(ASTAssociation assoc, int index, IAST rule) {
@@ -170,21 +190,22 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
   }
 
   /**
-   * The index from the keys to the positions of their rules. {@link #copy()} leaves it out, so
-   * that a copy which is only read by position - or not read at all - costs nothing more than the
-   * shared tree; this builds it from the rules the first time a key is asked for.
+   * The index from the keys to the positions of their rules. It is built from the rules, if a
+   * method which changed them in an arbitrary way has dropped it.
    * <p>
    * A method which changes the rules and then corrects the index has to call this <b>before</b>
-   * the change: an index built afterwards is already the corrected one.
+   * the change: an index built afterwards is already the corrected one. A method which doesn't
+   * correct the index has to set it to <code>null</code>.
    */
-  private MutMap<IExpr, Integer> keyMap() {
-    MutMap<IExpr, Integer> map = keyToIndexMap;
+  private ImMap<IExpr, Integer> keyMap() {
+    ImMap<IExpr, Integer> map = keyToIndexMap;
     if (map == null) {
-      map = StaticImports.mutableMap();
+      MutMap<IExpr, Integer> mutable = PersistentHashMap.emptyMutable();
       final int size = size();
       for (int i = 1; i < size; i++) {
-        map.assoc(super.get(i).first(), i);
+        mutable = mutable.assoc(super.get(i).first(), i);
       }
+      map = mutable.immutable();
       keyToIndexMap = map;
     }
     return map;
@@ -276,10 +297,8 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
 
   @Override
   public ASTAssociation clone() {
-    ASTAssociation result = (ASTAssociation) super.clone();
-    // not shared, for the reason given in copy()
-    result.keyToIndexMap = null;
-    return result;
+    // the key index is shared like in copy()
+    return (ASTAssociation) super.clone();
   }
 
   @Override
@@ -287,14 +306,13 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
     ASTAssociation ast = new ASTAssociation();
     ast.rrbTree = shallowCopy(rrbTree);
     ast.hashValue = 0;
-    // The key index cannot be shared the way the tree is: MutMap is a Clojure style transient
-    // whose immutable() hands over its edit token, so immutable().mutable() would invalidate the
-    // map this association keeps. ASTRRBTree#shallowCopy is safe only because MutRrbt has no such
-    // token - its nodes are final and its immutable() does not touch the source. So the copy
-    // starts without an index and builds its own when a key is looked up, see keyMap(). A copy
-    // which is handed out as a value and never asked for a key - what AssociateTo returns in a
-    // loop - then costs the same whatever its size.
-    ast.keyToIndexMap = null;
+    // persistent, a change of one of the two associations makes a new index for that one
+    ast.keyToIndexMap = keyToIndexMap;
+    // the same rules evaluate to the same: a copy of a fixed point of the evaluation is one, until
+    // it is changed. The stamp says if the variables are valid, so it is read first
+    final long stamp = fEvalEpoch;
+    ast.setStampedVariables(getStampedVariables());
+    ast.fEvalEpoch = stamp;
     return ast;
   }
 
@@ -866,7 +884,7 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
   @Override
   public IAST matrixOrList() {
 
-    final MutMap<IExpr, Integer> keyToIndexMap = keyMap();
+    final ImMap<IExpr, Integer> keyToIndexMap = keyMap();
     boolean numericKeys = true;
     try {
       UnmodIterator<UnEntry<IExpr, Integer>> iterator = keyToIndexMap.iterator();
@@ -951,18 +969,19 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
    */
   private void insertAt(int position, IExpr rule) {
     // before the rule goes in, see keyMap()
-    final MutMap<IExpr, Integer> keyToIndexMap = keyMap();
+    final ImMap<IExpr, Integer> oldIndex = keyMap();
     rrbTree.insert(position, rule);
     argumentsChanged();
-    UnmodIterator<UnEntry<IExpr, Integer>> iterator = keyToIndexMap.iterator();
+    MutMap<IExpr, Integer> index = oldIndex.mutable();
+    UnmodIterator<UnEntry<IExpr, Integer>> iterator = oldIndex.iterator();
     while (iterator.hasNext()) {
       UnEntry<IExpr, Integer> element = iterator.next();
       int indx = element.getValue();
       if (indx >= position) {
-        keyToIndexMap.assoc(element.getKey(), indx + 1);
+        index = index.assoc(element.getKey(), indx + 1);
       }
     }
-    keyToIndexMap.assoc(rule.first(), 1);
+    keyToIndexMap = index.assoc(rule.first(), position).immutable();
   }
 
   @Override
@@ -971,8 +990,7 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
       int valueIndex = getRulePosition(rule.first());
       if (valueIndex == 0) {
         final int index = size();
-        append(rule.setAtClone(2, F.List(rule.second())));
-        keyMap().assoc(rule.first(), index);
+        appendNewKey(rule.setAtClone(2, F.List(rule.second())), index);
       } else {
         IExpr value = getValue(valueIndex);
         IASTMutable newRule = rule.copy();
@@ -1036,16 +1054,84 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
     keyToIndexMap = null;
   }
 
+  // the following methods change the rules without looking at their keys
+
+  @Override
+  public boolean appendAll(Collection<? extends IExpr> collection) {
+    keyToIndexMap = null;
+    return super.appendAll(collection);
+  }
+
+  @Override
+  public boolean appendAll(Map<? extends IExpr, ? extends IExpr> map) {
+    keyToIndexMap = null;
+    return super.appendAll(map);
+  }
+
+  @Override
+  public boolean appendAll(IAST ast, int startPosition, int endPosition) {
+    keyToIndexMap = null;
+    return super.appendAll(ast, startPosition, endPosition);
+  }
+
+  @Override
+  public boolean appendAll(int location, Collection<? extends IExpr> collection) {
+    keyToIndexMap = null;
+    return super.appendAll(location, collection);
+  }
+
+  @Override
+  public boolean appendAll(List<? extends IExpr> list, int startPosition, int endPosition) {
+    keyToIndexMap = null;
+    return super.appendAll(list, startPosition, endPosition);
+  }
+
+  @Override
+  public boolean appendAll(IExpr[] args, int startPosition, int endPosition) {
+    keyToIndexMap = null;
+    return super.appendAll(args, startPosition, endPosition);
+  }
+
+  @Override
+  public boolean appendArgs(IAST ast, int untilPosition) {
+    keyToIndexMap = null;
+    return super.appendArgs(ast, untilPosition);
+  }
+
+  @Override
+  public IASTAppendable appendArgs(int start, int end, IntFunction<IExpr> function) {
+    keyToIndexMap = null;
+    return super.appendArgs(start, end, function);
+  }
+
+  @Override
+  public void clear() {
+    keyToIndexMap = null;
+    super.clear();
+  }
+
+  @Override
+  public void removeRange(int start, int end) {
+    keyToIndexMap = null;
+    super.removeRange(start, end);
+  }
+
+  @Override
+  public void sortInplace(Comparator<IExpr> comparator) {
+    super.sortInplace(comparator);
+    keyToIndexMap = null;
+  }
+
   @Override
   public IExpr remove(int location) throws IndexOutOfBoundsException {
     hashValue = 0;
     // before the rule goes out, see keyMap()
-    final MutMap<IExpr, Integer> keyToIndexMap = keyMap();
+    final ImMap<IExpr, Integer> oldIndex = keyMap();
     // throws IndexOutOfBoundsException
     IExpr result = super.remove(location);
     IExpr removedKey = result.first();
-    MutMap<IExpr, Integer> mutable = keyToIndexMap.toMutMap(x -> x).without(removedKey);
-    UnmodIterator<UnEntry<IExpr, Integer>> iterator = keyToIndexMap.iterator();
+    MutMap<IExpr, Integer> mutable = oldIndex.mutable().without(removedKey);
+    UnmodIterator<UnEntry<IExpr, Integer>> iterator = oldIndex.iterator();
     while (iterator.hasNext()) {
       UnEntry<IExpr, Integer> element = iterator.next();
       // the old map still holds the removed key, at 'location' itself; renumbering it put it back
@@ -1058,7 +1144,7 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
         mutable = mutable.assoc(element.getKey(), indx - 1);
       }
     }
-    this.keyToIndexMap = mutable;
+    keyToIndexMap = mutable.immutable();
     return result;
   }
 
@@ -1153,7 +1239,7 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
     if (location > 0) {
       if (rule.isRuleAST()) {
         final IAST oldRule = getRule(location);
-        MutMap<IExpr, Integer> map = keyMap();
+        ImMap<IExpr, Integer> map = keyMap();
         if (oldRule.isPresent()) {
           map = map.without(oldRule.first());
         }
@@ -1178,10 +1264,7 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
   public IExpr setValue(final int location, final IExpr value) {
     if (location > 0) {
       final IAST oldRule = getRule(location);
-      MutMap<IExpr, Integer> mutable = keyMap().toMutMap(x -> x);
-      // mutable.without(oldRule.first());
-      mutable = mutable.assoc(oldRule.first(), location);
-      keyToIndexMap = mutable;
+      // the key and its position stay
       return super.set(location, oldRule.setAtCopy(2, value));
     }
     // set header
@@ -1206,24 +1289,10 @@ public final class ASTAssociation extends ASTRRBTree implements IAssociation {
       comparator = (i, j) -> comp.compare(getValue(i), getValue(j));
     }
     Collections.sort(indices, comparator);
-    ASTAssociation result = copy();
-    final MutMap<IExpr, Integer> keyToIndexMap = keyMap();
-    MutMap<IExpr, Integer> mutable = keyToIndexMap.toMutMap(x -> x);
-    UnmodIterator<UnEntry<IExpr, Integer>> iterator = keyToIndexMap.iterator();
-    while (iterator.hasNext()) {
-      UnEntry<IExpr, Integer> element = iterator.next();
-      int indx = element.getValue();
-      for (int i = 0; i < indices.size(); i++) {
-        if (indices.getInt(i) == indx) {
-          indx = i + 1;
-          break;
-        }
-      }
-      int newValue = indices.getInt(indx - 1);
-      result.set(indx, getRule(newValue));
-      mutable = mutable.assoc(element.getKey(), indx);
+    final ASTAssociation result = new ASTAssociation(size());
+    for (int i = 0; i < indices.size(); i++) {
+      result.appendRule(getRule(indices.getInt(i)));
     }
-    result.keyToIndexMap = mutable;
     return result;
   }
 

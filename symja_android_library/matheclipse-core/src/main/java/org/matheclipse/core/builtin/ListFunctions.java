@@ -1019,11 +1019,13 @@ public final class ListFunctions {
       if (symbolValue.isAssociation()) {
         if (value.isRuleAST() || value.isListOfRules() || value.isAssociation()) {
           IAssociation result = ((IAssociation) symbolValue);
-          if (prepend) {
-            result.prependRules((IAST) value);
-          } else {
-            result.appendRules((IAST) value);
-          }
+          EvalEngine.get().changeRules(result, (IAST) value, () -> {
+            if (prepend) {
+              result.prependRules((IAST) value);
+            } else {
+              result.appendRules((IAST) value);
+            }
+          });
           return result;
         } else {
           // The argument is not a rule or a list of rules.

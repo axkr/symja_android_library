@@ -799,11 +799,15 @@ public final class IndexedSumSeries {
     if (!product.arg2().isList3()) {
       return null;
     }
+    if (!((IAST) product.arg2()).arg2().isInteger()) {
+      final IAST shifted = fromZero(product);
+      return shifted.isPresent() ? splitProduct(shifted) : null;
+    }
     IAST iterator = (IAST) product.arg2();
     IExpr index = iterator.arg1();
     IExpr j0 = iterator.arg2();
     if (!(index instanceof ISymbol) || index.isBuiltInSymbol() || index.equals(x) || index.equals(k)
-        || !j0.isInteger() || !iterator.arg3().isFree(x)) {
+        || !iterator.arg3().isFree(x)) {
       return null;
     }
     final boolean infinite = iterator.arg3().isInfinity();
@@ -844,6 +848,28 @@ public final class IndexedSumSeries {
   }
 
   /**
+   * An inner sum or product <code>{j, j0, m}</code> whose range starts at a polynomial
+   * <code>j0</code> in the index {@link #k}, like <code>Product(1-x^j, {j, k+1, Infinity})</code>,
+   * with the range <code>{j, 0, m-j0}</code>.
+   *
+   * @return {@link F#NIL} if <code>j0</code> isn't such a polynomial
+   */
+  private @AllowNIL IAST fromZero(IAST sumOrProduct) {
+    final IAST iterator = (IAST) sumOrProduct.arg2();
+    final IExpr j0 = iterator.arg2();
+    if (j0.isFree(k) || !isIntegerPolynomial(j0) || !iterator.arg1().isSymbol()
+        || iterator.arg1().isBuiltInSymbol()) {
+      return F.NIL;
+    }
+    // a new symbol without a value, the index may have one
+    final ISymbol j = F.Dummy("j");
+    final IExpr upper = iterator.arg3().isInfinity() ? F.CInfinity
+        : engine.evaluate(F.Expand(F.Subtract(iterator.arg3(), j0)));
+    return F.binaryAST2(sumOrProduct.head(),
+        F.subst(sumOrProduct.arg1(), iterator.arg1(), F.Plus(j, j0)), F.list(j, F.C0, upper));
+  }
+
+  /**
    * <code>Sum(f, {j, j0, Infinity})</code> whose terms vanish at <code>x = 0</code> from some index
    * on and have an order which grows with <code>j</code>: the terms before that index are split one
    * by one.
@@ -853,11 +879,15 @@ public final class IndexedSumSeries {
     if (!sum.arg2().isList3()) {
       return null;
     }
+    if (!((IAST) sum.arg2()).arg2().isInteger()) {
+      final IAST shifted = fromZero(sum);
+      return shifted.isPresent() ? splitSum(shifted) : null;
+    }
     IAST iterator = (IAST) sum.arg2();
     IExpr index = iterator.arg1();
     IExpr j0 = iterator.arg2();
     if (!(index instanceof ISymbol) || index.isBuiltInSymbol() || index.equals(x) || index.equals(k)
-        || !j0.isInteger() || !iterator.arg3().isInfinity()) {
+        || !iterator.arg3().isInfinity()) {
       return null;
     }
     long jFrom = j0.toLongDefault();

@@ -58,6 +58,7 @@ import org.matheclipse.core.eval.interfaces.ISetValueEvaluator;
 import org.matheclipse.core.eval.steps.StepLevel;
 import org.matheclipse.core.eval.util.AwtSupport;
 import org.matheclipse.core.eval.util.IAssumptions;
+import org.matheclipse.core.expression.ASTAssociation;
 import org.matheclipse.core.expression.AbstractAST;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
@@ -4493,6 +4494,70 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Add <code>rules</code> to <code>association</code>, or replace the values of its keys, with
+   * <code>change</code>. An association which was a fixed point of the evaluation stays one if the
+   * values of the rules are evaluated, so the evaluation loop doesn't visit all its rules again.
+   * Without that a loop of <code>s(k)=v</code> or <code>AssociateTo(s, k->v)</code> passed over the
+   * whole association once per step.
+   *
+   * @param association the association which <code>change</code> changes in place
+   * @param rules a rule, a list of rules or an association
+   * @param change puts <code>rules</code> into <code>association</code> and changes nothing else
+   */
+  public void changeRules(final IAssociation association, final IAST rules, final Runnable change) {
+    if (!(association instanceof ASTAssociation)) {
+      change.run();
+      return;
+    }
+    final ASTAssociation assoc = (ASTAssociation) association;
+    final boolean fixedPoint = isFixedPoint(assoc, true);
+    final boolean variablesKnown = (assoc.getEvalEpoch() & STAMP_VARIABLES_KNOWN) != 0L;
+    final ISymbol[] variables = assoc.getStampedVariables();
+    change.run();
+    if (fixedPoint && hasEvaluatedValues(rules)) {
+      stampFixedPoint(assoc);
+      if (variablesKnown) {
+        // the variables of a replaced value may stay among them, which does no harm
+        final VariableCollector collector = new VariableCollector();
+        collector.addAll(variables);
+        if (valuesUnchangedSince(rules, SYSTEM_EPOCH.get(), collector) && !collector.overflow) {
+          assoc.setStampedVariables(
+              java.util.Arrays.copyOf(collector.variables, collector.size));
+          assoc.setEvalEpoch(assoc.getEvalEpoch() | STAMP_VARIABLES_KNOWN);
+        }
+      }
+    }
+  }
+
+  /**
+   * Would the evaluation of an association leave the values of these rules as they are? The value
+   * of a delayed rule isn't evaluated there.
+   *
+   * @param rules a rule, a list of rules or an association
+   * @return <code>false</code> also if it isn't known
+   */
+  private boolean hasEvaluatedValues(final IAST rules) {
+    if (!rules.isRuleAST()) {
+      for (int i = 1; i < rules.size(); i++) {
+        final IExpr rule = rules.getRule(i);
+        if (!(rule instanceof IAST) || !hasEvaluatedValues((IAST) rule)) {
+          return false;
+        }
+      }
+      return rules.isList() || rules.isAssociation();
+    }
+    if (rules.isRuleDelayed()) {
+      return true;
+    }
+    final IExpr value = rules.second();
+    if (value instanceof IAST) {
+      return isFixedPoint((IAST) value, true);
+    }
+    return value.isNumber() || value instanceof IStringX
+        || (value.isSymbol() && evaluateNIL(value).isNIL());
+  }
+
+  /**
    * Does no variable in <code>ast</code> have a value newer than <code>epoch</code>? Held parts and
    * pattern names are included, which can only make the answer <code>false</code> more often. An
    * atom which is not a number, a string, a symbol or a pattern may hold expressions of its own and
@@ -4523,7 +4588,7 @@ public class EvalEngine implements Serializable {
           || ast instanceof org.matheclipse.core.expression.ASTRRBTree;
       boolean numbersOrStrings = size > 1 && changesTracked;
       IAST next = null;
-      if (changesTracked && size >= MIN_STAMPED_VARIABLES_SIZE && !ast.isAssociation()) {
+      if (changesTracked && size >= MIN_STAMPED_VARIABLES_SIZE) {
         final AbstractAST list = (AbstractAST) ast;
         if ((list.getEvalEpoch() & STAMP_VARIABLES_KNOWN) != 0L) {
           final ISymbol[] variables = list.getStampedVariables();

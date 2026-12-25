@@ -420,7 +420,8 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
     final IExpr key = keySpecification.isKey() ? keySpecification.first() : keySpecification;
     if (partPosition >= part.size()) {
       IAssociation result = assoc.copy();
-      result.appendRule(F.Rule(key, value));
+      final IAST rule = F.Rule(key, value);
+      engine.changeRules(result, rule, () -> result.appendRule(rule));
       return result;
     }
     final int index = assoc.getRulePosition(key);
@@ -433,7 +434,8 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
       return F.NIL;
     }
     IAssociation result = assoc.copy();
-    result.setValue(index, temp);
+    final IAST rule = assoc.getRule(index).setAtCopy(2, temp);
+    engine.changeRules(result, rule, () -> result.appendRule(rule));
     return result;
   }
 
