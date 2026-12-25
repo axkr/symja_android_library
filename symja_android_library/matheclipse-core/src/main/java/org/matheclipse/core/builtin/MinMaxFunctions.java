@@ -2878,6 +2878,9 @@ public class MinMaxFunctions {
       } catch (org.hipparchus.exception.MathRuntimeException mre) {
         failure = mre;
       }
+      if (bestCost == Double.NEGATIVE_INFINITY) {
+        return unboundedResult(search);
+      }
       final double[] local = best;
       final double localCost = bestCost;
       double[] lower = new double[dimension];
@@ -2913,6 +2916,9 @@ public class MinMaxFunctions {
                 && 2.0 * norm(candidate) < norm(best))) {
           best = candidate;
           bestCost = candidateCost;
+          if (bestCost == Double.NEGATIVE_INFINITY) {
+            return unboundedResult(search);
+          }
         }
       }
       if (best == null) {
@@ -3067,12 +3073,47 @@ public class MinMaxFunctions {
       return norm;
     }
 
-    /** The end point of a Powell search for the optimum of <code>func</code> from <code>init</code>. */
+    /** Ends a search at a point where the objective is infinite in the direction of the goal. */
+    private static final class UnboundedObjective extends RuntimeException {
+      private static final long serialVersionUID = 1L;
+
+      private final double[] point;
+
+      UnboundedObjective(double[] point) {
+        super("unbounded objective", null, false, false);
+        this.point = point;
+      }
+    }
+
+    /**
+     * The end point of a Powell search for the optimum of <code>func</code> from <code>init</code>.
+     *
+     * <p>
+     * The optimizer stops when the difference of two values is small, which <code>Infinity -
+     * Infinity</code> never is: it would use up all of its evaluations. So the search ends at the
+     * first point whose value overflows to the best one there is, where the problem is unbounded,
+     * and a value which overflows in the other direction is the worst finite one.
+     */
     private double[] powell(MultivariateFunction func, double[] init) {
+      final double sign = getGoalType() == GoalType.MINIMIZE ? 1.0 : -1.0;
+      final MultivariateFunction finite = point -> {
+        final double value = func.value(point);
+        if (!Double.isInfinite(value)) {
+          return value;
+        }
+        if (sign * value < 0.0) {
+          throw new UnboundedObjective(point.clone());
+        }
+        return sign * Double.MAX_VALUE;
+      };
       final MultivariateOptimizer optim =
           new PowellOptimizer(1e-9, Math.ulp(1d), 1e-9, Math.ulp(1d));
-      return optim.optimize(new MaxEval(100000), new ObjectiveFunction(func), getGoalType(),
-          new InitialGuess(init)).getPoint();
+      try {
+        return optim.optimize(new MaxEval(100000), new ObjectiveFunction(finite), getGoalType(),
+            new InitialGuess(init)).getPoint();
+      } catch (UnboundedObjective unbounded) {
+        return unbounded.point;
+      }
     }
 
     /**
