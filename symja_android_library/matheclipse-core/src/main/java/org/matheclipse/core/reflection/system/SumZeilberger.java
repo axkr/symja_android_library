@@ -1520,7 +1520,11 @@ final class SumZeilberger {
     IExpr common = commonDenominator(sigma);
     IExpr[] polynomial = new IExpr[sigma.length];
     for (int j = 0; j < sigma.length; j++) {
-      polynomial[j] = engine.evaluate(F.ReplaceAll(together(F.Times(sigma[j], common)), values));
+      // not Together of the product, which factors it: that took most of the time of the search
+      IExpr cofactor =
+          engine.evaluate(F.Cancel(F.Divide(common, engine.evaluate(F.Denominator(sigma[j])))));
+      polynomial[j] = engine.evaluate(
+          F.ReplaceAll(F.Times(engine.evaluate(F.Numerator(sigma[j])), cofactor), values));
     }
     // a parameter starts at 0
     int first = n.equals(bound) ? firstValue() : 0;

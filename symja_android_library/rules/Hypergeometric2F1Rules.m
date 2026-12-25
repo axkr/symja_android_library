@@ -88,7 +88,7 @@ Hypergeometric2F1(1,3/2,-3/2,z_) := (1 + 5*z*(-1 + z*(3 + z)))/(-1 + z)^4,
 Hypergeometric2F1(1,3/2,-1/2,z_) := (-1 + 6*z + 3*z^2)/(-1 + z)^3, 
 Hypergeometric2F1(1,3/2,1/2,z_) := (1 + z)/(-1 + z)^2,
 Hypergeometric2F1(1,3/2,1,z_) := 1/(1 - z)^(3/2),
-Hypergeometric2F1(1,3/2,2,z_) := (2*(1 - Sqrt(1 - z)))/(z*Sqrt(1 - z)) /; z=!=0&&z=!=1,
+Hypergeometric2F1(1,3/2,2,z_) := (2*(-1 + 1/Sqrt(1 - z)))/z /; z=!=0&&z=!=1,
 Hypergeometric2F1(1,3/2,5/2,a_.*z_.^n_.) := (3*(-a*z^n+Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(2*n)*a^2) /; a*z^n=!=0&&a*z^n=!=1,
 
 Hypergeometric2F1(1,7/2,-11/2,z_) := (1/(55*(-1 + z)^10))*(55 + 13*z*(-45 + 11*z*(20 + z*(-60 + z*(126 + z*(-210 + z*(420 + z*(180 + (-15 + z)*z)))))))),

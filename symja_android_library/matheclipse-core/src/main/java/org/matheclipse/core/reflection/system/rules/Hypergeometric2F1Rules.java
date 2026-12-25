@@ -245,9 +245,9 @@ public class Hypergeometric2F1Rules {
     // Hypergeometric2F1(1,3/2,1,z_):=1/(1-z)^(3/2)
     ISetDelayed(Hypergeometric2F1(C1,C3D2,C1,z_),
       Power(Subtract(C1,z),CN3D2)),
-    // Hypergeometric2F1(1,3/2,2,z_):=(2*(1-Sqrt(1-z)))/(z*Sqrt(1-z))/;z=!=0&&z=!=1
+    // Hypergeometric2F1(1,3/2,2,z_):=(2*(-1+1/Sqrt(1-z)))/z/;z=!=0&&z=!=1
     ISetDelayed(Hypergeometric2F1(C1,C3D2,C2,z_),
-      Condition(Times(C2,Subtract(C1,Sqrt(Subtract(C1,z))),Power(Times(z,Sqrt(Subtract(C1,z))),CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
+      Condition(Times(C2,Plus(CN1,Power(Subtract(C1,z),CN1D2)),Power(z,CN1)),And(UnsameQ(z,C0),UnsameQ(z,C1)))),
     // Hypergeometric2F1(1,3/2,5/2,a_.*z_.^n_.):=(3*(-a*z^n+Sqrt(a)*z^(n/2)*ArcTanh(Sqrt(a)*z^(n/2))))/(z^(2*n)*a^2)/;a*z^n=!=0&&a*z^n=!=1
     ISetDelayed(Hypergeometric2F1(C1,C3D2,C5D2,Times(a_DEFAULT,Power(z_DEFAULT,n_DEFAULT))),
       Condition(Times(C3,Plus(Times(CN1,a,Power(z,n)),Times(Sqrt(a),Power(z,Times(C1D2,n)),ArcTanh(Times(Sqrt(a),Power(z,Times(C1D2,n)))))),Power(Times(Power(z,Times(C2,n)),Sqr(a)),CN1)),And(UnsameQ(Times(a,Power(z,n)),C0),UnsameQ(Times(a,Power(z,n)),C1)))),

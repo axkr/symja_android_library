@@ -106,7 +106,7 @@ public class SumProductSoundnessTest extends ExprEvaluatorTestCase {
     check("Sum(y^k, {k, -Infinity, -1})", //
         "1/(-1+y)");
     check("Sum(1/(k^2 + 4)^2, {k, 1, Infinity})", //
-        "1/64*(-1+2*Pi*Coth(2*Pi)-4*PolyGamma(1,1-I*2)-4*PolyGamma(1,1+I*2))");
+        "1/32*(-1+Pi*Coth(2*Pi)+2*Pi^2*Csch(2*Pi)^2)");
     check("Abs(N(Sum(1/(k^2 + 4)^2, {k, 1, Infinity}), 30) - "
         + "NSum(1/(k^2 + 4)^2, {k, 1, Infinity}, WorkingPrecision -> 40)) < 10^-25", //
         "True");
