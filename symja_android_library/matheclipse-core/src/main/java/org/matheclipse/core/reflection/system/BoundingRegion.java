@@ -72,8 +72,8 @@ public class BoundingRegion extends AbstractFunctionEvaluator {
 
         for (int d = 1; d <= dimension; d++) {
           // For each coordinate d, compute Min and Max over all points
-          IASTAppendable minAST = F.ast(S.Min);
-          IASTAppendable maxAST = F.ast(S.Max);
+          IASTAppendable minAST = F.ast(S.Min, points.argSize());
+          IASTAppendable maxAST = F.ast(S.Max, points.argSize());
           for (int i = 1; i <= points.argSize(); i++) {
             IAST pt = (IAST) points.get(i);
             minAST.append(pt.get(d));

@@ -1701,7 +1701,7 @@ public class TrigSimplifyFu extends AbstractFunctionEvaluator {
           IExpr newarg = F.Divide(F.Sin(F.Times(F.Power(F.C2, k), ci, a)),
               F.Times(F.Power(F.C2, k), F.Sin(F.Times(ci, a))));
           IExpr take = F.NIL;
-          IASTAppendable ccs = F.ListAlloc();
+          IASTAppendable ccs = F.ListAlloc(k);
           for (int i = 0; i < k; i++) {
             cc = cc.divide(F.C2);
             IExpr key = F.Cos(a.times(cc));

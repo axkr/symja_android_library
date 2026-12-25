@@ -72,7 +72,7 @@ public class FactorList extends AbstractFunctionOptionEvaluator {
     }
 
     // Reconstruct the Factor AST to delegate the primary evaluation
-    IASTAppendable factorAST = F.ast(S.Factor);
+    IASTAppendable factorAST = F.ast(S.Factor, ast.argSize());
     factorAST.append(arg1);
 
     // Transfer options from the original AST, skipping 'Trig'

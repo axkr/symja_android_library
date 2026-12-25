@@ -2072,7 +2072,7 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
         } else if (isGeneralFunList) {
           nextState[i] = engine.evaluate(F.binaryAST2(fun, neighborhood, F.ZZ(t + 1)));
         } else if (isBfun) {
-          IASTAppendable apply = F.ast(fun);
+          IASTAppendable apply = F.ast(fun, neighborhood.argSize());
           for (int j = 1; j <= neighborhood.argSize(); j++) {
             apply.append(toBoolean(neighborhood.get(j)));
           }
@@ -2099,7 +2099,7 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
         } else if (isGeneralFunList) {
           currentBg = engine.evaluate(F.binaryAST2(fun, bgNeighborhood, F.ZZ(t + 1)));
         } else if (isBfun) {
-          IASTAppendable apply = F.ast(fun);
+          IASTAppendable apply = F.ast(fun, bgNeighborhood.argSize());
           for (int j = 1; j <= bgNeighborhood.argSize(); j++) {
             apply.append(toBoolean(bgNeighborhood.get(j)));
           }

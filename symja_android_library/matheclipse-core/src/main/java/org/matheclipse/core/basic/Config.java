@@ -195,7 +195,11 @@ public class Config {
   /** Maximum size in characters for a single output line */
   public static int MAX_OUTPUT_LINE = 80;
 
-  /** Maximum number of elements which could be allocated for an AST */
+  /**
+   * Maximum number of arguments of one expression. Creating, copying or extending an expression
+   * beyond it throws an <code>ASTElementLimitExceeded</code>, for a list in an array and for a
+   * persistent list (see {@link #MIN_LIMIT_PERSISTENT_LIST}) alike.
+   */
   public static int MAX_AST_SIZE = Integer.MAX_VALUE;
 
   /** Maximum number of row or column dimension allowed if creating a new matrix or vector */
@@ -217,10 +221,38 @@ public class Config {
   public static long MAX_PATTERN_MATCHING_COMBINATIONS = 1800;
 
   /**
-   * The minimum capacity of elements needed in an {@link IAST} to switch to persistence list
-   * implementation with structural sharing
+   * An {@link IAST} which is created for more arguments than this uses a persistent list with
+   * structural sharing (<code>ASTRRBTree</code>) instead of an array.
+   *
+   * <p>
+   * The tree is cheaper for one operation only, the copy, whose time doesn't depend on the size.
+   * Reading, replacing and appending an element are all cheaper on the array. Measured on aarch64
+   * (Apple M5), the copy of an array is as fast as the copy of a tree up to about 256 elements and
+   * takes 0.1 microseconds longer at 1024, while a read from the tree is 2 to 10 times slower. An
+   * evaluation reads far more elements than it copies lists, and its run time is flat for limits
+   * between 1024 and 4096, so a machine with another ratio of these costs doesn't need another limit
+   * unless the ratio differs by more than that. x86 wasn't measured; run
+   * <code>PersistentListBenchmark</code> in the test sources there.
+   *
+   * <p>
+   * A capacity hint above this limit selects the tree even if the list stays short, and below it
+   * the hint is allocated, so a hint should be near the final size.
+   *
+   * <p>
+   * Set with <code>-Dsymja.minPersistentList</code>.
    */
-  public static final int MIN_LIMIT_PERSISTENT_LIST = 32;
+  public static final int MIN_LIMIT_PERSISTENT_LIST =
+      Integer.getInteger("symja.minPersistentList", 1024);
+
+  /**
+   * Two lists with more arguments than this are compared with a parallel stream. Starting one takes
+   * 20 to 60 microseconds, in which some thousand arguments are compared sequentially.
+   *
+   * <p>
+   * Set with <code>-Dsymja.minParallelMatch</code>.
+   */
+  public static final int MIN_LIMIT_PARALLEL_MATCH =
+      Integer.getInteger("symja.minParallelMatch", 4096);
 
   /**
    * <p>

@@ -322,7 +322,8 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
       double theta, EvalEngine engine, IExpr monitor) {
     Plot3DTools.monitor(monitor, engine);
     try {
-      IASTAppendable rules = F.ListAlloc(F.Rule(tVar, F.num(t)));
+      IASTAppendable rules = F.ListAlloc(2);
+      rules.append(F.Rule(tVar, F.num(t)));
       if (thetaVar.isPresent()) {
         rules.append(F.Rule(thetaVar, F.num(theta)));
       }

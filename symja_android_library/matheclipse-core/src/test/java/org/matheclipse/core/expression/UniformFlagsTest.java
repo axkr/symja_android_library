@@ -265,8 +265,8 @@ class UniformFlagsTest {
     assertTrue(result.isUniform(UniformFlags.NUMBER));
   }
 
-  /** The sizes of a short list and of lists stored in an {@link ASTRRBTree}. */
-  private static final int[] SIZES = {4, Config.MIN_LIMIT_PERSISTENT_LIST + 1, 1000};
+  /** The sizes of lists stored in an array and of a list stored in an {@link ASTRRBTree}. */
+  private static final int[] SIZES = {4, 33, Config.MIN_LIMIT_PERSISTENT_LIST + 1};
 
   private static IASTAppendable plusOf(int n, IntFunction<IExpr> element) {
     IASTAppendable sum = F.ast(S.Plus, n);

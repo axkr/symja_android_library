@@ -522,12 +522,12 @@ public class NProduct extends AbstractFunctionEvaluator {
       // Raw object `1` cannot be used as an iterator.
       return Errors.printMessage(S.NProduct, "itraw", F.List(lastIterator.first()));
     }
-    IASTAppendable inner = F.ast(S.NProduct);
+    IASTAppendable inner = F.ast(S.NProduct, ast.argSize());
     inner.append(ast.arg1());
     for (int i = 3; i <= ast.argSize(); i++) {
       inner.append(ast.get(i));
     }
-    IASTAppendable outer = F.ast(S.NProduct);
+    IASTAppendable outer = F.ast(S.NProduct, ast.argSize());
     outer.append(inner);
     outer.append(ast.arg2());
     for (int i = iterators + 2; i <= ast.argSize(); i++) {

@@ -3359,7 +3359,8 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
    * vector are among them.
    */
   public IAST elementsWithFewDefaults(int maximum) {
-    final IASTAppendable result = F.ListAlloc(fData.size());
+    final IASTAppendable result = F.ListAlloc(
+        fData.size() + Math.max(0, Math.min(maximum, fDimension[0] - fData.size())));
     int next = 1;
     int defaults = 0;
     for (int[] position : nonzeroPositions()) {

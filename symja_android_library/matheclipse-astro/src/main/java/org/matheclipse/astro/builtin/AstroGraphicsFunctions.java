@@ -2129,7 +2129,7 @@ public class AstroGraphicsFunctions {
           if (run.argSize() >= 2) {
             group.append(F.unaryAST1(S.Line, run));
           }
-          run = F.ListAlloc(points.argSize());
+          run = F.ListAlloc();
         }
       }
       if (run.argSize() >= 2) {

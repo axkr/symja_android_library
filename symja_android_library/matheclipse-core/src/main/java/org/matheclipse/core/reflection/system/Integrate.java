@@ -519,7 +519,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       return condition;
     }
     if (condition.isAnd()) {
-      final IASTAppendable result = F.ast(S.And);
+      final IASTAppendable result = F.ast(S.And, condition.argSize());
       for (IExpr part : (IAST) condition) {
         final IExpr c = onWholeRange(part, range, engine);
         if (c.isNIL()) {
@@ -2706,7 +2706,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     } else {
       // Loop to apply integration by parts:
       // Integral(E^(kx)/x^m) = -E^(kx)/((m-1) x^(m-1)) + k/(m-1) Integral(E^(kx)/x^(m-1))
-      IASTAppendable plus = F.PlusAlloc();
+      IASTAppendable plus = F.PlusAlloc(m);
       IExpr currentCoeff = b;
 
       for (int i = m; i > 1; i--) {
@@ -3020,7 +3020,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     }
     boolean denominator = false;
     boolean singular = false;
-    IASTAppendable others = F.TimesAlloc(f.size());
+    IASTAppendable others = F.TimesAlloc(f.isTimes() ? f.argSize() : 1);
     for (IExpr factor : f.isTimes() ? (IAST) f : F.List(f)) {
       if (isExponentialDenominator(factor, x)) {
         denominator = true;

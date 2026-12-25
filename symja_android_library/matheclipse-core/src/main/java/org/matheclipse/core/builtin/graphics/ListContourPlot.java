@@ -520,7 +520,7 @@ public class ListContourPlot extends ContourPlot {
             gd.xMin, gd.yMin, gd.stepX, gd.stepY, gridX, gridY, level);
 
         if (polygons.argSize() > 0) {
-          IASTAppendable group = F.ListAlloc();
+          IASTAppendable group = F.ListAlloc(polygons.argSize() + 2);
           group.append(F.EdgeForm(S.None));
           group.append(color);
           // CPD-OFF contour and density plots sample their own grids
@@ -548,7 +548,7 @@ public class ListContourPlot extends ContourPlot {
             gd.xMin, gd.yMin, gd.stepX, gd.stepY, gridX, gridY, level);
 
         if (lineSegments.argSize() > 0) {
-          IASTAppendable group = F.ListAlloc();
+          IASTAppendable group = F.ListAlloc(lineSegments.argSize() + 1);
           // the lines of a level are half transparent with butt ends, as in ContourPlot
           group.append(ContourPlot.levelDirective(currentStyle));
 

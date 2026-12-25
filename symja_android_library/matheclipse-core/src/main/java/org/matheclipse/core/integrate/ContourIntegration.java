@@ -92,7 +92,7 @@ public final class ContourIntegration {
     }
 
     private void setParameters() {
-      IASTAppendable expressions = F.ListAlloc();
+      IASTAppendable expressions = F.ListAlloc(3 * path.pieces().size() + 1);
       expressions.append(f);
       for (ContourPath.Piece piece : path.pieces()) {
         expressions.append(F.subst(piece.z, piece.t, F.C1));
@@ -1064,7 +1064,7 @@ public final class ContourIntegration {
       }
       return Math.abs(im) < scale ? F.num(re) : F.complexNum(re, im);
     }
-    IASTAppendable sum = F.PlusAlloc();
+    IASTAppendable sum = F.PlusAlloc(path.pieces().size());
     for (ContourPath.Piece piece : path.pieces()) {
       engine.checkTimeLimit();
       IExpr g = engine.evaluate(piece.pullback(f, z, engine));

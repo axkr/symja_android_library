@@ -190,7 +190,7 @@ public class RSolve extends AbstractFunctionEvaluator {
     if (!collapsed) {
       // No mathematical basis coefficients were merged.
       // Re-index the constants in the original expression to preserve its exact structure!
-      IASTAppendable rules = F.ListAlloc();
+      IASTAppendable rules = F.ListAlloc(cVars.argSize());
       int cCount = 1;
 
       List<IExpr> sortedCVars = new ArrayList<>();
@@ -429,7 +429,7 @@ public class RSolve extends AbstractFunctionEvaluator {
     }
 
     // Safely filter out Tautologies (like 0 == 0) ensuring Solve doesn't choke
-    IASTAppendable cleanBCs = F.ListAlloc();
+    IASTAppendable cleanBCs = F.ListAlloc(evaluatedBCs.argSize());
     for (int k = 1; k <= evaluatedBCs.argSize(); k++) {
       IExpr bc = evaluatedBCs.get(k);
       IExpr evalBC = engine.evaluate(bc);
@@ -479,7 +479,7 @@ public class RSolve extends AbstractFunctionEvaluator {
     IAST uFunction1Arg = arg2.isAST1() ? (IAST) arg2 : F.unaryAST1(arg2, nVar);
     IExpr head = uFunction1Arg.head();
 
-    IASTAppendable listOfEquations = F.ListAlloc();
+    IASTAppendable listOfEquations = F.ListAlloc(arg1.argSize());
     for (int i = 1; i <= arg1.argSize(); i++) {
       IExpr eq = arg1.get(i);
       listOfEquations.append(eq.isEqual() ? eq : F.Equal(eq, F.C0));
@@ -1175,7 +1175,7 @@ public class RSolve extends AbstractFunctionEvaluator {
     if (initVals.argSize() == 0)
       return expr;
 
-    IASTAppendable rules = F.ListAlloc();
+    IASTAppendable rules = F.ListAlloc(initVals.argSize());
     int cIndex = engine.incConstantCounter();
     for (int i = 1; i <= initVals.argSize(); i++) {
       rules.append(F.Rule(initVals.get(i), F.C(cIndex++)));
@@ -1562,7 +1562,7 @@ public class RSolve extends AbstractFunctionEvaluator {
 
     // Generic Solver Path ---
     IExpr xDummy = F.Dummy("x");
-    IASTAppendable poly = F.PlusAlloc();
+    IASTAppendable poly = F.PlusAlloc(coeffs.size());
 
     for (Map.Entry<Integer, IExpr> entry : coeffs.entrySet()) {
       int p = entry.getKey() - minShift;
@@ -1852,7 +1852,7 @@ public class RSolve extends AbstractFunctionEvaluator {
         }
       }
 
-      IASTAppendable rules = F.ListAlloc();
+      IASTAppendable rules = F.ListAlloc(initVals.argSize());
       int cIndex = engine.incConstantCounter();
       for (int i = 1; i <= initVals.argSize(); i++) {
         rules.append(F.Rule(initVals.get(i), F.C(cIndex++)));

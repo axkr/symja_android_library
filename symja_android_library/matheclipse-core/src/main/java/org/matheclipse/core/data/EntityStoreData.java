@@ -233,8 +233,8 @@ public final class EntityStoreData {
    * Every property of a type, declared or only given a value by some entity, sorted by name.
    */
   public static IAST propertyList(String type, IAssociation data) {
-    IASTAppendable names = F.ListAlloc();
     IAssociation properties = part(data, PROPERTIES);
+    IASTAppendable names = F.ListAlloc(properties.argSize());
     for (int i = 1; i < properties.size(); i++) {
       names.append(properties.getRule(i).first());
     }

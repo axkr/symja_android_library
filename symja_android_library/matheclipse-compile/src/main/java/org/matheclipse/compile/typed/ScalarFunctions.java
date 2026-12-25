@@ -835,7 +835,7 @@ final class ScalarFunctions {
       if ((ast.argSize() & 1) == 0) {
         throw notCompilable(ast);
       }
-      IASTAppendable operands = F.ListAlloc();
+      IASTAppendable operands = F.ListAlloc(ast.size() / 2);
       for (int i = 1; i < ast.size(); i += 2) {
         operands.append(ast.get(i));
       }

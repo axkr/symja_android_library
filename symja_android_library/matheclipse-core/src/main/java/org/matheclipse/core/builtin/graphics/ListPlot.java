@@ -942,8 +942,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
       }
     }
 
-    IASTAppendable result = F.Graphics(labelledContent(graphicsPrimitives, plotAST));
-    result.appendArgs(graphicsOptions.getGraphicsRules());
+    IASTAppendable result = graphicsOptions.graphics(labelledContent(graphicsPrimitives, plotAST));
     // System.out.println(result);
     return GraphicsOptions.legended(result);
   }
@@ -1234,7 +1233,8 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
         }
         final int styleEnd = graphicsPrimitives.size();
 
-        IASTAppendable pointPrimitives = F.ListAlloc();
+        // a line of a single point has the point twice
+        IASTAppendable pointPrimitives = F.ListAlloc(F.allocAtMost(pointList.size() - start + 1L));
         IASTAppendable graphicsExtraPrimitives = F.ListAlloc();
         // joined data of a single point, without gaps, is a line from the point to itself
         boolean lone = graphicsOptions.isJoined() && pointList.argSize() == 1;
@@ -1392,7 +1392,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     }
     if (start < Integer.MAX_VALUE) {
       yBoundingBox(boundingbox, yFunction.apply(lastPoint), engine);
-      IASTAppendable pointPrimitives = F.ListAlloc();
+      IASTAppendable pointPrimitives = F.ListAlloc(F.allocAtMost(pointList.size() - start + 1L));
       IASTAppendable graphicsExtraPrimitives = F.ListAlloc();
 
       int count = pointList.argSize();

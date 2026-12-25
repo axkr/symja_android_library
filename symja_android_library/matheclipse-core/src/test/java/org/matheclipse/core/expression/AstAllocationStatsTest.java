@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IExpr;
 
 /**
  * The allocation census must be silent when it is switched off and must tell the two kinds of
@@ -89,6 +91,38 @@ class AstAllocationStatsTest {
           "the copy with two additional arguments reallocated");
       assertEquals(6, list.size());
     });
+  }
+
+  /** The parts of a short sum are short lists and not trees made for 63 arguments. */
+  @Test
+  void testPartitionHintsTheNumberOfArguments() {
+    IAST sum = F.Plus(F.a, F.b, F.C2, F.x);
+    withStats(() -> {
+      IAST parts = sum.partitionPlus(x -> x.isNumber(), F.C0, F.C0, S.List);
+      assertEquals(F.C2, parts.arg1());
+      assertEquals(0, AstAllocationStats.createdRrb());
+      assertEquals(0, AstAllocationStats.reallocations());
+    });
+  }
+
+  @Test
+  void testNegateReservesTheFactor() {
+    IExpr product = F.Times(F.a, F.b, F.x);
+    withStats(() -> {
+      assertEquals(F.Times(F.CN1, F.a, F.b, F.x), product.negate());
+      assertEquals(0, AstAllocationStats.reallocations());
+    });
+  }
+
+  @Test
+  void testReverseIntoAListOfTheSameSize() {
+    IAST list = F.List(F.a, F.b, F.c, F.x);
+    withStats(() -> {
+      assertEquals(F.List(F.x, F.c, F.b, F.a), list.reverse(F.ListAlloc(list.argSize())));
+      assertEquals(0, AstAllocationStats.reallocations());
+    });
+    // without room the result grows
+    assertEquals(F.List(F.x, F.c, F.b, F.a), list.reverse(F.ListAlloc(1)));
   }
 
   /** Above {@link Config#MIN_LIMIT_PERSISTENT_LIST} the hint selects an {@link ASTRRBTree}. */

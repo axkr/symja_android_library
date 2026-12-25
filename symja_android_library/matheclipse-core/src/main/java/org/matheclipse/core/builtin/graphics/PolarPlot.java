@@ -285,7 +285,7 @@ public class PolarPlot extends Plot {
             if (linePoints.argSize() > 1) {
               segments.append(linePoints);
             }
-            linePoints = F.ListAlloc(data[0].length);
+            linePoints = F.ListAlloc();
           }
         }
         if (linePoints.argSize() > 1) {

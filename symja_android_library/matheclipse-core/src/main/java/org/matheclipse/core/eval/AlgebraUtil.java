@@ -2091,7 +2091,14 @@ public class AlgebraUtil {
   public static IExpr distribute(final IAST ast, IExpr head) {
     IAST list = (IAST) ast.arg1();
     IASTAppendable resultCollector;
-    final int resultSize = list.argSize() > 127 ? list.argSize() : 127;
+    // one term for each combination of the arguments of the inner expressions
+    long combinations = 1;
+    for (int i = 1; i < list.size() && combinations < Config.MIN_LIMIT_PERSISTENT_LIST; i++) {
+      if (list.get(i).isAST(head)) {
+        combinations *= Math.max(1, list.get(i).argSize());
+      }
+    }
+    final int resultSize = F.allocAtMost(combinations);
     if (ast.size() >= 5) {
       resultCollector = F.ast(ast.arg4(), resultSize);
     } else {
@@ -5450,7 +5457,7 @@ public class AlgebraUtil {
     if (polyRat == null) {
       // a constant such as Pi in the coefficients is a generator of its own:
       // Pi+2*Pi*x+Pi*x^2 is Pi*(1+x)^2
-      IASTAppendable generators = eVar.getVarList().copyAppendable();
+      IASTAppendable generators = eVar.getVarList().copyAppendable(2);
       collectConstantSymbols(plus, generators);
       if (generators.argSize() > eVar.getVarList().argSize()) {
         jas = new JASConvert<BigRational>(generators, BigRational.ZERO, TermOrderByName.INVLEX);
@@ -6544,7 +6551,8 @@ public class AlgebraUtil {
 
   public static void togetherPlusNumeratorArg(IExpr xarg, int position, IASTAppendable numerator,
       IASTAppendable denominator, IAST plusAST) {
-    IASTAppendable ni = F.TimesAlloc(plusAST.argSize());
+    // most denominators are 1
+    IASTAppendable ni = F.TimesAlloc(F.allocMin32(plusAST));
     ni.append(xarg);
     for (int j = 1; j < plusAST.size(); j++) {
       if (position == j) {

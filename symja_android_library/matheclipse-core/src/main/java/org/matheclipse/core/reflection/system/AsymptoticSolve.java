@@ -480,8 +480,8 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
         return (IAST) multiple;
       }
     }
-    final IASTAppendable cVars = F.ListAlloc();
-    final IASTAppendable ansatz = F.PlusAlloc();
+    final IASTAppendable cVars = F.ListAlloc(F.allocAtMost(order));
+    final IASTAppendable ansatz = F.PlusAlloc(F.allocAtMost(order + 1L));
     ansatz.append(base);
     for (int i = 1; i <= order; i++) {
       IExpr c = F.Dummy("c" + i);

@@ -26,6 +26,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
+import com.google.common.math.LongMath;
 
 public final class Combinatoric {
 
@@ -678,7 +679,9 @@ public final class Combinatoric {
         final int k = ast.get(2).toMachineInt();
         if (k > 0 && k <= listArg0.argSize()) {
           final KPartitionsList iter = new KPartitionsList(listArg0, k, F.ast(S.List), 1);
-          final IASTAppendable result = F.ListAlloc(16);
+          // k - 1 cuts at the n - 1 places between two arguments
+          final IASTAppendable result =
+              F.ListAlloc(F.allocAtMost(LongMath.binomial(listArg0.argSize() - 1, k - 1)));
           for (IAST part : iter) {
             result.append(part);
           }

@@ -479,7 +479,7 @@ public class Iterator {
 
     @Override
     public int allocHint() {
-      return 10;
+      return maxCounterOrListAssoc == null ? 10 : maxCounterOrListAssoc.argSize();
     }
 
     @Override

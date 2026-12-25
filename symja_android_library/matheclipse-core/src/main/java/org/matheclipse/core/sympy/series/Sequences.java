@@ -333,7 +333,7 @@ public class Sequences {
       IAST coeffs = F.CEmptyList;
       for (int l = 1; l < r + 1; l++) {
         int l2 = 2 * l;
-        IASTAppendable mlist = F.ListAlloc();
+        IASTAppendable mlist = F.ListAlloc(l);
         for (int k = 0; k < l; k++) {
           mlist.append(x.subList(k + 1, k + l + 1));
         }
@@ -362,7 +362,7 @@ public class Sequences {
               coeffs = EvalAttributes.flatten(Convert.matrix2List(y).reverse(F.NIL));
               break;
             }
-            mlist = F.ListAlloc();
+            mlist = F.ListAlloc(Math.max(0, lx - l2));
             for (int k = l; k < lx - l; k++) {
               mlist.append(x.subList(k + 1, k + l + 1));
             }

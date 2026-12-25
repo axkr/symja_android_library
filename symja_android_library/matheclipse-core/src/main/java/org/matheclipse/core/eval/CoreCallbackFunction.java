@@ -37,7 +37,7 @@ public class CoreCallbackFunction implements IDoubleCallbackFunction {
     } else if (node instanceof FunctionNode) {
       AST2Expr ast2Expr = new AST2Expr();
       IExpr head = ast2Expr.convert(node);
-      IASTAppendable fun = F.ast(head);
+      IASTAppendable fun = F.ast(head, args.length);
       for (int i = 0; i < args.length; i++) {
         fun.append(args[i]);
       }

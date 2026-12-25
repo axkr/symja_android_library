@@ -1586,6 +1586,27 @@ public class F extends S {
   }
 
   /**
+   * The initial capacity for a list which gets at most <code>size</code> arguments and is only
+   * appended to and read. A large <code>size</code> is cut to
+   * {@link Config#MIN_LIMIT_PERSISTENT_LIST}: such a list stays in an array, which is faster to fill
+   * and to read than a persistent list, and an upper bound isn't checked against
+   * {@link Config#MAX_AST_SIZE}, only the arguments which are really appended are.
+   *
+   * @param size the number of arguments or an upper bound of it
+   */
+  public static int allocAtMost(final long size) {
+    return (int) Math.max(0L, Math.min(size, Config.MIN_LIMIT_PERSISTENT_LIST));
+  }
+
+  /**
+   * The initial capacity for the terms of an iteration <code>from, from + step, ..., to</code> and
+   * the number they are combined with.
+   */
+  private static int allocIteration(final int from, final int to, final int step) {
+    return allocAtMost(step == 0 ? 0L : ((long) to - from) / step + 2L);
+  }
+
+  /**
    * Determine the maximum of the <code>ast</code> {@link IAST#argSize()} and integer number 15,
    *
    * @param ast
@@ -5346,7 +5367,7 @@ public class F extends S {
   }
 
   public static IASTAppendable Graphics(final IExpr graphicPrimitives, IAST... optionRules) {
-    IASTAppendable ast = ast(Graphics);
+    IASTAppendable ast = ast(Graphics, optionRules.length + 1);
     ast.append(graphicPrimitives);
     for (int i = 0; i < optionRules.length; i++) {
       ast.append(optionRules[i]);
@@ -6248,7 +6269,8 @@ public class F extends S {
    */
   public static IExpr intProduct(final Function<IInteger, IExpr> function, final int from,
       final int to, final int step) {
-    NumberAccumulator product = NumberAccumulator.product(F.TimesAlloc(8), true);
+    NumberAccumulator product =
+        NumberAccumulator.product(F.TimesAlloc(allocIteration(from, to, step)), true);
     EvalEngine engine = EvalEngine.get();
     forEachIndex(from, to, step, i -> product.add(evaluateTerm(function.apply(ZZ(i)), engine)));
     return product.result();
@@ -6321,7 +6343,8 @@ public class F extends S {
    */
   public static IExpr intSum(final Function<IInteger, IExpr> function, final int from, final int to,
       final int step, boolean expand) {
-    NumberAccumulator sum = NumberAccumulator.sum(F.PlusAlloc(8), true);
+    NumberAccumulator sum =
+        NumberAccumulator.sum(F.PlusAlloc(allocIteration(from, to, step)), true);
     EvalEngine engine = EvalEngine.get();
     forEachIndex(from, to, step, i -> {
       IExpr temp = evaluateTerm(function.apply(ZZ(i)), engine);

@@ -156,7 +156,7 @@ public class CompilerFunctions {
     /** The functions which are compiled without a call of the evaluator. */
     private static IExpr compilerFunctions() {
       EvalEngine engine = EvalEngine.get();
-      IASTAppendable result = F.ListAlloc();
+      IASTAppendable result = F.ListAlloc(TypedCompiler.functionNames().size());
       for (String name : TypedCompiler.functionNames()) {
         result.append(engine.parse(name));
       }

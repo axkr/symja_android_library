@@ -195,7 +195,7 @@ public class BoxWhiskerChart extends AbstractChart {
 
     /** <code>Directive[...]</code> of the settings of an element from position <code>first</code>. */
     private static IAST directive(IAST element, int first) {
-      IASTAppendable directive = F.ast(S.Directive);
+      IASTAppendable directive = F.ast(S.Directive, element.size() - first);
       for (int i = first; i < element.size(); i++) {
         directive.append(element.get(i));
       }

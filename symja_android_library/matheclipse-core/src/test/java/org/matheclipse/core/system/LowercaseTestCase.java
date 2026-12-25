@@ -12682,8 +12682,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "21");
     check("Length(Permutations({a, a, b, c}, {0, 3}))", //
         "23");
+    check("Length(Permutations(Range(7)))", //
+        "5040");
+    // 40320 permutations are more than the limit Config.MAX_AST_SIZE = 20000 of the tests
     check("Length(Permutations(Range(8)))", //
-        "40320");
+        "Length(Permutations(Range(8)))");
   }
 
   @Test

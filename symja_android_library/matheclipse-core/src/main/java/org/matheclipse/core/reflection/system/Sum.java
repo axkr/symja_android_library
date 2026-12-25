@@ -3278,7 +3278,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
   private static IExpr polynomialTimesPowerSum(IExpr expr, ISymbol k, IInteger a,
       EvalEngine engine) {
     IExpr r = F.NIL;
-    IASTAppendable rest = F.TimesAlloc(2);
+    IASTAppendable rest = F.TimesAlloc(expr.isTimes() ? expr.argSize() : 1);
     for (IExpr factor : expr.isTimes() ? (IAST) expr : F.List(expr)) {
       if (factor.isExponentialIn(k)) {
         // b^(e0 + e1*k) == b^e0*(b^e1)^k

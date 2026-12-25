@@ -619,7 +619,8 @@ public class StructureFunctions {
           }
           int level = Validate.checkIntLevelType(arg2);
           if (level > 0) {
-            IASTAppendable resultList = F.ast(arg1AST.topHead(), arg1AST.size());
+            IASTAppendable resultList = F.ast(arg1AST.topHead(),
+                EvalAttributes.flattenAlloc(arg1AST.topHead(), arg1AST, level));
             if (EvalAttributes.flatten(arg1AST.topHead(), arg1AST, resultList, 0, level)) {
               return resultList;
             }
@@ -632,7 +633,8 @@ public class StructureFunctions {
           }
           int level = Validate.checkIntLevelType(arg2);
           if (level > 0) {
-            IASTAppendable resultList = F.ast(arg1AST.topHead());
+            IASTAppendable resultList = F.ast(arg1AST.topHead(),
+                EvalAttributes.flattenAlloc((ISymbol) ast.arg3(), arg1AST, level));
             if (EvalAttributes.flatten((ISymbol) ast.arg3(), arg1AST, resultList, 0, level)) {
               return resultList;
             }
@@ -883,8 +885,8 @@ public class StructureFunctions {
     private static IAST buildNested(Integer[] order, int from, int to, List<int[]> positions,
         List<IExpr> leaves, int[] permutation, int[] groupLengths, int groupIndex, int keyStart,
         ISymbol head) {
-      IASTAppendable result = F.ast(head, Math.max(1, to - from));
       if (groupIndex == groupLengths.length - 1) {
+        IASTAppendable result = F.ast(head, to - from);
         // innermost level: every record contributes one leaf element
         for (int i = from; i < to; i++) {
           result.append(leaves.get(order[i]));
@@ -892,6 +894,14 @@ public class StructureFunctions {
         return result;
       }
       int length = groupLengths[groupIndex];
+      int groups = from < to ? 1 : 0;
+      for (int k = from + 1; k < to; k++) {
+        if (!sameKey(positions.get(order[k - 1]), positions.get(order[k]), permutation, keyStart,
+            length)) {
+          groups++;
+        }
+      }
+      IASTAppendable result = F.ast(head, groups);
       int i = from;
       while (i < to) {
         int j = i + 1;

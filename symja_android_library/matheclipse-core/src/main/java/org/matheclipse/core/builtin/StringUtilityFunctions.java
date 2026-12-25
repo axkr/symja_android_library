@@ -93,7 +93,7 @@ public final class StringUtilityFunctions {
       }
       String str = ast.arg1().toString();
       int[] codePoints = str.codePoints().toArray();
-      IASTAppendable result = F.ListAlloc();
+      IASTAppendable result = F.ListAlloc(codePoints.length / d + 1);
       for (long i = 0; i < codePoints.length; i += d) {
         final int rest = codePoints.length - (int) i;
         if (n > rest && !upTo) {

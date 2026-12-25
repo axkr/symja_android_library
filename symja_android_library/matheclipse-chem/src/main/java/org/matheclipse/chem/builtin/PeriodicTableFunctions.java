@@ -568,7 +568,8 @@ public class PeriodicTableFunctions {
         }
       }
 
-      IASTAppendable primitives = F.ListAlloc();
+      // 118 elements and 4 markers
+      IASTAppendable primitives = F.ListAlloc(122);
       for (int z = 1; z <= 118; z++) {
         IExpr bgColor = cellColor[z];
         IExpr textColor = contrastingText(bgColor);

@@ -185,9 +185,9 @@ public class AsymptoticRSolveValue extends AbstractFunctionOptionEvaluator {
       int seriesDegree = ansatzDegree + 1;
 
       // CPD-OFF ansatz at infinity and at a finite point
-      IASTAppendable polyAnsatz = F.PlusAlloc();
-      IASTAppendable polyTrunc = F.PlusAlloc();
-      IASTAppendable cVars = F.ListAlloc();
+      IASTAppendable polyAnsatz = F.PlusAlloc(F.allocAtMost(ansatzDegree + 1L));
+      IASTAppendable polyTrunc = F.PlusAlloc(F.allocAtMost(order + 1L));
+      IASTAppendable cVars = F.ListAlloc(F.allocAtMost(ansatzDegree + 1L));
 
       for (int i = 0; i <= ansatzDegree; i++) {
         IExpr c_i = F.Dummy("c" + i);

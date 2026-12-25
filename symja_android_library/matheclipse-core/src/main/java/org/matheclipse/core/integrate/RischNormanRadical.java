@@ -924,9 +924,7 @@ final class RischNormanRadical {
   }
 
   private static IAST append(IAST vars, IExpr v) {
-    IASTAppendable result = vars.copyAppendable();
-    result.append(v);
-    return result;
+    return vars.appendClone(v);
   }
 
   /**

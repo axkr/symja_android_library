@@ -754,7 +754,9 @@ public class Plot extends ListPlot {
       }
 
       if (lineList.isNIL()) {
-        lineList = F.ListAlloc();
+        // most curves are one line of all samples, the length of the pieces of others is unknown
+        lineList = listOfLines.isEmpty() ? F.ListAlloc(F.allocAtMost(data[0].length - i + 1L))
+            : F.ListAlloc();
         if (Double.isFinite(lastx) && Double.isFinite(lasty)) {
           lineList.append(graphicsOptions.point(lastx, lasty));
         }

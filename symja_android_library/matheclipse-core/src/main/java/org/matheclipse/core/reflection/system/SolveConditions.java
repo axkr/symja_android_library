@@ -56,7 +56,7 @@ final class SolveConditions {
         .exists(x -> !variables.contains(x));
     final boolean domainOfAll =
         domain.isNIL() && Solve.domainOfAllVariables(system, variables).isPresent();
-    final IASTAppendable kept = F.ast(S.And);
+    final IASTAppendable kept = F.ast(S.And, system.argSize());
     final IASTAppendable conditions = F.ast(S.And);
     boolean memberships = false;
     for (IExpr part : system) {

@@ -45,7 +45,7 @@ final class DSolveSystem {
       }
     }
 
-    IASTAppendable evaluatedBCs = F.ListAlloc();
+    IASTAppendable evaluatedBCs = F.ListAlloc(bcs.argSize());
     for (int k = 1; k <= bcs.argSize(); k++) {
       IExpr evalBC = engine.evaluate(F.subst(bcs.get(k), headRules));
       evalBC = engine.evaluate(DSolveUtil.clearCorruptedIntegrals(evalBC));

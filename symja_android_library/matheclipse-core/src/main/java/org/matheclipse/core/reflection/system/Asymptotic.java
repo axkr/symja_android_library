@@ -214,7 +214,7 @@ public class Asymptotic extends AbstractFunctionOptionEvaluator {
         int maxOrder = isLeadingTerm ? Math.max(order, 6) : order;
 
         for (int n = 1; successfulFaaDiBruno && n <= maxOrder; n++) {
-          IASTAppendable termSum = F.PlusAlloc();
+          IASTAppendable termSum = F.PlusAlloc(n);
 
           for (int k = 1; k <= n; k++) {
             IASTAppendable mMatrix = F.ListAlloc(n - k + 1);

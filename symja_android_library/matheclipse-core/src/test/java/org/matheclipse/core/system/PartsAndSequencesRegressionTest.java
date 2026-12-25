@@ -399,8 +399,8 @@ public class PartsAndSequencesRegressionTest extends ExprEvaluatorTestCase {
     // unsorted: 16! orderings of the positions, 12870 permutations
     check("Length(Permutations(Flatten(Table({0,1},{8}))))", //
         "12870");
-    check("Length(Permutations(Join(Table(1,{4}),Table(0,{26}))))", //
-        "27405");
+    check("Length(Permutations(Join(Table(1,{4}),Table(0,{22}))))", //
+        "14950");
     check("Length(Union(Permutations({1,2,1,3,2,1})))", //
         "60");
   }

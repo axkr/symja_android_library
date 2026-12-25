@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.ASTRealVector;
 import org.matheclipse.core.expression.ASTSeriesData;
@@ -175,8 +176,9 @@ public class EvalFlagsSerializationTest {
 
   /** A list above {@code Config.MIN_LIMIT_PERSISTENT_LIST}, so that it is backed by an RRB tree. */
   private static IAST largeList() {
-    IASTAppendable list = F.ListAlloc(64);
-    for (int i = 0; i < 64; i++) {
+    final int size = Config.MIN_LIMIT_PERSISTENT_LIST + 1;
+    IASTAppendable list = F.ListAlloc(size);
+    for (int i = 0; i < size; i++) {
       list.append(F.ZZ(i));
     }
     return list.copyAppendable();

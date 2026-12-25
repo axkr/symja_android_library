@@ -35,7 +35,7 @@ public abstract class AbstractArgMultiple extends AbstractArg2 {
     if (ast.size() > 3) {
       IASTAppendable tempAST = ast.copyAppendable();
       final ISymbol sym = tempAST.topHead();
-      final IASTAppendable result = F.ast(sym);
+      final IASTAppendable result = F.ast(sym, F.allocAtMost(ast.argSize()));
       IExpr tres;
       IExpr temp = tempAST.arg1();
       boolean evaled = false;

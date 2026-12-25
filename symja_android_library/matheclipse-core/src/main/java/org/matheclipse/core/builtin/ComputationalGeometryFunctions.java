@@ -5037,7 +5037,12 @@ public class ComputationalGeometryFunctions {
      */
     private static IAST edgeIndices(List<int[]> faces) {
       Set<Long> seen = new HashSet<Long>();
-      IASTAppendable result = F.ListAlloc();
+      int sides = 0;
+      for (int[] face : faces) {
+        sides += face.length;
+      }
+      // every edge is a side of two faces
+      IASTAppendable result = F.ListAlloc(sides / 2);
       for (int[] face : faces) {
         for (int i = 0; i < face.length; i++) {
           int from = Math.min(face[i], face[(i + 1) % face.length]);

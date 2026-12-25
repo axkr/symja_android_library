@@ -363,9 +363,11 @@ public class ImageStructureFunctions {
         return F.NIL;
       }
 
-      IASTAppendable rows = F.ListAlloc(8);
+      IASTAppendable rows =
+          F.ListAlloc(Math.max(0, (image.getHeight() - size[1]) / offset[1] + 1));
+      final int columns = Math.max(0, (image.getWidth() - size[0]) / offset[0] + 1);
       for (int y = 0; y + size[1] <= image.getHeight(); y += offset[1]) {
-        IASTAppendable row = F.ListAlloc(8);
+        IASTAppendable row = F.ListAlloc(columns);
         for (int x = 0; x + size[0] <= image.getWidth(); x += offset[0]) {
           BufferedImage block = image.getSubimage(x, y, size[0], size[1]);
           row.append(new ImageExpr(block, null));

@@ -2399,7 +2399,7 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
   private static IExpr testInitialValue(ISymbol head, IExpr function, IAST variableList,
       double[] initialValues, EvalEngine engine) {
     IAST initialStartValues = Convert.toVector(initialValues);
-    IASTAppendable rules = F.ListAlloc();
+    IASTAppendable rules = F.ListAlloc(initialStartValues.argSize());
     for (int i = 1; i < initialStartValues.size(); i++) {
       rules.append(F.Rule(variableList.get(i), initialStartValues.get(i)));
     }

@@ -23,8 +23,7 @@ public abstract class AbstractChart extends ListPlot {
   protected IExpr createGraphicsFunction(IAST primitives, GraphicsOptions graphicsOptions,
       IAST plotAST) {
     graphicsOptions.addPadding();
-    IASTAppendable result = F.Graphics(primitives);
-    result.appendArgs(graphicsOptions.getGraphicsRules());
+    IASTAppendable result = graphicsOptions.graphics(primitives);
     return GraphicsOptions.legended(result);
   }
 

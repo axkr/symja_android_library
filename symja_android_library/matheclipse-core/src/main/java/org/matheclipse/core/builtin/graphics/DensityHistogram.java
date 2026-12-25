@@ -210,8 +210,7 @@ public class DensityHistogram extends ListPlot {
   protected IExpr createGraphicsFunction(IAST primitives, GraphicsOptions graphicsOptions,
       IAST plotAST) {
     graphicsOptions.addPadding();
-    IASTAppendable result = F.Graphics(labelledContent(primitives, plotAST));
-    result.appendArgs(graphicsOptions.getGraphicsRules());
+    IASTAppendable result = graphicsOptions.graphics(labelledContent(primitives, plotAST));
     return GraphicsOptions.legended(result);
   }
 

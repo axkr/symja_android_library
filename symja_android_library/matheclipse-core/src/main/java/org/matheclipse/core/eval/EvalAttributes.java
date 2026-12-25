@@ -300,6 +300,26 @@ public class EvalAttributes {
   }
 
   /**
+   * The number of arguments {@link #flatten(ISymbol, IAST, IASTAppendable, int, int)} appends for
+   * the recursion counter <code>0</code>.
+   *
+   * @param head the head of the expression, which should be flattened.
+   * @param ast the expression whose arguments are appended
+   * @param level the recursion level up to which the list should be flattened
+   */
+  public static int flattenAlloc(final ISymbol head, final IAST ast, final int level) {
+    int[] newSize = new int[1];
+    ast.forEach(expr -> {
+      if (level > 0 && expr.isAST(head)) {
+        newSize[0] += flattenAlloc(head, (IAST) expr, level - 1);
+      } else {
+        newSize[0]++;
+      }
+    });
+    return newSize[0];
+  }
+
+  /**
    * Flatten the list (i.e. the ASTs head element has the same head) element has the same head)
    * example: suppose the head f should be flattened out: <br>
    * <code>f[a,b,f[x,y,f[u,v]],z] ==> f[a,b,x,y,u,v,z]</code>

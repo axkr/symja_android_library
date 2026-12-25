@@ -271,7 +271,7 @@ public class MarginalDistribution extends AbstractFunctionEvaluator implements I
    * Helper to safely evaluate the Part of an expression (matrix/vector extraction)
    */
   private static IExpr evaluatePart(IExpr expr, EvalEngine engine, int... indices) {
-    IASTAppendable partAST = F.ast(S.Part);
+    IASTAppendable partAST = F.ast(S.Part, indices.length + 1);
     partAST.append(expr);
     for (int idx : indices) {
       partAST.append(F.ZZ(idx));

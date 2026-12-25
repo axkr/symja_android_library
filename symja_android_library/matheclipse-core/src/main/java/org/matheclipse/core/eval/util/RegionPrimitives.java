@@ -1144,7 +1144,8 @@ public class RegionPrimitives {
       }
       expansions.add(terms);
     }
-    IASTAppendable sum = F.PlusAlloc(64);
+    IASTAppendable sum = F.PlusAlloc(
+        expansions.get(0).size() * expansions.get(1).size() * expansions.get(2).size());
     for (Object[] tx : expansions.get(0)) {
       for (Object[] ty : expansions.get(1)) {
         for (Object[] tz : expansions.get(2)) {

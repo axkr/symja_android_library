@@ -346,13 +346,13 @@ public class NSum extends Sum {
         return product;
       }
       // the sum over the first iterator of the sums over the others
-      IASTAppendable inner = F.ast(S.NSum);
+      IASTAppendable inner = F.ast(S.NSum, ast.argSize());
       inner.append(ast.arg1());
       for (int i = 3; i < iterators + 2; i++) {
         inner.append(ast.get(i));
       }
       inner.appendArgs(options);
-      IASTAppendable outer = F.ast(S.NSum);
+      IASTAppendable outer = F.ast(S.NSum, ast.argSize());
       outer.append(inner);
       outer.append(ast.arg2());
       outer.appendArgs(options);

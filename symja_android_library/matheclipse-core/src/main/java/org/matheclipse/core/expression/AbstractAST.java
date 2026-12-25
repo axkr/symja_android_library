@@ -2063,7 +2063,7 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
   /** {@inheritDoc} */
   @Override
   public IASTAppendable subList(int index) {
-    AST result = new AST(size() - index + 1, false);
+    AST result = new AST(Math.max(0, size() - index), false);
     result.append(head());
     result.appendAll(this, index, size());
     return result;
@@ -6400,9 +6400,7 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
           }
           return setAtCopy(1, arg1.negate());
         }
-        IASTAppendable timesAST = copyAppendable();
-        timesAST.append(1, F.CN1);
-        return timesAST;
+        return appendAtClone(1, F.CN1);
       }
       if (isNegativeInfinity()) {
         return F.CInfinity;
@@ -6438,7 +6436,7 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
       BiPredicate<? super IExpr, ? super IExpr> predicate) {
     IntStream stream = IntStream.range(startPosition, endPosition);
     int rangeSize = endPosition - startPosition;
-    if (rangeSize <= Config.MIN_LIMIT_PERSISTENT_LIST || Config.JAS_NO_THREADS) {
+    if (rangeSize <= Config.MIN_LIMIT_PARALLEL_MATCH || Config.JAS_NO_THREADS) {
       return stream.allMatch(i -> predicate.test(getRule(i), ast.getRule(i)));
     }
     return stream.parallel().allMatch(i -> predicate.test(getRule(i), ast.getRule(i)));
@@ -6449,7 +6447,7 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
       BiPredicate<? super IExpr, ? super IExpr> predicate) {
     IntStream stream = IntStream.range(startPosition, endPosition);
     int rangeSize = endPosition - startPosition;
-    if (rangeSize <= Config.MIN_LIMIT_PERSISTENT_LIST || Config.JAS_NO_THREADS) {
+    if (rangeSize <= Config.MIN_LIMIT_PARALLEL_MATCH || Config.JAS_NO_THREADS) {
       return stream.anyMatch(i -> predicate.test(getRule(i), ast.getRule(i)));
     }
     return stream.parallel().anyMatch(i -> predicate.test(getRule(i), ast.getRule(i)));
@@ -6460,8 +6458,9 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
   public final IAST partition(ISymbol operator, Predicate<? super IExpr> predicate, IExpr init1,
       IExpr init2, ISymbol combiner, ISymbol action) {
     if (Objects.equals(head(), operator)) {
-      int newSize = F.allocMax64(this);
-      IASTAppendable result = F.ast(action, 3);
+      // each part holds at most all arguments
+      final int newSize = argSize();
+      IASTAppendable result = F.ast(action, 2);
       final int size = size();
       IASTAppendable yesAST = F.ast(combiner, newSize);
       IASTAppendable noAST = F.ast(combiner, newSize);

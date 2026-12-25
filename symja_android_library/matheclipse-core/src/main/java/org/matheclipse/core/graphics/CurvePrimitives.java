@@ -77,7 +77,11 @@ public final class CurvePrimitives {
     }
     if (filled) {
       // the area the radius sweeps: from the pole along the curve and back
-      IASTAppendable polygon = F.ListAlloc();
+      int points = 1;
+      for (List<double[]> segment : segments) {
+        points += segment.size();
+      }
+      IASTAppendable polygon = F.ListAlloc(points);
       boolean closed = Math.abs(tMax - tMin) >= 2.0 * Math.PI - 1e-12;
       if (!closed) {
         polygon.append(F.List(F.CD0, F.CD0));

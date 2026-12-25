@@ -119,9 +119,9 @@ public class AsymptoticDSolveValue extends AbstractFunctionOptionEvaluator {
     // 3. Build the series ansatz up to order + max_d to avoid truncation artifacts
     int ansatzDegree = order + max_d;
     // CPD-OFF ansatz at infinity and at a finite point
-    IASTAppendable polyFull = F.PlusAlloc();
-    IASTAppendable polyTrunc = F.PlusAlloc();
-    IASTAppendable cVars = F.ListAlloc();
+    IASTAppendable polyFull = F.PlusAlloc(F.allocAtMost(ansatzDegree + 1L));
+    IASTAppendable polyTrunc = F.PlusAlloc(F.allocAtMost(order + 1L));
+    IASTAppendable cVars = F.ListAlloc(F.allocAtMost(ansatzDegree + 1L));
 
     for (int i = 0; i <= ansatzDegree; i++) {
       IExpr c_i = F.Dummy("c" + i);

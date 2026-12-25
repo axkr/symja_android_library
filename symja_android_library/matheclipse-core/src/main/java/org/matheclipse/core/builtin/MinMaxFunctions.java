@@ -2178,11 +2178,18 @@ public class MinMaxFunctions {
         // or a list of rules.
         return Errors.printNonOption(head, ast, position, most, engine);
       }
-      final IASTAppendable call = F.ast(head);
+      final IAST defaults = org.matheclipse.core.expression.OptionsPattern.optionsList(head, false);
+      // the given options and the defaults for the others
+      final int numberOfOptions =
+          ast.argSize() - size + (defaults.isList() ? defaults.argSize() : 0);
+      final IASTAppendable call = F.ast(head, numberOfOptions + 2);
       if (size == 3) {
-        final IASTAppendable problem = F.ListAlloc();
-        problem.appendArgs(ast.arg1().makeList());
-        problem.appendArgs(ast.arg2().makeList());
+        final IAST objective = ast.arg1().makeList();
+        final IAST constraints = ast.arg2().makeList();
+        final IASTAppendable problem =
+            F.ListAlloc(objective.argSize() + constraints.argSize());
+        problem.appendArgs(objective);
+        problem.appendArgs(constraints);
         call.append(problem);
         call.append(ast.arg3());
       } else {
@@ -2191,8 +2198,7 @@ public class MinMaxFunctions {
       }
       final org.matheclipse.core.eval.util.OptionTable names =
           org.matheclipse.core.eval.util.OptionTable.of(head);
-      final IAST defaults = org.matheclipse.core.expression.OptionsPattern.optionsList(head, false);
-      final IASTAppendable options = F.ListAlloc();
+      final IASTAppendable options = F.ListAlloc(numberOfOptions);
       for (int i = size + 1; i < ast.size(); i++) {
         final IExpr rule = ast.get(i);
         final int position = names.indexOf(rule.first());

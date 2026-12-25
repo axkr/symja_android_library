@@ -324,8 +324,8 @@ public final class Gauges {
           F.Disk(pt(0, 0), F.num(FACE))));
       // the ranges, as bands along the rim
       for (double[] r : scaleRanges(gauge)) {
-        IASTAppendable band = F.ListAlloc();
         int steps = 24;
+        IASTAppendable band = F.ListAlloc(2 * steps + 2);
         for (int k = 0; k <= steps; k++) {
           band.append(polar(FACE, angle(r[0] + (r[1] - r[0]) * k / steps)));
         }

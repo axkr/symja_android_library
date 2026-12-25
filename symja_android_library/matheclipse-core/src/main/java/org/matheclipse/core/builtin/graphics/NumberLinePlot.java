@@ -202,8 +202,7 @@ public class NumberLinePlot extends ListPlot {
       graphicsOptions
           .setAspectRatio(F.Times(F.num(topRow), F.Power(F.Times(F.ZZ(10), S.GoldenRatio), F.CN1)));
 
-      IASTAppendable result = F.Graphics(argumentWrapper.wrapTooltip(primitives));
-      result.appendArgs(graphicsOptions.getGraphicsRules());
+      IASTAppendable result = graphicsOptions.graphics(argumentWrapper.wrapTooltip(primitives));
       return GraphicsOptions.legended(result);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);

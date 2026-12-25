@@ -3114,6 +3114,17 @@ public class GraphicsOptions {
   }
 
   /**
+   * <code>Graphics(content, rules...)</code> with the rules of {@link #getGraphicsRules()}.
+   */
+  public IASTAppendable graphics(IExpr content) {
+    final IAST rules = getGraphicsRules();
+    final IASTAppendable result = F.ast(S.Graphics, rules.argSize() + 1);
+    result.append(content);
+    result.appendArgs(rules);
+    return result;
+  }
+
+  /**
    * The options a plot hands on to the <code>Graphics</code> it builds: {@link #getListOfRules()}
    * without the plot's own options left at a value that says nothing.
    *

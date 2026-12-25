@@ -4,6 +4,7 @@ import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -83,9 +84,10 @@ public class Permutations extends AbstractFunctionEvaluator {
    * Refuse a result which cannot be built, before it is enumerated: its length is counted from the
    * multiplicities of the elements, without creating a permutation.
    *
-   * @return <code>true</code> if a message was printed and the call stays unevaluated
+   * @return the length of the result, or <code>-1</code> if a message was printed and the call stays
+   *         unevaluated
    */
-  private static boolean refused(IAST ast, IAST list, int min, int max, int step,
+  private static int resultLength(IAST ast, IAST list, int min, int max, int step,
       EvalEngine engine) {
     final int n = list.argSize();
     int longest = -1;
@@ -95,7 +97,8 @@ public class Permutations extends AbstractFunctionEvaluator {
       }
     }
     if (longest < 2) {
-      return false;
+      // the empty permutation and one permutation for each element
+      return n + 1;
     }
     Map<IExpr, Integer> multiplicities = new HashMap<IExpr, Integer>();
     for (int i = 1; i <= n; i++) {
@@ -103,7 +106,7 @@ public class Permutations extends AbstractFunctionEvaluator {
     }
     if (multiplicities.size() >= FACTORIAL_LIMIT && longest >= FACTORIAL_LIMIT) {
       Errors.printMessage(S.Permutations, "fac", F.List(ast), engine);
-      return true;
+      return -1;
     }
     // ways[k]: the number of different arrangements of k of the elements
     BigInteger[] ways = new BigInteger[longest + 1];
@@ -131,14 +134,14 @@ public class Permutations extends AbstractFunctionEvaluator {
     }
     if (length.bitLength() > 63) {
       Errors.printMessage(S.Permutations, "len", F.List(ast, F.ZZ(length)), engine);
-      return true;
+      return -1;
     }
     if (length.bitLength() > 31
         || bytes.compareTo(BigInteger.valueOf(Runtime.getRuntime().maxMemory() / 2)) > 0) {
       Errors.printMessage(S.Permutations, "toobig", F.List(ast), engine);
-      return true;
+      return -1;
     }
-    return false;
+    return length.intValue();
   }
 
   /** {@inheritDoc} */
@@ -186,10 +189,15 @@ public class Permutations extends AbstractFunctionEvaluator {
         }
       }
 
-      if (step == 0 || refused(ast, list, min, max, step, engine)) {
+      if (step == 0) {
         return F.NIL;
       }
-      final IASTAppendable result = F.ListAlloc(100);
+      final int length = resultLength(ast, list, min, max, step, engine);
+      if (length < 0) {
+        return F.NIL;
+      }
+      // a length beyond Config.MAX_AST_SIZE is refused here, before the enumeration
+      final IASTAppendable result = F.ListAlloc(length);
 
       if (step > 0) {
         for (int i = min; i <= max; i += step) {

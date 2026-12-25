@@ -839,7 +839,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           if (expr instanceof IASTAppendable) {
             list = (IASTAppendable) expr;
           } else {
-            list = ((IAST) expr).copyAppendable();
+            list = ((IAST) expr).copyAppendable(1);
           }
           list.append(1, kListOfSolveRules);
           resultList.append(list);
@@ -2518,8 +2518,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         if (equationTerm.isPlus()) {
           // c + Sqrt(a) + Sqrt(b) == 0 as Sqrt(a) + Sqrt(b) == -c, for every c free of the
           // variables
-          IASTAppendable roots = F.PlusAlloc(2);
-          IASTAppendable rest = F.PlusAlloc(2);
+          IASTAppendable roots = F.PlusAlloc(2 * equationTerm.argSize());
+          IASTAppendable rest = F.PlusAlloc(equationTerm.argSize());
           for (IExpr term : (IAST) equationTerm) {
             if (term.isFree(x -> variables.contains(x), true)) {
               rest.append(term);
@@ -2612,8 +2612,9 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         exprAnalyzer.exprAnalyze(rewrittenNumerator);
         analyzerList.add(exprAnalyzer);
       }
-      IASTAppendable matrix = F.ListAlloc();
-      IASTAppendable vector = F.ListAlloc();
+      // at most one row for each equation
+      IASTAppendable matrix = F.ListAlloc(analyzerList.size());
+      IASTAppendable vector = F.ListAlloc(analyzerList.size());
       try {
         IASTAppendable resultList = F.ListAlloc();
         resultList = analyzeSublistRecursive(analyzerList, variables, resultList,

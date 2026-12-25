@@ -968,8 +968,9 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
 
     /** The ends of the steps as <code>{{t1}, {t2}, ...}</code>. */
     IAST grid() {
-      IASTAppendable grid = F.ListAlloc();
-      for (double t : toData().stepTimes()) {
+      final double[] stepTimes = toData().stepTimes();
+      IASTAppendable grid = F.ListAlloc(stepTimes.length + 1);
+      for (double t : stepTimes) {
         grid.append(F.list(F.num(t)));
       }
       grid.append(F.list(F.num(max)));

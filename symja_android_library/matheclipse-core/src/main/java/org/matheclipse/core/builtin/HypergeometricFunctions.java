@@ -1974,7 +1974,7 @@ public class HypergeometricFunctions {
             // Factor: (n - 1) * z / (-1 + z)^2
             IExpr factor = F.Times(F.ZZ(n - 1), z, F.Power(F.Plus(F.CN1, z), F.CN2));
 
-            IASTAppendable plus = F.PlusAlloc();
+            IASTAppendable plus = F.PlusAlloc(n - 1);
 
             // fraction = (-1 + z) / z
             IExpr fraction = F.Times(F.Plus(F.CN1, z), F.Power(z, F.CN1));
@@ -2006,7 +2006,7 @@ public class HypergeometricFunctions {
             IExpr factor = F.Times(F.ZZ(2 * m - 1), F.Power(F.Plus(F.CN1, z), F.ZZ(m - 1)),
                 F.Power(z, F.ZZ(-m)));
 
-            IASTAppendable plus = F.PlusAlloc();
+            IASTAppendable plus = F.PlusAlloc(m);
 
             // fraction = z / (-1 + z)
             IExpr fraction = F.Times(z, F.Power(F.Plus(F.CN1, z), F.CN1));

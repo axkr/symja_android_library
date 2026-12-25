@@ -2310,12 +2310,12 @@ final class DSolveODE {
     }
 
     // 3. Construct s-domain Equation
-    IASTAppendable sEq = F.PlusAlloc();
+    IASTAppendable sEq = F.PlusAlloc(n + 1);
     for (int k = 0; k <= n; k++) {
       if (coeffs[k].isZero())
         continue;
 
-      IASTAppendable L_yk = F.PlusAlloc();
+      IASTAppendable L_yk = F.PlusAlloc(k + 1);
       IExpr sPowY = (k == 0) ? Y : F.Times(F.Power(s, F.ZZ(k)), Y);
       L_yk.append(sPowY);
 
@@ -2803,13 +2803,7 @@ final class DSolveODE {
     }
     rules.append(F.Rule(yFunction, solution));
     IExpr residual = engine.evalQuiet(F.subst(lhs, rules));
-    IASTAppendable constants = F.ListAlloc();
-    DSolveUtil.extractCVars(residual, constants);
-    IASTAppendable values = F.ListAlloc(constants.argSize());
-    for (int i = 1; i <= constants.argSize(); i++) {
-      values.append(F.Rule(constants.get(i), F.num(0.37 + 0.11 * i)));
-    }
-    IExpr withConstants = F.subst(residual, values);
+    IExpr withConstants = withNumericConstants(residual);
     // the parameters of the equation
     IAST parameters = new VariablesSet(withConstants).getVarList();
     IASTAppendable parameterValues = F.ListAlloc(parameters.argSize());
@@ -2838,6 +2832,17 @@ final class DSolveODE {
     return evaluated > 0;
   }
 
+  /** The expression with a different number for each integration constant <code>C(i)</code>. */
+  private static IExpr withNumericConstants(IExpr expr) {
+    IASTAppendable constants = F.ListAlloc();
+    DSolveUtil.extractCVars(expr, constants);
+    IASTAppendable values = F.ListAlloc(constants.argSize());
+    for (int i = 1; i <= constants.argSize(); i++) {
+      values.append(F.Rule(constants.get(i), F.num(0.37 + 0.11 * i)));
+    }
+    return F.subst(expr, values);
+  }
+
   /**
    * Whether <code>y' == p(y)</code> solves the autonomous equation: the derivatives it implies are
    * put into the equation, the constants and parameters given values, and the result has to vanish
@@ -2856,13 +2861,7 @@ final class DSolveODE {
     if (!residual.isFree(yFunction.head(), true) || !residual.isFree(xVar, true)) {
       return false;
     }
-    IASTAppendable values = F.ListAlloc();
-    IASTAppendable constants = F.ListAlloc();
-    DSolveUtil.extractCVars(residual, constants);
-    for (int i = 1; i <= constants.argSize(); i++) {
-      values.append(F.Rule(constants.get(i), F.num(0.37 + 0.11 * i)));
-    }
-    IExpr withConstants = F.subst(residual, values);
+    IExpr withConstants = withNumericConstants(residual);
     IAST parameters = new org.matheclipse.core.convert.VariablesSet(withConstants).getVarList();
     IASTAppendable parameterValues = F.ListAlloc(parameters.argSize());
     int index = 0;

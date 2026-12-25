@@ -7346,7 +7346,7 @@ public final class LinearAlgebra {
         }
         IASTAppendable resultMatrix = F.ListAlloc((int) numberOfResultRows);
         for (int i = 0; i < numberOfResultRows; i++) {
-          resultMatrix.append(F.ListAlloc(minorSize));
+          resultMatrix.append(F.ListAlloc((int) numberOfResultColumns));
         }
 
         Iterator<int[]> columnsIterator = new KSubsetsIterable(dims[1], minorSize).iterator();

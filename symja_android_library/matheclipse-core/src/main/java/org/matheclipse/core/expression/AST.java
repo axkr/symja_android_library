@@ -48,10 +48,7 @@ public class AST extends HMArrayList implements Externalizable {
   }
 
   protected static AST newInstance(final int intialCapacity, final IAST ast, int endPosition) {
-    if (Config.MAX_AST_SIZE < intialCapacity) {
-      ASTElementLimitExceeded.throwIt(intialCapacity);
-    }
-    AST result = new AST(intialCapacity, false);
+    AST result = new AST(ASTElementLimitExceeded.checkCapacity(intialCapacity), false);
     result.appendAll(ast, 0, endPosition);
     return result;
   }
@@ -65,23 +62,19 @@ public class AST extends HMArrayList implements Externalizable {
    * @return
    */
   public static AST newInstance(final int initialCapacity, final IExpr head, boolean initNull) {
+    if (!initNull) {
+      return newInstance(initialCapacity, head);
+    }
     if (Config.MAX_AST_SIZE < initialCapacity || initialCapacity < 0) {
       ASTElementLimitExceeded.throwIt(initialCapacity);
     }
-    AST ast = new AST(initialCapacity, initNull);
-    if (initNull) {
-      ast.set(0, head);
-    } else {
-      ast.append(head);
-    }
+    AST ast = new AST(initialCapacity, true);
+    ast.set(0, head);
     return ast;
   }
 
   public static AST newInstance(final int initialCapacity, final IExpr head) {
-    if (Config.MAX_AST_SIZE < initialCapacity || initialCapacity < 0) {
-      ASTElementLimitExceeded.throwIt(initialCapacity);
-    }
-    AST ast = new AST(initialCapacity);
+    AST ast = new AST(ASTElementLimitExceeded.checkCapacity(initialCapacity));
     ast.append(head);
     return ast;
   }

@@ -292,7 +292,8 @@ public class JordanDecomposition extends AbstractFunctionEvaluator {
         IAST nk = nullSpaces.get(k);
         IAST nPrev = nullSpaces.get(k - 1);
 
-        IASTAppendable wSubspace = F.ListAlloc();
+        IASTAppendable wSubspace =
+            F.ListAlloc(nPrev.argSize() + activeTopVectors.size() + nk.argSize());
         for (int i = 1; i <= nPrev.argSize(); i++) {
           wSubspace.append(nPrev.get(i));
         }

@@ -340,8 +340,7 @@ public class DensityPlot extends ListPlot {
   protected IExpr createGraphicsFunction(IAST primitives, GraphicsOptions graphicsOptions,
       IAST astPlot) {
     graphicsOptions.addPadding();
-    IASTAppendable result = F.Graphics(labelledContent(primitives, astPlot));
-    result.appendArgs(graphicsOptions.getGraphicsRules());
+    IASTAppendable result = graphicsOptions.graphics(labelledContent(primitives, astPlot));
     return GraphicsOptions.legended(result);
   }
 

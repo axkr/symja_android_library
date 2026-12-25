@@ -849,7 +849,7 @@ public final class DataCharts {
       if (time == null) {
         return F.NIL;
       }
-      IASTAppendable face = F.ListAlloc();
+      IASTAppendable face = F.ListAlloc(2 * HOURS + 4);
       face.append(F.Circle(F.List(F.CD0, F.CD0), F.CD1));
       for (int k = 0; k < HOURS; k++) {
         double turns = k / (double) HOURS;

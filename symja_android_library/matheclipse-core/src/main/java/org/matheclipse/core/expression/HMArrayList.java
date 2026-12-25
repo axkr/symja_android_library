@@ -54,6 +54,9 @@ public abstract class HMArrayList extends AbstractAST
 
   private static final long serialVersionUID = 8683452581122892189L;
 
+  /** The largest array length every Java virtual machine can allocate. */
+  private static final int MAX_ARRAY_LENGTH = Integer.MAX_VALUE - 8;
+
   protected int uniformTypeFlags = UniformFlags.UNKNOWN;
 
   protected transient IExpr[] array;
@@ -80,7 +83,10 @@ public abstract class HMArrayList extends AbstractAST
     firstIndex = hashValue = 0;
     Object[] objects = collection.toArray();
     int size = objects.length;
-    array = newElementArray(size + (size / 10));
+    ASTElementLimitExceeded.checkSize(size);
+    // the reserve must not refuse a collection which is within the limit
+    final long capacity = Math.min(size + size / 10L, Config.MAX_AST_SIZE + 1L);
+    array = newElementArray((int) Math.max(size, Math.min(capacity, MAX_ARRAY_LENGTH)));
     System.arraycopy(objects, 0, array, 0, size);
     lastIndex = size;
   }
@@ -188,7 +194,7 @@ public abstract class HMArrayList extends AbstractAST
       // else: stay UNKNOWN, the flags are computed in uniformTypeFlags()
     }
     if (lastIndex == array.length) {
-      growAtEnd(2);
+      growAtEnd(1);
     }
     array[lastIndex++] = expr;
     return true;
@@ -595,9 +601,9 @@ public abstract class HMArrayList extends AbstractAST
   public void ensureCapacity(int minimumCapacity) {
     if (array.length < minimumCapacity) {
       if (firstIndex > 0) {
-        growAtFront(minimumCapacity - array.length);
+        growAtFront(minimumCapacity - size());
       } else {
-        growAtEnd(minimumCapacity - array.length);
+        growAtEnd(minimumCapacity - size());
       }
     }
   }
@@ -919,9 +925,31 @@ public abstract class HMArrayList extends AbstractAST
     return array[firstIndex + location];
   }
 
+  /**
+   * The number of slots to add when <code>required</code> more elements don't fit: half of the
+   * current size, but at least 12 and at least <code>required</code>. The limit
+   * {@link Config#MAX_AST_SIZE} applies to the elements which are needed. The reserve is cut off at
+   * the limit, it never refuses a list which is within it.
+   *
+   * @param size the number of elements in the list
+   * @param required the number of elements which are added
+   */
+  private static int growIncrement(int size, int required) {
+    final long needed = (long) size + required;
+    ASTElementLimitExceeded.checkSize(needed);
+    if (needed > MAX_ARRAY_LENGTH) {
+      ASTElementLimitExceeded.throwIt(needed);
+    }
+    final long capacity = size + (long) Math.max(12, Math.max(required, size / 2));
+    final long limit = Math.min(MAX_ARRAY_LENGTH, Config.MAX_AST_SIZE + 1L);
+    // a small array may already be longer than a very low limit, the needed elements always fit
+    return (int) (Math.max(needed, Math.min(capacity, limit)) - size);
+  }
+
   private void growAtEnd(int required) {
     int size = lastIndex - firstIndex;
-    if (firstIndex >= required - (array.length - lastIndex)) {
+    // strictly more room than required, so that the next append doesn't slide the window again
+    if (firstIndex > required - (array.length - lastIndex)) {
       // there is room in front of the used window: slide it left instead of allocating
       AstAllocationStats.compaction(AstAllocationStats.AT_END);
       int newLast = lastIndex - firstIndex;
@@ -933,13 +961,7 @@ public abstract class HMArrayList extends AbstractAST
       firstIndex = 0;
       lastIndex = newLast;
     } else {
-      int increment = size / 2;
-      if (required > increment) {
-        increment = required;
-      }
-      if (increment < 12) {
-        increment = 12;
-      }
+      final int increment = growIncrement(size, required);
       // the list outgrew its initial capacity - the only growth a better hint could have avoided
       AstAllocationStats.reallocation(AstAllocationStats.AT_END, size + increment, size);
       IExpr[] newArray = newElementArray(size + increment);
@@ -965,13 +987,7 @@ public abstract class HMArrayList extends AbstractAST
       firstIndex = newFirst;
       lastIndex = array.length;
     } else {
-      int increment = size / 2;
-      if (required > increment) {
-        increment = required;
-      }
-      if (increment < 12) {
-        increment = 12;
-      }
+      final int increment = growIncrement(size, required);
       AstAllocationStats.reallocation(AstAllocationStats.AT_FRONT, size + increment, size);
       IExpr[] newArray = newElementArray(size + increment);
       if (size > 0) {
@@ -985,13 +1001,7 @@ public abstract class HMArrayList extends AbstractAST
 
   private void growForInsert(int location, int required) {
     int size = lastIndex - firstIndex;
-    int increment = size / 2;
-    if (required > increment) {
-      increment = required;
-    }
-    if (increment < 12) {
-      increment = 12;
-    }
+    final int increment = growIncrement(size, required);
     // unlike growAtEnd/growAtFront this path has no compaction branch, it always allocates
     AstAllocationStats.reallocation(AstAllocationStats.FOR_INSERT, size + increment, size);
     IExpr[] newArray = newElementArray(size + increment);
@@ -1106,9 +1116,7 @@ public abstract class HMArrayList extends AbstractAST
   }
 
   private static IExpr[] newElementArray(int size) {
-    if (Config.MAX_AST_SIZE < size) {
-      throw new ASTElementLimitExceeded(size);
-    }
+    ASTElementLimitExceeded.checkSize(size);
     return new IExpr[size];
   }
 
@@ -1206,7 +1214,10 @@ public abstract class HMArrayList extends AbstractAST
   public IASTAppendable reverse(IASTAppendable resultList) {
     if (resultList instanceof HMArrayList) {
       HMArrayList list = ((HMArrayList) resultList);
-      list.growAtEnd(size());
+      final int length = argSize();
+      if (length > list.array.length - list.lastIndex) {
+        list.growAtEnd(length);
+      }
       IExpr[] resultArray = list.array;
       int i = firstIndex + argSize();
       while (i > firstIndex) {

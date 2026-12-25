@@ -18,10 +18,10 @@ import org.matheclipse.core.interfaces.IExpr;
  */
 public class GraphicsComplexBuilder {
 
-  private final IASTAppendable vertices;
-  private final IASTAppendable normals;
-  private final IASTAppendable colors;
-  private final IASTAppendable polygonIndices;
+  private IASTAppendable vertices;
+  private IASTAppendable normals;
+  private IASTAppendable colors;
+  private IASTAppendable polygonIndices;
   private final IASTAppendable otherPrimitives;
   private final Map<String, Integer> vertexMap;
   /** The coordinates of the vertices in the order they were added. */
@@ -55,7 +55,9 @@ public class GraphicsComplexBuilder {
     IASTAppendable gc = F.ast(S.GraphicsComplex);
     gc.append(vertices);
 
-    IASTAppendable allPrimitives = F.ListAlloc();
+    // the styles, one polygon group and the other primitives
+    IASTAppendable allPrimitives =
+        F.ListAlloc(styles.argSize() + otherPrimitives.argSize() + 1);
 
     // Prepend styles (Color, EdgeForm, Opacity, etc.)
     for (int i = 1; i <= styles.argSize(); i++) {
@@ -96,6 +98,25 @@ public class GraphicsComplexBuilder {
     this.useNormals = useNormals;
     this.useColors = useColors;
     this.styles = F.ListAlloc();
+  }
+
+  /**
+   * Reserve the space for a surface which adds at most <code>vertexCount</code> vertices and
+   * <code>polygonCount</code> polygons. Only an empty builder is sized, a builder which already
+   * holds a surface keeps growing.
+   */
+  public void reserve(long vertexCount, long polygonCount) {
+    if (vertices.isEmpty() && polygonIndices.isEmpty()) {
+      final int capacity = F.allocAtMost(vertexCount);
+      vertices = F.ListAlloc(capacity);
+      if (useNormals) {
+        normals = F.ListAlloc(capacity);
+      }
+      if (useColors) {
+        colors = F.ListAlloc(capacity);
+      }
+      polygonIndices = F.ListAlloc(F.allocAtMost(polygonCount));
+    }
   }
 
   /**

@@ -517,7 +517,7 @@ public final class ListFunctions {
 
     @Override
     public int allocHint() {
-      return fLength + 2;
+      return fLength;
     }
   }
 
@@ -691,8 +691,11 @@ public final class ListFunctions {
 
     private IExpr createGenericTableRows(final IIterator<IExpr> iter, final int index,
         final int allocationHint, IExpr arg1, IExpr arg2) {
-      final IASTAppendable result = fPrototypeList
-          .copyHead(fPrototypeList.size() + (allocationHint > 0 ? allocationHint + 8 : 8));
+      final long capacity = fPrototypeList.argSize() + (allocationHint > 0 ? allocationHint : 8L);
+      if (capacity > Integer.MAX_VALUE) {
+        ASTElementLimitExceeded.throwIt(capacity);
+      }
+      final IASTAppendable result = fPrototypeList.copyHead((int) capacity);
       result.appendArgs(fPrototypeList);
       if (arg1 != null) {
         result.append(arg1);
@@ -1256,7 +1259,7 @@ public final class ListFunctions {
 
       @Override
       public int allocHint() {
-        return fLength + 2;
+        return fLength;
       }
     }
 
@@ -1299,7 +1302,7 @@ public final class ListFunctions {
 
       @Override
       public int allocHint() {
-        return fList.argSize() + 2;
+        return fList.argSize();
       }
     }
 
@@ -1448,8 +1451,8 @@ public final class ListFunctions {
             // a sum or a product is accumulated, every other array is built in full
             final long[] lengths = new long[iterList.size()];
             for (int i = 0; i < lengths.length; i++) {
-              // the hint of both array iterators is their length + 2
-              lengths[i] = iterList.get(i).allocHint() - 2L;
+              // the hint of the array iterators is their length
+              lengths[i] = iterList.get(i).allocHint();
             }
             ASTElementLimitExceeded.checkAllocation(lengths);
           }
@@ -7302,7 +7305,7 @@ public final class ListFunctions {
         final PositionConverter positionConverter = new PositionConverter();
         final IAST ast = (IAST) expr;
         final IAST cloneList = F.CEmptyList;
-        final IASTAppendable resultList = F.ListAlloc(F.allocMax32(ast));
+        final IASTAppendable resultList = F.ListAlloc();
         int headOffset = 1;
         if (level.isIncludeHeads()) {
           headOffset = 0;

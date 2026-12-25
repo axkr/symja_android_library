@@ -253,12 +253,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     for (int j = 0; j < n; j++) {
       engine.checkTimeLimit();
       final IInteger shift = F.ZZ(j);
-      IASTAppendable numerator = F.TimesAlloc(4);
+      IASTAppendable numerator = F.TimesAlloc(function.arg1().argSize() + 1);
       numerator.append(coefficient);
       for (IExpr a : (IAST) function.arg1()) {
         numerator.append(F.Plus(a, shift));
       }
-      IASTAppendable denominator = F.TimesAlloc(4);
+      IASTAppendable denominator = F.TimesAlloc(function.arg2().argSize() + 1);
       denominator.append(F.ZZ(j + 1));
       for (IExpr b : (IAST) function.arg2()) {
         denominator.append(F.Plus(b, shift));

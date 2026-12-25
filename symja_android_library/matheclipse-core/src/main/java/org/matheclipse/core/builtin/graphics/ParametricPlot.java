@@ -361,8 +361,8 @@ public class ParametricPlot extends Plot {
    */
   private static void addIsoline(IExpr[] grid, int width, int fixed, boolean fixedU,
       IASTAppendable out) {
-    IASTAppendable segment = F.ListAlloc();
     final int samples = fixedU ? width : grid.length / width;
+    IASTAppendable segment = F.ListAlloc(samples);
     for (int k = 0; k < samples; k++) {
       IExpr point = fixedU ? grid[fixed * width + k] : grid[k * width + fixed];
       if (point != null && point.isPresent()) {
@@ -371,7 +371,10 @@ public class ParametricPlot extends Plot {
         if (segment.argSize() >= 2) {
           out.append(F.Line(segment));
         }
-        segment = F.ListAlloc();
+        if (segment.argSize() > 0) {
+          // the rest of the samples
+          segment = F.ListAlloc(samples - k - 1);
+        }
       }
     }
     if (segment.argSize() >= 2) {
@@ -589,7 +592,7 @@ public class ParametricPlot extends Plot {
               segments.append(linePoints);
             }
             addWeighted(run, drawnPoints);
-            linePoints = F.ListAlloc(steps);
+            linePoints = F.ListAlloc();
             previousFinite = false;
           }
           double[] point = Double.isNaN(sample[1]) ? null : new double[] {sample[1], sample[2]};
@@ -602,7 +605,7 @@ public class ParametricPlot extends Plot {
               segments.append(linePoints);
             }
             addWeighted(run, drawnPoints);
-            linePoints = F.ListAlloc(steps);
+            linePoints = F.ListAlloc();
             previousFinite = false;
           }
           boolean drawn =
@@ -626,7 +629,7 @@ public class ParametricPlot extends Plot {
               segments.append(linePoints);
             }
             addWeighted(run, drawnPoints);
-            linePoints = F.ListAlloc(steps);
+            linePoints = F.ListAlloc();
           }
           previousT = t;
           previousFinite = point != null;

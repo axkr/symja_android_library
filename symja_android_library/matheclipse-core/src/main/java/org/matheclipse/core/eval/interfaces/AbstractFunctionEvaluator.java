@@ -548,7 +548,7 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
         IExpr negativeExpr = getNormalizedNegativePlus((IAST) arg, true);
         if (negativeExpr.isPresent()) {
           if (timesAppendable.isNIL()) {
-            timesAppendable = timesAST.copyAppendable();
+            timesAppendable = timesAST.copyAppendable(1);
           }
           timesAppendable.set(i, negativeExpr);
           neg = neg.negate();
@@ -559,7 +559,7 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
           IExpr negativeExpr = getNormalizedNegativePlus((IAST) arg.base(), true);
           if (negativeExpr.isPresent()) {
             if (timesAppendable.isNIL()) {
-              timesAppendable = timesAST.copyAppendable();
+              timesAppendable = timesAST.copyAppendable(1);
             }
             timesAppendable.set(i, F.Power(negativeExpr, arg.exponent()));
             // (-1)^exponent is fixed by parity; powerRational() throws on a negative

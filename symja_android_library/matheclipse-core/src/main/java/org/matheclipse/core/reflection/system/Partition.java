@@ -242,7 +242,8 @@ public class Partition extends AbstractFunctionEvaluator {
     }
 
     private IExpr blocks(long[] first, long[] last, int level) {
-      IASTAppendable result = F.ast(array.head());
+      IASTAppendable result = F.ast(array.head(), last[level] < first[level] ? 0
+          : F.allocAtMost((last[level] - first[level]) / offsets[level] + 1L));
       for (long start = first[level]; start <= last[level]; start += offsets[level]) {
         engine.checkTimeLimit();
         origin[level] = start;

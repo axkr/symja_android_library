@@ -4520,8 +4520,9 @@ public class SeriesFunctions {
       try {
         // the other symbols become further variables of the ring, so that a coefficient which is a
         // polynomial with rational coefficients in them is computed with truncation as well
-        IASTAppendable ringVariables = variables.copyAppendable();
-        for (IExpr symbol : new VariablesSet(polynomial).getVarList()) {
+        final IAST symbols = new VariablesSet(polynomial).getVarList();
+        IASTAppendable ringVariables = variables.copyAppendable(symbols.argSize());
+        for (IExpr symbol : symbols) {
           if (!ringVariables.contains(symbol)) {
             ringVariables.append(symbol);
           }

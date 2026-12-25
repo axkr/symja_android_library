@@ -52,7 +52,7 @@ public class ContourPlot extends ListPlot {
     if (!bounds.isList2() || !bounds.first().isList2() || !bounds.second().isList2()) {
       return F.NIL;
     }
-    IASTAppendable plot = F.ast(S.ContourPlot);
+    IASTAppendable plot = F.ast(S.ContourPlot, ast.argSize() + 2);
     plot.append(ast.arg1());
     plot.append(F.List(variables.first(), bounds.first().first(), bounds.first().second()));
     plot.append(F.List(variables.second(), bounds.second().first(), bounds.second().second()));
@@ -696,7 +696,7 @@ public class ContourPlot extends ListPlot {
             xRange[0], yRange[0], stepX, stepY, gridX, gridY, level);
 
         if (polygons.argSize() > 0) {
-          IASTAppendable group = F.ListAlloc();
+          IASTAppendable group = F.ListAlloc(polygons.argSize() + 2);
           group.append(F.EdgeForm(S.None));
           group.append(color);
           for (IExpr poly : polygons)
@@ -738,7 +738,7 @@ public class ContourPlot extends ListPlot {
         if (lineSegments.argSize() > 0) {
           lineSegments = joinSegments(lineSegments, xRange[0], yRange[0],
               joinTolerance(stepX, xRange), joinTolerance(stepY, yRange));
-          IASTAppendable group = F.ListAlloc();
+          IASTAppendable group = F.ListAlloc(lineSegments.argSize() + 1);
           // the lines of a level are half transparent with butt ends, an equation's curve keeps
           // its style as given
           group.append(isEquation || ownStyle ? styleDirective(currentStyle)
@@ -1078,8 +1078,7 @@ public class ContourPlot extends ListPlot {
   protected IExpr createGraphicsFunction(IAST primitives, GraphicsOptions graphicsOptions,
       IAST plotAST) {
     graphicsOptions.addPadding();
-    IASTAppendable result = F.Graphics(labelledContent(primitives, plotAST));
-    result.appendArgs(graphicsOptions.getGraphicsRules());
+    IASTAppendable result = graphicsOptions.graphics(labelledContent(primitives, plotAST));
     return GraphicsOptions.legended(result);
   }
 

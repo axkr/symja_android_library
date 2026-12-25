@@ -198,8 +198,9 @@ public class ParametricFunctionExpr extends DataExpr<IAST> {
       varied.append(F.Rule(function, F.Function(F.Plus(F.unaryAST1(function, F.Slot1),
           F.Times(epsilon, F.unaryAST1(s, F.Slot1))))));
     }
-    IASTAppendable equations = F.ListAlloc();
-    for (IExpr equation : SolveUtils.toEquationList(definition.arg1()).makeList()) {
+    final IAST given = SolveUtils.toEquationList(definition.arg1()).makeList();
+    IASTAppendable equations = F.ListAlloc(2 * given.argSize());
+    for (IExpr equation : given) {
       if (!equation.isEqual() || equation.argSize() != 2) {
         return F.NIL;
       }

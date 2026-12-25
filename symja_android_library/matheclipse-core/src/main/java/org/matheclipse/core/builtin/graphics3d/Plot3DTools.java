@@ -1273,6 +1273,8 @@ public final class Plot3DTools {
     }
     int cols = grid[0].length;
     double[][][] normals = smooth ? vertexNormals(grid, wrapU, wrapV) : null;
+    // one vertex for each sample and one polygon for each cell
+    builder.reserve((long) rows * cols, (long) rows * cols);
 
     int[][] indices = new int[rows][cols];
     for (int i = 0; i < rows; i++) {
@@ -1541,7 +1543,8 @@ public final class Plot3DTools {
    */
   private static void addRun(GraphicsComplexBuilder builder, int[] line, int[] crossings, int count,
       boolean wrap) {
-    IASTAppendable current = F.ListAlloc(count);
+    // the samples and a crossing at both ends
+    IASTAppendable current = F.ListAlloc(count + 2);
     for (int k = 0; k <= count; k++) {
       int index = k == count ? (wrap ? line[0] : -1) : line[k];
       if (index >= 0) {
@@ -1557,7 +1560,10 @@ public final class Plot3DTools {
         if (current.argSize() >= 2) {
           builder.addPrimitive(F.Line(current));
         }
-        current = F.ListAlloc(count);
+        if (current.argSize() > 0) {
+          // the rest of the samples
+          current = F.ListAlloc(count - k + 2);
+        }
       }
       if (k == count) {
         break;

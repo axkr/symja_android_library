@@ -16,7 +16,6 @@ import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.ObjIntConsumer;
 import java.util.function.Predicate;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.generic.ObjIntPredicate;
 import org.matheclipse.core.interfaces.EvalFlags;
@@ -134,13 +133,12 @@ public class ASTRRBTree extends AbstractAST
    * same tree showed it all along.
    */
   private static MutRrbt<IExpr> appendLast(MutRrbt<IExpr> tree, IExpr expr) {
+    ASTElementLimitExceeded.checkSize(tree.size() + 1L);
     return tree.insert(tree.size(), expr);
   }
 
   public static ASTRRBTree newInstance(final int initialCapacity, final IExpr head) {
-    if (Config.MAX_AST_SIZE < initialCapacity || initialCapacity < 0) {
-      ASTElementLimitExceeded.throwIt(initialCapacity);
-    }
+    ASTElementLimitExceeded.checkCapacity(initialCapacity);
     AstAllocationStats.created(initialCapacity, true);
     return new ASTRRBTree(StaticImports.mutableRrb(head));
   }
@@ -153,9 +151,7 @@ public class ASTRRBTree extends AbstractAST
    */
   public ASTRRBTree(IAST ast) throws ASTElementLimitExceeded {
     super();
-    if (Config.MAX_AST_SIZE < ast.size()) {
-      throw new ASTElementLimitExceeded(ast.size());
-    }
+    ASTElementLimitExceeded.checkSize(ast.size());
     if (ast instanceof ASTRRBTree) {
       rrbTree = shallowCopy(((ASTRRBTree) ast).rrbTree);
     } else {
@@ -168,27 +164,21 @@ public class ASTRRBTree extends AbstractAST
 
   public ASTRRBTree(MutRrbt<IExpr> list) throws ASTElementLimitExceeded {
     super();
-    if (Config.MAX_AST_SIZE < list.size()) {
-      throw new ASTElementLimitExceeded(list.size());
-    }
+    ASTElementLimitExceeded.checkSize(list.size());
 
     this.rrbTree = shallowCopy(list);
   }
 
   public ASTRRBTree(ImRrbt<IExpr> list) throws ASTElementLimitExceeded {
     super();
-    if (Config.MAX_AST_SIZE < list.size()) {
-      throw new ASTElementLimitExceeded(list.size());
-    }
+    ASTElementLimitExceeded.checkSize(list.size());
 
     this.rrbTree = list.mutable();
   }
 
   public ASTRRBTree(IExpr[] array) throws ASTElementLimitExceeded {
     super();
-    if (Config.MAX_AST_SIZE < array.length) {
-      throw new ASTElementLimitExceeded(array.length);
-    }
+    ASTElementLimitExceeded.checkSize(array.length);
     this.rrbTree = StaticImports.mutableRrb(array);
   }
 
@@ -659,6 +649,7 @@ public class ASTRRBTree extends AbstractAST
         append(expr);
         return;
       }
+      ASTElementLimitExceeded.checkSize(size() + 1L);
       rrbTree = rrbTree.insert(location, expr);
       return;
     }

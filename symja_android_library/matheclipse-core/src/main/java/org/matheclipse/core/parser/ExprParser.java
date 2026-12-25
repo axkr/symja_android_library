@@ -747,7 +747,7 @@ public class ExprParser extends Scanner {
         return parseArguments(slotSequencce);
       }
       case TT_ASSOCIATION_OPEN:
-        final IASTAppendable function = F.ListAlloc(31);
+        final IASTAppendable function = F.ListAlloc();
         fRecursionDepth++;
         try {
           getNextToken();

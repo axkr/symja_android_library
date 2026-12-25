@@ -776,7 +776,7 @@ public final class PiecewiseIntegration {
     IExpr together = engine.evaluate(F.Together(result));
     IExpr numerator = engine.evaluate(F.Numerator(together));
     IExpr denominator = engine.evaluate(F.Denominator(together));
-    IASTAppendable steps = F.ListAlloc();
+    IASTAppendable steps = F.ListAlloc(last);
     for (int c = 0; c < last; c++) {
       steps.append(engine.evaluate(F.UnitStep(F.Subtract(rightBoundaries.get(c), p))));
     }

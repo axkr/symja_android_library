@@ -283,9 +283,9 @@ public class MusicFunctions {
       if (duration == null) {
         return F.NIL;
       }
-      IASTAppendable rules = F.ListAlloc();
-      rules.append(F.Rule(F.stringx("Duration"), duration));
       IAST association = (IAST) chord.arg1();
+      IASTAppendable rules = F.ListAlloc(association.argSize() + 1);
+      rules.append(F.Rule(F.stringx("Duration"), duration));
       for (int i = 1; i < association.size(); i++) {
         rules.append(((org.matheclipse.core.interfaces.IAssociation) association).getRule(i));
       }

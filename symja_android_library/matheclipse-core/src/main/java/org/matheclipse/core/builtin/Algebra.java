@@ -2315,7 +2315,7 @@ public class Algebra {
       }
 
       Set<ISymbol> varSet = substitutions.substitutedVariablesSet();
-      IASTAppendable varList = F.ListAlloc(2);
+      IASTAppendable varList = F.ListAlloc(varSet.size() + 1);
       varList.append(variable);
       varList.appendAll(varSet);
 
@@ -2698,9 +2698,10 @@ public class Algebra {
         return F.list(F.C1, F.list(radical, F.C1));
       }
       IExpr rational = F.C1;
-      IASTAppendable result = F.ListAlloc(4);
+      final IAST factors = base.factorInteger();
+      IASTAppendable result = F.ListAlloc(factors.argSize() + 1);
       result.append(F.C1);
-      for (IExpr pair : base.factorInteger()) {
+      for (IExpr pair : factors) {
         IInteger prime = (IInteger) pair.first();
         if (prime.isOne()) {
           continue;

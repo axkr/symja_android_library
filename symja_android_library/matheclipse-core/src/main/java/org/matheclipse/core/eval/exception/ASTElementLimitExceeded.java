@@ -53,6 +53,36 @@ public class ASTElementLimitExceeded extends LimitException {
   }
 
   /**
+   * Check that an expression with <code>size</code> elements is allowed: the head, which is counted
+   * in <code>size</code>, and at most {@link Config#MAX_AST_SIZE} arguments.
+   *
+   * @param size the number of elements including the head
+   * @throws ASTElementLimitExceeded if the expression has too many arguments
+   */
+  public static void checkSize(final long size) {
+    if (size - 1L > Config.MAX_AST_SIZE) {
+      throwIt(size - 1L);
+    }
+  }
+
+  /**
+   * Check the capacity which is asked for a new list, a hint for the number of its arguments. Many
+   * callers pass the size of a list including its head, so one more than {@link Config#MAX_AST_SIZE}
+   * is accepted. The number of arguments which are appended stays limited by
+   * {@link #checkSize(long)}.
+   *
+   * @param capacity the expected number of arguments
+   * @return the capacity to allocate, at most {@link Config#MAX_AST_SIZE}
+   * @throws ASTElementLimitExceeded if the capacity is negative or too large
+   */
+  public static int checkCapacity(final int capacity) {
+    if (capacity < 0 || capacity - 1 > Config.MAX_AST_SIZE) {
+      throwIt(capacity);
+    }
+    return Math.min(capacity, Config.MAX_AST_SIZE);
+  }
+
+  /**
    * The bytes of the smallest element of a new expression: one compressed reference. A count of
    * elements which needs more than the heap at this size can never be allocated.
    */
@@ -85,7 +115,7 @@ public class ASTElementLimitExceeded extends LimitException {
   /**
    * Abort with <code>General::nomem</code> if <code>count</code> elements cannot fit into the
    * memory of the virtual machine. Unlike {@link #checkAllocation(long...)} the size limit of one
-   * expression is not applied: the elements may be collected step by step.
+   * expression is not applied here, but when the elements are appended.
    *
    * @param count the number of elements
    */
