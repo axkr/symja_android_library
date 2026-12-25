@@ -2626,6 +2626,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testByteArrayElements() {
+    // the bytes are numbers from 0 to 255
+    check("With({b=ByteArray({128,7,255})},{First(b),Last(b),b[[1]],b[[-1]]})", //
+        "{128,255,128,255}");
+  }
+
+  @Test
   public void testByteArray() {
     check("b0=ByteArray({})", //
         "ByteArray[0 Bytes]");
@@ -25461,6 +25468,16 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("With({a=<|\"x\"->-0.1234567890123456,\"y\"->{1,{},True}|>},"
         + "ImportString(ExportString(a,\"RawJSON\"),\"RawJSON\")===a)", //
         "True");
+  }
+
+  @Test
+  public void testFactorIntegerNumeratorOne() {
+    check("{FactorInteger(1/7), FactorInteger(1/90), FactorInteger(-1/7)}", //
+        "{{{7,-1}},{{2,-1},{3,-2},{5,-1}},{{-1,1},{7,-1}}}");
+    check("FactorInteger(1)", //
+        "{{1,1}}");
+    check("PowerExpand(Log(1/12))", //
+        "-2*Log(2)-Log(3)");
   }
 
   @Test

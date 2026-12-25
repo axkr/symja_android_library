@@ -15,7 +15,13 @@ public class RegionDimension extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
-    int dim = getRegionDimension(RegionPrimitives.unwrapRegion(ast.arg1()));
+    IExpr region = RegionPrimitives.unwrapRegion(ast.arg1());
+    if (region.isAST(S.EmptyRegion, 2)
+        && RegionEmbeddingDimension.getEmbeddingDimension(region) > 0) {
+      // smaller than the dimension 0 of a point
+      return F.CNInfinity;
+    }
+    int dim = getRegionDimension(region);
     return dim >= 0 ? F.ZZ(dim) : F.NIL;
   }
 

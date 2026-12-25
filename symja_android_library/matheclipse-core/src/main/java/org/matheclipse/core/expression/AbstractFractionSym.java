@@ -961,7 +961,10 @@ public abstract class AbstractFractionSym implements IFraction {
     IASTAppendable result = F.ListAlloc(denResult.argSize() + numResult.argSize());
     // add the factors from the numerator part
     result.appendArgs(denResult);
-    result.appendArgs(numResult);
+    if (!num.isOne()) {
+      // the numerator 1 has no factors
+      result.appendArgs(numResult);
+    }
     EvalAttributes.sort(result);
     return result;
   }

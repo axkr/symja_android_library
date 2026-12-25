@@ -89,7 +89,7 @@ public class ByteArrayExpr extends DataExpr<byte[]> implements Externalizable {
     }
     byte[] bArray = toData();
     if (bArray.length > 0) {
-      return F.ZZ(bArray[location - 1]);
+      return F.ZZ(0x000000FF & bArray[location - 1]);
     }
     return super.get(location);
   }

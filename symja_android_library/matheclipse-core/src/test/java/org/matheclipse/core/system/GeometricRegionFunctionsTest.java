@@ -95,6 +95,16 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testRegionDimensionOfEmptyRegion() {
+    check("RegionDimension(EmptyRegion(3))", //
+        "-Infinity");
+    check("RegionDimension(RegionIntersection(Disk({0,0},1),Disk({9,0},2)))", //
+        "-Infinity");
+    check("RegionDimension(EmptyRegion(n))", //
+        "RegionDimension(EmptyRegion(n))");
+  }
+
+  @Test
   public void testRegionDimension() {
     check("RegionDimension(Hyperplane({1,2,2}, {1,0,0}))", //
         "2");

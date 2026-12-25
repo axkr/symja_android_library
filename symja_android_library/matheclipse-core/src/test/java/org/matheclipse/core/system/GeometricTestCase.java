@@ -599,6 +599,25 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testBoundingRegionBoxForms() {
+    check("BoundingRegion({{1,5},{4,2},{3,3}},\"MinRectangle\")", //
+        "Rectangle({1,2},{4,5})");
+    check("BoundingRegion({{0.5,-1},{2,7/2}},\"MinRectangle\")===BoundingRegion({{0.5,-1},{2,7/2}})", //
+        "True");
+    check("Area(BoundingRegion({{0,0},{3,1},{1,4}},\"MinRectangle\"))", //
+        "12");
+    check("BoundingRegion({{1,2,6},{4,5,1}},\"MinCuboid\")", //
+        "Cuboid({1,2,1},{4,5,6})");
+    // a rectangle needs points of the plane, all of one dimension
+    check("BoundingRegion({{1,2,6},{4,5,1}},\"MinRectangle\")", //
+        "BoundingRegion({{1,2,6},{4,5,1}},MinRectangle)");
+    check("BoundingRegion({{1,2},{4,5,1}},\"MinCuboid\")", //
+        "BoundingRegion({{1,2},{4,5,1}},MinCuboid)");
+    check("BoundingRegion({},\"MinRectangle\")", //
+        "BoundingRegion({},MinRectangle)");
+  }
+
+  @Test
   public void testBoundingRegionMinDisk() {
     // the circumcircle of an acute triangle
     check("BoundingRegion({{1,1},{5,1},{2,4}},\"MinDisk\")", //

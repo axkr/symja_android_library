@@ -24,6 +24,12 @@ import org.matheclipse.core.interfaces.IRational;
  * Cuboid in 1D and >= 3D.
  * </p>
  * <p>
+ * BoundingRegion[{pt1, pt2, ...}, "MinRectangle"] and BoundingRegion[{pt1, pt2, ...}, "MinCuboid"]
+ * </p>
+ * <p>
+ * The same box as a Rectangle of points in the plane, as a Cuboid of points in any dimension.
+ * </p>
+ * <p>
  * BoundingRegion[{pt1, pt2, ...}, "MinDisk"] and BoundingRegion[{pt1, pt2, ...}, "MinBall"]
  * </p>
  * <p>
@@ -33,71 +39,9 @@ import org.matheclipse.core.interfaces.IRational;
 public class BoundingRegion extends AbstractFunctionEvaluator {
 
   @Override
-  public IExpr evaluate(IAST ast, EvalEngine engine) {
+  public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
     if (ast.argSize() == 1) {
-      IExpr arg1 = ast.arg1();
-      if (arg1.isList()) {
-        IAST points = (IAST) arg1;
-        if (points.isEmptyList()) {
-          // Structurally-invalid input: an empty list
-          // engine.printMessage("BoundingRegion", "regl", F.List(arg1));
-          return F.NIL;
-        }
-
-        // Get the dimension from the first point
-        IExpr firstPoint = points.arg1();
-        if (!firstPoint.isList()) {
-          return F.NIL;
-        }
-
-        IAST firstList = (IAST) firstPoint;
-        int dimension = firstList.argSize();
-        if (dimension == 0) {
-          return F.NIL;
-        }
-
-        // Check that all points are lists of the exact same dimension
-        for (int i = 1; i <= points.argSize(); i++) {
-          IExpr point = points.get(i);
-          if (!point.isList()) {
-            return F.NIL;
-          }
-          if (((IAST) point).argSize() != dimension) {
-            return F.NIL;
-          }
-        }
-
-        IASTAppendable mins = F.ListAlloc(dimension);
-        IASTAppendable maxs = F.ListAlloc(dimension);
-
-        for (int d = 1; d <= dimension; d++) {
-          // For each coordinate d, compute Min and Max over all points
-          IASTAppendable minAST = F.ast(S.Min, points.argSize());
-          IASTAppendable maxAST = F.ast(S.Max, points.argSize());
-          for (int i = 1; i <= points.argSize(); i++) {
-            IAST pt = (IAST) points.get(i);
-            minAST.append(pt.get(d));
-            maxAST.append(pt.get(d));
-          }
-
-          // Evaluate Min and Max to simplify exact values or symbolic coords
-          mins.append(engine.evaluate(minAST));
-          maxs.append(engine.evaluate(maxAST));
-        }
-
-        // 2D points give a Rectangle; 1D and >=3D give a Cuboid
-        if (dimension == 2) {
-          IASTAppendable rect = F.ast(S.Rectangle);
-          rect.append(mins);
-          rect.append(maxs);
-          return rect;
-        } else {
-          IASTAppendable cuboid = F.ast(S.Cuboid);
-          cuboid.append(mins);
-          cuboid.append(maxs);
-          return cuboid;
-        }
-      }
+      return ast.arg1().isList() ? boundingBox((IAST) ast.arg1(), F.NIL, engine) : F.NIL;
     }
 
     if (ast.argSize() == 2 && ast.arg1().isList() && ast.arg2().isString()) {
@@ -105,9 +49,54 @@ public class BoundingRegion extends AbstractFunctionEvaluator {
       if (method.equals("MinDisk") || method.equals("MinBall")) {
         return minimalBall((IAST) ast.arg1(), method.equals("MinDisk"), engine);
       }
+      if (method.equals("MinRectangle")) {
+        return boundingBox((IAST) ast.arg1(), S.Rectangle, engine);
+      }
+      if (method.equals("MinCuboid")) {
+        return boundingBox((IAST) ast.arg1(), S.Cuboid, engine);
+      }
     }
     // other named methods or invalid arguments stay unevaluated
     return F.NIL;
+  }
+
+  /**
+   * The smallest box containing the points whose sides are parallel to the axes.
+   *
+   * @param points points of one dimension
+   * @param head <code>Rectangle</code>, <code>Cuboid</code> or {@link F#NIL} for the usual one of
+   *        the dimension: a <code>Rectangle</code> in the plane, a <code>Cuboid</code> otherwise
+   * @return {@link F#NIL} if the points aren't lists of one common length, or if a
+   *         <code>Rectangle</code> is asked for points outside of the plane
+   */
+  private static @AllowNIL IExpr boundingBox(IAST points, IExpr head, EvalEngine engine) {
+    if (points.isEmptyList() || !points.arg1().isList()) {
+      return F.NIL;
+    }
+    int dimension = points.arg1().argSize();
+    if (dimension == 0 || (head == S.Rectangle && dimension != 2)) {
+      return F.NIL;
+    }
+    for (IExpr point : points) {
+      if (!point.isList() || point.argSize() != dimension) {
+        return F.NIL;
+      }
+    }
+    IASTAppendable mins = F.ListAlloc(dimension);
+    IASTAppendable maxs = F.ListAlloc(dimension);
+    for (int d = 1; d <= dimension; d++) {
+      IASTAppendable minAST = F.ast(S.Min, points.argSize());
+      IASTAppendable maxAST = F.ast(S.Max, points.argSize());
+      for (IExpr point : points) {
+        minAST.append(((IAST) point).get(d));
+        maxAST.append(((IAST) point).get(d));
+      }
+      // Min and Max simplify exact values and symbolic coordinates
+      mins.append(engine.evaluate(minAST));
+      maxs.append(engine.evaluate(maxAST));
+    }
+    IExpr box = head.isPresent() ? head : dimension == 2 ? S.Rectangle : S.Cuboid;
+    return F.binaryAST2(box, mins, maxs);
   }
 
   /**
