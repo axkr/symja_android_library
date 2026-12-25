@@ -161,6 +161,10 @@ public class GeneratingFunction extends AbstractFunctionOptionEvaluator {
       return engine.evaluate(sum);
     }
 
+    if (n instanceof ISymbol && x instanceof ISymbol) {
+      // another series with a known sum
+      return SumSeries.sum(F.Times(expr, F.Power(x, n)), (ISymbol) n, F.C0, engine);
+    }
     return F.NIL;
   }
 

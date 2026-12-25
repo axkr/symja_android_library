@@ -2,19 +2,18 @@ package org.matheclipse.graphtheory.reflection;
 
 import org.jgrapht.Graph;
 import org.jgrapht.Graphs;
-import org.jgrapht.graph.DefaultDirectedGraph;
 import org.jgrapht.graph.DefaultDirectedWeightedGraph;
-import org.jgrapht.graph.DefaultUndirectedGraph;
 import org.jgrapht.graph.DefaultUndirectedWeightedGraph;
-import org.matheclipse.graphtheory.builtin.GraphFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
-import org.matheclipse.graphtheory.expression.data.ExprEdge;
+import org.matheclipse.core.expression.S;
+import org.matheclipse.graphtheory.eval.GraphConstruct;
 import org.matheclipse.graphtheory.expression.data.ExprWeightedEdge;
 import org.matheclipse.graphtheory.expression.data.GraphExpr;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 
 /**
@@ -26,7 +25,7 @@ public class EdgeAdd extends AbstractFunctionEvaluator {
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
     if (ast.argSize() == 2) {
-      GraphExpr<?> gex = GraphFunctions.getGraphExpr(ast.arg1());
+      GraphExpr<?> gex = GraphConstruct.toGraph(ast.arg1());
       if (gex == null) {
         return F.NIL;
       }
@@ -75,39 +74,24 @@ public class EdgeAdd extends AbstractFunctionEvaluator {
         return GraphExpr.newInstance(resultGraph);
       }
 
-      // 2. Handle Unweighted Graphs
-      else {
-        @SuppressWarnings("unchecked")
-        Graph<IExpr, ExprEdge> g = (Graph<IExpr, ExprEdge>) gex.toData();
-        Graph<IExpr, ExprEdge> resultGraph;
-
-        if (g.getType().isDirected()) {
-          resultGraph = new DefaultDirectedGraph<>(ExprEdge.class);
-        } else {
-          resultGraph = new DefaultUndirectedGraph<>(ExprEdge.class);
-        }
-
-        // Copy existing vertices and edges
-        Graphs.addAllVertices(resultGraph, g.vertexSet());
-        Graphs.addAllEdges(resultGraph, g, g.edgeSet());
-
-        // Process new edges
-        for (IExpr edgeExpr : edgesToAdd) {
-          if (edgeExpr.isAST2()) { // Ensure it has a source and target
-            IAST edgeAst = (IAST) edgeExpr;
-            IExpr source = edgeAst.first();
-            IExpr target = edgeAst.second();
-
-            // Implicitly add vertices if they don't exist
-            resultGraph.addVertex(source);
-            resultGraph.addVertex(target);
-
-            // Add the edge
-            resultGraph.addEdge(source, target);
+      // a new edge keeps its head, tag and place beside a parallel edge
+      IASTAppendable edges = GraphExpr.edgesToIExpr(gex.toData())[0].copyAppendable();
+      final boolean undirected = !edges.isEmpty() && edges.forAll(x -> x.isAST(S.UndirectedEdge));
+      final IASTAppendable vertices = GraphExpr.vertexToIExpr(gex.toData()).copyAppendable();
+      for (IExpr edge : edgesToAdd) {
+        if (edge.argSize() >= 2) {
+          for (IExpr end : new IExpr[] {edge.first(), edge.second()}) {
+            if (!vertices.contains(end)) {
+              vertices.append(end);
+            }
           }
         }
-        return GraphExpr.newInstance(resultGraph);
+        // a rule has the direction of the edges of the graph
+        edges.append(undirected && edge.isRuleAST() ? F.UndirectedEdge(edge.first(), edge.second())
+            : edge);
       }
+      return GraphConstruct.graph(vertices, edges,
+          GraphConstruct.optionsWithoutEdgeWeight(gex), engine);
     }
     return F.NIL;
   }

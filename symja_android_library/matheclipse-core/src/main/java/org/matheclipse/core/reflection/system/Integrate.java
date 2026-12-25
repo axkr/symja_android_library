@@ -1343,6 +1343,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         final IAST options = holdallAST.removeFromStart(argSize + 1)
             .removeIf(rule -> rule.isRuleAST() && rule.first() == S.Assumptions);
         final IAST ranges = holdallAST.copyUntil(argSize + 1);
+        final IExpr overCondition =
+            IntegrateRegions.integrateBoole(arg1, ranges, options, engine);
+        if (overCondition.isPresent()) {
+          return overCondition;
+        }
         final int[] position = {argSize};
         return ranges.foldRight((x, y) -> {
           IASTAppendable integral = F.ast(S.Integrate, options.argSize() + 2);
@@ -1412,6 +1417,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             return value;
           }
         }
+      }
+      if (NIntegrateRegions.isRegionSpec(arg2)) {
+        return IntegrateRegions.integrate(originalAST, arg1, (IAST) arg2, engine);
       }
       if (arg2.isList() && arg2.argSize() > 3 && arg2.first().isVariable()) {
         // {x, a, b, ..., c}: the integral along the path through the points is the sum of the
@@ -1723,6 +1731,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           }
           // An antiderivative was found but would not evaluate at the limits. That is not a region
           // problem, so it stays unevaluated, as it did before there was anything to try here.
+          if (!arg1.isFree(S.Boole, true)) {
+            final IExpr overRegion = integrateBooleTimesFxRegion(arg1, xList, false, engine);
+            if (overRegion.isPresent()) {
+              return overRegion;
+            }
+          }
           if (forcedMethod == null && !assumptionExpr.isAST()) {
             // the value for real parameters
             IExpr conditional = withRealParameters(arg1, xList, engine);
@@ -1733,7 +1747,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           return antiderivative ? F.NIL : integrateBooleTimesFxRegion(arg1, xList, false, engine);
         }
         // Invalid integration variable or limit(s) in `1`.
-        return Errors.printMessage(S.Integrate, "ilim", F.List(arg2), engine);
+        return Errors.printMessage(S.Integrate, "ilim", F.List(F.HoldForm(arg2)), engine);
       }
       if (arg1.isList() && arg2.isVariable()) {
         return mapIntegrate((IAST) arg1, arg2);
@@ -1744,7 +1758,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       final IExpr x = ast.arg2();
       if (!x.isVariable()) {
         // Invalid integration variable or limit(s) in `1`.
-        return Errors.printMessage(ast.topHead(), "ilim", F.list(x), engine);
+        final IExpr spec = x.isAST(S.Element, 3) && x.first().isAlternatives()
+            ? ((IAST) x).setAtCopy(1, ((IAST) x.first()).setAtCopy(0, S.List))
+            : x;
+        return Errors.printMessage(ast.topHead(), "ilim", F.list(F.HoldForm(spec)), engine);
       }
       if (arg1.isNumber()) {
         // Integrate[x_?NumberQ,y_Symbol] -> x*y
@@ -2760,7 +2777,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             if (!arg.isList4()) {
               return F.NIL;
             }
-            IAST intervalList = (IAST) arg;
+            IAST intervalList = withoutReality((IAST) arg);
             final IExpr integratedInterval;
             if (useNIntegrate) {
               integratedInterval = engine
@@ -2771,7 +2788,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
                   .evaluate(F.Integrate(fx, F.List(x, intervalList.arg1(), intervalList.arg4())));
             }
             if (integratedInterval.isSpecialsFree()) {
-              result.append(integratedInterval);
+              result.append(
+                  withinBounds(integratedInterval, intervalList.arg1(), intervalList.arg4(), engine));
             } else {
               return F.NIL;
             }
@@ -2781,6 +2799,32 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /** The interval with bounds which don't state that their parameters are real. */
+  private static IAST withoutReality(IAST interval) {
+    return interval.map(bound -> bound.isAST(S.ConditionalExpression, 3)
+        && bound.second().isAST(S.Element, 3) && bound.second().second().equals(S.Reals)
+            ? bound.first()
+            : bound);
+  }
+
+  /**
+   * The integral over <code>lower<=x<=upper</code>, which is <code>0</code> for parameters with
+   * <code>lower>upper</code>.
+   */
+  private static IExpr withinBounds(IExpr integral, IExpr lower, IExpr upper, EvalEngine engine) {
+    // the integral is 0 for equal bounds
+    final IExpr ordered = engine.evaluate(F.Less(lower, upper));
+    if (ordered.isTrue() || ordered.isFalse()) {
+      return ordered.isTrue() ? integral : F.C0;
+    }
+    final IAST parameters = new VariablesSet(ordered).getVarList();
+    final IExpr condition = parameters.argSize() == 1
+        ? engine.evalQuiet(F.Reduce(ordered, parameters.arg1(), S.Reals))
+        : ordered;
+    return F.Piecewise(
+        F.List(F.List(integral, condition.isFree(S.Reduce) ? condition : ordered)), F.C0);
   }
 
   /**
@@ -4649,9 +4693,21 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         MachineProfile.millis(REAL_PARAMETERS_MILLIS));
     if (value.isPresent() && value.isFreeAST(S.Integrate) && value.isSpecialsFree()
         && !value.isIndeterminate()) {
-      return withRealCondition(value, parameters, engine);
+      // the parameters in the comparisons of Boole are real anyway
+      return parameters.forAll(p -> isCompared(p, integrand)) ? value
+          : withRealCondition(value, parameters, engine);
     }
     return F.NIL;
+  }
+
+  /** Whether the parameter occurs in a comparison in the condition of a <code>Boole</code>. */
+  private static boolean isCompared(IExpr parameter, IExpr integrand) {
+    return integrand.has(boole -> boole.isAST(S.Boole, 2)
+        && boole.first().has(x -> x.isAST() && !x.isFree(parameter, true)
+            && (x.isAST(S.Less) || x.isAST(S.LessEqual) || x.isAST(S.Greater)
+                || x.isAST(S.GreaterEqual) || x.isAST(S.Inequality)),
+            true),
+        true);
   }
 
   /** <code>Element(p, Reals)</code> for one or <code>Element({p,q}, Reals)</code> for more. */

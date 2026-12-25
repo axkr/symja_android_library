@@ -298,7 +298,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
         IExpr hyper = buildHypergeometric(aList, bList, z, engine);
         if (hyper.isNIL()) {
-          return F.NIL;
+          return fromZero(term, var, from, engine);
         }
         IExpr firstTerm = engine.evaluate(F.xreplace(term, var, from));
         IExpr result = engine.evaluate(F.Times(firstTerm, hyper));
@@ -312,7 +312,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
         }
         if (!numericallyVerify(term, var, from, result, p <= q ? F.NIL : z, aList, bList,
             engine)) {
-          return F.NIL;
+          return fromZero(term, var, from, engine);
         }
         return result;
       } catch (RuntimeException rex) {
@@ -2825,7 +2825,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * <code>c_j == D(p/(c2^m*(k-r')^m), {k, m-j})/(m-j)!</code> at <code>k == r</code>. A term
    * <code>j &gt; 1</code> gives <code>c_j*(-1)^j/(j-1)!*PolyGamma(j-1, a-r)</code>, and the first
    * order terms cancel to <code>c_1*(PolyGamma(0, x+s)-PolyGamma(0, x-s))</code>,
-   * <code>x == a-alpha</code>.
+   * <code>x == a-alpha</code>. For an even numerator around <code>alpha</code> the other pairs are
+   * the derivatives of this difference by <code>s</code>,
+   * <code>PolyGamma(n, x+s) - (-1)^n*PolyGamma(n, x-s)</code>.
    *
    * @return {@link F#NIL} if <code>q</code> hasn't rational coefficients
    */
@@ -2842,6 +2844,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr[] roots = {engine.evaluate(F.Plus(alpha, s)), engine.evaluate(F.Subtract(alpha, s))};
     IASTAppendable result = F.PlusAlloc(2 * m);
     IExpr firstOrder = F.C0;
+    // the coefficients of PolyGamma(j-1, x-s) and of PolyGamma(j-1, x+s)
+    IExpr[][] coefficients = new IExpr[2][m + 1];
     for (int i = 0; i < 2; i++) {
       IExpr r = roots[i];
       IExpr derivative = F.Divide(numerator,
@@ -2856,15 +2860,32 @@ public class Sum extends ListFunctions.Table implements SumRules {
             firstOrder = c;
           }
         } else {
-          result.append(F.Times(c, F.Power(F.CN1, F.ZZ(j)),
-              F.Power(F.Factorial(F.ZZ(j - 1)), F.CN1),
-              F.PolyGamma(F.ZZ(j - 1), F.Subtract(a, r))));
+          coefficients[i][j] = engine.evaluate(F.Times(c, F.Power(F.CN1, F.ZZ(j)),
+              F.Power(F.Factorial(F.ZZ(j - 1)), F.CN1)));
         }
         derivative = engine.evaluate(F.D(derivative, k));
       }
     }
+    final ISymbol t = F.Dummy("t");
+    final IExpr difference = reflectionDifference(x, t, engine);
+    for (int j = 2; j <= m; j++) {
+      final IExpr below = coefficients[0][j];
+      final IExpr above = coefficients[1][j];
+      final int n = j - 1;
+      if (difference.isPresent()
+          && engine.evaluate(F.Together((n & 1) == 0 ? F.Plus(below, above)
+              : F.Subtract(below, above))).isZero()) {
+        result.append(F.Times(above,
+            F.subst(engine.evaluate(F.D(difference, F.List(t, F.ZZ(n)))), t, s)));
+      } else {
+        result.append(F.Times(below, F.PolyGamma(F.ZZ(n), F.Subtract(x, s))));
+        result.append(F.Times(above, F.PolyGamma(F.ZZ(n), F.Plus(x, s))));
+      }
+    }
     result.append(F.Times(firstOrder, digammaDifference(x, s, engine)));
-    return engine.evaluate(result);
+    final IExpr tail = engine.evaluate(result);
+    // the products of the imaginary factors are real numbers
+    return tail.isFree(S.PolyGamma, true) ? engine.evaluate(F.Together(F.Expand(tail))) : tail;
   }
 
   /**
@@ -3892,6 +3913,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
         return hyper;
       }
     }
+    if (to.isInfinity() && from.isInteger()) {
+      IExpr known = SumSeries.sum(expr, var, from, engine);
+      if (known.isPresent()) {
+        return known;
+      }
+    }
     if (from.isInteger()) {
       // a polynomial times r^k, which the hypergeometric closed form leaves for a ratio like
       // 999/1000
@@ -4124,7 +4151,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr abscissa = F.C1;
     boolean conditionalAtOne = false;
     if (arithmetic.isAST(S.DivisorSigma, 3) && arithmetic.second().equals(n)
-        && arithmetic.first().isNumber()) {
+        && arithmetic.first().isFree(n, true)) {
       IExpr k = arithmetic.first();
       generating = F.Times(F.Zeta(s), F.Zeta(F.Subtract(s, k)));
       abscissa = F.Plus(F.C1, F.Max(F.C0, F.Re(k)));
@@ -4285,6 +4312,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr rewritten = F.subst(expr, x -> x.equals(var), F.Plus(from, F.Times(step, index)));
     IExpr term = engine.evaluate(F.Refine(rewritten, F.Element(index, S.Integers)));
     IExpr result = engine.evalQuietNIL(F.Sum(term, F.list(index, F.C0, F.CInfinity)));
+    if (isClosedSum(result) && !result.isFreeAST(S.LerchPhi)) {
+      // the filter gives polylogarithms for a small step
+      final IExpr filtered = rootOfUnityFilter(expr, var, from, step, engine);
+      if (filtered.isPresent() && filtered.isFreeAST(S.LerchPhi)) {
+        return filtered;
+      }
+    }
     if (isClosedSum(result)) {
       // PolyGamma(1,2) is -1+Pi^2/6 already: 4*(-1+Pi^2/6) is expanded as well
       IExpr expanded = engine.evaluate(
@@ -4296,6 +4330,11 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (expanded.isPlus() && !expanded.isNumericFunction(true)) {
         // a function of the parameters over one denominator, if that isn't much larger
         IExpr together = engine.evaluate(F.Together(expanded));
+        if (!expanded.isFree(IExpr::isExp, true)
+            && !expanded.isFree(x -> x.isSin() || x.isCos(), true)) {
+          // damped oscillations: a common denominator would only change the exponents
+          return result.leafCount() < expanded.leafCount() ? result : expanded;
+        }
         if (together.leafCount() <= expanded.leafCount() + 4) {
           return together;
         }

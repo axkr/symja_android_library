@@ -3894,7 +3894,36 @@ public class Algebra {
         }
         return basesAndExponents(engine.evaluate(factored));
       }
-      return squareFreeFactors(ast.arg1(), engine).orElseGet(() -> unfactored(ast.arg1()));
+      final IExpr factors = squareFreeFactors(ast.arg1(), engine);
+      return factors.isPresent() ? withIntegerConstants((IAST) factors) : unfactored(ast.arg1());
+    }
+
+    /**
+     * The fraction in front of the factors as its numerator and its denominator:
+     * <code>{{5/3,1},...}</code> is <code>{{3,-1},{5,1},...}</code>, by increasing absolute value.
+     */
+    private static IAST withIntegerConstants(IAST factors) {
+      final IExpr first = factors.arg1();
+      if (!first.first().isFraction() || !first.second().isOne()) {
+        return factors;
+      }
+      final IRational constant = (IRational) first.first();
+      final IInteger numerator = constant.numerator();
+      final IInteger denominator = constant.denominator();
+      final IAST below = F.list(denominator, F.CN1);
+      final IASTAppendable result = F.ListAlloc(factors.argSize() + 1);
+      if (numerator.isOne()) {
+        result.append(below);
+      } else {
+        final IAST above = F.list(numerator, F.C1);
+        final boolean isLess = numerator.abs().isLT(denominator);
+        result.append(isLess ? above : below);
+        result.append(isLess ? below : above);
+      }
+      for (int i = 2; i < factors.size(); i++) {
+        result.append(factors.get(i));
+      }
+      return result;
     }
 
     @Override
@@ -4716,6 +4745,26 @@ public class Algebra {
       return F.NIL;
     }
 
+    /** <code>PolynomialExtendedGCD(p, q)</code> for polynomials in the same single variable. */
+    private static @AllowNIL IExpr univariateExtendedGCD(IAST ast, IExpr[] options,
+        EvalEngine engine) {
+      final IExpr p = engine.evaluate(ast.arg1());
+      final IExpr q = engine.evaluate(ast.arg2());
+      final IExpr variables = engine.evaluate(F.Variables(F.list(p, q)));
+      if (p.isList() || q.isList()) {
+        // `1` is not a polynomial.
+        return Errors.printMessage(S.PolynomialExtendedGCD, "poly", F.list(p.isList() ? p : q),
+            engine);
+      }
+      if (!variables.isList1() || !p.isPolynomial((IAST) variables)
+          || !q.isPolynomial((IAST) variables)) {
+        // `1` and `2` are not univariate polynomials in the same variable.
+        return Errors.printMessage(S.PolynomialExtendedGCD, "nuniv", F.list(p, q), engine);
+      }
+      return F.quaternary(S.PolynomialExtendedGCD, p, q, variables.first(),
+          F.Rule(S.Modulus, options[MODULUS_OPTION]));
+    }
+
     private static <C extends GcdRingElem<C> & Modular> IExpr extendedGCDModulus(JASModular<C> jas,
         IExpr expr1, IExpr expr2) throws JASConversionException {
       GenPolynomial<C> poly1 = jas.expr2JAS(expr1);
@@ -4728,6 +4777,9 @@ public class Algebra {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      if (argSize == 2) {
+        return univariateExtendedGCD(ast, options, engine);
+      }
       IAST variables = VariablesSet.getAlgebraicVariables(ast.arg3());
       if (variables.size() != 2) {
         // `1` is not a valid variable.
@@ -4804,7 +4856,7 @@ public class Algebra {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_3_4;
+      return ARGS_2_4;
     }
 
     @Override

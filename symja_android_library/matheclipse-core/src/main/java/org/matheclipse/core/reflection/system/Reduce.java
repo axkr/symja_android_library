@@ -5717,9 +5717,97 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     }
     if (tidy && result.isPresent()) {
       // the families of the factors of a periodic equation as one family
-      return mergePeriodicFamilies(SolveUtils.tidyRelations(result), engine);
+      return withoutImpliedBounds(mergePeriodicFamilies(SolveUtils.tidyRelations(result), engine),
+          engine);
     }
     return result;
+  }
+
+  /**
+   * The result without the numeric bounds of a variable which follow from other conditions of the
+   * same conjunction: <code>x&gt;0&amp;&amp;x&gt;=-1&amp;&amp;y==x</code> is
+   * <code>x&gt;0&amp;&amp;y==x</code>.
+   */
+  private static IExpr withoutImpliedBounds(IExpr result, EvalEngine engine) {
+    if (result.isOr()) {
+      return ((IAST) result).map(x -> withoutImpliedBounds(x, engine), 1);
+    }
+    if (!result.isAnd()) {
+      return result;
+    }
+    IAST conjunction = ((IAST) result).map(x -> withoutImpliedBounds(x, engine), 1);
+    for (int i = 1; i <= conjunction.argSize(); i++) {
+      final IExpr bound = conjunction.get(i);
+      if (isNumericBound(bound) && isImplied((IAST) bound, i, conjunction, engine)) {
+        conjunction = conjunction.removeAtCopy(i);
+        i--;
+      }
+    }
+    return conjunction.oneIdentity1();
+  }
+
+  /** Whether the expression is an inequality between a symbol and a real number. */
+  private static boolean isNumericBound(IExpr expr) {
+    return expr.isAST2() && isOrderRelation(expr.head()) && expr.first().isSymbol()
+        && !expr.first().isConstantAttribute() && expr.second().isNumericFunction(true)
+        && expr.second().isRealResult();
+  }
+
+  private static boolean isOrderRelation(IExpr head) {
+    return head == S.Less || head == S.LessEqual || head == S.Greater || head == S.GreaterEqual;
+  }
+
+  /** Whether another condition of the conjunction gives the bound at position <code>index</code>. */
+  private static boolean isImplied(IAST bound, int index, IAST conjunction, EvalEngine engine) {
+    final IExpr variable = bound.arg1();
+    for (int i = 1; i <= conjunction.argSize(); i++) {
+      final IExpr other = conjunction.get(i);
+      if (i == index) {
+        continue;
+      }
+      if (isNumericBound(other) && other.first().equals(variable)) {
+        final boolean isLower = bound.head() == S.Greater || bound.head() == S.GreaterEqual;
+        if (isLower != (other.head() == S.Greater || other.head() == S.GreaterEqual)) {
+          continue;
+        }
+        if (bound.arg2().equals(other.second())) {
+          if (bound.head() != other.head()
+              && (other.head() == S.Less || other.head() == S.Greater)) {
+            return true;
+          }
+        } else if (engine.evalTrue(F.binaryAST2(isLower ? S.Greater : S.Less, other.second(),
+            bound.arg2()))) {
+          return true;
+        }
+      } else {
+        final IAST values = other.isOr() ? (IAST) other : F.unaryAST1(S.Or, other);
+        if (values.forAll(x -> x.isEqual() && x.first().equals(variable)
+            && x.second().isNumericFunction(true) && engine.evalTrue(bound.setAtCopy(1, x.second())))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether the condition consists of polynomial inequalities with a parameter besides the
+   * variables. All quantities in an inequality are real.
+   */
+  private static boolean isParametricOrdering(IExpr condition, IAST variables) {
+    return isOrdering(condition)
+        && !condition.isFree(x -> x.isVariable() && !variables.contains(x), false);
+  }
+
+  private static boolean isOrdering(IExpr condition) {
+    if (condition.isAnd() || condition.isOr()) {
+      return ((IAST) condition).forAll(x -> isOrdering(x));
+    }
+    if (!condition.isAST() || !isOrderRelation(condition.head())) {
+      return false;
+    }
+    final IAST symbols = new VariablesSet(condition).getVarList();
+    return ((IAST) condition).forAll(x -> x.isPolynomial(symbols));
   }
 
   /**
@@ -5979,6 +6067,14 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         if (substituted.isPresent()) {
           return substituted;
         }
+      }
+    }
+    if (!withOptions && ast.isAST2() && isParametricOrdering(ast.arg1(), ast.arg2().makeList())) {
+      final IAST real = ast.appendClone(S.Reals);
+      final IExpr result = evaluateReduce(real, 3, options, engine, real);
+      if (result.isPresent() && result.isFree(S.Reduce)
+          && isSolvedFor(result, ast.arg2().makeList())) {
+        return result;
       }
     }
     // `Infinity` is the default of `Reduce`: the exact result is kept

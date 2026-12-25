@@ -262,7 +262,7 @@ public class EllipticIntegralsTest extends ExprEvaluatorTestCase {
     check("EllipticPi(1.0, 2.5, 0.3)", //
         "ComplexInfinity");
     check("EllipticPi(1, 3/2, 1/3)", //
-        "EllipticPi(1,3/2,1/3)");
+        "EllipticF(3/2,1/3)+3/2*(-EllipticE(3/2,1/3)+Sqrt(1-Sin(3/2)^2/3)*Tan(3/2))");
     check("Abs(EllipticE(1.3-0.8*I, 1.5+0.5*I)-(1.198793158935031+0.1266988013998618*I))<10^-12", //
         "True");
   }

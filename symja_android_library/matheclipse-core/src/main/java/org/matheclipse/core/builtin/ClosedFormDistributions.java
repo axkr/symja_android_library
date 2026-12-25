@@ -135,6 +135,8 @@ public final class ClosedFormDistributions {
     int maxArgs;
     /** Two allowed numbers of arguments with others between them, or {@code null}. */
     int[] argumentCounts;
+    /** The distribution with its default parameters written out, or {@code null}. */
+    Function<IAST, IExpr> fullForm;
     /**
      * Whether a value of the variable is put into the templates before they are evaluated, for
      * templates whose sums are only worth evaluating for a number.
@@ -166,6 +168,12 @@ public final class ClosedFormDistributions {
 
     Formulas momentsApply(java.util.function.Predicate<IExpr[]> condition) {
       momentsApply = condition;
+      return this;
+    }
+
+    /** The canonical form of a distribution whose default parameters are written out. */
+    Formulas fullForm(Function<IAST, IExpr> form) {
+      fullForm = form;
       return this;
     }
 
@@ -315,7 +323,7 @@ public final class ClosedFormDistributions {
         return Errors.printArgMessage(ast, new int[] {formulas.minArgs, formulas.maxArgs},
             engine);
       }
-      return F.NIL;
+      return formulas.fullForm == null ? F.NIL : formulas.fullForm.apply(ast);
     }
 
     @Override
@@ -841,7 +849,9 @@ public final class ClosedFormDistributions {
 
   /** <code>ExtremeValueDistribution(alpha, beta)</code>: the largest extreme value (Gumbel). */
   static Formulas extremeValue() {
-    return new Formulas(0, 2).parameters(withDefaults(F.C0, F.C1)).assumptions("#2>0")
+    return new Formulas(0, 2).parameters(withDefaults(F.C0, F.C1)).fullForm(ast -> ast.isAST0()
+        ? F.binaryAST2(S.ExtremeValueDistribution, F.C0, F.C1)
+        : F.NIL).assumptions("#2>0")
         .pdf("E^(-(x-#1)/#2-E^(-(x-#1)/#2))/#2").cdf("E^(-E^(-(x-#1)/#2))")
         .quantile(quantile("#1-#2*Log(-Log(x))", "-Infinity", "Infinity"))
         .mean("#1+#2*EulerGamma").median("#1-#2*Log(Log(2))").variance("Pi^2*#2^2/6")
@@ -1009,7 +1019,10 @@ public final class ClosedFormDistributions {
     String b = "(1/(2*#2^2))";
     String below = "2*Sqrt(Pi)*Gamma(1/(1-#3))/((3-#3)*Sqrt(1-#3)*Gamma((3-#3)/(2*(1-#3))))";
     String above = "Sqrt(Pi)*Gamma((3-#3)/(2*(#3-1)))/(Sqrt(#3-1)*Gamma(1/(#3-1)))";
-    return new Formulas(3, 3).assumptions("#2>0&&#3<3")
+    return new Formulas(1, 3).argumentCounts(1, 3).fullForm(
+        ast -> ast.isAST1() ? F.ternaryAST3(S.TsallisQGaussianDistribution, F.C0, F.C1, ast.arg1())
+            : F.NIL)
+        .parameters(ast -> ast.isAST3() ? arguments(ast) : null).assumptions("#2>0&&#3<3")
         .pdf("Piecewise({{Sqrt(" + b + ")*(1-(1-#3)*" + b + "*(x-#1)^2)^(1/(1-#3))/(" + below
             + "),#3<1&&(1-#3)*" + b + "*(x-#1)^2<1},{0,#3<1},{Sqrt(" + b + "/Pi)*E^(-" + b
             + "*(x-#1)^2),#3==1}},Sqrt(" + b + ")*(1+(#3-1)*" + b + "*(x-#1)^2)^(-1/(#3-1))/("
@@ -1128,7 +1141,9 @@ public final class ClosedFormDistributions {
    * for <code>alpha == 1/2, beta == 1</code>; other parameters have no closed forms.
    */
   static Formulas stable() {
-    return new Formulas(4, 5).parameters(ClosedFormDistributions::stableParameters)
+    return new Formulas(2, 5).fullForm(ast -> ast.isAST2()
+        ? F.ast(new IExpr[] {F.C1, ast.arg1(), ast.arg2(), F.C0, F.C1}, S.StableDistribution)
+        : F.NIL).parameters(ClosedFormDistributions::stableParameters)
         .assumptions("0<#1<=2&&-1<=#2<=1&&#4>0")
         .mean("Piecewise({{#3,#1>1}},Indeterminate)")
         .variance("Piecewise({{2*#4^2,#1==2}},Indeterminate)");

@@ -4,6 +4,7 @@ import java.math.BigInteger;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
@@ -24,13 +25,15 @@ public class PrimitivePolynomialQ extends AbstractFunctionEvaluator {
 
     // The modulus p must be a (positive) prime integer. Primitivity isn't defined for anything
     // else, so those stay unevaluated rather than answering False to a question that wasn't asked.
-    if (!pArg.isInteger()) {
-      return F.NIL;
+    if (!pArg.isInteger() || !((IInteger) pArg).isProbablePrime()) {
+      // Modulus `1` is not prime.
+      return Errors.printMessage(S.PrimitivePolynomialQ, "nprimemod", F.list(pArg), engine);
+    }
+    if (!poly.isFree(x -> x.isInexactNumber(), false)) {
+      // `1` is not a polynomial with exact coefficients.
+      return Errors.printMessage(S.PrimitivePolynomialQ, "polyx", F.list(poly), engine);
     }
     IInteger p = (IInteger) pArg;
-    if (!p.isProbablePrime()) {
-      return F.NIL;
-    }
     if (p.isNegative()) {
       // switch to positive modulus if a negative one is given
       // TODO write message "badmod"?

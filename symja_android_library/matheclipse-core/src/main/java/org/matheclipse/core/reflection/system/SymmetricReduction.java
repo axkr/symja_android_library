@@ -6,6 +6,7 @@ import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.util.KernelVariables;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -33,7 +34,14 @@ public class SymmetricReduction extends AbstractFunctionEvaluator {
     IExpr symbolsExpr = (ast.size() == 4) ? ast.arg3().makeList() : F.NIL;
 
     IAST varsList = varsExpr.makeList();
-    if (varsList.size() == 1 || varsList.exists(expr -> !expr.isVariable())) {
+    if (KernelVariables.hasKernel(varsList)) {
+      return KernelVariables.evaluate(ast, varsList, engine);
+    }
+    if (varsList.isEmpty()) {
+      // without variables the polynomial is a constant
+      return F.List(polyExpr, F.C0);
+    }
+    if (varsList.exists(expr -> !expr.isVariable())) {
       // `1` is not list of variables.
       return Errors.printMessage(S.SymmetricReduction, "nvarl", F.List(varsList));
     }

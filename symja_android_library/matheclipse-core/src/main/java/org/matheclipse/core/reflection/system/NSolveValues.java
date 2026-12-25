@@ -1,9 +1,12 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -60,6 +63,10 @@ public class NSolveValues extends AbstractFunctionOptionEvaluator {
     // the shape of the result is determined by the variables argument the user wrote down, before
     // Solve turns a single variable into a list of variables
     IExpr variables = ast.arg2();
+    if (variables.isNumber()) {
+      // No variables specified in `1`.
+      return Errors.printMessage(S.NSolveValues, "novars", F.list(S.NSolveValues), engine);
+    }
     return Solve.solutionValues(NSolve.solveWithOptions(ast, argSize, options, engine),
         variables);
   }

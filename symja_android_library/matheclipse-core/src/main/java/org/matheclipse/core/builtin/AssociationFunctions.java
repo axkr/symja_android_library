@@ -587,7 +587,7 @@ public class AssociationFunctions {
       java.util.LinkedHashSet<IExpr> bOtherKeys = new java.util.LinkedHashSet<IExpr>();
       for (IExpr row : b) {
         for (IExpr key : ((IAssociation) row).keys()) {
-          if (!keysB.contains(key)) {
+          if (!keysB.contains(key) || !keysA.contains(key)) {
             bOtherKeys.add(key);
           }
         }
@@ -625,14 +625,16 @@ public class AssociationFunctions {
           IAssociation row = F.assoc();
           for (IExpr key : aKeys) {
             int k = keysA.indexOf(key);
-            if (k > 0) {
+            if (k > 0 && keysB.contains(key)) {
               row.appendRule(F.Rule(key, assocB.getValue(keysB.get(k))));
             } else {
               row.appendRule(F.Rule(key, UNMATCHED));
             }
           }
           for (IAST rule : rules(assocB)) {
-            if (!keysB.contains(rule.first()) && !row.isKey(rule.first())) {
+            IExpr key = rule.first();
+            if ((!keysB.contains(key) || !keysA.contains(key))
+                && (!row.isKey(key) || UNMATCHED.equals(row.getValue(key)))) {
               row.appendRule(rule);
             }
           }
@@ -1220,6 +1222,10 @@ public class AssociationFunctions {
           }
           return ((IAssociation) arg1).keySort();
         }
+      }
+      if (ast.arg1().isDirectedInfinity() || ast.arg1().isNumber() || ast.arg1().isString()) {
+        // The argument `1` is not a valid Association or a list of rules.
+        return Errors.printMessage(S.KeySort, "invrl", F.List(ast.arg1()), engine);
       }
 
       return F.NIL;

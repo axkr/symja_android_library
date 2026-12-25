@@ -10,12 +10,15 @@ import org.hipparchus.optim.nonlinear.scalar.ObjectiveFunction;
 import org.hipparchus.optim.nonlinear.scalar.noderiv.NelderMeadSimplex;
 import org.hipparchus.optim.nonlinear.scalar.noderiv.SimplexOptimizer;
 import org.hipparchus.util.FastMath;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.numerics.functions.GammaJS;
 
@@ -25,9 +28,9 @@ import org.matheclipse.core.numerics.functions.GammaJS;
  * <code>EstimatedDistribution(data, dist)</code>.
  *
  * <p>
- * The normal, log-normal, exponential, Poisson, Laplace and inverse Gaussian distributions have
- * closed forms, the gamma and Weibull distributions reduce to one equation for the shape parameter
- * which is solved by Newton's method; every other distribution maximizes its log-likelihood
+ * Most of the distributions with one parameter and the normal, log-normal, Laplace and inverse
+ * Gaussian distributions have closed forms, the gamma, Weibull, chi, chi square and extreme value
+ * distributions reduce to one equation which is solved by Newton's method; every other distribution maximizes its log-likelihood
  * numerically, starting at the given start values (default <code>1</code>).
  *
  * <p>
@@ -44,7 +47,7 @@ public final class MaximumLikelihood {
    *
    * @return {@link F#NIL} if the call is not supported or no estimate was found
    */
-  public static IExpr estimate(IAST ast, EvalEngine engine) {
+  public static @AllowNIL IExpr estimate(IAST ast, EvalEngine engine) {
     int argSize = ast.argSize();
     while (argSize > 2 && ast.get(argSize).isRuleAST()) {
       // only the maximum likelihood method is available; ParameterEstimator is no built-in symbol,
@@ -58,22 +61,26 @@ public final class MaximumLikelihood {
       }
       argSize--;
     }
-    if (argSize > 3 || !ast.arg2().isAST() || !ast.arg2().isDistribution()) {
+    if (argSize > 3) {
       return F.NIL;
+    }
+    if (!ast.arg2().isAST() || !ast.arg2().isDistribution()) {
+      // The value `1` is not a recognized distribution.
+      return Errors.printMessage(ast.topHead(), "ntdist", F.list(ast.arg2()), engine);
     }
     double[] data = ast.arg1().toDoubleVector();
-    if (data == null || data.length == 0) {
-      return F.NIL;
+    if (ast.arg1().isEmptyList() || data == null && !ast.arg1().isList()) {
+      // There is insufficient data to proceed with the computation. The data must contain at least
+      // `1` elements.
+      return Errors.printMessage(ast.topHead(), "insffdt", F.CListC1, engine);
     }
     IAST dist = (IAST) ast.arg2();
-    if (dist.isAST(S.UniformDistribution, 2) && dist.arg1().isList2()
-        && dist.arg1().first().isVariable() && dist.arg1().second().isVariable()
-        && !dist.arg1().first().equals(dist.arg1().second())) {
-      // the smallest interval which holds the data
-      double min = Arrays.stream(data).min().getAsDouble();
-      double max = Arrays.stream(data).max().getAsDouble();
-      return F.list(F.Rule(dist.arg1().first(), F.num(min)),
-          F.Rule(dist.arg1().second(), F.num(max)));
+    if (data == null || !isSupported(dist, data)) {
+      // One or more data points are not in support of the process or distribution `1`.
+      return Errors.printMessage(ast.topHead(), "ntsprt", F.list(dist), engine);
+    }
+    if (dist.isAST(S.UniformDistribution, 2) || dist.isAST(S.DiscreteUniformDistribution, 2)) {
+      return interval(dist, data);
     }
     // the parameters to estimate are the arguments of dist which are variables
     IASTAppendable parameters = F.ListAlloc(dist.argSize());
@@ -83,7 +90,8 @@ public final class MaximumLikelihood {
       }
     }
     if (parameters.isEmpty()) {
-      return F.NIL;
+      // all parameters are given
+      return dist.forAll(x -> x.isNumericFunction(true)) ? F.CEmptyList : F.NIL;
     }
     double[] start = new double[parameters.argSize()];
     Arrays.fill(start, 1.0);
@@ -105,6 +113,91 @@ public final class MaximumLikelihood {
     }
     final double[] estimates = values;
     return F.mapRange(1, parameters.size(), i -> F.Rule(parameters.get(i), F.num(estimates[i - 1])));
+  }
+
+  /**
+   * The end points <code>{a, b}</code> of the smallest interval which holds the data: machine
+   * numbers for a continuous uniform distribution, integers for a discrete one. A given end point
+   * has to be outside of the data.
+   */
+  private static @AllowNIL IExpr interval(IAST dist, double[] data) {
+    if (!dist.arg1().isList2() || dist.arg1().first().equals(dist.arg1().second())) {
+      return F.NIL;
+    }
+    final double min = Arrays.stream(data).min().getAsDouble();
+    final double max = Arrays.stream(data).max().getAsDouble();
+    final boolean discrete = dist.isAST(S.DiscreteUniformDistribution, 2);
+    final IASTAppendable rules = F.ListAlloc(2);
+    for (int i = 1; i <= 2; i++) {
+      final IExpr end = dist.arg1().getAt(i);
+      final double value = i == 1 ? min : max;
+      if (end.isVariable()) {
+        rules.append(F.Rule(end, discrete ? F.ZZ((long) value) : F.num(value)));
+      } else {
+        final double given = end.evalfNaN();
+        if (Double.isNaN(given)) {
+          return F.NIL;
+        }
+      }
+    }
+    return rules;
+  }
+
+  /** Can all data points be values of the distribution for some of its parameters? */
+  private static boolean isSupported(IAST dist, double[] data) {
+    if (!(dist.head() instanceof IBuiltInSymbol)) {
+      return true;
+    }
+    double min = Double.NEGATIVE_INFINITY;
+    double max = Double.POSITIVE_INFINITY;
+    boolean integers = false;
+    switch (((IBuiltInSymbol) dist.head()).ordinal()) {
+      case ID.UniformDistribution:
+      case ID.DiscreteUniformDistribution:
+        integers = dist.isAST(S.DiscreteUniformDistribution);
+        if (dist.isAST1() && dist.arg1().isList2()) {
+          final double from = dist.arg1().first().evalfNaN();
+          final double to = dist.arg1().second().evalfNaN();
+          min = Double.isNaN(from) ? min : from;
+          max = Double.isNaN(to) ? max : to;
+        }
+        break;
+      case ID.BernoulliDistribution:
+        max = 1.0;
+        min = 0.0;
+        integers = true;
+        break;
+      case ID.BinomialDistribution:
+        if (dist.isAST2()) {
+          final double n = dist.arg1().evalfNaN();
+          max = Double.isNaN(n) ? max : n;
+        }
+        min = 0.0;
+        integers = true;
+        break;
+      case ID.GeometricDistribution:
+      case ID.NegativeBinomialDistribution:
+      case ID.PoissonDistribution:
+        min = 0.0;
+        integers = true;
+        break;
+      case ID.ChiDistribution:
+      case ID.ChiSquareDistribution:
+      case ID.ExponentialDistribution:
+      case ID.HalfNormalDistribution:
+      case ID.MaxwellDistribution:
+      case ID.RayleighDistribution:
+        min = 0.0;
+        break;
+      default:
+        return true;
+    }
+    for (double x : data) {
+      if (x < min || x > max || (integers && x != Math.rint(x))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Read <code>{{p1, start1}, ...}</code> or <code>{p, start}</code> into <code>start</code>. */
@@ -155,8 +248,37 @@ public final class MaximumLikelihood {
       }
       return null;
     }
+    if (dist.isAST(S.BinomialDistribution, 3) && dist.arg2().isVariable()) {
+      final double trials = dist.arg1().evalfNaN();
+      return trials > 0.0 ? new double[] {mean / trials} : null;
+    }
     if (!allFree) {
       return null;
+    }
+    if (dist.isAST(S.GeometricDistribution, 2)) {
+      return new double[] {1.0 / (1.0 + mean)};
+    }
+    if (dist.isAST(S.BernoulliDistribution, 2)) {
+      return new double[] {mean};
+    }
+    if (dist.isAST(S.HalfNormalDistribution, 2)) {
+      final double squares = squares(data, 0.0) / n;
+      return squares > 0.0 ? new double[] {Math.sqrt(Math.PI / (2.0 * squares))} : null;
+    }
+    if (dist.isAST(S.RayleighDistribution, 2)) {
+      return new double[] {Math.sqrt(squares(data, 0.0) / (2.0 * n))};
+    }
+    if (dist.isAST(S.MaxwellDistribution, 2)) {
+      return new double[] {Math.sqrt(squares(data, 0.0) / (3.0 * n))};
+    }
+    if (dist.isAST(S.ChiSquareDistribution, 2) || dist.isAST(S.ChiDistribution, 2)) {
+      return chiSquare(data, dist.isAST(S.ChiDistribution, 2));
+    }
+    if (dist.isAST(S.ExtremeValueDistribution, 3)) {
+      return extremeValue(data, 1.0);
+    }
+    if (dist.isAST(S.GumbelDistribution, 3)) {
+      return extremeValue(data, -1.0);
     }
     if (dist.isAST(S.LogNormalDistribution, 3)) {
       double[] logs = new double[n];
@@ -204,6 +326,89 @@ public final class MaximumLikelihood {
       return sum > 0.0 ? new double[] {mean, n / sum} : null;
     }
     return null;
+  }
+
+  /**
+   * The degrees of freedom <code>k</code> solve <code>PolyGamma(k/2) == mean(Log(x/2))</code>.
+   *
+   * @param chi the data is distributed as the square root
+   */
+  private static double[] chiSquare(double[] data, boolean chi) {
+    double logMean = 0.0;
+    for (double x : data) {
+      if (!(x > 0.0)) {
+        return null;
+      }
+      logMean += (chi ? 2.0 * FastMath.log(x) : FastMath.log(x)) - FastMath.log(2.0);
+    }
+    logMean /= data.length;
+    // the start value of Minka (2000)
+    double y = logMean >= -2.22 ? FastMath.exp(logMean) + 0.5
+        : -1.0 / (logMean - GammaJS.digamma(1.0));
+    for (int i = 0; i < 100; i++) {
+      double next = y - (GammaJS.digamma(y) - logMean) / trigamma(y);
+      if (!(next > 0.0)) {
+        next = y / 2.0;
+      }
+      final boolean isFixed = Math.abs(next - y) <= 1e-15 * y;
+      y = next;
+      if (isFixed) {
+        break;
+      }
+    }
+    return new double[] {2.0 * y};
+  }
+
+  /**
+   * The scale <code>b</code> solves
+   * <code>b == mean(x) - Sum(x*E^(-x/b))/Sum(E^(-x/b))</code>, the location is
+   * <code>-b*Log(mean(E^(-x/b)))</code>.
+   *
+   * @param sign <code>-1.0</code> for the distribution of the smallest value, which is the one of
+   *        the negated largest value
+   */
+  private static double[] extremeValue(double[] data, double sign) {
+    final int n = data.length;
+    final double[] x = new double[n];
+    double min = Double.POSITIVE_INFINITY;
+    for (int i = 0; i < n; i++) {
+      x[i] = sign * data[i];
+      min = Math.min(min, x[i]);
+    }
+    // relative to the minimum against overflow
+    for (int i = 0; i < n; i++) {
+      x[i] -= min;
+    }
+    final double mean = mean(x);
+    double b = Math.sqrt(6.0 * squares(x, mean) / n) / Math.PI;
+    if (!(b > 0.0)) {
+      return null;
+    }
+    double s0 = 0.0;
+    for (int iteration = 0; iteration < 200; iteration++) {
+      s0 = 0.0;
+      double s1 = 0.0;
+      double s2 = 0.0;
+      for (double v : x) {
+        final double w = FastMath.exp(-v / b);
+        s0 += w;
+        s1 += w * v;
+        s2 += w * v * v;
+      }
+      final double weighted = s1 / s0;
+      final double f = b - mean + weighted;
+      final double df = 1.0 + (s2 / s0 - weighted * weighted) / (b * b);
+      double next = b - f / df;
+      if (!(next > 0.0)) {
+        next = b / 2.0;
+      }
+      final boolean isFixed = Math.abs(next - b) <= 1e-15 * b;
+      b = next;
+      if (isFixed) {
+        break;
+      }
+    }
+    return new double[] {sign * (min - b * FastMath.log(s0 / n)), b};
   }
 
   /**

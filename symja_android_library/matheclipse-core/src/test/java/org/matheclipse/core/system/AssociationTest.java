@@ -858,9 +858,9 @@ public class AssociationTest extends ExprEvaluatorTestCase {
     check("GroupBy({{a, x}, {b, v}, {a, y}, {a, z}, {b, w}}, First -> Last, Mean)", //
         "<|a->1/3*(x+y+z),b->1/2*(v+w)|>");
     check("GroupBy(Range(10), {PrimeQ, OddQ})", //
-        "<|False-><|False->{4,6,8,10},True->{1,9}|>,True-><|False->{2},True->{3,5,7}|>|>");
+        "<|False-><|True->{1,9},False->{4,6,8,10}|>,True-><|False->{2},True->{3,5,7}|>|>");
     check("GroupBy(<|a -> 1, b -> 2, c -> 4|>, {EvenQ, PrimeQ})", //
-        "<|False-><|False-><|a->1|>|>,True-><|False-><|c->4|>,True-><|b->2|>|>|>");
+        "<|False-><|False-><|a->1|>|>,True-><|True-><|b->2|>,False-><|c->4|>|>|>");
     check("GroupBy({{{a}, b}, {{a}, d}}, Extract({1, 1}))", //
         "<|a->{{{a},b},{{a},d}}|>");
     check("GroupBy({{{a}, b}, {{a}, d}}, Extract(2) ->Extract({1, 1}))", //
@@ -868,13 +868,13 @@ public class AssociationTest extends ExprEvaluatorTestCase {
     check("GroupBy({<|1 -> a, 2 -> b|>, <|1 -> a, 2 -> c|>}, First)", //
         "<|a->{<|1->a,2->b|>,<|1->a,2->c|>}|>");
     check("GroupBy({<|1 -> a, 2 -> b|>, <|2 -> a, 3 -> c|>}, Key(2))", //
-        "<|a->{<|2->a,3->c|>},b->{<|1->a,2->b|>}|>");
+        "<|b->{<|1->a,2->b|>},a->{<|2->a,3->c|>}|>");
     check("GroupBy({<|1 -> a, 2 -> c|>, <|1 -> b, 2 -> c|>}, Key(2)-> Key(1))", //
         "<|c->{a,b}|>");
     check("GroupBy({<|1 -> a, 2 -> b|>, <|1 -> a, 3 -> c|>}, Key(2))", //
         "<|b->{<|1->a,2->b|>},Missing(KeyAbsent,2)->{<|1->a,3->c|>}|>");
     check("GroupBy(Range(-4, 4), {Positive, EvenQ}, MatrixForm)", //
-        "<|False-><|False->{-3,-1},True->{-4,-2,0}|>,True-><|False->{1,3},True->{2,4}|>|>");
+        "<|False-><|True->{-4,-2,0},False->{-3,-1}|>,True-><|False->{1,3},True->{2,4}|>|>");
 
     check("GroupBy(First) @ {{a, b}, {a, c}, {b, c}}", //
         "<|a->{{a,b},{a,c}},b->{{b,c}}|>");

@@ -40,6 +40,7 @@ import org.matheclipse.core.expression.ASTSeriesData;
 import org.hipparchus.fraction.BigFraction;
 import org.matheclipse.core.expression.AbstractIntegerSym;
 import org.matheclipse.core.interfaces.IReal;
+import org.matheclipse.core.eval.util.KernelVariables;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.numerics.functions.LegendreFunctions;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -1230,6 +1231,11 @@ public class PolynomialFunctions {
         return modulusResult;
       }
       IAST list = ast.arg2().makeList();
+      final int number = list.indexOf(x -> x.isNumber() || x.isString());
+      if (number > 0) {
+        // `1` is not a valid variable.
+        return Errors.printMessage(S.CoefficientList, "ivar", F.list(list.get(number)), engine);
+      }
       if (arg1 instanceof ASTSeriesData && list.argSize() == 1) {
         ASTSeriesData series = (ASTSeriesData) arg1;
         if (series.expansionVariable().equals(list.arg1())) {
@@ -1704,6 +1710,14 @@ public class PolynomialFunctions {
       if (arg1.isString()) {
         // `1` is not a valid variable.
         return Errors.printMessage(S.CoefficientRules, "ivar", F.list(arg1), engine);
+      }
+      final IExpr kernelVariables = ast.isAST1() //
+          ? engine.evaluate(F.Variables(arg1))
+          : ast.arg2().makeList();
+      if (KernelVariables.hasKernel(kernelVariables)) {
+        return KernelVariables.evaluate(
+            ast.isAST1() ? F.CoefficientRules(arg1, kernelVariables) : ast,
+            (IAST) kernelVariables, engine);
       }
       IExpr expr = F.evalExpandAll(ast.arg1(), engine);
       IAST symbolList = polynomialVariableList(ast, ast.argSize(), engine);

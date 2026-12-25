@@ -1927,6 +1927,19 @@ public class ExpTrigsFunctions {
   }
 
   /**
+   * The sine, cosine or tangent of the angle <code>ArcTan(x, y)</code> of the point
+   * <code>{x, y}</code>: <code>y/r</code>, <code>x/r</code> or <code>y/x</code> with
+   * <code>r == Sqrt(x^2+y^2)</code>.
+   */
+  private static @AllowNIL IExpr ofPointAngle(IBuiltInSymbol head, IExpr x, IExpr y) {
+    if (head == S.Tan) {
+      return x.isZero() ? F.NIL : F.Divide(y, x);
+    }
+    return F.Times(head == S.Sin ? y : x,
+        F.Power(F.Plus(F.Sqr(x), F.Sqr(y)), F.CN1D2));
+  }
+
+  /**
    * Cosine function
    *
    * <p>
@@ -1981,6 +1994,9 @@ public class ExpTrigsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluateArg1(final IExpr arg1, EvalEngine engine) {
+      if (arg1.isAST(S.ArcTan, 3)) {
+        return ofPointAngle(S.Cos, arg1.first(), arg1.second());
+      }
 
       if (arg1.isPlus()) {
         IExpr k = AbstractFunctionEvaluator.peelOffPlusRational((IAST) arg1, engine);
@@ -3993,6 +4009,9 @@ public class ExpTrigsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluateArg1(final IExpr arg1, EvalEngine engine) {
+      if (arg1.isAST(S.ArcTan, 3)) {
+        return ofPointAngle(S.Sin, arg1.first(), arg1.second());
+      }
 
       if (arg1.isPlus()) {
         IExpr k = AbstractFunctionEvaluator.peelOffPlusRational((IAST) arg1, engine);
@@ -4512,6 +4531,9 @@ public class ExpTrigsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluateArg1(final IExpr arg1, EvalEngine engine) {
+      if (arg1.isAST(S.ArcTan, 3)) {
+        return ofPointAngle(S.Tan, arg1.first(), arg1.second());
+      }
 
       if (arg1.isPlus()) {
         IExpr k = AbstractFunctionEvaluator.peelOffPlusRational((IAST) arg1, engine);

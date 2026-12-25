@@ -773,7 +773,10 @@ public class StatisticsDerivedDistributions {
      * <code>expr == scale*x + shift</code>, or <code>null</code>.
      */
     private static IExpr[] affine(IExpr expr, IExpr x, EvalEngine engine) {
-      IExpr shift = engine.evaluate(F.subst(expr, F.Rule(x, F.C0)));
+      IExpr shift = engine.evalQuiet(F.subst(expr, F.Rule(x, F.C0)));
+      if (!shift.isSpecialsFree()) {
+        return null;
+      }
       // expanded, so that 1/4*(1-m)+m/4 is 1/4
       IExpr scale =
           engine.evaluate(F.Expand(F.Subtract(F.subst(expr, F.Rule(x, F.C1)), shift)));
@@ -793,7 +796,10 @@ public class StatisticsDerivedDistributions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST2() && ast.arg2().isList() && ast.arg2().argSize() > 1) {
-        return TransformedDistributionMoments.closedFamily(ast, engine);
+        IExpr closed = TransformedDistributionMoments.closedFamily(ast, engine);
+        return closed.isPresent() || !((IAST) ast.arg2()).forAll(d -> d.isAST(S.Distributed, 3))
+            ? closed
+            : RandomVariables.namedSum(ast.arg1(), (IAST) ast.arg2());
       }
       IExpr arg2 = ast.isAST2() && ast.arg2().isList1() ? ast.arg2().first() : ast.second();
       if (ast.isAST2() && arg2.isAST(S.Distributed, 3)) {
@@ -802,6 +808,11 @@ public class StatisticsDerivedDistributions {
         IExpr distribution = distributed.arg2();
         if (!x.isSymbol() || !distribution.isAST()) {
           return F.NIL;
+        }
+        IExpr named =
+            RandomVariables.namedTransformation(ast.arg1(), x, (IAST) distribution, engine);
+        if (named.isPresent()) {
+          return named;
         }
         IExpr[] affine = affine(ast.arg1(), x, engine);
         if (affine == null) {

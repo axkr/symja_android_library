@@ -76,7 +76,28 @@ public class AsymptoticIntegrate extends AbstractFunctionOptionEvaluator {
     // Definite integration with an asymptotic bound mathematically increases the degree by 1.
     int exactResultOrder = order;
     if (isDefiniteWithAsympBounds) {
-      exactResultOrder++;
+      // an integral of z^order at a finite point, but of x^(-order) at infinity
+      exactResultOrder += asympPoint.isDirectedInfinity() ? -1 : 1;
+    }
+
+    final IExpr leading = AsymptoticExpansion.integral(integrand, integrateSpec, asympVar,
+        asympPoint, order, engine);
+    if (leading.isPresent()) {
+      return leading;
+    }
+    if (!integrateSpec.isList() && !integrateSpec.equals(asympVar)
+        && !asympPoint.isDirectedInfinity()) {
+      // the exact antiderivative may contain a constant which diverges, like E^(x*t)/x
+      final IExpr variable = asympVar;
+      final IExpr point = asympPoint;
+      final int terms = order;
+      final IExpr termByTerm = TimeLimits.callOrNil(engine,
+          () -> termByTermIntegral(integrand, integrateSpec, variable, point, terms,
+              F.List(variable, point, F.ZZ(terms)), engine),
+          EXACT_INTEGRAL_MILLIS);
+      if (termByTerm.isPresent()) {
+        return termByTerm;
+      }
     }
 
     IAST seriesSpec = F.List(asympVar, asympPoint, F.ZZ(exactResultOrder));
@@ -109,6 +130,10 @@ public class AsymptoticIntegrate extends AbstractFunctionOptionEvaluator {
         IExpr seriesRes = engine.evaluate(F.Series(exactIntegral, seriesSpec));
         if (seriesRes.isPresent() && !seriesRes.isAST(S.Series)) {
           IExpr normal = engine.evaluate(seriesRes.normal(false));
+          if (normal.isZero() && !exactIntegral.isZero() && point.isDirectedInfinity()) {
+            // no term up to the order says nothing about the integral
+            return F.NIL;
+          }
           return condition.isTrue() ? normal
               : engine.evaluate(F.ConditionalExpression(normal, condition));
         }

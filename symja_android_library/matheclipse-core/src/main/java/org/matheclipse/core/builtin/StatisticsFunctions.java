@@ -499,6 +499,11 @@ public class StatisticsFunctions {
       if (evaluator instanceof ICovariance) {
         return ((ICovariance) evaluator).covariance((IAST) dist, engine);
       }
+      if (dist.head() == S.UniformDistribution) {
+        // the coordinates of a point of a box are independent
+        final IExpr variance = engine.evaluate(F.Variance(dist));
+        return variance.isList() ? F.DiagonalMatrix(variance) : F.NIL;
+      }
     }
     return F.NIL;
   }
@@ -768,6 +773,10 @@ public class StatisticsFunctions {
         try {
           if (ast.arg1().isAST()) {
             IAST dist = (IAST) ast.arg1();
+            if (dist.isAST(S.TransformedDistribution, 3)) {
+              return RandomVariables.transformedCDF(dist, ast.isAST2() ? ast.arg2() : F.NIL,
+                  engine);
+            }
             ICDF evaluator = dist.headInstanceOf(ICDF.class);
             if (evaluator != null) {
               IExpr xArg = F.NIL;
@@ -2250,6 +2259,13 @@ public class StatisticsFunctions {
               return result;
             }
           }
+          if (distribution.isAST()) {
+            IExpr closed =
+                RandomVariables.closedExpectation(xExpr, x, (IAST) distribution, engine);
+            if (closed.isPresent()) {
+              return closed;
+            }
+          }
           if (distribution.isList()) {
             IAST data = (IAST) distribution;
             // Sum( predicate , data ) / data.argSize()
@@ -3573,6 +3589,9 @@ public class StatisticsFunctions {
         if (arg1.isAST(S.TransformedDistribution, 3)) {
           return TransformedDistributionMoments.mean(arg1, engine);
         }
+        if (RandomVariables.isMixture(arg1)) {
+          return RandomVariables.mixtureMean(arg1, engine);
+        }
         final IntList dimensions =
             LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
         if (arg1.isSparseArray() && dimensions.size() >= 1 && dimensions.getInt(0) > 0) {
@@ -4424,6 +4443,9 @@ public class StatisticsFunctions {
   // CPD-OFF piecewise sum and integral share only the branch walk
   private static class Probability extends AbstractDistributionQuery {
 
+    /** The time limit in milliseconds for the iterated expectation of several variables. */
+    private static final long JOINT_MILLIS = 10_000L;
+
     @Override
     protected @AllowNIL IExpr query(final IAST ast, final int argSize,
         final IExpr[] options, final EvalEngine engine) {
@@ -4442,10 +4464,15 @@ public class StatisticsFunctions {
           return F.NIL;
         }
         if (isDistributedList(arg2)) {
+          IExpr joint = RandomVariables.jointProbability(predicate, (IAST) arg2, engine);
+          if (joint.isPresent()) {
+            return joint;
+          }
           // independent random variables: P(pred) == E(Boole(pred))
-          IExpr result = engine.evaluate(F.Expectation(F.Boole(predicate), arg2));
-          return result.isFree(S.Expectation, true) && result.isFree(S.Probability, true) ? result
-              : F.NIL;
+          IExpr result =
+              TimeLimits.evaluateOrNil(F.Expectation(F.Boole(predicate), arg2), JOINT_MILLIS);
+          return result.isPresent() && result.isFree(S.Expectation, true)
+              && result.isFree(S.Probability, true) ? result : F.NIL;
         }
         if (arg2.isAST(S.Distributed, 3)) {
           IExpr x = arg2.first();
@@ -4466,6 +4493,11 @@ public class StatisticsFunctions {
               return F.Divide(joint, condition);
             }
             return F.NIL;
+          }
+          IExpr byDistributionFunction =
+              RandomVariables.symbolicBound(predicate, x, distribution, engine);
+          if (byDistributionFunction.isPresent()) {
+            return byDistributionFunction;
           }
           if (distribution.isAST(S.ProbabilityDistribution) && x.isSymbol()
               && (predicate.isRelational() || predicate.isAST(S.And))) {
@@ -4534,7 +4566,7 @@ public class StatisticsFunctions {
      * </code> of an <code>EmpiricalDistribution</code>.
      */
     private static boolean isEmpiricalDistribution(IExpr distribution) {
-      return distribution.isAST(S.DataDistribution, 5) && distribution.first().isString("Empirical")
+      return distribution.isAST(S.DataDistribution, 5) && distribution.first() == S.Empirical
           && distribution.second().isList() && distribution.second().argSize() >= 2
           && distribution.second().first().isList() && distribution.second().second().isList()
           && distribution.second().first().argSize() == distribution.second().second().argSize()
@@ -4786,6 +4818,9 @@ public class StatisticsFunctions {
             IExpr xArg = F.NIL;
             if (ast.isAST2()) {
               xArg = ast.arg2();
+            }
+            if (dist.isAST(S.TransformedDistribution, 3)) {
+              return RandomVariables.transformedPDF(dist, xArg, engine);
             }
             IPDF pdf = dist.headInstanceOf(IPDF.class);
             if (pdf != null) {
@@ -6868,6 +6903,8 @@ public class StatisticsFunctions {
 
         } else if (arg1.isAST(S.TransformedDistribution, 3)) {
           return TransformedDistributionMoments.variance(arg1, engine);
+        } else if (RandomVariables.isMixture(arg1)) {
+          return RandomVariables.mixtureVariance(arg1, engine);
         } else if (arg1.isAST()) {
           IAST dist = (IAST) arg1;
           IStatistics distribution = dist.headInstanceOf(IStatistics.class);

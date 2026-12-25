@@ -7,8 +7,11 @@ import java.util.Map;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.util.CoordinateCharts;
+import org.matheclipse.core.eval.util.CoordinateCharts.ChartSpec;
 import org.matheclipse.core.eval.util.RegionPrimitives;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
@@ -22,8 +25,10 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reflection.system.RegionDimension;
+import org.matheclipse.external.fastutil.ints.IntArrayList;
 
 /**
  * Geometric constructions and region functions: <code>Hyperplane</code>,
@@ -2932,19 +2937,6 @@ public final class GeometricRegionFunctions {
     if (t.isRuleAST() && t.first().equals(t.second())) {
       return p;
     }
-    if (t.isRuleAST() && t.first().isString() && t.second().isString() && p.isList3()) {
-      String from = t.first().toString();
-      String to = t.second().toString();
-      if (from.equals("Spherical") && to.equals("Cylindrical")) {
-        // the azimuth is shared, the distance from the axis and the height are direct
-        return engine.evaluate(F.list(F.Times(p.first(), F.Sin(p.second())), p.getAt(3),
-            F.Times(p.first(), F.Cos(p.second()))));
-      }
-      if (from.equals("Cylindrical") && to.equals("Spherical")) {
-        return engine.evaluate(F.list(F.Sqrt(F.Plus(F.Sqr(p.first()), F.Sqr(p.getAt(3)))),
-            F.ArcTan(p.getAt(3), p.first()), p.second()));
-      }
-    }
     IExpr value = engine
         .evaluate(F.ternaryAST3(S.CoordinateTransformData, t, F.stringx("Mapping"), p));
     if (value.isAST(S.CoordinateTransformData) || !value.isList()) {
@@ -2964,92 +2956,66 @@ public final class GeometricRegionFunctions {
   }
 
   /**
-   * The rotation from the orthonormal frame of a chart to the Cartesian axes in the chart's
-   * coordinates <code>vars</code>.
-   */
-  private static @AllowNIL IAST frameRotation(String chart, IAST vars) {
-    int n = vars.argSize();
-    switch (chart) {
-      case "Cartesian":
-        return F.matrix((i, j) -> i == j ? F.C1 : F.C0, n, n);
-      case "Polar":
-        if (n == 2) {
-          IExpr t = vars.arg2();
-          return F.list(F.list(F.Cos(t), F.Negate(F.Sin(t))), F.list(F.Sin(t), F.Cos(t)));
-        }
-        return F.NIL;
-      case "Cylindrical":
-        if (n == 3) {
-          IExpr t = vars.arg2();
-          return F.list(F.list(F.Cos(t), F.Negate(F.Sin(t)), F.C0),
-              F.list(F.Sin(t), F.Cos(t), F.C0), F.list(F.C0, F.C0, F.C1));
-        }
-        return F.NIL;
-      case "Spherical":
-        if (n == 3) {
-          IExpr t = vars.arg2();
-          IExpr p = vars.arg3();
-          return F.list(F.list(F.Times(F.Sin(t), F.Cos(p)), F.Times(F.Cos(t), F.Cos(p)),
-              F.Negate(F.Sin(p))),
-              F.list(F.Times(F.Sin(t), F.Sin(p)), F.Times(F.Cos(t), F.Sin(p)), F.Cos(p)),
-              F.list(F.Cos(t), F.Negate(F.Sin(t)), F.C0));
-        }
-        return F.NIL;
-      default:
-        return F.NIL;
-    }
-  }
-
-  /** <code>Cos(ArcTan(a, b))</code>, <code>Sin(ArcTan(a, b))</code> as quotients. */
-  private static @AllowNIL IExpr arcTanQuotients(IExpr expr) {
-    return expr.replaceAll(e -> {
-      if ((e.isCos() || e.isSin() || e.isTan()) && e.first().isAST(S.ArcTan, 3)) {
-        IExpr a = e.first().first();
-        IExpr b = e.first().second();
-        IExpr r = F.Sqrt(F.Plus(F.Sqr(a), F.Sqr(b)));
-        if (e.isCos()) {
-          return F.Divide(a, r);
-        }
-        if (e.isSin()) {
-          return F.Divide(b, r);
-        }
-        return F.Divide(b, a);
-      }
-      return F.NIL;
-    }).orElse(expr);
-  }
-
-  /**
    * <code>TransformedField("from" -> "to", f, {x1, ...} -> {y1, ...})</code> - a scalar field
-   * written in the new coordinates; a vector field (components in the orthonormal frame of the
-   * chart) rotated into the frame of the new chart.
+   * written in the new coordinates; a vector or tensor field (components in the orthonormal frame
+   * of the chart) rotated into the frame of the new chart.
    */
   private static final class TransformedField extends AbstractFunctionEvaluator {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr t = ast.arg1();
-      IExpr f = ast.arg2();
-      IExpr variables = ast.arg3();
-      if (!t.isRuleAST() || !t.first().isString() || !t.second().isString()
-          || !variables.isRuleAST() || !variables.first().isList()
-          || !variables.second().isList()) {
+      final IExpr t = ast.arg1();
+      final IExpr f = ast.arg2();
+      final IExpr variables = ast.arg3();
+      if (!variables.isRuleAST()) {
         return F.NIL;
       }
-      IAST oldVars = (IAST) variables.first();
-      IAST newVars = (IAST) variables.second();
-      int n = oldVars.argSize();
-      if (n == 0 || newVars.argSize() != n) {
-        return F.NIL;
-      }
-      for (int i = 1; i <= n; i++) {
-        if (!oldVars.get(i).isSymbol() || !newVars.get(i).isSymbol()) {
-          return F.NIL;
+      for (IExpr vars : (IAST) variables) {
+        if (!isCoordinateList(vars)) {
+          // `1` is not a nonempty list of valid variables.
+          return Errors.printMessage(S.TransformedField, "nocoord", F.list(vars), engine);
         }
       }
-      String from = t.first().toString();
-      String to = t.second().toString();
-      IExpr inverse = mapping(F.Rule(t.second(), t.first()), newVars, engine);
+      final IAST oldVars = (IAST) variables.first();
+      final IAST newVars = (IAST) variables.second();
+      final int n = oldVars.argSize();
+      if (newVars.argSize() != n) {
+        // `1` and `2` must have the same length.
+        return Errors.printMessage(S.TransformedField, "idim", F.list(oldVars, newVars), engine);
+      }
+      if (oldVars.exists(x -> newVars.contains(x))) {
+        // Domain variables `1` and target variables `2` cannot have common names.
+        return Errors.printMessage(S.TransformedField, "repvars", F.list(oldVars, newVars), engine);
+      }
+      final ChartSpec from = t.isRuleAST() ? chart(t.first(), n) : null;
+      final ChartSpec to = t.isRuleAST() ? chart(t.second(), n) : null;
+      if (from == null || to == null) {
+        // `1` does not define a coordinate mapping in `2` dimensions.
+        return Errors.printMessage(S.TransformedField, "bdmap", F.list(t, F.ZZ(n)), engine);
+      }
+      final IntArrayList dimensions =
+          f.isList() ? LinearAlgebraUtil.dimensions((IAST) f) : new IntArrayList();
+      if (f.isList()) {
+        if (dimensions.isEmpty() || (dimensions.size() == 1 && ((IAST) f).exists(x -> x.isList()))) {
+          // not rectangular
+          return F.NIL;
+        }
+        for (int i = 0; i < dimensions.size(); i++) {
+          if (dimensions.getInt(i) != n) {
+            return dimensions.size() == 1
+                // `1` has length `2` and is therefore not a vector in `3`-dimensional space.
+                ? Errors.printMessage(S.TransformedField, "ndimv",
+                    F.list(f, F.ZZ(dimensions.getInt(0)), F.ZZ(n)), engine)
+                // `1` has dimensions `2` and is therefore not a tensor in `3`-dimensional space.
+                : Errors.printMessage(S.TransformedField, "ndimt",
+                    F.list(f, F.mapRange(0, dimensions.size(), k -> F.ZZ(dimensions.getInt(k))),
+                        F.ZZ(n)),
+                    engine);
+          }
+        }
+      }
+      final IExpr inverse =
+          mapping(F.Rule(F.stringx(to.chart.name()), F.stringx(from.chart.name())), newVars, engine);
       if (inverse.isNIL() || inverse.argSize() != n) {
         return F.NIL;
       }
@@ -3060,27 +3026,69 @@ public final class GeometricRegionFunctions {
       };
       IExpr result;
       if (f.isList()) {
-        if (f.argSize() != n) {
-          return F.NIL;
-        }
-        IAST fromFrame = frameRotation(from, oldVars);
-        IAST toFrame = frameRotation(to, newVars);
+        final IAST fromFrame = from.orthonormalFrame(oldVars, engine);
+        final IAST toFrame = to.orthonormalFrame(newVars, engine);
         if (fromFrame.isNIL() || toFrame.isNIL()) {
           return F.NIL;
         }
-        IExpr cartesian = engine.evaluate(F.Dot(fromFrame, f));
+        final int rank = dimensions.size();
+        IExpr cartesian = rotated(fromFrame, f, rank, engine);
         cartesian = engine.evaluate(cartesian.replaceAll(substitute).orElse(cartesian));
-        result = engine.evaluate(F.Dot(F.Transpose(toFrame), cartesian));
+        result = rotated(engine.evaluate(F.Transpose(toFrame)), cartesian, rank, engine);
       } else {
         result = engine.evaluate(f.replaceAll(substitute).orElse(f));
       }
-      result = engine.evaluate(arcTanQuotients(result));
+      result = engine.evaluate(CoordinateCharts.arcTanQuotients(result));
       return engine.evaluate(F.Simplify(result));
+    }
+
+    /** The components of a tensor after a change of the basis by <code>matrix</code>. */
+    private static IExpr rotated(IExpr matrix, IExpr tensor, int rank, EvalEngine engine) {
+      // the first level becomes the last one: after `rank` steps the order is the old one
+      final IAST cycle = F.mapRange(1, rank + 1, k -> F.ZZ(k == 1 ? rank : k - 1));
+      IExpr result = tensor;
+      for (int i = 0; i < rank; i++) {
+        result = engine.evaluate(F.Dot(matrix, result));
+        if (rank > 1) {
+          result = engine.evaluate(F.Transpose(result, cycle));
+        }
+      }
+      return result;
+    }
+
+    private static boolean isCoordinateList(IExpr expr) {
+      if (!expr.isList() || expr.isEmptyList()) {
+        return false;
+      }
+      final IAST list = (IAST) expr;
+      for (int i = 1; i < list.size(); i++) {
+        final IExpr x = list.get(i);
+        if (!(x.isVariable() || x.isAST() && !x.isNumericFunction() && !x.isList())
+            || list.indexOf(x) != i) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** The chart <code>"Name"</code> or <code>{"Name", n}</code>. */
+    private static ChartSpec chart(IExpr spec, int n) {
+      if (spec.isList2() && spec.second().toIntDefault() == n) {
+        spec = spec.first();
+      }
+      return spec.isString() ? CoordinateCharts.chartSpec(spec.toString(), null,
+          F.stringx(CoordinateCharts.EUCLIDEAN), n) : null;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_3_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "ndimv", F.stringx(
+          "`1` has length `2` and is therefore not a vector in `3`-dimensional space."));
     }
   }
 

@@ -4142,6 +4142,25 @@ public final class StringFunctions {
    * character in upper (title) case or in lower case.
    */
   private static class Capitalize extends AbstractFunctionEvaluator {
+    /** Letters, with their combining marks, and digits with apostrophes between them. */
+    private static final java.util.regex.Pattern WORD = java.util.regex.Pattern
+        .compile("(?:[\\p{L}\\p{N}]\\p{M}*)+(?:['\u2019](?:[\\p{L}\\p{N}]\\p{M}*)+)*");
+
+    /** The words which start with a lower case letter inside of a title. */
+    private static final Set<String> MINOR_WORDS = Set.of("a", "an", "the", //
+        "and", "but", "for", "nor", "or", "so", "yet", //
+        "although", "as", "because", "if", "than", "that", "though", "till", "unless", "until",
+        "when", "whereas", "while", //
+        "about", "above", "across", "after", "against", "along", "among", "around", "at", "before",
+        "behind", "below", "beneath", "beside", "between", "beyond", "by", "despite", "down",
+        "during", "except", "from", "in", "inside", "into", "like", "near", "of", "off", "on",
+        "onto", "out", "outside", "over", "past", "per", "since", "through", "throughout", "to",
+        "toward", "towards", "under", "underneath", "up", "upon", "versus", "via", "vs", "with",
+        "within", "without");
+
+    /** The number of characters of a word for the scheme <code>LongWords</code>. */
+    private static final int MIN_LONG_WORD = 4;
+
     private final boolean upper;
 
     Capitalize(boolean upper) {
@@ -4158,6 +4177,21 @@ public final class StringFunctions {
         return F.NIL;
       }
       String str = arg1.toString();
+      if (ast.isAST2()) {
+        final String scheme = ast.arg2().isString() ? ast.arg2().toString() : "";
+        switch (scheme) {
+          case "TitleCase":
+          case "AllWords":
+            return F.stringx(capitalizeWords(str, scheme.equals("TitleCase")));
+          case "FirstWord":
+            break;
+          case "LongWords":
+            return F.stringx(capitalizeLongWords(str));
+          default:
+            // Argument `1` is not "AllWords", "FirstWord", "LongWords" or "TitleCase".
+            return Errors.printMessage(S.Capitalize, "nform", F.List(ast.arg2()), engine);
+        }
+      }
       if (str.isEmpty()) {
         return arg1;
       }
@@ -4170,9 +4204,52 @@ public final class StringFunctions {
           new String(Character.toChars(changed)) + str.substring(Character.charCount(cp)));
     }
 
+    /** The string with a capital letter at the start of each word of at least four characters. */
+    private static String capitalizeLongWords(String str) {
+      return WORD.matcher(str).replaceAll(word -> {
+        final String w = word.group();
+        return java.util.regex.Matcher.quoteReplacement(
+            w.codePointCount(0, w.length()) < MIN_LONG_WORD ? w : toTitleCase(w));
+      });
+    }
+
+    private static String toTitleCase(String word) {
+      final int cp = word.codePointAt(0);
+      return new StringBuilder(word.length()).appendCodePoint(Character.toTitleCase(cp))
+          .append(word, Character.charCount(cp), word.length()).toString();
+    }
+
+    /**
+     * The string with a capital letter at the start of each word, or of each word which isn't a
+     * short function word. The short function words are written in lower case, but the first and
+     * the last word of a title always start with a capital letter.
+     */
+    private static String capitalizeWords(String str, boolean title) {
+      final java.util.regex.Matcher words = WORD.matcher(str);
+      final List<int[]> spans = new ArrayList<int[]>();
+      while (words.find()) {
+        spans.add(new int[] {words.start(), words.end()});
+      }
+      final StringBuilder result = new StringBuilder(str.length());
+      int end = 0;
+      for (int i = 0; i < spans.size(); i++) {
+        final int start = spans.get(i)[0];
+        result.append(str, end, start);
+        end = spans.get(i)[1];
+        final String word = str.substring(start, end);
+        final String lower = word.toLowerCase(java.util.Locale.ROOT);
+        if (title && MINOR_WORDS.contains(lower)) {
+          result.append(i == 0 || i == spans.size() - 1 ? toTitleCase(lower) : lower);
+        } else {
+          result.append(toTitleCase(word));
+        }
+      }
+      return result.append(str, end, str.length()).toString();
+    }
+
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_1;
+      return upper ? ARGS_1_2 : ARGS_1_1;
     }
   }
 

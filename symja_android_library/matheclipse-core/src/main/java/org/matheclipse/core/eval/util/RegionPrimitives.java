@@ -1223,7 +1223,11 @@ public class RegionPrimitives {
    * The moment of a <code>Disk</code> or <code>Ball</code>, which is obtained from the unit ball
    * moments by substituting <code>xi -> ci + ri*ui</code>.
    */
-  private static IExpr ballMoment(IAST reg, int[] exponents, EvalEngine engine) {
+  private static @AllowNIL IExpr ballMoment(IAST reg, int[] exponents, EvalEngine engine) {
+    if (reg.argSize() > 2) {
+      // a sector isn't symmetric to its center
+      return F.NIL;
+    }
     int n = exponents.length;
     IAST center;
     if (reg.argSize() == 0) {

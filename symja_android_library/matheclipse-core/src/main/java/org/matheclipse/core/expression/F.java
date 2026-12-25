@@ -2520,7 +2520,7 @@ public class F extends S {
 
   public static IAST BinormalDistribution(final IExpr a0, final IExpr a1, final IExpr a2,
       final IExpr a3, final IExpr a4) {
-    return quinary(BinormalDistribution, a0, a1, a2, a1, a2);
+    return quinary(BinormalDistribution, a0, a1, a2, a3, a4);
   }
 
   /**

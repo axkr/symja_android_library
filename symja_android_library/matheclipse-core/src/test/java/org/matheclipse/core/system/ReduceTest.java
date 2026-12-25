@@ -2454,4 +2454,15 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     check("Reduce(x*y+z==12&&x+y*z==9,{x,y,z},Integers)", //
         "(x==-11&&y==-2&&z==-10)||(x==5&&y==2&&z==2)||(x==9&&y==0&&z==12)");
   }
+
+  @Test
+  public void testInequalitiesWithParameterAreReal() {
+    check("Reduce(c*x<=2,x)", //
+        "(c<0&&x>=2/c)||c==0||(c>0&&x<=2/c)");
+    check("Reduce(x^2<=c&&x>0,x)", //
+        "c>0&&0<x<=Sqrt(c)");
+    // a bound which follows from another one is dropped
+    check("Reduce(x^2+y^2==4&&x+y>0,{x,y},Reals)", //
+        "(x>Sqrt(2)&&x<=2&&y==-Sqrt(4-x^2))||(x>-Sqrt(2)&&x<=2&&y==Sqrt(4-x^2))");
+  }
 }

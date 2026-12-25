@@ -418,7 +418,8 @@ public class IntegerPartitions extends AbstractFunctionEvaluator {
             Validate.checkListOfInts(ast, ast.arg3(), Integer.MIN_VALUE, Integer.MAX_VALUE, engine);
         if (listInt != null) {
           // Distinct and sort ascending
-          listInt = Arrays.stream(listInt).distinct().toArray();
+          final int[] specified = Arrays.stream(listInt).distinct().toArray();
+          listInt = specified.clone();
           Arrays.sort(listInt);
 
           IInteger lowerLimitOfCoins = F.C0;
@@ -496,10 +497,10 @@ public class IntegerPartitions extends AbstractFunctionEvaluator {
             if (!allPositive && upperLimitOfCoins.compareTo(F.ZZ(Integer.MAX_VALUE)) >= 0) {
               return F.NIL; // Unbounded infinity with negative subsets diverges
             }
-            // Bounded configurations use strict descending orders for immediate fast-branch pruning
-            int[] descendingList = new int[listInt.length];
+            // the parts in the reversed order of the specification
+            int[] reversed = new int[listInt.length];
             for (int i = 0; i < listInt.length; i++) {
-              descendingList[i] = listInt[listInt.length - 1 - i];
+              reversed[i] = specified[listInt.length - 1 - i];
             }
 
             int minParts = lowerLimitOfCoins.toIntDefault(0);
@@ -510,7 +511,7 @@ public class IntegerPartitions extends AbstractFunctionEvaluator {
             int[] iterations = new int[] {0};
 
             boolean finished =
-                backtrack(descendingList, target, 0, 0, 0, minParts, maxParts, stepParts, counts,
+                backtrack(reversed, target, 0, 0, 0, minParts, maxParts, stepParts, counts,
                     result, engine, iterations, iterationLimit, numberOfSolutions, allPositive);
 
             if (!finished && iterationLimit > 0 && iterations[0] > iterationLimit) {
@@ -556,16 +557,22 @@ public class IntegerPartitions extends AbstractFunctionEvaluator {
         // `1` contains partitions that are undefined because they are infinitely large.
         return Errors.printMessage(S.IntegerPartitions, "undef", F.list(ast), engine);
       }
-      if (((IAST) partSpec).forAll(x -> x.isInteger())) {
-        // non-positive parts
-        IExpr result = frobeniusPartition(ast.argSize() == 4 ? F.IntegerPartitions(arg1,
-            ast.arg2(), partSpec) : ast, engine);
-        if (result.isList()) {
-          IASTMutable mutableList = ((IAST) result).copy();
-          EvalAttributes.sort(mutableList,
-              Comparators.reversedComparator(Comparators.LEXICAL_COMPARATOR));
-          return ast.argSize() == 4 ? F.Take(mutableList, takeSpec) : mutableList;
-        }
+      // non-positive parts, with the common denominator as the unit
+      BigInteger unit = ((IRational) arg1).toBigDenominator();
+      for (IExpr part : (IAST) partSpec) {
+        final BigInteger d = ((IRational) part).toBigDenominator();
+        unit = unit.divide(unit.gcd(d)).multiply(d);
+      }
+      final IInteger multiple = F.ZZ(unit);
+      final IExpr result = frobeniusPartition(
+          F.IntegerPartitions(((IRational) arg1).multiply(multiple).normalize(), ast.arg2(),
+              ((IAST) partSpec).map(x -> ((IRational) x).multiply(multiple).normalize(), 1)),
+          engine);
+      if (result.isList()) {
+        final IExpr partitions = multiple.isOne() ? result
+            : ((IAST) result).map(
+                row -> ((IAST) row).map(x -> ((IRational) x).divideBy(multiple).normalize(), 1), 1);
+        return ast.argSize() == 4 ? F.Take(partitions, takeSpec) : partitions;
       }
       return F.NIL;
     }

@@ -3,6 +3,7 @@ package org.matheclipse.core.units;
 import java.util.Collections;
 import java.util.Map;
 import java.util.TreeMap;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -350,8 +351,11 @@ public final class Units {
     }
     if (unitExpr.isAST(S.MixedUnit, 2) && unitExpr.first().isList()) {
       IAST list = (IAST) unitExpr.first();
-      if (list.argSize() < 2) {
+      if (list.isEmpty()) {
         return F.NIL;
+      }
+      if (list.argSize() == 1) {
+        return normalize(list.arg1());
       }
       IASTAppendable normalized = F.NIL;
       Map<String, IRational> commonDimensions = null;
@@ -774,8 +778,49 @@ public final class Units {
   }
 
   /**
+   * The mixed quantity with integers of one sign in all but the last component, each less than the
+   * next larger unit: 1 hour and 90 minutes are 2 hours and 30 minutes.
+   *
+   * @return {@code F.NIL} if the quantity has this form or if its magnitudes aren't real numbers
+   */
+  public static @AllowNIL IExpr normalizeMixed(IAST mixedMagnitude, IAST mixedUnit,
+      EvalEngine engine) {
+    final IAST magnitudes = (IAST) mixedMagnitude.first();
+    final IAST units = (IAST) mixedUnit.first();
+    if (!magnitudes.forAll(x -> x.isReal())) {
+      return F.NIL;
+    }
+    boolean isNormal = true;
+    int sign = 0;
+    for (int i = 1; i < magnitudes.size() && isNormal; i++) {
+      final IExpr m = magnitudes.get(i);
+      final int s = m.isZero() ? 0 : m.isNegative() ? -1 : 1;
+      isNormal = (i == magnitudes.argSize() || m.isInteger()) && s * sign >= 0;
+      if (s != 0) {
+        sign = s;
+      }
+      if (i > 1 && isNormal) {
+        final IExpr limit = convertMagnitude(F.C1, units.get(i - 1), units.get(i), engine);
+        isNormal = limit.isPresent() && engine.evalLess(F.Abs(m), limit);
+      }
+    }
+    if (isNormal) {
+      return F.NIL;
+    }
+    final IExpr last = units.last();
+    final IExpr total = mixedTotalIn(mixedMagnitude, mixedUnit, last, engine);
+    if (total.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr result = toMixedQuantity(total, last, mixedUnit, engine);
+    return result.isPresent() && result.first().equals(mixedMagnitude)
+        && result.second().equals(mixedUnit) ? F.NIL : result;
+  }
+
+  /**
    * Splits {@code Quantity(magnitude, unit)} into the given mixed-unit components: the components
-   * are used largest-first with integer parts, the last component carries the exact remainder -
+   * are used largest-first with integer parts, the last component carries the exact remainder, and
+   * all have the sign of the quantity -
    * {@code UnitConvert(Quantity(50000,"Seconds"), MixedUnit({"Hours","Minutes","Seconds"}))} gives
    * {@code 13 h, 53 min, 20 s}.
    */
@@ -825,10 +870,10 @@ public final class Units {
       if (i == n - 1) {
         magnitudes.append(converted);
       } else {
-        IExpr whole = engine.evaluate(F.Floor(converted));
+        IExpr whole = engine.evaluate(F.IntegerPart(converted));
         magnitudes.append(whole);
-        remainingMagnitude = engine.evaluate(F.Subtract(converted, whole));
-        remainingUnit = ordered[i];
+        remainingMagnitude = engine.evaluate(F.Subtract(remainingMagnitude,
+            convertMagnitude(whole, ordered[i], remainingUnit, engine)));
       }
       units.append(ordered[i]);
     }
@@ -939,13 +984,13 @@ public final class Units {
   }
 
   /**
-   * Ordered preference list for {@link #simplifyUnit(IExpr)}: the first named unit whose dimension
+   * Ordered preference list for {@link #simplify(IExpr, IExpr, EvalEngine)}: the first named unit whose dimension
    * vector matches wins. Base units come first so {@code "Newtons"*"Seconds"^2/"Meters"} collapses
    * to {@code "Kilograms"}.
    */
   private static final String[] PREFERRED_UNITS = {"Meters", "Kilograms", "Seconds", "Amperes",
       "Kelvins", "Moles", "Candelas", "Radians", "Steradians", "Bits", "USDollars", "Newtons",
-      "Joules", "Watts", "Pascals", "Hertz", "Coulombs", "Volts", "Ohms", "Siemens", "Farads",
+      "Joules", "Watts", "Pascals", "Hertz", "Coulombs", "Volts", "Ohms", "Farads",
       "Henries", "Teslas", "Webers", "Lumens", "Lux", "Katals"};
 
   private static final class PreferredIndex {
@@ -963,17 +1008,164 @@ public final class Units {
     }
   }
 
+  /** The decimal prefixes by their exponent divided by three. */
+  private static final Map<Integer, String> THOUSANDS = Map.of(-4, "Pico", -3, "Nano", -2,
+      "Micro", -1, "Milli", 1, "Kilo", 2, "Mega", 3, "Giga", 4, "Tera");
+
   /**
-   * The preferred named unit for the dimension vector of the given canonical unit expression
-   * ({@code "Joules"/"Seconds"} has the dimensions of {@code "Watts"}), or {@code null} when no
-   * named unit matches.
+   * The quantity in one named unit: {@code "Joules"/"Seconds"} are {@code "Watts"}, and
+   * {@code "Kilonewtons"*"Meters"} are {@code "Kilojoules"}. Another power of ten is written with
+   * the next smaller prefix, a {@code "Newtons"*"Centimeters"} is 10 {@code "Millijoules"}. A
+   * product which isn't a power of ten of the named unit, like {@code "Hours"*"Watts"}, keeps its
+   * form, if the named unit has several dimensions.
+   *
+   * @return {@code {newMagnitude, newUnit}} with the unit {@code 1} for a dimensionless product, or
+   *         {@code null} if the unit has no simpler form
    */
-  public static String simplifyUnit(IExpr canonicalUnit) {
-    Map<String, IRational> dims = dimensions(canonicalUnit);
-    if (dims == null || dims.isEmpty()) {
+  public static IExpr[] simplify(IExpr magnitude, IExpr unit, EvalEngine engine) {
+    final Map<String, IRational> dims = dimensions(unit);
+    if (dims == null) {
       return null;
     }
-    return PreferredIndex.INSTANCE.get(dims);
+    final String name = dims.isEmpty() ? null : PreferredIndex.INSTANCE.get(dims);
+    if (name == null) {
+      final IExpr conductance = F.Power(F.stringx("Ohms"), F.CN1);
+      if (dims.equals(dimensions(conductance))) {
+        final IExpr scale = convertMagnitude(F.C1, unit, conductance, engine);
+        return scale.isPresent() && decimalExponent(scale) != Integer.MIN_VALUE
+            ? new IExpr[] {engine.evaluate(F.Times(magnitude, scale)), conductance}
+            : null;
+      }
+      return singleDimension(magnitude, unit, engine);
+    }
+    final IExpr target = F.stringx(name);
+    final IExpr scale = convertMagnitude(F.C1, unit, target, engine);
+    if (scale.isNIL()) {
+      return null;
+    }
+    if (scale.isOne()) {
+      return new IExpr[] {magnitude, target};
+    }
+    final IExpr prefixed = prefixedUnit(name, scale);
+    if (prefixed.isPresent() && dims.equals(dimensions(prefixed))) {
+      return new IExpr[] {magnitude, prefixed};
+    }
+    final int exponent = decimalExponent(scale);
+    if (exponent != Integer.MIN_VALUE) {
+      if (name.equals("Pascals")) {
+        for (String bar : BARS) {
+          final IExpr pressure = F.stringx(bar);
+          if (convertMagnitude(F.C1, unit, pressure, engine).isOne()) {
+            return new IExpr[] {magnitude, pressure};
+          }
+        }
+      }
+      final int rest = Math.floorMod(exponent, 3);
+      final IExpr smaller = exponent == rest ? target
+          : prefixedUnit(name, engine.evaluate(F.Power(F.C10, F.ZZ(exponent - rest))));
+      if (smaller.isPresent() && dims.equals(dimensions(smaller))) {
+        return new IExpr[] {
+            engine.evaluate(F.Times(magnitude, F.Power(F.C10, F.ZZ(rest)))), smaller};
+      }
+    }
+    if (dims.size() > 1) {
+      return null;
+    }
+    final IExpr converted = convertMagnitude(magnitude, unit, target, engine);
+    return converted.isPresent() ? new IExpr[] {converted, target} : null;
+  }
+
+  /** The units of pressure which are a power of ten but not of a thousand of {@code "Pascals"}. */
+  private static final String[] BARS = {"Bars", "Decibars", "Millibars"};
+
+  /** The {@code k} with {@code scale == 10^k}, or {@link Integer#MIN_VALUE}. */
+  private static int decimalExponent(IExpr scale) {
+    if (!scale.isRational() || !scale.isPositive()) {
+      return Integer.MIN_VALUE;
+    }
+    final IRational factor = (IRational) scale;
+    final boolean isFraction = !factor.isInteger();
+    if (isFraction && !factor.numerator().isOne()) {
+      return Integer.MIN_VALUE;
+    }
+    final String digits = (isFraction ? factor.denominator() : factor.numerator()).toString();
+    if (digits.charAt(0) != '1' || digits.chars().skip(1).anyMatch(c -> c != '0')) {
+      return Integer.MIN_VALUE;
+    }
+    return isFraction ? 1 - digits.length() : digits.length() - 1;
+  }
+
+  /** The unit with a prefix which is {@code scale} times the named unit. */
+  private static @AllowNIL IExpr prefixedUnit(String name, IExpr scale) {
+    final boolean isKilogram = name.equals("Kilograms");
+    final String base = isKilogram ? "grams" : name.toLowerCase(java.util.Locale.ROOT);
+    for (Map.Entry<Integer, String> prefix : THOUSANDS.entrySet()) {
+      final int exponent = isKilogram ? prefix.getKey() - 1 : prefix.getKey();
+      final IExpr power = F.ZZ(1000).powerRational(Math.abs(exponent));
+      if (exponent != 0 && scale.equals(exponent > 0 ? power : power.inverse())) {
+        return F.stringx(prefix.getValue() + base);
+      }
+    }
+    return isKilogram && scale.equals(F.QQ(1, 1000)) ? F.stringx("Grams") : F.NIL;
+  }
+
+  /**
+   * A unit whose factors measure at most one dimension, like {@code "Feet"*"Meters"} or
+   * {@code "Meters"/"Kilometers"}, in one base unit: {@code {newMagnitude, newUnit}} with the unit
+   * {@code 1} for a dimensionless product, or {@code null} for any other unit. A product of
+   * {@code "Meters"} with decimal prefixes is written in the smallest of these units, if it isn't
+   * a power of {@code "Meters"} itself, as {@code "Kilometers"*"Millimeters"} is.
+   */
+  private static IExpr[] singleDimension(IExpr magnitude, IExpr unit, EvalEngine engine) {
+    if (!unit.isTimes()) {
+      return null;
+    }
+    final Map<String, IRational> dims = dimensions(unit);
+    if (dims == null || dims.size() > 1) {
+      return null;
+    }
+    if (dims.isEmpty() && ((IAST) unit).exists(x -> {
+      final Map<String, IRational> d = dimensions(x);
+      return d == null || d.isEmpty();
+    })) {
+      return null;
+    }
+    final IExpr[] split = splitUnitAtoms(timesFlat(engine, magnitude, expand(unit)));
+    if (dims.isEmpty() != split[1].isOne()) {
+      return null;
+    }
+    final IExpr smallest = smallestMetricLength((IAST) unit, engine);
+    if (smallest.isPresent() && split[1].isPower()
+        && !convertMagnitude(F.C1, unit, split[1], engine).isOne()) {
+      final IExpr target = F.Power(smallest, split[1].exponent());
+      final IExpr converted = convertMagnitude(split[0], split[1], target, engine);
+      if (converted.isPresent()) {
+        return new IExpr[] {converted, target};
+      }
+    }
+    return split;
+  }
+
+  /** The smallest factor of a product of the units {@code "Meters"} with decimal prefixes. */
+  private static @AllowNIL IExpr smallestMetricLength(IAST product, EvalEngine engine) {
+    IExpr smallest = F.NIL;
+    IExpr length = F.NIL;
+    for (IExpr factor : product) {
+      final IExpr unit = factor.isPower() ? factor.base() : factor;
+      if (!unit.isString() || !unit.toString().toLowerCase(java.util.Locale.ROOT)
+          .endsWith("meters")) {
+        return F.NIL;
+      }
+      final IExpr inMeters = convertMagnitude(F.C1, unit, F.stringx("Meters"), engine);
+      if (inMeters.isNIL()) {
+        return F.NIL;
+      }
+      if (length.isNIL() || engine.evalLess(inMeters, length)) {
+        smallest = unit;
+        length = inMeters;
+      }
+    }
+    return smallest;
   }
 
   /**

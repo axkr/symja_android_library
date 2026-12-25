@@ -1,5 +1,7 @@
 package org.matheclipse.graphtheory.reflection;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import org.jgrapht.Graph;
 import org.jgrapht.GraphPath;
@@ -95,8 +97,14 @@ public class FindPostmanTour extends AbstractFunctionEvaluator {
       return F.CEmptyList;
     }
 
-    final List<IExpr> walk = tour.getVertexList();
-    IAST edges = F.mapRange(0, walk.size() - 1, i -> F.DirectedEdge(walk.get(i), walk.get(i + 1)));
+    // the closed walk, beginning at the first vertex which has an edge
+    final List<IExpr> walk = new ArrayList<>(tour.getVertexList().subList(0, tour.getLength()));
+    Collections.rotate(walk, -walk.indexOf(walkable.vertexSet().iterator().next()));
+    IAST edges = F.mapRange(0, walk.size(), i -> {
+      IExpr from = walk.get(i);
+      IExpr to = walk.get((i + 1) % walk.size());
+      return directed ? F.DirectedEdge(from, to) : F.UndirectedEdge(from, to);
+    });
     return limit >= 1 ? F.list(edges) : F.CEmptyList;
   }
 

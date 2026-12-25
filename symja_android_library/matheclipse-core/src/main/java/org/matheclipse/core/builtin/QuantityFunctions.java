@@ -22,6 +22,7 @@ import org.matheclipse.core.interfaces.statistics.IContinuousDistribution;
 import org.matheclipse.core.interfaces.statistics.IPDF;
 import org.matheclipse.core.interfaces.statistics.IRandomVariate;
 import org.matheclipse.core.interfaces.statistics.IStatistics;
+import org.matheclipse.core.units.QuantityOps;
 import org.matheclipse.core.units.Units;
 
 /**
@@ -1045,12 +1046,22 @@ public class QuantityFunctions {
                 || ((IAST) magnitude.first()).argSize() != ((IAST) norm.first()).argSize()) {
               return Errors.printMessage(S.Quantity, "unkunit", F.list(unitRaw), engine);
             }
+            final IExpr mixed = Units.normalizeMixed((IAST) magnitude, (IAST) norm, engine);
+            if (mixed.isPresent()) {
+              return mixed;
+            }
             if (norm.equals(ast.arg2())) {
               return F.NIL;
             }
             return F.Quantity(magnitude, norm);
           }
           IExpr normalized = engine.evaluate(norm);
+          if (magnitude.isAST(S.MixedMagnitude, 2)) {
+            if (unitRaw.isAST(S.MixedUnit, 2) && magnitude.first().isList1()) {
+              return F.Quantity(magnitude.first().first(), normalized);
+            }
+            return Errors.printMessage(S.Quantity, "unkunit", F.list(unitRaw), engine);
+          }
           if (magnitude.isQuantity()) {
             // nested quantities multiply their units: Quantity(Quantity(4,"Meters"),1/"Seconds")
             IAST inner = (IAST) magnitude;
@@ -1407,11 +1418,17 @@ public class QuantityFunctions {
       if (arg1.isQuantity()) {
         quantity = (IAST) arg1;
       } else {
+        if (isDimensionless(arg1)) {
+          return arg1;
+        }
         IExpr norm = Units.normalize(arg1);
         if (norm.isNIL()) {
           return F.NIL;
         }
         quantity = F.Quantity(F.C1, engine.evaluate(norm));
+      }
+      if (QuantityOps.isMixed(quantity)) {
+        return quantity;
       }
       IExpr unit = quantity.arg2();
       IExpr magnitude = quantity.arg1();
@@ -1430,16 +1447,11 @@ public class QuantityFunctions {
           }
         }
       }
-      String preferred = Units.simplifyUnit(unit);
-      if (preferred == null) {
+      final IExpr[] simple = Units.simplify(magnitude, unit, engine);
+      if (simple == null) {
         return unit.equals(quantity.arg2()) ? quantity : F.Quantity(magnitude, unit);
       }
-      IExpr target = F.stringx(preferred);
-      IExpr converted = Units.convertMagnitude(magnitude, unit, target, engine);
-      if (converted.isNIL()) {
-        return quantity;
-      }
-      return F.Quantity(converted, target);
+      return simple[1].isOne() ? simple[0] : F.Quantity(simple[0], simple[1]);
     }
 
     /** The {@code UnityDimensions} option value as a list of dimension names, or {@code null}. */

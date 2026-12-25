@@ -705,6 +705,11 @@ public class EllipticIntegrals {
                 Apcomplex value =
                     ApcomplexEllipticMath.ellipticE(WorkingPrecision.apcomplex(z, digits),
                         WorkingPrecision.apcomplex(m, digits));
+                final double sin = Math.sin(zDouble);
+                if (Math.abs(zDouble) < Math.PI / 2.0 && mDouble * sin * sin < 1.0) {
+                  // the integrand is real up to z
+                  return F.num(value.real().doubleValue());
+                }
                 return F.complexNum(value.real().doubleValue(), value.imag().doubleValue());
               } catch (ArithmeticException | ApfloatRuntimeException ex) {
                 Errors.rethrowsInterruptException(ex);
@@ -1558,6 +1563,41 @@ public class EllipticIntegrals {
       return F.NIL;
     }
 
+    /**
+     * <code>EllipticPi(n, z, m)</code> for <code>n == 1</code> and <code>n == m</code> by elliptic
+     * integrals of the first and second kind, for exact real <code>z</code> between
+     * <code>-Pi/2</code> and <code>Pi/2</code> and no singularity of the integrand before
+     * <code>z</code>.
+     */
+    private static @AllowNIL IExpr ellipticPiSpecial(IExpr n, IExpr z, IExpr m, EvalEngine engine) {
+      if (!(n.isOne() || n.equals(m)) || !m.isRational() || !z.isNumericFunction(true)
+          || !z.isRealResult() || !engine.evaluate(F.Less(F.Abs(z), F.CPiHalf)).isTrue()) {
+        return F.NIL;
+      }
+      final IExpr sin = F.Sin(z);
+      final IExpr radicand = F.Subtract(F.C1, F.Times(m, F.Sqr(sin)));
+      if (!engine.evaluate(F.Greater(radicand, F.C0)).isTrue()) {
+        return F.NIL;
+      }
+      final IExpr sqrt = F.Sqrt(radicand);
+      if (!n.isOne()) {
+        // (EllipticE(z,n) - n*Cos(z)*Sin(z)/Sqrt(1-n*Sin(z)^2))/(1-n)
+        return F.Divide(F.Subtract(F.EllipticE(z, n), F.Divide(F.Times(n, F.Cos(z), sin), sqrt)),
+            F.Subtract(F.C1, n));
+      }
+      if (m.isOne()) {
+        // 1/2*(Log(Sec(z)*(1+Sin(z))) + Sec(z)*Tan(z))
+        return F.Times(F.C1D2, F.Plus(F.Log(F.Times(F.Sec(z), F.Plus(F.C1, sin))),
+            F.Times(F.Sec(z), F.Tan(z))));
+      }
+      if (m.isZero()) {
+        return F.Tan(z);
+      }
+      // EllipticF(z,m) + (Sqrt(1-m*Sin(z)^2)*Tan(z) - EllipticE(z,m))/(1-m)
+      return F.Plus(F.EllipticF(z, m), F.Divide(
+          F.Subtract(F.Times(sqrt, F.Tan(z)), F.EllipticE(z, m)), F.Subtract(F.C1, m)));
+    }
+
     private static @AllowNIL IExpr ellipticPi3(IExpr n, IExpr z, final IExpr m, EvalEngine engine) {
       if (engine.isDoubleMode() && z.isNumber() && n.isNumber() && m.isNumber()) {
         try {
@@ -1613,6 +1653,10 @@ public class EllipticIntegrals {
       }
       if (n.isZero()) {
         return F.EllipticF(z, m);
+      }
+      IExpr elementary = ellipticPiSpecial(n, z, m, engine);
+      if (elementary.isPresent()) {
+        return elementary;
       }
       IExpr negExpr = AbstractFunctionEvaluator.getNormalizedNegativeExpression(z);
       if (negExpr.isPresent()) {

@@ -1294,7 +1294,7 @@ public class DateTimeFunctions {
 
   /** Subtract dates before Plus collects them as symbolic terms. */
   private static @AllowNIL IExpr subtractDateObjects(DateObjectExpr to, DateObjectExpr from) {
-    DateGranularity granularity = to.getGranularity().ordinal() < from.getGranularity().ordinal()
+    DateGranularity granularity = to.getGranularity().compareFineness(from.getGranularity()) < 0
         ? to.getGranularity() : from.getGranularity();
     LocalDateTime start = from.start();
     LocalDateTime end = to.start();
@@ -2827,6 +2827,10 @@ public class DateTimeFunctions {
       LocalDate end = to.instant.toLocalDate();
       if (ast.argSize() >= 3) {
       // CPD-ON
+        if (!isDaySpec(ast.arg3())) {
+          // Unrecognized day type specification `1`.
+          return Errors.printMessage(S.DayCount, "dtype", F.list(ast.arg3()), engine);
+        }
         DayOfWeek dayOfWeek = DateObjectExpr.toDayOfWeek(ast.arg3());
         String dayType = ast.arg3().isString() ? ast.arg3().toString() : null;
         long count = 0;
@@ -3110,7 +3114,7 @@ public class DateTimeFunctions {
       DateObjectExpr start = from.dateObject;
       DateGranularity granularity = start.getGranularity();
       DateGranularity stepGranularity = stepGranularity(increments);
-      if (stepGranularity.ordinal() > granularity.ordinal()) {
+      if (stepGranularity.compareFineness(granularity) > 0) {
         granularity = stepGranularity;
       }
       IExpr timeZone = start.getTimeZone();
@@ -3252,9 +3256,13 @@ public class DateTimeFunctions {
         return F.NIL;
       }
     }
+    // the last moment of the given date: after the end of a whole day, month or year
+    final DateGranularity given = spec.dateObject.getGranularity();
+    final LocalDateTime last = !forward || given == DateGranularity.INSTANT ? spec.instant
+        : given.next(given.truncate(spec.instant)).minusNanos(1);
     DayOfWeek dayOfWeek = DateObjectExpr.toDayOfWeek(specArgument);
     if (dayOfWeek != null) {
-      LocalDate date = spec.instant.toLocalDate();
+      LocalDate date = last.toLocalDate();
       do {
         date = forward ? date.plusDays(1) : date.minusDays(1);
       } while (date.getDayOfWeek() != dayOfWeek);
@@ -3262,10 +3270,37 @@ public class DateTimeFunctions {
     }
     DateGranularity granularity = toGranularity(specArgument);
     if (granularity != null) {
-      LocalDateTime start = granularity.truncate(spec.instant);
-      LocalDateTime result =
-          forward ? granularity.next(start) : granularity.truncate(start.minusNanos(1));
-      return DateObjectExpr.newInstance(result, granularity);
+      final LocalDateTime result;
+      if (forward) {
+        // the first period which starts after the given date
+        result = granularity.next(granularity.truncate(last));
+      } else {
+        result = granularity.truncate(granularity.truncate(spec.instant).minusNanos(1));
+      }
+      final DateObjectExpr date = DateObjectExpr.newInstance(result, granularity);
+      return dateArgument instanceof DateObjectExpr && !granularity.isDateOnly()
+          ? date.withTimeZone(spec.dateObject.getTimeZone())
+          : date;
+    }
+    if (specArgument.isString()) {
+      switch (specArgument.toString()) {
+        case "Weekday":
+        case "Weekend":
+        case "EndOfMonth":
+        case "BeginningOfMonth":
+          LocalDate date = last.toLocalDate();
+          do {
+            date = date.plusDays(forward ? 1 : -1);
+          } while (!matchesDayType(date, null, specArgument.toString()));
+          return DateObjectExpr.newInstance(date.atStartOfDay(), DateGranularity.DAY);
+        case "BusinessDay":
+          return F.NIL;
+        default:
+      }
+    }
+    if (!specArgument.isList()) {
+      // `1` is not a recognized date granularity specification.
+      return Errors.printMessage(ast.topHead(), "ngran", F.list(specArgument), EvalEngine.get());
     }
     return F.NIL;
   }
@@ -3717,8 +3752,7 @@ public class DateTimeFunctions {
 
   /**
    * The earliest or latest element of a list of dates, returned in the form in which it was given.
-   * Dates with an equal start instant are ordered by granularity, so that the finer date wins for
-   * {@link S#MaxDate} and the coarser for {@link S#MinDate}.
+   * Of dates with an equal start instant the first one of the list is taken.
    */
   static @AllowNIL IExpr extremeDate(IAST list, boolean maximum) {
     IExpr best = F.NIL;
@@ -3738,10 +3772,7 @@ public class DateTimeFunctions {
 
   private static boolean isBetter(DateObjectExpr candidate, DateObjectExpr current,
       boolean maximum) {
-    int comparison = compareDateObject(candidate, current).toIntDefault(0);
-    if (comparison == 0) {
-      comparison = candidate.getGranularity().compareTo(current.getGranularity());
-    }
+    final int comparison = compareDateObject(candidate, current).toIntDefault(0);
     return maximum ? comparison > 0 : comparison < 0;
   }
 
@@ -3782,7 +3813,8 @@ public class DateTimeFunctions {
   }
 
   private static @AllowNIL IExpr minMaxDate(IAST ast, boolean maximum) {
-    IExpr arg1 = ast.arg1();
+    // the dates of an association are its values
+    IExpr arg1 = ast.arg1().isAssociation() ? ((IAssociation) ast.arg1()).values() : ast.arg1();
     if (isInterval(arg1)) {
       // MinDate and MaxDate give the endpoints as they were specified, not the half open span
       if (!arg1.first().isList() || ((IAST) arg1.first()).argSize() != 2) {

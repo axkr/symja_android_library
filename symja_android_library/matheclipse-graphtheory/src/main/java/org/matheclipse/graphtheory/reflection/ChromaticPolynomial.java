@@ -5,11 +5,11 @@ import org.jgrapht.Graph;
 import org.jgrapht.GraphTests;
 import org.jgrapht.Graphs;
 import org.jgrapht.graph.DefaultUndirectedGraph;
-import org.matheclipse.graphtheory.builtin.GraphFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
+import org.matheclipse.graphtheory.eval.GraphConstruct;
 import org.matheclipse.graphtheory.expression.data.ExprEdge;
 import org.matheclipse.graphtheory.expression.data.GraphExpr;
 import org.matheclipse.graphtheory.expression.data.IExprEdge;
@@ -25,7 +25,7 @@ public class ChromaticPolynomial extends AbstractFunctionEvaluator {
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
     if (ast.argSize() == 2) {
-      GraphExpr<?> gex = GraphFunctions.getGraphExpr(ast.arg1());
+      GraphExpr<?> gex = GraphConstruct.toGraph(ast.arg1());
       if (gex == null) {
         return F.NIL;
       }

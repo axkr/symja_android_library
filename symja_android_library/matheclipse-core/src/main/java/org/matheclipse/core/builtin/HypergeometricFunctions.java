@@ -2850,6 +2850,49 @@ public class HypergeometricFunctions {
           : F.Sqrt(x));
     }
 
+    /**
+     * The function without an upper and a lower parameter which are equal. A nonpositive integer
+     * stays: as an upper parameter it ends the series, as a lower one it is a pole.
+     */
+    private static @AllowNIL IExpr commonParameter(IAST a, IAST b, IExpr z) {
+      for (int i = 1; i < a.size(); i++) {
+        final IExpr parameter = a.get(i);
+        if (parameter.isZero() || parameter.isMathematicalIntegerNegative()
+            || parameter.isInexactNumber()) {
+          continue;
+        }
+        final int j = b.indexOf(parameter);
+        if (j > 0) {
+          return F.HypergeometricPFQ(a.splice(i), b.splice(j), z);
+        }
+      }
+      return F.NIL;
+    }
+
+    /** The elementary functions with sorted parameters at an exact argument. */
+    private static @AllowNIL IExpr elementaryPFQ(IAST a, IAST b, IExpr z) {
+      if (z.isInexactNumber() || b.argSize() != 2) {
+        return F.NIL;
+      }
+      if (a.argSize() == 3 && a.forAll(x -> x.isOne()) && b.arg1().equals(F.C3D2)
+          && b.arg2().equals(F.C2)) {
+        // ArcSin(Sqrt(z))^2/z
+        return F.Divide(F.Sqr(F.ArcSin(F.Sqrt(z))), z);
+      }
+      if (a.isEmpty() && b.arg1().equals(F.C1D3) && b.arg2().equals(F.QQ(2, 3))) {
+        // every third term of the exponential series, with t = 3*z^(1/3):
+        // (E^t + 2*E^(-t/2)*Cos(Sqrt(3)/2*t))/3
+        // the value is the same for each of the three cube roots, so that (y^3)^(1/3) is y and a
+        // negative number has a real root
+        final IExpr t = z.isNegativeResult() || z.isTimes() && z.first().isNegative()
+            ? F.Times(F.CN3, F.PowerExpand(F.Power(F.Negate(z), F.C1D3)))
+            : F.Times(F.C3, F.PowerExpand(F.Power(z, F.C1D3)));
+        return F.Times(F.C1D3, F.Plus(F.Exp(t), F.Times(F.C2, F.Exp(F.Times(F.CN1D2, t)),
+            F.Cos(F.Times(F.C1D2, F.CSqrt3, t)))));
+      }
+      return F.NIL;
+    }
+
     private static @AllowNIL IExpr hypergeometricPFQ(EvalEngine engine, IExpr a, IExpr b, IExpr z) {
 
       if (a.isList() && b.isList()) {
@@ -2903,6 +2946,16 @@ public class HypergeometricFunctions {
         b = bVector;
       } else if (bLength == 0) {
         bVector = F.CEmptyList;
+      }
+
+      if (aVector.isPresent() && bVector.isPresent()) {
+        IExpr elementary = commonParameter(aVector, bVector, z);
+        if (elementary.isNIL()) {
+          elementary = elementaryPFQ(aVector, bVector, z);
+        }
+        if (elementary.isPresent()) {
+          return elementary;
+        }
       }
 
       final boolean divergent = aVector.isPresent() && bVector.isPresent()

@@ -20714,16 +20714,20 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "-4+2/3*Pi^2");
     // the root of unity filter
     check("Sum(y^k/k!,{k,2,Infinity,3})", //
-        "E^y/3-2/3*Sin(1/6*(Pi+3*Sqrt(3)*y))/E^(y/2)");
+        "E^y/3-2/3*Sin(Pi/6+1/2*Sqrt(3)*y)/E^(y/2)");
     check("Sum(y^k/k!,{k,0,Infinity,4})", //
         "1/2*(Cos(y)+Cosh(y))");
     check("N(Sum(y^k/k!,{k,2,Infinity,3})/.y->1.5)-Sum(1.5^k/k!,{k,2,80,3})", //
         "0.0");
     check("Sum(y^k/k^2,{k,1,Infinity,2})", //
         "1/2*(-PolyLog(2,-y)+PolyLog(2,y))");
-    // the seventh roots of unity have no exact Cartesian form
+    // the seventh roots of unity in polar form
     check("Sum(y^k/k!,{k,1,Infinity,7})", //
-        "Sum(y^k/k!,{k,1,Infinity,7})");
+        "E^y/7-2/7*Cos(Pi/7+y*Sin(Pi/7))/E^(y*Cos(Pi/7))" //
+            + "+2/7*E^(y*Cos(2/7*Pi))*Sin(3/14*Pi+y*Sin(\n2/7*Pi))" //
+            + "-2/7*Sin(Pi/14-y*Sin(3/7*Pi))/E^(y*Cos(3/7*Pi))");
+    check("N(Sum(y^k/k!,{k,1,Infinity,7})/.y->1.5)-Sum(1.5^k/k!,{k,1,71,7})//Chop", //
+        "0");
     check("Sum(g(k),{k,1,Infinity,2})", //
         "Sum(g(k),{k,1,Infinity,2})");
   }

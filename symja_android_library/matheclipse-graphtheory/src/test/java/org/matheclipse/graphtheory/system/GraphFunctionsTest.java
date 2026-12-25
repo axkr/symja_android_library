@@ -2123,16 +2123,32 @@ public class GraphFunctionsTest extends AbstractTestCase {
   }
 
   @Test
+  public void testEdgeListsAsGraphs() {
+    check("VertexDegree({1<->2,2<->3,3<->1,3<->4})", "{2,2,3,1}");
+    check("VertexInDegree({a->b,c->b})", "{0,2,0}");
+    check("KirchhoffMatrix({1<->2,2<->3})//Normal", //
+        "{{1,-1,0},{-1,2,-1},{0,-1,1}}");
+    check("ChromaticPolynomial({1<->2,2<->3},x)", "x-2*x^2+x^3");
+    check("EdgeList(EdgeDelete({1<->2,2<->3},1<->2))", "{2<->3}");
+    check("VertexList(VertexAdd({1<->2},5))", "{1,2,5}");
+    // the options of the graph stay
+    check("g=Graph({1<->2},VertexLabels->Automatic);Options(EdgeAdd(g,2<->3))===Options(g)", //
+        "True");
+    // a rule has the direction of the edges of the graph
+    check("EdgeList(EdgeAdd(CycleGraph(3),3->4))", "{1<->2,1<->3,2<->3,3<->4}");
+  }
+
+  @Test
   public void testFindPostmanTour() {
     // an Eulerian graph walks each edge exactly once
     check("EulerianGraphQ(CycleGraph(4))", "True");
-    check("FindPostmanTour(CycleGraph(4))", "{{3->4,4->1,1->2,2->3}}");
+    check("FindPostmanTour(CycleGraph(4))", "{{1<->2,2<->3,3<->4,4<->1}}");
     check("Length(FindPostmanTour(CompleteGraph(5))[[1]])===EdgeCount(CompleteGraph(5))", "True");
     check("Length(FindPostmanTour(CycleGraph(5))[[1]])===EdgeCount(CycleGraph(5))", "True");
 
     // otherwise some edges are walked twice. A path repeats both of its edges, a star repeats all
     // four, and K4 has four odd vertices so exactly two edges are repeated.
-    check("FindPostmanTour(PathGraph({1,2,3}))", "{{3->2,2->1,1->2,2->3}}");
+    check("FindPostmanTour(PathGraph({1,2,3}))", "{{1<->2,2<->3,3<->2,2<->1}}");
     check("Length(FindPostmanTour(StarGraph(5))[[1]])", "8");
     check("EulerianGraphQ(CompleteGraph(4))", "False");
     check("Length(FindPostmanTour(CompleteGraph(4))[[1]])", "8");
@@ -2152,7 +2168,7 @@ public class GraphFunctionsTest extends AbstractTestCase {
         "{}");
 
     // a vertex carrying no edge is nothing for a tour to cover, but edges in two components are
-    check("FindPostmanTour(Graph({1,2,3},{1<->2}))", "{{2->1,1->2}}");
+    check("FindPostmanTour(Graph({1,2,3},{1<->2}))", "{{1<->2,2<->1}}");
     check("FindPostmanTour(Graph({1,2,3,4},{1<->2,3<->4}))", "{}");
     check("FindPostmanTour(Graph({1,2,3},{}))", "{}");
     check("FindPostmanTour(Graph({},{}))", "{}");
@@ -3625,5 +3641,13 @@ public class GraphFunctionsTest extends AbstractTestCase {
         "{True,True}");
     check("{DirectedGraphQ(#),UndirectedGraphQ(#)}&(Graph({1<->2}))", //
         "{False,True}");
+  }
+
+  @Test
+  public void testEdgeAddToEmptyGraph() {
+    check("EdgeList(EdgeAdd(Graph({}),1->2))", //
+        "{1->2}");
+    check("VertexList(EdgeAdd(Graph({1<->2}),{2<->3,3<->4}))", //
+        "{1,2,3,4}");
   }
 }

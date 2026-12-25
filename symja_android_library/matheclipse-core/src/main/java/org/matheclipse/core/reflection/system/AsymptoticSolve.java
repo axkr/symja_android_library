@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import org.hipparchus.util.ArithmeticUtils;
+import org.hipparchus.complex.Complex;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.Errors;
@@ -42,13 +43,51 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
    */
   private static final long PUISEUX_SERIES_MILLIS = 10000L;
 
+  /** The largest multiplicity of a root of an equation which isn't a polynomial one. */
+  private static final int MAX_MULTIPLICITY = 6;
+
   public AsymptoticSolve() {}
 
   @Override
   public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
     return OptionArgs.underAssumptions(aboutParameters(options[0], ast, engine), engine,
-        () -> compute(ast, argSize, options, engine));
+        () -> overReals(compute(ast, argSize, options, engine), ast, argSize, options[1],
+            engine));
+  }
+
+  /**
+   * The solutions with real values near the expansion point for the domain <code>Reals</code>. A
+   * finite point is approached from above, unless the option <code>Direction</code> says
+   * otherwise. A solution with parameters is kept.
+   */
+  private static @AllowNIL IExpr overReals(IExpr solutions, IAST ast, int argSize,
+      IExpr direction, EvalEngine engine) {
+    if (argSize < 4 || ast.arg4() != S.Reals || !solutions.isListOfLists()) {
+      return solutions;
+    }
+    final IExpr spec = ast.arg3();
+    if (!spec.isRule() && !(spec.isList() && spec.argSize() >= 2 && spec.first().isSymbol())) {
+      return solutions;
+    }
+    final IExpr x = spec.first();
+    final IExpr x0 = spec.second();
+    final boolean fromBelow =
+        direction.isOne() || direction.isString() && direction.toString().equals("FromBelow");
+    final IExpr point = x0.isInfinity() ? F.ZZ(1000)
+        : x0.isNegativeInfinity() ? F.ZZ(-1000)
+            : F.Plus(x0, F.QQ(fromBelow ? -1 : 1, 1000));
+    return ((IAST) solutions).select(solution -> ((IAST) solution).forAll(
+        rule -> !rule.isRule() || isRealOrOpen(F.subst(rule.second(), x, point), engine)));
+  }
+
+  private static boolean isRealOrOpen(IExpr expr, EvalEngine engine) {
+    final IExpr value = engine.evalQuiet(F.N(expr));
+    if (!value.isNumber() || value.isReal()) {
+      return true;
+    }
+    final Complex z = value.evalfc();
+    return Math.abs(z.getImaginary()) <= 1.0e-10 * z.norm();
   }
 
   /**
@@ -110,7 +149,8 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
 
     // Parse expansion points and series order
     IASTAppendable xSpecs = F.ListAlloc();
-    int order = 3; // Default SeriesTermGoal fallback if not supplied
+    // the order for x->x0
+    int order = 1;
     if (options != null && options.length > 5 && options[5].isInteger()) {
       order = options[5].toIntDefault();
     }
@@ -153,6 +193,11 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
 
     if (yVars.argSize() == 0 || xSpecs.argSize() == 0) {
       return F.NIL;
+    }
+
+    final IExpr direct = directSeries(ast, eqns, yVars, yBases, xSpecs, order, domain, engine);
+    if (direct.isPresent()) {
+      return direct;
     }
 
     // ==============================================================================
@@ -309,6 +354,10 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
                 seriesSol = engine.evaluate(seriesSol.normal(false));
               }
 
+              if (seriesSol.equals(S.Undefined)) {
+                // a solution over the reals which exists only away from the expansion point
+                validBranch = false;
+              }
               if (!validBranch)
                 break;
 
@@ -454,6 +503,95 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The solutions which don't need the exact ones: a polynomial equation at infinity in
+   * <code>t == 1/x</code>, and the solution through a simple root which is given as base point.
+   */
+  private @AllowNIL IExpr directSeries(IAST ast, IAST eqns, IAST yVars, IAST yBases, IAST xSpecs,
+      int order, IExpr domain, EvalEngine engine) {
+    if (eqns.argSize() != 1 || yVars.argSize() != 1 || xSpecs.argSize() != 1) {
+      return F.NIL;
+    }
+    final IExpr yVar = yVars.arg1();
+    final IExpr xVar = xSpecs.first().first();
+    final IExpr x0 = xSpecs.first().second();
+    if (x0.isInfinity() || x0.isNegativeInfinity()) {
+      final ISymbol t = F.Dummy("t");
+      final IExpr equation = polynomialEquation(
+          F.List(F.subst(eqns.arg1(), xVar, F.Power(t, F.CN1))), yVars, F.List(F.List(t, F.C0)),
+          engine);
+      if (equation.isNIL()
+          || engine.evaluate(F.Exponent(equation.first(), yVar)).toIntDefault() < 2) {
+        return F.NIL;
+      }
+      final IASTAppendable finite = F.ast(S.AsymptoticSolve);
+      finite.append(equation);
+      finite.append(ast.arg2());
+      finite.append(F.List(t, F.C0, F.ZZ(order)));
+      if (domain != S.Complexes) {
+        finite.append(domain);
+      }
+      if (x0.isNegativeInfinity()) {
+        // 1/x is negative
+        finite.append(F.Rule(S.Direction, F.stringx("FromBelow")));
+      }
+      final IExpr series = engine.evaluate(finite);
+      return series.isList() ? engine.evaluate(F.subst(series, t, F.Power(xVar, F.CN1))) : F.NIL;
+    }
+    if (yBases.argSize() == 1 && !yBases.first().second().isNumericFunction(true)
+        && !yBases.first().second().isDirectedInfinity()) {
+      // the limits of the exact solutions contain roots of the parameters
+      final IExpr[] simple = simpleRootSeries(eqns.arg1(), yVar, yBases.first().second(), xVar, x0,
+          order, engine);
+      if (simple != null) {
+        final IASTAppendable sum = F.PlusAlloc(simple.length);
+        for (int k = 0; k < simple.length; k++) {
+          sum.append(F.Times(F.Simplify(simple[k]), F.Power(F.Subtract(xVar, x0), F.ZZ(k))));
+        }
+        return F.List(F.List(F.Rule(yVar, engine.evaluate(sum))));
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The solutions of an equation with a multiple root <code>base</code> at the finite point
+   * <code>x0</code> which isn't a polynomial one, such as <code>y*Sin(y) == x</code>: the ones of
+   * its Taylor polynomial.
+   */
+  private static @AllowNIL IAST taylorRootSeries(IExpr eq, IExpr yVar, IExpr base, IExpr xVar,
+      IExpr x0, int order, EvalEngine engine) {
+    final IExpr y = F.Dummy("y");
+    final IExpr lhs = F.subst(eq.isEqual() ? F.Subtract(eq.first(), eq.second()) : eq, yVar,
+        F.Plus(base, y));
+    IExpr derivative = lhs;
+    int multiplicity = 0;
+    while (multiplicity <= MAX_MULTIPLICITY && engine.evalTrue(
+        F.PossibleZeroQ(engine.evalQuiet(F.subst(F.subst(derivative, y, F.C0), xVar, x0))))) {
+      derivative = engine.evaluate(F.D(derivative, y));
+      multiplicity++;
+    }
+    if (multiplicity < 2 || multiplicity > MAX_MULTIPLICITY) {
+      return F.NIL;
+    }
+    // y is of the order (x-x0)^(1/multiplicity) at least for an equation which is linear in x
+    IExpr polynomial = engine.evaluate(F.Normal(
+        F.Series(lhs, F.List(y, F.C0, F.ZZ((long) multiplicity * (order + 1))))));
+    if (!polynomial.isFree(S.Series)) {
+      return F.NIL;
+    }
+    if (!engine.evalTrue(F.PolynomialQ(polynomial, xVar))) {
+      polynomial = engine
+          .evaluate(F.Normal(F.Series(polynomial, F.List(xVar, x0, F.ZZ(order + 1)))));
+    }
+    if (!polynomial.isFree(S.Series) || engine.evaluate(F.subst(engine.evaluate(F.D(polynomial, xVar)),
+        F.List(F.Rule(y, F.C0), F.Rule(xVar, x0)))).isPossibleZero(true)) {
+      return F.NIL;
+    }
+    return multipleRootSeries(F.Equal(F.subst(polynomial, y, F.Subtract(yVar, base)), F.C0), yVar,
+        base, xVar, x0, order, engine);
+  }
+
+  /**
    * The solutions <code>y(x) == base + c1*z + c2*z^2 + ...</code> of <code>eq</code> up to
    * <code>z^order</code>, with <code>z == x-x0</code> or <code>z == 1/x</code> at infinity, by the
    * method of undetermined coefficients. If the equation doesn't determine all of these
@@ -512,6 +650,9 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
           series.append(y);
         }
       }
+      if (series.isEmpty()) {
+        break;
+      }
       if (determined) {
         return series;
       }
@@ -520,6 +661,14 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
       }
     }
     if (underdetermined.isNIL()) {
+      if (!x0.isDirectedInfinity()) {
+        final IExpr multiple = TimeLimits.callOrNil(engine,
+            () -> taylorRootSeries(eq, yVar, base, xVar, x0, order, engine),
+            MachineProfile.millis(PUISEUX_SERIES_MILLIS));
+        if (multiple.isList()) {
+          return (IAST) multiple;
+        }
+      }
       return F.CEmptyList;
     }
     // Package any residual unspecified generic coefficients safely into canonical notation
@@ -1136,6 +1285,6 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
         new IBuiltInSymbol[] {S.Assumptions, S.Direction, S.GenerateConditions, S.Method,
             S.PerformanceGoal, S.SeriesTermGoal}, //
         new IExpr[] {S.$Assumptions, S.Automatic, S.Automatic, S.Automatic, S.$PerformanceGoal,
-            F.C3});
+            S.Automatic});
   }
 }

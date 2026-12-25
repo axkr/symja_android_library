@@ -102,7 +102,7 @@ public class VectorAnalysisFunctions {
                 engine);
           }
           if (ast.isAST3()) {
-            final String metricStr = ast.arg3().toString();
+            final String metricStr = chartName(ast.arg3(), variables.argSize());
             final int numberOfVars = variables.argSize();
             if (metricStr.equalsIgnoreCase("polar")) {
               metric = Metric.POLAR;
@@ -162,7 +162,7 @@ public class VectorAnalysisFunctions {
         }
 
         if (ast.isAST3()) {
-          final String metricStr = ast.arg3().toString();
+          final String metricStr = chartName(ast.arg3(), variables.argSize());
           final int numberOfVars = variables.argSize();
           if (metricStr.equalsIgnoreCase("polar")) {
             metric = Metric.POLAR;
@@ -291,7 +291,7 @@ public class VectorAnalysisFunctions {
           }
           Metric metric = Metric.CARTESIAN;
           if (ast.isAST3()) {
-            final String metricStr = ast.arg3().toString();
+            final String metricStr = chartName(ast.arg3(), variables.argSize());
             final int numberOfVars = variables.argSize();
             if (metricStr.equalsIgnoreCase("polar")) {
               metric = Metric.POLAR;
@@ -561,7 +561,7 @@ public class VectorAnalysisFunctions {
             return F.NIL;
           }
           if (ast.isAST3()) {
-            final String metricStr = ast.arg3().toString();
+            final String metricStr = chartName(ast.arg3(), variables.argSize());
             return grad3(list, metricStr, dimensions, variables, engine);
           }
           if (dimensions.size() == 1 && dimensions.getInt(0) > 0) {
@@ -571,7 +571,7 @@ public class VectorAnalysisFunctions {
           return F.NIL;
         } else {
           if (ast.isAST3()) {
-            final String metricStr = ast.arg3().toString();
+            final String metricStr = chartName(ast.arg3(), variables.argSize());
             return grad3Metric(function, metricStr, variables, engine);
           }
         }
@@ -949,16 +949,8 @@ public class VectorAnalysisFunctions {
         }
         Metric metric = Metric.CARTESIAN;
         if (ast.isAST3()) {
-          final String metricStr = ast.arg3().toString();
-          if (metricStr.equalsIgnoreCase("polar")) {
-            metric = Metric.POLAR;
-          } else if (metricStr.equalsIgnoreCase("cylindrical")) {
-            metric = Metric.CYLINDRICAL;
-          } else if (metricStr.equalsIgnoreCase("spherical")) {
-            metric = Metric.SPHERICAL;
-          } else if (metricStr.equalsIgnoreCase("cartesian")) {
-            metric = Metric.CARTESIAN;
-          } else {
+          metric = metric(ast.arg3(), variables.argSize());
+          if (metric == Metric.UNDEFINED) {
             return F.NIL;
           }
         }
@@ -1036,8 +1028,8 @@ public class VectorAnalysisFunctions {
             }
             return laplacianSphericalVector(fun, variables, engine);
           }
-          if (arg1.argSize() != 3) {
-            return vectorDimensionMessage(arg1, 3, engine);
+          if (!fitsMetric(S.Laplacian, "Spherical", 3, numberOfVars, null, engine)) {
+            return F.NIL;
           }
           return laplacianSpherical(fun, variables);
         default:
@@ -1531,6 +1523,17 @@ public class VectorAnalysisFunctions {
      */
     private static IAST mapping(ChartSpec from, ChartSpec to, IAST p) {
       final String target = to.chart.name();
+      if (target.equals(from.chart.name()) && to.parameters.equals(from.parameters)) {
+        return p;
+      }
+      if (target.equals("Cylindrical") && from.chart.name().equals("Spherical")) {
+        return F.List(F.Times(p.arg1(), F.Sin(p.arg2())), p.arg3(),
+            F.Times(p.arg1(), F.Cos(p.arg2())));
+      }
+      if (target.equals("Spherical") && from.chart.name().equals("Cylindrical")) {
+        return F.List(F.Sqrt(F.Plus(F.Sqr(p.arg1()), F.Sqr(p.arg3()))),
+            F.ArcTan(p.arg3(), p.arg1()), p.arg2());
+      }
       if (target.equals(CoordinateCharts.CARTESIAN)) {
         return from.toCartesian(p);
       }
@@ -1588,6 +1591,9 @@ public class VectorAnalysisFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST0()) {
         return CoordinateCharts.transformations();
+      }
+      if (ast.isAST1() && ast.arg1().isString("Properties")) {
+        return PROPERTIES;
       }
       if (ast.argSize() < 2 || !ast.arg2().isString()) {
         return F.NIL;
@@ -1647,6 +1653,14 @@ public class VectorAnalysisFunctions {
         return F.NIL;
       }
       final String property = ast.arg2().toString();
+      if (ast.isAST2()) {
+        if (property.equals("Properties")) {
+          return PROPERTIES;
+        }
+        if (property.equals("StandardName")) {
+          return F.list(F.Rule(systems.first(), systems.second()), metric, F.ZZ(n));
+        }
+      }
       final IAST target = ast.isAST3() ? (IAST) ast.arg3().normal(false)
           : F.mapRange(1, n + 1, i -> F.Part(F.Slot1, F.ZZ(i)));
       IExpr value;
@@ -1655,8 +1669,19 @@ public class VectorAnalysisFunctions {
       } else if (property.equals("MappingJacobian")
           || property.equals("MappingJacobianDeterminant")) {
         value = derivative(from, to, target, property.endsWith("Determinant"), engine);
-      } else {
+      } else if (property.equals("InverseMappingJacobian")) {
+        value = derivative(from, to, target, false, engine);
+        if (value.isPresent()) {
+          value = engine.evaluate(F.Simplify(F.Inverse(value)));
+        }
+      } else if (property.equals("OrthonormalBasisRotation")) {
+        value = basisRotation(from, to, target, engine);
+      } else if (PROPERTIES.contains(ast.arg2())) {
         return F.NIL;
+      } else {
+        // `1` is not a known property for `2`. Use `2`["Properties"] for a list of properties.
+        return Errors.printMessage(S.CoordinateTransformData, "notprop",
+            F.list(ast.arg2(), S.CoordinateTransformData), engine);
       }
       if (value.isNIL()) {
         return F.NIL;
@@ -1679,6 +1704,33 @@ public class VectorAnalysisFunctions {
         return n;
       }
       return n < 0 || n == dimension ? dimension : 0;
+    }
+
+    private static final IAST PROPERTIES = F.List(F.stringx("InverseMappingJacobian"),
+        F.stringx("Mapping"), F.stringx("MappingJacobian"),
+        F.stringx("MappingJacobianDeterminant"), F.stringx("OrthonormalBasisRotation"),
+        F.stringx("StandardName"));
+
+    /**
+     * The matrix whose element <code>(i, j)</code> is the inner product of the
+     * <code>i</code>-th orthonormal basis vector of <code>from</code> and the <code>j</code>-th one
+     * of <code>to</code> at the point with the coordinates <code>target</code> in
+     * <code>from</code>.
+     */
+    private static @AllowNIL IExpr basisRotation(ChartSpec from, ChartSpec to, IAST target,
+        EvalEngine engine) {
+      final IAST point = mapping(from, to, target);
+      if (point.isNIL()) {
+        return F.NIL;
+      }
+      final IAST fromFrame = from.orthonormalFrame(target, engine);
+      final IAST toFrame = to.orthonormalFrame(point, engine);
+      if (fromFrame.isNIL() || toFrame.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr rotation = engine.evaluate(CoordinateCharts
+          .arcTanQuotients(engine.evaluate(F.Dot(F.Transpose(fromFrame), toFrame))));
+      return engine.evaluate(F.Simplify(rotation));
     }
 
     /** The Jacobian of the mapping or its determinant at the coordinates <code>target</code>. */
@@ -1892,6 +1944,28 @@ public class VectorAnalysisFunctions {
     // There is no `1`-dimensional `2` for the `3`-dimensional vector `4`.
     return Errors.printMessage(S.Laplacian, "ndimv",
         F.List(F.ZZ(expected), S.Laplacian, F.ZZ(vector.argSize()), vector), engine);
+  }
+
+  /** The chart <code>"Polar"</code>, also written with its dimension <code>{"Polar", 2}</code>. */
+  private static String chartName(IExpr chart, int numberOfVars) {
+    return chart.isList2() && chart.first().isString()
+        && chart.second().toIntDefault() == numberOfVars ? chart.first().toString()
+            : chart.toString();
+  }
+
+  private static Metric metric(IExpr chart, int numberOfVars) {
+    switch (chartName(chart, numberOfVars).toLowerCase(java.util.Locale.US)) {
+      case "polar":
+        return Metric.POLAR;
+      case "cylindrical":
+        return Metric.CYLINDRICAL;
+      case "spherical":
+        return Metric.SPHERICAL;
+      case "cartesian":
+        return Metric.CARTESIAN;
+      default:
+        return Metric.UNDEFINED;
+    }
   }
 
   private static boolean fitsMetric(ISymbol head, String coordinates, int expected,

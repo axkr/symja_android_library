@@ -9,6 +9,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.util.KernelVariables;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -168,6 +169,9 @@ public final class AlgebraLogicFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      if (KernelVariables.isKernel(ast.arg3())) {
+        return KernelVariables.evaluate(originalAST, F.list(ast.arg3()), engine);
+      }
       IExpr[][] ab = coefficientPair(ast, S.SubresultantPolynomials, engine);
       if (ab == null) {
         return F.NIL;

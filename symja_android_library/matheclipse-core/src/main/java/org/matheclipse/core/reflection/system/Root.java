@@ -162,6 +162,19 @@ public class Root extends AbstractFunctionEvaluator {
     }
     if ((ast.isAST2() || ast.isAST3()) && ast.arg2().isInteger()) {
       IExpr arg1 = ast.arg1();
+      if (!ast.arg2().isPositive()) {
+        // `1` is not a valid root number.
+        return Errors.printMessage(S.Root, "rnum", F.List(ast.arg2()), engine);
+      }
+      if (arg1.isAST(S.Function, 2)) {
+        final IExpr polynomial = engine.evaluate(F.subst(arg1.first(), F.Slot1, F.x));
+        if (arg1.first().isFree(F.x, true) && polynomial.isPolynomial(F.x)
+            && engine.evalLess(F.Exponent(polynomial, F.x), ast.arg2())) {
+          // `1` has fewer than `2` root(s) as a polynomial in `3`.
+          return Errors.printMessage(S.Root, "deg", F.List(arg1.first(), ast.arg2(), F.Slot1),
+              engine);
+        }
+      }
       if (arg1.isAST(S.Function, 3)) {
         // Root[Function[y, poly], k] and Root[Function[{y}, poly], k] name the same root as
         // Root[poly /. y -> #1 &, k]: the code below reads the body of a slot function, and took
@@ -193,9 +206,15 @@ public class Root extends AbstractFunctionEvaluator {
         // unevaluated because it doesn't say which of x and y the root belongs to.
         VariablesSet variables = new VariablesSet(arg1);
         if (variables.size() == 1) {
-          return ast.setAtCopy(1, F.Function(F.subst(arg1, variables.firstVariable(), F.Slot1)));
+          final IExpr x = variables.firstVariable();
+          if (arg1.isPolynomial(x) && engine.evalLess(F.Exponent(arg1, x), ast.arg2())) {
+            // `1` has fewer than `2` root(s) as a polynomial in `3`.
+            return Errors.printMessage(S.Root, "deg", F.List(arg1, ast.arg2(), x), engine);
+          }
+          return ast.setAtCopy(1, F.Function(F.subst(arg1, x, F.Slot1)));
         }
-        return F.NIL;
+        // `1` is not a univariate polynomial.
+        return Errors.printMessage(S.Root, "nup", F.List(arg1), engine);
       }
       if (ast.isAST3()) {
         IExpr arg3 = ast.arg3();

@@ -16,7 +16,7 @@ import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
-import org.matheclipse.graphtheory.builtin.GraphFunctions;
+import org.matheclipse.graphtheory.eval.GraphConstruct;
 import org.matheclipse.graphtheory.expression.data.ExprEdge;
 import org.matheclipse.graphtheory.expression.data.ExprWeightedEdge;
 import org.matheclipse.graphtheory.expression.data.GraphExpr;
@@ -29,7 +29,7 @@ public class EdgeDelete extends AbstractFunctionEvaluator {
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
     if (ast.argSize() == 2) {
-      GraphExpr<?> gex = GraphFunctions.getGraphExpr(ast.arg1());
+      GraphExpr<?> gex = GraphConstruct.toGraph(ast.arg1());
       if (gex == null) {
         return F.NIL;
       }

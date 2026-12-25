@@ -5003,7 +5003,7 @@ public final class ListFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       int size = ast.size();
-      if (ast.arg1().isAST()) {
+      if (ast.arg1().isAST() && !ast.arg1().isDirectedInfinity()) {
         IAST arg1AST = (IAST) ast.arg1();
         final DefaultDict<IASTAppendable> defaultdict;
         if (size > 2) {
@@ -5029,7 +5029,11 @@ public final class ListFunctions {
         }
         return result;
       }
-      return F.NIL;
+      if (ast.arg1().isSparseArray()) {
+        return F.NIL;
+      }
+      // List expected at position `1` in `2`.
+      return Errors.printMessage(S.Gather, "list", F.List(F.C1, ast), engine);
     }
 
     @Override
@@ -5250,7 +5254,8 @@ public final class ListFunctions {
         last = arg.second();
       }
 
-      Map<IExpr, IASTAppendable> map = new TreeMap<IExpr, IASTAppendable>();
+      // the groups are in the order of their first elements
+      Map<IExpr, IASTAppendable> map = new LinkedHashMap<IExpr, IASTAppendable>();
       for (int i = 1; i < list.size(); i++) {
         arg = list.get(i);
         rule = list.getRule(i);

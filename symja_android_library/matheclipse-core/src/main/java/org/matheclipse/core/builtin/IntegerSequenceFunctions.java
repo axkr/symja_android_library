@@ -202,7 +202,7 @@ public final class IntegerSequenceFunctions {
 
     /**
      * The 15 exact decimal place-value terms of a machine real, followed by the machine-real
-     * remainder.
+     * remainder. The terms start at the units place, if the number is less than 1.
      */
     private static IExpr machineRealExpand(double x) {
       final int terms = 15;
@@ -212,7 +212,10 @@ public final class IntegerSequenceFunctions {
       int leading = value.precision() - value.scale() - 1;
       BigInteger unscaled = value.unscaledValue();
       int lowest = -value.scale();
-      IASTAppendable result = F.ListAlloc(terms + 1);
+      IASTAppendable result = F.ListAlloc(terms + 2);
+      for (int position = 0; position > leading; position--) {
+        result.append(F.C0);
+      }
       BigDecimal sum = BigDecimal.ZERO;
       for (int i = 0; i < terms; i++) {
         int position = leading - i;

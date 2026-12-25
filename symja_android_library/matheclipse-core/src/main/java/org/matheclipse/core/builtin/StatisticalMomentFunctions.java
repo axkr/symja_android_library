@@ -368,7 +368,9 @@ public class StatisticalMomentFunctions {
       } else {
         int r = arg2.toMachineInt();
         if (r < 0) {
-          return F.NIL;
+          return arg2.isVariable() && arg1.isAST()
+              ? RandomVariables.symbolicCumulant((IAST) arg1, arg2)
+              : F.NIL;
         }
         m = 1;
         R = new int[] {r};

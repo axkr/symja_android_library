@@ -184,6 +184,9 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
           case ID.Annulus:
             // the measure of a two dimensional region is its area
             return S.Area.of(engine, reg);
+          case ID.ImplicitRegion:
+          case ID.ParametricRegion:
+            return IntegrateRegions.measure(reg, 0, engine);
           case ID.EmptyRegion:
             return reg.argSize() == 1 ? F.C0 : F.NIL;
           case ID.FullRegion:

@@ -507,6 +507,13 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr pdf(IAST dist, IExpr X, EvalEngine engine) {
+      if (dist.isAST1() || dist.isAST2()) {
+        // the means 0 and the standard deviations 1 are the defaults
+        final IAST sigma =
+            dist.isAST1() ? F.List(F.C1, F.C1) : dist.arg1().isList2() ? (IAST) dist.arg1() : F.NIL;
+        return sigma.isNIL() ? F.NIL
+            : pdf(F.BinormalDistribution(F.List(F.C0, F.C0), sigma, dist.last()), X, engine);
+      }
       if (dist.isAST3()) {
         if (X.isList2()) {
           IExpr mu = dist.arg1();
@@ -5872,6 +5879,8 @@ public class StatisticsContinousDistribution {
    */
   private static final class UniformDistribution extends AbstractEvaluator implements
       IContinuousDistribution, IStatistics, ICDF, IPDF, IRandomVariate, IGeneratingFunction {
+    /** The largest dimension of a unit cube which is written as a list of intervals. */
+    private static final int MAX_CUBE_DIMENSION = 10_000;
 
     /** A lower bound which isn't less than its upper bound gives no distribution. */
     @Override
@@ -6001,6 +6010,11 @@ public class StatisticsContinousDistribution {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST0()) {
         return F.UniformDistribution(F.List(F.C0, F.C1));
+      }
+      final int dimension = ast.arg1().toIntDefault();
+      if (dimension > 0 && dimension <= MAX_CUBE_DIMENSION) {
+        // the unit cube
+        return F.UniformDistribution(F.mapRange(0, dimension, i -> F.List(F.C0, F.C1)));
       }
       // an interval of quantities of one unit
       return StatisticsNumericDistributions.quantityDistribution(ast, 1);
@@ -6178,6 +6192,16 @@ public class StatisticsContinousDistribution {
         return F.C0;
       }
       return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr standardDeviation(IAST dist) {
+      final IExpr[] minMax = box(dist) == null ? minmax(dist) : null;
+      if (minMax != null) {
+        // the lower bound is less than the upper one
+        return F.Divide(F.Subtract(minMax[1], minMax[0]), F.Times(F.C2, F.CSqrt3));
+      }
+      return IStatistics.super.standardDeviation(dist);
     }
 
     @Override
@@ -8657,7 +8681,8 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      return F.NIL;
+      return ast.isAST1() ? F.ternaryAST3(S.SkewNormalDistribution, F.C0, F.C1, ast.arg1())
+          : F.NIL;
     }
 
     @Override
@@ -10780,7 +10805,8 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      return F.NIL;
+      return ast.isAST1() ? F.binaryAST2(S.UniformSumDistribution, ast.arg1(), F.list(F.C0, F.C1))
+          : F.NIL;
     }
 
     @Override

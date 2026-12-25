@@ -55,6 +55,9 @@ public class RegionCentroid extends AbstractFunctionOptionEvaluator {
         switch (((IBuiltInSymbol) head).ordinal()) {
           case ID.BooleanRegion:
             return BooleanRegions.holeCentroid(reg, engine);
+          case ID.ImplicitRegion:
+          case ID.ParametricRegion:
+            return IntegrateRegions.centroid(reg, engine);
           case ID.Disk:
           case ID.Circle:
             if (reg.argSize() == 3) {

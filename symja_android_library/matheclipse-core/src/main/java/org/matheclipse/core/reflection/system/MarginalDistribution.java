@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -61,6 +62,9 @@ public class MarginalDistribution extends AbstractFunctionEvaluator implements I
           return distAST;
         }
         return F.NIL;
+
+      case ID.ProductDistribution:
+        return productMarginal(distAST, indices);
 
       case ID.BinormalDistribution:
         if (distAST.isAST(S.BinormalDistribution, 2, 4)) {
@@ -138,11 +142,78 @@ public class MarginalDistribution extends AbstractFunctionEvaluator implements I
     return F.NIL;
   }
 
+  private static boolean isUnivariate(IExpr distribution) {
+    if (!distribution.isDistribution()) {
+      return false;
+    }
+    switch (((IAST) distribution).headID()) {
+      case ID.BinormalDistribution:
+      case ID.DirichletDistribution:
+      case ID.MarginalDistribution:
+      case ID.MultinomialDistribution:
+      case ID.MultinormalDistribution:
+      case ID.MultivariateTDistribution:
+      case ID.ProductDistribution:
+        return false;
+      default:
+        return distribution.argSize() == 0 || !distribution.first().isListOfLists();
+    }
+  }
+
+  /** The factors of the independent univariate components with the given indices. */
+  private static @AllowNIL IExpr productMarginal(IAST product, int[] indices) {
+    IASTAppendable result = F.ast(S.ProductDistribution, indices.length);
+    for (int index : indices) {
+      final IExpr factor = productComponent(product, index);
+      if (factor.isNIL()) {
+        return F.NIL;
+      }
+      result.append(factor);
+    }
+    return result.argSize() == 1 ? result.arg1() : result;
+  }
+
+  /**
+   * The distribution of the component with the given index, where a factor
+   * <code>{dist, n}</code> has <code>n</code> components.
+   */
+  private static @AllowNIL IExpr productComponent(IAST product, int index) {
+    int last = 0;
+    for (IExpr factor : product) {
+      final int copies = factor.isList2() ? factor.second().toIntDefault() : 1;
+      final IExpr distribution = factor.isList2() ? factor.first() : factor;
+      if (copies < 1 || !isUnivariate(distribution)) {
+        // the number of components isn't known
+        return F.NIL;
+      }
+      if (index - last <= copies) {
+        return distribution;
+      }
+      last += copies;
+    }
+    return F.NIL;
+  }
+
   /**
    * Helper to evaluate marginals for BinormalDistribution
    */
-  private IExpr evaluateBinormalMarginal(IAST distAST, int[] indices) {
+  private @AllowNIL IExpr evaluateBinormalMarginal(IAST distAST, int[] indices) {
     int argSize = distAST.argSize();
+    if (argSize == 3 && distAST.arg1().isList2() && distAST.arg2().isList2()) {
+      // BinormalDistribution({mu1, mu2}, {sigma1, sigma2}, rho)
+      final IAST mu = (IAST) distAST.arg1();
+      final IAST sigma = (IAST) distAST.arg2();
+      if (indices.length == 1) {
+        final int k = indices[0];
+        return k > 2 ? F.NIL : F.NormalDistribution(mu.get(k), sigma.get(k));
+      }
+      if (indices.length == 2 && indices[0] + indices[1] == 3) {
+        return indices[0] == 1 ? distAST
+            : F.BinormalDistribution(F.list(mu.arg2(), mu.arg1()),
+                F.list(sigma.arg2(), sigma.arg1()), distAST.arg3());
+      }
+      return F.NIL;
+    }
 
     if (indices.length == 1) {
       int k = indices[0];

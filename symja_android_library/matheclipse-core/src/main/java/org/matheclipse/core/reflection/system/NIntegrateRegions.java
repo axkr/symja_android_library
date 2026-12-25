@@ -88,10 +88,7 @@ final class NIntegrateRegions {
       return Errors.printMessage(call.topHead(), "vedim",
           F.List(F.ZZ(variables.argSize()), dimension), engine);
     }
-    List<IAST> pieces = explicitPieces(call, f, variables, region, engine);
-    if (pieces == null) {
-      pieces = cellPieces(call, f, variables, region, engine);
-    }
+    List<IAST> pieces = pieces(call, f, variables, region, engine);
     if (pieces == null) {
       if (isBasicShape(region)) {
         // Invalid integration variable or limit(s) in `1`.
@@ -112,9 +109,20 @@ final class NIntegrateRegions {
     return sum.isExactNumber() ? engine.evaluate(F.N(sum)) : sum;
   }
 
-  /** The call <code>NIntegrate(integrand, iterators..., options...)</code> for one piece. */
+  /**
+   * The iterated integrals over the pieces of a region with the head of <code>call</code>.
+   *
+   * @return <code>null</code> if the region cannot be integrated over
+   */
+  static List<IAST> pieces(IAST call, IExpr f, IAST variables, IExpr region, EvalEngine engine) {
+    List<IAST> pieces = explicitPieces(call, f, variables, region, engine);
+    return pieces == null ? cellPieces(call, f, variables, region, engine) : pieces;
+  }
+
+  /** The iterated integral with the head of <code>call</code> for one piece. */
   private static IAST piece(IAST call, IExpr integrand, IExpr... iterators) {
-    IASTAppendable result = F.ast(S.NIntegrate, iterators.length + call.argSize());
+    IASTAppendable result = F.ast(call.isAST(S.Integrate) ? S.Integrate : S.NIntegrate,
+        iterators.length + call.argSize());
     result.append(integrand);
     for (IExpr iterator : iterators) {
       result.append(iterator);
@@ -238,10 +246,17 @@ final class NIntegrateRegions {
     if (edges == null || point(region.arg1(), n) == null) {
       return null;
     }
+    return parallelepiped(call, f, variables, region, engine);
+  }
+
+  /** The iterated integral over the parameters of the edges, which may be symbolic. */
+  static List<IAST> parallelepiped(IAST call, IExpr f, IAST variables, IAST region,
+      EvalEngine engine) {
+    final IAST edges = (IAST) region.arg2();
     IASTAppendable sum = F.PlusAlloc(edges.size() + 1);
     sum.append(region.arg1());
     IASTAppendable ranges = F.ListAlloc(edges.size());
-    for (IAST edge : edges) {
+    for (IExpr edge : edges) {
       ISymbol u = F.Dummy("u");
       sum.append(F.Times(u, edge));
       ranges.append(F.List(u, F.C0, F.C1));
@@ -626,14 +641,22 @@ final class NIntegrateRegions {
     return !(negative && positive);
   }
 
-  /**
-   * <code>ParametricRegion({{x1(u), ...}, condition}, {u1, ...})</code> or
-   * <code>ParametricRegion({x1(u), ...}, {{u1, a1, b1}, ...})</code>: the parameter ranges with
-   * the absolute Jacobian determinant, or the root of the Gram determinant of a curve or surface.
-   */
-  private static List<IAST> parametric(IAST call, IExpr f, IAST variables, IAST region,
-      EvalEngine engine) {
-    final int n = variables.argSize();
+  /** The coordinates of a <code>ParametricRegion</code>, its parameters and their ranges. */
+  static final class ParametricMap {
+    final IAST map;
+    final IAST parameters;
+    /** The lists <code>{u, from, to}</code> in the order of the parameters. */
+    final IExpr[] ranges;
+
+    private ParametricMap(IAST map, IAST parameters, IExpr[] ranges) {
+      this.map = map;
+      this.parameters = parameters;
+      this.ranges = ranges;
+    }
+  }
+
+  /** The parts of a <code>ParametricRegion</code>, or <code>null</code> without simple ranges. */
+  static ParametricMap parametricMap(IAST region) {
     IAST map;
     IAST parameters;
     IExpr[] iterators;
@@ -653,10 +676,26 @@ final class NIntegrateRegions {
     } else {
       return null;
     }
-    if (iterators == null || iterators.length == 0 || map.argSize() != n
-        || parameters.argSize() > n) {
+    return iterators == null || iterators.length == 0 ? null
+        : new ParametricMap(map, parameters, iterators);
+  }
+
+  /**
+   * <code>ParametricRegion({{x1(u), ...}, condition}, {u1, ...})</code> or
+   * <code>ParametricRegion({x1(u), ...}, {{u1, a1, b1}, ...})</code>: the parameter ranges with
+   * the absolute Jacobian determinant, or the root of the Gram determinant of a curve or surface.
+   */
+  private static List<IAST> parametric(IAST call, IExpr f, IAST variables, IAST region,
+      EvalEngine engine) {
+    final int n = variables.argSize();
+    final ParametricMap parametric = parametricMap(region);
+    if (parametric == null || parametric.map.argSize() != n
+        || parametric.parameters.argSize() > n) {
       return null;
     }
+    final IAST map = parametric.map;
+    final IAST parameters = parametric.parameters;
+    final IExpr[] iterators = parametric.ranges;
     final int m = parameters.argSize();
     // the parameters as unique symbols, so that they cannot meet the variables of the integrand
     IASTAppendable rename = F.ListAlloc(m);
@@ -710,7 +749,9 @@ final class NIntegrateRegions {
     }
     IExpr reduced = TimeLimits.callOrNil(engine,
         () -> engine.evalQuiet(F.unaryAST1(S.LogicalExpand,
-            F.Reduce(condition, variables, S.Reals))),
+            // the cells of an exact integral can't be checked numerically: no bound may be redundant
+            call.isAST(S.Integrate) ? F.binaryAST2(S.CylindricalDecomposition, condition, variables)
+                : F.Reduce(condition, variables, S.Reals))),
         REDUCE_MILLIS);
     List<IAST> result = new ArrayList<IAST>();
     if (reduced.isFalse()) {
@@ -718,7 +759,8 @@ final class NIntegrateRegions {
       result.add(piece(call, F.C0, F.List(variables.arg1(), F.C0, F.C1)));
       return result;
     }
-    if (reduced.isPresent() && !reduced.isAST(S.Reduce)) {
+    if (reduced.isPresent() && !reduced.isAST(S.Reduce)
+        && !reduced.isAST(S.CylindricalDecomposition)) {
       IAST cells = reduced.isOr() ? (IAST) reduced : F.Or(reduced);
       boolean complete = cells.argSize() <= MAX_PIECES;
       for (int i = 1; complete && i < cells.size(); i++) {
@@ -736,6 +778,9 @@ final class NIntegrateRegions {
       if (complete && !result.isEmpty()) {
         return result;
       }
+    }
+    if (call.isAST(S.Integrate)) {
+      return null;
     }
     // Boole(condition) over the bounding box
     IExpr bounds = engine.evalQuiet(F.unaryAST1(S.RegionBounds, region));

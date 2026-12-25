@@ -312,16 +312,38 @@ public class MusicFunctions {
     }
   }
 
-  /** <code>MusicTimeSignature(n, d)</code> - <code>n</code> beats of a <code>1/d</code> note. */
+  /**
+   * <code>MusicTimeSignature(n, d)</code>, <code>MusicTimeSignature({n, d})</code> or
+   * <code>MusicTimeSignature("n/d")</code> - <code>n</code> beats of a <code>1/d</code> note.
+   */
   private static class MusicTimeSignature extends MusicEvaluator {
 
     @Override
     IExpr canonical(IAST ast, EvalEngine engine) {
-      if (!ast.isAST2() || !ast.arg1().isInteger() || !ast.arg2().isInteger()) {
+      IExpr numerator = F.NIL;
+      IExpr denominator = F.NIL;
+      if (ast.isAST2()) {
+        numerator = ast.arg1();
+        denominator = ast.arg2();
+      } else if (ast.isAST1() && ast.arg1().isInteger()) {
+        // a number of beats without a note value
+        return ast.arg1().isPositive()
+            ? Music.object(S.MusicTimeSignature, "Numerator", ast.arg1())
+            : F.NIL;
+      } else if (ast.isAST1() && ast.arg1().isList2()) {
+        numerator = ast.arg1().first();
+        denominator = ast.arg1().second();
+      } else if (ast.isAST1() && ast.arg1().isString()
+          && ast.arg1().toString().matches("[1-9][0-9]{0,8}/[1-9][0-9]{0,8}")) {
+        final String[] parts = ast.arg1().toString().split("/");
+        numerator = F.ZZ(Integer.parseInt(parts[0]));
+        denominator = F.ZZ(Integer.parseInt(parts[1]));
+      }
+      if (!numerator.isInteger() || !denominator.isInteger()) {
         return F.NIL;
       }
-      return Music.object(S.MusicTimeSignature, "Numerator", ast.arg1(), "Denominator",
-          ast.arg2());
+      return Music.object(S.MusicTimeSignature, "Numerator", numerator, "Denominator",
+          denominator);
     }
   }
 

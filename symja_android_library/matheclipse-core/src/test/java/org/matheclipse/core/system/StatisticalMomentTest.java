@@ -136,7 +136,7 @@ public class StatisticalMomentTest extends ExprEvaluatorTestCase {
     // not linear, but a sum of functions of one variable each
     check("MomentGeneratingFunction(TransformedDistribution(x^2+y,"
         + "{Distributed(x,NormalDistribution(0,1)),Distributed(y,ExponentialDistribution(2))}),t)", //
-        "Sqrt(2)/(Sqrt(1/2-t)*(2-t))");
+        "2/(Sqrt(1-2*t)*(2-t))");
   }
 
   @Test

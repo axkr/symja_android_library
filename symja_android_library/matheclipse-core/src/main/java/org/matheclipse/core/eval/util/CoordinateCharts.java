@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.BiFunction;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.FormalSymbol;
 import org.matheclipse.core.expression.S;
@@ -95,6 +97,47 @@ public final class CoordinateCharts {
     public IAST toCartesian(IAST point) {
       return chart.toCartesian == null ? F.NIL : chart.toCartesian.apply(point, parameters);
     }
+
+    /**
+     * The matrix whose <code>i</code>-th column has the Cartesian components of the
+     * <code>i</code>-th orthonormal basis vector of the chart at <code>point</code>.
+     *
+     * @return {@link F#NIL} if the chart has no mapping to Cartesian coordinates or if its
+     *         coordinates aren't orthogonal
+     */
+    public @AllowNIL IAST orthonormalFrame(IAST point, EvalEngine engine) {
+      final int n = point.argSize();
+      if (chart.name.equals(CARTESIAN)) {
+        return F.matrix((i, j) -> i == j ? F.C1 : F.C0, n, n);
+      }
+      final IAST variables = F.mapRange(1, n + 1, i -> F.Dummy());
+      final IExpr mapping = toCartesian(variables);
+      if (mapping.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr jacobian =
+          engine.evaluate(F.Simplify(F.Transpose(F.D(mapping, F.list(variables)))));
+      final IExpr metric = engine.evaluate(F.Simplify(F.Dot(jacobian, F.Transpose(jacobian))));
+      if (!metric.isListOfLists() || !jacobian.isListOfLists()) {
+        return F.NIL;
+      }
+      IASTAppendable rows = F.ListAlloc(n);
+      for (int i = 1; i <= n; i++) {
+        for (int j = 1; j <= n; j++) {
+          if (i != j && !metric.getAt(i).getAt(j).isZero()) {
+            return F.NIL;
+          }
+        }
+        // the coordinates are in the range in which the scale factor is positive
+        final IExpr scale = F.PowerExpand(F.Sqrt(metric.getAt(i).getAt(i)));
+        rows.append(F.Divide(jacobian.getAt(i), scale));
+      }
+      final IExpr frame = engine.evaluate(F.Transpose(rows));
+      return frame.isList() ? (IAST) F.subst(frame, x -> {
+        final int position = variables.indexOf(x);
+        return position > 0 ? point.get(position) : F.NIL;
+      }) : F.NIL;
+    }
   }
 
   private static final class Holder {
@@ -103,6 +146,21 @@ public final class CoordinateCharts {
   }
 
   private CoordinateCharts() {}
+
+  /** <code>Cos(ArcTan(a, b))</code>, <code>Sin(ArcTan(a, b))</code> as quotients. */
+  public static IExpr arcTanQuotients(IExpr expr) {
+    return expr.replaceAll(e -> {
+      if ((e.isCos() || e.isSin() || e.isTan()) && e.first().isAST(S.ArcTan, 3)) {
+        final IExpr a = e.first().first();
+        final IExpr b = e.first().second();
+        if (e.isTan()) {
+          return F.Divide(b, a);
+        }
+        return F.Divide(e.isCos() ? a : b, F.Sqrt(F.Plus(F.Sqr(a), F.Sqr(b))));
+      }
+      return F.NIL;
+    }).orElse(expr);
+  }
 
   /** The not evaluated product, which keeps the order of the factors. */
   private static IExpr times(IExpr... factors) {

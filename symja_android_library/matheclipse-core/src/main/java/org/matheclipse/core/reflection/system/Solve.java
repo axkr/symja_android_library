@@ -9570,10 +9570,13 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return result;
     }
     IAST equations = equationsOf(ast.arg1());
-    if (equations.isEmpty() || !ast.arg2().isList()) {
+    // a call without variables solves for the variables of its equations
+    final IExpr unknowns =
+        ast.argSize() >= 2 ? ast.arg2() : VariablesSet.getAlgebraicVariables(ast.arg1(), false);
+    if (equations.isEmpty() || !unknowns.isList()) {
       return result;
     }
-    final IAST variables = (IAST) ast.arg2();
+    final IAST variables = (IAST) unknowns;
     // the terms of lhs-rhs of every equation, expanded once for all solutions
     IASTAppendable termsOfEquations = F.ListAlloc(equations.argSize());
     for (IExpr equation : equations) {

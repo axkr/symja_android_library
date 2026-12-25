@@ -245,6 +245,24 @@ public class Errors {
       "`1` is only applicable to univariate real functions and requires two real starting values that bracket the root.", //
       "bdmtd",
       "Value of option `1` is not Automatic, SymbolDefinitionsPresent, OwnValuesPresent or TrialEvaluation.", //
+      "nup", "`1` is not a univariate polynomial.", //
+      "nuniv", "`1` and `2` are not univariate polynomials in the same variable.", //
+      "nprimemod", "Modulus `1` is not prime.", //
+      "polyx", "`1` is not a polynomial with exact coefficients.", //
+      "novars", "No variables specified in `1`.", //
+      "bform", "`1` is not a valid Boolean expression form specification.", //
+      "bddom", "Value `1` of the domain argument should be `2` or `3`.", //
+      "ngran", "`1` is not a recognized date granularity specification.", //
+      "dtype", "Unrecognized day type specification `1`.", //
+      "ntsprt",
+      "One or more data points are not in support of the process or distribution `1`.", //
+      "insffdt",
+      "There is insufficient data to proceed with the computation. The data must contain at least `1` elements.", //
+      "ntdist", "The value `1` is not a recognized distribution.", //
+      "bdmap", "`1` does not define a coordinate mapping in `2` dimensions.", //
+      "nocoord", "`1` is not a nonempty list of valid variables.", //
+      "repvars", "Domain variables `1` and target variables `2` cannot have common names.", //
+      "ndimt", "`1` has dimensions `2` and is therefore not a tensor in `3`-dimensional space.", //
       "bdmtrc", "`1` does not define a metric in `2` dimensions.", //
       "bdsmtd", "Method `1` for solution stage `2` is not one of `3`.", //
       "bioaa", "`1` is not a letter of the sequence alphabet.", //
@@ -300,7 +318,7 @@ public class Errors {
       "boxfmt", "`1` is not a box formatting type.", //
       "bprm",
       "The parameters of distribution `1` are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.", //
-      "bdomv", "Warning: `1` is not a valid domain specification.", //
+      "bdomv", "Warning: `1` is not a valid domain specification. Assuming it is a variable to eliminate.", //
       "cdelay",
       "The method currently implemented for delay differential equations does not support delays that depend directly on the time variable or dependent variables.", //
       "avars", "Warning: assumptions that involve the variables `1` are ignored.", //
@@ -375,6 +393,7 @@ public class Errors {
       "delaysm",
       "The system contains time delays. An exact simulation is not possible; try simulating over a time span.", //
       "der", "The derivative of `1` with respect to the variable `2` is zero.", //
+      "deg", "`1` has fewer than `2` root(s) as a polynomial in `3`.", //
       "depth",
       "The array depth of the expression at position `1` of `2` must be at least equal to the specified rank `3`.", //
       "depthratios", "Requested ratios `1` exceeds the array depth `2`, of the input.", //
@@ -881,6 +900,7 @@ public class Errors {
       "Maximum number of iterations reached. Point may not actually be in the Mandelbrot set, but just extremely close.", //
       "npolys",
       "`1` and `2` should be polynomials with exact coefficients and the degree of `1` in `3` should not be less than the degree of `2` in `3`.", //
+      "nform", "Argument `1` is not \"AllWords\", \"FirstWord\", \"LongWords\" or \"TitleCase\".", //
       "norel", "Expressions `1` and `2` cannot be related by a permutation.", //
       "norep", "Assignment on `2` for `1` not found.", //
       "norest", "Cannot take Rest of expression `1` with length zero.", //
@@ -1077,6 +1097,7 @@ public class Errors {
       "(`1`) is neither a list of replacement rules nor a valid dispatch table and cannot be used for replacing.", //
       "reqsigz",
       "Requested number precision is lower than number of digits shown; padding with zeros.", //
+      "rnum", "`1` is not a valid root number.", //
       "rneg", "The specified rule number `1` should be non-negative.", //
       "rnkz", "A rank decomposition does not exist for a rank 0 matrix.", "root",
       "Unable to determine the appropriate root for the periodic continued fraction.", //

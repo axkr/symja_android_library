@@ -23,6 +23,26 @@ public final class QuantityOps {
 
   private QuantityOps() {}
 
+  /** Is this a quantity <code>Quantity(MixedMagnitude({...}), MixedUnit({...}))</code>? */
+  public static boolean isMixed(IAST quantity) {
+    return quantity.arg2().isAST(S.MixedUnit, 2);
+  }
+
+  /**
+   * A quantity with a mixed unit written in the last (smallest) one of its units; any other
+   * quantity is returned unchanged.
+   */
+  public static IAST singleUnit(IAST quantity, EvalEngine engine) {
+    if (!isMixed(quantity) || !quantity.arg1().isAST(S.MixedMagnitude, 2)
+        || !quantity.arg2().first().isList()) {
+      return quantity;
+    }
+    final IAST units = (IAST) quantity.arg2().first();
+    final IExpr total =
+        Units.mixedTotalIn((IAST) quantity.arg1(), (IAST) quantity.arg2(), units.last(), engine);
+    return total.isNIL() ? quantity : F.Quantity(total, units.last());
+  }
+
   public static IExpr magnitude(IAST quantity) {
     return quantity.arg1();
   }
@@ -37,6 +57,24 @@ public final class QuantityOps {
    * {@code Quantity::compat}).
    */
   public static @AllowNIL IExpr plus(IAST q1, IAST q2, EvalEngine engine) {
+    if (isMixed(q1) || isMixed(q2)) {
+      if (!isMixed(q1) || !isMixed(q2)) {
+        // the sum has the unit of the quantity with a single unit
+        final IAST mixed = isMixed(q1) ? q1 : q2;
+        final IAST single = isMixed(q1) ? q2 : q1;
+        final IAST flat = singleUnit(mixed, engine);
+        return isMixed(flat) ? F.NIL : plus(single, flat, engine);
+      }
+      final IAST flat1 = singleUnit(q1, engine);
+      final IAST flat2 = singleUnit(q2, engine);
+      if (isMixed(flat1) || isMixed(flat2)) {
+        return F.NIL;
+      }
+      final IExpr sum = plus(flat1, flat2, engine);
+      return sum.isPresent()
+          ? Units.toMixedQuantity(sum.first(), sum.second(), (IAST) q1.arg2(), engine)
+          : F.NIL;
+    }
     IExpr u1 = q1.arg2();
     IExpr u2 = q2.arg2();
     // WMA temperature rules apply even for identical units: 20 degC + 5 degC = 571.3 K
@@ -99,6 +137,8 @@ public final class QuantityOps {
    * (identical strings merge; a fully-canceled unit collapses to the bare magnitude).
    */
   public static IExpr times(IAST q1, IAST q2, EvalEngine engine) {
+    q1 = singleUnit(q1, engine);
+    q2 = singleUnit(q2, engine);
     IExpr unit = Units.timesFlat(engine, q1.arg2(), q2.arg2());
     IExpr magnitude = Units.timesFlat(engine, q1.arg1(), q2.arg1());
     if (unit.isOne()) {
@@ -115,6 +155,12 @@ public final class QuantityOps {
    * Absorbs a non-quantity factor into the magnitude: {@code a*Quantity(m,u) -> Quantity(a*m,u)}.
    */
   public static @AllowNIL IExpr timesScalar(IAST quantity, IExpr scalar, EvalEngine engine) {
+    if (isMixed(quantity)) {
+      final IAST flat = singleUnit(quantity, engine);
+      return isMixed(flat) || !scalar.isReal() ? F.NIL
+          : Units.toMixedQuantity(engine.evaluate(F.Times(scalar, flat.arg1())), flat.arg2(),
+              (IAST) quantity.arg2(), engine);
+    }
     if (!scalar.isOne() && isAbsoluteTemperature(quantity)) {
       // an absolute temperature has no absolute zero at its origin, so a scalar factor must not
       // be pushed into the magnitude: -Quantity(3, "DegreesCelsius") keeps the sign outside
@@ -195,6 +241,10 @@ public final class QuantityOps {
     if (!exponent.isRational()) {
       return F.NIL;
     }
+    if (exponent.isOne()) {
+      return quantity;
+    }
+    quantity = singleUnit(quantity, engine);
     // units are positive by definition, so Sqrt("Meters"^2) may expand to "Meters"
     IExpr unit = engine.evaluate(F.PowerExpand(F.Power(quantity.arg2(), exponent)));
     IExpr magnitude = engine.evaluate(F.Power(quantity.arg1(), exponent));
@@ -242,6 +292,8 @@ public final class QuantityOps {
    * magnitudes are not comparable reals.
    */
   public static int compare(IAST q1, IAST q2, EvalEngine engine) {
+    q1 = singleUnit(q1, engine);
+    q2 = singleUnit(q2, engine);
     IExpr m2 = magnitudeInFirstUnit(q1, q2, engine);
     if (m2.isNIL()) {
       return INCOMPARABLE;
@@ -262,6 +314,8 @@ public final class QuantityOps {
 
   /** Equality after unit conversion; {@code F.NIL} when incompatible or undecidable. */
   public static @AllowNIL IExpr equalsExpr(IAST q1, IAST q2, EvalEngine engine) {
+    q1 = singleUnit(q1, engine);
+    q2 = singleUnit(q2, engine);
     IExpr m2 = magnitudeInFirstUnit(q1, q2, engine);
     if (m2.isNIL()) {
       return F.NIL;
@@ -300,6 +354,8 @@ public final class QuantityOps {
    * dimensions, like meters and seconds.
    */
   public static boolean incompatibleUnits(IAST q1, IAST q2) {
+    q1 = singleUnit(q1, EvalEngine.get());
+    q2 = singleUnit(q2, EvalEngine.get());
     java.util.Map<String, org.matheclipse.core.interfaces.IRational> d1 =
         Units.dimensions(q1.arg2());
     java.util.Map<String, org.matheclipse.core.interfaces.IRational> d2 =
@@ -364,6 +420,7 @@ public final class QuantityOps {
 
   /** The magnitude of the quantity converted to SI base units (replaces the old valueSI()). */
   public static IExpr toBaseMagnitude(IAST quantity, EvalEngine engine) {
+    quantity = singleUnit(quantity, engine);
     IExpr evaluated = Units.timesFlat(engine, quantity.arg1(), Units.expand(quantity.arg2()));
     return Units.splitUnitAtoms(evaluated)[0];
   }

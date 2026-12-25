@@ -47,6 +47,15 @@ public class Volume extends AbstractFunctionEvaluator {
         switch (((IBuiltInSymbol) head).ordinal()) {
           case ID.BooleanRegion:
             return BooleanRegions.holeMeasure(reg, engine);
+          case ID.ImplicitRegion:
+          case ID.ParametricRegion:
+            final int dimension =
+                engine.evalQuiet(F.unaryAST1(S.RegionEmbeddingDimension, reg)).toIntDefault();
+            if (dimension == 1 || dimension == 2) {
+              // a region of the line or the plane has no volume
+              return S.Undefined;
+            }
+            return IntegrateRegions.measure(reg, 3, engine);
           case ID.Cuboid:
             return cuboid(reg, engine);
           case ID.Cylinder:

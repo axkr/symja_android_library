@@ -213,7 +213,7 @@ public class AssumptionsUsageTest extends ExprEvaluatorTestCase {
     check("Expectation(Abs(a)*x,Distributed(x,NormalDistribution(m,s)),Assumptions->a>0)", //
         "a*m");
     check("Assuming(x>0,Expectation(Abs(x),Distributed(x,NormalDistribution(0,1))))", //
-        "2/Sqrt(2*Pi)");
+        "Sqrt(2/Pi)");
     check("PossibleZeroQ(Sqrt(x^2)-x,Assumptions->x>0)", //
         "True");
   }

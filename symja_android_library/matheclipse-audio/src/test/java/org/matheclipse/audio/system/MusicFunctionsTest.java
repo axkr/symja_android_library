@@ -132,6 +132,10 @@ public class MusicFunctionsTest extends AbstractTestCase {
   public void testMusicMeasure() {
     check("MusicTimeSignature(3,4)", //
         "MusicTimeSignature(<|Numerator->3,Denominator->4|>)");
+    check("{MusicTimeSignature({5,8}), MusicTimeSignature(\"7/8\"), MusicTimeSignature(3)}", //
+        "{MusicTimeSignature(<|Numerator->5,Denominator->8|>),"
+            + "MusicTimeSignature(<|Numerator->7,Denominator->8|>),"
+            + "MusicTimeSignature(<|Numerator->3|>)}");
     // the last default note fills the measure
     check("MusicMeasure({\"G4\",\"A4\"},MusicTimeSignature(3,4))[\"NoteList\"][[All,1,\"Duration\"]]", //
         "{MusicDuration(<|BeatDuration->1/4,Beats->1|>),MusicDuration(<|BeatDuration->1/4,Beats->2|>)}");

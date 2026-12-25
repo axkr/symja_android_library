@@ -1220,6 +1220,24 @@ public final class BooleanFunctions {
         return BDDExpr.newInstance(restrictedBDD, bddExpr.isPureBooleanFunction());
 
       }
+      if (ast.head() == S.BooleanFunction && ast.argSize() > 2 && !ast.last().isList()) {
+        // BooleanFunction(k, variables, form) and BooleanFunction(k, n, variables, form)
+        if (!ast.last().isString()) {
+          return F.NIL;
+        }
+        final IExpr formula = engine.evaluate(ast.removeFromEnd(ast.argSize()));
+        if (formula.isAST(S.BooleanFunction)) {
+          return F.NIL;
+        }
+        final IExpr converted = engine.evaluate(F.BooleanConvert(formula, ast.last()));
+        return converted.isAST(S.BooleanConvert) ? F.NIL : converted;
+      }
+      if (ast.head() == S.BooleanFunction && ast.isAST3()) {
+        // the number of variables is given twice
+        return ast.arg3().argSize() == ast.arg2().toIntDefault() //
+            ? F.binaryAST2(S.BooleanFunction, ast.arg1(), ast.arg3())
+            : F.NIL;
+      }
       if (ast.head() == S.BooleanFunction && (ast.isAST1() || ast.isAST2())) {
         IExpr arg1 = ast.arg1();
 
@@ -2106,7 +2124,7 @@ public final class BooleanFunctions {
       if (ast.argSize() >= 2) {
         variables = ast.arg2().makeList();
       } else {
-        variables = BooleanVariables.booleanVariables(ast.arg1());
+        variables = booleanVariablesOf(ast.arg1());
       }
       if (ast.argSize() > 2 || !variables.forAll(IExpr::isSymbol)) {
         // variables like x(1), or one list of variables for each level of the table
@@ -2121,6 +2139,16 @@ public final class BooleanFunctions {
       }
       BooleanTableFormula btp = new BooleanTableFormula(variables, engine);
       return btp.booleanTableRecursive(ast.arg1(), 1);
+    }
+
+    /** The variables of a formula or of all formulas of a list. */
+    private static IAST booleanVariablesOf(IExpr expr) {
+      if (!expr.isList()) {
+        return BooleanVariables.booleanVariables(expr);
+      }
+      IASTAppendable or = F.ast(S.Or, expr.argSize());
+      or.appendArgs((IAST) expr);
+      return BooleanVariables.booleanVariables(or);
     }
 
     /**
@@ -5447,6 +5475,11 @@ public final class BooleanFunctions {
               return Errors.printMessage(S.TautologyQ, "bvar", F.list(v), engine);
             }
           }
+          if (hasNonBooleanLeaf(arg1)) {
+            // `1` is not Boolean valued at `2`.
+            return Errors.printMessage(S.TautologyQ, "boolv",
+                F.list(F.Not(arg1), userDefinedVariables.map(x -> S.True)), engine);
+          }
           VariablesSet vSet = new VariablesSet(arg1);
           IAST variables = vSet.getVarList();
           if (variables.equals(userDefinedVariables)) {
@@ -5467,6 +5500,14 @@ public final class BooleanFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
+    }
+
+    /** Is a number or a string an operand of the connectives of <code>formula</code>? */
+    private static boolean hasNonBooleanLeaf(IExpr formula) {
+      if (formula.isAnd() || formula.isOr() || formula.isNot()) {
+        return ((IAST) formula).exists(x -> hasNonBooleanLeaf(x));
+      }
+      return formula.isNumber() || formula.isString();
     }
 
     private static @AllowNIL IExpr logicNGTautologyQ(IExpr arg1) {
@@ -6067,8 +6108,8 @@ public final class BooleanFunctions {
         ast.isAST2() && ast.arg2().isString() ? ast.arg2().toString() : "DNF";
     final boolean conjunctive = CONJUNCTIVE_FORMS.contains(form);
     if (!conjunctive && !DISJUNCTIVE_FORMS.contains(form)) {
-      Errors.printMessage(ast.topHead(), "unsupported", F.list(ast.arg2(), S.Method), engine);
-      return F.NIL;
+      // `1` is not a valid Boolean expression form specification.
+      return Errors.printMessage(S.BooleanConvert, "bform", F.list(ast.arg2()), engine);
     }
     LogicFormula lf = new LogicFormula();
     Formula formula = lf.expr2LogicNGFormula(arg1, true)

@@ -62,6 +62,17 @@ public class FindInstance extends Solve {
     if (vars.isNIL()) {
       return F.NIL;
     }
+    if (argSize >= 3 && !(argSize == 3 && ast.arg3().isInteger() && ast.arg3().isPositive())
+        && !isInstanceDomain(ast.arg3())) {
+      // Value `1` of the domain argument should be `2` or `3`.
+      return Errors.printMessage(ast.topHead(), "bddom", F.list(ast.arg3(),
+          F.stringx("Complexes, Reals, Algebraics, Rationals, Integers, Primes, Booleans"),
+          S.Automatic), engine);
+    }
+    if (argSize >= 4 && ast.arg4().toIntDefault() <= 0) {
+      // Positive machine-sized integer expected at position `2` in `1`.
+      return Errors.printMessage(ast.topHead(), "intpm", F.list(ast.topHead(), F.C4), engine);
+    }
     try {
       boolean formula = false;
       int maxChoices = 1;
@@ -157,6 +168,13 @@ public class FindInstance extends Solve {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return IFunctionEvaluator.ARGS_2_4;
+  }
+
+  private static boolean isInstanceDomain(IExpr domain) {
+    return domain == S.Complexes || domain == S.Reals || domain == S.Algebraics
+        || domain == S.Rationals || domain == S.Integers || domain == S.Primes
+        || domain == S.Booleans || domain == S.Automatic
+        || domain.isRuleAST() || domain.isListOfRules();
   }
 
   /**

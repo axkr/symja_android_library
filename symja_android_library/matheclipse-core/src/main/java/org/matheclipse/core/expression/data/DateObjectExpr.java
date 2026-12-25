@@ -430,7 +430,7 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
       if (result != 0) {
         return result < 0 ? -1 : 1;
       }
-      return fGranularity.compareTo(other.fGranularity);
+      return fGranularity.compareFineness(other.fGranularity);
     }
     return super.compareTo(expr);
   }

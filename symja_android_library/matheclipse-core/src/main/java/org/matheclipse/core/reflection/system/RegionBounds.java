@@ -79,6 +79,8 @@ public class RegionBounds extends AbstractFunctionEvaluator {
             return ballBounds(reg, engine);
           case ID.Ellipsoid:
             return ellipsoidBounds(reg, engine);
+          case ID.ImplicitRegion:
+            return IntegrateRegions.bounds(reg, engine);
           case ID.Annulus: {
             RegionPrimitives.AnnulusSpec spec = RegionPrimitives.parseAnnulus(reg, engine);
             return spec == null ? F.NIL : ballBounds(F.binaryAST2(S.Disk, spec.center, spec.outerRadius), engine);

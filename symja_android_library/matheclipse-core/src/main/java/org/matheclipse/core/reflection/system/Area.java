@@ -697,6 +697,9 @@ public class Area extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     switch (headID) {
+      case ID.ImplicitRegion:
+      case ID.ParametricRegion:
+        return IntegrateRegions.measure(geoForm, 2, engine);
       case ID.BooleanRegion: {
         IExpr withHole = BooleanRegions.holeMeasure(geoForm, engine);
         if (withHole.isPresent()) {

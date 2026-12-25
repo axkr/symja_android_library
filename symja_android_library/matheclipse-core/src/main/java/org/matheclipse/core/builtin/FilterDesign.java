@@ -12,6 +12,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 
 /** Filter models and the recurrences which run them on data. */
 public final class FilterDesign {
@@ -41,6 +42,24 @@ public final class FilterDesign {
    * <code>w0^2 = w1 w2</code>.
    */
   public static final class ButterworthFilterModel extends AbstractFunctionEvaluator {
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "spec",
+          F.stringx("`1` is not a valid filter specification."));
+    }
+
+    /** The smallest integer which isn't less than the order <code>n</code>, or <code>-1</code>. */
+    private static int order(IExpr n, EvalEngine engine) {
+      return n.isInteger() ? n.toIntDefault(-1)
+          : n.isNumericFunction(true) ? engine.evaluate(F.Ceiling(n)).toIntDefault(-1) : -1;
+    }
+
+    private static @AllowNIL IExpr invalidSpecification(IExpr spec, EvalEngine engine) {
+      // `1` is not a valid filter specification.
+      return Errors.printMessage(S.ButterworthFilterModel, "spec", F.list(spec), engine);
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr s = ast.isAST2() ? ast.arg2() : S.s;
@@ -59,24 +78,29 @@ public final class FilterDesign {
       int n;
       IExpr cutoff;
       boolean numeric;
-      if (spec.isInteger()) {
-        n = spec.toIntDefault();
+      if (spec.isNumericFunction(true) && !spec.isList()) {
+        // an order between two integers is rounded up
+        n = order(spec, engine);
         cutoff = F.C1;
         numeric = true;
       } else if (spec.isList2()) {
-        n = spec.first().toIntDefault();
+        n = order(spec.first(), engine);
         cutoff = spec.second();
         numeric = false;
       } else if (spec.isList3() && spec.first().isString()) {
         kind = spec.first().toString();
-        n = spec.second().toIntDefault();
+        n = order(spec.second(), engine);
         cutoff = spec.getAt(3);
         numeric = false;
       } else {
-        return F.NIL;
+        return invalidSpecification(spec, engine);
       }
       boolean band = kind.equals("Bandpass") || kind.equals("Bandstop");
-      if (n < 1 || n > MAX_ORDER || cutoff.isList() != band || (band && !cutoff.isList2())
+      if (n < 1 || (cutoff.isList() ? ((IAST) cutoff).exists(x -> x.isNonPositiveResult())
+          : cutoff.isNonPositiveResult())) {
+        return invalidSpecification(spec, engine);
+      }
+      if (n > MAX_ORDER || cutoff.isList() != band || (band && !cutoff.isList2())
           || !(band || kind.equals("Lowpass") || kind.equals("Highpass"))) {
         return F.NIL;
       }

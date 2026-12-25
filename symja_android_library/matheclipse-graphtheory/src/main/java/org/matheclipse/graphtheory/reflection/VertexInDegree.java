@@ -1,11 +1,11 @@
 package org.matheclipse.graphtheory.reflection;
 
 import org.jgrapht.Graph;
-import org.matheclipse.graphtheory.builtin.GraphFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
+import org.matheclipse.graphtheory.eval.GraphConstruct;
 import org.matheclipse.graphtheory.expression.data.GraphExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -20,7 +20,7 @@ public class VertexInDegree extends AbstractFunctionEvaluator {
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
 
-    GraphExpr<?> gex = GraphFunctions.getGraphExpr(ast.arg1());
+    GraphExpr<?> gex = GraphConstruct.toGraph(ast.arg1());
     if (gex == null) {
       return F.NIL;
     }

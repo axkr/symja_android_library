@@ -157,7 +157,7 @@ public class TimeObjectExpr extends DataExpr<LocalTime> implements Externalizabl
       if (result != 0) {
         return result < 0 ? -1 : 1;
       }
-      return fGranularity.compareTo(other.fGranularity);
+      return fGranularity.compareFineness(other.fGranularity);
     }
     return super.compareTo(expr);
   }

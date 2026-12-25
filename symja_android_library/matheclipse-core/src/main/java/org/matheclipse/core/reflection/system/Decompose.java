@@ -7,6 +7,7 @@ import java.util.Map;
 import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.util.KernelVariables;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
@@ -51,6 +52,10 @@ public class Decompose extends AbstractFunctionOptionEvaluator {
       IASTAppendable list = F.ListAlloc(1);
       list.append(x);
       return list;
+    }
+
+    if (KernelVariables.isKernel(x)) {
+      return KernelVariables.evaluate(originalAST, F.list(x), engine);
     }
 
     // 1. Explicitly expand the polynomial so JAS can reliably parse all terms

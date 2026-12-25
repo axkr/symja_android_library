@@ -22,7 +22,10 @@ public enum DateGranularity {
   HOUR("Hour", 4), //
   MINUTE("Minute", 5), //
   SECOND("Second", 6), //
-  INSTANT("Instant", 6);
+  INSTANT("Instant", 6), //
+  DECADE("Decade", 1), //
+  CENTURY("Century", 1), //
+  MILLENNIUM("Millennium", 1);
 
   private final String fName;
 
@@ -48,7 +51,7 @@ public enum DateGranularity {
    * of day and therefore no time zone.
    */
   public boolean isDateOnly() {
-    return ordinal() <= DAY.ordinal();
+    return this != HOUR && this != MINUTE && this != SECOND && this != INSTANT;
   }
 
   /**
@@ -90,11 +93,45 @@ public enum DateGranularity {
     }
   }
 
+  /** The number of years of a period of one or more years, otherwise <code>0</code>. */
+  private int years() {
+    switch (this) {
+      case YEAR:
+        return 1;
+      case DECADE:
+        return 10;
+      case CENTURY:
+        return 100;
+      case MILLENNIUM:
+        return 1000;
+      default:
+        return 0;
+    }
+  }
+
+  /**
+   * Compare by the length of the period: negative if this granularity is the coarser one. The order
+   * of the constants is the serialized form and differs from it.
+   */
+  public int compareFineness(DateGranularity other) {
+    return Integer.compare(fineness(), other.fineness());
+  }
+
+  private int fineness() {
+    final int years = years();
+    return years > 1 ? -years : ordinal();
+  }
+
   /** The first instant of the period which contains <code>dateTime</code>. */
   public LocalDateTime truncate(LocalDateTime dateTime) {
     switch (this) {
       case YEAR:
-        return dateTime.withDayOfYear(1).truncatedTo(ChronoUnit.DAYS);
+      case DECADE:
+      case CENTURY:
+      case MILLENNIUM:
+        return dateTime.withDayOfYear(1)
+            .withYear(Math.floorDiv(dateTime.getYear(), years()) * years())
+            .truncatedTo(ChronoUnit.DAYS);
       case QUARTER:
         int firstMonthOfQuarter = ((dateTime.getMonthValue() - 1) / 3) * 3 + 1;
         return dateTime.withMonth(firstMonthOfQuarter).withDayOfMonth(1)
@@ -124,7 +161,10 @@ public enum DateGranularity {
   public LocalDateTime next(LocalDateTime dateTime) {
     switch (this) {
       case YEAR:
-        return dateTime.plusYears(1);
+      case DECADE:
+      case CENTURY:
+      case MILLENNIUM:
+        return dateTime.plusYears(years());
       case QUARTER:
         return dateTime.plusMonths(3);
       case MONTH:

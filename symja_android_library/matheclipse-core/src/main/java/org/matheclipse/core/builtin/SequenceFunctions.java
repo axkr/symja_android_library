@@ -560,6 +560,9 @@ public class SequenceFunctions {
     public IExpr evaluate(IAST ast, int argSize, IExpr[] option, EvalEngine engine,
         IAST originalAST) {
       int minRepeats = 1;
+      if (argSize == 2 && ast.arg2().isList() && ast.arg2().argSize() > 1) {
+        return arrayBlock(ast, engine);
+      }
       if (argSize == 2) {
         minRepeats = (ast.arg2().isList1() ? ast.arg2().first() : ast.arg2()).toIntDefault();
         if (minRepeats < 1) {
@@ -592,8 +595,49 @@ public class SequenceFunctions {
       return ARGS_1_2;
     }
 
+    /** The permutation of the levels which exchanges the first one and <code>level</code>. */
+    private static IAST exchange(int level, int depth) {
+      return F.mapRange(1, depth + 1, k -> F.ZZ(k == 1 ? level : k == level ? 1 : k));
+    }
+
+    /**
+     * The smallest block of an array which repeats at least <code>{n1, n2, ...}</code> times in the
+     * directions of the first levels, one level after the other.
+     */
+    private static @AllowNIL IExpr arrayBlock(IAST ast, EvalEngine engine) {
+      final IAST counts = (IAST) ast.arg2();
+      if (!counts.forAll(x -> x.toIntDefault() > 0)) {
+        // Positive machine-sized integer expected at position `2` in `1`.
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
+      }
+      final IExpr array = ast.arg1();
+      final IExpr depth = array.isList() ? engine.evaluate(F.ArrayDepth(array)) : F.C0;
+      if (depth.toIntDefault(0) < counts.argSize()) {
+        // The length of the repetition specification `1` should be less than or equal to the array
+        // depth of `2`.
+        return Errors.printMessage(ast.topHead(), "incl", F.list(counts, array), engine);
+      }
+      IExpr block = array;
+      for (int level = 1; level <= counts.argSize(); level++) {
+        // the slices along this level as the elements of a list
+        final IAST exchange = exchange(level, depth.toIntDefault());
+        final IExpr slices =
+            level == 1 ? block : engine.evaluate(F.Transpose(block, exchange));
+        final IExpr repeated =
+            engine.evaluate(F.binaryAST2(S.FindRepeat, slices, counts.get(level)));
+        if (!repeated.isList() || repeated.isEmptyList()) {
+          return F.CEmptyList;
+        }
+        block = level == 1 ? repeated : engine.evaluate(F.Transpose(repeated, exchange));
+      }
+      return block;
+    }
+
     @Override
     public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "incl",
+          F.stringx("The length of the repetition specification `1` should be less than or equal "
+              + "to the array depth of `2`."));
       newSymbol.putMessage(IPatternMatcher.SET, "arg1",
           F.stringx("The first argument `1` to `2` is expected to be a list, an association "
               + "or a string."));
