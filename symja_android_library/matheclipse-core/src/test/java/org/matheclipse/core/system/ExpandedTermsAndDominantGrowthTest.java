@@ -24,7 +24,7 @@ public class ExpandedTermsAndDominantGrowthTest extends ExprEvaluatorTestCase {
     check("Hypergeometric2F1(1/2,1,5/2,0)", //
         "1");
     check("Hypergeometric2F1(1,3/2,2,1/4)", //
-        "(16*(1-Sqrt(3)/2))/Sqrt(3)");
+        "8*(-1+2/Sqrt(3))");
     check("Hypergeometric2F1(1,3/2,-3/2,1/2)", //
         "46");
     check("Hypergeometric2F1(1/2,1/2,3/2,x^2)", //
