@@ -1607,6 +1607,24 @@ public final class Arithmetic {
     }
 
     /**
+     * Test if the absolute value of an inexact direction is 1 up to the rounding of the division
+     * which normalised it. Dividing by such a value again only moves the last digit, possibly
+     * back and forth without an end.
+     */
+    private static boolean isRoundedOne(IExpr abs) {
+      if (!abs.isReal()) {
+        return false;
+      }
+      if (abs instanceof ApfloatNum) {
+        // the digits of the calculation, which a number of a low precision has too
+        Apfloat value = ((ApfloatNum) abs).extendedValue();
+        double tolerance = Math.pow(10.0, 1.0 - value.precision());
+        return Math.abs(value.subtract(Apfloat.ONE).doubleValue()) <= tolerance;
+      }
+      return Math.abs(((IReal) abs).subtract(F.C1).evalf()) <= 4.0 * Config.MACHINE_EPSILON;
+    }
+
+    /**
      * Fold {@code DirectedInfinity[a1] * a2} when {@code a2} is a symbolic expression whose real
      * and imaginary parts are both real-valued and free of nested {@code Re}/{@code Im} calls.
      *
@@ -1670,6 +1688,10 @@ public final class Arithmetic {
           if (arg1.isIndeterminate() || arg1.isZero()) {
             return F.CComplexInfinity;
           }
+          if (arg1.isDirectedInfinity()) {
+            // the direction of an infinite quantity is the direction of the quantity itself
+            return arg1;
+          }
           if (arg1.isReal()) {
             if (arg1.equals(F.C1) || arg1.equals(F.CN1)) {
               return F.NIL;
@@ -1696,7 +1718,7 @@ public final class Arithmetic {
           if (!arg1.isOne() && arg1.isNumericFunction(true)) {
             IExpr abs = arg1.abs();
             IExpr a1 = engine.evalN(abs);
-            if (!a1.isOne()) {
+            if (!a1.isOne() && !(arg1.isInexactNumber() && isRoundedOne(a1))) {
               IExpr arg1Abs = engine.evaluate(F.Divide(arg1, abs));
               if (!arg1Abs.equals(arg1)) {
                 return F.DirectedInfinity(arg1Abs);

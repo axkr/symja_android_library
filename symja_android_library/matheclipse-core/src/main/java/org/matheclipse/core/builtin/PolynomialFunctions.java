@@ -21,6 +21,7 @@ import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.JASIExpr;
 import org.matheclipse.core.convert.JASModular;
 import org.matheclipse.core.convert.VariablesSet;
+import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
@@ -624,9 +625,12 @@ public class PolynomialFunctions {
         // the coefficient of x^n in (1+x+x^2)^30 needs the power only up to the degree n in x
         long n = ast.arg3().toLongDefault();
         if (n != Long.MIN_VALUE) {
-          IExpr truncated =
-              SeriesFunctions.SeriesCoefficient.polynomialCoefficient(ast.arg1(), arg2, n, engine);
+          IExpr truncated = SeriesFunctions.SeriesCoefficient
+              .truncatedPolynomialCoefficient(ast.arg1(), arg2, n, engine);
           if (truncated.isPresent()) {
+            if (isHiddenZero(truncated, engine)) {
+              truncated = F.C0;
+            }
             engine.putCache(ast, truncated);
             return truncated;
           }
@@ -677,15 +681,16 @@ public class PolynomialFunctions {
             return F.C0;
           }
           // n = Validate.checkLongType(ast.arg3());
-          n = ast.arg3();
+          // the exponents of the expanded expression are expanded
+          n = F.evalExpandAll(ast.arg3(), engine);
           for (int i = 0; i < exponents.length; i++) {
             exponents[i] = exponents[i].multiply(n);
           }
         }
         ExpVectorSymbolic expArr = new ExpVectorSymbolic(exponents);
-        IExpr expr = F
-            .evalExpandAll(withCancelledPowers(ast.arg1(), listOfVariables, engine), engine)
-            .normal(false);
+        IExpr polynomial = withCancelledPowers(ast.arg1(), listOfVariables, engine);
+        IExpr expr = (kernel ? expandInVariables(polynomial, F.list(core), engine)
+            : F.evalExpandAll(polynomial, engine)).normal(false);
         IAST subst =
             Algebra.substituteVariablesInPolynomial(expr, listOfVariables, "§Coefficient", false);
         if (subst.isPresent()) {
@@ -705,6 +710,9 @@ public class PolynomialFunctions {
           }
           if (back.argSize() > 0) {
             temp = engine.evaluate(F.subst(temp, back));
+          }
+          if (isHiddenZero(temp, engine)) {
+            temp = F.C0;
           }
           engine.putCache(ast, temp);
           return temp;
@@ -1230,10 +1238,27 @@ public class PolynomialFunctions {
       }
 
       IExpr expr = arg1.normal(false);
-      if (expr.isAST() && !expr.isFree(x -> list.indexOf(x) > 0, true)) {
-        expr = F.evalExpandAll(withCancelledPowers(expr, list, engine), engine);
-        // expr = engine.evaluate(expr.normal(false));
+      if (expr.isAST()) {
+        expr = withCancelledPowers(expr, list, engine);
+        IExpr coefficients =
+            coefficientList(arg1, expandInVariables(expr, list, engine), list, engine);
+        if (coefficients.isNIL() || !isHiddenZero(coefficients, engine)) {
+          return coefficients;
+        }
+        // a coefficient cancels only after its expansion; the length of the list depends on it
+        expr = F.evalExpandAll(expr, engine);
       }
+      return coefficientList(arg1, expr, list, engine);
+    }
+
+    /**
+     * The coefficient list of the expression <code>expr</code>, which is expanded in the variables
+     * <code>list</code>.
+     *
+     * @param arg1 the original expression for the messages
+     */
+    private static @AllowNIL IExpr coefficientList(IExpr arg1, IExpr expr, IAST list,
+        EvalEngine engine) {
       if (hasDegreeBeyondListSize(expr, list)) {
         // a coefficient list of degree 10^30 has no room in memory
         // Exponent is out of bounds for function `1`.
@@ -1365,6 +1390,105 @@ public class PolynomialFunctions {
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_3;
     }
+  }
+
+  /** The number of the expansions {@link #expandInVariables(IExpr, IAST, EvalEngine)} tries. */
+  private static final int MAX_EXPANSIONS = 10;
+
+  /**
+   * Expand <code>expr</code> with respect to the <code>variables</code>. The parts which are free
+   * of them keep their form: they are coefficients, like <code>(a+b)^2</code> in
+   * <code>(a+b)^2*x</code>.
+   *
+   * <p>
+   * For the variable <code>x^2</code> everything with an <code>x</code> is expanded, because
+   * <code>(1+x)^2</code> has a term <code>x^2</code>, and for <code>E^(2*x)</code> every power of
+   * <code>E</code> with an <code>x</code> in its exponent. The exponents of the powers of a variable
+   * are expanded too: <code>x^(2*(n+1))</code> is <code>x^(2+2*n)</code>.
+   */
+  private static IExpr expandInVariables(IExpr expr, IAST variables, EvalEngine engine) {
+    if (!expr.isAST()) {
+      return expr;
+    }
+    if (variables.exists(v -> v.isTimes() || v.isPlus() || v.isNumericFunction(true))) {
+      // a product or a number may appear in any part of the expanded expression
+      return F.evalExpandAll(expr, engine);
+    }
+    final IASTAppendable kernels = F.ListAlloc(variables.argSize());
+    final IASTAppendable exponentials = F.ListAlloc(variables.argSize());
+    for (IExpr variable : variables) {
+      if (!variable.isPower()) {
+        kernels.append(variable);
+      } else if (variable.base().isNumericFunction(true)) {
+        exponentials.append(variable);
+      } else {
+        kernels.append(variable.base());
+      }
+    }
+    final Predicate<IExpr> isExponential = x -> x.isPower() && exponentials.exists(
+        v -> v.base().equals(x.base()) && haveCommonVariable(v.exponent(), x.exponent()));
+    final Predicate<IExpr> isVariable = x -> kernels.indexOf(x) > 0 || isExponential.test(x);
+    IExpr result = expr;
+    for (int i = 0; i < MAX_EXPANSIONS && result.isAST(); i++) {
+      engine.checkTimeLimit();
+      IExpr expanded = engine.evaluate(
+          AlgebraUtil.expandAll((IAST) result, isVariable, true, true, false, engine)
+              .orElse(result));
+      IExpr exponents = expandExponents(expanded,
+          x -> x.isPower() && (kernels.indexOf(x.base()) > 0 || isExponential.test(x)), engine);
+      if (exponents.isPresent()) {
+        expanded = engine.evaluate(exponents);
+      }
+      if (expanded.equals(result)) {
+        break;
+      }
+      result = expanded;
+      if (result.isFree(x -> isProductWithSum(x, isVariable), false)) {
+        break;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Expand the exponents of the powers in <code>expr</code> for which <code>isPower</code> is true.
+   *
+   * @return {@link F#NIL} if no exponent changes
+   */
+  private static @AllowNIL IExpr expandExponents(IExpr expr, Predicate<IExpr> isPower,
+      EvalEngine engine) {
+    return expr.replaceAll(x -> {
+      if (isPower.test(x) && x.exponent().isAST()) {
+        IExpr exponent = F.evalExpandAll(x.exponent(), engine);
+        return exponent.equals(x.exponent()) ? F.NIL : F.Power(x.base(), exponent);
+      }
+      return F.NIL;
+    });
+  }
+
+  /**
+   * Test if <code>expr</code> is a product with a sum which contains a variable, like
+   * <code>x*(a/x+b/x)</code>: one expansion of <code>(a+b)*x*(1+1/x)</code> leaves it.
+   */
+  private static boolean isProductWithSum(IExpr expr, Predicate<IExpr> isVariable) {
+    return expr.isTimes()
+        && ((IAST) expr).exists(factor -> factor.isPlus() && !factor.isFree(isVariable, true));
+  }
+
+  private static boolean haveCommonVariable(IExpr expr1, IExpr expr2) {
+    IAST variables = new VariablesSet(expr1).getVarList();
+    return !expr2.isFree(x -> variables.indexOf(x) > 0, true);
+  }
+
+  /**
+   * Test if a coefficient, or one in a list of coefficients, is a sum which is <code>0</code> after
+   * its expansion, like <code>(a+b)^2-a^2-2*a*b-b^2</code>.
+   */
+  private static boolean isHiddenZero(IExpr coefficient, EvalEngine engine) {
+    if (coefficient.isList()) {
+      return ((IAST) coefficient).exists(x -> isHiddenZero(x, engine));
+    }
+    return coefficient.isPlus() && F.evalExpandAll(coefficient, engine).isZero();
   }
 
   /**

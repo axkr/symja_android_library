@@ -4301,8 +4301,8 @@ public class SeriesFunctions {
      *
      * @return {@link F#NIL} if the computation takes too long
      */
-    private static @AllowNIL IExpr truncatedPolynomialCoefficient(IExpr polynomial, IExpr x,
-        long n, EvalEngine engine) {
+    public static @AllowNIL IExpr truncatedPolynomialCoefficient(IExpr polynomial, IExpr x, long n,
+        EvalEngine engine) {
       final java.util.Map<IExpr, IExpr> opaque = new HashMap<IExpr, IExpr>();
       final java.util.Map<IExpr, IExpr> back = new HashMap<IExpr, IExpr>();
       IExpr replaced = polynomial.replaceAll(e -> {

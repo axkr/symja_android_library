@@ -5092,15 +5092,8 @@ public class Algebra {
             GenPolynomial<BigRational> poly = polyList.get(0);
             for (int i = 1; i < polyList.size(); i++) {
               GenPolynomial<BigRational> temp = polyList.get(i);
-              GenPolynomial<BigRational> gcd = univariateGCD(jas, poly, temp, engine);
-              if (gcd == null) {
-                if (!poly.isZERO() && !temp.isZERO()) {
-                  checkDenseDegree(poly);
-                  checkDenseDegree(temp);
-                }
-                gcd = factory.gcd(poly, temp);
-              }
-              poly = gcd;
+              poly = poly.isZERO() || temp.isZERO() ? factory.gcd(poly, temp)
+                  : integerGCD(jas, poly, temp, engine);
             }
             polyExpr = jas.rationalPoly2Expr(poly, false);
             if (exprList.argSize() == 0) {
@@ -5126,24 +5119,28 @@ public class Algebra {
     }
 
     /**
-     * The GCD of two polynomials in one variable with rational coefficients: the GCD of the
-     * contents times the GCD of the primitive parts over the integers.
+     * The GCD of two polynomials with rational coefficients, not zero: the GCD of the contents
+     * times the GCD of the primitive parts over the integers. The modular algorithms for the
+     * integers avoid the large coefficients of the remainder sequences over the rational numbers.
      *
-     * @return <code>null</code> if they are no such polynomials
+     * @throws ArithmeticException if a degree is too large for the GCD algorithms
      */
     @SuppressWarnings("unchecked")
-    private static GenPolynomial<BigRational> univariateGCD(JASConvert<BigRational> jas,
+    private static GenPolynomial<BigRational> integerGCD(JASConvert<BigRational> jas,
         GenPolynomial<BigRational> p, GenPolynomial<BigRational> q, EvalEngine engine) {
-      if (p.ring.nvar != 1 || p.isZERO() || q.isZERO()) {
-        return null;
-      }
       Object[] terms1 = jas.factorTerms(p);
       Object[] terms2 = jas.factorTerms(q);
-      GenPolynomial<edu.jas.arith.BigInteger> gcd = UnivariateModularGCD.gcd(
-          (GenPolynomial<edu.jas.arith.BigInteger>) terms1[2],
-          (GenPolynomial<edu.jas.arith.BigInteger>) terms2[2], engine);
+      GenPolynomial<edu.jas.arith.BigInteger> primitive1 =
+          (GenPolynomial<edu.jas.arith.BigInteger>) terms1[2];
+      GenPolynomial<edu.jas.arith.BigInteger> primitive2 =
+          (GenPolynomial<edu.jas.arith.BigInteger>) terms2[2];
+      GenPolynomial<edu.jas.arith.BigInteger> gcd =
+          p.ring.nvar == 1 ? UnivariateModularGCD.gcd(primitive1, primitive2, engine) : null;
       if (gcd == null) {
-        return null;
+        checkDenseDegree(p);
+        checkDenseDegree(q);
+        gcd = GCDFactory.getImplementation(edu.jas.arith.BigInteger.ONE)
+            .gcd(primitive1, primitive2).abs();
       }
       java.math.BigInteger numerator =
           ((java.math.BigInteger) terms1[0]).gcd((java.math.BigInteger) terms2[0]);

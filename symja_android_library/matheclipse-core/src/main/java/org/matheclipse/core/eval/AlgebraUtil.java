@@ -1760,14 +1760,10 @@ public class AlgebraUtil {
       if (p2 == null) {
         return Optional.empty();
       }
-      GreatestCommonDivisor<Complex<BigRational>> engine;
-      engine = GCDFactory.getImplementation(cfac);
-      GenPolynomial<Complex<BigRational>> gcd;
-      // if (numeratorPolynomial.isSymbol()||denominatorPolynomial.isSymbol() ) {
-      // gcd = jas.expr2IExprJAS(F.C1);
-      // }else {
-      gcd = engine.gcd(p1, p2);
-      // }
+      GenPolynomial<Complex<BigRational>> gcd = realCoefficientGCD(p1, p2, cfac);
+      if (gcd == null) {
+        gcd = GCDFactory.getImplementation(cfac).gcd(p1, p2);
+      }
       IExpr[] result = new IExpr[3];
       if (gcd.isONE()) {
         return Optional.empty();
@@ -1827,6 +1823,53 @@ public class AlgebraUtil {
     for (Map.Entry<ExpVector, BigInteger> term : gcd.getMap().entrySet()) {
       // the quotients by this multiple of the gcd have integer coefficients
       result.doPutToMap(term.getKey(), F.fraction(term.getValue().val, lcm).normalize());
+    }
+    return result;
+  }
+
+  /**
+   * The same as {@link #rationalCoefficientGCD(GenPolynomial, GenPolynomial)} for polynomials over
+   * the complex rational numbers all of whose coefficients are real.
+   *
+   * @return <code>null</code> if a coefficient isn't real or the polynomials have only one variable
+   */
+  private static GenPolynomial<Complex<BigRational>> realCoefficientGCD(
+      GenPolynomial<Complex<BigRational>> p1, GenPolynomial<Complex<BigRational>> p2,
+      ComplexRing<BigRational> complexRing) {
+    if (p1.ring.nvar < 2 || p1.isZERO() || p2.isZERO()) {
+      return null;
+    }
+    java.math.BigInteger lcm = java.math.BigInteger.ONE;
+    for (GenPolynomial<Complex<BigRational>> p : List.of(p1, p2)) {
+      for (Complex<BigRational> coefficient : p.getMap().values()) {
+        if (!coefficient.getIm().isZERO()) {
+          return null;
+        }
+        java.math.BigInteger den = coefficient.getRe().denominator();
+        lcm = lcm.multiply(den.divide(lcm.gcd(den)));
+      }
+    }
+    GenPolynomialRing<BigInteger> ring =
+        new GenPolynomialRing<BigInteger>(BigInteger.ONE, p1.ring.nvar, p1.ring.tord);
+    GenPolynomial<BigInteger> gcd = GCDFactory.getImplementation(BigInteger.ONE)
+        .gcd(realTimesInteger(p1, lcm, ring), realTimesInteger(p2, lcm, ring)).abs();
+    BigInteger denominator = new BigInteger(lcm);
+    GenPolynomial<Complex<BigRational>> result = new GenPolynomial<>(p1.ring);
+    for (Map.Entry<ExpVector, BigInteger> term : gcd.getMap().entrySet()) {
+      result.doPutToMap(term.getKey(),
+          new Complex<BigRational>(complexRing, new BigRational(term.getValue(), denominator)));
+    }
+    return result;
+  }
+
+  /** The integer polynomial <code>lcm*p</code> of the real parts of the coefficients. */
+  private static GenPolynomial<BigInteger> realTimesInteger(GenPolynomial<Complex<BigRational>> p,
+      java.math.BigInteger lcm, GenPolynomialRing<BigInteger> ring) {
+    GenPolynomial<BigInteger> result = new GenPolynomial<BigInteger>(ring);
+    for (Map.Entry<ExpVector, Complex<BigRational>> term : p.getMap().entrySet()) {
+      BigRational coefficient = term.getValue().getRe();
+      result.doPutToMap(term.getKey(), new BigInteger(
+          coefficient.numerator().multiply(lcm.divide(coefficient.denominator()))));
     }
     return result;
   }

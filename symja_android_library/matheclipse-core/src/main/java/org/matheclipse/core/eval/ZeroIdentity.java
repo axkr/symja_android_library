@@ -30,6 +30,7 @@ import org.matheclipse.core.interfaces.ISymbol;
  * their signs;</li>
  * <li>a sum of <code>ArcTanh</code> terms with arguments in <code>(-1,1)</code> under
  * assumptions, by the addition theorem of <code>Tanh</code>;</li>
+ * <li>quotients which cancel after the expansion of their numerators;</li>
  * <li>hyperbolic and trigonometric functions of <code>k*x + c</code> with a constant
  * <code>c</code>, by exponentials with the exact value of <code>E^c</code>.</li>
  * </ul>
@@ -72,11 +73,62 @@ public final class ZeroIdentity {
           return true;
         }
       }
-      return constantPhases(sum, engine) || logarithmicPowers(sum, engine);
+      return cancellingQuotients(sum, engine) || constantPhases(sum, engine)
+          || logarithmicPowers(sum, engine);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return false;
     }
+  }
+
+  /** The number of terms up to which {@link #cancellingQuotients(IAST, EvalEngine)} expands. */
+  private static final long MAX_EXPANDED_TERMS = 1000L;
+
+  /**
+   * Quotients which cancel as soon as their numerators are expanded:
+   * <code>(a-b)/(1+(a+c)^2)+(b-a)/(1+(a+c)^2)</code>. The rewrites of <code>Simplify</code> may
+   * change the denominator of only one of them, <code>E^(-x)</code> to
+   * <code>Cosh(x)-Sinh(x)</code>, and don't see it afterwards. The numbers have to be exact, a
+   * remainder of the rounding is no proof.
+   */
+  private static boolean cancellingQuotients(IAST sum, EvalEngine engine) {
+    if (sum.isFree(x -> x.isPower() && x.exponent().isNegativeResult(), false)
+        || !sum.isFree(x -> x.isInexactNumber(), false)) {
+      return false;
+    }
+    long terms = 0L;
+    for (IExpr summand : sum) {
+      terms += expandedTerms(summand);
+      if (terms > MAX_EXPANDED_TERMS) {
+        return false;
+      }
+    }
+    return engine.evaluate(F.Expand(sum)).isZero();
+  }
+
+  /** An upper bound for the number of the terms of the expanded product. */
+  private static long expandedTerms(IExpr factor) {
+    if (factor.isPlus()) {
+      return factor.argSize();
+    }
+    if (factor.isTimes()) {
+      long terms = 1L;
+      for (IExpr x : (IAST) factor) {
+        terms *= expandedTerms(x);
+        if (terms > MAX_EXPANDED_TERMS) {
+          break;
+        }
+      }
+      return terms;
+    }
+    if (factor.isPower() && factor.base().isPlus()) {
+      int n = factor.exponent().toIntDefault();
+      if (n > 1) {
+        double terms = Math.pow(factor.base().argSize(), n);
+        return terms > MAX_EXPANDED_TERMS ? MAX_EXPANDED_TERMS + 1L : (long) terms;
+      }
+    }
+    return 1L;
   }
 
   /**
