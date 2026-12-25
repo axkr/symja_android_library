@@ -264,11 +264,19 @@ public class FilterFunctions {
                 F.List(F.stringx("\"with dimension other than 1 or 2\"")), engine);
           }
           if (isValid(list)) {
-            final int radius = ast.arg2().toMachineInt();
-            if (radius >= 0) {
+            // one radius for all levels or a list with one for each of them; the sign doesn't matter
+            final IExpr radii = ast.arg2();
+            if (radii.isList() && radii.argSize() != dims.size()) {
+              // The arguments `1` and `2` have incorrect dimensions.
+              return Errors.printMessage(ast.topHead(), "ndims", F.list(list, radii), engine);
+            }
+            final int radius = radius(radii.isList() ? radii.first() : radii);
+            final int columnRadius =
+                radii.isList() && dims.size() == 2 ? radius(radii.second()) : radius;
+            if (radius >= 0 && columnRadius >= 0) {
               return dims.size() == 1 ? filterHead(list, radius, filterHead(), engine)
-                  : filterMatrix(list, dims.getInt(0), dims.getInt(1), radius, filterHead(),
-                      engine);
+                  : filterMatrix(list, dims.getInt(0), dims.getInt(1), radius, columnRadius,
+                      filterHead(), engine);
             }
           }
         }
@@ -279,33 +287,40 @@ public class FilterFunctions {
       return F.NIL;
     }
 
+    /** The absolute value of an integer, or a negative number if it isn't a machine integer. */
+    private static int radius(IExpr expr) {
+      return expr.isInteger() ? Math.abs(expr.toIntDefault()) : expr.toMachineInt();
+    }
+
     private static IExpr filterHead(IAST list, final int radius, IExpr filterHead,
         EvalEngine engine) {
       final IASTMutable result = list.copy();
       final int size = list.size();
-      list.forEach((x, i) -> result.set(i, engine.evaluate( //
-          F.unaryAST1( //
-              filterHead, //
-              list.slice(Math.max(1, i - radius), Math.min(size, i + radius + 1)) //
-          ))));
+      list.forEach((x, i) -> {
+        engine.checkTimeLimit();
+        result.set(i, engine.evaluate(F.unaryAST1(filterHead,
+            list.slice(Math.max(1, i - radius), Math.min(size, i + radius + 1)))));
+      });
       return result;
     }
 
     /**
      * The filter of a matrix: <code>filterHead</code> applied to the
-     * <code>(2*radius+1) x (2*radius+1)</code> block around every element, which is smaller at the
-     * border like the range of the list filter.
+     * <code>(2*radius+1) x (2*columnRadius+1)</code> block around every element, which is smaller at
+     * the border like the range of the list filter.
      */
     private static IExpr filterMatrix(IAST matrix, int rows, int columns, final int radius,
-        IExpr filterHead, EvalEngine engine) {
+        final int columnRadius, IExpr filterHead, EvalEngine engine) {
       final IASTAppendable result = F.ListAlloc(rows);
       for (int i = 1; i <= rows; i++) {
         final IASTAppendable resultRow = F.ListAlloc(columns);
         for (int j = 1; j <= columns; j++) {
-          final IASTAppendable block = F.ListAlloc((2 * radius + 1) * (2 * radius + 1));
+          engine.checkTimeLimit();
+          final IASTAppendable block = F.ListAlloc();
           for (int k = Math.max(1, i - radius); k <= Math.min(rows, i + radius); k++) {
             final IAST row = (IAST) matrix.get(k);
-            for (int l = Math.max(1, j - radius); l <= Math.min(columns, j + radius); l++) {
+            for (int l = Math.max(1, j - columnRadius); l <= Math.min(columns,
+                j + columnRadius); l++) {
               block.append(row.get(l));
             }
           }

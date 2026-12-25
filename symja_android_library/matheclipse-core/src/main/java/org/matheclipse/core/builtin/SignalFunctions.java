@@ -5,12 +5,15 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISymbol;
 
 /**
  * The discrete Hadamard and Hilbert transforms and the filters of signals: the windowed-sinc
@@ -55,7 +58,33 @@ public final class SignalFunctions {
     return list.isMatrix(false) != null && list.arg1().argSize() > 0 ? list : null;
   }
 
-  /** Apply a transform of vectors to a vector, or to the rows and then the columns of a matrix. */
+  /** The dimensions of a non-empty rectangular array of any rank, or {@code null}. */
+  private static int[] arrayDimensions(IExpr data) {
+    int rank = 0;
+    for (IExpr x = data; x.isList(); x = x.first()) {
+      if (x.argSize() == 0) {
+        return null;
+      }
+      rank++;
+    }
+    int[] dims = new int[rank];
+    IExpr x = data;
+    for (int i = 0; i < rank; i++) {
+      dims[i] = x.argSize();
+      x = x.first();
+    }
+    return rank > 0 && isArray(data, dims, 0) ? dims : null;
+  }
+
+  private static boolean isArray(IExpr expr, int[] dims, int level) {
+    if (level == dims.length) {
+      return !expr.isList();
+    }
+    return expr.isList() && expr.argSize() == dims[level]
+        && ((IAST) expr).forAll(x -> isArray(x, dims, level + 1));
+  }
+
+  /** Apply a transform of vectors along every level of an array, along the last one first. */
   private static @AllowNIL IAST separable(IAST array, java.util.function.Function<IAST, IAST> f,
       EvalEngine engine) {
     if (!array.arg1().isList()) {
@@ -63,20 +92,29 @@ public final class SignalFunctions {
     }
     IASTAppendable rows = F.ListAlloc(array.argSize());
     for (IExpr row : array) {
-      IAST transformed = f.apply((IAST) row);
+      IAST transformed = separable((IAST) row, f, engine);
       if (transformed.isNIL()) {
         return F.NIL;
       }
       rows.append(transformed);
       engine.checkTimeLimit();
     }
-    IASTAppendable columns = F.ListAlloc(rows.arg1().argSize());
-    for (int j = 1; j <= rows.arg1().argSize(); j++) {
-      IASTAppendable column = F.ListAlloc(rows.argSize());
-      for (IExpr row : rows) {
+    return firstLevel(rows, f, engine);
+  }
+
+  /** Apply a transform of vectors along the first level of an array. */
+  private static @AllowNIL IAST firstLevel(IAST array, java.util.function.Function<IAST, IAST> f,
+      EvalEngine engine) {
+    if (!array.arg1().isList()) {
+      return f.apply(array);
+    }
+    IASTAppendable columns = F.ListAlloc(array.arg1().argSize());
+    for (int j = 1; j <= array.arg1().argSize(); j++) {
+      IASTAppendable column = F.ListAlloc(array.argSize());
+      for (IExpr row : array) {
         column.append(((IAST) row).get(j));
       }
-      IAST transformed = f.apply(column);
+      IAST transformed = firstLevel(column, f, engine);
       if (transformed.isNIL()) {
         return F.NIL;
       }
@@ -291,11 +329,18 @@ public final class SignalFunctions {
    * The finite impulse response filters <code>LowpassFilter(data, w, n)</code>,
    * <code>HighpassFilter</code>, <code>BandpassFilter(data, {w1, w2}, n)</code> and
    * <code>BandstopFilter</code> with cutoff frequencies in radians per sample (divided by the
-   * option <code>SampleRate</code>). The kernel of the length <code>n</code> (by default the
-   * length of the data, for a matrix the number of its rows) is the ideal response times the exact Hamming window; the lowpass kernel is
-   * normalized to the sum 1. The ends of the data are repeated.
+   * option <code>SampleRate</code>). The kernel of the length <code>n</code> is the ideal response
+   * times a window, by default the exact Hamming window; the lowpass kernel is normalized to the sum
+   * 1. A fourth argument is the window, a function which is sampled from <code>-1/2</code> to
+   * <code>1/2</code> or the list of its <code>n</code> values.
+   *
+   * <p>
+   * The default length <code>2*h + 1</code> follows from the distance of the cutoff frequencies from
+   * <code>0</code>, <code>Pi</code> and each other, but isn't more than the length of the data, for a
+   * matrix the number of its rows. The ends of the data are repeated unless the option
+   * <code>Padding</code> says otherwise.
    */
-  private static final class FrequencyFilter extends AbstractFunctionEvaluator {
+  private static final class FrequencyFilter extends AbstractFunctionOptionEvaluator {
     /** Whether frequencies inside of the band <code>{w1, w2}</code> are given. */
     private final boolean band;
     /** Whether the filter removes the frequencies of the ideal lowpass or band. */
@@ -311,26 +356,98 @@ public final class SignalFunctions {
           && (!expr.isAST() || ((IAST) expr).forAll(e -> isExact(e)));
     }
 
+    /**
+     * The precision of the arguments if they contain numbers of an arbitrary precision and no
+     * machine numbers, otherwise <code>0</code>.
+     */
+    private static long precision(IExpr arguments, EvalEngine engine) {
+      if (arguments.has(x -> x.isMachineNumber(), false)
+          || !arguments.has(x -> x.isInexactNumber(), false)) {
+        return 0L;
+      }
+      double precision = engine.evaluate(F.unaryAST1(S.Precision, arguments)).evalfNaN();
+      return precision > 0.0 && Double.isFinite(precision) ? (long) Math.ceil(precision) : 0L;
+    }
+
     private static IExpr cutoff(IExpr frequency, double value, IExpr rate) {
       return value >= Math.PI ? S.Pi : EvalEngine.get().evaluate(F.Divide(frequency, rate));
     }
 
-    /** The kernel of exact numbers, see {@link #kernel(int, double, double)}. */
-    private IExpr[] exactKernel(int n, IExpr low, IExpr high, EvalEngine engine) {
+    /**
+     * The length of the kernel which resolves the narrowest distance <code>d</code> of the cutoffs
+     * from <code>0</code>, <code>Pi</code> and each other: <code>2*h + 1</code> with the even or
+     * rounded down half length <code>h</code> next to <code>Pi/d</code>.
+     */
+    private int defaultLength(double low, double high, int length) {
+      double distance = band ? Math.min(Math.min(low, Math.PI - high), high - low)
+          : Math.min(high, Math.PI - high);
+      if (!band && !inverted && high >= Math.PI) {
+        // nothing is removed
+        return 1;
+      }
+      double ratio = Math.PI / distance;
+      if (!(distance > 0.0) || ratio > length) {
+        return length;
+      }
+      double half = Math.rint(ratio);
+      if (half % 2.0 != 0.0 && ratio >= half) {
+        half++;
+      }
+      return (int) Math.min(length, 2.0 * Math.max(1.0, half) + 1.0);
+    }
+
+    /**
+     * The values of a window, a function or a list of <code>n</code> values, at the <code>n</code>
+     * points from <code>-1/2</code> to <code>1/2</code>.
+     *
+     * @return <code>null</code> if these aren't numbers
+     */
+    private static IExpr[] windowValues(IExpr window, int n, EvalEngine engine) {
+      if (window.isList() && window.argSize() != n) {
+        return null;
+      }
+      IExpr[] values = new IExpr[n];
+      for (int j = 0; j < n; j++) {
+        values[j] = window.isList() ? window.getAt(j + 1)
+            : engine.evaluate(F.unaryAST1(window,
+                n <= 1 ? F.C0 : F.QQ(2L * j - (n - 1), 2L * (n - 1))));
+        if (!Double.isFinite(values[j].evalfNaN())) {
+          return null;
+        }
+        engine.checkTimeLimit();
+      }
+      return values;
+    }
+
+    /** The exact Hamming window at the position <code>j</code> of <code>n</code>. */
+    private static IExpr hamming(int n, int j) {
+      return n <= 1 ? F.C1
+          : F.Subtract(F.QQ(25, 46),
+              F.Times(F.QQ(21, 46), F.Cos(F.Times(F.QQ(2L * j, n - 1), S.Pi))));
+    }
+
+    /**
+     * The kernel of exact numbers or, for a <code>precision</code> greater than <code>0</code>, with
+     * some digits more than it, see {@link #kernel(int, double, double, IExpr[])}.
+     */
+    private IExpr[] exactKernel(int n, IExpr low, IExpr high, IExpr[] windowValues,
+        long precision, EvalEngine engine) {
       IExpr[] kernel = new IExpr[n];
       IASTAppendable sum = F.PlusAlloc(n);
       for (int j = 0; j < n; j++) {
         IExpr t = F.QQ(2L * j - (n - 1), 2);
-        IExpr window = n <= 1 ? F.C1
-            : F.Subtract(F.QQ(25, 46),
-                F.Times(F.QQ(21, 46), F.Cos(F.Times(F.QQ(2L * j, n - 1), S.Pi))));
+        IExpr window = windowValues == null ? hamming(n, j) : windowValues[j];
         IExpr ideal = 2 * j == n - 1 ? F.Divide(F.Subtract(high, low), S.Pi)
             : F.Divide(F.Subtract(F.Sin(F.Times(high, t)), F.Sin(F.Times(low, t))),
                 F.Times(S.Pi, t));
         if (inverted) {
-          ideal = F.Subtract(2 * j == n - 1 ? F.C1 : F.C0, ideal);
+          // the response of all frequencies, which is no unit impulse between two samples
+          IExpr all = 2 * j == n - 1 ? F.C1
+              : F.Divide(F.Sin(F.Times(S.Pi, t)), F.Times(S.Pi, t));
+          ideal = F.Subtract(all, ideal);
         }
-        kernel[j] = engine.evaluate(F.Times(window, ideal));
+        IExpr value = F.Times(window, ideal);
+        kernel[j] = engine.evaluate(precision > 0L ? F.N(value, precision + 5L) : value);
         sum.append(kernel[j]);
         engine.checkTimeLimit();
       }
@@ -345,17 +462,21 @@ public final class SignalFunctions {
       return kernel;
     }
 
-    private double[] kernel(int n, double low, double high) {
+    private double[] kernel(int n, double low, double high, IExpr[] windowValues) {
       double[] kernel = new double[n];
       double sum = 0.0;
       for (int j = 0; j < n; j++) {
         double t = j - (n - 1) / 2.0;
-        double window = n <= 1 ? 1.0
+        double window = windowValues != null ? windowValues[j].evalfNaN() : n <= 1 ? 1.0
             : 25.0 / 46.0 - 21.0 / 46.0 * Math.cos(2.0 * Math.PI * j / (n - 1.0));
         double ideal = t == 0.0 ? (high - low) / Math.PI
             : (Math.sin(high * t) - Math.sin(low * t)) / (Math.PI * t);
         if (inverted) {
-          ideal = (t == 0.0 ? 1.0 : 0.0) - ideal;
+          // Sin(Pi*t) is 0 at the integers and 1 or -1 halfway between them
+          double all = t == 0.0 ? 1.0
+              : (n & 1) == 1 ? 0.0
+                  : (Math.floorMod((long) Math.floor(t), 2L) == 0 ? 1.0 : -1.0) / (Math.PI * t);
+          ideal = all - ideal;
         }
         kernel[j] = window * ideal;
         sum += kernel[j];
@@ -369,20 +490,20 @@ public final class SignalFunctions {
     }
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      double rate = 1.0;
-      IExpr rateExpr = F.C1;
+    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
+        final EvalEngine engine, IAST originalAST) {
+      final IExpr rateExpr = options[1] == S.Automatic ? F.C1 : options[1];
+      final double rate = rateExpr.evalfNaN();
+      final SamplePadding padding = SamplePadding.of(options[0]);
       int order = 0;
-      for (int i = 3; i <= ast.argSize(); i++) {
-        IExpr argument = ast.get(i);
-        if (argument.isRuleAST() && argument.first() == S.SampleRate) {
-          rateExpr = argument.second();
-          rate = rateExpr.evalfNaN();
-        } else if (i == 3 && argument.toIntDefault(0) > 0) {
-          order = argument.toIntDefault();
-        } else {
+      if (argSize >= 3 && ast.arg3() != S.Automatic) {
+        order = ast.arg3().toIntDefault(0);
+        if (order <= 0) {
           return F.NIL;
         }
+      }
+      if (padding == null) {
+        return F.NIL;
       }
       IExpr frequencies = ast.arg2();
       if (band != frequencies.isList2()) {
@@ -390,8 +511,9 @@ public final class SignalFunctions {
       }
       double low = band ? frequencies.first().evalfNaN() / rate : 0.0;
       double high = (band ? frequencies.second() : frequencies).evalfNaN() / rate;
-      IAST data = array(ast.arg1());
-      if (data == null || !(rate > 0.0) || !Double.isFinite(low) || !Double.isFinite(high)) {
+      final IExpr input = ast.arg1().normal(false);
+      final int[] dims = arrayDimensions(input);
+      if (dims == null || !(rate > 0.0) || !Double.isFinite(low) || !Double.isFinite(high)) {
         return F.NIL;
       }
       if (low < 0.0 || high < 0.0) {
@@ -403,43 +525,92 @@ public final class SignalFunctions {
       IExpr exactHigh = cutoff(band ? frequencies.second() : frequencies, high, rateExpr);
       final double lowCut = Math.min(low, Math.PI);
       final double highCut = Math.min(high, Math.PI);
-      boolean exact = isExact(frequencies) && isExact(rateExpr) && isExact(data);
-      // the default kernel length is that of the data, for a matrix the number of its rows
-      final int n = order > 0 ? order : data.argSize();
-      boolean matrix = data.arg1().isList();
-      long values = matrix ? (long) data.argSize() * data.arg1().argSize() : data.argSize();
+      final IAST data = (IAST) input;
+      final int levels = dims.length;
+      // the default kernel isn't longer than any level of the data
+      final int shortest = java.util.Arrays.stream(dims).min().getAsInt();
+      final int n = order > 0 ? order : defaultLength(lowCut, highCut, shortest);
+      IExpr[] window = null;
+      if (argSize >= 4 && ast.arg4() != S.Automatic) {
+        if (n > MAX_PRODUCTS) {
+          return F.NIL;
+        }
+        if (ast.arg4().isList() && ast.arg4().argSize() != n) {
+          // The window size `1` and filter length `2` do not match.
+          return Errors.printMessage(ast.topHead(), "winsize",
+              F.list(F.ZZ(ast.arg4().argSize()), F.ZZ(n)), engine);
+        }
+        window = windowValues(ast.arg4(), n, engine);
+        if (window == null) {
+          return F.NIL;
+        }
+      }
+      if (padding.isNone() && n > shortest) {
+        // no output is inside of the data
+        return withoutElements(dims, 0, n);
+      }
+      boolean exact = isExact(frequencies) && isExact(rateExpr) && isExact(data)
+          && isExact(padding.constant())
+          && (window == null || java.util.Arrays.stream(window).allMatch(w -> isExact(w)));
+      long values = 1L;
+      for (int dim : dims) {
+        values *= dim;
+      }
       // an exact coefficient of the normalized lowpass kernel contains the sum of all of them
       double width = (double) n * (!band && !inverted ? n + 1.0 : 1.0);
-      // the second pass over a matrix multiplies the sums of the first one
-      if (exact && values * width * (matrix ? width : 1.0) <= MAX_EXACT_SIZE) {
-        IExpr[] kernel = exactKernel(n, exactLow, exactHigh, engine);
+      // a pass along the next level multiplies the sums of the last one
+      final double size = values * Math.pow(width, levels);
+      final long precision = exact || (double) values * n > MAX_EXACT_SIZE ? 0L
+          : precision(F.List(data, frequencies, rateExpr, padding.constant().orElse(F.C0),
+              window == null ? F.CEmptyList : F.List(window)), engine);
+      if ((exact && size <= MAX_EXACT_SIZE) || precision > 0L) {
+        IExpr[] kernel = exactKernel(n, exactLow, exactHigh, window, precision, engine);
         double[] none = null;
-        return separable(data, vector -> convolve(vector, n, j -> kernel[j], none, engine),
+        return separable(data, vector -> convolve(vector, n, j -> kernel[j], none, padding, engine),
             engine);
       }
       boolean numeric = isNumeric(data);
-      double products = (double) values * n * (matrix ? (numeric ? 2.0 : n) : 1.0);
+      double products = (double) values * n * (numeric ? levels : Math.pow(n, levels - 1.0));
       if (products > (numeric ? MAX_PRODUCTS : MAX_SYMBOLIC_PRODUCTS)) {
         // A filter of length `1` is too long for `2` values.
         return Errors.printMessage(ast.topHead(), "filterlen",
             F.list(F.ZZ(n), F.ZZ(values)), engine);
       }
-      double[] kernel = kernel(n, lowCut, highCut);
+      double[] kernel = kernel(n, lowCut, highCut, window);
       return separable(data,
-          vector -> convolve(vector, n, j -> F.num(kernel[j]), kernel, engine), engine);
+          vector -> convolve(vector, n, j -> F.num(kernel[j]), kernel, padding, engine), engine);
     }
 
-    /** Whether all values of a vector or a matrix are real numbers. */
+    /** Whether all values of an array are real numbers. */
     private static boolean isNumeric(IAST data) {
       if (!data.arg1().isList()) {
         return ClosedFormDistributions.doubles(data) != null;
       }
-      return data.forAll(row -> ClosedFormDistributions.doubles(row) != null);
+      return data.forAll(row -> isNumeric((IAST) row));
+    }
+
+    /**
+     * The array of the sums of <code>n</code> elements inside of an array which is shorter than
+     * <code>n</code> in one of its levels.
+     */
+    private static IAST withoutElements(int[] dims, int level, int n) {
+      final int length = Math.max(0, dims[level] - n + 1);
+      IASTAppendable result = F.ListAlloc(length);
+      for (int i = 0; i < length; i++) {
+        result.append(withoutElements(dims, level + 1, n));
+      }
+      return result;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_INFINITY;
+      return ARGS_2_4;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, new IBuiltInSymbol[] {S.Padding, S.SampleRate},
+          new IExpr[] {S.Automatic, S.Automatic});
     }
 
     @Override
@@ -449,27 +620,33 @@ public final class SignalFunctions {
   }
 
   /**
-   * The sums <code>Sum(kernel(j)*data(m+j-Floor(n/2)))</code> with the ends of the data repeated,
-   * in machine numbers for real data and symbolically otherwise.
+   * The sums <code>Sum(kernel(j)*data(m+j-Floor(n/2)))</code> with the values of
+   * <code>padding</code> beyond the ends of the data, in machine numbers for real data and
+   * symbolically otherwise.
    */
   private static IAST convolve(IAST data, int n, IntFunction<IExpr> coefficient, double[] kernel,
-      EvalEngine engine) {
+      SamplePadding padding, EvalEngine engine) {
     int length = data.argSize();
+    // without padding only the sums inside of the data
+    int first = padding.isNone() ? n / 2 : 0;
+    int last = padding.isNone() ? length - n + n / 2 : length - 1;
+    double constant = padding.constant().isPresent() ? padding.constant().evalfNaN() : 0.0;
     // without a kernel of machine numbers the sums are exact or symbolic
-    double[] values = kernel == null ? null : ClosedFormDistributions.doubles(data);
+    double[] values = kernel == null || Double.isNaN(constant) ? null
+        : ClosedFormDistributions.doubles(data);
     IASTAppendable result = F.ListAlloc(length);
-    for (int m = 0; m < length; m++) {
+    for (int m = first; m <= last; m++) {
       if (values != null) {
         double sum = 0.0;
         for (int j = 0; j < n; j++) {
-          sum += kernel[j] * values[Math.min(Math.max(m + j - n / 2, 0), length - 1)];
+          int index = padding.index(m + j - n / 2, length);
+          sum += kernel[j] * (index < 0 ? constant : values[index]);
         }
         result.append(F.num(sum));
       } else {
         IASTAppendable sum = F.PlusAlloc(n);
         for (int j = 0; j < n; j++) {
-          sum.append(F.Times(coefficient.apply(j),
-              data.get(Math.min(Math.max(m + j - n / 2, 0), length - 1) + 1)));
+          sum.append(F.Times(coefficient.apply(j), padding.value(data, m + j - n / 2)));
         }
         result.append(engine.evaluate(sum.oneIdentity0()));
       }

@@ -140,8 +140,158 @@ public class SignalFunctionsTest extends ExprEvaluatorTestCase {
         + "- WienerFilter({1, 2, 9, 2}, 1), 1.0*^-6)", //
         "{0,0,0,0}");
     // larger exact data are filtered in machine numbers, a matrix counts both passes
-    check("{Head(First(LowpassFilter(Range(100), 1))), "
+    check("{Head(First(LowpassFilter(Range(100), 1, 99))), "
         + "Head(LowpassFilter(Table(i + j, {i, 8}, {j, 8}), 1)[[1, 1]])}", //
         "{Real,Real}");
+  }
+
+  @Test
+  public void testTukeyAndGaussianWindowParameter() {
+    check("TukeyWindow({-1/2, -3/8, 0, 1/4, 7/16, 1/2, 2/3}, 1/2)", //
+        "{0,1/2,1,1,1/2*(1-1/Sqrt(2)),0,0}");
+    check("FunctionExpand(TukeyWindow(x, 1/2))", //
+        "Piecewise({{1,x>=-1/4&&x<=1/4},{1/2*(1+Cos(4*Pi*(1/4+x))),x>=-1/2&&x<-1/4},{1/2*(\n"
+            + "1+Cos(4*Pi*(-1/4+x))),x>1/4&&x<=1/2}},0)");
+    // a taper which reaches the centre is a cosine
+    check("TukeyWindow({0, 1/4, 1/3}, 2)", //
+        "{1,1/2,1/4}");
+    // a window without a taper, and the default parameters
+    check("{TukeyWindow(0.4, 0), TukeyWindow(2/5, 2/3) == TukeyWindow(2/5)}", //
+        "{1.0,True}");
+    check("{GaussianWindow(1/4, 1/2), GaussianWindow(1/4, 3/10) == GaussianWindow(1/4), GaussianWindow(3/4, 1/2)}", //
+        "{1/E^(1/8),True,0}");
+  }
+
+  @Test
+  public void testFrequencyFilterDefaultLength() {
+    // 60 - (n - 1) sums are inside of the data: the kernels have 33, 13, 9, 7 and 45 values
+    check("Table(Length(LowpassFilter(Range(1.0, 60), w, Automatic, DirichletWindow, Padding -> None)), "
+        + "{w, {0.2, 0.5, 1, 2, 3}})", //
+        "{28,48,52,54,16}");
+    // the default length follows from the cutoff, not from the length of the data
+    check("Chop(LowpassFilter(Range(20)^2, 1.0) - LowpassFilter(Range(20)^2, 1.0, 9)) == ConstantArray(0, 20)", //
+        "True");
+  }
+
+  @Test
+  public void testFrequencyFilterRanks() {
+    // an array of rank 3 is filtered along each of its levels
+    check("LowpassFilter({{{1, 2}}, {{3, 4}}}, 1/2, 2)", //
+        "{{{1,3/2}},{{2,5/2}}}");
+    // the shape of the sums which are inside of the data
+    check("{LowpassFilter({{1, 2}, {3, 4}, {5, 6}}, 1, 3, Padding -> None), "
+        + "LowpassFilter({{1, 2, 3}, {3, 4, 5}}, 1, 3, Padding -> None)}", //
+        "{{{}},{}}");
+  }
+
+  @Test
+  public void testFrequencyFilterMatrixLength() {
+    // the kernel isn't longer than the shorter level
+    check("LowpassFilter({{1., 2, 5, 3}, {4, 5, 6, 0}, {0, 3, 1, 1}}, 1) == "
+        + "LowpassFilter({{1., 2, 5, 3}, {4, 5, 6, 0}, {0, 3, 1, 1}}, 1, 3)", //
+        "True");
+    check("LowpassFilter(Transpose({{1., 2, 5, 3}, {4, 5, 6, 0}, {0, 3, 1, 1}}), 1) == "
+        + "LowpassFilter(Transpose({{1., 2, 5, 3}, {4, 5, 6, 0}, {0, 3, 1, 1}}), 1, 3)", //
+        "True");
+  }
+
+  @Test
+  public void testFrequencyFilterEvenKernel() {
+    // halfway between the samples the response of all frequencies isn't a unit impulse
+    check("HighpassFilter({2., 3, 7, 1, 4, 4}, 1, 4)", //
+        "{0.838746,0.947069,2.44703,1.78807,0.873351,1.86179}");
+    check("Chop(HighpassFilter({2., 3, 7, 1, 4, 4}, 1, 4) - N(HighpassFilter({2, 3, 7, 1, 4, 4}, 1, 4)))", //
+        "{0,0,0,0,0,0}");
+  }
+
+  @Test
+  public void testFrequencyFilterWindowAndPadding() {
+    // the kernel {1/Pi, 1/2, 1/Pi} divided by its sum
+    check("Simplify(LowpassFilter({4, 1, 7, 3}, Pi/2, 3, DirichletWindow, Padding -> 0)*(1/2 + 2/Pi) - "
+        + "({4, 1, 7, 3}/2 + {1, 11, 4, 7}/Pi))", //
+        "{0,0,0,0}");
+    check("LowpassFilter({4., 1, 7, 3}, 1, 3, {1, 1, 1}) == LowpassFilter({4., 1, 7, 3}, 1, 3, DirichletWindow)", //
+        "True");
+    // the paddings are the values before and behind the data
+    check("Table(Chop(LowpassFilter({4., 1, 7, 3}, 1, 3, Padding -> p[[1]]) - "
+        + "LowpassFilter(Join({p[[2]]}, {4., 1, 7, 3}, {p[[3]]}), 1, 3)[[2;;-2]]), "
+        + "{p, {{\"Fixed\", 4, 3}, {\"Periodic\", 3, 4}, {\"Reflected\", 1, 7}, {\"Reversed\", 4, 3}, {2, 2, 2}}})", //
+        "{{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}}");
+    // a list of another length is no window
+    check("LowpassFilter({4., 1, 7, 3}, 1, 3, {1, 1})", //
+        "LowpassFilter({4.0,1,7,3},1,3,{1,1})");
+    // no sum is inside of the data
+    check("LowpassFilter({4., 1, 7, 3}, 1, 5, Padding -> None)", //
+        "{}");
+    // the digits of the data are kept
+    check("LowpassFilter({4`30, 1, 7, 3}, 1, 3)-LowpassFilter({4, 1, 7, 3}, 1, 3)//N//Abs//Max//#<10^(-28)&", //
+        "True");
+  }
+
+  @Test
+  public void testPeaksAtAScale() {
+    check("Map(FindPeaks({0, 3, 2, 9/4, 0, 1, 0, 4, 0}, #)&, {0, 1/2, 1})", //
+        "{{{2,3},{4,9/4},{6,1},{8,4}},{{2,3},{6,1},{8,4}},{{2,3},{8,4}}}");
+    // the default scale is 2/3
+    check("{PeakDetect({0, 3, 2, 9/4, 0, 1, 0, 4, 0}), FindPeaks({0, 3, 2, 9/4, 0, 1, 0, 4, 0})}", //
+        "{{0,1,0,0,0,1,0,1,0},{{2,3},{6,1},{8,4}}}");
+    // the cut-offs, at their own scales
+    check("FindPeaks({0, 3, 2, 9/4, 0, 1, 0, 4, 0}, 1/2, 1, 2)", //
+        "{{2,3},{8,4}}");
+    check("FindPeaks({0, 3, 2, 9/4, 0, 1, 0, 4, 0}, 1, 0, {3/2, 1/2})", //
+        "{{2,3},{8,4}}");
+    // but not at greater scales
+    check("{FindPeaks({0, 2, 0}, 1/2, {1/2, 1}), FindPeaks({0, 2, 0}, 1/2, 0, {1, 1})}", //
+        "{FindPeaks({0,2,0},1/2,{1/2,1}),FindPeaks({0,2,0},1/2,0,{1,1})}");
+    // the padding is one more element at each end
+    check("{FindPeaks({3, 1, 4, 1, 3}, 1), FindPeaks({3, 1, 4, 1, 3}, 1, Padding -> 0)}", //
+        "{{{1,3},{3,4},{5,3}},{{3,4}}}");
+    // the default scale grows with the length of the list
+    check("Table(Length(FindPeaks(Join({0, 2.0, 0.4, 1, 0}, ConstantArray(0, n)))), {n, {1, 95}})", //
+        "{2,1}");
+    check("FindPeaks({1, 2, 1}, -1)", //
+        "FindPeaks({1,2,1},-1)");
+    // the waves survive, not the ripples on them
+    check("Length(FindPeaks(Table(Sin(x/8.0) + Mod(7*x, 5)/20, {x, 0, 150}), 4))", //
+        "4");
+  }
+
+  @Test
+  public void testRadiusOfEachLevel() {
+    check("MeanFilter({{1, 2, 3}, {4, 5, 6}}, {0, 1})", //
+        "{{3/2,2,5/2},{9/2,5,11/2}}");
+    check("MaxFilter({{1, 2, 3}, {4, 5, 6}}, {1, 0})", //
+        "{{4,5,6},{4,5,6}}");
+    check("MedianFilter({4, 1, 7}, {1})", //
+        "{5/2,4,4}");
+    check("MinFilter({4, 1, 7}, {1, 2})", //
+        "MinFilter({4,1,7},{1,2})");
+    // the sign of a radius doesn't matter
+    check("MaxFilter({4, 1, 7, 2}, -1)", //
+        "{4,7,7,7}");
+  }
+
+  @Test
+  public void testUpsampleLevels() {
+    check("Upsample({{a, b}, {c, d}}, 2)", //
+        "{{a,0,b,0},{0,0,0,0},{c,0,d,0},{0,0,0,0}}");
+    check("Upsample({{a, b}}, {2, 3}, {2, 1}, 7)", //
+        "{{7,7,7,7,7,7},{a,7,7,b,7,7}}");
+    check("Upsample({{a, b}, {c, d}}, {2})", //
+        "Upsample({{a,b},{c,d}},{2})");
+    check("Upsample({{a, b}, {c}}, 2)", //
+        "Upsample({{a,b},{c}},2)");
+    check("Upsample({{a, b}}, 2, 1, x)", //
+        "Upsample({{a,b}},2,1,x)");
+    check("Upsample({{a, b}, {c, d}}, {2, 0})", //
+        "Upsample({{a,b},{c,d}},{2,0})");
+  }
+
+  @Test
+  public void testPeaksOfLongLists() {
+    // two peaks in every five values, one of them above the threshold
+    check("d=Table({0, 5, 0, 1, 0}[[Mod(k, 5, 1)]], {k, 15000}); "
+        + "{Length(FindPeaks(d, 0)), Length(FindPeaks(d, 0, 0, 2)), Total(PeakDetect(d, 1/10, 0, 2))}", //
+        "{6000,3000,3000}");
   }
 }

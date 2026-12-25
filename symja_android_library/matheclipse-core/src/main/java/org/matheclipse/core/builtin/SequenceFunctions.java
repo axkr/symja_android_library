@@ -12,6 +12,7 @@ import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalAttributes;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -905,32 +906,81 @@ public class SequenceFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
-      if (!ast.arg1().isList() || ((IAST) ast.arg1()).exists(x -> x.isList())) {
+      if (!ast.arg1().isList()) {
         return F.NIL;
       }
-      IAST list = (IAST) ast.arg1();
-      int n = ast.arg2().toIntDefault();
-      if (n <= 0) {
-        // Positive machine-sized integer expected at position `2` in `1`.
-        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
+      // a single step or offset applies to every level of the array
+      final int depth =
+          Math.max(1, LinearAlgebraUtil.dimensions((IAST) ast.arg1()).size());
+      if (!isArray(ast.arg1(), depth)) {
+        // Expecting an image, a sound, audio or a nonempty array instead of `1`.
+        return Errors.printMessage(ast.topHead(), "arrdata", F.list(ast.arg1()), engine);
       }
-      int offset = ast.argSize() >= 3 ? ast.arg3().toIntDefault() : 1;
-      // the value of the inserted elements
-      final IExpr padding = ast.argSize() == 4 ? ast.arg4() : F.C0;
-      if (offset <= 0 || offset > n) {
-        return F.NIL;
+      final IExpr offset = ast.argSize() >= 3 ? ast.arg3() : F.C1;
+      final int[] steps = new int[depth];
+      final int[] offsets = new int[depth];
+      final boolean stepsFit = !ast.arg2().isList() || ast.arg2().argSize() == depth;
+      final boolean offsetsFit = !offset.isList() || offset.argSize() == depth;
+      for (int k = 0; k < depth; k++) {
+        steps[k] = !stepsFit ? 0
+            : (ast.arg2().isList() ? ast.arg2().getAt(k + 1) : ast.arg2()).toIntDefault();
+        if (steps[k] <= 0) {
+          // `1` is not a positive machine integer or a vector of such numbers of length `2`.
+          return Errors.printMessage(ast.topHead(), "factor", F.list(ast.arg2(), F.ZZ(depth)),
+              engine);
+        }
+        offsets[k] = !offsetsFit ? 0
+            : (offset.isList() ? offset.getAt(k + 1) : offset).toIntDefault();
+        if (offsets[k] <= 0 || offsets[k] > steps[k]) {
+          // `1` is not a positive machine integer not larger than a corresponding factor or a vector
+          // of such numbers of length `2`.
+          return Errors.printMessage(ast.topHead(), "phase", F.list(offset, F.ZZ(depth)), engine);
+        }
       }
+      if (ast.argSize() == 4 && !ast.arg4().isRealResult()) {
+        // `1` is not a machine-sized real number.
+        return Errors.printMessage(ast.topHead(), "valarr", F.list(ast.arg4()), engine);
+      }
+      return upsample((IAST) ast.arg1(), steps, offsets, 0,
+          // the value of the inserted elements
+          ast.argSize() == 4 ? ast.arg4() : F.C0);
+    }
+
+    /** Whether <code>expr</code> is a rectangular array of the given depth without empty lists. */
+    private static boolean isArray(IExpr expr, int depth) {
+      if (depth == 0) {
+        return !expr.isList();
+      }
+      return expr.argSize() > 0 && ((IAST) expr).forAll(x -> isArray(x, depth - 1));
+    }
+
+    private static IAST upsample(IAST list, int[] steps, int[] offsets, int level, IExpr padding) {
+      final int n = steps[level];
       long size = (long) n * list.argSize();
       if (size > Config.MAX_AST_SIZE) {
         ASTElementLimitExceeded.throwIt(size);
       }
+      final boolean inner = level + 1 < steps.length;
       IASTAppendable result = F.ListAlloc((int) size);
+      IExpr inserted = padding;
       for (int i = 1; i < list.size(); i++) {
+        IExpr element = list.get(i);
+        if (inner) {
+          element = upsample((IAST) element, steps, offsets, level + 1, padding);
+        }
+        if (i == 1 && element.isList()) {
+          inserted = filled((IAST) element, padding);
+        }
         for (int j = 1; j <= n; j++) {
-          result.append(j == offset ? list.get(i) : padding);
+          result.append(j == offsets[level] ? element : inserted);
         }
       }
       return result;
+    }
+
+    /** An array of the shape of <code>shape</code> filled with <code>value</code>. */
+    private static IAST filled(IAST shape, IExpr value) {
+      return shape.map(x -> x.isList() ? filled((IAST) x, value) : value);
     }
 
     @Override

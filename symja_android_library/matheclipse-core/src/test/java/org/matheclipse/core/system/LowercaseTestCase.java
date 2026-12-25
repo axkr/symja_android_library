@@ -21987,7 +21987,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Upsample({7, 8}, 4, 3)", //
         "{0,0,7,0,0,0,8,0}");
     check("Upsample({}, 2)", //
-        "{}");
+        "Upsample({},2)");
     check("Upsample({7, 8}, 0)", //
         "Upsample({7,8},0)");
     check("Upsample({7, 8}, 2, 3)", //

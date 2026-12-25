@@ -92,6 +92,16 @@ public class PeriodogramArray extends AbstractFunctionEvaluator {
       m = n;
     }
 
+    final boolean padded = n > listLength;
+    if (padded) {
+      // the only partition are the data, padded with zeros
+      IExpr wider = engine.evaluate(F.PadRight(list, F.ZZ(n), F.C0));
+      if (!wider.isList()) {
+        return F.NIL;
+      }
+      list = (IAST) wider;
+    }
+
     // Generate Partitions
     IAST partitions = F.Partition(list, F.ZZ(n), F.ZZ(d));
     IExpr evalPartitions = engine.evaluate(partitions);
@@ -110,8 +120,10 @@ public class PeriodogramArray extends AbstractFunctionEvaluator {
     IExpr windowWeights = SpectrogramArray.windowWeights(wfun, n, engine);
     double squaredWindowSum = n; // Default for rectangular window (sum of 1^2 * n)
 
-    // Calculate Sum of Squared Weights for Normalization
-    if (windowWeights.isList()) {
+    // Calculate Sum of Squared Weights for Normalization; for padded data it is their length
+    if (padded) {
+      squaredWindowSum = listLength;
+    } else if (windowWeights.isList()) {
       squaredWindowSum = 0.0;
       for (IExpr w : (IAST) windowWeights) {
         // Assuming real weights for standard windows, but Abs^2 is safer general case

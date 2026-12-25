@@ -2,6 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -11,36 +12,50 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 
 /**
- * The peaks of a list of real numbers at the unsmoothed scale <code>0</code>.
+ * The peaks of a list of real numbers.
  *
  * <p>
- * A peak is a maximal run of equal values which is above its neighbours. A run strictly inside the
- * list is at the mean of its positions and has the sharpness <code>(dl + dr)/L</code>, where
+ * At the unsmoothed scale <code>0</code> a peak is a maximal run of equal values which is above its
+ * neighbours. A run strictly inside the list is at the mean of its positions and has the sharpness <code>(dl + dr)/L</code>, where
  * <code>L</code> is its length and <code>dl</code>, <code>dr</code> are its heights above the
  * neighbours. A run which touches one end of the list is at that end, counts only if it is at most
  * two elements long and has the sharpness <code>2*d/L^2</code>; a run over the whole list is no
  * peak. The option <code>Padding -&gt; p</code> extends the list by <code>p</code> on both sides.
+ *
+ * <p>
+ * The peaks at a scale <code>sigma</code> are those of the scale <code>0</code> which survive a
+ * smoothing with growing Gaussian kernels up to the standard deviation <code>sigma</code>: every peak
+ * is followed uphill from scale to scale, and when two of them reach the same maximum the nearer one
+ * survives. The kernels are the discrete ones <code>E^(-t)*BesselI(n, t)</code> with
+ * <code>t = sigma^2</code>, the solution of the heat equation on the integers, for which a smoothing
+ * never creates a new maximum. The sharpness at a scale above <code>0</code> is the negative second
+ * difference of the smoothed list. The list is mirrored at its ends for the smoothing; the option
+ * <code>Padding</code> adds an element at each end before.
  */
 public class PeakFunctions {
 
   private PeakFunctions() {}
 
   /**
-   * <code>FindPeaks(list)</code>, <code>FindPeaks(list, 0, sharpness, threshold)</code> - the
-   * peaks <code>{position, value}</code> whose sharpness and value reach the cut-offs. With the
+   * <code>FindPeaks(list)</code>, <code>FindPeaks(list, sigma, sharpness, threshold)</code> - the
+   * peaks <code>{position, value}</code> up to the scale <code>sigma</code> (by default
+   * <code>Sqrt(Log(n)/Log(100))</code> for <code>n</code> values) whose sharpness and value reach the cut-offs, <code>{s, scale}</code> for the sharpness
+   * or the value at another scale. Positions and values are those of the unsmoothed list. With the
    * option <code>InterpolationOrder -&gt; 2</code> or <code>3</code> the maxima of the quadratic
    * or the clamped cubic spline through the points.
    */
   public static final class FindPeaks extends AbstractFunctionEvaluator {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      Arguments arguments = Arguments.of(ast, true);
+      Arguments arguments = Arguments.of(ast, engine);
       if (arguments == null) {
         return F.NIL;
       }
       IAST list = (IAST) ast.arg1();
       if (arguments.interpolationOrder >= 2) {
-        if (arguments.sharpness != 0.0 || arguments.padding != null || list.argSize() < 2) {
+        if (arguments.sharpness != 0.0 || arguments.padding != null || list.argSize() < 2
+            || (ast.argSize() >= 2 && !ast.arg2().isRuleAST() && arguments.scale != 0.0)
+            || arguments.thresholdScale != 0.0) {
           return F.NIL;
         }
         List<double[]> peaks = arguments.interpolationOrder == 2
@@ -53,8 +68,7 @@ public class PeakFunctions {
         }
         return result;
       }
-      List<int[]> runs = peakRuns(arguments.values, arguments.sharpness, arguments.threshold,
-          arguments.padding);
+      List<int[]> runs = peaks(arguments, engine);
       IASTAppendable result = F.ListAlloc(runs.size());
       for (int[] run : runs) {
         // run[2] is twice the position
@@ -71,19 +85,18 @@ public class PeakFunctions {
   }
 
   /**
-   * <code>PeakDetect(list, 0, sharpness, threshold)</code> - <code>1</code> at every element of a
-   * peak run and <code>0</code> elsewhere.
+   * <code>PeakDetect(list, sigma, sharpness, threshold)</code> - <code>1</code> at every element of
+   * a peak run and <code>0</code> elsewhere.
    */
   public static final class PeakDetect extends AbstractFunctionEvaluator {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      Arguments arguments = Arguments.of(ast, false);
+      Arguments arguments = Arguments.of(ast, engine);
       if (arguments == null || arguments.interpolationOrder >= 0) {
         return F.NIL;
       }
       int[] marks = new int[arguments.values.length];
-      for (int[] run : peakRuns(arguments.values, arguments.sharpness, arguments.threshold,
-          arguments.padding)) {
+      for (int[] run : peaks(arguments, engine)) {
         for (int i = run[0]; i <= run[1]; i++) {
           marks[i] = 1;
         }
@@ -100,16 +113,18 @@ public class PeakFunctions {
   /** The parsed arguments of both functions. */
   private static final class Arguments {
     double[] values;
+    double scale = 0.0;
     double sharpness = 0.0;
+    double sharpnessScale = 0.0;
     double threshold = Double.NEGATIVE_INFINITY;
+    double thresholdScale = 0.0;
     Double padding = null;
     int interpolationOrder = -1;
 
     /**
-     * @param scaleOptional whether the scale argument may be left out
-     * @return <code>null</code> for an unsupported form, e.g. a scale other than <code>0</code>
+     * @return <code>null</code> for an unsupported form
      */
-    static Arguments of(IAST ast, boolean scaleOptional) {
+    static Arguments of(IAST ast, EvalEngine engine) {
       Arguments arguments = new Arguments();
       int positional = 1;
       while (positional < ast.argSize() && !ast.get(positional + 1).isRuleAST()) {
@@ -136,25 +151,50 @@ public class PeakFunctions {
           return null;
         }
       }
-      if (positional > 4 || (positional < 2 && !scaleOptional)) {
+      if (positional > 4) {
         return null;
       }
-      if (positional >= 2 && !isZeroScale(ast.arg2())) {
-        return null;
-      }
-      if (positional >= 3) {
-        Double s = unsmoothed(ast.arg3());
-        if (s == null || s < 0.0) {
+      if (positional >= 2) {
+        arguments.scale = ast.arg2().evalfNaN();
+        if (arguments.scale < 0.0) {
+          // The scale `1` at position `2` should be a non-negative real number.
+          Errors.printMessage(ast.topHead(), "scale", F.list(ast.arg2(), F.C2), engine);
           return null;
         }
-        arguments.sharpness = s;
+        if (!(arguments.scale >= 0.0 && arguments.scale <= MAX_SCALE)) {
+          return null;
+        }
+      } else if (ast.arg1().isList() && ast.arg1().argSize() > 1) {
+        arguments.scale = Math.sqrt(Math.log(ast.arg1().argSize()) / Math.log(100.0));
+      }
+      arguments.sharpnessScale = arguments.scale;
+      if (positional >= 3) {
+        double[] s = valueAndScale(ast.arg3(), arguments.scale);
+        if (s == null || s[0] < 0.0) {
+          return null;
+        }
+        arguments.sharpness = s[0];
+        arguments.sharpnessScale = s[1];
+        if (s[1] > arguments.scale) {
+          // The sharpness scale `1` has to be smaller than or equal to the first scale parameter `2`.
+          Errors.printMessage(ast.topHead(), "shrpnscale", F.list(ast.arg3().second(), ast.arg2()),
+              engine);
+          return null;
+        }
       }
       if (positional >= 4) {
-        Double t = unsmoothed(ast.arg4());
+        double[] t = valueAndScale(ast.arg4(), 0.0);
         if (t == null) {
           return null;
         }
-        arguments.threshold = t;
+        arguments.threshold = t[0];
+        arguments.thresholdScale = t[1];
+        if (t[1] > arguments.scale) {
+          // The threshold scale `1` has to be smaller than or equal to the first scale parameter `2`.
+          Errors.printMessage(ast.topHead(), "thrshscale", F.list(ast.arg4().second(), ast.arg2()),
+              engine);
+          return null;
+        }
       }
       if (!ast.arg1().isList()) {
         return null;
@@ -174,21 +214,209 @@ public class PeakFunctions {
       return arguments;
     }
 
-    private static boolean isZeroScale(IExpr scale) {
-      return scale.isNumber() && scale.isZero();
-    }
-
-    /** A cut-off given as a number or as <code>{value, 0}</code>. */
-    private static Double unsmoothed(IExpr expr) {
+    /**
+     * A cut-off given as a number or as <code>{value, scale}</code>.
+     *
+     * @return <code>{value, scale}</code> or <code>null</code>
+     */
+    private static double[] valueAndScale(IExpr expr, double defaultScale) {
+      double scale = defaultScale;
       if (expr.isList2()) {
-        if (!isZeroScale(expr.second())) {
-          return null;
-        }
+        scale = expr.second().evalfNaN();
         expr = expr.first();
       }
       double value = expr.evalfNaN();
-      return Double.isNaN(value) ? null : value;
+      return Double.isNaN(value) || !(scale >= 0.0 && scale <= MAX_SCALE) ? null
+          : new double[] {value, scale};
     }
+  }
+
+  /** The largest scale of a smoothing. */
+  private static final double MAX_SCALE = 1.0e4;
+
+  /** The peak runs which survive up to the scale and reach the cut-offs of the arguments. */
+  private static List<int[]> peaks(Arguments arguments, EvalEngine engine) {
+    if (arguments.padding != null && arguments.scale > 0.0) {
+      return paddedPeaks(arguments, engine);
+    }
+    final double[] x = arguments.values;
+    // the scales of the cut-offs aren't greater
+    final double last = arguments.scale;
+    List<int[]> runs = peakRuns(x, arguments.sharpnessScale == 0.0 ? arguments.sharpness : 0.0,
+        arguments.thresholdScale == 0.0 ? arguments.threshold : Double.NEGATIVE_INFINITY,
+        arguments.padding);
+    if (last == 0.0 || runs.isEmpty()) {
+      return runs;
+    }
+    // a cut-off must not remove a peak before it has competed with the others
+    List<int[]> all = peakRuns(x, 0.0, Double.NEGATIVE_INFINITY, arguments.padding);
+    final int count = all.size();
+    final int[] position = new int[count];
+    final boolean[] removed = new boolean[count];
+    // runs is a part of all in the same order
+    int nextRun = 0;
+    for (int k = 0; k < count; k++) {
+      int[] run = all.get(k);
+      position[k] = (int) Math.rint(run[2] / 2.0) - 1;
+      removed[k] = nextRun >= runs.size() || runs.get(nextRun)[0] != run[0];
+      if (!removed[k]) {
+        nextRun++;
+      }
+    }
+    final boolean[] merged = new boolean[count];
+    final int[] owner = new int[x.length];
+    double[] smooth = x.clone();
+    double scale = 0.0;
+    while (scale < last) {
+      engine.checkTimeLimit();
+      double next = scale + Math.max(scale, 1.0) / STEPS_PER_SCALE;
+      for (double mark : new double[] {arguments.scale, arguments.sharpnessScale,
+          arguments.thresholdScale}) {
+        if (mark > scale && mark < next) {
+          next = mark;
+        }
+      }
+      smooth = smoothed(smooth, next * next - scale * scale, engine);
+      scale = next;
+      java.util.Arrays.fill(owner, -1);
+      for (int k = 0; k < count; k++) {
+        if (merged[k]) {
+          continue;
+        }
+        position[k] = climb(smooth, position[k]);
+        int other = owner[position[k]];
+        if (other < 0) {
+          owner[position[k]] = k;
+        } else if (distance(all.get(k), position[k]) < distance(all.get(other), position[k])) {
+          merged[other] = true;
+          owner[position[k]] = k;
+        } else {
+          merged[k] = true;
+        }
+      }
+      for (int k = 0; k < count; k++) {
+        if (merged[k]) {
+          continue;
+        }
+        int i = position[k];
+        if (scale == arguments.sharpnessScale && 2.0 * smooth[i]
+            - mirrored(smooth, i - 1)
+            - mirrored(smooth, i + 1) < arguments.sharpness) {
+          removed[k] = true;
+        }
+        if (scale == arguments.thresholdScale && smooth[i] < arguments.threshold) {
+          removed[k] = true;
+        }
+      }
+    }
+    List<int[]> result = new ArrayList<int[]>();
+    for (int k = 0; k < count; k++) {
+      if (!merged[k] && !removed[k]) {
+        result.add(all.get(k));
+      }
+    }
+    return result;
+  }
+
+  /** The peaks of the values between one more element with the value of the padding at each end. */
+  private static List<int[]> paddedPeaks(Arguments arguments, EvalEngine engine) {
+    final int length = arguments.values.length;
+    Arguments wider = new Arguments();
+    wider.values = new double[length + 2];
+    System.arraycopy(arguments.values, 0, wider.values, 1, length);
+    wider.values[0] = arguments.padding;
+    wider.values[length + 1] = arguments.padding;
+    wider.scale = arguments.scale;
+    wider.sharpness = arguments.sharpness;
+    wider.sharpnessScale = arguments.sharpnessScale;
+    wider.threshold = arguments.threshold;
+    wider.thresholdScale = arguments.thresholdScale;
+    List<int[]> result = new ArrayList<int[]>();
+    for (int[] run : peaks(wider, engine)) {
+      if (run[0] >= 1 && run[1] <= length) {
+        result.add(new int[] {run[0] - 1, run[1] - 1, run[2] - 2});
+      }
+    }
+    return result;
+  }
+
+  /** The number of smoothing steps up to the scale 1 and up to every further factor of e. */
+  private static final double STEPS_PER_SCALE = 48.0;
+
+  /** The distance of the unsmoothed peak <code>run</code> from the 0-based position. */
+  private static double distance(int[] run, int position) {
+    return Math.abs(run[2] / 2.0 - 1.0 - position);
+  }
+
+  /** The position of the maximum reached by going uphill from the position <code>i</code>. */
+  private static int climb(double[] x, int i) {
+    while (true) {
+      int best = i;
+      if (i > 0 && x[i - 1] > x[best]) {
+        best = i - 1;
+      }
+      if (i + 1 < x.length && x[i + 1] > x[best]) {
+        best = i + 1;
+      }
+      if (best == i) {
+        return i;
+      }
+      i = best;
+    }
+  }
+
+  /** The value at the position <code>i</code>, beyond the ends the value mirrored at the end. */
+  private static double mirrored(double[] x, int i) {
+    if (i >= 0 && i < x.length) {
+      return x[i];
+    }
+    if (x.length == 1) {
+      return x[0];
+    }
+    int k = Math.floorMod(i, 2 * x.length - 2);
+    return x[k < x.length ? k : 2 * x.length - 2 - k];
+  }
+
+  /**
+   * The convolution of <code>x</code> with the discrete Gaussian kernel
+   * <code>E^(-t)*BesselI(n, t)</code> of the variance <code>t</code>.
+   */
+  private static double[] smoothed(double[] x, double t, EvalEngine engine) {
+    // the kernel by the backward recurrence I(n-1) = I(n+1) + (2*n/t)*I(n), normalized to the sum 1
+    final int start = (int) (t + 12.0 * Math.sqrt(t) + 40.0);
+    double[] kernel = new double[start + 2];
+    kernel[start] = 1.0e-300;
+    for (int n = start; n >= 1; n--) {
+      kernel[n - 1] = kernel[n + 1] + 2.0 * n / t * kernel[n];
+      if (kernel[n - 1] > 1.0e200) {
+        for (int j = n - 1; j <= start; j++) {
+          kernel[j] *= 1.0e-200;
+        }
+      }
+    }
+    double sum = kernel[0];
+    for (int n = 1; n <= start; n++) {
+      sum += 2.0 * kernel[n];
+    }
+    int radius = 0;
+    for (int n = 0; n <= start; n++) {
+      kernel[n] /= sum;
+      if (kernel[n] > 1.0e-17) {
+        radius = n;
+      }
+    }
+    double[] result = new double[x.length];
+    for (int i = 0; i < x.length; i++) {
+      if ((i & 0xFFF) == 0) {
+        engine.checkTimeLimit();
+      }
+      double value = kernel[0] * x[i];
+      for (int n = 1; n <= radius; n++) {
+        value += kernel[n] * (mirrored(x, i - n) + mirrored(x, i + n));
+      }
+      result[i] = value;
+    }
+    return result;
   }
 
   /**

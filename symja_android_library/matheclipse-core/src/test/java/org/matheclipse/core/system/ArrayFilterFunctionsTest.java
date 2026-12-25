@@ -81,4 +81,42 @@ public class ArrayFilterFunctionsTest extends ExprEvaluatorTestCase {
     check("SubsetCount({1, 2, 3, 4, 5, 6}, {x_, y_} /; x + y == 7)", //
         "3");
   }
+
+  @Test
+  public void testArrayResampleMethods() {
+    // halfway between two elements their mean
+    check("ArrayResample({1, 3, 2}, 5, Resampling -> \"Nearest\")", //
+        "{1,2,3,5/2,2}");
+    check("ArrayResample({1, 3, 2}, 4, Resampling -> \"Nearest\")", //
+        "{1,3,3,2}");
+    // the splines go through the elements
+    check("Chop(ArrayResample({0, 0, 1, 0, 0}, 9, Resampling -> \"Cubic\")[[1;;5;;2]])", //
+        "{0,0,1.0}");
+    check("Round(ArrayResample(UnitVector(41, 21), 81, Resampling -> \"Cubic\")[[42]] - (9*Sqrt(3) - 10)/8*1.0, 10.0^-9)", //
+        "-0.0980762");
+    check("Chop(ArrayResample({3., 5, 7, 9}, 7, Resampling -> \"Quadratic\", Padding -> \"Fixed\")[[4]] - 6, 10^-12)", //
+        "0");
+    check("ArrayResample({{1, 2}, {3, 4}}, {3, 3}, Resampling -> \"Cubic\")", //
+        "{{1.0,1.5,2.0},{2.0,2.5,3.0},{3.0,3.5,4.0}}");
+    check("ArrayResample({1, 4, 7}, 5, Resampling -> \"Other\")", //
+        "ArrayResample({1,4,7},5,Resampling->Other)");
+    // machine numbers also at the positions of the elements, and at least two of them
+    check("{ArrayResample({1.0, 5}, 3), ArrayResample({1, 5}, 1), ArrayResample({5}, 3)}", //
+        "{{1.0,3.0,5.0},ArrayResample({1,5},1),ArrayResample({5},3)}");
+  }
+
+  @Test
+  public void testArrayResampleScaled() {
+    check("ArrayResample({1, 4, 7}, Scaled(3/2))", //
+        "{1,3,5,7}");
+    check("ArrayResample({{1, 4, 7}, {2, 5, 8}}, {Scaled(1), Scaled(1/2)})", //
+        "{{1,7},{2,8}}");
+  }
+
+  @Test
+  public void testArrayResampleSizeLimit() {
+    // the values of a spline aren't allocated before the size is checked
+    check("ArrayResample({2, 7, 4}, 1000000, Resampling -> \"Cubic\")", //
+        "ArrayResample({2,7,4},1000000,Resampling->Cubic)");
+  }
 }

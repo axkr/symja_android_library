@@ -8,14 +8,19 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
+import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
+import org.matheclipse.external.fastutil.ints.IntList;
 
 /**
  * Functions on the elements of rectangular arrays of any rank: <code>ArrayFilter</code>,
@@ -225,45 +230,124 @@ public final class ArrayFilterFunctions {
   }
 
   /**
-   * <code>ArrayResample(array, n)</code>, <code>ArrayResample(array, {n1, n2, ...})</code> -
-   * resample every axis of <code>array</code> to <code>n</code> (or <code>nk</code>) points by
-   * linear interpolation; the first and the last element of each axis are kept.
+   * <code>ArrayResample(array, n)</code>, <code>ArrayResample(array, Scaled(s))</code> and
+   * <code>ArrayResample(array, {n1, n2, ...})</code> - the array with new dimensions, interpolated
+   * along each level. The first and the last elements of a level are kept; <code>Scaled(s)</code>
+   * multiplies the number of the intervals between the elements by <code>s</code>.
+   *
+   * <p>
+   * The option <code>Resampling</code> is <code>"Linear"</code> (the default),
+   * <code>"Nearest"</code> (the mean of both neighbours halfway between them),
+   * <code>"Quadratic"</code> or <code>"Cubic"</code>. The last two are the interpolating splines of
+   * the degree 2 with knots halfway between the elements and of the degree 3 with knots at the
+   * elements, in machine numbers. They depend on the values beyond the ends of the data, which the
+   * option <code>Padding</code> gives.
    */
-  private static final class ArrayResample extends AbstractFunctionEvaluator {
+  private static final class ArrayResample extends AbstractFunctionOptionEvaluator {
+    /**
+     * The number of padded elements at each end for a spline: an element <code>k</code> places away
+     * has the weight <code>(2-Sqrt(3))^k</code>.
+     */
+    private static final int SPLINE_MARGIN = 40;
+
+    /**
+     * The memory for one value of a spline in references: two <code>double</code> values, the number
+     * object and its reference.
+     */
+    private static final int SPLINE_REFERENCES = 11;
+
+    private enum Method {
+      LINEAR, NEAREST, QUADRATIC, CUBIC
+    }
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
+        final EvalEngine engine, IAST originalAST) {
       if (!ast.arg1().isList()) {
         return F.NIL;
       }
-      final int rank = LinearAlgebraUtil.dimensions((IAST) ast.arg1()).size();
+      final Method method = method(options[3]);
+      final SamplePadding padding = SamplePadding.of(options[2]);
+      if (method == null || padding == null || padding.isNone() || !options[0].isFalse()
+          || options[1] != S.Automatic) {
+        return F.NIL;
+      }
+      final IntList dims = LinearAlgebraUtil.dimensions((IAST) ast.arg1());
+      final int rank = dims.size();
       int[] counts = new int[rank];
-      if (ast.arg2().isList()) {
-        IAST list = (IAST) ast.arg2();
-        for (int k = 1; k < list.size(); k++) {
-          if (list.get(k).toIntDefault() < 1) {
-            // Invalid dimension specification `1`.
-            return Errors.printMessage(S.ArrayResample, "nodim", F.list(ast.arg2()), engine);
-          }
-        }
-        if (list.argSize() != rank) {
-          return F.NIL;
-        }
-        for (int k = 0; k < rank; k++) {
-          counts[k] = list.get(k + 1).toIntDefault();
-        }
-      } else {
-        int n = ast.arg2().toIntDefault();
-        if (n < 1) {
+      final boolean levels = ast.arg2().isList();
+      if (levels && ast.arg2().argSize() != rank) {
+        return F.NIL;
+      }
+      for (int k = 0; k < rank; k++) {
+        counts[k] = count(levels ? ast.arg2().getAt(k + 1) : ast.arg2(), dims.getInt(k));
+        if (counts[k] < 1) {
           // Invalid dimension specification `1`.
           return Errors.printMessage(S.ArrayResample, "nodim", F.list(ast.arg2()), engine);
         }
-        java.util.Arrays.fill(counts, n);
+        if (counts[k] == 1 || dims.getInt(k) == 1) {
+          // The "Point" scheme requires at least two samples per dimension.
+          return Errors.printMessage(S.ArrayResample, "minpts", F.CEmptyList, engine);
+        }
       }
-      return resample(ast.arg1(), counts, 0, engine);
+      ASTElementLimitExceeded
+          .checkAllocation(java.util.Arrays.stream(counts).asLongStream().toArray());
+      if (method == Method.QUADRATIC || method == Method.CUBIC) {
+        checkSplineMemory(dims, counts);
+        final double constant =
+            padding.constant().isPresent() ? padding.constant().evalfNaN() : 0.0;
+        return Double.isNaN(constant) ? F.NIL
+            : spline((IAST) ast.arg1(), counts, 0, method == Method.CUBIC ? 3 : 2, padding,
+                constant, engine);
+      }
+      // one machine number makes all values machine numbers, also the elements which are kept
+      IExpr array = ast.arg1().has(x -> x.isMachineNumber(), false) ? engine.evalN(ast.arg1())
+          : ast.arg1();
+      return resample(array, counts, 0, method == Method.NEAREST, engine);
     }
 
-    private static IExpr resample(IExpr array, int[] counts, int axis, EvalEngine engine) {
+    /**
+     * Abort with <code>General::nomem</code> if the splines need more memory than there is. All
+     * values are allocated at once, first with the old length of the levels which are still to be
+     * resampled.
+     */
+    private static void checkSplineMemory(IntList dims, int[] counts) {
+      double elements = 1.0;
+      for (int k = 0; k < counts.length; k++) {
+        elements *= Math.max(dims.getInt(k), counts[k]);
+      }
+      ASTElementLimitExceeded.checkMemory((long) Math.min(elements * SPLINE_REFERENCES, 1.0e18));
+    }
+
+    private static Method method(IExpr option) {
+      if (option == S.Automatic) {
+        return Method.LINEAR;
+      }
+      switch (option.isString() ? option.toString() : "") {
+        case "Linear":
+          return Method.LINEAR;
+        case "Nearest":
+          return Method.NEAREST;
+        case "Quadratic":
+          return Method.QUADRATIC;
+        case "Cubic":
+          return Method.CUBIC;
+        default:
+          return null;
+      }
+    }
+
+    /** The new length of a level of the given <code>length</code>, less than 1 if invalid. */
+    private static int count(IExpr spec, int length) {
+      if (spec.isAST(S.Scaled, 2)) {
+        double intervals = Math.rint((length - 1) * spec.first().evalfNaN());
+        return intervals >= 0.0 && intervals < Integer.MAX_VALUE ? (int) intervals + 1 : -1;
+      }
+      return spec.toIntDefault(-1);
+    }
+
+    private static IExpr resample(IExpr array, int[] counts, int axis, boolean nearest,
+        EvalEngine engine) {
       if (axis == counts.length) {
         return array;
       }
@@ -274,30 +358,133 @@ public final class ArrayFilterFunctions {
       for (int k = 0; k < count; k++) {
         engine.checkTimeLimit();
         IExpr value;
-        if (count == 1 || length == 1) {
-          value = list.arg1();
+        // the position k*(length-1)/(count-1) on the axis, counted from 0
+        long numerator = (long) k * (length - 1);
+        int index = (int) (numerator / (count - 1));
+        long remainder = numerator % (count - 1);
+        if (remainder == 0 || (nearest && 2 * remainder < count - 1)) {
+          value = list.get(index + 1);
+        } else if (nearest && 2 * remainder > count - 1) {
+          value = list.get(index + 2);
         } else {
-          // the position k*(length-1)/(count-1) on the axis, counted from 0
-          long numerator = (long) k * (length - 1);
-          int index = (int) (numerator / (count - 1));
-          long remainder = numerator % (count - 1);
-          if (remainder == 0) {
-            value = list.get(index + 1);
-          } else {
-            IExpr left = list.get(index + 1);
-            IExpr right = list.get(index + 2);
-            value = engine.evaluate(
-                F.Plus(left, F.Times(F.QQ(remainder, count - 1), F.Subtract(right, left))));
-          }
+          IExpr left = list.get(index + 1);
+          IExpr right = list.get(index + 2);
+          value = engine.evaluate(
+              F.Plus(left, F.Times(F.QQ(remainder, count - 1), F.Subtract(right, left))));
         }
-        result.append(resample(value, counts, axis + 1, engine));
+        result.append(resample(value, counts, axis + 1, nearest, engine));
       }
       return result;
+    }
+
+    /** The spline along the levels from <code>axis</code> on, the innermost level first. */
+    private static @AllowNIL IExpr spline(IAST array, int[] counts, int axis, int degree,
+        SamplePadding padding, double constant, EvalEngine engine) {
+      if (axis == counts.length - 1) {
+        double[] x = ClosedFormDistributions.doubles(array);
+        return x == null ? F.NIL
+            : ClosedFormDistributions
+                .reals(spline(x, counts[axis], degree, padding, constant, engine));
+      }
+      double[][] rows = new double[array.argSize()][];
+      IAST[] inner = new IAST[array.argSize()];
+      for (int i = 0; i < inner.length; i++) {
+        IExpr row = spline((IAST) array.get(i + 1), counts, axis + 1, degree, padding, constant,
+            engine);
+        if (row.isNIL()) {
+          return F.NIL;
+        }
+        inner[i] = (IAST) row;
+        rows[i] = flatten(inner[i]);
+      }
+      final int width = rows[0].length;
+      double[][] result = new double[counts[axis]][width];
+      double[] column = new double[rows.length];
+      for (int j = 0; j < width; j++) {
+        for (int i = 0; i < rows.length; i++) {
+          column[i] = rows[i][j];
+        }
+        double[] y = spline(column, counts[axis], degree, padding, constant, engine);
+        for (int i = 0; i < y.length; i++) {
+          result[i][j] = y[i];
+        }
+      }
+      return F.mapRange(0, result.length, i -> shaped(result[i], inner[0], new int[1]));
+    }
+
+    private static double[] flatten(IAST array) {
+      return ClosedFormDistributions
+          .doubles(array.arg1().isList() ? EvalEngine.get().evaluate(F.Flatten(array)) : array);
+    }
+
+    /** The values in the shape of <code>shape</code>, from the position <code>next[0]</code> on. */
+    private static IExpr shaped(double[] values, IExpr shape, int[] next) {
+      return shape.isList() ? ((IAST) shape).map(x -> shaped(values, x, next))
+          : F.num(values[next[0]++]);
+    }
+
+    /**
+     * The values of the interpolating spline of the elements <code>x</code> at <code>count</code>
+     * points from the first to the last of them.
+     */
+    private static double[] spline(double[] x, int count, int degree, SamplePadding padding,
+        double constant, EvalEngine engine) {
+      final int length = x.length;
+      double[] result = new double[count];
+      // the coefficients c of the B-splines: c(k-1) + p*c(k) + c(k+1) == q*x(k)
+      final int size = length + 2 * SPLINE_MARGIN;
+      final double p = degree == 3 ? 4.0 : 6.0;
+      final double q = degree == 3 ? 6.0 : 8.0;
+      double[] c = new double[size];
+      double[] diagonal = new double[size];
+      for (int k = 0; k < size; k++) {
+        int index = padding.index(k - SPLINE_MARGIN, length);
+        c[k] = q * (index < 0 ? constant : x[index]);
+        diagonal[k] = p;
+        if (k > 0) {
+          double w = 1.0 / diagonal[k - 1];
+          diagonal[k] -= w;
+          c[k] -= w * c[k - 1];
+        }
+      }
+      c[size - 1] /= diagonal[size - 1];
+      for (int k = size - 2; k >= 0; k--) {
+        c[k] = (c[k] - c[k + 1]) / diagonal[k];
+      }
+      for (int k = 0; k < count; k++) {
+        if ((k & 0xFFF) == 0) {
+          engine.checkTimeLimit();
+        }
+        double t = (double) ((long) k * (length - 1)) / (count - 1) + SPLINE_MARGIN;
+        int from = (int) Math.floor(degree == 3 ? t : t + 0.5) - 1;
+        double sum = 0.0;
+        for (int j = from; j <= from + degree; j++) {
+          sum += c[j] * basisSpline(degree, Math.abs(t - j));
+        }
+        result[k] = sum;
+      }
+      return result;
+    }
+
+    /** The centred B-spline of the degree 2 or 3 at the distance <code>t</code>. */
+    private static double basisSpline(int degree, double t) {
+      if (degree == 3) {
+        return t < 1.0 ? 2.0 / 3.0 - t * t + t * t * t / 2.0
+            : t < 2.0 ? (2.0 - t) * (2.0 - t) * (2.0 - t) / 6.0 : 0.0;
+      }
+      return t < 0.5 ? 0.75 - t * t : t < 1.5 ? (1.5 - t) * (1.5 - t) / 2.0 : 0.0;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_2;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol,
+          new IBuiltInSymbol[] {S.Antialiasing, S.DataRange, S.Padding, S.Resampling},
+          new IExpr[] {S.False, S.Automatic, F.stringx("Fixed"), F.stringx("Linear")});
     }
   }
 

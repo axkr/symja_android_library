@@ -62,8 +62,10 @@ public class ListOptionControlFlowTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testUpsamplePadding() {
+    check("Upsample({a, b}, 2, 1, 7)", //
+        "{a,7,b,7}");
     check("Upsample({a, b}, 2, 1, z)", //
-        "{a,z,b,z}");
+        "Upsample({a,b},2,1,z)");
   }
 
   @Test

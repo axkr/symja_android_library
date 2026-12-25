@@ -36,8 +36,6 @@ public class WindowFunctions {
       new WindowFunction(WindowFunctions::nuttallWindow, "NuttallWindow");
   public static final WindowFunction PARZEN =
       new WindowFunction(WindowFunctions::parzenWindow, "ParzenWindow");
-  public static final WindowFunction TUKEY =
-      new WindowFunction(WindowFunctions::tukeyWindow, "TukeyWindow");
 
   /**
    * See <a href="https://pangin.pro/posts/computation-in-static-initializer">Beware of computation
@@ -74,7 +72,10 @@ public class WindowFunctions {
               .expansion((x, a) -> pieces(F.Exp(F.Times(F.C2, a, x)), x,
                   F.Exp(F.Times(F.CN2, a, x)), false)));
       S.FlatTopWindow.setEvaluator(FLAT_TOP);
-      S.GaussianWindow.setEvaluator(GAUSSIAN);
+      // E^(-x^2/(2*a^2)) with the standard deviation a
+      S.GaussianWindow.setEvaluator(new ParametricWindow(
+          (x, a) -> F.Exp(F.Times(F.CN1D2, F.Sqr(x), F.Power(a, F.CN2))), F.QQ(3L, 10L))
+              .standard(WindowFunctions::gaussianWindow));
       S.HammingWindow.setEvaluator(HAMMING);
       // windows with an optional parameter: the value inside -1/2 <= x <= 1/2 and the default
       S.HannWindow.setEvaluator(new ParametricWindow(
@@ -106,7 +107,10 @@ public class WindowFunctions {
           null));
       S.NuttallWindow.setEvaluator(NUTTALL);
       S.ParzenWindow.setEvaluator(PARZEN);
-      S.TukeyWindow.setEvaluator(TUKEY);
+      // 1 up to the distance (1-a)/2 from the centre and a cosine taper from there to the ends
+      S.TukeyWindow
+          .setEvaluator(new ParametricWindow(WindowFunctions::tukeyPieces, F.QQ(2L, 3L))
+              .expansion(WindowFunctions::tukeyPieces).standard(WindowFunctions::tukeyWindow));
     }
   }
 
@@ -193,6 +197,15 @@ public class WindowFunctions {
       this.expansion = expansion;
     }
 
+    /** The window without its parameter, if it is written in another form, or <code>null</code>. */
+    private Function<IExpr, IExpr> standard = null;
+
+    /** This window with another form for the default parameter. */
+    private ParametricWindow standard(Function<IExpr, IExpr> form) {
+      this.standard = form;
+      return this;
+    }
+
     /** This window with another form of <code>FunctionExpand</code>. */
     private ParametricWindow expansion(BinaryOperator<IExpr> form) {
       return new ParametricWindow(function, defaultParameter, form);
@@ -208,7 +221,7 @@ public class WindowFunctions {
 
     @Override
     public IExpr functionExpand(IAST ast, EvalEngine engine) {
-      if (expansion != null) {
+      if (expansion != null && (standard == null || ast.argSize() == 2)) {
         return expansion.apply(ast.arg1(),
             ast.argSize() == 2 ? ast.arg2() : defaultParameter);
       }
@@ -217,6 +230,9 @@ public class WindowFunctions {
 
     private IExpr piecewise(IAST ast) {
       IExpr x = ast.arg1();
+      if (standard != null && ast.argSize() == 1) {
+        return standard.apply(x);
+      }
       IExpr a = ast.argSize() == 2 ? ast.arg2() : defaultParameter;
       return F.Piecewise(F.list(F.list(function.apply(x, a), F.LessEqual(F.CN1D2, x, F.C1D2))),
           F.C0);
@@ -406,6 +422,46 @@ public class WindowFunctions {
                 F.Times(F.C1D2, F.Plus(F.C1, F.Cos(F.Times(F.C3, F.Pi, F.Plus(F.QQ(-1L, 6L), x))))),
                 F.And(F.Greater(F.Plus(F.CN1D3, F.Times(F.C2, x)), F.C0), F.LessEqual(x, F.C1D2)))),
         F.C0); // $$;
+  }
+
+  /**
+   * The pieces of the Tukey window with the tapered fraction <code>a</code>: without a taper for
+   * <code>a &lt;= 0</code> and tapered up to the centre for <code>a &gt;= 1</code>.
+   */
+  private static IExpr tukeyPieces(IExpr x, IExpr a) {
+    IExpr inside = F.LessEqual(F.CN1D2, x, F.C1D2);
+    IExpr hann = F.Times(F.C1D2, F.Plus(F.C1, F.Cos(F.Times(F.C2, S.Pi, x))));
+    IExpr left = F.Subtract(F.Plus(F.CN1, a), F.Times(F.C2, x));
+    IExpr right = F.Plus(F.CN1, a, F.Times(F.C2, x));
+    IExpr edge = F.Times(F.C1D2, F.Subtract(F.C1, a));
+    IExpr factor = F.Times(F.C2, S.Pi, F.Power(a, F.CN1));
+    IExpr below = F.Times(F.C1D2, F.Plus(F.C1, F.Cos(F.Times(factor, F.Plus(x, edge)))));
+    IExpr above = F.Times(F.C1D2, F.Plus(F.C1, F.Cos(F.Times(factor, F.Subtract(x, edge)))));
+    if (a.isRealResult()) {
+      if (S.LessEqual.ofQ(a, F.C0)) {
+        return F.Piecewise(F.list(F.list(F.C1, inside)), F.C0);
+      }
+      if (S.GreaterEqual.ofQ(a, F.C1)) {
+        return F.Piecewise(F.list(F.list(hann, inside)), F.C0);
+      }
+      return F.Piecewise(
+          F.list(F.list(F.C1, F.And(F.LessEqual(left, F.C0), F.LessEqual(right, F.C0))),
+              F.list(below, F.And(F.GreaterEqual(x, F.CN1D2), F.Greater(left, F.C0))),
+              F.list(above, F.And(F.Greater(right, F.C0), F.LessEqual(x, F.C1D2)))),
+          F.C0);
+    }
+    return F.Piecewise(F.List( //
+        F.list(F.C1, F.Or(
+            F.And(F.Less(F.C0, a), F.Less(a, F.C1), F.LessEqual(left, F.C0),
+                F.LessEqual(right, F.C0)),
+            F.And(F.Equal(a, F.C1), F.Equal(x, F.C0)), F.And(F.LessEqual(a, F.C0), inside))),
+        F.list(hann, F.And(F.Greater(a, F.C1), inside)),
+        F.list(below,
+            F.And(F.Less(F.C0, a), F.LessEqual(a, F.C1), F.GreaterEqual(x, F.CN1D2),
+                F.Greater(left, F.C0))),
+        F.list(above, F.And(F.Less(F.C0, a), F.LessEqual(a, F.C1), F.Greater(right, F.C0),
+            F.LessEqual(x, F.C1D2)))),
+        F.C0);
   }
 
   public static void initialize() {

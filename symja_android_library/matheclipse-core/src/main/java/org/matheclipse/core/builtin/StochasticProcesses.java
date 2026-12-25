@@ -893,12 +893,15 @@ public final class StochasticProcesses {
      */
     private static final class SampleAutocovariances implements IntFunction<IExpr> {
       private final IExpr[][] deviations;
+      /** The deviations of a path of real machine numbers, otherwise <code>null</code>. */
+      private final double[][] machineDeviations;
       private final EvalEngine engine;
 
       SampleAutocovariances(IAST paths, EvalEngine engine) {
         this.engine = engine;
         IExpr mean = engine.evaluate(F.Mean(F.Flatten(paths)));
         deviations = new IExpr[paths.argSize()][];
+        machineDeviations = new double[paths.argSize()][];
         for (int p = 0; p < deviations.length; p++) {
           IAST path = (IAST) paths.get(p + 1);
           int n = path.argSize();
@@ -909,7 +912,20 @@ public final class StochasticProcesses {
             }
             deviations[p][t] = engine.evaluate(F.Subtract(path.get(t + 1), mean));
           }
+          machineDeviations[p] = machineNumbers(deviations[p]);
         }
+      }
+
+      /** The values if all of them are real machine numbers, otherwise <code>null</code>. */
+      private static double[] machineNumbers(IExpr[] values) {
+        double[] result = new double[values.length];
+        for (int t = 0; t < values.length; t++) {
+          if (!values[t].isReal() || !values[t].isMachineNumber()) {
+            return null;
+          }
+          result[t] = values[t].evalf();
+        }
+        return result;
       }
 
       @Override
@@ -928,6 +944,18 @@ public final class StochasticProcesses {
           IExpr[] path = deviations[p];
           if (h >= path.length) {
             return F.NIL;
+          }
+          double[] x0 = machineDeviations[p];
+          if (x0 != null) {
+            double products = 0.0;
+            for (int t = 0; t + h < x0.length; t++) {
+              if ((t & 0xFFFF) == 0) {
+                engine.checkTimeLimit();
+              }
+              products += x0[t + h] * x0[t];
+            }
+            sum.append(F.num(products / x0.length));
+            continue;
           }
           IASTAppendable products = F.PlusAlloc(path.length - h);
           for (int t = 0; t + h < path.length; t++) {

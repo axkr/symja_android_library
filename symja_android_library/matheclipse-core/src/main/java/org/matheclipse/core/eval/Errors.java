@@ -330,6 +330,28 @@ public class Errors {
       "cfshade", "`1` is not a known shading scheme for `2`; using Automatic.", //
       "cfun",
       "The value of the option ColorFunction -> `1` is not a valid color function or a gradient ColorData entity.", //
+      "coeff",
+      "Expecting a pair of nonempty vectors with the first element of the first vector being nonzero or a discrete TransferFunctionModel object instead of `1`.", //
+      "winsize", "The window size `1` and filter length `2` do not match.", //
+      "shrpnscale",
+      "The sharpness scale `1` has to be smaller than or equal to the first scale parameter `2`.", //
+      "thrshscale",
+      "The threshold scale `1` has to be smaller than or equal to the first scale parameter `2`.", //
+      "factor",
+      "`1` is not a positive machine integer or a vector of such numbers of length `2`.", //
+      "phase",
+      "`1` is not a positive machine integer not larger than a corresponding factor or a vector of such numbers of length `2`.", //
+      "valarr", "`1` is not a machine-sized real number.", //
+      "arrdata",
+      "Expecting an image, a sound, audio or a nonempty array instead of `1`.", //
+      "scale", "The scale `1` at position `2` should be a non-negative real number.", //
+      "minpts",
+      "The \"Point\" scheme requires at least two samples per dimension.", //
+      "cntd",
+      "Cannot compute the response of a continuous-time system `1` to a discrete input sequence `2`. Either discretize the system or construct a continuous signal.", //
+      "method",
+      "The method `1` is not \"ZeroOrderHold\", \"FirstOrderHold\", \"ForwardRectangularRule\", \"BackwardRectangularRule\", \"BilinearTransform\", \"ZeroPoleMapping\" or Automatic.", //
+      "spec", "`1` is not a valid filter specification.", //
       "coef", "The first argument `1` of `2` should be a non-empty list of positive integers.", //
       "colconv", "`1` should be one of RGBColor, Hue, CMYKColor or GrayLevel.", //
       "color", "`1` is not a valid color or gray-level specification.", //

@@ -27,8 +27,9 @@ public class SpectralFunctionsTest extends ExprEvaluatorTestCase {
         "{{16.0,1.0},{1.0,4.0}}");
     check("PeriodogramArray({a,b})", //
         "PeriodogramArray({a,b})");
-    check("PeriodogramArray({1,2,3},7)", //
-        "PeriodogramArray({1,2,3},7)");
+    // data shorter than a partition are padded with zeros
+    check("Chop(PeriodogramArray({1,2,3},7)-7/3*Abs(Fourier({1.0,2,3,0,0,0,0}))^2)", //
+        "{0,0,0,0,0,0,0}");
   }
 
   @Test
@@ -126,5 +127,22 @@ public class SpectralFunctionsTest extends ExprEvaluatorTestCase {
             + "ShortTimeFourier}");
     check("Head(Spectrogram({a,b,c}))", //
         "Spectrogram");
+  }
+
+  @Test
+  public void testDefaultPartitionLength() {
+    // the power of two next to twice the square root of the length
+    check("Map(Last(Dimensions(SpectrogramArray(Range(1.0, #))))&, {3, 16, 100, 300, 1000, 1500})", //
+        "{3,8,16,32,64,64}");
+  }
+
+  @Test
+  public void testPeriodogramArrayPadding() {
+    // a partition longer than the data is padded with zeros, the power is that of the data
+    check("PeriodogramArray({1., 3, 4}, 4)", //
+        "{21.33333,6.0,1.33333,6.0}");
+    // the window has the length of the partition
+    check("Chop(PeriodogramArray({1., 3, 4}, 4, 4, {1, 2, 1, 5}) - 4/3*Abs(Fourier({1., 6, 4, 0}))^2)", //
+        "{0,0,0,0}");
   }
 }

@@ -216,12 +216,16 @@ public final class SpectralFunctions {
   }
 
   /**
-   * The default length of the partitions of data of the length <code>length</code>: twice the
-   * largest power of two up to the square root of <code>length</code>.
+   * The default length of the partitions of data of the length <code>length</code>: the power of
+   * two next to twice the square root of <code>length</code>, on a logarithmic scale, not more than
+   * <code>length</code>.
    */
   static int defaultPartitionLength(int length) {
-    int root = (int) Math.floor(Math.sqrt(length) + 1.0e-9);
-    return length <= 1 ? 1 : Integer.highestOneBit(Math.max(1, root)) << 1;
+    if (length <= 1) {
+      return 1;
+    }
+    int exponent = (int) Math.rint(0.5 * Math.log(length) / Math.log(2.0) + 1.0);
+    return Math.min(length, 1 << exponent);
   }
 
   /**
