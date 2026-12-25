@@ -99,6 +99,11 @@ public final class PiecewiseIntegration {
     } else if (ast.isAST(S.Clip, 3) && ast.arg2().isList2()) {
       IAST bounds = (IAST) ast.arg2();
       return F.Max(bounds.arg1(), F.Min(bounds.arg2(), u));
+    } else if (ast.isAST(S.Clip, 4) && ast.arg2().isList2() && ast.arg3().isList2()) {
+      // the values of the third argument outside of the bounds
+      IAST bounds = (IAST) ast.arg2();
+      return F.Piecewise(F.list(F.list(ast.arg3().first(), F.Less(u, bounds.arg1())),
+          F.list(ast.arg3().second(), F.Greater(u, bounds.arg2()))), u);
     }
     return F.NIL;
   }
@@ -467,9 +472,35 @@ public final class PiecewiseIntegration {
   }
 
   /**
+   * Is <code>e</code> a function of <code>x</code> which is defined for real values only and
+   * switches between other functions, like <code>Max(0, x)</code>? The arguments of
+   * <code>Abs</code>, <code>Sign</code> may be complex, and <code>UnitStep(x-a)</code> has an
+   * antiderivative of its own.
+   */
+  private static boolean isRealSwitch(IExpr e, IExpr x) {
+    if (!e.isAST() || e.argSize() < 1) {
+      return false;
+    }
+    final IExpr head = e.head();
+    if (head == S.RealAbs || head == S.RealSign) {
+      // RealAbs(x) has the antiderivative x*RealAbs(x)/2
+      return !e.isFree(x) && !e.first().isFree(y -> y.isPower() && !y.isFree(x), false);
+    }
+    return (head == S.Max || head == S.Min || head == S.Ramp || head == S.Clip
+        || head == S.UnitBox || head == S.UnitTriangle || head == S.HeavisidePi
+        || head == S.HeavisideLambda || head == S.Boole) && !e.isFree(x);
+  }
+
+  /** Does {@link #antiderivative(IExpr, IExpr, EvalEngine)} apply to <code>f</code>? */
+  public static boolean hasSwitch(IExpr f, IExpr x) {
+    return f.has(e -> e == S.Piecewise || e == S.If || isRealSwitch(e, x), true);
+  }
+
+  /**
    * The continuous antiderivative <code>Integrate(f, x)</code> of an integrand with
-   * <code>Piecewise</code> or <code>If(c, a, b)</code> functions whose conditions switch at
-   * numeric points <code>b1 &lt; b2 &lt; ... &lt; bk</code>. The antiderivative of the branch left
+   * <code>Piecewise</code> or <code>If(c, a, b)</code> functions, or with functions like
+   * <code>Max(0, x)</code> and <code>Clip(x)</code>, which switch at numeric points
+   * <code>b1 &lt; b2 &lt; ... &lt; bk</code> or at one point with a parameter. The antiderivative of the branch left
    * of <code>b1</code> is taken as it is, the one of every other branch gets the constant which
    * makes the result continuous at its left break point:
    *
@@ -487,7 +518,16 @@ public final class PiecewiseIntegration {
     if (f.has(e -> isIfIn(e, x), true)) {
       f = engine.evaluate(ifToPiecewise(f, x));
     }
-    if (!f.has(e -> e.isAST(S.Piecewise) && !e.isFree(x), true)
+    final boolean realSwitch;
+    {
+      final IExpr integrand = f;
+      realSwitch = integrand.has(e -> isRealSwitch(e, x), true);
+      if (realSwitch) {
+        f = engine.evaluate(F.subst(integrand, e -> boxForm(e, x)));
+      }
+    }
+    if (realSwitch ? !isPiecewiseIn(f, x) && f.isFree(S.Boole, true)
+        : !f.has(e -> e.isAST(S.Piecewise) && !e.isFree(x), true)
         || f.has(e -> e.isAST() && isPiecewiseHead(e.head()) && e.head() != S.Piecewise
             && !e.isFree(x), true)
         || f.has(e -> e.isAST(S.Piecewise) && !hasIntervalConditions((IAST) e, x), true)) {
@@ -501,17 +541,30 @@ public final class PiecewiseIntegration {
       points.put(Double.POSITIVE_INFINITY, F.CInfinity);
       SymbolicPoint symbolic = new SymbolicPoint();
       if (!collectBreakPoints(f, x, F.CNInfinity, F.CInfinity, Double.NEGATIVE_INFINITY,
-          Double.POSITIVE_INFINITY, points, symbolic, engine) || symbolic.point.isPresent()
-          || points.size() < 3) {
+          Double.POSITIVE_INFINITY, points, symbolic, engine)
+          || (symbolic.point.isPresent() ? points.size() != 2 || !realSwitch
+              : points.size() < 3)) {
         return F.NIL;
       }
       List<IExpr> nodes = new ArrayList<IExpr>(points.values());
+      List<IExpr> representatives = nodes;
+      IAST parameterRules = F.CEmptyList;
+      if (symbolic.point.isPresent()) {
+        // the branches don't depend on the position of the only break point
+        final IExpr p = symbolic.point;
+        final IExpr a = symbolic.parameter;
+        final IExpr zero = engine.evaluate(F.Subtract(a, F.Divide(p, F.D(p, a))));
+        parameterRules = F.list(F.Rule(a, zero));
+        nodes = List.of(F.CNInfinity, p, F.CInfinity);
+        representatives = List.of(F.CNInfinity, F.C0, F.CInfinity);
+      }
       IASTAppendable rows = F.ListAlloc(nodes.size());
       IExpr previous = F.NIL;
       IExpr leftBoundary = F.NIL;
       for (int i = 1; i < nodes.size(); i++) {
         engine.checkTimeLimit();
-        IExpr piece = branchBetween(f, x, nodes.get(i - 1), nodes.get(i), F.CEmptyList, engine);
+        IExpr piece = branchBetween(f, x, representatives.get(i - 1), representatives.get(i),
+            parameterRules, engine);
         if (piece.isNIL()) {
           return F.NIL;
         }

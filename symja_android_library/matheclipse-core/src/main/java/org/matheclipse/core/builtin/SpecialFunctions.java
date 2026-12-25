@@ -2394,9 +2394,9 @@ public class SpecialFunctions {
       }
 
       if (z.isZero()) {
-        if (s.isOne() && a.isZero()) {
-          // LerchPhi(0, 1, 0)
-          return F.C0;
+        if (a.isZero()) {
+          // only the term 1/0^s, which is left out
+          return z.isInexactNumber() || s.isInexactNumber() || a.isInexactNumber() ? F.CD0 : F.C0;
         }
         // https://functions.wolfram.com/ZetaFunctionsandPolylogarithms/LerchPhi/03/01/03/01/0002/
         // (a^2)^(-s/2)

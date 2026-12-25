@@ -796,9 +796,10 @@ public final class Combinatoric {
         }
       }
       if (arg1.isList()) {
-        return CombinatoricUtil.permutationCycles((IAST) arg1, head);
+        return CombinatoricUtil.permutationCycles((IAST) arg1, head, S.PermutationCycles);
       }
-      return F.NIL;
+      // `1` is not a valid permutation.
+      return Errors.printMessage(S.PermutationCycles, "perm", F.List(arg1), engine);
     }
 
     @Override

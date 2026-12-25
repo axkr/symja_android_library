@@ -14,6 +14,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import org.apache.commons.text.similarity.LevenshteinDistance;
@@ -57,6 +58,7 @@ import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IPredicate;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.io.TextEncoding;
 import org.matheclipse.core.parser.BoxNotation;
 import org.matheclipse.core.parser.ExprParser;
@@ -616,6 +618,74 @@ public final class StringFunctions {
     }
   }
 
+  /**
+   * The Ascii85 encoding: four bytes are five characters <code>!</code> to <code>u</code>, four
+   * zero bytes are <code>z</code>.
+   */
+  private static final class Ascii85 {
+    private static final long[] POWERS = {85L * 85 * 85 * 85, 85L * 85 * 85, 85L * 85, 85L, 1L};
+
+    static String encode(byte[] bytes) {
+      final StringBuilder buf = new StringBuilder(bytes.length / 4 * 5 + 5);
+      for (int i = 0; i < bytes.length; i += 4) {
+        final int length = Math.min(4, bytes.length - i);
+        long value = 0;
+        for (int j = 0; j < 4; j++) {
+          value = value << 8 | (j < length ? bytes[i + j] & 0xFF : 0);
+        }
+        if (value == 0 && length == 4) {
+          buf.append('z');
+        } else {
+          for (int j = 0; j <= length; j++) {
+            buf.append((char) ('!' + value / POWERS[j] % 85));
+          }
+        }
+      }
+      return buf.toString();
+    }
+
+    static byte[] decode(String str) {
+      final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+      long value = 0;
+      int digits = 0;
+      for (int i = 0; i < str.length(); i++) {
+        final char ch = str.charAt(i);
+        if (ch == 'z' && digits == 0) {
+          out.write(new byte[4], 0, 4);
+        } else if (ch >= '!' && ch <= 'u') {
+          value += (ch - '!') * POWERS[digits++];
+          if (digits == 5) {
+            write(value, 4, out);
+            value = 0;
+            digits = 0;
+          }
+        } else if (!Character.isWhitespace(ch)) {
+          throw new IllegalArgumentException("invalid character " + ch);
+        }
+      }
+      if (digits == 1) {
+        throw new IllegalArgumentException("incomplete group");
+      }
+      if (digits > 1) {
+        // the missing characters are the largest digits, so that the kept bytes are rounded up
+        for (int i = digits; i < 5; i++) {
+          value += 84 * POWERS[i];
+        }
+        write(value, digits - 1, out);
+      }
+      return out.toByteArray();
+    }
+
+    private static void write(long value, int length, java.io.ByteArrayOutputStream out) {
+      if (value > 0xFFFFFFFFL) {
+        throw new IllegalArgumentException("group out of range");
+      }
+      for (int i = 0; i < length; i++) {
+        out.write((int) (value >> 24 - 8 * i));
+      }
+    }
+  }
+
   private static class BaseDecode extends AbstractFunctionEvaluator {
 
     @Override
@@ -623,83 +693,90 @@ public final class StringFunctions {
       if (!(ast.arg1() instanceof IStringX)) {
         return F.NIL;
       }
-      String encoding = baseEncoding(ast);
+      final String encoding = baseEncoding(ast, engine);
       if (encoding == null) {
         return F.NIL;
       }
-      String str = ast.arg1().toString();
+      final String str = ast.arg1().toString();
       try {
-        switch (encoding) {
-          case "BASE64":
-            return ByteArrayExpr.newInstance(Base64.getDecoder().decode(str));
-          case "BASE64URL":
-            return ByteArrayExpr.newInstance(Base64.getUrlDecoder().decode(str));
-          case "BASE32":
-            return ByteArrayExpr.newInstance(new org.apache.commons.codec.binary.Base32()
-                .decode(str.getBytes(StandardCharsets.US_ASCII)));
-          case "BASE16":
-            return ByteArrayExpr
-                .newInstance(org.apache.commons.codec.binary.Hex.decodeHex(str.toCharArray()));
-          default:
-            return F.NIL;
-        }
-      } catch (IllegalArgumentException | org.apache.commons.codec.DecoderException iae) {
-        //
+        return ByteArrayExpr.newInstance(switch (encoding) {
+          case "BASE64" -> Base64.getDecoder().decode(str);
+          case "BASE64URL" -> Base64.getUrlDecoder().decode(str);
+          case "BASE32" -> new org.apache.commons.codec.binary.Base32()
+              .decode(str.getBytes(StandardCharsets.US_ASCII));
+          case "BASE16" -> org.apache.commons.codec.binary.Hex
+              .decodeHex(str.replaceAll("\\s", ""));
+          default -> Ascii85.decode(str);
+        });
+      } catch (IllegalArgumentException | org.apache.commons.codec.DecoderException e) {
+        // Failed to decode `1` as `2`.
+        return Errors.printMessage(S.BaseDecode, "decfail",
+            F.List(ast.arg1(), ast.isAST2() ? ast.arg2() : F.$str("Base64")), engine);
       }
-      return F.NIL;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
     }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "decfail",
+          F.stringx(Errors.BASEDECODE_DECFAIL));
+    }
   }
+
+  private static final Set<String> BASE_ENCODINGS =
+      Set.of("BASE16", "BASE32", "BASE64", "BASE64URL", "BASE85ASCII");
 
   /**
    * The encoding an optional second argument names, upper-cased, or <code>"BASE64"</code> when
-   * there is none - and <code>null</code> when the argument is not a string at all.
+   * there is none.
+   *
+   * @return <code>null</code> after a message if the argument names no encoding
    */
-  private static String baseEncoding(IAST ast) {
+  private static String baseEncoding(IAST ast, EvalEngine engine) {
     if (ast.isAST1()) {
       return "BASE64";
     }
-    IExpr arg2 = ast.arg2();
-    if (arg2 instanceof IStringX) {
-      return arg2.toString().toUpperCase();
+    final IExpr arg2 = ast.arg2();
+    if (!(arg2 instanceof IStringX)) {
+      // String expected instead of `1`.
+      Errors.printMessage(ast.topHead(), "strx", F.List(arg2), engine);
+      return null;
     }
-    return null;
+    final String encoding = arg2.toString().toUpperCase(Locale.ROOT);
+    if (!BASE_ENCODINGS.contains(encoding)) {
+      // Expecting "Base16", "Base64" or "Base85ASCII" instead of `1`.
+      Errors.printMessage(ast.topHead(), "invbase", F.List(arg2), engine);
+      return null;
+    }
+    return encoding;
   }
 
   private static class BaseEncode extends AbstractFunctionEvaluator {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr arg1 = ast.arg1();
-      if (arg1 instanceof ByteArrayExpr) {
-        String encoding = baseEncoding(ast);
-        if (encoding == null) {
-          return F.NIL;
-        }
-        byte[] bArray = (byte[]) ((IDataExpr) arg1).toData();
-        if (bArray.length == 0) {
-          return F.$str("");
-        }
-
-        switch (encoding) {
-          case "BASE64":
-            return F.$str(Base64.getEncoder().encodeToString(bArray));
-          case "BASE64URL":
-            return F.$str(Base64.getUrlEncoder().encodeToString(bArray));
-          case "BASE32":
-            return F.$str(new String(new org.apache.commons.codec.binary.Base32().encode(bArray),
-                StandardCharsets.US_ASCII));
-          case "BASE16":
-            return F.$str(org.apache.commons.codec.binary.Hex.encodeHexString(bArray));
-          default:
-            return F.NIL;
-        }
+      final IExpr arg1 = ast.arg1();
+      if (!(arg1 instanceof ByteArrayExpr)) {
+        // `1` is not a ByteArray object.
+        return Errors.printMessage(S.BaseEncode, "barray", F.List(arg1), engine);
       }
-      return F.NIL;
+      final String encoding = baseEncoding(ast, engine);
+      if (encoding == null) {
+        return F.NIL;
+      }
+      final byte[] bytes = (byte[]) ((IDataExpr) arg1).toData();
+      return F.$str(switch (encoding) {
+        case "BASE64" -> Base64.getEncoder().encodeToString(bytes);
+        case "BASE64URL" -> Base64.getUrlEncoder().encodeToString(bytes);
+        case "BASE32" -> new String(new org.apache.commons.codec.binary.Base32().encode(bytes),
+            StandardCharsets.US_ASCII);
+        case "BASE16" -> org.apache.commons.codec.binary.Hex.encodeHexString(bytes, false);
+        default -> Ascii85.encode(bytes);
+      });
     }
 
     @Override
@@ -4900,15 +4977,11 @@ public final class StringFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr arg1 = ast.arg1();
-      if (arg1.isList()) {
-        return arg1.mapThread(ast, 1);
+      if (!ast.arg1().isString()) {
+        // String expected at position `1` in `2`.
+        return Errors.printPositionMessage(S.SyntaxLength, "string", ast, 1, engine);
       }
-      if (!arg1.isString()) {
-        return F.NIL;
-      }
-      final String str = arg1.toString();
-      return F.ZZ(ExprParser.syntaxLength(str, engine));
+      return F.ZZ(ExprParser.syntaxLength(ast.arg1().toString(), engine));
     }
 
     @Override

@@ -8,8 +8,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiPredicate;
-import java.util.function.Function;
-import java.util.function.Predicate;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalAttributes;
@@ -20,13 +18,11 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
-import org.matheclipse.core.generic.Functors;
 import org.matheclipse.core.generic.Predicates;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
-import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
@@ -56,143 +52,73 @@ public class SequenceFunctions {
     }
   }
 
-  /** Anything that can match more than one element of a sequence. */
-  private static final Predicate<IExpr> SPANS_ELEMENTS = x -> x.isPatternSequence(false)
-      || x.isPatternSequence(true) || x == S.Repeated || x == S.RepeatedNull
-      || x == S.PatternSequence || x == S.OptionsPattern || x == S.Sequence;
-
   /**
-   * The longest sequence a pattern, or the left-hand side of a rule, can match, or
-   * {@link Integer#MAX_VALUE} when it has no bound.
+   * The largest number of matches, an optional argument.
    *
-   * <p>
-   * A pattern is bounded when it is a list, possibly under {@code HoldPattern}, {@code Condition},
-   * {@code PatternTest} or a named {@code s:{...}}, none of whose elements can match more than one
-   * element. An element that can match none, such as {@code a_:0}, only makes the match shorter, so
-   * it does not matter for the bound.
-   *
-   * <p>
-   * The scans below try every sequence that starts at a position; a sequence longer than this can
-   * never match, so it is not tried. Without the bound every position copied every tail of the
-   * list, which is cubic: the WLJS notebook loader, one rule of 8 and one of 6 elements over the
-   * character codes of a whole file, never finished.
+   * @return <code>-1</code> after a message if the argument isn't a non-negative integer or
+   *         <code>Infinity</code>
    */
-  private static int maxSequenceLength(IExpr pattern) {
-    IExpr lhs = pattern.isRuleAST() ? pattern.first() : pattern;
-    while (true) {
-      if (lhs.isAST(S.HoldPattern, 2) || lhs.isAST(S.Condition, 3)
-          || lhs.isAST(S.PatternTest, 3)) {
-        lhs = lhs.first();
-      } else if (lhs.isAST(S.Pattern, 3)) {
-        lhs = lhs.second();
-      } else {
-        break;
-      }
-    }
-    if (!lhs.isList() || !lhs.isFree(SPANS_ELEMENTS, true)) {
+  private static int maxMatches(IAST ast, int position, EvalEngine engine) {
+    final IExpr n = engine.evaluate(ast.get(position));
+    if (n.isInfinity()) {
       return Integer.MAX_VALUE;
     }
-    return lhs.argSize();
-  }
-
-  /** The longest sequence any of the patterns or rules can match; see {@link #maxSequenceLength}. */
-  private static int maxSequenceLengthOfAll(IAST patterns) {
-    int max = 0;
-    for (int i = 1; i < patterns.size(); i++) {
-      int length = maxSequenceLength(patterns.get(i));
-      if (length == Integer.MAX_VALUE) {
-        return Integer.MAX_VALUE;
-      }
-      max = Math.max(max, length);
+    if (!n.isInteger() || n.isNegative()) {
+      // Non-negative integer or Infinity expected at position `1` in `2`.
+      Errors.printPositionMessage(ast.topHead(), "innf", ast, position, engine);
+      return -1;
     }
-    return max;
+    return ((IInteger) n).toIntDefault(Integer.MAX_VALUE);
   }
-
-  /**
-   * The last end index (exclusive) worth trying for a sequence starting at {@code i}: the end of
-   * the list, or sooner when the patterns cannot match anything longer than {@code maxLength}.
-   */
-  private static int scanLimit(int size, int i, int maxLength) {
-    return maxLength == Integer.MAX_VALUE ? size : (int) Math.min(size, (long) i + maxLength);
-  }
-
-
 
   /**
    * <code>f(list, pattern)</code> with the option <code>Overlaps</code>: checks the option and the
-   * arguments, then calls {@link #apply} with the evaluated list and pattern.
+   * arguments, then calls {@link #apply} with the matches.
    */
-  /** Receives a matching sequence <code>ast[start..end-1]</code>. */
-  private interface SequenceMatch {
-    /** @return <code>false</code> to stop the scan */
-    boolean accept(int start, int end);
-  }
-
-  /**
-   * Scan <code>ast</code> from left to right for sequences matching <code>pattern</code>, taking
-   * the longest match at each start position. With <code>Overlaps-&gt;All</code> every match at a
-   * position is reported, with <code>Overlaps-&gt;True</code> only the longest, and with
-   * <code>Overlaps-&gt;False</code> the scan continues after the end of the match.
-   */
-  private static void scanLongestMatches(final IAST ast, final IExpr pattern,
-      IExpr overlapsOption, EvalEngine engine, SequenceMatch match) {
-    final IPatternMatcher matcher = engine.evalPatternMatcher(pattern);
-    final int maxLength = maxSequenceLength(pattern);
-    int i = 1;
-    while (i < ast.size()) {
-      // Greedy match: iterate k downwards to match the longest possible sequences first
-      for (int k = scanLimit(ast.size(), i, maxLength); k >= i + 1; k--) {
-        if (matcher.test(ast.subList(i, k))) {
-          if (!match.accept(i, k)) {
-            return;
-          }
-          if (overlapsOption != S.All) {
-            if (overlapsOption.isFalse()) {
-              // If no overlaps allowed, jump index to the end of the matching sequence
-              i = k - 1;
-            }
-            break;
-          }
-        }
-      }
-      i++;
-    }
-  }
-
   private abstract static class AbstractSequenceOverlaps extends AbstractFunctionOptionEvaluator {
 
-    /**
-     * Evaluate for a valid call.
-     *
-     * @param ast the call
-     * @param list the evaluated first argument
-     * @param pattern the second argument, evaluated as a pattern
-     * @param overlapsOption <code>True</code>, <code>False</code> or <code>All</code>
-     */
-    protected abstract IExpr apply(IAST ast, int argSize, IAST list, IExpr pattern,
-        IExpr overlapsOption, EvalEngine engine);
+    /** Whether a third argument may bound the number of matches. */
+    protected boolean isBounded() {
+      return true;
+    }
+
+    /** Whether the pattern may be a rule. */
+    protected boolean isRuleAllowed() {
+      return false;
+    }
+
+    protected abstract IExpr apply(IAST list, List<SequenceMatcher.Match> matches);
 
     @Override
-    public IExpr evaluate(final IAST ast, int argSize, IExpr[] options, EvalEngine engine,
-        IAST originalAST) {
+    public @AllowNIL IExpr evaluate(final IAST ast, int argSize, IExpr[] options,
+        EvalEngine engine, IAST originalAST) {
       try {
-        if (ast.arg2().isAST(S.Rule, 3, S.Overlaps)) {
+        if (argSize == 3 && !isBounded()) {
+          return Errors.printNonOption(ast.topHead(), ast, 3, 2, engine);
+        }
+        final IExpr overlaps = options[0];
+        if (!(overlaps == S.All || overlaps.isFalse() || overlaps.isTrue())) {
+          // Value of option `1` must be True, False or All.
+          return Errors.printOptionValue(ast.topHead(), "ovls", S.Overlaps, overlaps, engine);
+        }
+        final IExpr arg1 = engine.evaluate(ast.arg1());
+        if (!arg1.isList()) {
+          // List expected at position `1` in `2`.
+          return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
+        }
+        final IExpr pattern = engine.evalPattern(ast.arg2());
+        final boolean isRule = pattern.isRuleAST();
+        if ((isRule && !isRuleAllowed())
+            || !SequenceMatcher.matchesLists(isRule ? pattern.first() : pattern)) {
           // List or pattern matching a list expected at position `1` in `2`.
           return Errors.printPositionMessage(ast.topHead(), "lstpat", ast, 2, engine);
         }
-        if (!(options[0] == S.All || options[0].isFalse() || options[0].isTrue())) {
-          // Value of option `1` must be True, False or All.
-          return Errors.printOptionValue(ast.topHead(), "ovls", S.Overlaps, options[0], engine);
+        final int maxMatches = argSize == 3 ? maxMatches(ast, 3, engine) : Integer.MAX_VALUE;
+        if (maxMatches < 0) {
+          return F.NIL;
         }
-        final IExpr overlapsOption = options[0];
-
-        final IExpr arg1 = engine.evaluate(ast.arg1());
-        if (arg1.isList()) {
-          final IExpr arg2 = engine.evalPattern(ast.arg2());
-          return apply(ast, argSize, (IAST) arg1, arg2, overlapsOption, engine);
-        }
-        // List expected at position `1` in `2`.
-        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
+        return apply((IAST) arg1, SequenceMatcher.matches((IAST) arg1, F.List(pattern),
+            overlaps, maxMatches, engine));
       } catch (final ValidateException ve) {
         return Errors.printMessage(ast.topHead(), ve, engine);
       }
@@ -212,313 +138,85 @@ public class SequenceFunctions {
   private static final class SequenceCases extends AbstractSequenceOverlaps {
 
     @Override
-    protected IExpr apply(IAST ast, int argSize, IAST list, IExpr pattern, IExpr overlapsOption,
-        EvalEngine engine) {
-      return sequenceCases(list, pattern, overlapsOption, engine);
+    protected boolean isRuleAllowed() {
+      return true;
     }
 
-    public static IAST sequenceCases(final IAST ast, final IExpr pattern, IExpr overlapsOption,
-        EvalEngine engine) {
-      IASTAppendable resultAST = F.ListAlloc();
-      if (pattern.isRuleAST()) {
-        return sequenceCasesWithReplacement(ast, (IAST) pattern, overlapsOption, resultAST, engine);
-      }
-      return sequenceCasesWithoutReplacement(ast, pattern, overlapsOption, resultAST, engine);
-    }
-
-    private static IAST sequenceCasesWithoutReplacement(final IAST ast, final IExpr pattern,
-        IExpr overlapsOption, IASTAppendable resultAST, EvalEngine engine) {
-      final IPatternMatcher matcher = engine.evalPatternMatcher(pattern);
-      // CPD-OFF matcher and rule-function scan loops kept parallel
-      final int maxLength = maxSequenceLength(pattern);
-      int i = 1;
-      while (i < ast.size()) {
-        if (overlapsOption == S.All) {
-          IASTAppendable allResults = F.ListAlloc();
-          for (int k = i + 1; k <= scanLimit(ast.size(), i, maxLength); k++) {
-            // every length is tried: a miss at one length says nothing about a longer one, so
-            // {a, b} still has to be tried after {a} failed
-            IASTAppendable subSequence = ast.subList(i, k);
-            // CPD-ON
-            if (matcher.test(subSequence)) {
-              allResults.append(subSequence);
-            }
-          }
-          if (allResults.argSize() > 0) {
-            allResults.reverse(resultAST);
-          }
-        } else {
-          for (int j = i + 1; j <= scanLimit(ast.size(), i, maxLength); j++) {
-            IExpr subResult = F.NIL;
-            for (int k = j; k <= scanLimit(ast.size(), i, maxLength); k++) {
-              // if (i >= k) {
-              // break;
-              // }
-              // TODO optimize by classifying pattern matchers
-              // use greedy search because of possible pattern sequences
-              IASTAppendable subSequence = ast.subList(i, k);
-              if (matcher.test(subSequence)) {
-                subResult = subSequence;
-              } else {
-                break;
-              }
-            }
-            if (subResult.isPresent()) {
-              resultAST.append(subResult);
-              if (overlapsOption.isFalse()) {
-                i += subResult.argSize() - 1;
-                break;
-              }
-              if (overlapsOption.isTrue()) {
-                break;
-              }
-            }
-          }
-        }
-        i++;
-      }
-      return resultAST;
-    }
-
-    private static IAST sequenceCasesWithReplacement(final IAST ast, final IAST patternRule,
-        IExpr overlapsOption, IASTAppendable resultAST, EvalEngine engine) {
-      Function<IExpr, IExpr> function = Functors.rules(patternRule, engine);
-      // CPD-OFF matcher and rule-function scan loops kept parallel
-      final int maxLength = maxSequenceLength(patternRule);
-      int i = 1;
-      while (i < ast.size()) {
-        if (overlapsOption == S.All) {
-          IASTAppendable allResults = F.ListAlloc();
-          for (int k = i + 1; k <= scanLimit(ast.size(), i, maxLength); k++) {
-            // every length is tried: a miss at one length says nothing about a longer one, so
-            // {a, b} still has to be tried after {a} failed
-            IASTAppendable subSequence = ast.subList(i, k);
-            // CPD-ON
-            IExpr temp = function.apply(subSequence);
-            if (temp.isPresent()) {
-              allResults.append(temp);
-            }
-          }
-          if (allResults.argSize() > 0) {
-            allResults.reverse(resultAST);
-          }
-        } else {
-          for (int j = i + 1; j <= scanLimit(ast.size(), i, maxLength); j++) {
-            IExpr subResult = F.NIL;
-            IExpr result = F.NIL;
-            for (int k = j; k <= scanLimit(ast.size(), i, maxLength); k++) {
-              // if (i >= k) {
-              // break;
-              // }
-              // TODO optimize by classifying pattern matchers
-              // use greedy search because of possible pattern sequences
-              IASTAppendable subSequence = ast.subList(i, k);
-              IExpr temp = function.apply(subSequence);
-              if (temp.isPresent()) {
-                subResult = subSequence;
-                result = temp;
-              } else {
-                break;
-              }
-            }
-            if (subResult.isPresent()) {
-              resultAST.append(result);
-              if (overlapsOption.isFalse()) {
-                i += subResult.argSize() - 1;
-                if (i <= 0) {
-                  return F.NIL;
-                }
-                break;
-              }
-              if (overlapsOption.isTrue()) {
-                break;
-              }
-            }
-          }
-        }
-        i++;
-      }
-      return resultAST;
+    @Override
+    protected IExpr apply(IAST list, List<SequenceMatcher.Match> matches) {
+      return F.mapRange(0, matches.size(), i -> matches.get(i).value());
     }
   }
 
   private static final class SequenceCount extends AbstractSequenceOverlaps {
 
     @Override
-    protected IExpr apply(IAST ast, int argSize, IAST list, IExpr pattern, IExpr overlapsOption,
-        EvalEngine engine) {
-      return sequenceCount(list, pattern, overlapsOption, engine);
+    protected boolean isBounded() {
+      return false;
     }
 
-    public static IExpr sequenceCount(final IAST ast, final IExpr pattern, IExpr overlapsOption,
-        EvalEngine engine) {
-      final int[] count = new int[1];
-      scanLongestMatches(ast, pattern, overlapsOption, engine, (start, end) -> {
-        count[0]++;
-        return true;
-      });
-      return F.ZZ(count[0]);
+    @Override
+    protected IExpr apply(IAST list, List<SequenceMatcher.Match> matches) {
+      return F.ZZ(matches.size());
     }
   }
 
   private static final class SequencePosition extends AbstractSequenceOverlaps {
 
     @Override
-    protected IExpr apply(IAST ast, int argSize, IAST list, IExpr pattern, IExpr overlapsOption,
-        EvalEngine engine) {
-      if (!pattern.isList() && pattern.isFree(x -> x instanceof IPatternObject, true)) {
-        // a symbol or another expression without a pattern can't match a sequence
-        // List or pattern matching a list expected at position `1` in `2`.
-        return Errors.printPositionMessage(ast.topHead(), "lstpat", ast, 2, engine);
-      }
-      int maxMatches = Integer.MAX_VALUE;
-      if (argSize == 3) {
-        final IExpr arg3 = engine.evaluate(ast.arg3());
-        if (!arg3.isInfinity()) {
-          int maxN = arg3.toMachineInt();
-          if (maxN < 0 || !arg3.isInteger()) {
-            // Non-negative integer or Infinity expected at position `3` in `ast`.
-            return Errors.printPositionMessage(ast.topHead(), "innf", ast, 3, engine);
-          }
-          maxMatches = maxN;
-        }
-      }
-      return sequencePosition(list, pattern, overlapsOption, maxMatches, engine);
-    }
-
-    public static IAST sequencePosition(final IAST ast, final IExpr pattern, IExpr overlapsOption,
-        int maxMatches, EvalEngine engine) {
-      IASTAppendable resultAST = F.ListAlloc();
-      if (maxMatches <= 0) {
-        return resultAST;
-      }
-      scanLongestMatches(ast, pattern, overlapsOption, engine, (start, end) -> {
-        resultAST.append(F.List(F.ZZ(start), F.ZZ(end - 1)));
-        return resultAST.argSize() < maxMatches;
-      });
-      return resultAST;
+    protected IExpr apply(IAST list, List<SequenceMatcher.Match> matches) {
+      return F.mapRange(0, matches.size(),
+          i -> F.List(F.ZZ(matches.get(i).start()), F.ZZ(matches.get(i).end() - 1)));
     }
 
     @Override
     public void setUp(final ISymbol newSymbol) {
       setOptions(newSymbol, S.Overlaps, S.True);
     }
-
-
-  }
-
-
-  /** Appends the elements <code>[from, to)</code> between two matched subsequences. */
-  @FunctionalInterface
-  private interface GapAppender {
-    void append(IASTAppendable result, int from, int to);
-  }
-
-  /**
-   * Scan <code>list</code> from left to right for the longest subsequences which a rule of
-   * <code>functions</code> rewrites or a pattern of <code>matchers</code> matches, and append the
-   * gaps between them and the rewritten subsequences to <code>resultAST</code>.
-   *
-   * @param functions the rules as functions; an entry is used where <code>matchers</code> has none
-   * @param matchers the patterns, or <code>null</code> if there are rules only
-   * @param maxLength the longest subsequence a pattern can match
-   * @param maxMatches the number of matches after which the rest of the list is a gap
-   * @param gap appends a gap to the result
-   */
-  @SuppressWarnings("unchecked")
-  private static IAST scanSubsequences(final IAST list, Object[] functions,
-      IPatternMatcher[] matchers, int maxLength, int maxMatches, IASTAppendable resultAST,
-      GapAppender gap) {
-    int i = 1;
-    int lastI = i;
-    while (i < list.size()) {
-      // i moves forward inside this loop after a match and the scan goes on from there, so the
-      // bound is read again on every step rather than fixed for the i the loop started with
-      for (int j = i + 1; j <= scanLimit(list.size(), i, maxLength); j++) {
-        IExpr subResult = F.NIL;
-        int lastK = -1;
-
-        boolean matched = false;
-        for (int k = j; k <= scanLimit(list.size(), i, maxLength); k++) {
-          if (i >= k) {
-            break;
-          }
-          // greedy search
-          IASTAppendable subSequence = list.subList(i, k);
-          for (int l = 0; l < functions.length; l++) {
-            if (matchers != null && matchers[l] != null) {
-              if (matchers[l].test(subSequence)) {
-                subResult = F.NIL;
-                lastK = k;
-                matched = true;
-                break;
-              }
-            } else {
-              IExpr temp = ((Function<IExpr, IExpr>) functions[l]).apply(subSequence);
-              if (temp.isPresent()) {
-                subResult = temp;
-                lastK = k;
-                matched = true;
-                break;
-              }
-            }
-          }
-          if (!matched) {
-            break;
-          }
-        }
-        if (lastK > i) {
-          if (lastI < i) {
-            gap.append(resultAST, lastI, i);
-          }
-          if (subResult.isPresent()) {
-            resultAST.append(subResult);
-          }
-          i = lastK;
-          lastI = i;
-          if (--maxMatches <= 0) {
-            if (lastI < list.size()) {
-              gap.append(resultAST, lastI, list.size());
-            }
-            return resultAST;
-          }
-        }
-
-      }
-      i++;
-    }
-    if (lastI < list.size()) {
-      gap.append(resultAST, lastI, list.size());
-    }
-    return resultAST;
   }
 
   private static final class SequenceReplace extends AbstractFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       try {
         final IExpr arg1 = engine.evaluate(ast.arg1());
-        if (arg1.isList()) {
-          int maxReplacements = Integer.MAX_VALUE;
-          if (ast.isAST3()) {
-            final IExpr arg3 = engine.evaluate(ast.arg3());
-            if (!arg3.isInfinity()) {
-              int maxN = arg3.toMachineInt();
-              if (maxN < 0) {
-                // Non-negative integer or Infinity expected at position `1` in `2`.
-                return Errors.printPositionMessage(ast.topHead(), "innf", ast, 3, engine);
-              }
-              maxReplacements = maxN;
-            }
-          }
-          final IExpr arg2 = engine.evalPattern(ast.arg2());
-          IASTAppendable resultAST = F.ListAlloc();
-          IAST list = arg2.isListOfRules() ? (IAST) arg2 : F.List(arg2);
-          return sequenceReplace((IAST) arg1, list, maxReplacements, resultAST, engine);
+        if (!arg1.isList()) {
+          // List expected at position `1` in `2`.
+          return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
         }
-        // List expected at position `1` in `2`.
-        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
+        final IExpr arg2 = engine.evalPattern(ast.arg2());
+        final IAST rules = arg2.isListOfRules() ? (IAST) arg2 : F.List(arg2);
+        if (!rules.forAll(rule -> rule.isRuleAST())) {
+          // `1` is neither a rule nor a list of replacement rules, and so cannot be used for
+          // replacing.
+          return Errors.printMessage(S.SequenceReplace, "reps", F.List(arg2), engine);
+        }
+        if (!rules.forAll(rule -> SequenceMatcher.matchesLists(rule.first()))) {
+          return Errors.printMessage(S.SequenceReplace, "lstpat", F.CEmptyList, engine);
+        }
+        final int maxMatches = ast.isAST3() ? maxMatches(ast, 3, engine) : Integer.MAX_VALUE;
+        if (maxMatches < 0) {
+          return F.NIL;
+        }
+        final IAST list = (IAST) arg1;
+        final IASTAppendable result = F.ListAlloc(list.argSize());
+        int end = 1;
+        int count = 0;
+        for (SequenceMatcher.Match m : SequenceMatcher.matches(list, rules, S.False,
+            Integer.MAX_VALUE, engine)) {
+          // an empty run has nothing to replace
+          if (!m.isEmpty()) {
+            if (count++ == maxMatches) {
+              break;
+            }
+            result.appendArgs(end, m.start(), i -> list.get(i));
+            result.append(m.value());
+            end = m.end();
+          }
+        }
+        result.appendArgs(end, list.size(), i -> list.get(i));
+        return result;
       } catch (final ValidateException ve) {
         return Errors.printMessage(ast.topHead(), ve, engine);
       }
@@ -529,61 +227,77 @@ public class SequenceFunctions {
       return ARGS_2_3_1;
     }
 
-    private static IAST sequenceReplace(final IAST list, final IAST listOfRules,
-        int maxReplacements, IASTAppendable resultAST, EvalEngine engine) {
-      if (maxReplacements <= 0) {
-        return F.List(list);
-      }
-      Object[] functions = new Object[listOfRules.argSize()];
-      for (int i = 1; i < listOfRules.size(); i++) {
-        IExpr pattern = listOfRules.get(i);
-        if (pattern.isRuleAST()) {
-          functions[i - 1] = Functors.rules(pattern, engine);
-        } else {
-          // (`1`) is neither a list of replacement rules nor a valid dispatch table and cannot be
-          // used for replacing.
-          return Errors.printMessage(S.SequenceReplace, "reps", F.List(listOfRules), engine);
-        }
-      }
-      return scanSubsequences(list, functions, null, maxSequenceLengthOfAll(listOfRules),
-          maxReplacements, resultAST, (result, from, to) -> result.appendArgs(from, to,
-              n -> list.get(n)));
-    }
-
     @Override
-    public void setUp(final ISymbol newSymbol) {}
-
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "lstpat",
+          F.stringx(Errors.SEQUENCEREPLACE_LSTPAT));
+      newSymbol.putMessage(IPatternMatcher.SET, "reps", F.stringx(Errors.SEQUENCEREPLACE_REPS));
+    }
   }
 
   private static final class SequenceSplit extends AbstractFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       try {
         final IExpr arg1 = engine.evaluate(ast.arg1());
-        if (arg1.isList()) {
-          int maxSplits = Integer.MAX_VALUE;
-          if (ast.isAST3()) {
-            final IExpr arg3 = engine.evaluate(ast.arg3());
-            if (!arg3.isInfinity()) {
-              int maxParts = arg3.toMachineInt();
-              if (maxParts <= 0) {
-                // Positive integer or Infinity expected at position `1` in `2`.
-                return Errors.printPositionMessage(ast.topHead(), "ipnf", ast, 3, engine);
-              }
-              maxSplits = maxParts - 1;
-            }
-          }
-          final IExpr arg2 = engine.evalPattern(ast.arg2());
-          IASTAppendable resultAST = F.ListAlloc();
-          IAST list = arg2.isListOfLists() ? (IAST) arg2 : F.List(arg2);
-          return sequenceSplitList((IAST) arg1, list, maxSplits, resultAST, engine);
+        if (!arg1.isList()) {
+          // List expected at position `1` in `2`.
+          return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
         }
-        // List expected at position `1` in `2`.
-        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
+        int maxParts = Integer.MAX_VALUE;
+        if (ast.isAST3()) {
+          final IExpr arg3 = engine.evaluate(ast.arg3());
+          if (!arg3.isInfinity()) {
+            if (!arg3.isInteger() || !arg3.isPositive()) {
+              // Positive integer or Infinity expected at position `1` in `2`.
+              return Errors.printPositionMessage(ast.topHead(), "ipnf", ast, 3, engine);
+            }
+            maxParts = ((IInteger) arg3).toIntDefault(Integer.MAX_VALUE);
+          }
+        }
+        final IExpr arg2 = engine.evalPattern(ast.arg2());
+        final IAST patterns = arg2.isListOfRules() || arg2.isListOfLists() ? (IAST) arg2 //
+            : F.List(arg2);
+        if (!patterns.forAll(
+            p -> SequenceMatcher.matchesLists(p.isRuleAST() ? p.first() : p))) {
+          // List or pattern matching a list expected at position `1` in `2`.
+          return Errors.printPositionMessage(ast.topHead(), "lstpat", ast, 2, engine);
+        }
+        return split((IAST) arg1, patterns, maxParts, engine);
       } catch (final ValidateException ve) {
         return Errors.printMessage(ast.topHead(), ve, engine);
       }
+    }
+
+    /** The non-empty parts between the matches, with the values of the rules between them. */
+    private static IExpr split(IAST list, IAST patterns, int maxParts, EvalEngine engine) {
+      final List<SequenceMatcher.Match> matches =
+          SequenceMatcher.matches(list, patterns, S.False, Integer.MAX_VALUE, engine);
+      if (matches.isEmpty()) {
+        return F.List(list);
+      }
+      final IASTAppendable result = F.ListAlloc(2 * matches.size() + 1);
+      int end = 1;
+      // an empty part counts, except for the one before the first match
+      int parts = 0;
+      for (int i = 0; i < matches.size() && parts + 1 < maxParts; i++) {
+        final SequenceMatcher.Match m = matches.get(i);
+        if (m.start() > end) {
+          result.append(list.subList(end, m.start()));
+          parts++;
+        } else if (i > 0) {
+          parts++;
+        }
+        if (m.isRule()) {
+          result.append(m.value());
+        }
+        end = m.end();
+      }
+      if (end < list.size()) {
+        result.append(list.subList(end, list.size()));
+      }
+      return result;
     }
 
     @Override
@@ -591,28 +305,8 @@ public class SequenceFunctions {
       return ARGS_2_3;
     }
 
-    private static IAST sequenceSplitList(final IAST list, final IAST listOfPattern, int maxSplits,
-        IASTAppendable resultAST, EvalEngine engine) {
-      if (maxSplits <= 0) {
-        return F.List(list);
-      }
-      Object[] functions = new Object[listOfPattern.argSize()];
-      IPatternMatcher[] matchers = new IPatternMatcher[listOfPattern.argSize()];
-      for (int i = 1; i < listOfPattern.size(); i++) {
-        IExpr pattern = listOfPattern.get(i);
-        if (pattern.isRuleAST()) {
-          functions[i - 1] = Functors.rules(pattern, engine);
-        } else {
-          matchers[i - 1] = engine.evalPatternMatcher(pattern);
-        }
-      }
-      return scanSubsequences(list, functions, matchers, maxSequenceLengthOfAll(listOfPattern),
-          maxSplits, resultAST, (result, from, to) -> result.append(list.subList(from, to)));
-    }
-
     @Override
     public void setUp(final ISymbol newSymbol) {}
-
   }
 
   private static class Subsequences extends AbstractFunctionEvaluator {

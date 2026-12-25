@@ -13,6 +13,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.interfaces.IInteger;
 
 public class CombinatoricUtil {
@@ -250,10 +251,17 @@ public class CombinatoricUtil {
    *
    * @param permList a list which should be checked if it is a valid permutation list
    * @param quiet if <code>true</code> suppress the output of error messages
-   * @param engine
    * @return <code>null</code> if <code>permList</code> is not a valid permutation list.
    */
   public static int[] isPermutationList(IAST permList, boolean quiet) {
+    return isPermutationList(permList, quiet, S.Cycles);
+  }
+
+  /**
+   * @param messageHead the function which owns the messages
+   * @see #isPermutationList(IAST, boolean)
+   */
+  private static int[] isPermutationList(IAST permList, boolean quiet, ISymbol messageHead) {
     Set<IExpr> set = new HashSet<IExpr>();
     int[] positions = new int[permList.argSize()];
     for (int i = 1; i < permList.size(); i++) {
@@ -263,7 +271,7 @@ public class CombinatoricUtil {
         if (position < 1 || position > permList.argSize()) {
           if (!quiet) {
             // Invalid permutation list `1`.
-            Errors.printMessage(S.Cycles, "permlist", F.list(permList));
+            Errors.printMessage(messageHead, "permlist", F.list(permList));
           }
           return null;
         }
@@ -271,7 +279,7 @@ public class CombinatoricUtil {
           // contains repeated integers.
           if (!quiet) {
             // Invalid permutation list `1`.
-            Errors.printMessage(S.Cycles, "permlist", F.list(permList));
+            Errors.printMessage(messageHead, "permlist", F.list(permList));
           }
           return null;
         }
@@ -280,7 +288,7 @@ public class CombinatoricUtil {
       } else {
         if (!quiet) {
           // `1` is not a valid permutation.
-          Errors.printMessage(S.Cycles, "perm", F.list(permList));
+          Errors.printMessage(messageHead, "perm", F.list(permList));
         }
         return null;
       }
@@ -295,7 +303,7 @@ public class CombinatoricUtil {
    * @param engine
    */
   public static IExpr permutationCycles(IAST permList) {
-    return permutationCycles(permList, S.Cycles);
+    return permutationCycles(permList, S.Cycles, S.Cycles);
   }
 
   /**
@@ -303,15 +311,14 @@ public class CombinatoricUtil {
    *
    * @param permList the permutation list
    * @param head define the head of the resulting expression (can be different from {@link S#Cycles}
-   * @param engine
-   * @return
+   * @param messageHead the function which owns the messages about an invalid list
    */
-  public static @AllowNIL IExpr permutationCycles(IAST permList, IExpr head) {
+  public static @AllowNIL IExpr permutationCycles(IAST permList, IExpr head, ISymbol messageHead) {
     if (permList.isEmptyList()) {
       return F.Cycles(F.CEmptyList);
     }
 
-    int[] positions = CombinatoricUtil.isPermutationList(permList, false);
+    int[] positions = isPermutationList(permList, false, messageHead);
     if (positions == null) {
       // not a valid permutation list
       return F.NIL;

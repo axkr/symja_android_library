@@ -5293,42 +5293,46 @@ public final class BooleanFunctions {
   }
 
   /**
-   * Evaluate <code>expr</code> for all <code>True</code>/<code>False</code> assignments of the
-   * <code>variables</code> from <code>position</code> on.
+   * Try the assignments of the variables, from <code>True</code> for all of them on and the last
+   * one changing fastest, until <code>formula</code> is <code>True</code>.
    *
-   * @param forAll if <code>true</code> test if <code>expr</code> is <code>True</code> for all
-   *        assignments, otherwise test if it is <code>True</code> for at least one assignment
+   * @param head the function which owns the messages
+   * @return <code>False</code> if there is no such assignment; {@link F#NIL} after a message if an
+   *         assignment tried before gives neither <code>True</code> nor <code>False</code>
    */
-  private static boolean bruteForce(IExpr expr, IAST variables, int position, boolean forAll) {
-    if (variables.size() <= position) {
-      return EvalEngine.get().evalTrue(expr);
-    }
-    IExpr sym = variables.get(position);
-    if (sym.isSymbol()) {
-      if (sym.isBuiltInSymbol() || !sym.isVariable()) {
-        throw new ArgumentTypeException(
-            Errors.getMessage("setraw", F.list(sym), EvalEngine.get()));
-      }
-      ISymbol symbol = (ISymbol) sym;
-      IExpr oldValue = symbol.assignedValue();
-      try {
-        symbol.assignValue(S.True, false);
-        if (bruteForce(expr, variables, position + 1, forAll) != forAll) {
-          return !forAll;
-        }
-      } finally {
-        symbol.clearValue(oldValue);
-      }
-      try {
-        symbol.assignValue(S.False, false);
-        if (bruteForce(expr, variables, position + 1, forAll) != forAll) {
-          return !forAll;
-        }
-      } finally {
-        symbol.clearValue(oldValue);
+  private static @AllowNIL IExpr satisfiableQ(IBuiltInSymbol head, IExpr formula, IAST variables,
+      EvalEngine engine) {
+    final int n = variables.argSize();
+    for (IExpr v : variables) {
+      if (v.isBuiltInSymbol()) {
+        // Cannot assign to raw object `1`.
+        return Errors.printMessage(head, "setraw", F.List(v), engine);
       }
     }
-    return forAll;
+    final boolean[] isFalse = new boolean[n + 1];
+    while (true) {
+      engine.checkTimeLimit();
+      final IAST values = F.mapRange(1, n + 1, i -> F.booleSymbol(!isFalse[i]));
+      final IExpr value = engine.evaluate(F.subst(formula, x -> {
+        final int i = variables.indexOf(x);
+        return i > 0 ? values.get(i) : F.NIL;
+      }));
+      if (value.isTrue()) {
+        return S.True;
+      }
+      if (!value.isFalse()) {
+        // `1` is not Boolean valued at `2`.
+        return Errors.printMessage(head, "boolv", F.List(formula, values), engine);
+      }
+      int i = n;
+      while (i > 0 && isFalse[i]) {
+        isFalse[i--] = false;
+      }
+      if (i == 0) {
+        return S.False;
+      }
+      isFalse[i] = true;
+    }
   }
 
   private static final class SatisfiableQ extends AbstractFunctionEvaluator implements IPredicate {
@@ -5366,10 +5370,10 @@ public final class BooleanFunctions {
           IAST pureFunction = pureBooleanFunction(arg1);
           return logicNGSatisfiableQ(pureFunction.isPresent() ? pureFunction.arg1() : arg1);
         }
-        return bruteForce(arg1, userDefinedVariables, 1, false) ? S.True : S.False;
+        return satisfiableQ(S.SatisfiableQ, arg1, ast.arg2().makeList(), engine);
       } catch (MathException me) {
+        return Errors.printMessage(S.SatisfiableQ, me, engine);
       }
-      return S.False;
     }
 
     @Override
@@ -5401,7 +5405,7 @@ public final class BooleanFunctions {
 
   private static class TautologyQ extends AbstractFunctionEvaluator implements IPredicate {
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IASTMutable userDefinedVariables;
       IExpr arg1 = ast.arg1();
 
@@ -5429,10 +5433,11 @@ public final class BooleanFunctions {
           return logicNGTautologyQ(pureFunction.isPresent() ? pureFunction.arg1() : arg1);
         }
 
-        return bruteForce(arg1, userDefinedVariables, 1, true) ? S.True : S.False;
+        final IExpr negated = satisfiableQ(S.TautologyQ, F.Not(arg1), ast.arg2().makeList(), engine);
+        return negated.isPresent() ? F.booleSymbol(negated.isFalse()) : F.NIL;
       } catch (MathException me) {
+        return Errors.printMessage(S.TautologyQ, me, engine);
       }
-      return S.False;
     }
 
     @Override

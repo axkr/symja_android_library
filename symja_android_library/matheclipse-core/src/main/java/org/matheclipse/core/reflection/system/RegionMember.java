@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
 import java.util.List;
@@ -70,6 +71,10 @@ public class RegionMember extends AbstractFunctionEvaluator {
       if (condition.isPresent()) {
         return engine.evaluate(condition);
       }
+    }
+    if (arg1.isNumber() || arg1.isString()) {
+      // `1` is not a correctly specified region.
+      return Errors.printMessage(S.RegionMember, "reg", F.List(ast.arg1()), engine);
     }
     return F.NIL;
   }

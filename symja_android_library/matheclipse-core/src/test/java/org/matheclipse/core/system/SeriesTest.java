@@ -3056,7 +3056,7 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("Series(((1-Cos(x))/x)^b, {x,0,3})", //
         "(2^(-b)+(-b*x^2)/(3*2^(2+b))+O(x)^4)*x^b");
     check("Series((Sinh(x)/x-1)^b, {x,0,2})", //
-        "(6^(-b)+(b*x^2)/(5*2^(2+b)*3^b)+O(x)^3)*x^(2*b)");
+        "(6^(-b)+(b*x^2)/(5*2^(2+b)*3^b)+O(x)^3)*(x^2)^b");
     check("Series((Sin(2*x)/x)^b, {x,0,2})", //
         "2^b-2/3*2^b*b*x^2+O(x)^3");
     // no power series

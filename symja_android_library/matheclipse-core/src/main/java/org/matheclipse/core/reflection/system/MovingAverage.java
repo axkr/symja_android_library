@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.ASTRealVector;
@@ -109,8 +110,10 @@ public class MovingAverage extends AbstractFunctionEvaluator {
           return result;
         }
       }
+      return F.NIL;
     }
-    return F.NIL;
+    // Argument `1` at position `2` is neither a nonempty vector nor a nonempty matrix.
+    return Errors.printMessage(S.MovingAverage, "vecmat", F.List(arg1, F.C1), engine);
   }
 
   @Override

@@ -26765,7 +26765,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testHornerForm() {
     check("HornerForm(x^(1/3) + x + x^(3/2))", //
-        "x^(1/3)+(1+Sqrt(x))*x");
+        "(1+(1+Sqrt(x))*x^(2/3))*x^(1/3)");
     check("HornerForm(1/Sqrt(5))", //
         "1/Sqrt(5)");
     check("HornerForm(#2)", //

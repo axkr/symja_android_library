@@ -3452,6 +3452,9 @@ public class FileFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1() == S.None) {
+        return F.CEmptyList;
+      }
       if (!ast.arg1().isString()) {
         return F.NIL;
       }

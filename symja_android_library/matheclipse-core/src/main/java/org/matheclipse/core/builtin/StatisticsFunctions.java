@@ -1559,6 +1559,32 @@ public class StatisticsFunctions {
    * </code>
    * </pre>
    */
+  /**
+   * The matrix <code>f(x, y)</code> of the columns <code>x</code> and <code>y</code> of two
+   * matrices with the same number of rows.
+   *
+   * @return {@link F#NIL} after a message if the arguments are neither two such matrices nor two
+   *         vectors of the same length
+   */
+  private static @AllowNIL IExpr ofColumns(IBuiltInSymbol f, IExpr arg1, IExpr arg2,
+      EvalEngine engine) {
+    final int[] dim1 = arg1.isMatrix();
+    final int[] dim2 = arg2.isMatrix();
+    if (dim1 != null && dim2 != null && dim1[0] == dim2[0] && dim1[0] > 1) {
+      final IExpr x = engine.evaluate(F.Transpose(arg1.normal(false)));
+      final IExpr y = engine.evaluate(F.Transpose(arg2.normal(false)));
+      if (x.isList() && y.isList()) {
+        return F.matrix((i, j) -> F.binaryAST2(f, ((IAST) x).get(i + 1), ((IAST) y).get(j + 1)),
+            dim1[1], dim2[1]);
+      }
+    }
+    if (arg1.isVector() < 2 || arg1.isVector() != arg2.isVector()) {
+      // The arguments to `1` are not a pair of vectors or a pair of matrices of equal length.
+      return Errors.printMessage(f, "vctmat", F.List(f), engine);
+    }
+    return F.NIL;
+  }
+
   private static final class Correlation extends AbstractFunctionEvaluator {
 
     /** The correlation matrix of a distribution. */
@@ -1632,15 +1658,21 @@ public class StatisticsFunctions {
           return F.Divide(F.Covariance(arg1, arg2),
               F.Times(F.StandardDeviation(arg1), F.StandardDeviation(arg2)));
         }
+        return ofColumns(S.Correlation, arg1, arg2, engine);
       } catch (MathRuntimeException mrex) {
         return Errors.printMessage(S.Correlation, mrex, engine);
       }
-      return F.NIL;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "vctmat",
+          F.stringx(Errors.COVARIANCE_VCTMAT));
     }
   }
 
@@ -1888,7 +1920,14 @@ public class StatisticsFunctions {
             return columnCovariances((IAST) normal, dimension, engine);
           }
         }
-        return super.evaluate(ast, engine);
+        final IExpr covariance = super.evaluate(ast, engine);
+        if (covariance.isNIL() && ast.arg1().argSize() < 2 && !ast.arg1().isDistribution()
+            && !ast.arg1().isVariable()) {
+          // The argument `1` should have at least `2` elements.
+          return Errors.printMessage(S.Covariance, "shlen",
+              F.List(ast.arg1(), F.stringx("two")), engine);
+        }
+        return covariance;
       }
 
       if (ast.exists(IExpr::isSparseArray)) {
@@ -1898,20 +1937,29 @@ public class StatisticsFunctions {
         if (ast.size() == 3 && ast.arg1().isAST() && ast.arg2().isAST()) {
           final IAST arg1 = (IAST) ast.arg1();
           final IAST arg2 = (IAST) ast.arg2();
-          return evaluateArg2(arg1, arg2, engine);
+          final IExpr covariance = evaluateArg2(arg1, arg2, engine);
+          if (covariance.isPresent()) {
+            return covariance;
+          }
         }
+        return ofColumns(S.Covariance, ast.arg1(), ast.arg2(), engine);
       } catch (final MathRuntimeException mrex) {
         // org.hipparchus.exception.MathIllegalArgumentException: inconsistent dimensions: 0 != 3
         return Errors.printMessage(S.Covariance, mrex, engine);
       } catch (final IndexOutOfBoundsException iobe) {
         return Errors.printMessage(S.Covariance, iobe, engine);
       }
-      return F.NIL;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "vctmat",
+          F.stringx(Errors.COVARIANCE_VCTMAT));
     }
 
     private static @AllowNIL IExpr evaluateArg2(final IAST arg1, final IAST arg2, EvalEngine engine) {

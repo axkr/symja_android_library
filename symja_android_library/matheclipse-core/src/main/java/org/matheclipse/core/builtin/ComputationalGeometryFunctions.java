@@ -1696,8 +1696,9 @@ public class ComputationalGeometryFunctions {
       if (MeshFunctions.isMeshRegion(arg1)) {
         arg1 = MeshFunctions.meshCoordinates((IAST) arg1);
       }
-      if (!arg1.isListOfLists()) {
-        return F.NIL;
+      if (!arg1.isListOfLists() || arg1.argSize() == 0) {
+        // `1` should be a non-empty list of points.
+        return Errors.printMessage(S.ConvexHullMesh, "pts", F.List(arg1), engine);
       }
       IAST listOfPoints = (IAST) arg1;
       IntArrayList dimensions = LinearAlgebraUtil.dimensions(listOfPoints);
@@ -2799,6 +2800,10 @@ public class ComputationalGeometryFunctions {
         IExpr arg12 = listOfVectors.arg2();
         return compareRecursive(arg11, arg12, engine);
       }
+      if (!arg1.isList() && !arg1.isVariable()) {
+        // List expected at position `1` in `2`.
+        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
+      }
       return F.NIL;
     }
 
@@ -3511,10 +3516,24 @@ public class ComputationalGeometryFunctions {
         // Circumsphere does not exist for `polygon`.
         return Errors.printMessage(S.Circumsphere, "indep", F.list(S.Circumsphere, arg1), engine);
       }
-      if (!arg1.isListOfLists()) {
-        return F.NIL;
+      if (!arg1.isListOfLists() || arg1.argSize() == 0) {
+        // `1` is not a valid Circumsphere specification.
+        return Errors.printMessage(S.Circumsphere, "spec", F.List(arg1), engine);
       }
-      return circumsphere((IAST) arg1, engine);
+      final IAST points = (IAST) arg1;
+      final IExpr sphere = circumsphere(points, engine);
+      final int dimension = points.arg1().argSize();
+      if (sphere.isNIL() && points.argSize() <= dimension + 1
+          && points.forAll(x -> x.argSize() == dimension)) {
+        // too few or degenerate points: `1` does not exist for `2`.
+        return Errors.printMessage(S.Circumsphere, "indep", F.List(S.Circumsphere, arg1), engine);
+      }
+      return sphere;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "spec", F.stringx(Errors.CIRCUMSPHERE_SPEC));
     }
 
     /**
@@ -3552,8 +3571,8 @@ public class ComputationalGeometryFunctions {
         matrix.append(row);
         rhs.append(F.Subtract(squaredNorm(point, engine), firstNorm));
       }
-      IExpr center = S.LinearSolve.ofNIL(engine, matrix, rhs);
-      if (center.isNIL() || !center.isList() || ((IAST) center).argSize() != dimension) {
+      IExpr center = engine.evalQuiet(F.LinearSolve(matrix, rhs));
+      if (!center.isList() || center.argSize() != dimension) {
         // degenerate: the points are collinear / coplanar and have no circumsphere
         return F.NIL;
       }

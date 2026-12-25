@@ -403,7 +403,9 @@ public final class NumberSequenceFunctions {
       final IExpr iterator = ast.last();
       if (!iterator.isList() || iterator.argSize() < 2 || iterator.argSize() > 3
           || !iterator.first().isSymbol()) {
-        return F.NIL;
+        // Argument `1` at position `2` does not have the correct form for an iterator.
+        return Errors.printMessage(S.ContinuedFractionK, "itform",
+            F.List(iterator, F.ZZ(ast.argSize())), engine);
       }
       final ISymbol k = (ISymbol) iterator.first();
       final IExpr numerator = ast.isAST3() ? ast.arg1() : F.C1;

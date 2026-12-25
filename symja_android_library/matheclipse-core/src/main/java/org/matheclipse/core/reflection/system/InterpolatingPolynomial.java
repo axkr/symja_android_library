@@ -344,6 +344,10 @@ public class InterpolatingPolynomial extends AbstractEvaluator {
         }
       }
     }
+    if (!ast.arg1().isList()) {
+      // List expected at position `1` in `2`.
+      return Errors.printPositionMessage(S.InterpolatingPolynomial, "list", ast, 1, engine);
+    }
     return F.NIL;
   }
 
