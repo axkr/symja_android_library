@@ -56,7 +56,7 @@ public class JavaComplexFormFactoryTest {
 
   @Test
   void shouldConvertArcTanWithTwoArgumentsToAtan2() {
-    assertEquals("(x).atan2(y)", convert(F.ArcTan(F.x, F.y)));
+    assertEquals("(y).atan2(x)", convert(F.ArcTan(F.x, F.y)));
   }
 
   @Test
@@ -130,7 +130,7 @@ public class JavaComplexFormFactoryTest {
     check("ArcTan(x)", "(x).atan()");
 
     // ArcTan with 2 arguments should map to atan2
-    check("ArcTan(x, y)", "(x).atan2(y)");
+    check("ArcTan(x, y)", "(y).atan2(x)");
   }
 
   @Test

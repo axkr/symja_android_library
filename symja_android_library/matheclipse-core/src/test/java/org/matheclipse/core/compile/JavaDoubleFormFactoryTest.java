@@ -45,7 +45,8 @@ class JavaDoubleFormFactoryTest {
 
   @Test
   void shouldConvertArcTanWithTwoArgumentsToAtan2() {
-    assertEquals("Math.atan2(x,y)", convert(F.ArcTan(F.x, F.y)));
+    // the point (x,y) has the angle atan2(y,x)
+    assertEquals("Math.atan2(y,x)", convert(F.ArcTan(F.x, F.y)));
   }
 
 

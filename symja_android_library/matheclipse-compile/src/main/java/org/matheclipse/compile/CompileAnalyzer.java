@@ -237,7 +237,7 @@ public class CompileAnalyzer {
         case ID.Which:
           return analyzeWhich(ast);
         case ID.Switch:
-          return analyzeConditional(ast);
+          return analyzeSwitch(ast);
         case ID.CompoundExpression:
           return analyzeCompoundExpression(ast);
         case ID.Plus:
@@ -389,11 +389,12 @@ public class CompileAnalyzer {
     }
   }
 
-  private VarType analyzeConditional(IAST ast) {
+  /** The type of <code>Switch(expr, pattern1, value1, pattern2, value2, ...)</code>. */
+  private VarType analyzeSwitch(IAST ast) {
     VarType mergedType = VarType.UNKNOWN;
     for (int i = 1; i <= ast.argSize(); i++) {
       VarType branchType = analyze(ast.get(i));
-      if (i > 1) {
+      if (i > 1 && (i & 1) == 1) {
         mergedType = VarType.widen(mergedType, branchType);
       }
     }

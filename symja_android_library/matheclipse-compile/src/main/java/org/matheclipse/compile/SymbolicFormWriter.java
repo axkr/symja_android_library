@@ -7,11 +7,15 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import org.apache.commons.text.StringEscapeUtils;
 import org.matheclipse.core.eval.util.SourceCodeProperties;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IPattern;
+import org.matheclipse.core.interfaces.IPatternObject;
+import org.matheclipse.core.interfaces.IPatternSequence;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -115,9 +119,40 @@ public final class SymbolicFormWriter {
       writeAST(buf, (IAST) expr);
       return;
     }
+    if (expr instanceof IPatternObject && ((IPatternObject) expr).getSymbol() != null
+        && writePattern(buf, (IPatternObject) expr)) {
+      return;
+    }
     // numbers, strings and every other atom already write correctly through the existing
     // machinery (e.g. an IInteger becomes "F.ZZ(63L)"), which nothing here needs to duplicate
     buf.append(expr.internalJavaString(SourceCodeProperties.JAVA_FORM_PROPERTIES, -1, x -> null));
+  }
+
+  /**
+   * Write a pattern with a name. Its symbol has to be the one the name is written as elsewhere in
+   * the expression, so that a rule can replace it.
+   */
+  private boolean writePattern(StringBuilder buf, IPatternObject pattern) {
+    String arguments;
+    if (pattern instanceof IPatternSequence) {
+      IPatternSequence sequence = (IPatternSequence) pattern;
+      arguments = ", " + sequence.isDefault() + ", " + sequence.isNullSequence() + ")";
+      buf.append("F.$ps(");
+    } else if (pattern instanceof IPattern) {
+      arguments = ", " + ((IPattern) pattern).isPatternDefault() + ")";
+      buf.append("F.$p(");
+    } else {
+      return false;
+    }
+    buf.append(symbolSource(pattern.getSymbol())).append(", ");
+    IExpr headTest = pattern.getHeadTest();
+    if (headTest == null) {
+      buf.append("null");
+    } else {
+      write(buf, headTest);
+    }
+    buf.append(arguments);
+    return true;
   }
 
   private void writeSymbol(StringBuilder buf, ISymbol symbol) {
@@ -135,11 +170,13 @@ public final class SymbolicFormWriter {
       buf.append("S.").append(symbol.toString());
       return;
     }
+    buf.append(symbolSource(symbol));
+  }
+
+  private static String symbolSource(ISymbol symbol) {
     // a name is letters and digits when it was read by the parser, but a symbol can be made
     // from any string, and this one is written between quotes into source that is compiled
-    buf.append("F.symbol(\"")
-        .append(org.apache.commons.text.StringEscapeUtils.escapeJava(symbol.toString()))
-        .append("\")");
+    return "F.symbol(\"" + StringEscapeUtils.escapeJava(symbol.toString()) + "\")";
   }
 
   private void writeAST(StringBuilder buf, IAST ast) {
