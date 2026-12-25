@@ -139,4 +139,21 @@ public class LogarithmicSeriesTest extends ExprEvaluatorTestCase {
         "{{7/2},\n" //
             + " {9}}");
   }
+
+  /** At a regular point the coefficients come from the derivatives, not from a series each. */
+  @Test
+  public void testCoefficientsAtRegularPoint() {
+    check("SeriesCoefficient(SinIntegral(x),{x,2,3})", //
+        "-Cos(2)/12-Sin(2)/24");
+    check("SeriesCoefficient(PolyLog(2,x),{x,1/2,2})", //
+        "2*(1-Log(2))");
+    check("SeriesCoefficient(CosIntegral(x)*Sin(x),{x,3,2})", //
+        "1/18*(6*Cos(3)^2-Cos(3)*Sin(3)-9*CosIntegral(3)*Sin(3)-3*Sin(3)^2)");
+    // the argument is 0 at the point 2
+    check("SeriesCoefficient(SinIntegral(x-2),{x,2,3})", //
+        "-1/18");
+    // the argument is regular at the point 0
+    check("Chop(N((SinIntegral(3+2*x)-Normal(Series(SinIntegral(3+2*x),{x,0,8})))/.x->1/50),10^-9)", //
+        "0");
+  }
 }

@@ -4989,7 +4989,9 @@ public class SeriesFunctions {
         }
       }
 
-      if (n.isInteger() && function.has(y -> isExponentialIntegral(y, x), true)
+      if (n.isInteger()
+          && function.has(y -> isExponentialIntegral(y, x) && isSingularAt(y, x, point, engine),
+              true)
           && SERIES_GUARD.get().add(function)) {
         // Series asks for coefficients too: only the first call reads them off the series
         try {
@@ -5780,6 +5782,17 @@ public class SeriesFunctions {
               || y.isAST(S.PolyLog, 3) && y.first().isInteger() && y.first().isPositive()
               || (y.isAST(S.BesselY, 3) || y.isAST(S.BesselK, 3)) && y.first().isInteger()
               || y.isAST(S.Gamma, 3) && y.first().isInteger() && !y.first().isPositive());
+    }
+
+    /**
+     * Whether the argument of a function <code>y</code> with {@link #isExponentialIntegral} is
+     * <code>0</code>, <code>1</code> or not finite at <code>x0</code>. At every other point the
+     * derivatives have a value, like the ones of <code>SinIntegral(a+x)</code> at <code>0</code>,
+     * and no series is needed for a coefficient.
+     */
+    private static boolean isSingularAt(IExpr y, IExpr x, IExpr x0, EvalEngine engine) {
+      final IExpr value = engine.evalQuiet(F.subst(((IAST) y).last(), x, x0));
+      return value.isZero() || value.isOne() || !value.isSpecialsFree();
     }
 
     /**
