@@ -192,7 +192,9 @@ public class Asymptotic extends AbstractFunctionOptionEvaluator {
           gMapped = engine.evaluate(F.subst(gExpr, xVar, F.Plus(x0, zDummy)));
         }
 
-        IExpr gX0 = engine.evaluate(F.Limit(gMapped, F.Rule(zDummy, F.C0)));
+        // 1/z has no limit at 0 from both sides
+        IExpr gX0 = engine.evaluate(x0.isDirectedInfinity() ? F.Limit(gExpr, F.Rule(xVar, x0))
+            : F.Limit(gMapped, F.Rule(zDummy, F.C0)));
         IExpr f0 = engine.evaluate(F.unaryAST1(fHead, gX0));
 
         // without a finite value of f and g at the point there are no Taylor coefficients

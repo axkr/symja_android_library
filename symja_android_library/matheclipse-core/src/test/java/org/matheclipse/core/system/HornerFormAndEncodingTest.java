@@ -53,6 +53,9 @@ public class HornerFormAndEncodingTest extends ExprEvaluatorTestCase {
   public void testUndecidedFormula() {
     check("{TautologyQ(p||!p),TautologyQ(Implies(p&&q,p),{p,q}),SatisfiableQ(p&&!p)}", //
         "{True,True,False}");
+    // a comparison and its negation are one atom
+    check("{TautologyQ(x>1||x<=1),TautologyQ(y==2||y!=2),TautologyQ(x>1),SatisfiableQ(x>=3&&3>x)}", //
+        "{True,True,False,False}");
     check("TautologyQ(p||q,{p})", //
         "TautologyQ(p||q,{p})");
     check("SatisfiableQ(p&&q,{p})", //

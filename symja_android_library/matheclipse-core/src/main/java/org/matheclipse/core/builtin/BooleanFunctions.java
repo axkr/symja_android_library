@@ -5386,9 +5386,33 @@ public final class BooleanFunctions {
       setOptions(newSymbol, F.list(F.Rule(S.Method, S.Automatic)));
     }
 
+    /**
+     * A comparison and its negation as one atom: <code>a&gt;b</code> is <code>b&lt;a</code>,
+     * <code>a&lt;=b</code> is <code>!(b&lt;a)</code> and <code>a!=b</code> is
+     * <code>!(a==b)</code>.
+     *
+     * @return {@link F#NIL} for other expressions
+     */
+    private static @AllowNIL IExpr comparisonAtom(IExpr expr) {
+      if (!expr.isAST2()) {
+        return F.NIL;
+      }
+      final IExpr a = expr.first();
+      final IExpr b = expr.second();
+      return switch (((IAST) expr).headID()) {
+        case ID.Greater -> F.Less(b, a);
+        case ID.LessEqual -> F.Not(F.Less(b, a));
+        case ID.GreaterEqual -> F.Not(F.Less(a, b));
+        case ID.Unequal -> F.Not(a.compareTo(b) <= 0 ? F.Equal(a, b) : F.Equal(b, a));
+        case ID.Equal -> a.compareTo(b) <= 0 ? F.NIL : F.Equal(b, a);
+        default -> F.NIL;
+      };
+    }
+
     private static @AllowNIL IExpr logicNGSatisfiableQ(IExpr arg1) {
       LogicFormula lf = new LogicFormula();
-      final Formula formula = lf.expr2LogicNGFormula(arg1, true);
+      final Formula formula =
+          lf.expr2LogicNGFormula(F.subst(arg1, SatisfiableQ::comparisonAtom), true);
       final SATSolver miniSat = MiniSat.miniSat(lf.getFactory());
       miniSat.add(formula);
       final Tristate result = miniSat.sat();

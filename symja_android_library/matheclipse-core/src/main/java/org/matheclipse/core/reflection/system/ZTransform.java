@@ -317,6 +317,13 @@ public class ZTransform extends AbstractFunctionEvaluator {
       // difference == slope*n + constant
       final IExpr constant = engine.evaluate(F.subst(difference, n, F.C0));
       final IExpr slope = engine.evaluate(F.Expand(F.Divide(F.Subtract(difference, constant), n)));
+      if (!slope.isFree(n) && difference.isPolynomial(n)) {
+        final IExpr sum = impulsesAtRoots(factors.removeAtCopy(i).oneIdentity1(),
+            engine.evaluate(difference), n, z, engine);
+        if (sum.isPresent()) {
+          return sum;
+        }
+      }
       if (!slope.isRational() || slope.isZero()) {
         continue;
       }
@@ -337,6 +344,39 @@ public class ZTransform extends AbstractFunctionEvaluator {
       return engine.evaluate(position.isInteger() ? term : F.Times(term, F.UnitStep(position)));
     }
     return F.NIL;
+  }
+
+  /**
+   * The transform of <code>f(n)*DiscreteDelta(p(n))</code> for a polynomial <code>p</code> with
+   * rational coefficients: the sum of <code>f(m)*z^(-m)</code> over the integer roots
+   * <code>m &gt;= 0</code> of <code>p</code>, which are the roots of its linear factors.
+   *
+   * @return {@link F#NIL} if a coefficient isn't rational or <code>f</code> has no value at a root
+   */
+  private static @AllowNIL IExpr impulsesAtRoots(IExpr f, IExpr polynomial, IExpr n, IExpr z,
+      EvalEngine engine) {
+    final IExpr coefficients = engine.evaluate(F.CoefficientList(polynomial, n));
+    if (!coefficients.isList() || !((IAST) coefficients).forAll(IExpr::isRational)) {
+      return F.NIL;
+    }
+    final IExpr factored = engine.evaluate(F.Factor(polynomial));
+    final IASTAppendable sum = F.PlusAlloc(4);
+    for (IExpr factor : factored.isTimes() ? (IAST) factored : F.Times(factored)) {
+      final IExpr base = factor.isPower() ? factor.base() : factor;
+      final IExpr[] linear = base.linear(n);
+      if (linear == null || linear[1].isZero()) {
+        continue;
+      }
+      final IExpr root = engine.evaluate(F.Divide(F.Negate(linear[0]), linear[1]));
+      if (root.isInteger() && !root.isNegative()) {
+        final IExpr value = engine.evaluate(F.subst(f, n, root));
+        if (value.isIndeterminate() || value.isDirectedInfinity()) {
+          return F.NIL;
+        }
+        sum.append(F.Times(value, F.Power(z, F.Negate(root))));
+      }
+    }
+    return engine.evaluate(sum.oneIdentity0());
   }
 
   private IExpr times(EvalEngine engine, IAST timesAST, IExpr n, IExpr z) {

@@ -1531,7 +1531,7 @@ public class SeriesFunctions {
      * <code>c &gt; 0</code>, is written as
      * <code>c^m*(x-x0)^(p*m)*(f/(c*(x-x0)^p))^m</code>, with <code>((x-x0)^p)^m</code> if the two
      * powers of <code>x-x0</code> differ on a part of the complex plane, like
-     * <code>(x^2)^m</code>.</li>
+     * <code>(x^2)^m</code> or <code>(1/x)^m</code>.</li>
      * </ul>
      *
      * @param seriesAST the <code>Series(f, iterator1, iterator2,...)</code> call
@@ -1607,8 +1607,8 @@ public class SeriesFunctions {
           rest.append(F.Power(engine.evaluate(F.Times(factor.base(), F.Power(lead[0], F.CN1),
               F.Power(shifted, F.Negate(lead[1])))), factor.exponent()));
           if (direction == 0 && lead[1].isRational()
-              && ((IRational) lead[1]).abs().isGT(F.C1)) {
-            // (x^2)^m is x^(2*m) only for a positive x
+              && (((IRational) lead[1]).isGT(F.C1) || !((IRational) lead[1]).isGT(F.CN1))) {
+            // (x^2)^m is x^(2*m) and (1/x)^m is x^(-m) only for a positive x
             prefactors.append(F.Power(F.Power(shifted, lead[1]), factor.exponent()));
             continue;
           }
@@ -2519,8 +2519,9 @@ public class SeriesFunctions {
     }
 
     /**
-     * The asymptotic series of <code>SinIntegral(c*x)</code> and <code>CosIntegral(c*x)</code> with
-     * <code>c &gt; 0</code> for <code>x -&gt; Infinity</code> (DLMF 6.2.17 and 6.12.3):
+     * The asymptotic series of <code>factor*x^k0*SinIntegral(c*x)</code> and
+     * <code>factor*x^k0*CosIntegral(c*x)</code> with <code>c &gt; 0</code> for
+     * <code>x -&gt; Infinity</code> (DLMF 6.2.17 and 6.12.3):
      *
      * <pre>
      * SinIntegral(z) == Pi/2 - f(z)*Cos(z) - g(z)*Sin(z)
@@ -2529,29 +2530,34 @@ public class SeriesFunctions {
      * g(z) ~ Sum((-1)^k*(2*k+1)!/z^(2*k+2), {k,0,Infinity})
      * </pre>
      */
-    private static @AllowNIL IExpr trigIntegralAsymptotic(IAST function, IExpr x, int n,
-        EvalEngine engine) {
+    private static @AllowNIL IExpr trigIntegralAsymptotic(IAST function, IExpr factor, int k0,
+        IExpr x, int n, EvalEngine engine) {
       final IExpr c = scaleOf(function.arg1(), x, engine);
-      if (c.isNIL() || !c.isPositiveResult() || n < 1 || n > MAX_ASYMPTOTIC_TERMS) {
+      // the terms up to (1/x)^terms of the function give the ones up to (1/x)^n of the product
+      final long terms = (long) n + k0;
+      if (c.isNIL() || !c.isPositiveResult() || terms < 1 || terms > MAX_ASYMPTOTIC_TERMS) {
         return F.NIL;
       }
       final IExpr z = engine.evaluate(
-          F.Series(F.Times(c, x), F.List(x, F.CInfinity, F.ZZ(n))));
+          F.Series(F.Times(c, x), F.List(x, F.CInfinity, F.ZZ(terms))));
       // the coefficients of (1/x)^1, (1/x)^2,...: the odd ones belong to f, the even ones to g
-      final IASTAppendable f = F.ListAlloc(n);
-      final IASTAppendable g = F.ListAlloc(n);
-      for (int k = 1; k <= n; k++) {
-        final IExpr coefficient = engine.evaluate(F.Times((k - 1 & 2) == 0 ? F.C1 : F.CN1,
+      final IASTAppendable f = F.ListAlloc((int) terms);
+      final IASTAppendable g = F.ListAlloc((int) terms);
+      for (int k = 1; k <= terms; k++) {
+        final IExpr coefficient = engine.evaluate(F.Times((k - 1 & 2) == 0 ? F.C1 : F.CN1, factor,
             F.ZZ(k - 1).factorial(), F.Power(c, F.ZZ(-k))));
         f.append((k & 1) == 1 ? coefficient : F.C0);
         g.append((k & 1) == 0 ? coefficient : F.C0);
       }
       final boolean isSin = function.isAST(S.SinIntegral, 2);
-      final IExpr fSeries = new ASTSeriesData(x, F.CInfinity, f, 1, n + 1, 1);
+      final IExpr fSeries = new ASTSeriesData(x, F.CInfinity, f, 1 - k0, n + 1, 1);
       final IExpr minusG =
-          F.Negate(new ASTSeriesData(x, F.CInfinity, g, 1, n + 1, 1));
+          F.Negate(new ASTSeriesData(x, F.CInfinity, g, 1 - k0, n + 1, 1));
       return engine.evaluate(isSin
-          ? F.Plus(F.CPiHalf, F.Times(F.Cos(z), F.Negate(fSeries)), F.Times(F.Sin(z), minusG))
+          ? F.Plus(k0 == 0 ? F.Times(factor, F.CPiHalf)
+              : F.Series(F.Times(factor, F.CPiHalf, F.Power(x, F.ZZ(k0))),
+                  F.List(x, F.CInfinity, F.ZZ(n))),
+              F.Times(F.Cos(z), F.Negate(fSeries)), F.Times(F.Sin(z), minusG))
           : F.Plus(F.Times(F.Sin(z), fSeries), F.Times(F.Cos(z), minusG)));
     }
 
@@ -2632,7 +2638,20 @@ public class SeriesFunctions {
         return F.Times(series, F.Power(F.Times(F.C2, x), v));
       }
       if (function.isAST(S.SinIntegral, 2) || function.isAST(S.CosIntegral, 2)) {
-        return trigIntegralAsymptotic((IAST) function, x, n, engine);
+        return trigIntegralAsymptotic((IAST) function, F.C1, 0, x, n, engine);
+      }
+      if (function.isTimes()) {
+        final IAST times = (IAST) function;
+        final int position =
+            times.indexOf(y -> y.isAST(S.SinIntegral, 2) || y.isAST(S.CosIntegral, 2));
+        final int[] exponent = new int[1];
+        final IExpr factor = position > 0
+            ? monomialCoefficient(times.removeAtCopy(position).oneIdentity1(), x, exponent)
+            : F.NIL;
+        if (factor.isPresent()) {
+          return trigIntegralAsymptotic((IAST) times.get(position), factor, exponent[0], x, n,
+              engine);
+        }
       }
       if (function.isAST(S.ArcSinh, 2) || function.isAST(S.ArcCosh, 2)) {
         IExpr c = scaleOf(function.first(), x, engine);

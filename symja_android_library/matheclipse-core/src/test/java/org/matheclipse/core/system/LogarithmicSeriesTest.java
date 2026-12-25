@@ -77,6 +77,17 @@ public class LogarithmicSeriesTest extends ExprEvaluatorTestCase {
         "Pi/2-Cos(x)/x-Sin(x)/x^2");
     check("Asymptotic(CosIntegral(3*x),x->Infinity)", //
         "Sin(3*x)/(3*x)");
+    // the prefactor has the value of the function for a negative x
+    check("Series((1/x+1)^m,{x,0,2})", //
+        "(1+m*x+1/2*(-1+m)*m*x^2+O(x)^3)*(1/x)^m");
+    check("Chop(N((1/x+1)^m-Normal(Series((1/x+1)^m,{x,0,4}))/.{x->-1/100,m->1/3}),10^(-8))", //
+        "0");
+    check("Chop(N(Cot(x)^m-Normal(Series(Cot(x)^m,{x,0,4}))/.{x->-1/100,m->1/3}),10^(-8))", //
+        "0");
+    check("Asymptotic(Erf(x),x->Infinity)", //
+        "1");
+    check("Normal(Series(x*CosIntegral(x),{x,Infinity,2}))", //
+        "-Cos(x)/x+(1-2/x^2)*Sin(x)");
     check("{Asymptotic(ArcTan(2*x),x->Infinity),Asymptotic(Tanh(x),x->Infinity)}", //
         "{Pi/2,1}");
   }
@@ -116,6 +127,8 @@ public class LogarithmicSeriesTest extends ExprEvaluatorTestCase {
         "80/z^3");
     check("{ZTransform(DiscreteDelta(2*n-6),n,z),ZTransform(DiscreteDelta(2*n-5),n,z)}", //
         "{1/z^3,0}");
+    check("{ZTransform(n*DiscreteDelta(n^2-5*n+6),n,z),ZTransform(DiscreteDelta(n^2-2),n,z)}", //
+        "{3/z^3+2/z^2,0}");
     check("ZTransform(n*DiscreteDelta(n-k),n,z)", //
         "(k*UnitStep(k))/z^k");
   }
