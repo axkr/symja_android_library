@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
@@ -1284,6 +1285,15 @@ public class VectorAnalysisFunctions {
       if (ast.isAST1()) {
         if (theta.isList()) {
           // RotationMatrix({u, v}) - rotate `u` into the direction of `v`
+          if (theta.argSize() != 2 || !theta.first().isList() || !theta.second().isList()) {
+            // `1` is not a scalar or a list of two vectors.
+            return Errors.printMessage(S.RotationMatrix, "inpf", F.List(theta), engine);
+          }
+          if (theta.first().argSize() != theta.second().argSize()) {
+            // `1` and `2` must have the same length.
+            return Errors.printMessage(S.RotationMatrix, "idim",
+                F.List(theta.first(), theta.second()), engine);
+          }
           return rotationMatrixPlane(F.NIL, theta, engine);
         }
         // [$ {{Cos(theta),-Sin(theta)},{Sin(theta),Cos(theta)}} $]
@@ -1294,7 +1304,15 @@ public class VectorAnalysisFunctions {
         IExpr arg2 = ast.arg2();
         if (arg2.isVector() == 3) {
           // RotationMatrix(theta, w) - rotate counterclockwise around the axis `w`
+          if (((IAST) arg2.normal(false)).forAll(IExpr::isZero)) {
+            // Direction vector `1` has zero magnitude.
+            return Errors.printMessage(S.RotationMatrix, "idir", F.List(arg2), engine);
+          }
           return rotationMatrix3D(theta, (IAST) arg2.normal(false), engine);
+        }
+        if (arg2.isList() && ((IAST) arg2).forAll(x -> !x.isList())) {
+          // `1` is not a vector of length 3.
+          return Errors.printMessage(S.RotationMatrix, "v3d", F.List(arg2), engine);
         }
         if (arg2.isList()) {
           // RotationMatrix(theta, {u, v}) - rotate in the plane spanned by `u` and `v`
@@ -1307,6 +1325,12 @@ public class VectorAnalysisFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      super.setUp(newSymbol);
+      newSymbol.putMessage(IPatternMatcher.SET, "inpf", F.stringx(Errors.ROTATIONMATRIX_INPF));
     }
   }
 

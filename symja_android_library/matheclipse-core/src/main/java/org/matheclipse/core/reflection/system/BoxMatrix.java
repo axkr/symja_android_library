@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -28,8 +29,9 @@ public class BoxMatrix extends AbstractFunctionEvaluator {
     } else if (!rIsAll) {
       // Validate that it evaluates to a number
       arg1Double = arg1.evalfNaN();
-      if (Double.isNaN(arg1Double)) {
-        return F.NIL;
+      if (!Double.isFinite(arg1Double)) {
+        // The first argument `1` must be a non-complex number or a list of non-complex numbers.
+        return Errors.printMessage(S.BoxMatrix, "notre", F.List(arg1), engine);
       }
     }
 
@@ -64,8 +66,8 @@ public class BoxMatrix extends AbstractFunctionEvaluator {
           r[i] = Double.POSITIVE_INFINITY;
         } else {
           r[i] = ri.evalfNaN();
-          if (Double.isNaN(r[i])) {
-            return F.NIL;
+          if (!Double.isFinite(r[i])) {
+            return Errors.printMessage(S.BoxMatrix, "notre", F.List(arg1), engine);
           }
         }
       } else {
@@ -105,7 +107,8 @@ public class BoxMatrix extends AbstractFunctionEvaluator {
             wVal = arg2.toIntDefault();
           }
           if (wVal < 0) {
-            return F.NIL;
+            // Single or list of positive machine-sized integers expected at position `1` of `2`.
+            return Errors.printMessage(S.BoxMatrix, "ilsmp", F.List(F.C2, ast), engine);
           }
           w[i] = wVal;
         }

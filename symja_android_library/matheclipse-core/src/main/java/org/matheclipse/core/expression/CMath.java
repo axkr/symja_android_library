@@ -119,8 +119,8 @@ public class CMath {
   }
 
   public static Complex acot(Complex z) {
-    // ArcCot[z] = Pi/2 - ArcTan[z]
-    return new Complex(Math.PI / 2.0, 0.0).subtract(z.atan());
+    // ArcCot[z] = ArcTan[1/z]
+    return z.isZero() ? new Complex(Math.PI / 2.0, 0.0) : z.reciprocal().atan();
   }
 
   public static Complex acsch(Complex z) {

@@ -1529,7 +1529,9 @@ public class SeriesFunctions {
      * <code>x^(m+1/2) -&gt; x^m*(x^(1/2)+...)</code>,</li>
      * <li>a power <code>f^m</code> of a base with the leading term <code>c*(x-x0)^p</code>,
      * <code>c &gt; 0</code>, is written as
-     * <code>c^m*(x-x0)^(p*m)*(f/(c*(x-x0)^p))^m</code>.</li>
+     * <code>c^m*(x-x0)^(p*m)*(f/(c*(x-x0)^p))^m</code>, with <code>((x-x0)^p)^m</code> if the two
+     * powers of <code>x-x0</code> differ on a part of the complex plane, like
+     * <code>(x^2)^m</code> or <code>(1/x)^m</code>.</li>
      * </ul>
      *
      * @param seriesAST the <code>Series(f, iterator1, iterator2,...)</code> call
@@ -1580,6 +1582,16 @@ public class SeriesFunctions {
           rest.append(factor);
           continue;
         }
+        if (currentExpr.isTimes() && factor.isPlus()
+            && ((IAST) factor).exists(term -> !term.isFree(x)
+                && !ASTSeriesData.hasIrregularPower(term, x, x0, engine)
+                || hasSymbolicPowerFactor(term, x) && !currentExpr.equals(factor))) {
+          final IExpr expanded = expandSymbolicPowerSum(currentExpr, x);
+          return expanded.isPlus()
+              ? irregularPowerSeries(engine.evaluate(expanded), x, x0, direction, seriesAST, i,
+                  engine)
+              : F.NIL;
+        }
         IExpr base;
         IExpr exponent;
         if (isPrefactor.test(factor)) {
@@ -1591,11 +1603,17 @@ public class SeriesFunctions {
           if (lead == null) {
             return F.NIL;
           }
-          base = shifted;
-          exponent = engine.evaluate(F.Times(lead[1], factor.exponent()));
           rest.append(F.Power(lead[0], factor.exponent()));
           rest.append(F.Power(engine.evaluate(F.Times(factor.base(), F.Power(lead[0], F.CN1),
               F.Power(shifted, F.Negate(lead[1])))), factor.exponent()));
+          if (direction == 0 && lead[1].isRational()
+              && (((IRational) lead[1]).isGT(F.C1) || !((IRational) lead[1]).isGT(F.CN1))) {
+            // (x^2)^m is x^(2*m) and (1/x)^m is x^(-m) only for a positive x
+            prefactors.append(F.Power(F.Power(shifted, lead[1]), factor.exponent()));
+            continue;
+          }
+          base = shifted;
+          exponent = engine.evaluate(F.Times(lead[1], factor.exponent()));
         } else {
           // like Sin(x)/(1-x^m)
           return F.NIL;
@@ -2501,6 +2519,49 @@ public class SeriesFunctions {
     }
 
     /**
+     * The asymptotic series of <code>factor*x^k0*SinIntegral(c*x)</code> and
+     * <code>factor*x^k0*CosIntegral(c*x)</code> with <code>c &gt; 0</code> for
+     * <code>x -&gt; Infinity</code> (DLMF 6.2.17 and 6.12.3):
+     *
+     * <pre>
+     * SinIntegral(z) == Pi/2 - f(z)*Cos(z) - g(z)*Sin(z)
+     * CosIntegral(z) == f(z)*Sin(z) - g(z)*Cos(z)
+     * f(z) ~ Sum((-1)^k*(2*k)!/z^(2*k+1), {k,0,Infinity})
+     * g(z) ~ Sum((-1)^k*(2*k+1)!/z^(2*k+2), {k,0,Infinity})
+     * </pre>
+     */
+    private static @AllowNIL IExpr trigIntegralAsymptotic(IAST function, IExpr factor, int k0,
+        IExpr x, int n, EvalEngine engine) {
+      final IExpr c = scaleOf(function.arg1(), x, engine);
+      // the terms up to (1/x)^terms of the function give the ones up to (1/x)^n of the product
+      final long terms = (long) n + k0;
+      if (c.isNIL() || !c.isPositiveResult() || terms < 1 || terms > MAX_ASYMPTOTIC_TERMS) {
+        return F.NIL;
+      }
+      final IExpr z = engine.evaluate(
+          F.Series(F.Times(c, x), F.List(x, F.CInfinity, F.ZZ(terms))));
+      // the coefficients of (1/x)^1, (1/x)^2,...: the odd ones belong to f, the even ones to g
+      final IASTAppendable f = F.ListAlloc((int) terms);
+      final IASTAppendable g = F.ListAlloc((int) terms);
+      for (int k = 1; k <= terms; k++) {
+        final IExpr coefficient = engine.evaluate(F.Times((k - 1 & 2) == 0 ? F.C1 : F.CN1, factor,
+            F.ZZ(k - 1).factorial(), F.Power(c, F.ZZ(-k))));
+        f.append((k & 1) == 1 ? coefficient : F.C0);
+        g.append((k & 1) == 0 ? coefficient : F.C0);
+      }
+      final boolean isSin = function.isAST(S.SinIntegral, 2);
+      final IExpr fSeries = new ASTSeriesData(x, F.CInfinity, f, 1 - k0, n + 1, 1);
+      final IExpr minusG =
+          F.Negate(new ASTSeriesData(x, F.CInfinity, g, 1 - k0, n + 1, 1));
+      return engine.evaluate(isSin
+          ? F.Plus(k0 == 0 ? F.Times(factor, F.CPiHalf)
+              : F.Series(F.Times(factor, F.CPiHalf, F.Power(x, F.ZZ(k0))),
+                  F.List(x, F.CInfinity, F.ZZ(n))),
+              F.Times(F.Cos(z), F.Negate(fSeries)), F.Times(F.Sin(z), minusG))
+          : F.Plus(F.Times(F.Sin(z), fSeries), F.Times(F.Cos(z), minusG)));
+    }
+
+    /**
      * Expansions at <code>Infinity</code> which the substitution <code>x -&gt; 1/x</code> can't
      * do: <code>ArcSinh(c*x)</code> and <code>ArcCosh(c*x)</code> have a logarithm in their
      * leading term, <code>ExpIntegralE(1, c*x)</code>, <code>Gamma(0, c*x)</code>,
@@ -2575,6 +2636,22 @@ public class SeriesFunctions {
           return F.NIL;
         }
         return F.Times(series, F.Power(F.Times(F.C2, x), v));
+      }
+      if (function.isAST(S.SinIntegral, 2) || function.isAST(S.CosIntegral, 2)) {
+        return trigIntegralAsymptotic((IAST) function, F.C1, 0, x, n, engine);
+      }
+      if (function.isTimes()) {
+        final IAST times = (IAST) function;
+        final int position =
+            times.indexOf(y -> y.isAST(S.SinIntegral, 2) || y.isAST(S.CosIntegral, 2));
+        final int[] exponent = new int[1];
+        final IExpr factor = position > 0
+            ? monomialCoefficient(times.removeAtCopy(position).oneIdentity1(), x, exponent)
+            : F.NIL;
+        if (factor.isPresent()) {
+          return trigIntegralAsymptotic((IAST) times.get(position), factor, exponent[0], x, n,
+              engine);
+        }
       }
       if (function.isAST(S.ArcSinh, 2) || function.isAST(S.ArcCosh, 2)) {
         IExpr c = scaleOf(function.first(), x, engine);
@@ -2862,6 +2939,20 @@ public class SeriesFunctions {
               .orElse(currentExpr);
         }
 
+        if (!leadingTermMode && !isInfinity
+            && currentExpr.has(y -> isSymbolicPowerFunction(y, x, x0, engine), true)) {
+          // functions with a factor x^a; the terms beyond the order leave their O(x)^n
+          final int order = n + 2 + poleOrders(currentExpr, x);
+          currentExpr = engine.evaluate(currentExpr.replaceAll(
+              y -> isSymbolicPowerFunction(y, x, x0, engine) ? symbolicPowerSum((IAST) y, order)
+                  : F.NIL)
+              .orElse(currentExpr));
+          // the sum of the different powers of x has to be the outer function
+          currentExpr = engine.evaluate(currentExpr.isPlus()
+              ? ((IAST) currentExpr).map(term -> expandSymbolicPowerSum(term, x), 1)
+              : expandSymbolicPowerSum(currentExpr, x));
+        }
+
         if (isInfinity && !leadingTermMode) {
           currentExpr = shiftGammaArguments(currentExpr, x, engine);
           if (currentExpr.isFree(x)) {
@@ -2897,6 +2988,7 @@ public class SeriesFunctions {
           }
           if (x0.isInfinity() && currentExpr.isPlus()
               && currentExpr.has(y -> isGammaAtInfinity(y, x)
+                  || y.isAST(S.SinIntegral, 2) || y.isAST(S.CosIntegral, 2)
                   || BesselSeriesAtInfinity.isBessel(y, x), true)) {
             // the asymptotic series of the terms one by one: PolyGamma(x) + Log(1/x)
             IExpr sum = seriesOfTerms((IAST) currentExpr, (IAST) iterator, engine);
@@ -3071,6 +3163,111 @@ public class SeriesFunctions {
         }
       }
       return true;
+    }
+
+    /**
+     * Is <code>y</code> an incomplete <code>Gamma(a, u)</code> or a Bessel function with a symbolic
+     * <code>a</code> free of <code>x</code>, and is <code>u</code> analytic at <code>x0</code> with the value
+     * <code>0</code>?
+     */
+    private static boolean isSymbolicPowerFunction(IExpr y, IExpr x, IExpr x0, EvalEngine engine) {
+      if (!y.isAST2() || y.first().isNumericFunction(true) || !y.first().isFree(x)
+          || y.second().isFree(x) || !(y.isAST(S.Gamma) || y.isAST(S.BesselJ)
+              || y.isAST(S.BesselI) || y.isAST(S.BesselY) || y.isAST(S.BesselK))) {
+        return false;
+      }
+      if (!engine.evalQuiet(F.subst(y.second(), x, x0)).isZero()) {
+        return false;
+      }
+      if (y.second().isPolynomial(F.List(x))) {
+        return true;
+      }
+      // like Sin(x), with a power series in x-x0
+      final ASTSeriesData u = ASTSeriesData.seriesDataRecursive(y.second(), x, x0, 1, engine);
+      return u != null && u.puiseuxDenominator() == 1 && u.isFreeOfCoefficients(x);
+    }
+
+    /**
+     * The terms of a function <code>f(a, u)</code> with a symbolic <code>a</code> up to
+     * <code>u^(a+order)</code>, with the factors <code>u^a</code> and <code>u^(-a)</code> in front of
+     * the polynomials in <code>u</code>:
+     *
+     * <pre>
+     * Gamma(a, u) == Gamma(a) - u^a*Sum((-u)^k/(k!*(a+k)), {k,0,Infinity})
+     * BesselJ(a, u) == p(a)/Gamma(1+a)
+     * BesselY(a, u) == -Cos(Pi*a)*Gamma(-a)/Pi*p(a) - Gamma(a)/Pi*p(-a)
+     * BesselK(a, u) == Gamma(-a)/2*q(a) + Gamma(a)/2*q(-a)
+     * p(a) == u^a*Sum((-1)^k*2^(-2*k-a)*u^(2*k)/(k!*Pochhammer(1+a,k)), {k,0,Infinity})
+     * </pre>
+     *
+     * with <code>q(a)</code> for the sum <code>p(a)</code> without the factor <code>(-1)^k</code>.
+     */
+    private static IExpr symbolicPowerSum(IAST function, int order) {
+      final IExpr a = function.arg1();
+      final IExpr u = function.arg2();
+      if (function.isAST(S.Gamma)) {
+        final IASTAppendable sum = F.PlusAlloc(order + 1);
+        for (int k = 0; k <= order; k++) {
+          sum.append(F.Times(F.QQ((k & 1) == 0 ? -1 : 1, 1).divide(F.ZZ(k).factorial()),
+              F.Power(F.Plus(a, F.ZZ(k)), F.CN1), F.Power(u, F.ZZ(k))));
+        }
+        return F.Plus(F.Gamma(a), F.Times(F.Power(u, a), sum));
+      }
+      if (function.isAST(S.BesselJ) || function.isAST(S.BesselI)) {
+        return besselSum(F.Power(F.Gamma(F.Plus(F.C1, a)), F.CN1), a, u,
+            function.isAST(S.BesselJ), order);
+      }
+      final IExpr gamma = F.Gamma(a);
+      final IExpr negativeGamma = F.Gamma(F.Negate(a));
+      if (function.isAST(S.BesselY)) {
+        final IExpr minusOverPi = F.Negate(F.Power(S.Pi, F.CN1));
+        return F.Plus(
+            besselSum(F.Times(minusOverPi, F.Cos(F.Times(S.Pi, a)), negativeGamma), a, u, true,
+                order),
+            besselSum(F.Times(minusOverPi, gamma), F.Negate(a), u, true, order));
+      }
+      return F.Plus(besselSum(F.Times(F.C1D2, negativeGamma), a, u, false, order),
+          besselSum(F.Times(F.C1D2, gamma), F.Negate(a), u, false, order));
+    }
+
+    /**
+     * Multiply out the first factor of a product <code>term</code> which is a sum with a term
+     * <code>x^a</code> for a symbolic <code>a</code>. The other sums stay factors.
+     */
+    private static IExpr expandSymbolicPowerSum(IExpr term, IExpr x) {
+      if (!term.isTimes()) {
+        return term;
+      }
+      final IAST times = (IAST) term;
+      for (int i = 1; i < times.size(); i++) {
+        final IExpr factor = times.get(i);
+        if (factor.isPlus() && ((IAST) factor).exists(summand -> hasSymbolicPowerFactor(summand, x))) {
+          final int position = i;
+          return ((IAST) factor).map(summand -> times.setAtCopy(position, summand), 1);
+        }
+      }
+      return term;
+    }
+
+    private static boolean hasSymbolicPowerFactor(IExpr summand, IExpr x) {
+      final IAST factors = summand.isTimes() ? (IAST) summand : F.Times(summand);
+      return factors.exists(factor -> factor.isPower() && !factor.base().isFree(x)
+          && factor.exponent().isFree(x) && !factor.exponent().isNumericFunction(true));
+    }
+
+    private static IExpr besselSum(IExpr factor, IExpr a, IExpr u, boolean alternating,
+        int order) {
+      final IASTAppendable sum = F.PlusAlloc(order / 2 + 1);
+      final IASTAppendable pochhammer = F.TimesAlloc(order / 2 + 1);
+      for (int k = 0; 2 * k <= order; k++) {
+        if (k > 0) {
+          pochhammer.append(F.Plus(a, F.ZZ(k)));
+        }
+        sum.append(F.Times(alternating && (k & 1) == 1 ? F.CN1 : F.C1, factor,
+            F.Power(F.C2, F.Subtract(F.ZZ(-2 * k), a)), F.Power(F.Factorial(F.ZZ(k)), F.CN1),
+            F.Power(pochhammer.copy(), F.CN1), F.Power(u, F.ZZ(2 * k))));
+      }
+      return F.Times(F.Power(u, a), sum);
     }
 
     /**
@@ -4034,6 +4231,10 @@ public class SeriesFunctions {
           && isEntire(f.first(), x);
     }
 
+    /** The functions whose coefficient is being read off their series. */
+    private static final ThreadLocal<java.util.Set<IExpr>> SERIES_GUARD =
+        ThreadLocal.withInitial(java.util.HashSet::new);
+
     /**
      * Whether {@code spec} names a variable to expand in: either the variable itself, or a
      * <code>{x, x0, n}</code> list whose first element is one.
@@ -4627,6 +4828,12 @@ public class SeriesFunctions {
             // a power like x^m has no power series
             return F.NIL;
           }
+          if (spec.arg1().isVariable() && !spec.arg2().isDirectedInfinity()
+              && ast.arg1().has(y -> Series.isSymbolicPowerFunction(y, spec.arg1(), spec.arg2(),
+                  engine), true)) {
+            // a function with the factor x^m, like Gamma(m, x)
+            return F.NIL;
+          }
           IExpr matched = matcher1().apply(ast);
           if (matched.isPresent()) {
             // the rule for Log(x) at x0 gives powers of 1/x0, which are no coefficients at 0
@@ -4765,6 +4972,39 @@ public class SeriesFunctions {
           }
         }
         return F.NIL;
+      }
+
+      if (x0.isZero() && !n.isNumber()
+          && (function.isAST(S.SinIntegral, 2) || function.isAST(S.SinhIntegral, 2))) {
+        IExpr c = engine.evaluate(F.Divide(function.first(), x));
+        if (c.isFree(x)) {
+          // only odd powers: c^n/(n*n!), for SinIntegral with the sign (-1)^((n-1)/2) == -I*I^n
+          IExpr coefficient = F.Times(F.Power(c, n), F.Power(n, F.CN2),
+              F.Power(F.Gamma(n), F.CN1));
+          if (function.isAST(S.SinIntegral, 2)) {
+            coefficient = F.Times(F.CNI, F.Power(F.CI, n), coefficient);
+          }
+          return engine.evaluate(F.Piecewise(F.list(F.list(coefficient,
+              F.And(F.Equal(F.Mod(n, F.C2), F.C1), F.GreaterEqual(n, F.C1)))), F.C0));
+        }
+      }
+
+      if (n.isInteger() && function.has(y -> isExponentialIntegral(y, x), true)
+          && SERIES_GUARD.get().add(function)) {
+        // Series asks for coefficients too: only the first call reads them off the series
+        try {
+          // a series to a negative order isn't expanded
+          final IExpr order = n.isNegative() ? F.C0 : n;
+          IExpr series = engine.evaluate(F.Series(function, F.list(x, x0, order)));
+          if (series instanceof ASTSeriesData) {
+            IExpr coefficient = engine.evaluate(F.SeriesCoefficient(series, n));
+            if (coefficient.isPresent() && !coefficient.has(S.Derivative, true)) {
+              return coefficient;
+            }
+          }
+        } finally {
+          SERIES_GUARD.get().remove(function);
+        }
       }
 
       // --- 2. Holonomic Sequence Fast-Path (Fibonacci, ChebyshevU, DifferenceRoot) ---
@@ -5426,6 +5666,21 @@ public class SeriesFunctions {
       } finally {
         guard.remove(function);
       }
+    }
+
+    /**
+     * The derivatives of these functions of <code>x</code> are quotients like
+     * <code>Sin(x)/x</code>, or the functions have a logarithm at <code>0</code>.
+     */
+    private static boolean isExponentialIntegral(IExpr y, IExpr x) {
+      return y.isAST() && !y.isFree(x)
+          && (y.isAST(S.SinIntegral, 2) || y.isAST(S.CosIntegral, 2) || y.isAST(S.SinhIntegral, 2)
+              || y.isAST(S.CoshIntegral, 2) || y.isAST(S.ExpIntegralEi, 2)
+              || y.isAST(S.LogIntegral, 2) || y.isAST(S.ExpIntegralE, 3)
+              || y.isAST(S.EllipticK, 2) || y.isAST(S.EllipticE, 2)
+              || y.isAST(S.PolyLog, 3) && y.first().isInteger() && y.first().isPositive()
+              || (y.isAST(S.BesselY, 3) || y.isAST(S.BesselK, 3)) && y.first().isInteger()
+              || y.isAST(S.Gamma, 3) && y.first().isInteger() && !y.first().isPositive());
     }
 
     /**

@@ -1113,6 +1113,11 @@ public class QuantityFunctions {
    *
    * </blockquote>
    */
+  /** A dimensionless quantity: a number like <code>Pi</code> or <code>Infinity</code>. */
+  private static boolean isDimensionless(IExpr x) {
+    return x.isNumericFunction(true) || x.isDirectedInfinity();
+  }
+
   private static final class QuantityMagnitude extends AbstractFunctionEvaluator {
 
     @Override
@@ -1129,7 +1134,7 @@ public class QuantityFunctions {
           if (arg1.isAST(S.QuantityArray, 3)) {
             return ((IAST) arg1).arg1();
           }
-          if (arg1.isNumber()) {
+          if (isDimensionless(arg1)) {
             return arg1;
           }
         } else if (ast.isAST2()) {
@@ -1183,7 +1188,7 @@ public class QuantityFunctions {
       if (arg1.isAST(S.QuantityArray, 3)) {
         return ((IAST) arg1).arg2();
       }
-      if (arg1.isNumber()) {
+      if (isDimensionless(arg1)) {
         return F.stringx("DimensionlessUnit");
       }
       return F.NIL;

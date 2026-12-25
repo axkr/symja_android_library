@@ -64,12 +64,25 @@ public class ExprParser extends Scanner {
 
   public static final ISymbol DERIVATIVE = F.Derivative;
 
-  public static int syntaxLength(final String str, EvalEngine engine) throws SyntaxError {
+  /**
+   * The number of characters from the start of the string which are correct syntax. An incomplete
+   * input like <code>f[1,</code> has two more than the length of the string; an open string has
+   * the length itself. An open comment ends the text after its <code>(</code>, unless there is only
+   * the comment.
+   */
+  public static int syntaxLength(final String str, EvalEngine engine) {
     try {
       ExprParser parser = new ExprParser(engine);
       parser.parse(str);
     } catch (final SyntaxError e) {
-      return e.getStartOffset();
+      if (e.getError().equals(OPEN_COMMENT)) {
+        final int start = e.getStartOffset();
+        return str.substring(0, start).isBlank() ? str.length() : start + 1;
+      }
+      if (e.getError().equals(OPEN_STRING)) {
+        return str.length();
+      }
+      return e.getStartOffset() < str.length() ? e.getStartOffset() : str.length() + 2;
     }
     return str.length();
   }

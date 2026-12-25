@@ -192,12 +192,18 @@ public class Asymptotic extends AbstractFunctionOptionEvaluator {
           gMapped = engine.evaluate(F.subst(gExpr, xVar, F.Plus(x0, zDummy)));
         }
 
-        IExpr gX0 = engine.evaluate(F.Limit(gMapped, F.Rule(zDummy, F.C0)));
+        // 1/z has no limit at 0 from both sides
+        IExpr gX0 = engine.evaluate(x0.isDirectedInfinity() ? F.Limit(gExpr, F.Rule(xVar, x0))
+            : F.Limit(gMapped, F.Rule(zDummy, F.C0)));
         IExpr f0 = engine.evaluate(F.unaryAST1(fHead, gX0));
 
-        if (isLeadingTerm && !f0.isZero()) {
+        // without a finite value of f and g at the point there are no Taylor coefficients
+        boolean successfulFaaDiBruno =
+            f0.isFreeOfInfinityOrIndeterminate();
+        if (isLeadingTerm && successfulFaaDiBruno && !f0.isZero()) {
           return f0;
         }
+        successfulFaaDiBruno &= gX0.isFreeOfInfinityOrIndeterminate();
 
         IASTAppendable seriesPlus = F.PlusAlloc();
         seriesPlus.append(f0);
@@ -205,10 +211,9 @@ public class Asymptotic extends AbstractFunctionOptionEvaluator {
         IExpr z = (x0.isInfinity() || x0.isNegativeInfinity()) ? F.Power(xVar, F.CN1)
             : F.Subtract(xVar, x0);
 
-        boolean successfulFaaDiBruno = true;
         int maxOrder = isLeadingTerm ? Math.max(order, 6) : order;
 
-        for (int n = 1; n <= maxOrder; n++) {
+        for (int n = 1; successfulFaaDiBruno && n <= maxOrder; n++) {
           IASTAppendable termSum = F.PlusAlloc();
 
           for (int k = 1; k <= n; k++) {
@@ -229,7 +234,8 @@ public class Asymptotic extends AbstractFunctionOptionEvaluator {
 
           IExpr coeff = engine.evaluate(termSum);
 
-          if (coeff.isAST(S.Limit) || coeff.isAST(S.Derivative)) {
+          if (coeff.isAST(S.Limit) || coeff.isAST(S.Derivative)
+              || !coeff.isFreeOfInfinityOrIndeterminate()) {
             successfulFaaDiBruno = false;
             break;
           }
@@ -250,14 +256,17 @@ public class Asymptotic extends AbstractFunctionOptionEvaluator {
     }
 
     // 7. Base Case Fallback: Standard Series Expansion
-    int searchOrder = isLeadingTerm ? Math.max(order, 6) : order;
-    IAST seriesSpec = F.List(xVar, x0, F.ZZ(searchOrder));
-    IExpr seriesRes = engine.evaluate(F.Series(expr, seriesSpec));
-
-    if (seriesRes.isPresent() && !seriesRes.isAST(S.Series)) {
-      return engine.evaluate(seriesRes.normal(false));
+    final int maxOrder = isLeadingTerm ? Math.max(order, 6) : order;
+    // for the leading term the first order with a non-zero sum
+    for (int n = isLeadingTerm ? 0 : maxOrder; n <= maxOrder; n++) {
+      IExpr seriesRes = engine.evaluate(F.Series(expr, F.List(xVar, x0, F.ZZ(n))));
+      if (seriesRes.isPresent() && !seriesRes.isAST(S.Series)) {
+        IExpr normal = engine.evaluate(seriesRes.normal(false));
+        if (n == maxOrder || !normal.isZero() && normal.isFree(expr.head(), true)) {
+          return normal;
+        }
+      }
     }
-
     return F.NIL;
   }
 

@@ -221,6 +221,15 @@ public class JavaComplexFormFactory extends ComplexFormFactory {
       buf.append("())");
       return;
     }
+    if (function.isAST(S.ArcTan, 3)) {
+      // ArcTan(x,y) is the angle of the point (x,y): y.atan2(x)
+      buf.append("(");
+      convertInternal(buf, function.second());
+      buf.append(").atan2(");
+      convertInternal(buf, function.first());
+      buf.append(")");
+      return;
+    }
     if (head.isSymbol() && function.size() > 1) {
       String str = functionHead((ISymbol) head);
       if (str != null) {
@@ -270,9 +279,6 @@ public class JavaComplexFormFactory extends ComplexFormFactory {
             buf.append("(");
             convertInternal(buf, function.first());
             buf.append(")" + str);
-            if (function.isAST(S.ArcTan, 3)) {
-              buf.append("2");
-            }
             convertArgs(buf, head, function, 2);
             return;
           }
@@ -280,9 +286,6 @@ public class JavaComplexFormFactory extends ComplexFormFactory {
           buf.append("(");
           convertInternal(buf, function.first());
           buf.append(")" + str);
-          if (function.isAST(S.ArcTan, 3)) {
-            buf.append("2");
-          }
           convertArgs(buf, head, function, 2);
           return;
         } else {

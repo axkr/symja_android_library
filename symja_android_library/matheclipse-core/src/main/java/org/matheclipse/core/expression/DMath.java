@@ -74,7 +74,8 @@ public class DMath {
   }
 
   public static double acot(double x) {
-    return Math.PI / 2.0 - Math.atan(x);
+    // the branch cut runs from -I to I, so the function is odd
+    return x == 0.0 ? Math.PI / 2.0 : Math.atan(1.0 / x);
   }
 
   public static double acsch(double x) {

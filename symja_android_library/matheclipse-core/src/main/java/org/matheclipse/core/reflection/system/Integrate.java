@@ -1804,8 +1804,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           // not apply returns F.NIL, leaving the integral unevaluated.
           return integrateBySingleMethod(forcedMethod, fx, x, engine);
         }
-        if (!fx.isFree(h -> h == S.Piecewise || h == S.If, true)) {
-          // a continuous antiderivative of Piecewise and If functions with numeric break points
+        if (PiecewiseIntegration.hasSwitch(fx, x)) {
+          // a continuous antiderivative of Piecewise, If, Max, Clip functions
           IExpr pieces = PiecewiseIntegration.antiderivative(fx, x, engine);
           if (pieces.isPresent()) {
             return pieces;

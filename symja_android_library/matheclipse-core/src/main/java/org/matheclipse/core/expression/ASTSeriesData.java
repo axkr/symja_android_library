@@ -386,12 +386,13 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
               ASTSeriesData outerSeries =
                   seriesDataRecursive(outerFunc, y, u0, outerN, direction, engine);
 
-              if (isSeriesValue && (outerSeries == null || !outerSeries.isCoefficientsFree(y)
-                  || !isAnalyticTerm(outerFunc)
-                      && !outerSeries.isCoefficientsFree(S.Derivative))) {
-                // a logarithmic singularity at the value of the infinite sum: the coefficients
-                // contain Log(y); or a function like Abs(y), whose coefficients Abs'(0) have no
-                // value
+              if (outerSeries != null && !outerSeries.isCoefficientsFree(y)) {
+                // a logarithmic singularity at u0: the coefficients contain Log(y)
+                return null;
+              }
+              if (isSeriesValue && (outerSeries == null || !isAnalyticTerm(outerFunc)
+                  && !outerSeries.isCoefficientsFree(S.Derivative))) {
+                // a function like Abs(y), whose coefficients Abs'(0) have no value
                 return null;
               }
               if (outerSeries != null) {
@@ -1875,6 +1876,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     } else if (function.isAST2() && n >= 0 && function.first().isInteger()
         && (result = specialFunctionSeries((IAST) function, x, x0, n, direction, engine)) != null) {
       // from the power series of the function: its derivatives at 0 are no closed forms
+    } else if (n >= 0 && (result = logarithmicIntegralSeries((IAST) function, x, x0, n, direction,
+        engine)) != null) {
+      // the power series with the logarithm of the argument
+    } else if (n >= 0 && (result = logarithmicSeriesAtOne((IAST) function, x, x0, n, direction,
+        engine)) != null) {
+      // the power series with the logarithm of the distance of the argument to 1
     } else if (function.isAST1() && n >= 0 && !function.first().isFree(x)
         && (result = arcTangentConstantSeries((IAST) function, x, x0, n, direction,
             engine)) != null) {
@@ -2461,13 +2468,13 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     final int m = function.first().toIntDefault();
     if (function.isAST(S.ExpIntegralE, 3) && m >= 1 && m < 1000) {
       // ExpIntegralE(m, g(x)) with g -> 0: the terms of the power series in g, of which the one
-      // of the order m-1 has the logarithm of g. A term g^k is of the order k at least, if g
-      // vanishes of the order 1.
-      if (leadingIndex(inner) < inner.puiseuxDenominator()) {
+      // of the order m-1 has the logarithm of g.
+      final int terms = powersUpToOrder(inner, n);
+      if (terms < 0) {
         return null;
       }
-      IASTAppendable sum = F.PlusAlloc(n + 2);
-      for (int k = 0; k <= n; k++) {
+      IASTAppendable sum = F.PlusAlloc(terms + 2);
+      for (int k = 0; k <= terms; k++) {
         IExpr power = F.Power(argument, F.ZZ(k));
         if (k == m - 1) {
           sum.append(F.Times(F.Power(F.CN1, F.ZZ(k)), F.Power(F.Factorial(F.ZZ(k)), F.CN1), power,
@@ -2489,6 +2496,189 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     ASTSeriesData outer = specialFunctionSeriesAtZero(function.setAtCopy(2, y), y,
         Math.max(n, 1) * inner.puiseuxDenominator(), engine);
     return outer == null ? null : outer.compose(inner);
+  }
+
+  /**
+   * The series of <code>CosIntegral(g)</code>, <code>CoshIntegral(g)</code>,
+   * <code>ExpIntegralEi(g)</code>, <code>Gamma(-m, g)</code> and <code>BesselY(m, g)</code> at a
+   * point where <code>g</code> vanishes, and of <code>LogIntegral(g)</code> where <code>g</code> is
+   * <code>1</code>. They have a logarithm of the argument:
+   *
+   * <pre>
+   * CosIntegral(x) == EulerGamma + Log(x) + Sum((-1)^k*x^(2*k)/(2*k*(2*k)!), {k,1,Infinity})
+   * Gamma(-m, x) == x^(-m)*ExpIntegralE(m+1, x)
+   * LogIntegral(x) == ExpIntegralEi(Log(x))
+   * </pre>
+   *
+   * @return <code>null</code> for another function or another point
+   */
+  private static ASTSeriesData logarithmicIntegralSeries(IAST function, IExpr x, IExpr x0, int n,
+      int direction, EvalEngine engine) {
+    final boolean cos = function.isAST(S.CosIntegral, 2);
+    final boolean cosh = function.isAST(S.CoshIntegral, 2);
+    final boolean li = function.isAST(S.LogIntegral, 2);
+    final boolean ei = li || function.isAST(S.ExpIntegralEi, 2);
+    final int m = function.isAST2() ? function.first().toIntDefault() : Config.INVALID_INT;
+    final boolean gamma = function.isAST(S.Gamma, 3) && m <= 0 && m > -1000 && F.isPresent(m);
+    final boolean besselY = function.isAST(S.BesselY, 3) && m < 1000 && m > -1000;
+    if (!cos && !cosh && !ei && !gamma && !besselY) {
+      return null;
+    }
+    final IExpr g = li ? engine.evaluate(F.Log(function.arg1())) : function.last();
+    if (g.isFree(x) || !engine.evalQuiet(F.subst(g, x, x0)).isZero()) {
+      return null;
+    }
+    final ASTSeriesData inner = seriesDataRecursive(g, x, x0, n + 1, direction, engine);
+    final int terms = inner == null ? -1 : powersUpToOrder(inner, n);
+    if (terms < 0) {
+      return null;
+    }
+    final int lead = leadingIndex(inner);
+    if (gamma) {
+      return togetherLogarithmicCoefficients(
+          seriesDataRecursive(F.Times(F.Power(g, F.ZZ(m)), F.ExpIntegralE(F.ZZ(1 - m), g)), x, x0,
+              n, direction, engine),
+          engine);
+    }
+    final IASTAppendable sum = F.PlusAlloc(terms + 4);
+    if (besselY) {
+      besselYTerms(m, g, terms, sum);
+      return togetherLogarithmicCoefficients(
+          seriesDataRecursive(engine.evaluate(sum), x, x0, n, direction, engine), engine);
+    }
+    sum.append(F.Log(g));
+    for (int k = ei ? 1 : 2; k <= terms; k += ei ? 1 : 2) {
+      final IExpr term =
+          F.Times(F.fraction(java.math.BigInteger.ONE, F.ZZ(k).factorial().multiply(k)
+              .toBigNumerator()), F.Power(g, F.ZZ(k)));
+      sum.append(cos && (k & 2) != 0 ? F.Negate(term) : term);
+    }
+    final ASTSeriesData result =
+        seriesDataRecursive(engine.evaluate(sum), x, x0, n, direction, engine);
+    if (result == null) {
+      return null;
+    }
+    IExpr constant = S.EulerGamma;
+    if (ei) {
+      // the value on the negative axis is the mean of the two sides of the branch cut
+      final IExpr w = x0.isZero() ? x : F.Subtract(x, x0);
+      final IExpr leadingTerm = engine.evaluate(
+          F.Times(inner.coefficient(lead), F.Power(w, F.QQ(lead, inner.puiseuxDenominator()))));
+      if (lead >= inner.puiseuxDenominator() || !inner.coefficient(lead).isPositiveResult()) {
+        constant = F.Plus(constant, F.Times(F.CNI, S.Pi,
+            F.Floor(F.Divide(F.Plus(S.Pi, F.Arg(leadingTerm)), F.Times(F.C2, S.Pi)))));
+      } // else a root like x^(1/3) is never on the branch cut
+      if (direction != 0) {
+        final IExpr side = engine
+            .evaluate(F.Greater(F.subst(leadingTerm, x, F.Plus(x0, F.ZZ(-direction))), F.C0));
+        if (side.isTrue()) {
+          constant = S.EulerGamma;
+        }
+      }
+    }
+    result.setCoeff(0, engine.evaluate(F.Plus(constant, result.coefficient(0))));
+    return result;
+  }
+
+  /**
+   * The series of <code>PolyLog(s, g)</code> for an integer <code>s &gt;= 2</code>, of
+   * <code>EllipticK(g)</code> and of <code>EllipticE(g)</code> at a point where <code>g</code> is
+   * <code>1</code>. They have the logarithm of <code>1-g</code>:
+   *
+   * <pre>
+   * PolyLog(s, E^u) == u^(s-1)/(s-1)!*(HarmonicNumber(s-1)-Log(-u))
+   *                    + Sum(Zeta(s-k)*u^k/k!, {k,0,Infinity}, k != s-1)
+   * EllipticK(1-u) == Sum((Pochhammer(1/2,k)/k!)^2*u^k*(d(k)-Log(u)/2), {k,0,Infinity})
+   * EllipticE(1-u) == 1 + Sum(Pochhammer(1/2,k)*Pochhammer(3/2,k)/(2*k!*(k+1)!)*u^(k+1)
+   *                           *(d(k)-1/((2*k+1)*(2*k+2))-Log(u)/2), {k,0,Infinity})
+   * d(k) == PolyGamma(0,1+k)-PolyGamma(0,1/2+k)
+   * </pre>
+   *
+   * @return <code>null</code> for another function or another point
+   */
+  private static ASTSeriesData logarithmicSeriesAtOne(IAST function, IExpr x, IExpr x0, int n,
+      int direction, EvalEngine engine) {
+    final int s = function.isAST(S.PolyLog, 3) ? function.first().toIntDefault() : 0;
+    final boolean polyLog = s >= 2 && s < 1000;
+    final boolean k = function.isAST(S.EllipticK, 2);
+    if (!polyLog && !k && !function.isAST(S.EllipticE, 2)) {
+      return null;
+    }
+    final IExpr g = function.last();
+    if (g.isFree(x) || !engine.evalQuiet(F.subst(g, x, x0)).isOne()) {
+      return null;
+    }
+    final IExpr distance = engine.evaluate(F.Subtract(F.C1, g));
+    final IExpr u = polyLog ? F.Log(g) : distance;
+    final ASTSeriesData inner = seriesDataRecursive(u, x, x0, n + 1, direction, engine);
+    final int terms = inner == null ? -1 : powersUpToOrder(inner, n);
+    if (terms < 0) {
+      return null;
+    }
+    final IASTAppendable sum = F.PlusAlloc(terms + 2);
+    if (polyLog) {
+      for (int i = 0; i <= terms; i++) {
+        final IExpr factor = F.Times(F.Power(F.Factorial(F.ZZ(i)), F.CN1), F.Power(u, F.ZZ(i)));
+        // Log(-u) with the branch of Log(1-g): -u/(1-g) is 1 at the point
+        sum.append(F.Times(factor, i == s - 1
+            ? F.Subtract(F.HarmonicNumber(F.ZZ(i)),
+                F.Plus(F.Log(distance), F.Log(F.Divide(F.Negate(u), distance))))
+            : F.Zeta(F.ZZ(s - i))));
+      }
+    } else {
+      final IExpr halfLog = F.Times(F.CN1D2, F.Log(distance));
+      if (!k) {
+        sum.append(F.C1);
+      }
+      // d(0) == 2*Log(2), d(i+1) == d(i) - 1/((i+1)*(2*i+1))
+      IRational rational = F.C0;
+      IRational factor = k ? F.C1 : F.C1D2;
+      for (int i = 0; i <= (k ? terms : terms - 1); i++) {
+        final IRational d =
+            k ? rational : rational.subtract(F.QQ(1, (2L * i + 1) * (2L * i + 2)));
+        sum.append(F.Times(factor, F.Power(distance, F.ZZ(k ? i : i + 1)),
+            F.Plus(F.Times(F.C2, F.Log(F.C2)), d, halfLog)));
+        rational = rational.subtract(F.QQ(1, (i + 1L) * (2L * i + 1)));
+        factor = factor.multiply(k ? F.QQ((2L * i + 1) * (2L * i + 1), 4L * (i + 1) * (i + 1))
+            : F.QQ((2L * i + 1) * (2L * i + 3), 4L * (i + 1) * (i + 2)));
+      }
+    }
+    return togetherLogarithmicCoefficients(
+        seriesDataRecursive(engine.evaluate(sum), x, x0, n, direction, engine), engine);
+  }
+
+  /** Write the coefficients with a logarithm over a common denominator. */
+  private static ASTSeriesData togetherLogarithmicCoefficients(ASTSeriesData series,
+      EvalEngine engine) {
+    if (series != null) {
+      for (int i = series.minExponent(); i < series.truncateOrder(); i++) {
+        final IExpr c = series.coefficient(i);
+        if (!c.isFree(S.Log, true)) {
+          series.setCoeff(i, engine.evaluate(F.Together(F.Expand(c))));
+        }
+      }
+    }
+    return series;
+  }
+
+  /**
+   * Append the terms of <code>BesselY(m, g)</code> up to the power <code>g^n</code> (DLMF 10.8.1).
+   */
+  private static void besselYTerms(int m, IExpr g, int n, IASTAppendable sum) {
+    final int order = Math.abs(m);
+    final IExpr sign = m < 0 && (order & 1) == 1 ? F.CN1 : F.C1;
+    final IExpr half = F.Times(F.C1D2, g);
+    for (int k = 0; k < order && 2 * k - order <= n; k++) {
+      sum.append(F.Times(F.CN1, sign, F.Power(S.Pi, F.CN1), F.Factorial(F.ZZ(order - k - 1)),
+          F.Power(F.Factorial(F.ZZ(k)), F.CN1), F.Power(half, F.ZZ(2 * k - order))));
+    }
+    for (int k = 0; 2 * k + order <= n; k++) {
+      sum.append(F.Times((k & 1) == 0 ? sign : F.Negate(sign), F.Power(S.Pi, F.CN1),
+          F.Power(F.Times(F.Factorial(F.ZZ(k)), F.Factorial(F.ZZ(k + order))), F.CN1),
+          F.Power(half, F.ZZ(2 * k + order)),
+          F.Subtract(F.Times(F.C2, F.Subtract(F.Log(g), F.Log(F.C2))),
+              F.Plus(F.PolyGamma(F.C0, F.ZZ(k + 1)), F.PolyGamma(F.C0, F.ZZ(k + order + 1))))));
+    }
   }
 
   private static ASTSeriesData specialFunctionSeriesAtZero(IAST function, IExpr x, int n,
@@ -2543,6 +2733,21 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       return series;
     }
     return null;
+  }
+
+  /**
+   * The largest <code>k</code> for which the power <code>g^k</code> has a term up to the order
+   * <code>n</code>, where <code>series</code> is the series of <code>g</code>.
+   *
+   * @return <code>-1</code> if <code>g</code> doesn't vanish or <code>k</code> is too large
+   */
+  private static int powersUpToOrder(ASTSeriesData series, int n) {
+    final int lead = leadingIndex(series);
+    if (lead == Integer.MAX_VALUE || lead <= 0) {
+      return -1;
+    }
+    final long terms = ((long) n * series.puiseuxDenominator() + lead - 1) / lead;
+    return terms < 1000 ? (int) terms : -1;
   }
 
   /** Index of the first non-vanishing coefficient, or {@link Integer#MAX_VALUE}. */
@@ -3009,6 +3214,20 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     return false;
   }
 
+  /**
+   * A power <code>0^a</code> or a function like <code>Gamma(a, 0)</code>, <code>BesselJ(a, 0)</code>
+   * with a symbolic <code>a</code>: the function has a factor <code>x^a</code> at <code>0</code>
+   * and no power series there.
+   */
+  private static boolean isUndecidedAtZero(IExpr expr) {
+    if (expr.isPower()) {
+      return expr.base().isZero() && !expr.exponent().isNumericFunction(true);
+    }
+    return expr.isAST2() && expr.second().isZero() && !expr.first().isNumericFunction(true)
+        && (expr.isAST(S.Gamma) || expr.isAST(S.BesselJ) || expr.isAST(S.BesselI)
+            || expr.isAST(S.BesselY) || expr.isAST(S.BesselK));
+  }
+
   private static ASTSeriesData taylorSeries(final IExpr function, IExpr x, IExpr x0, final int n,
       int denominator, VariablesSet varSet, final int direction, EvalEngine engine) {
     int maxProbe = Math.max(n, 0) + 10;
@@ -3042,7 +3261,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           engine.evalQuiet(F.Times(F.Power(AbstractIntegerSym.factorial(i), F.CN1), functionPart));
 
       if (coefficient.isIndeterminate() || !coefficient.isFree(S.DirectedInfinity)
-          || !coefficient.isFree(S.Indeterminate)) {
+          || !coefficient.isFree(S.Indeterminate)
+          || (coefficient.has(ASTSeriesData::isUndecidedAtZero, true)
+              && !function.has(ASTSeriesData::isUndecidedAtZero, true))) {
         return null;
       }
 

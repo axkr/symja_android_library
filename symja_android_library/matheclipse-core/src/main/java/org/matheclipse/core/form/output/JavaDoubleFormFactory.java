@@ -173,6 +173,28 @@ public class JavaDoubleFormFactory extends DoubleFormFactory {
     return get(false);
   }
 
+  private void convertBinary(StringBuilder buf, String prefix, IExpr first, String separator,
+      IExpr second, String suffix) {
+    buf.append(prefix);
+    convertInternal(buf, first);
+    buf.append(separator);
+    convertInternal(buf, second);
+    buf.append(suffix);
+  }
+
+  /**
+   * Whether the Java method takes the number of arguments the function has. The methods of
+   * <code>java.lang.Math</code> are functions of one number, except for <code>max</code> and
+   * <code>min</code>, but <code>Floor(x,a)</code> is a function, too.
+   */
+  private static boolean hasMethod(IAST function, String method) {
+    if (function.isAST(S.Fibonacci, 2)) {
+      return false;
+    }
+    return !method.startsWith("Math.") || function.argSize() == 1 || function.head() == S.Max
+        || function.head() == S.Min;
+  }
+
   @Override
   public void convertAST(final StringBuilder buf, final IAST function, final int precedence,
       boolean eval) {
@@ -196,13 +218,20 @@ public class JavaDoubleFormFactory extends DoubleFormFactory {
       }
       return;
     }
+    if (function.isAST(S.ArcTan, 3)) {
+      // ArcTan(x,y) is the angle of the point (x,y), whose coordinates atan2() takes in the other
+      // order
+      convertBinary(buf, "Math.atan2(", function.second(), ",", function.first(), ")");
+      return;
+    }
+    if (function.isAST(S.Log, 3)) {
+      convertBinary(buf, "(Math.log(", function.second(), ")/Math.log(", function.first(), "))");
+      return;
+    }
     if (head.isSymbol()) {
       String str = functionHead((ISymbol) head);
-      if (str != null) {
+      if (str != null && hasMethod(function, str)) {
         buf.append(str);
-        if (function.isAST(S.ArcTan, 3)) {
-          buf.append("2");
-        }
         // CPD-OFF double and complex Java code generators
         convertArgs(buf, head, function);
         return;

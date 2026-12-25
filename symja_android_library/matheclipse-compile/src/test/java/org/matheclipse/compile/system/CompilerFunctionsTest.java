@@ -237,7 +237,7 @@ public class CompilerFunctionsTest extends AbstractTestCase {
               + "   If(Re(zn) > 0, 1, If(Im(zn)> 0, 2, 3))))", //
           "CompiledFunction(Arg count: 2 Types: {Complex,Integer} Variables: {z,n} Attributes: {})");
       check("newt(0.5+I*0.75,25)", //
-          "3.0");
+          "3");
 
       check("newt = CompilePrint({{z, _Real}, {n, _Integer}}, Module({zn = z},\n"
           // + " Do(zn = (2*zn + 1/zn^2)/3, {n});Print(zn); \n"
@@ -681,11 +681,17 @@ public class CompilerFunctionsTest extends AbstractTestCase {
   @Test
   public void testCompileCatchMachineIntegerOverflow() {
     if (ToggleFeature.COMPILE) {
-      // 100000000^2 + 1 is above 2^53, so the checked wrapper gives up on an exact result
+      // integers are computed with 64 bits
       check("Compile({{n, _Integer}}, n^2 + 1)[100000000]", //
-          "1.*10^16");
+          "10000000000000001");
       check("Compile({{n, _Integer}}, n^2 + 1, RuntimeOptions -> \"Speed\")[100000000]", //
-          "10000000000000000");
+          "10000000000000001");
+
+      // 10^20 + 1 doesn't fit: the checked code falls back to the exact value
+      check("Compile({{n, _Integer}}, n^2 + 1)[10000000000]", //
+          "100000000000000000001");
+      check("Compile({{n, _Integer}}, n^2 + 1, RuntimeOptions -> \"Speed\")[10000000000]", //
+          "7766279631452241921");
 
       // a result which stays in range is the same either way
       check("Compile({{n, _Integer}}, n^2 + 1, RuntimeOptions -> \"Speed\")[5]", //
@@ -694,12 +700,12 @@ public class CompilerFunctionsTest extends AbstractTestCase {
           "26");
 
       // the setting reaches the generated source
-      check("StringContainsQ(CompilePrint({{n, _Integer}}, n^2 + 1), \"symjifyIntegerUnchecked\")", //
-          "False");
+      check("StringContainsQ(CompilePrint({{n, _Integer}}, n^2 + 1), \"addExact\")", //
+          "True");
       check(
           "StringContainsQ(CompilePrint({{n, _Integer}}, n^2 + 1, RuntimeOptions -> \"Speed\"),"
-              + " \"symjifyIntegerUnchecked\")", //
-          "True");
+              + " \"addExact\")", //
+          "False");
     }
   }
 
@@ -1003,17 +1009,22 @@ public class CompilerFunctionsTest extends AbstractTestCase {
       check(
           "With({t = Range(0, 63)},"
               + " StringCount(CompilePrint({{i, _Integer}}, t[[i]] + t[[i+1]] + t[[i+2]]),"
+              + " \"63L\"))", //
+          "1");
+      check(
+          "With({t = Range(0, 63)},"
+              + " StringCount(CompilePrint({{i, _Integer}}, foo(t[[i]] + t[[i+1]] + t[[i+2]])),"
               + " \"F.ZZ(63L)\"))", //
           "1");
       check(
           "With({t = Range(0, 63)},"
-              + " StringContainsQ(CompilePrint({{i, _Integer}}, t[[i]]), \"const_1\"))", //
+              + " StringContainsQ(CompilePrint({{i, _Integer}}, foo(t[[i]])), \"const_1\"))", //
           "True");
 
-      // a short list is left where it is - a field would be more source rather than less
+      // symbolic code leaves a short list where it is - a field would be more source
       check(
           "With({t = {10, 20, 30}},"
-              + " StringContainsQ(CompilePrint({{i, _Integer}}, t[[i]]), \"const_1\"))", //
+              + " StringContainsQ(CompilePrint({{i, _Integer}}, foo(t[[i]])), \"const_1\"))", //
           "False");
       check("With({t = {10, 20, 30}}, Compile({{i, _Integer}}, t[[i]]))[2]", //
           "20");
@@ -1147,11 +1158,11 @@ public class CompilerFunctionsTest extends AbstractTestCase {
       // the array is emitted beside the expression form, and read through
       check(
           "With({t = Range(0, 63)},"
-              + " StringContainsQ(CompilePrint({{i, _Integer}}, t[[i]]), \"const_1_a\"))", //
+              + " StringContainsQ(CompilePrint({{i, _Integer}}, foo(t[[i]])), \"const_1_a\"))", //
           "True");
       check(
           "With({t = Range(0, 63)},"
-              + " StringContainsQ(CompilePrint({{i, _Integer}}, t[[i]]), \"const_1_a[(int)(\"))", //
+              + " StringContainsQ(CompilePrint({{i, _Integer}}, foo(t[[i]])), \"const_1_a[(int)(\"))", //
           "True");
 
       // a table of integers still gives an integer, a table of reals a real
@@ -1247,7 +1258,7 @@ public class CompilerFunctionsTest extends AbstractTestCase {
     if (ToggleFeature.COMPILE) {
       check("Compile({{n, _Integer}}, NestList(# + 1 &, 0, n))[3]", "{0,1,2,3}");
       check("cf = Compile({{x, _Real}}, FixedPointList((#/2) &, x)); cf(3)[[1]]", "3.0");
-      check("cf = Compile({{r, _Real}}, Array(Sin, 3, r)); cf(0)[[1]]", "0");
+      check("cf = Compile({{r, _Real}}, Array(Sin, 3, r)); cf(0)[[1]]", "0.0");
       check("Compile({{x, _Real}}, foo(x))[2.]", "foo(2.0)");
     }
   }
@@ -1344,7 +1355,7 @@ public class CompilerFunctionsTest extends AbstractTestCase {
       // a bare {count} iterator spec also infers _Integer
       check("walk = Compile({n, trials}, "
           + "Module({v = 0}, Do(v += Total(NestList(# + 1 &, 0, n)), {trials}); v)); "
-          + "walk(10, 5)", "275.0");
+          + "walk(10, 5)", "275");
     }
   }
 

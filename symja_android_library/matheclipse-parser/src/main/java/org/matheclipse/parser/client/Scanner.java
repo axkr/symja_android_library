@@ -20,6 +20,14 @@ import org.matheclipse.parser.client.operator.Operator;
 
 public abstract class Scanner {
 
+  /** The error for a comment which the input doesn't close. */
+  public static final String OPEN_COMMENT =
+      "Comment doesn't end with '*)' (open multiline comment)";
+
+  /** The error for a string which the input doesn't close. */
+  public static final String OPEN_STRING = "string - end of string not reached.";
+
+
   /** Token type: End-of_File */
   protected static final int TT_EOF = 0;
 
@@ -720,7 +728,7 @@ public abstract class Scanner {
       fCurrentPosition = startPosition;
       fRowCounter = startRow;
       fCurrentColumnStartPosition = startColumn;
-      throwSyntaxError("Comment doesn't end with '*)' (open multiline comment)");
+      throwSyntaxError(OPEN_COMMENT);
     }
   }
 
@@ -1718,7 +1726,7 @@ public abstract class Scanner {
     if (isValidPosition()) {
       fCurrentChar = fInputString[fCurrentPosition++];
     } else {
-      throwSyntaxError("string - end of string not reached.");
+      throwSyntaxError(OPEN_STRING);
     }
     if (fToken == TT_EOF) {
       throwSyntaxError("string -" + ident.toString() + "- contains no character.");
@@ -1831,7 +1839,7 @@ public abstract class Scanner {
         if (isValidPosition()) {
           fCurrentChar = fInputString[fCurrentPosition++];
         } else {
-          throwSyntaxError("string - end of string not reached.");
+          throwSyntaxError(OPEN_STRING);
         }
       } else {
         if (fToken == TT_EOF) {
@@ -1846,13 +1854,13 @@ public abstract class Scanner {
         if (isValidPosition()) {
           fCurrentChar = fInputString[fCurrentPosition++];
         } else {
-          throwSyntaxError("string - end of string not reached.");
+          throwSyntaxError(OPEN_STRING);
         }
       }
     }
     if (fCurrentChar != '"') {
       // the input ended on the last character of the string, before its closing quote
-      throwSyntaxError("string - end of string not reached.");
+      throwSyntaxError(OPEN_STRING);
     }
 
     return ident;

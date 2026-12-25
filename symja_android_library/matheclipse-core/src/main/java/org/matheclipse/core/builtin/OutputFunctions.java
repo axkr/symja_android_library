@@ -6,15 +6,14 @@ import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Function;
 import org.apache.commons.io.output.StringBuilderWriter;
 import org.matheclipse.core.convert.VariablesSet;
-import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.MathMLUtilities;
 import org.matheclipse.core.eval.TeXUtilities;
-import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -22,6 +21,7 @@ import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.util.SourceCodeProperties;
 import org.matheclipse.core.expression.Blank;
+import org.matheclipse.core.generic.Comparators;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -39,10 +39,12 @@ import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.INum;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.interfaces.ISymbol;
-import org.matheclipse.core.polynomials.HornerScheme;
 import com.baeldung.algorithms.romannumerals.RomanArabicConverter;
 // import com.ibm.icu.text.NumberFormat;
 // import com.ibm.icu.text.RuleBasedNumberFormat;
@@ -406,178 +408,190 @@ public final class OutputFunctions {
   private static class HornerForm extends AbstractFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr arg1 = ast.arg1();
-      if (arg1.isAST()) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      final IExpr arg1 = ast.arg1();
+      final IAST variables = ast.argSize() >= 2 ? ast.arg2().makeList() : F.NIL;
+      final IAST denominatorVariables = ast.isAST3() ? ast.arg3().makeList() : variables;
+      if (arg1.isList()
+          || (variables.isPresent() && variables.exists(x -> hasSymbolicPower(arg1, x)))) {
+        // `1` is not a polynomial.
+        return Errors.printMessage(S.HornerForm, "poly", F.List(arg1), engine);
+      }
+      if (!isArithmetic(arg1)) {
+        return arg1;
+      }
+      IExpr fraction = arg1;
+      IExpr denominator = engine.evaluate(F.Denominator(fraction));
+      if (hasDenominator(denominator, engine)
+          || hasDenominator(engine.evaluate(F.Numerator(fraction)), engine)) {
+        fraction = engine.evaluate(F.Together(arg1));
+        denominator = engine.evaluate(F.Denominator(fraction));
+      }
+      if (denominator.isNumericFunction(true)) {
+        // x^2/2+x/3 keeps its fractions
+        return new Kernels().nest(arg1, variables, engine);
+      }
+      IExpr numerator = engine.evaluate(F.Numerator(fraction));
+      if (fraction.isTimes() && fraction.first().isNegative() && numerator.isPositive()) {
+        // -3/(1+x) and not 3/(-1-x)
+        numerator = engine.evaluate(F.Negate(numerator));
+        denominator = engine.evaluate(F.Negate(denominator));
+      }
+      return F.Divide(new Kernels().nest(numerator, variables, engine),
+          new Kernels().nest(denominator, denominatorVariables, engine));
+    }
 
-        VariablesSet eVar;
-        IAST variables;
-        if (ast.isAST2()) {
-          variables = Validate.checkIsVariableOrVariableList(ast, 2, ast.topHead(), engine);
-        } else {
-          eVar = new VariablesSet(ast.arg1());
-          variables = eVar.getVarList();
+    private static boolean hasDenominator(IExpr expr, EvalEngine engine) {
+      return !engine.evaluate(F.Denominator(F.Together(expr))).isNumericFunction(true);
+    }
+
+    /** Is there a power of <code>variable</code> with a symbol in its exponent? */
+    private static boolean hasSymbolicPower(IExpr expr, IExpr variable) {
+      return !expr.isFree(x -> x.isPower() && x.base().equals(variable)
+          && !x.exponent().isNumericFunction(true), false);
+    }
+
+    /** A sum, a product or a power with a real number which is no fraction as exponent. */
+    private static boolean isArithmetic(IExpr expr) {
+      return expr.isPlus() || expr.isTimes()
+          || expr.isPower() && expr.exponent().isReal() && !expr.exponent().isFraction();
+    }
+
+    /**
+     * The parts of an expression which arithmetic doesn't build, such as <code>Sin(x)</code>, and
+     * the symbols which stand for them. The roots of a base are powers of one symbol:
+     * <code>Sqrt(x)+x</code> is <code>s+s^2</code>.
+     */
+    private static final class Kernels {
+      private final Map<IExpr, IExpr> symbols = new HashMap<>();
+      private final Map<IExpr, IExpr> values = new HashMap<>();
+      /** The common denominator of the exponents of a base. */
+      private final Map<IExpr, IInteger> roots = new HashMap<>();
+
+      /**
+       * The polynomial <code>expr</code> with its powers nested in the first variable, and the
+       * coefficients in the other ones.
+       *
+       * @param variables {@link F#NIL} for all variables
+       */
+      IExpr nest(IExpr expr, IAST variables, EvalEngine engine) {
+        if (!isArithmetic(expr) || expr.isNumericFunction(true)) {
+          return expr;
         }
-        if (variables.isPresent()) {
-          if (variables.size() >= 2) {
-            IExpr variable = variables.arg1();
-            if (arg1.isFree(variable)) {
-              return ast.isAST2() && variables.argSize() > 1
-                  ? engine.evaluate(F.binaryAST2(S.HornerForm, arg1, variables.rest()))
-                  : arg1;
-            }
-            final Map<IExpr, IExpr> symbols = new HashMap<IExpr, IExpr>();
-            final IExpr polynomial = functionsToSymbols(arg1, variable, symbols);
-            if (!symbols.isEmpty() && !polynomial.isFree(variable)
-                && polynomial.isPolynomial(F.List(variable))) {
-              // Sin(x) is a coefficient of the polynomial in x
-              final IExpr scheme = engine.evaluate(
-                  ast.isAST2() ? ast.setAtCopy(1, polynomial)
-                      : F.binaryAST2(S.HornerForm, polynomial, variable));
-              final Map<IExpr, IExpr> values = new HashMap<IExpr, IExpr>();
-              symbols.forEach((function, symbol) -> values.put(symbol, function));
-              return F.subst(scheme, values);
-            }
-            arg1 = expandedPolynomial(arg1, variable, engine);
-            IExpr temp = hornerScheme(arg1, variable, engine);
-            if (temp.isPresent()) {
-              if (ast.isAST2() && variables.argSize() > 1) {
-                // the coefficients get the horner scheme in the other variables
-                return hornerCoefficients(temp, variable, variables.rest(), engine);
-              }
-              return temp;
-            }
-            // generate the horner scheme for the numerator and denominator separately
-            if (AlgebraUtil.fractionalParts(arg1, false).isPresent()) {
-              IExpr denominator = engine.evaluate(F.Denominator(arg1));
-              if (!denominator.isOne()) {
-                IExpr numerator = engine.evaluate(F.Numerator(arg1));
-                if (arg1.isTimes() && arg1.first().isNegative() && numerator.isPositive()) {
-                  // -3/(1+x) and not 3/(-1-x)
-                  numerator = engine.evaluate(F.Negate(numerator));
-                  denominator = engine.evaluate(F.Negate(denominator));
-                }
-                numerator = expandedPolynomial(numerator, variable, engine);
-                denominator = expandedPolynomial(denominator, variable, engine);
-                IExpr numeratorHorner = hornerScheme(numerator, variable, engine);
-                IExpr denominatorHorner = hornerScheme(denominator, variable, engine);
-                if (numeratorHorner.isPresent() || denominatorHorner.isPresent()) {
-                  return F.Divide(numeratorHorner.orElse(numerator),
-                      denominatorHorner.orElse(denominator));
-                }
-              }
+        collectRoots(expr);
+        final boolean inexact = !expr.isFree(x -> x instanceof INum, false);
+        final IExpr polynomial =
+            engine.evaluate(F.ExpandAll(toSymbols(expr, inexact)));
+        IAST vars = variables;
+        if (!vars.isPresent()) {
+          final IASTAppendable kernels = F.mapSet(symbols.keySet(), x -> x);
+          kernels.sortInplace(Comparators.CANONICAL_COMPARATOR);
+          vars = kernels;
+        }
+        final IASTAppendable names = F.ListAlloc(vars.argSize());
+        for (IExpr v : vars) {
+          if (!v.isNumericFunction(true)) {
+            final IExpr symbol = symbol(generator(v.isPower() && v.exponent().isFraction() //
+                ? v.base()
+                : v));
+            if (!names.contains(symbol)) {
+              names.append(symbol);
             }
           }
         }
+        return F.subst(engine.evaluate(nest(polynomial, names, 1, engine)), values);
       }
-      return arg1;
-    }
 
-    /**
-     * Replace the coefficients of the powers of <code>variable</code> in the horner scheme
-     * <code>scheme</code> by their horner schemes in the <code>otherVariables</code>.
-     */
-    private static IExpr hornerCoefficients(IExpr scheme, IExpr variable, IAST otherVariables,
-        EvalEngine engine) {
-      if (scheme.isFree(variable)) {
-        // the scheme may hold a coefficient in a Plus() of one argument
-        if (scheme.isAST(S.Plus)) {
-          return engine.evaluate(
-              F.binaryAST2(S.HornerForm, engine.evaluate(scheme), otherVariables));
+      private void collectRoots(IExpr expr) {
+        if (expr.isPower() && expr.exponent().isFraction()) {
+          final IInteger q = ((IFraction) expr.exponent()).denominator();
+          roots.merge(expr.base(), q, (x, y) -> x.lcm(y));
+        } else if (isArithmetic(expr)) {
+          ((IAST) expr).forEach(this::collectRoots);
         }
-        return scheme;
       }
-      if (scheme.isAST(S.Plus)) {
-        // the summands without the variable are the coefficient of its power 0
-        IAST plus = (IAST) scheme;
-        IASTAppendable coefficient = F.PlusAlloc(plus.argSize());
-        IASTAppendable result = F.PlusAlloc(plus.argSize());
-        for (IExpr summand : plus) {
-          if (summand.isFree(variable)) {
-            coefficient.append(summand);
-          } else {
-            result.append(hornerCoefficients(summand, variable, otherVariables, engine));
+
+      private IExpr generator(IExpr base) {
+        final IInteger q = roots.get(base);
+        return q == null ? base : F.Power(base, F.QQ(F.C1, q));
+      }
+
+      private IExpr symbol(IExpr kernel) {
+        return symbols.computeIfAbsent(kernel, x -> {
+          final ISymbol symbol = F.Dummy("h");
+          values.put(symbol, kernel);
+          return symbol;
+        });
+      }
+
+      private IExpr toSymbols(IExpr expr, boolean inexact) {
+        if (inexact && expr.isFraction()) {
+          return F.num((IFraction) expr);
+        }
+        if (expr.isNumericFunction(true)) {
+          return expr;
+        }
+        final boolean isRoot = expr.isPower() && expr.exponent().isFraction();
+        final IExpr base = isRoot ? expr.base() : expr;
+        final IInteger q = roots.get(base);
+        if (q != null) {
+          return F.Power(symbol(generator(base)), isRoot ? F.Times(expr.exponent(), q) : q);
+        }
+        if (expr.isPlus() || expr.isTimes()) {
+          return ((IAST) expr).map(x -> toSymbols(x, inexact), 1);
+        }
+        if (isArithmetic(expr)) {
+          return F.Power(toSymbols(expr.base(), inexact), expr.exponent());
+        }
+        return symbol(expr);
+      }
+
+      /** The expanded polynomial nested in the variables from <code>position</code> on. */
+      private static IExpr nest(IExpr polynomial, IAST variables, int position,
+          EvalEngine engine) {
+        if (position >= variables.size()) {
+          return polynomial;
+        }
+        final IExpr variable = variables.get(position);
+        if (polynomial.isFree(variable)) {
+          return nest(polynomial, variables, position + 1, engine);
+        }
+        final TreeMap<IReal, IASTAppendable> coefficients =
+            new TreeMap<>((x, y) -> x.isLT(y) ? -1 : x.isGT(y) ? 1 : 0);
+        for (IExpr term : polynomial.isPlus() ? (IAST) polynomial : F.List(polynomial)) {
+          IReal exponent = F.C0;
+          final IASTAppendable coefficient = F.TimesAlloc(4);
+          for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+            if (factor.equals(variable)) {
+              exponent = F.C1;
+            } else if (factor.isPower() && factor.base().equals(variable)
+                && factor.exponent().isReal()) {
+              exponent = (IReal) factor.exponent();
+            } else {
+              coefficient.append(factor);
+            }
           }
+          coefficients.computeIfAbsent(exponent, x -> F.PlusAlloc(4))
+              .append(coefficient.oneIdentity1());
         }
-        if (coefficient.argSize() > 0) {
-          result.append(
-              hornerCoefficients(coefficient.oneIdentity0(), variable, otherVariables, engine));
+        IExpr result = F.C0;
+        IReal higher = null;
+        for (Map.Entry<IReal, IASTAppendable> entry : coefficients.descendingMap().entrySet()) {
+          engine.checkTimeLimit();
+          final IExpr coefficient = nest(engine.evaluate(entry.getValue().oneIdentity0()),
+              variables, position + 1, engine);
+          result = higher == null ? coefficient
+              : F.Plus(coefficient,
+                  F.Times(F.Power(variable, higher.subtractFrom(entry.getKey())), result));
+          higher = entry.getKey();
         }
-        return result.oneIdentity0();
+        return F.Times(F.Power(variable, higher), result);
       }
-      if (scheme.isAST()) {
-        return ((IAST) scheme)
-            .map(x -> hornerCoefficients(x, variable, otherVariables, engine), 1);
-      }
-      return scheme;
-    }
-
-    /**
-     * Replace the functions of <code>variable</code> like <code>Sin(x)</code> or <code>E^x</code>
-     * by symbols.
-     *
-     * @param symbols the symbol of each function, filled by this method
-     */
-    private static IExpr functionsToSymbols(IExpr expr, IExpr variable,
-        Map<IExpr, IExpr> symbols) {
-      if (expr.isFree(variable) || expr.equals(variable)) {
-        return expr;
-      }
-      if (expr.isPlus() || expr.isTimes()) {
-        return ((IAST) expr).map(x -> functionsToSymbols(x, variable, symbols), 1);
-      }
-      if (expr.isPower() && expr.exponent().isFree(variable)) {
-        return F.Power(functionsToSymbols(expr.base(), variable, symbols), expr.exponent());
-      }
-      return symbols.computeIfAbsent(expr, x -> F.Dummy("f"));
-    }
-
-    /**
-     * A polynomial in <code>variable</code> as a sum of monomials: <code>(4-3*x)^2+1</code> as
-     * <code>17-24*x+9*x^2</code>.
-     *
-     * @return <code>expr</code> if it is no polynomial, or if it is a sum of monomials already
-     */
-    private static IExpr expandedPolynomial(IExpr expr, IExpr variable, EvalEngine engine) {
-      if (isMonomial(expr, variable)
-          || expr.isPlus() && ((IAST) expr).forAll(x -> isMonomial(x, variable))
-          || !expr.isPolynomial(F.List(variable))) {
-        return expr;
-      }
-      return engine.evaluate(F.Expand(expr));
-    }
-
-    /** Is <code>expr</code> a power of the variable with a coefficient free of it? */
-    private static boolean isMonomial(IExpr expr, IExpr variable) {
-      if (expr.isTimes()) {
-        final IAST powers = ((IAST) expr).select(x -> !x.isFree(variable));
-        return powers.argSize() == 0
-            || powers.argSize() == 1 && isMonomial(powers.arg1(), variable);
-      }
-      return expr.isFree(variable) || expr.equals(variable)
-          || expr.isPower() && expr.base().equals(variable) && expr.exponent().isFree(variable);
-    }
-
-    /**
-     * Generate the horner scheme for the given <code>expr</code> in the given
-     * <code>variable</code>.
-     *
-     * @param expr
-     * @param variable
-     * @param engine
-     * @return {@link F#NIL} if <code>expr</code> isn't a {@link S#Plus} expression
-     */
-    private static @AllowNIL IExpr hornerScheme(IExpr expr, IExpr variable, EvalEngine engine) {
-      if (expr.isPlus()) {
-        HornerScheme scheme = new HornerScheme();
-        return scheme.generate(engine.isNumericMode(), (IAST) expr, variable);
-      }
-      return F.NIL;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2;
+      return ARGS_1_3;
     }
 
     @Override

@@ -2946,7 +2946,8 @@ public class DateTimeFunctions {
       }
       int count = ast.arg2().toIntDefault();
       if (!F.isPresent(count)) {
-        return F.NIL;
+        // Invalid day increment specification `1`; value must be an integer.
+        return Errors.printMessage(S.DayPlus, "nint", F.List(ast.arg2()), engine);
       }
       LocalDate date = spec.instant.toLocalDate();
       if (ast.argSize() >= 3) {
@@ -2977,6 +2978,11 @@ public class DateTimeFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "nint", F.stringx(Errors.DAYPLUS_NINT));
     }
   }
 
@@ -3282,7 +3288,8 @@ public class DateTimeFunctions {
       }
       DateSpec spec = dateSpec(arg1);
       if (spec == null) {
-        return F.NIL;
+        // Expression `1` cannot be interpreted as a date specification.
+        return Errors.printMessage(S.DatePlus, "date", F.List(arg1), engine);
       }
       List<Object[]> increments = toIncrements(ast.arg2());
       if (increments == null) {

@@ -204,4 +204,45 @@ public class PositionMessageTest extends ExprEvaluatorTestCase {
     assertTrue(optionSites > 30, "option sites found: " + optionSites);
     assertEquals(List.of(), failures);
   }
+
+  @Test
+  public void testInvalidArguments() {
+    String[][] messages = { //
+        {"RotationMatrix(x,{1,2})", //
+            "RotationMatrix: {1,2} is not a vector of length 3."}, //
+        {"DayPlus({2024,2,28},x)", //
+            "DayPlus: Invalid day increment specification x; value must be an integer."}, //
+        {"PermutationCycles({1,3})", //
+            "PermutationCycles: Invalid permutation list {1,3}."}, //
+        {"ConvexHullMesh({})", //
+            "ConvexHullMesh: {} should be a nonempty list of points."}, //
+        {"MovingAverage(x,2)", //
+            "MovingAverage: Argument x at position 1 is neither a nonempty vector nor a nonempty matrix."}, //
+        {"SequenceCases({1,2},x)", //
+            "SequenceCases: List or pattern matching a list expected at position 2 in SequenceCases({1,2},x)."}, //
+        {"BaseEncode(\"abc\")", //
+            "BaseEncode: abc is not a ByteArray object."}, //
+        {"HornerForm({1+x})", //
+            "HornerForm: {1+x} is not a polynomial."}, //
+        {"RotationMatrix(x,{0,0,0})", //
+            "RotationMatrix: Direction vector {0,0,0} has zero magnitude."}, //
+        {"Circumsphere({{0,0},{1,1},{3,3}})", //
+            "Circumsphere: Circumsphere does not exist for {{0,0},{1,1},{3,3}}."}, //
+        {"Covariance({3})", //
+            "Covariance: The argument {3} should have at least two elements."}, //
+        {"SequenceCount({1,1},{1},Overlaps->maybe)", //
+            "SequenceCount: The value of the option Overlaps -> maybe must be True, False or All."}, //
+        {"SequenceReplace({1,2,3},{1})", //
+            "SequenceReplace: {1} is neither a rule nor a list of replacement rules, and so cannot be used for replacing."}, //
+        {"LogicalExpand({a&&b,c})", //
+            "LogicalExpand: List encountered during logical expansion of {a&&b,c}."}, //
+        {"LogicalExpand(a&&(b||c),x)", //
+            "LogicalExpand: Options expected (instead of x) beyond position 1 in LogicalExpand(a&&(b||c),x). An option must be a rule or a list of rules."}, //
+        {"TautologyQ(p||q,{p})", //
+            "TautologyQ: !(p||q) is not Boolean valued at {False}."}, //
+    };
+    for (String[] message : messages) {
+      assertEquals(message[1] + "\n", messagesOf(message[0]), message[0]);
+    }
+  }
 }

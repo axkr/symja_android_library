@@ -1,7 +1,10 @@
 package org.matheclipse.compile.builtin;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import javax.lang.model.element.Modifier;
 import org.codehaus.commons.compiler.CompileException;
 import org.codehaus.janino.SimpleCompiler;
@@ -15,8 +18,12 @@ import org.matheclipse.compile.CompoundAssignment;
 import org.matheclipse.compile.ConstantHoisting;
 import org.matheclipse.compile.InlineDefinitions;
 import org.matheclipse.compile.RuntimeOptions;
+import org.matheclipse.compile.SymbolicFormWriter;
 import org.matheclipse.compile.VariableManager;
 import org.matheclipse.compile.expression.CompiledFunctionExpr;
+import org.matheclipse.compile.runtime.CompiledMath;
+import org.matheclipse.compile.runtime.Tensors;
+import org.matheclipse.compile.typed.TypedCompiler;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.basic.ToggleFeature;
 import org.matheclipse.core.eval.Errors;
@@ -29,6 +36,8 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.util.SourceCodeProperties;
 import org.matheclipse.core.expression.Blank;
+import org.matheclipse.core.expression.Context;
+import org.matheclipse.core.expression.ContextPath;
 import org.matheclipse.core.expression.ExprTrie;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
@@ -47,6 +56,7 @@ import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.reflection.system.CompiledFunctionForm;
 import com.squareup.javapoet.ArrayTypeName;
 import com.squareup.javapoet.ClassName;
+import com.squareup.javapoet.CodeBlock;
 import com.squareup.javapoet.FieldSpec;
 import com.squareup.javapoet.JavaFile;
 import com.squareup.javapoet.MethodSpec;
@@ -105,6 +115,8 @@ public class CompilerFunctions {
   /** Index of the {@link S#CompilationOptions} value. See {@link #OPTION_SYMBOLS}. */
   private static final int OPTION_COMPILATION_OPTIONS = 2;
 
+  private static final Context COMPILE_CONTEXT = new Context("Compile`");
+
   private static class Initializer {
     private static void init() {
       // Belt and braces since matheclipse-compile left matheclipse-core: the only two modules
@@ -117,6 +129,38 @@ public class CompilerFunctions {
         S.CompiledFunction.setEvaluator(new CompiledFunction());
       }
       S.CompilePrint.setEvaluator(new CompilePrint());
+
+      define("CompilerFunctions", x -> x.isAST0() ? compilerFunctions() : F.NIL);
+      define("GetElement", x -> {
+        if (x.argSize() < 2) {
+          return F.NIL;
+        }
+        IASTAppendable part = F.ast(S.Part, x.argSize());
+        part.appendArgs(x);
+        return part;
+      });
+      define("Mod1", x -> x.isAST1() ? F.Mod(x.arg1(), F.C1) : F.NIL);
+    }
+
+    /** Define a function in the context <code>Compile`</code>. */
+    private static void define(String name, Function<IAST, IExpr> function) {
+      ContextPath.registerSystemAlias(COMPILE_CONTEXT.getContextName() + name,
+          F.contextFunction(COMPILE_CONTEXT, name, new AbstractCoreFunctionEvaluator() {
+            @Override
+            public IExpr evaluate(IAST ast, EvalEngine engine) {
+              return function.apply(ast);
+            }
+          }));
+    }
+
+    /** The functions which are compiled without a call of the evaluator. */
+    private static IExpr compilerFunctions() {
+      EvalEngine engine = EvalEngine.get();
+      IASTAppendable result = F.ListAlloc();
+      for (String name : TypedCompiler.functionNames()) {
+        result.append(engine.parse(name));
+      }
+      return result;
     }
   }
 
@@ -447,27 +491,21 @@ public class CompilerFunctions {
     if (!type.isBuiltInSymbol()) {
       return null;
     }
-    boolean readable;
-    String kind;
-    switch (((IBuiltInSymbol) type).ordinal()) {
-      case ID.Real:
-        readable =
-            rank == 1 ? argument.toDoubleVector() != null : argument.toDoubleMatrix() != null;
-        kind = "real numbers";
-        break;
-      case ID.Integer:
-        readable = rank == 1 ? argument.toIntVector() != null : argument.toIntMatrix() != null;
-        kind = "integers";
-        break;
-      case ID.Complex:
-        readable =
-            rank == 1 ? argument.toComplexVector() != null : argument.toComplexMatrix() != null;
-        kind = "complex numbers";
-        break;
-      default:
-        return null;
+    EvalEngine engine = EvalEngine.get();
+    try {
+      if (type == S.Integer) {
+        Tensors.integerTensor(argument, rank, engine);
+      } else if (type == S.Complex) {
+        Tensors.complexTensor(argument, rank, engine);
+      } else {
+        Tensors.realTensor(argument, rank, engine);
+      }
+      return null;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return type == S.Integer ? "integers" : type == S.Complex ? "complex numbers"
+          : "real numbers";
     }
-    return readable ? null : kind;
   }
 
   /**
@@ -485,7 +523,7 @@ public class CompilerFunctions {
           engine.evalDouble(argument);
           return null;
         case ID.Integer:
-          engine.evalInt(argument);
+          CompiledMath.integerArgument(argument, engine);
           return null;
         case ID.Complex:
           engine.evalComplex(argument);
@@ -629,10 +667,17 @@ public class CompilerFunctions {
     return false;
   }
 
+  /** Whether this is the pattern <code>True | False</code>. */
+  private static boolean isTruthValue(IExpr pattern) {
+    return pattern.isAST(S.Alternatives, 3)
+        && ((pattern.first().isTrue() && pattern.second().isFalse())
+            || (pattern.first().isFalse() && pattern.second().isTrue()));
+  }
+
   private static CompiledFunctionArg checkVariable(IExpr arg, IExpr body, EvalEngine engine) {
     IExpr sym = arg;
     IExpr headTest = S.Real;
-    CompiledFunctionArg.Rank rank = CompiledFunctionArg.Rank.SCALAR;
+    int rank = 0;
 
     if (arg.isList1() || arg.isList2() || arg.isList3()) {
       sym = arg.first();
@@ -650,11 +695,10 @@ public class CompilerFunctions {
               case ID.Complex:
               case ID.Real:
                 if (arg.isList3()) {
-                  int intRank = ((IAST) arg).get(3).toIntDefault();
-                  if (intRank < 0 || intRank > 2) {
+                  rank = ((IAST) arg).get(3).toIntDefault();
+                  if (rank < 0) {
                     return null;
                   }
-                  rank = CompiledFunctionArg.getRank(intRank);
                 }
                 break;
               default:
@@ -664,6 +708,8 @@ public class CompilerFunctions {
           } else {
             headTest = null;
           }
+        } else if (arg.isList2() && isTruthValue(arg.second())) {
+          headTest = S.Booleans;
         }
         if (headTest == null) {
           return null;
@@ -689,14 +735,20 @@ public class CompilerFunctions {
       for (int i = 0; i < args.length; i++) {
         variables.append(args[i].argument());
         types.append(args[i].type());
-        ranks[i] = args[i].rank().ordinal();
+        ranks[i] = args[i].depth();
       }
-      String source = compilePrint(ast, args, runtimeOptions, compilationOptions, engine);
-      if (source != null) {
-        SimpleCompiler comp = new org.codehaus.janino.SimpleCompiler();
-        comp.cook(source);
-        ClassLoader loader = comp.getClassLoader();
-        Class<?> clazz = loader.loadClass(GENERATED_PACKAGE + "." + GENERATED_CLASS);
+      if (!isDistinct(ast, args, engine)) {
+        return null;
+      }
+      IExpr body = inlined(ast, compilationOptions, engine);
+      Class<?> clazz = loadTyped(args, body, runtimeOptions, compilationOptions);
+      if (clazz == null) {
+        String source = symbolicSource(ast, args, body, runtimeOptions, engine);
+        if (source != null) {
+          clazz = load(source);
+        }
+      }
+      if (clazz != null) {
         return CompiledFunctionExpr.newInstance(variables, types, ranks, ast.arg2(), clazz,
             runtimeAttributes, runtimeOptions);
       }
@@ -706,12 +758,81 @@ public class CompilerFunctions {
     return null;
   }
 
+  /** The expression to compile, with the bodies of the compiled functions it calls. */
+  private static IExpr inlined(IAST ast, CompilationOptions compilationOptions,
+      EvalEngine engine) {
+    return CompileRewrites.renameCaptured(
+        InlineDefinitions.inline(ast.arg2(), compilationOptions, ast, engine));
+  }
+
+  /** Compile the source of the generated class. */
+  private static Class<?> load(String source) throws CompileException, ClassNotFoundException {
+    SimpleCompiler comp = new SimpleCompiler();
+    comp.cook(source);
+    return comp.getClassLoader().loadClass(GENERATED_PACKAGE + "." + GENERATED_CLASS);
+  }
+
+  /**
+   * Compile the expression to code which uses machine numbers and packed arrays only.
+   *
+   * @return <code>null</code> if a part of the expression can't be compiled this way
+   */
+  private static Class<?> loadTyped(CompiledFunctionArg[] args, IExpr body,
+      RuntimeOptions runtimeOptions, CompilationOptions compilationOptions) {
+    String source = TypedCompiler.compile(args, body, runtimeOptions,
+        compilationOptions.isInlineCompiledFunctions(), GENERATED_PACKAGE, GENERATED_CLASS);
+    if (source == null) {
+      return null;
+    }
+    try {
+      return load(source);
+    } catch (CompileException | ClassNotFoundException | RuntimeException e) {
+      Errors.rethrowsInterruptException(e);
+      // for example a method which is larger than the class file format allows
+      return null;
+    }
+  }
+
+  /** Report a symbol which is declared twice as an argument. */
+  private static boolean isDistinct(IAST ast, CompiledFunctionArg[] args, EvalEngine engine) {
+    Set<IExpr> variables = new HashSet<>();
+    for (CompiledFunctionArg arg : args) {
+      if (!variables.add(arg.argument())) {
+        Errors.printMessage(ast.topHead(), "fdup", F.list(arg.argument(), ast.arg1()), engine);
+        return false;
+      }
+    }
+    return true;
+  }
+
   private static boolean isInexact(CompileAnalyzer.VarType type) {
     return type == CompileAnalyzer.VarType.REAL || type == CompileAnalyzer.VarType.COMPLEX;
   }
 
   public static String compilePrint(final IAST ast, CompiledFunctionArg[] args,
       RuntimeOptions runtimeOptions, CompilationOptions compilationOptions, EvalEngine engine) {
+    if (!isDistinct(ast, args, engine)) {
+      return null;
+    }
+    IExpr body = inlined(ast, compilationOptions, engine);
+    String source = TypedCompiler.compile(args, body, runtimeOptions,
+        compilationOptions.isInlineCompiledFunctions(), GENERATED_PACKAGE, GENERATED_CLASS);
+    return source != null ? source : symbolicSource(ast, args, body, runtimeOptions, engine);
+  }
+
+  /**
+   * The source of a class which evaluates the parts of <code>body</code> without native code
+   * symbolically.
+   */
+  private static String symbolicSource(final IAST ast, CompiledFunctionArg[] args, IExpr body,
+      RuntimeOptions runtimeOptions, EvalEngine engine) {
+    for (CompiledFunctionArg arg : args) {
+      if (arg.rank() == null) {
+        // this code has vectors and matrices only
+        Errors.printMessage(ast.topHead(), "ivar", F.list(arg.argument()), engine);
+        return null;
+      }
+    }
     Map<IExpr, String> symbolicVariables = new HashMap<>();
     Map<IExpr, String> numericVariables = new HashMap<>();
     IBuiltInSymbol domain = S.Reals;
@@ -751,11 +872,6 @@ public class CompilerFunctions {
 
     for (int j = 0; j < args.length; j++) {
       IExpr variable = args[j].argument();
-      if (numericVariables.containsKey(variable)) {
-        Errors.printMessage(ast.topHead(), "fdup", F.list(variable, ast.arg1()), engine);
-        return null;
-      }
-
       TypeName baseTypeName = null;
       String suffix = "", evalName = "";
       IExpr argType = args[j].type();
@@ -824,13 +940,22 @@ public class CompilerFunctions {
       numericVariables.put(variable, "this." + fieldName);
     }
 
+    if (CompileRewrites.containsDelayed(body)) {
+      // the evaluator has to know the definitions, so it gets the expression as a whole
+      String source = new SymbolicFormWriter(symbol -> {
+        String field = numericVariables.get(symbol);
+        return field == null ? null : "F.symjify(" + field + ")";
+      }).write(body);
+      return toSource(classBuilder, evalMethod,
+          CodeBlock.of("return $T.eval($L)", F.class, source));
+    }
+
     // rewrite `x += y` and its relatives into the `Set` they stand for, before anything looks at
     // the expression: the analyzer keys the types it infers on node identity, so the analyzer and
     // the code generator have to see the same nodes
-    // expand the calls to other compiled functions first - the bodies they paste in may themselves
-    // contain compound assignments, which the next line has to see
-    IExpr expression = CompileRewrites.rewrite(CompoundAssignment
-        .normalize(InlineDefinitions.inline(ast.arg2(), compilationOptions, ast, engine)));
+    // the calls to other compiled functions are expanded already - the bodies they paste in may
+    // themselves contain compound assignments, which the next line has to see
+    IExpr expression = CompileRewrites.rewrite(CompoundAssignment.normalize(body));
 
     // lift the large constant lists into fields, before the analyzer records a type for every node
     // it sees: it keys those on node identity, so it and the code generator have to see the same
@@ -924,26 +1049,34 @@ public class CompilerFunctions {
     cf.convert(expressionBuf, expression, false, true);
 
     String exprStr = expressionBuf.toString();
-    // a `Return(...)` anywhere in the expression - whether generated directly here or reached
-    // through a nested method the expression above calls - throws a ReturnException that has to
-    // be caught at the top, since nothing inside the generated methods catches it: they are
-    // ordinary Java methods, not the loop bodies that catch Break/Continue.
-    evalMethod.beginControlFlow("try");
+    CodeBlock statement;
     if (exprStr.startsWith("throw ")) {
-      evalMethod.addStatement("$L", exprStr);
+      statement = CodeBlock.of("$L", exprStr);
     } else if (coerceToInteger) {
       // "CatchMachineIntegerOverflow" decides whether the result is tested for leaving the range
       // an exact integer can represent, or is cast and handed back whatever came out
       String wrapper = runtimeOptions.isCatchMachineIntegerOverflow() ? "symjifyInteger"
           : "symjifyIntegerUnchecked";
-      evalMethod.addStatement("return $T.$L($L)", CompiledFunctionExpr.class, wrapper, exprStr);
+      statement = CodeBlock.of("return $T.$L($L)", CompiledFunctionExpr.class, wrapper, exprStr);
     } else if (isInexact(analyzer.tensorResultType(expression))) {
       // a real or complex result tensor is packed: an exact element which came from a literal in
       // the body, such as the 1 in {x, 1} or the bound Clip returns, is a machine number too
-      evalMethod.addStatement("return engine.evalN($T.symjify($L))", F.class, exprStr);
+      statement = CodeBlock.of("return engine.evalN($T.symjify($L))", F.class, exprStr);
     } else {
-      evalMethod.addStatement("return $T.symjify($L)", F.class, exprStr);
+      statement = CodeBlock.of("return $T.symjify($L)", F.class, exprStr);
     }
+    return toSource(classBuilder, evalMethod, statement);
+  }
+
+  /** The source of the generated class, whose method runs a statement which returns the result. */
+  private static String toSource(TypeSpec.Builder classBuilder, MethodSpec.Builder evalMethod,
+      CodeBlock statement) {
+    // a `Return(...)` anywhere in the expression - whether generated directly here or reached
+    // through a nested method the expression above calls - throws a ReturnException that has to
+    // be caught at the top, since nothing inside the generated methods catches it: they are
+    // ordinary Java methods, not the loop bodies that catch Break/Continue.
+    evalMethod.beginControlFlow("try");
+    evalMethod.addStatement(statement);
     evalMethod.nextControlFlow("catch ($T returnException)",
         org.matheclipse.core.eval.exception.ReturnException.class);
     evalMethod.addStatement("return returnException.getValue()");

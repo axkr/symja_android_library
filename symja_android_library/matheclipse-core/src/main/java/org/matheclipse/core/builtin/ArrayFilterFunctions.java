@@ -511,6 +511,9 @@ public final class ArrayFilterFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.argSize() == 3 && !ast.arg3().isRuleAST() && !ast.arg3().isListOfRules()) {
+        return Errors.printNonOption(S.SubsetCount, ast, 3, 2, engine);
+      }
       IExpr cases = engine.evaluate(ast.setAtCopy(0, S.SubsetCases));
       if (cases.isList()) {
         return F.ZZ(cases.argSize());

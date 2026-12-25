@@ -2,6 +2,7 @@ package org.matheclipse.core.system;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
 
@@ -360,6 +361,21 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
    * satisfy the constraints is unbounded: the result is {-Infinity, {x -> Indeterminate, ...}} and
    * not the end point of a search which ran away.
    */
+  @Test
+  @Timeout(60)
+  public void testNMaximizeOverflow() {
+    // the values overflow: the search ends there instead of comparing Infinity with Infinity
+    check("NMaximize(10.0^x, x)", //
+        "{Infinity,{x->Indeterminate}}");
+    check("NMinimize(-E^(x^2), x)", //
+        "{-Infinity,{x->Indeterminate}}");
+    check("NMaximize(E^(x+y), {x,y})", //
+        "{Infinity,{x->Indeterminate,y->Indeterminate}}");
+    // the values overflow away from the minimum
+    check("NMinimize(E^(x^4)-50*x^2, x)[[1]]", //
+        "-67.2818");
+  }
+
   @Test
   public void testNMinimizeUnboundedConstrained() {
     // a linear program

@@ -945,6 +945,24 @@ public class CompileFactory {
     return true;
   }
 
+  /**
+   * Whether a part of an argument can be read with Java array indices. A negative index counts from
+   * the end, and a span, a list or <code>All</code> takes more than one item.
+   */
+  private static boolean isArrayAccess(IAST part, CompiledFunctionArg argInfo) {
+    if (part.argSize() - 1 > argInfo.depth()) {
+      return false;
+    }
+    for (int i = 2; i <= part.argSize(); i++) {
+      IExpr index = part.get(i);
+      if (index.isList() || index.isAST(S.Span) || index == S.All || index.isNegativeResult()
+          || index.isZero()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private static boolean convertPart(CompileFactory factory, final StringBuilder parentBuffer,
       final IAST f) {
     if (f.argSize() < 2) {
@@ -960,7 +978,8 @@ public class CompileFactory {
           break;
         }
       }
-      if (argInfo != null && argInfo.rank != CompiledFunctionArg.Rank.SCALAR) {
+      if (argInfo != null && argInfo.rank != CompiledFunctionArg.Rank.SCALAR
+          && isArrayAccess(f, argInfo)) {
         StringBuilder sb = new StringBuilder(arrName);
         for (int i = 2; i <= f.argSize(); i++) {
           StringBuilder idxBuf = new StringBuilder();
@@ -1169,7 +1188,8 @@ public class CompileFactory {
             break;
           }
         }
-        if (argInfo != null && argInfo.rank != CompiledFunctionArg.Rank.SCALAR) {
+        if (argInfo != null && argInfo.rank != CompiledFunctionArg.Rank.SCALAR
+            && isArrayAccess(part, argInfo)) {
           StringBuilder sb = new StringBuilder(arrName);
           for (int i = 2; i <= part.argSize(); i++) {
             StringBuilder idxBuf = new StringBuilder();

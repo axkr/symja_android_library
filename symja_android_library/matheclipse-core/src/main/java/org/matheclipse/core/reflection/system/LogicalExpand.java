@@ -3,7 +3,9 @@ package org.matheclipse.core.reflection.system;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.BooleanFunctions;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -16,6 +18,7 @@ import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 
 /**
  * <pre>
@@ -47,8 +50,18 @@ public class LogicalExpand extends AbstractFunctionEvaluator {
   private static final int MAX_EXPANSION_ROUNDS = 16;
 
   @Override
-  public IExpr evaluate(final IAST ast, EvalEngine engine) {
+  public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
+    if (ast.isAST2()) {
+      final IExpr option = ast.arg2();
+      return option.isRuleAST() || option.isListOfRules()
+          ? Errors.printUnknownOption(S.LogicalExpand, option, ast, engine)
+          : Errors.printNonOption(S.LogicalExpand, ast, 2, 1, engine);
+    }
+    if (arg1.isList()) {
+      // List encountered during logical expansion of `1`.
+      return Errors.printMessage(S.LogicalExpand, "elist", F.List(arg1), engine);
+    }
     if (arg1.isAST()) {
       IExpr equations = normalizeEquations(arg1);
       if (equations != arg1) {
@@ -430,9 +443,11 @@ public class LogicalExpand extends AbstractFunctionEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return ARGS_1_1;
+    return ARGS_1_2;
   }
 
   @Override
-  public void setUp(final ISymbol newSymbol) {}
+  public void setUp(final ISymbol newSymbol) {
+    newSymbol.putMessage(IPatternMatcher.SET, "elist", F.stringx(Errors.LOGICALEXPAND_ELIST));
+  }
 }

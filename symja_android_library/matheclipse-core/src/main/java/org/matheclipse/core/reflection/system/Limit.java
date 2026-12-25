@@ -2282,6 +2282,29 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }, true);
   }
 
+  /**
+   * Test if a product in <code>substituted</code> has a factor <code>0</code> and a factor with an
+   * infinity in it. <code>0*Infinity</code> is <code>Indeterminate</code>, but the sum
+   * <code>b+Infinity</code> with a symbol <code>b</code> isn't evaluated, and a product of it with
+   * <code>0</code> is <code>0</code>: the value of <code>(b+c*Log(x))/Log(x)</code> at
+   * <code>Infinity</code>.
+   */
+  private static boolean hasZeroTimesInfinity(IExpr substituted, EvalEngine engine) {
+    return substituted.has(y -> {
+      if (!y.isTimes()) {
+        return false;
+      }
+      boolean zero = false;
+      boolean infinite = false;
+      for (IExpr factor : (IAST) y) {
+        final IExpr value = factor.isAtom() ? factor : engine.evalQuiet(factor);
+        zero |= value.isZero();
+        infinite |= !value.isNumber() && !value.isSpecialsFree();
+      }
+      return zero && infinite;
+    }, true);
+  }
+
   private static IExpr evalReplaceAll(IExpr expression, LimitData data, EvalEngine engine) {
     // Direct substitution assumes continuity at the limit point. For an UNKNOWN function
     // f(...) whose arguments contain the limit variable, continuity is not justified -
@@ -2309,6 +2332,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     if (result.isPresent()) {
+      final IExpr substituted = result;
       result = engine.evalQuiet(result);
       if (result.isComplexInfinity()) {
         // ComplexInfinity is what the substitution reports at a POLE - precisely the case in
@@ -2320,6 +2344,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
       if (ASTSeriesData.hasVanishingDenominator(result, engine)) {
         // a pole whose denominator doesn't evaluate to 0, like x^2-x+a at (1+Sqrt(1-4*a))/2
+        return F.NIL;
+      }
+      if (result.isNumericFunction(true) && hasZeroTimesInfinity(substituted, engine)) {
         return F.NIL;
       }
       if (result.isNumericFunction(true) || result.isInfinity() || result.isNegativeInfinity()) {
@@ -3883,6 +3910,32 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       IExpr divergent = boundedSummandsLimit(plusAST, data);
       if (divergent.isPresent()) {
         return hit(Strategy.PLUS_MAP, divergent);
+      }
+    }
+    return commonFactorLimit(plusAST, data, engine);
+  }
+
+  /**
+   * The limit of <code>c*f+c*g</code> with a symbolic constant <code>c</code> as
+   * <code>c*Limit(f+g)</code>: the sum <code>c-Infinity*c</code> of the single limits has no value.
+   *
+   * @return {@link F#NIL} if the summands have no common factor
+   */
+  private static @AllowNIL IExpr commonFactorLimit(IAST plusAST, LimitData data,
+      EvalEngine engine) {
+    final IExpr first = plusAST.arg1();
+    for (IExpr factor : first.isTimes() ? (IAST) first : F.Times(first)) {
+      if (factor.isNumericFunction(true) || !factor.isFree(data.variable())) {
+        continue;
+      }
+      if (plusAST.forAll(term -> term.equals(factor)
+          || term.isTimes() && ((IAST) term).indexOf(factor) > 0)) {
+        final IExpr rest = engine.evaluate(
+            plusAST.map(term -> F.Divide(term, factor), 1));
+        final IExpr limit = evalLimitQuiet(rest, data);
+        return limit.isPresent() && limit.isFree(S.Limit, true) && !limit.isIndeterminate()
+            ? hit(Strategy.PLUS_MAP, F.Times(factor, limit))
+            : F.NIL;
       }
     }
     return F.NIL;

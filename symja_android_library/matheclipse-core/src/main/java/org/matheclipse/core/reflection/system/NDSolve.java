@@ -4734,32 +4734,48 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   private static final class StiffnessMonitor implements ODEStepHandler {
     private final OrdinaryDifferentialEquation fODE;
     private final double fTarget;
+    /** The number of steps since the last check. */
     private int fSteps = 0;
     /** The largest step since the last check. */
     private double fMaxStep = 0.0;
+    /** The state at the end of the last completed step. */
+    private ODEStateAndDerivative fLastState = null;
 
     StiffnessMonitor(OrdinaryDifferentialEquation ode, double target) {
       fODE = ode;
       fTarget = target;
     }
 
+    /**
+     * The check is made here, before the events of the step are looked for, and not in
+     * {@link #handleStep(ODEStateInterpolator)}: that is also called for the parts of a step which
+     * an event ends. An exception there would lose the action of the event, and the stiff
+     * integrator would go on from a state beyond it, where the event doesn't happen again.
+     */
     @Override
-    public void handleStep(ODEStateInterpolator interpolator) {
-      ODEStateAndDerivative current = interpolator.getCurrentState();
+    public void updateOnStep(ODEStateInterpolator interpolator) {
+      final ODEStateAndDerivative start = interpolator.getPreviousState();
       fMaxStep = Math.max(fMaxStep,
-          Math.abs(current.getTime() - interpolator.getPreviousState().getTime()));
-      if (++fSteps % STIFFNESS_CHECK_STEPS != 0) {
+          Math.abs(interpolator.getCurrentState().getTime() - start.getTime()));
+      if (++fSteps < STIFFNESS_CHECK_STEPS || start != fLastState) {
+        // too early, or an event has just changed the state, which the check waits for
         return;
       }
       final double step = fMaxStep;
+      fSteps = 0;
       fMaxStep = 0.0;
       if (!(step > 0.0)
-          || Math.abs(fTarget - current.getTime()) < STIFFNESS_REMAINING_STEPS * step) {
+          || Math.abs(fTarget - start.getTime()) < STIFFNESS_REMAINING_STEPS * step) {
         return;
       }
-      if (step * decayRate(current, interpolator.isForward()) > STIFFNESS_RATIO) {
+      if (step * decayRate(start, interpolator.isForward()) > STIFFNESS_RATIO) {
         throw new StiffnessDetected();
       }
+    }
+
+    @Override
+    public void handleStep(ODEStateInterpolator interpolator) {
+      fLastState = interpolator.getCurrentState();
     }
 
     /**

@@ -117,6 +117,24 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSwitchWhereTheStiffIntegratorTakesOver() {
+    // one of these switches is in the last explicit step before the check for a stiff system
+    checkValue(
+        "Table(NDSolveValue({y'(t)==-10^5*(y(t)-z(t)),z'(t)==If(z(t)<c,1,1/2),y(0)==0,z(0)==0},"
+            + "z(3),{t,0,3})-(3+c)/2,{c,0.0311,0.0314,0.00002})", //
+        "0");
+  }
+
+  @Test
+  public void testStopWhereTheStiffIntegratorTakesOver() {
+    checkValue(
+        "Table(NDSolveValue({y'(t)==-10^5*(y(t)-z(t)),z'(t)==1,y(0)==0,z(0)==0,"
+            + "WhenEvent(z(t)>c,\"StopIntegration\")},z,{t,0,3})[\"Domain\"][[1,2]]-c,"
+            + "{c,0.0311,0.0314,0.00002})", //
+        "0");
+  }
+
+  @Test
   public void testVectorOfSwitches() {
     checkValue("NDSolveValue({y'(t)==-Sign(y(t)),y(0)=={1,-2}},y(1/2),{t,0,3})", //
         "{1/2,-3/2}");

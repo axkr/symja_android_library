@@ -123,6 +123,38 @@ public class Errors {
   public static final String NINTEGRATE_REG =
       "The region `1` cannot be integrated over in the variables `2`.";
 
+  /** The template of <code>Covariance::vctmat</code> and of <code>Correlation::vctmat</code>. */
+  public static final String COVARIANCE_VCTMAT =
+      "The arguments to `1` are not a pair of vectors or a pair of matrices of equal length.";
+
+  /** The template of <code>DayPlus::nint</code>. */
+  public static final String DAYPLUS_NINT =
+      "Invalid day increment specification `1`; value must be an integer.";
+
+  /** The template of <code>RotationMatrix::inpf</code>. */
+  public static final String ROTATIONMATRIX_INPF =
+      "`1` is not a scalar or a list of two vectors.";
+
+  /** The template of <code>Circumsphere::spec</code>. */
+  public static final String CIRCUMSPHERE_SPEC =
+      "`1` is not a valid Circumsphere specification.";
+
+  /** The template of <code>BaseDecode::decfail</code>. */
+  public static final String BASEDECODE_DECFAIL =
+      "Failed to decode `1` as `2`.";
+
+  /** The template of <code>LogicalExpand::elist</code>. */
+  public static final String LOGICALEXPAND_ELIST =
+      "List encountered during logical expansion of `1`.";
+
+  /** The template of <code>SequenceReplace::reps</code>. */
+  public static final String SEQUENCEREPLACE_REPS =
+      "`1` is neither a rule nor a list of replacement rules, and so cannot be used for replacing.";
+
+  /** The template of <code>SequenceReplace::lstpat</code>. */
+  public static final String SEQUENCEREPLACE_LSTPAT =
+      "List or pattern matching a list expected for the left-hand side of the rules.";
+
   /**
    * Contains pairwise an error or warning messages shortcut and the corresponding message template
    * printed for that shortcut.
@@ -900,7 +932,7 @@ public class Errors {
       "ovfl", "Overflow occurred in computation.", //
       "munfl",
       "`1` is too small to represent as a normalized machine number; precision may be lost.", //
-      "ovls", "Value of option `1` must be True, False or All.", //
+      "ovls", "The value of the option `1` -> `2` must be True, False or All.", //
       "pad1", "Padding `1` for `2` is not a non-negative machine integer.", //
       "padlevel",
       "The padding specification `1` involves `2` levels; the list `3` has only `4` level.", //
@@ -981,7 +1013,7 @@ public class Errors {
       "psl1", "Position specification `1` in `2` is not applicable.", //
       "pspec", "Part specification `1` is neither an integer nor a list of integer.", //
       "psv", "`1` is not a list of nonincreasing positive numbers.", //
-      "pts", "`1` should be a non-empty list of points.", //
+      "pts", "`1` should be a nonempty list of points.", //
       "pvdim", "PrincipalValue can be used for one-dimensional integrals only.", //
       "pvrng",
       "Singular points must be specified in the integration range in order to use PrincipalValue.", //
@@ -1181,6 +1213,16 @@ public class Errors {
       "wtspec",
       "The weight specification at position `1` of rule specification `2` should be `3` or an array of non-negative machine integers with dimensions `4`.", //
       "ucdec", "An invalid unicode sequence was encountered and ignored.", //
+      "barray", "`1` is not a ByteArray object.", //
+      "invbase", "Expecting \"Base16\", \"Base64\" or \"Base85ASCII\" instead of `1`.", //
+      "strx", "String expected instead of `1`.", //
+      "boolv", "`1` is not Boolean valued at `2`.", //
+      "vecmat",
+      "Argument `1` at position `2` is neither a nonempty vector nor a nonempty matrix.", //
+      "v3d",
+      "`1` is not a vector of length 3.", //
+      "notre",
+      "The first argument `1` must be a non-complex number or a list of non-complex numbers.", //
       // Symja special
       "zzdivzero", "Division by zero `1`.", //
       "zzmaxast", "Maximum AST limit `1` exceeded.", //
