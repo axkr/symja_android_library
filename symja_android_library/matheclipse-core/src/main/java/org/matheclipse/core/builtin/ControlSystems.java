@@ -1428,17 +1428,8 @@ public class ControlSystems {
         b = method == BILINEAR ? F.Subtract(F.C2, sT)
             : method == FORWARD ? one : F.Subtract(one, sT);
       }
-      IASTAppendable template = F.ast(S.TransferFunctionModel);
-      template.append(F.CEmptyList);
-      template.append(var);
-      for (int i = 3; i < model.template.size(); i++) {
-        IExpr option = model.template.get(i);
-        if (!option.isRuleAST() || !option.first().equals(S.SamplingPeriod)) {
-          template.append(option);
-        }
-      }
-      template.append(F.Rule(S.SamplingPeriod, toDiscrete ? period : S.None));
-      Model result = new Model(model.rows(), model.cols(), var, template);
+      Model result = new Model(model.rows(), model.cols(), var,
+          sampledTemplate(model, toDiscrete ? period : S.None, var));
       for (int i = 0; i < model.rows(); i++) {
         for (int j = 0; j < model.cols(); j++) {
           int n = Math.max(degree(model.num[i][j], model.var, engine),

@@ -62,7 +62,7 @@ public class IntegerReverse extends AbstractFunctionEvaluator {
     }
     IExpr base = ast.argSize() >= 2 ? ast.arg2() : F.C10;
     // a MixedRadix base reverses the mixed radix digits and reads them with the same radices
-    if (!base.isAST(S.MixedRadix, 2) && (!base.isInteger() || base.toIntDefault() < 2)) {
+    if (!base.isAST(S.MixedRadix, 2) && (!base.isInteger() || !((IInteger) base).isGT(F.C1))) {
       if (base.isNumber()) {
         // Base `1` is not an integer greater than 1.
         return Errors.printMessage(S.IntegerReverse, "ibase", F.List(base, F.C1), engine);

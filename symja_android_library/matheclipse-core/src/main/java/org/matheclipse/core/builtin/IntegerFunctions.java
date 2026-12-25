@@ -952,17 +952,23 @@ public class IntegerFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       int base = 10;
+      // the base, if it is greater than 36
+      java.math.BigInteger radix = null;
       int padLeftZeros = 0;
       if (ast.argSize() >= 2 && ast.arg2().isAST(S.MixedRadix, 2)) {
         return mixedRadixDigits(ast, engine);
       }
       if (ast.argSize() >= 2) {
-        base = ast.arg2().toMachineInt();
+        if (ast.arg2().isInteger() && ((IInteger) ast.arg2()).isGT(F.ZZ(36))) {
+          radix = ((IInteger) ast.arg2()).toBigNumerator();
+        } else {
+          base = ast.arg2().toMachineInt();
+        }
         if (base < 2) {
           // Base `1` is not an integer greater than `2`.
           return Errors.printMessage(S.IntegerDigits, "ibase", F.List(ast.arg2(), F.C1), engine);
         }
-        if (base > 36 && !ast.arg1().isInteger()) {
+        if (radix != null && !ast.arg1().isInteger()) {
           // `1` currently not supported in `2`.
           return Errors.printMessage(S.IntegerDigits, "unsupported",
               F.List("Base greater than 36", "IntegerDigits"), engine);
@@ -979,11 +985,11 @@ public class IntegerFunctions {
         IInteger n = ((IInteger) arg1).abs();
 
         IASTAppendable digitsList = null;
-        if (base > 36) {
+        if (radix != null) {
           // apfloat carries a radix only up to 36, and an integer needs no apfloat: dividing it
           // by the base until nothing is left answers its digits. A base above 36 is how a short
           // identifier is written out of a long number.
-          digitsList = bigIntegerDigits(n, base);
+          digitsList = bigIntegerDigits(n, radix);
         } else {
           Apfloat apfloat = new Apint(n.toBigNumerator());
           RealDigitsResult rd = RealDigitsResult.create(apfloat, base);
@@ -1065,16 +1071,15 @@ public class IntegerFunctions {
     }
 
     /** The digits of a non-negative integer in any base, most significant first. */
-    private static IASTAppendable bigIntegerDigits(IInteger n, int base) {
+    private static IASTAppendable bigIntegerDigits(IInteger n, java.math.BigInteger radix) {
       java.math.BigInteger value = n.toBigNumerator();
-      java.math.BigInteger radix = java.math.BigInteger.valueOf(base);
-      java.util.ArrayList<Integer> digits = new java.util.ArrayList<Integer>();
+      java.util.ArrayList<java.math.BigInteger> digits = new java.util.ArrayList<>();
       if (value.signum() == 0) {
-        digits.add(0);
+        digits.add(java.math.BigInteger.ZERO);
       }
       while (value.signum() > 0) {
         java.math.BigInteger[] divideAndRemainder = value.divideAndRemainder(radix);
-        digits.add(divideAndRemainder[1].intValue());
+        digits.add(divideAndRemainder[1]);
         value = divideAndRemainder[0];
       }
       IASTAppendable result = F.ListAlloc(digits.size());

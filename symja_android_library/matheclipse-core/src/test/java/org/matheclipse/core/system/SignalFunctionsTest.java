@@ -256,6 +256,29 @@ public class SignalFunctionsTest extends ExprEvaluatorTestCase {
         "4");
   }
 
+  /** The smoothed maximum between two equal peaks may lie halfway between two elements. */
+  @Test
+  public void testSymmetricPeaks() {
+    check("Map(FindPeaks({0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0}, #)&, {1/2, 5, 100})", //
+        "{{{8,1},{11,1}},{{8,1}},{{8,1}}}");
+    check("PeakDetect({0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0}, 5)", //
+        "{0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0}");
+    // an even distance, and a list which isn't symmetric
+    check("FindPeaks({0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,0}, 5)", //
+        "{{8,1}}");
+    check("FindPeaks({0,0,0,0,0,0,0,1,0,0.001,1,0,0,0,0,0,0,0}, 5)", //
+        "{{11,1}}");
+    check("FindPeaks(Join(ConstantArray(0,40), {1,0,0,1}, ConstantArray(0,400)), 3)", //
+        "{{41,1}}");
+    // the outer peaks stay apart from the pair in the middle
+    check("FindPeaks({0,5,0,0,0,0,5,0,0,5,0,0,0,0,5,0}, 2)", //
+        "{{2,5},{7,5},{15,5}}");
+    // the smoothed value between the peaks is smaller at every scale, until only rounding errors
+    // are left
+    check("Map(FindPeaks({1,0,0,1}, #)&, {1, 20, 1000})", //
+        "{{{1,1},{4,1}},{{1,1},{4,1}},{{1,1},{4,1}}}");
+  }
+
   @Test
   public void testRadiusOfEachLevel() {
     check("MeanFilter({{1, 2, 3}, {4, 5, 6}}, {0, 1})", //

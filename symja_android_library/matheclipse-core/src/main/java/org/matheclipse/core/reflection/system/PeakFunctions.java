@@ -26,7 +26,8 @@ import org.matheclipse.core.interfaces.IExpr;
  * The peaks at a scale <code>sigma</code> are those of the scale <code>0</code> which survive a
  * smoothing with growing Gaussian kernels up to the standard deviation <code>sigma</code>: every peak
  * is followed uphill from scale to scale, and when two of them reach the same maximum the nearer one
- * survives. The kernels are the discrete ones <code>E^(-t)*BesselI(n, t)</code> with
+ * survives, the first one of two at the same distance. Neighbours with the same value are one
+ * maximum. The kernels are the discrete ones <code>E^(-t)*BesselI(n, t)</code> with
  * <code>t = sigma^2</code>, the solution of the heat equation on the integers, for which a smoothing
  * never creates a new maximum. The sharpness at a scale above <code>0</code> is the negative second
  * difference of the smoothed list. The list is mirrored at its ends for the smoothing; the option
@@ -279,8 +280,10 @@ public class PeakFunctions {
       smooth = smoothed(smooth, next * next - scale * scale, engine);
       scale = next;
       java.util.Arrays.fill(owner, -1);
+      // two peaks don't reach the same maximum because only rounding errors are left between them
+      final boolean isFlat = isFlat(smooth);
       for (int k = 0; k < count; k++) {
-        if (merged[k]) {
+        if (merged[k] || isFlat) {
           continue;
         }
         position[k] = climb(smooth, position[k]);
@@ -348,18 +351,42 @@ public class PeakFunctions {
     return Math.abs(run[2] / 2.0 - 1.0 - position);
   }
 
-  /** The position of the maximum reached by going uphill from the position <code>i</code>. */
+  /** Whether the values differ by not much more than their rounding errors. */
+  private static boolean isFlat(double[] x) {
+    double min = Double.POSITIVE_INFINITY;
+    double max = Double.NEGATIVE_INFINITY;
+    for (double value : x) {
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    return max - min <= 1.0e-12 * Math.max(Math.abs(min), Math.abs(max));
+  }
+
+  /**
+   * The position of the maximum reached by going uphill from the position <code>i</code>. A run of
+   * equal values is one step of the way: a maximum halfway between two elements has the same value
+   * at both of them. For a run which is a maximum this is the position in its middle, the left one
+   * of two.
+   */
   private static int climb(double[] x, int i) {
     while (true) {
-      int best = i;
-      if (i > 0 && x[i - 1] > x[best]) {
-        best = i - 1;
+      int start = i;
+      while (start > 0 && x[start - 1] == x[i]) {
+        start--;
       }
-      if (i + 1 < x.length && x[i + 1] > x[best]) {
-        best = i + 1;
+      int end = i;
+      while (end + 1 < x.length && x[end + 1] == x[i]) {
+        end++;
+      }
+      int best = i;
+      if (start > 0 && x[start - 1] > x[best]) {
+        best = start - 1;
+      }
+      if (end + 1 < x.length && x[end + 1] > x[best]) {
+        best = end + 1;
       }
       if (best == i) {
-        return i;
+        return (start + end) / 2;
       }
       i = best;
     }

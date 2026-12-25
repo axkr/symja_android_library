@@ -1692,8 +1692,9 @@ public class ExprPolynomial implements RingElem<ExprPolynomial>, Iterable<ExprMo
           return null;
         }
         q = q.sum(a, g);
-        h = S.multiply(a, g);
-        r = r.subtract(h);
+        // the leading terms cancel, also if the difference of their coefficients isn't simplified
+        h = S.reductum().multiply(a, g);
+        r = r.reductum().subtract(h);
         // IExpr a = r.leadingBaseCoefficient();
         // f = f.subtract(e);
         // a = a.multiply(ci);
@@ -1765,8 +1766,9 @@ public class ExprPolynomial implements RingElem<ExprPolynomial>, Iterable<ExprMo
         f = f.subtract(e);
         // logger.info("red div = " + e);
         a = a.multiplyDistributed(ci);
-        h = S.multiply(a, f);
-        r = r.subtract(h);
+        // the leading terms cancel, also if the difference of their coefficients isn't simplified
+        h = S.reductum().multiply(a, f);
+        r = r.reductum().subtract(h);
       } else {
         break;
       }

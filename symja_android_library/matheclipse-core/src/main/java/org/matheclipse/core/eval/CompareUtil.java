@@ -987,6 +987,10 @@ public class CompareUtil {
     if (Double.isNaN(residual) || Double.isInfinite(residual) || Double.isInfinite(scale)) {
       return true;
     }
+    if (residual <= scale * 1.0e-13) {
+      // what the machine precision leaves of 18261133+6*(-18261133/6-Pi/18)+Pi/3
+      return true;
+    }
     // a subtraction inside a term, 1-Tanh(14)^2, loses digits as well: any cancellation counts
     return scale > 1.0e12 && residual < scale;
   }
