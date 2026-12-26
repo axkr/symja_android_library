@@ -120,8 +120,10 @@ final class SystemModelProperties {
     });
     parsed("ExtendsModels", () -> {
       IASTAppendable list = F.ListAlloc();
-      model.extendsModels().forEach(name -> list.append(
-          registry.find(name) == null ? F.stringx(name) : reference(registry.find(name))));
+      model.extendsModels().forEach(e -> {
+        SystemModel base = registry.find(e.model(), model);
+        list.append(base == null ? F.stringx(e.model()) : reference(base));
+      });
       return list;
     });
   }

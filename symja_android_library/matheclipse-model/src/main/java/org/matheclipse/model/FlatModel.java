@@ -20,6 +20,7 @@ import org.matheclipse.model.SystemModel.Connection;
 import org.matheclipse.model.SystemModel.Declaration;
 import org.matheclipse.model.SystemModel.Equation;
 import org.matheclipse.model.SystemModel.Event;
+import org.matheclipse.model.SystemModel.Extension;
 
 /**
  * All variables, parameters and equations of a model and of its components, as expressions.
@@ -193,9 +194,8 @@ final class FlatModel {
       throw unsupported("the source code of " + model.name()
           + " has elements which can't be simulated");
     }
-    for (String base : model.extendsModels()) {
-      add(find(base, model, "the model " + base + " isn't loaded"), prefix, modifiers, depth + 1);
-    }
+    // the modifiers of the inherited elements may use the parameters
+    Map<String, Parameter> own = new LinkedHashMap<>();
     for (Declaration parameter : model.parameters()) {
       IExpr value = modifiers.remove(parameter.name());
       String fullName = prefix + parameter.name();
@@ -203,9 +203,16 @@ final class FlatModel {
           || parameter.name().indexOf('[') >= 0) {
         throw unsupported("not a parameter with a single value: " + fullName);
       }
-      parameters.put(fullName,
-          new Parameter(fullName, parameter.prefix().equals("constant"), value));
+      Parameter p = new Parameter(fullName, parameter.prefix().equals("constant"), value);
+      own.put(fullName, p);
+      parameters.put(fullName, p);
     }
+    for (Extension extension : model.extendsModels()) {
+      inherit(extension, model, prefix, modifiers, depth);
+    }
+    // the inherited parameters are the first ones
+    parameters.keySet().removeAll(own.keySet());
+    parameters.putAll(own);
     for (Declaration variable : model.variables()) {
       declare(variable, prefix);
     }
@@ -259,17 +266,27 @@ final class FlatModel {
     }
   }
 
-  private SystemModel find(String type, SystemModel enclosing, String message) {
-    // a name is looked up in the enclosing packages first
-    String scope = enclosing.name();
-    for (int dot = scope.lastIndexOf('.'); dot > 0; dot = scope.lastIndexOf('.')) {
-      scope = scope.substring(0, dot);
-      SystemModel model = registry.find(scope + "." + type);
-      if (model != null && model.name().equals(scope + "." + type)) {
-        return model;
+  /** Add the elements of a model which is extended. */
+  private void inherit(Extension extension, SystemModel model, String prefix,
+      Map<String, IExpr> modifiers, int depth) {
+    SystemModel base =
+        find(extension.model(), model, "the model " + extension.model() + " isn't loaded");
+    Map<String, IExpr> values = new HashMap<>();
+    extension.modifiers().forEach((key, value) -> values.put(key, expression(value, prefix)));
+    Set<String> changed = Set.copyOf(values.keySet());
+    // the values of an outer model win
+    values.putAll(modifiers);
+    add(base, prefix, values, depth + 1);
+    modifiers.keySet().retainAll(values.keySet());
+    for (String key : changed) {
+      if (values.containsKey(key)) {
+        throw unsupported("the model " + base.name() + " has no parameter " + key);
       }
     }
-    SystemModel model = registry.find(type);
+  }
+
+  private SystemModel find(String type, SystemModel enclosing, String message) {
+    SystemModel model = registry.find(type, enclosing);
     if (model == null) {
       throw unsupported(message);
     }

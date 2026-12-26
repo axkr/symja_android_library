@@ -65,7 +65,8 @@ final class AnalysisFunctions {
       for (int i = 2; i < ast.size(); i++) {
         evaluated.append(argument(ast.get(i), engine));
       }
-      IAST arguments = withoutOptions(evaluated, S.ProgressReporting);
+      IAST arguments =
+          withoutOptions(evaluated, S.ProgressReporting, S.SystemModelProgressReporting);
       LocalModel local =
           new LocalModel(flat(SimulationFunctions.model(model, engine), engine),
               new Simulation.Settings(), engine);
@@ -129,7 +130,8 @@ final class AnalysisFunctions {
       if (!SimulationFunctions.isModel(ast.arg1())) {
         return F.NIL;
       }
-      IAST arguments = withoutOptions(ast, S.Method, S.ProgressReporting);
+      IAST arguments = withoutOptions(ast, S.Method, S.ProgressReporting,
+          S.SystemModelProgressReporting);
       if (arguments.argSize() > 2) {
         throw new ArgumentTypeException("unexpected argument: " + arguments.arg3());
       }
@@ -245,7 +247,7 @@ final class AnalysisFunctions {
         return F.NIL;
       }
       IAST arguments =
-          withoutOptions(ast, S.Method, S.ProgressReporting, S.TargetUnits);
+          withoutOptions(ast, S.Method, S.ProgressReporting, S.SystemModelProgressReporting, S.TargetUnits);
       if (arguments.argSize() > 2) {
         throw new ArgumentTypeException("unexpected argument: " + arguments.arg3());
       }
@@ -278,18 +280,22 @@ final class AnalysisFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr system = ast.arg1();
-      if (!SimulationFunctions.isModel(system) && !(system instanceof SimulationDataExpr)) {
+      if (!SimulationFunctions.isSimulated(system) && !(system instanceof SimulationDataExpr)) {
         return F.NIL;
       }
       IAST arguments =
-          withoutOptions(ast, S.Method, S.ProgressReporting, S.SamplingPeriod);
+          withoutOptions(ast, S.Method, S.ProgressReporting, S.SystemModelProgressReporting,
+              S.SamplingPeriod);
       if (arguments.argSize() < 2) {
         return F.NIL;
       }
       IExpr method = S.Automatic;
+      IExpr period = S.Automatic;
       for (int i = arguments.size(); i < ast.size(); i++) {
         if (ast.get(i).first().equals(S.Method)) {
           method = ast.get(i).second();
+        } else if (ast.get(i).first().equals(S.SamplingPeriod)) {
+          period = ast.get(i).second();
         }
       }
       IExpr specification = F.CEmptyList;
@@ -301,7 +307,8 @@ final class AnalysisFunctions {
         throw new ArgumentTypeException("unexpected argument: " + arguments.get(position + 1));
       }
       ValidationDataExpr result =
-          new Validation(arguments.arg2(), specification, method, engine).run(system);
+          new Validation(arguments.arg2(), specification,
+              new Sampling(method, period, engine), engine).run(system);
       return arguments.argSize() == position
           ? property(result, F.List(arguments.get(position)), engine)
           : result;

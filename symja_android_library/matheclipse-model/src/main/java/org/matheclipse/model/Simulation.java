@@ -118,14 +118,9 @@ final class Simulation {
     this.settings = settings;
     this.isOpen = isOpen;
     this.engine = engine;
-    String start = model.experiment.get("StartTime");
-    this.from = settings.from != null ? settings.from : start == null ? F.C0 : time(start);
-    String stop = model.experiment.get("StopTime");
-    this.to = settings.to != null ? settings.to
-        : stop == null ? engine.evaluate(F.Plus(from, F.C1)) : time(stop);
-    if (!(from.isRealResult() && to.isRealResult() && from.evalf() < to.evalf())) {
-      throw FlatModel.unsupported("not a range of time: " + F.List(from, to));
-    }
+    IAST range = range(model.experiment, settings, engine);
+    this.from = range.arg1();
+    this.to = range.arg2();
     overwrite(parametric);
     parameters();
     prepare();
@@ -204,7 +199,27 @@ final class Simulation {
     return initial;
   }
 
-  private IExpr time(String text) {
+  /**
+   * The range of time <code>{tmin, tmax}</code> of a simulation. Nothing else of the model has to be
+   * known, such as the values of its parameters.
+   *
+   * @param experiment the settings of the model, which count if there are no other ones
+   */
+  static IAST range(Map<String, String> experiment, Settings settings, EvalEngine engine) {
+    String start = experiment.get("StartTime");
+    IExpr from = settings.from != null ? settings.from
+        : start == null ? F.C0 : time(start, engine);
+    String stop = experiment.get("StopTime");
+    IExpr to = settings.to != null ? settings.to
+        : stop == null ? engine.evaluate(F.Plus(from, F.C1)) : time(stop, engine);
+    IAST range = F.List(from, to);
+    if (!(from.isRealResult() && to.isRealResult() && from.evalf() < to.evalf())) {
+      throw FlatModel.unsupported("not a range of time: " + range);
+    }
+    return range;
+  }
+
+  private static IExpr time(String text, EvalEngine engine) {
     return engine.evaluate(ModelicaParser.parseExpression(text, F.NIL, (name, order) -> {
       throw FlatModel.unsupported("not a time: " + name);
     }));

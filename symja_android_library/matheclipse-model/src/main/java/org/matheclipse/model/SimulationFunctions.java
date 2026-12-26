@@ -36,6 +36,11 @@ final class SimulationFunctions {
         || expr.isAST(S.TransferFunctionModel);
   }
 
+  /** Whether an expression can be simulated: a model or a surrogate of one. */
+  static boolean isSimulated(IExpr expr) {
+    return isModel(expr) || expr instanceof SurrogateDataExpr;
+  }
+
   /** Whether an argument is an end time or a range <code>{tmin, tmax}</code>. */
   static boolean isRange(IExpr expr) {
     return expr.isRealResult()
@@ -79,7 +84,8 @@ final class SimulationFunctions {
       if (rule.first().equals(S.Method)) {
         method = rule.second();
       } else if (!rule.first().equals(S.InterpolationOrder)
-          && !rule.first().equals(S.ProgressReporting)) {
+          && !rule.first().equals(S.ProgressReporting)
+          && !rule.first().equals(S.SystemModelProgressReporting)) {
         throw new ArgumentTypeException("not a known option: " + rule);
       }
       // the solutions are always continuous, and there is nothing to show of the progress
@@ -87,6 +93,8 @@ final class SimulationFunctions {
 
     /**
      * The settings, or one for each value of a parameter or start value which is a list.
+     *
+     * @param model <code>null</code> for a surrogate, which needs no method
      */
     List<Simulation.Settings> settings(SystemModel model, EvalEngine engine) {
       int[] count = {-1};
@@ -98,7 +106,7 @@ final class SimulationFunctions {
           count[0] = value.argSize();
         }
       });
-      IAST options = options(method, model, engine);
+      IAST options = model == null ? F.CEmptyList : options(method, model, engine);
       List<Simulation.Settings> list = new ArrayList<>();
       for (int i = 1; i <= Math.abs(count[0]); i++) {
         int index = i;
@@ -218,9 +226,50 @@ final class SimulationFunctions {
     return simulate(ast, true, engine);
   }
 
+  /**
+   * Simulate a model once until the end of the time range or an event which terminates it.
+   *
+   * @param variables the variables to store, {@link F#NIL} for all
+   * @param interval the range of time, {@link F#NIL} for the one of the model
+   */
+  static SimulationDataExpr simulateWhole(IExpr system, @AllowNIL IExpr variables,
+      @AllowNIL IExpr interval, IExpr specification, IExpr method, EvalEngine engine) {
+    IASTAppendable call = F.ast(S.SystemModelSimulate);
+    call.append(system);
+    if (variables.isPresent()) {
+      call.append(variables);
+    }
+    if (interval.isPresent()) {
+      call.append(interval);
+    }
+    call.append(specification);
+    call.append(F.Rule(S.Method, method));
+    if (!(simulateWhole(call, engine) instanceof SimulationDataExpr simulation)) {
+      throw new ArgumentTypeException("the model couldn't be simulated: " + specification);
+    }
+    return simulation;
+  }
+
+  /** The range of time of a model. */
+  static IAST interval(IExpr system, EvalEngine engine) {
+    return system instanceof SurrogateDataExpr surrogate ? surrogate.interval()
+        : interval(model(system, engine), engine);
+  }
+
+  static IAST interval(SystemModel model, EvalEngine engine) {
+    return Simulation.range(model.experiment(), new Simulation.Settings(), engine);
+  }
+
   private static @AllowNIL IExpr simulate(IAST ast, boolean isWhole, EvalEngine engine) {
-    SystemModel model = model(ast.arg1(), engine);
     Arguments arguments = new Arguments(ast, 2);
+    if (ast.arg1() instanceof SurrogateDataExpr surrogate) {
+      IASTAppendable simulations = F.ListAlloc();
+      for (Simulation.Settings settings : arguments.settings(null, engine)) {
+        simulations.append(surrogate.simulate(settings, engine));
+      }
+      return arguments.isSweep() ? simulations : simulations.arg1();
+    }
+    SystemModel model = model(ast.arg1(), engine);
     SystemModelRegistry registry = SystemModelRegistry.of(engine);
     IASTAppendable results = F.ListAlloc();
     for (Simulation.Settings settings : arguments.settings(model, engine)) {
@@ -246,7 +295,7 @@ final class SimulationFunctions {
   private static final class SystemModelSimulate extends AbstractFunctionEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
-      return isModel(ast.arg1()) ? simulate(ast, engine) : F.NIL;
+      return isSimulated(ast.arg1()) ? simulate(ast, engine) : F.NIL;
     }
 
     @Override
@@ -336,9 +385,9 @@ final class SimulationFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr simulated = ast.arg1();
-      if (isModel(simulated)) {
+      if (isSimulated(simulated)) {
         simulated = simulate(F.unaryAST1(S.SystemModelSimulate, simulated), engine);
-      } else if (simulated.isList() && simulated.argSize() > 0 && isModel(simulated.first())) {
+      } else if (simulated.isList() && simulated.argSize() > 0 && isSimulated(simulated.first())) {
         simulated = simulate((IAST) ((IAST) simulated).apply(S.SystemModelSimulate), engine);
       }
       if (simulated.isNIL()) {

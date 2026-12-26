@@ -19,7 +19,7 @@ import java.util.Optional;
  *        in the package <code>PackageA</code>
  * @param specialization the kind of class: <code>"model", "block", "package", ...</code>
  * @param description the description string, <code>""</code> without one
- * @param extendsModels the names of the models this one builds on
+ * @param extendsModels the models this one builds on
  * @param parameters the parameters, in the order of their declaration
  * @param variables the variables which the equations determine, and the inputs and outputs
  * @param components components of other models; the equations of a model with components are
@@ -29,16 +29,18 @@ import java.util.Optional;
  * @param events the <code>when</code> equations
  * @param connections the connected pairs of connectors
  * @param experiment the settings of the <code>experiment</code> annotation
+ * @param reliability the distributions of the lifetime of the components by their names, and the one
+ *        of the model by {@link Reliability#MODEL}
  * @param source the source code the model was read from, <code>null</code> if there is none or the
  *        model was changed since
  * @param isParsed <code>false</code> if the source code uses more of the language than
  *        {@link ModelicaParser} reads: then only the name, the kind and the source code are known
  */
 public record SystemModel(String name, String specialization, String description,
-    List<String> extendsModels, List<Declaration> parameters, List<Declaration> variables,
+    List<Extension> extendsModels, List<Declaration> parameters, List<Declaration> variables,
     List<Declaration> components, List<Equation> initialEquations, List<Equation> equations,
     List<Event> events, List<Connection> connections, Map<String, String> experiment,
-    String source, boolean isParsed) {
+    Map<String, String> reliability, String source, boolean isParsed) {
 
   /**
    * The declaration of a parameter, a variable or a component.
@@ -96,6 +98,29 @@ public record SystemModel(String name, String specialization, String description
     }
   }
 
+  /**
+   * The clause <code>extends model(modifiers)</code>.
+   *
+   * @param modifiers the values of inherited elements, such as <code>a</code> or
+   *        <code>x.start</code>
+   */
+  public record Extension(String model, Map<String, String> modifiers) {
+
+    public Extension {
+      modifiers = Collections.unmodifiableMap(new LinkedHashMap<>(modifiers));
+    }
+
+    Extension withModifier(String name, String newValue) {
+      Map<String, String> changed = new LinkedHashMap<>(modifiers);
+      changed.put(name, newValue);
+      return new Extension(model, changed);
+    }
+
+    String toModelica() {
+      return "extends " + model + (modifiers.isEmpty() ? "" : argumentList(modifiers)) + ";";
+    }
+  }
+
   /** The equation <code>lhs = rhs</code>. */
   public record Equation(String lhs, String rhs) {
     String toModelica() {
@@ -140,6 +165,7 @@ public record SystemModel(String name, String specialization, String description
     connections = List.copyOf(connections);
     // Map.copyOf doesn't keep the order
     experiment = Collections.unmodifiableMap(new LinkedHashMap<>(experiment));
+    reliability = Collections.unmodifiableMap(new LinkedHashMap<>(reliability));
   }
 
   /** The parts of a new model, or the parts of a model which is changed. */
@@ -147,7 +173,7 @@ public record SystemModel(String name, String specialization, String description
     String name;
     String specialization = "model";
     String description = "";
-    final List<String> extendsModels = new ArrayList<>();
+    final List<Extension> extendsModels = new ArrayList<>();
     final List<Declaration> parameters = new ArrayList<>();
     final List<Declaration> variables = new ArrayList<>();
     final List<Declaration> components = new ArrayList<>();
@@ -156,6 +182,7 @@ public record SystemModel(String name, String specialization, String description
     final List<Event> events = new ArrayList<>();
     final List<Connection> connections = new ArrayList<>();
     final Map<String, String> experiment = new LinkedHashMap<>();
+    final Map<String, String> reliability = new LinkedHashMap<>();
 
     Parts(String name) {
       this.name = name;
@@ -174,6 +201,7 @@ public record SystemModel(String name, String specialization, String description
       events.addAll(model.events);
       connections.addAll(model.connections);
       experiment.putAll(model.experiment);
+      reliability.putAll(model.reliability);
     }
 
     SystemModel build() {
@@ -183,14 +211,14 @@ public record SystemModel(String name, String specialization, String description
     SystemModel build(String source) {
       return new SystemModel(name, specialization, description, extendsModels, parameters,
           variables, components, initialEquations, equations, events, connections, experiment,
-          source, true);
+          reliability, source, true);
     }
   }
 
   /** The model in a source code which {@link ModelicaParser} can't read completely. */
   static SystemModel unparsed(String name, String specialization, String source) {
     return new SystemModel(name, specialization, "", List.of(), List.of(), List.of(), List.of(),
-        List.of(), List.of(), List.of(), List.of(), Map.of(), source, false);
+        List.of(), List.of(), List.of(), List.of(), Map.of(), Map.of(), source, false);
   }
 
   /** The number of variables which the equations have to determine. */
@@ -240,7 +268,7 @@ public record SystemModel(String name, String specialization, String description
       buf.append(' ').append(quote(description));
     }
     buf.append('\n');
-    extendsModels.forEach(m -> line(buf, 1, "extends " + m + ";"));
+    extendsModels.forEach(e -> line(buf, 1, e.toModelica()));
     parameters.forEach(d -> line(buf, 1, d.toModelica()));
     variables.forEach(d -> line(buf, 1, d.toModelica()));
     components.forEach(d -> line(buf, 1, d.toModelica()));
@@ -254,10 +282,35 @@ public record SystemModel(String name, String specialization, String description
       events.forEach(e -> event(buf, e));
       connections.forEach(c -> line(buf, 1, c.toModelica()));
     }
+    List<String> annotations = new ArrayList<>();
     if (!experiment.isEmpty()) {
-      line(buf, 1, "annotation(experiment" + argumentList(experiment) + ");");
+      annotations.add("experiment" + argumentList(experiment));
+    }
+    if (!reliability.isEmpty()) {
+      annotations.add(reliabilityAnnotation());
+    }
+    if (!annotations.isEmpty()) {
+      line(buf, 1, "annotation(" + String.join(", ", annotations) + ");");
     }
     return buf.append("end ").append(simpleName).append(";\n").toString();
+  }
+
+  /** Other tools ignore an annotation with the name of a vendor. */
+  private String reliabilityAnnotation() {
+    Map<String, String> components = new LinkedHashMap<>();
+    reliability.forEach((name, text) -> {
+      if (!name.equals(Reliability.MODEL)) {
+        components.put(name, quote(text));
+      }
+    });
+    List<String> parts = new ArrayList<>();
+    if (reliability.containsKey(Reliability.MODEL)) {
+      parts.add("reliability = " + quote(reliability.get(Reliability.MODEL)));
+    }
+    if (!components.isEmpty()) {
+      parts.add("componentReliability" + argumentList(components));
+    }
+    return "__Symja(" + String.join(", ", parts) + ")";
   }
 
   private static void event(StringBuilder buf, Event event) {

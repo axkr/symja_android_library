@@ -24,6 +24,13 @@ on `matheclipse-core` and has no third-party dependency. `ModelInit.init()` regi
 | `SystemModelMeasurements` | rise time, overshoot and other properties of a step response |
 | `SystemModelValidate`, `SystemModelValidationData` | check a requirement for uncertain values, and the result object |
 | `SystemModelAlways`, `SystemModelEventually`, `SystemModelSustain`, `SystemModelDelay`, `SystemModelUntil` | statements about the time in a requirement |
+| `SystemModelCalibrate` | fit parameters to data, with constraints and statistics |
+| `SystemModelUncertaintyPlot` | the spread of the outputs for uncertain values and random inputs |
+| `SystemModelSurrogateTrain`, `SystemModelSurrogate` | fast approximation of a model for ranges of its parameters |
+| `ConnectSystemModelController` | close the loop with a controller |
+| `SystemModelReliability` | distribution of the lifetime of a model or its components |
+| `SystemModelExamples` | small example models |
+| `SystemModelProgressReporting` | accepted as an option, without an effect |
 | `Import`, `Export`, `ImportString`, `ExportString` | the format `"MO"` |
 
 The classes in `org.matheclipse.model`:
@@ -50,15 +57,26 @@ The classes in `org.matheclipse.model`:
   are expressed by the variables first; what can't be solved for is a further variable.
 - `Measurements`: properties of a step response.
 - `TruthSignal`: the times at which a statement becomes true and false, or is so at an instant only.
-- `Validation`, `ValidationDataExpr`: the simulations for uncertain values, and the result object.
-- `SystemModelFunctions`, `SimulationFunctions`, `AnalysisFunctions`: the evaluators.
+- `Sampling`: the simulations with samples of uncertain values and random inputs.
+- `Validation`, `ValidationDataExpr`: the check of a requirement in these simulations, and the result object.
+- `UncertaintyPlot`: quantiles and other functions of the values of these simulations at each time.
+- `Calibration`: the Levenberg-Marquardt method with bounds; an augmented Lagrange function for other
+  constraints; the statistics of a nonlinear fit.
+- `Surrogate`, `SurrogateDataExpr`: at each time a polynomial of the parameters, whose degree is chosen by
+  simulations which the fit doesn't use, and the result object. The times are chosen so that the outputs
+  can be interpolated.
+- `Controller`: the closed loop as a model with the components `plant`, `controller` and `feedforward`.
+- `Reliability`: the lifetime in the annotation `__Symja(...)`. The text may come from a file, so it is
+  evaluated only if it contains nothing but distributions, numbers and conditions.
+- `ExampleModels`: the source code of the examples.
+- `SystemModelFunctions`, `SimulationFunctions`, `AnalysisFunctions`, `DesignFunctions`: the evaluators.
 
 Not translated yet: `"ExtendsModels"`, `Indexed` arrays, connector variables such as `p.v`,
 functions, records, discrete-time systems, and `WhenEvent(x(t)==c, ...)`, whose direction of
 crossing isn't known (write `x(t)<=c`).
 
-Source code with nested classes, algorithms, imports, `if` and `for` equations, `partial`, `protected`,
-`inner` or `extends` with modifications is loaded and written unchanged, but its contents aren't
+Source code with nested classes, algorithms, imports, `if` and `for` equations, `partial`, `protected`
+or `inner` is loaded and written unchanged, but its contents aren't
 available as properties, and it can't be simulated.
 
 ## What can be simulated
@@ -91,7 +109,12 @@ Things to know:
   the events are found.
 - A state which slides along the switch of an `If` can be simulated, but `SystemModelSimulateSensitivity` gives
   a message for it, and for `Floor` and similar functions of a state or parameter.
-- Random processes as inputs of `SystemModelValidate`, and units, aren't supported.
+- Units aren't supported.
+- `SystemModelCalibrate` finds a local minimum near the start values. `"ExtendModel"`, other norms than the
+  Euclidean one and the `"LASSO"` regularization aren't supported.
+- A surrogate is made of polynomials and not of a neural network, so it has no property `"Net"`. It doesn't
+  extrapolate, and it needs outputs which depend smoothly on the parameters.
+- The keys `"Reliability"` and `"ComponentReliability"` of `SetSystemModel` are an extension of Symja.
 
 ## Checking the generated source code
 
@@ -108,29 +131,18 @@ docker run --rm -v "$PWD:/mo:ro" openmodelica/openmodelica:v1.24.0-minimal sh -c
 A model which refers to `Modelica.` - constants such as pi, types, connectors, data models - needs the Modelica
 Standard Library: load its `Complex.mo`, `ModelicaServices/package.mo` and `Modelica/package.mo` first.
 
-## Needed functions
+## Not implemented
 
-These symbols exist, but have no evaluator yet.
+`SystemModeler` starts an external program and has no evaluator.
 
-| Group | Function | Purpose |
-| --- | --- | --- |
-| 1 Simulate | `SystemModelProgressReporting` | option for progress messages |
-| 2 Analyse, design | `SystemModelCalibrate` | fit parameters to data |
-| | `SystemModelUncertaintyPlot` | effect of uncertain inputs |
-| | `SystemModelReliability` | lifetime distribution of a model |
-| | `ConnectSystemModelController` | close the loop with a controller |
-| 3 Low priority | `SystemModelSurrogateTrain`, `SystemModelSurrogate` | reduced models |
-| | `SystemModelExamples` | browser of example models |
-| | `SystemModeler` | starts an external program |
-
-As one list:
-
-```
-ConnectSystemModelController, SystemModelCalibrate, SystemModeler, SystemModelExamples, SystemModelProgressReporting, SystemModelReliability, SystemModelSurrogate, SystemModelSurrogateTrain, SystemModelUncertaintyPlot
-```
-
-Symbols without an evaluator outside of this family which its functions accept, return or use:
+Symbols which the functions of this module accept or return, and which have no evaluator yet:
 
 ```
 AffineStateSpaceModel, BirnbaumImportance, DiscreteInputOutputModel, NetChain, NonlinearStateSpaceModel, PIDData, PIDTune, $ProgressReporting, StructuralImportance, SystemsModelControllerData, SystemsModelLabels
+```
+
+Names without a built-in symbol. As options they are recognized by their name:
+
+```
+CalibratedSystemModel, DiscreteLQRegulatorGains, EstimatorRegulator, FitRegularization, LQGRegulator, LQRegulatorGains, ModelPredictiveController, NormFunction, StateFeedbackGains, ValidationSet, VarianceEstimatorFunction
 ```

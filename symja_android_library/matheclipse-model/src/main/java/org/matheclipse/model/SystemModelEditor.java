@@ -4,11 +4,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.model.SystemModel.Declaration;
+import org.matheclipse.model.SystemModel.Extension;
 
 /**
  * Changes the values, the name and the settings of a model. Variables and parameters are given by
@@ -17,9 +19,14 @@ import org.matheclipse.model.SystemModel.Declaration;
  */
 final class SystemModelEditor {
 
+  /** The most models which extend each other. */
+  private static final int MAX_DEPTH = 50;
+
+  private final SystemModel original;
   private final SystemModel.Parts model;
 
   private SystemModelEditor(SystemModel model) {
+    this.original = model;
     this.model = new SystemModel.Parts(model);
   }
 
@@ -27,7 +34,8 @@ final class SystemModelEditor {
    * The model with other properties.
    *
    * @param specification rules for <code>"ParameterValues", "InitialValues", "ModelName",
-   *        "Description", "SimulationSettings"</code>, or directly for parameters and variables
+   *        "Description", "SimulationSettings",
+   *        "Reliability", "ComponentReliability"</code>, or directly for parameters and variables
    */
   static SystemModel change(SystemModel model, IExpr specification) {
     if (!model.isParsed()) {
@@ -55,12 +63,30 @@ final class SystemModelEditor {
       case "Description" -> model.description = string(value);
       case "SimulationSettings" -> SystemModelBuilder.changeExperiment(model.experiment,
           SystemModelBuilder.settings(value));
+      case "Reliability" -> reliability(Reliability.MODEL, value);
+      case "ComponentReliability" -> SystemModelBuilder.forEachRule(value, (c, v) -> {
+        String name = Simulation.nameOf(c, names(model.components), EvalEngine.get());
+        if (name == null) {
+          throw new ArgumentTypeException("not a component of the model: " + c);
+        }
+        reliability(name, v);
+      });
       default -> {
         String name = nameOf(key);
         if (!setInitialValue(name, value) && !setParameter(name, value)) {
           throw new ArgumentTypeException("not a property, parameter or variable: " + key);
         }
       }
+    }
+  }
+
+  /** Set the distribution of the lifetime, or remove it. */
+  private void reliability(String name, IExpr value) {
+    if (value.equals(S.None)) {
+      model.reliability.remove(name);
+    } else {
+      model.reliability.put(name, 
+          Reliability.text(value, !name.equals(Reliability.MODEL), EvalEngine.get()));
     }
   }
 
@@ -81,6 +107,11 @@ final class SystemModelEditor {
     }
     Set<String> names = names(model.parameters);
     names.addAll(names(model.variables));
+    isInherited(original, base -> {
+      names.addAll(names(base.parameters()));
+      names.addAll(names(base.variables()));
+      return false;
+    }, 0);
     String name = Simulation.nameOf(variable, names, EvalEngine.get());
     return name != null ? name : ModelicaNames.identifier(variable);
   }
@@ -117,7 +148,13 @@ final class SystemModelEditor {
       model.parameters.set(i, model.parameters.get(i).withValue(text(value)));
       return true;
     }
-    return setComponentValue(name, "", value);
+    return setComponentValue(name, "", value) || setInherited(name, "", value, base -> {
+      int k = indexOf(base.parameters(), name);
+      if (k >= 0 && base.parameters().get(k).prefix().equals("constant")) {
+        throw new ArgumentTypeException("not a parameter but a constant: " + name);
+      }
+      return k >= 0;
+    });
   }
 
   private boolean setInitialValue(String name, IExpr value) {
@@ -126,16 +163,57 @@ final class SystemModelEditor {
       model.variables.set(i, model.variables.get(i).withModifier("start", text(value)));
       return true;
     }
+    return setInherited(name, ".start", value, base -> indexOf(base.variables(), name) >= 0);
+  }
+
+  /**
+   * Set an element of an extended model by a modifier of the <code>extends</code> clause.
+   *
+   * @param isDeclared whether a model declares the element itself
+   */
+  private boolean setInherited(String name, String attribute, IExpr value,
+      Predicate<SystemModel> isDeclared) {
+    for (int i = 0; i < model.extendsModels.size(); i++) {
+      Extension extension = model.extendsModels.get(i);
+      SystemModel base = registry().find(extension.model(), original);
+      if (base != null && (isDeclared.test(base) || isInherited(base, isDeclared, 0))) {
+        model.extendsModels.set(i, extension.withModifier(name + attribute, text(value)));
+        return true;
+      }
+    }
     return false;
+  }
+
+  /** Whether one of the models which are extended, directly or not, declares an element. */
+  private static boolean isInherited(SystemModel model, Predicate<SystemModel> isDeclared,
+      int depth) {
+    if (depth > MAX_DEPTH) {
+      throw new ArgumentTypeException("the model " + model.name() + " extends itself");
+    }
+    for (Extension extension : model.extendsModels()) {
+      SystemModel base = registry().find(extension.model(), model);
+      if (base != null && (isDeclared.test(base) || isInherited(base, isDeclared, depth + 1))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static SystemModelRegistry registry() {
+    return SystemModelRegistry.of(EvalEngine.get());
   }
 
   /** Set <code>"component.name"</code>; whether the component has this name isn't known here. */
   private boolean setComponentValue(String path, String attribute, IExpr value) {
     int dot = path.indexOf('.');
-    int i = dot < 0 ? -1 : indexOf(model.components, path.substring(0, dot));
     String name = path.substring(dot + 1);
-    if (i < 0 || !name.matches("[A-Za-z_]\\w*(\\.[A-Za-z_]\\w*)*")) {
+    if (dot < 0 || !name.matches("[A-Za-z_]\\w*(\\.[A-Za-z_]\\w*)*")) {
       return false;
+    }
+    String id = path.substring(0, dot);
+    int i = indexOf(model.components, id);
+    if (i < 0) {
+      return setInherited(path, attribute, value, base -> indexOf(base.components(), id) >= 0);
     }
     model.components.set(i, model.components.get(i).withModifier(name + attribute, text(value)));
     return true;

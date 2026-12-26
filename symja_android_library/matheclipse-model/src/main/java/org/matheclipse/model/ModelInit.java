@@ -19,6 +19,7 @@ public final class ModelInit {
     SystemModelFunctions.initialize();
     SimulationFunctions.initialize();
     AnalysisFunctions.initialize();
+    DesignFunctions.initialize();
     SystemModelFormat.install(new ModelicaFormat());
   }
 

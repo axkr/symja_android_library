@@ -1,12 +1,16 @@
 package org.matheclipse.model;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.Context;
@@ -109,7 +113,8 @@ final class SystemModelRegistry {
 
   /**
    * The model with the given full name, a former name, or a name such as <code>"Motor"</code> for
-   * <code>"Library.Motor"</code> if only one model ends with it.
+   * <code>"Library.Motor"</code> if only one model ends with it. The examples need their full name,
+   * so that they don't get in the way of other models.
    *
    * @return <code>null</code> if there is no such model
    */
@@ -121,8 +126,14 @@ final class SystemModelRegistry {
     }
     SystemModel model = models.get(fullName);
     if (model == null) {
+      model = ExampleModels.load(fullName);
+      if (model != null) {
+        models.put(fullName, model);
+        return model;
+      }
       for (SystemModel candidate : models.values()) {
-        if (candidate.name().endsWith("." + name)) {
+        if (candidate.name().endsWith("." + name)
+            && !ExampleModels.names().contains(candidate.name())) {
           if (model != null) {
             return null;
           }
@@ -131,6 +142,38 @@ final class SystemModelRegistry {
       }
     }
     return model;
+  }
+
+  /**
+   * The model which a name in another model means: it is looked up in the enclosing packages first.
+   *
+   * @return <code>null</code> if there is no such model
+   */
+  synchronized SystemModel find(String type, SystemModel enclosing) {
+    String scope = enclosing.name();
+    for (int dot = scope.lastIndexOf('.'); dot > 0; dot = scope.lastIndexOf('.')) {
+      scope = scope.substring(0, dot);
+      SystemModel model = find(scope + "." + type);
+      if (model != null && model.name().equals(scope + "." + type)) {
+        return model;
+      }
+    }
+    return find(type);
+  }
+
+  /** The names of a model and of all loaded models it is made of. */
+  Set<String> parts(SystemModel model) {
+    Set<String> names = new HashSet<>();
+    Deque<SystemModel> open = new ArrayDeque<>(List.of(model));
+    while (!open.isEmpty()) {
+      SystemModel part = open.pop();
+      if (names.add(part.name())) {
+        Stream.concat(part.components().stream().map(SystemModel.Declaration::type),
+            part.extendsModels().stream().map(SystemModel.Extension::model))
+            .map(type -> find(type, part)).filter(Objects::nonNull).forEach(open::push);
+      }
+    }
+    return names;
   }
 
   synchronized List<SystemModel> models() {

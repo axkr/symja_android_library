@@ -329,7 +329,8 @@ final class ModelicaParser {
     }
     while (!isStartOfSection()) {
       if (accept("extends")) {
-        model.extendsModels.add(qualifiedName());
+        String base = qualifiedName();
+        model.extendsModels.add(new SystemModel.Extension(base, modifiers()));
         expect(";");
       } else if (peek().is("annotation")) {
         annotation(model);
@@ -394,22 +395,7 @@ final class ModelicaParser {
       identifier();
       subscripts();
       String name = text(first);
-      Map<String, String> modifiers = new LinkedHashMap<>();
-      if (accept("(")) {
-        do {
-          int attribute = position;
-          do {
-            // the attributes min and max have the names of functions
-            if (!accept("min") && !accept("max")) {
-              identifier();
-            }
-          } while (accept("."));
-          String attributeName = text(attribute);
-          expect("=");
-          modifiers.put(attributeName, expressionText());
-        } while (accept(","));
-        expect(")");
-      }
+      Map<String, String> modifiers = modifiers();
       String value = accept("=") ? expressionText() : null;
       comment();
       Declaration declaration = new Declaration(prefix, type, name, modifiers, value);
@@ -425,6 +411,27 @@ final class ModelicaParser {
       }
     } while (accept(","));
     expect(";");
+  }
+
+  /** The modifiers <code>(name = value, ...)</code>, if there are any. */
+  private Map<String, String> modifiers() {
+    Map<String, String> modifiers = new LinkedHashMap<>();
+    if (accept("(")) {
+      do {
+        int attribute = position;
+        do {
+          // the attributes min and max have the names of functions
+          if (!accept("min") && !accept("max")) {
+            identifier();
+          }
+        } while (accept("."));
+        String attributeName = text(attribute);
+        expect("=");
+        modifiers.put(attributeName, expressionText());
+      } while (accept(","));
+      expect(")");
+    }
+    return modifiers;
   }
 
   /** Skip a description string and an annotation, which have no meaning for the equations. */
@@ -453,7 +460,10 @@ final class ModelicaParser {
     }
   }
 
-  /** Read the <code>experiment</code> settings of the annotation of a class. */
+  /**
+   * Read the <code>experiment</code> settings of the annotation of a class, and the distributions
+   * of the lifetime.
+   */
   private void annotation(SystemModel.Parts model) {
     expect("annotation");
     expect("(");
@@ -461,27 +471,65 @@ final class ModelicaParser {
     skipArguments();
     int end = position;
     position = first;
+    boolean hasExperiment = false;
     while (position < end - 1) {
-      if (next().is("experiment") && accept("(")) {
-        while (!accept(")")) {
-          Token key = next();
-          if (accept("=") && ModelicaNames.isReserved(key.text())) {
-            throw unexpected();
-          }
-          int value = position;
-          accept("-");
-          boolean isNumber = next().kind() == Kind.NUMBER;
-          if (isNumber && SystemModelBuilder.SETTINGS.containsValue(key.text())) {
-            model.experiment.put(key.text(), text(value));
-          }
-          if (!accept(",") && !peek().is(")")) {
-            throw unexpected();
-          }
-        }
-        break;
+      Token token = next();
+      if (token.is("experiment") && !hasExperiment && accept("(")) {
+        hasExperiment = true;
+        experiment(model);
+      } else if (token.is("__Symja") && accept("(")) {
+        reliability(model);
       }
     }
     position = end;
+  }
+
+  private void experiment(SystemModel.Parts model) {
+    while (!accept(")")) {
+      Token key = next();
+      if (accept("=") && ModelicaNames.isReserved(key.text())) {
+        throw unexpected();
+      }
+      int value = position;
+      accept("-");
+      boolean isNumber = next().kind() == Kind.NUMBER;
+      if (isNumber && SystemModelBuilder.SETTINGS.containsValue(key.text())) {
+        model.experiment.put(key.text(), text(value));
+      }
+      endOfArgument();
+    }
+  }
+
+  private void reliability(SystemModel.Parts model) {
+    while (!accept(")")) {
+      String key = next().text();
+      if (key.equals("componentReliability")) {
+        expect("(");
+        while (!accept(")")) {
+          lifetime(model, next().text());
+        }
+        endOfArgument();
+      } else if (key.equals("reliability")) {
+        lifetime(model, Reliability.MODEL);
+      } else {
+        throw unexpected();
+      }
+    }
+  }
+
+  private void lifetime(SystemModel.Parts model, String name) {
+    expect("=");
+    if (peek().kind() != Kind.STRING) {
+      throw unexpected();
+    }
+    model.reliability.put(name, unquote(next().text()));
+    endOfArgument();
+  }
+
+  private void endOfArgument() {
+    if (!accept(",") && !peek().is(")")) {
+      throw unexpected();
+    }
   }
 
   private void equation(SystemModel.Parts model, boolean initial) {

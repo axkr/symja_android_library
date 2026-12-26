@@ -1,6 +1,8 @@
 package org.matheclipse.model;
 
+import java.util.Arrays;
 import java.util.Map;
+import java.util.function.DoubleUnaryOperator;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -72,6 +74,24 @@ final class TableSignal {
     }
   }
 
+  /**
+   * A signal of the time.
+   *
+   * @param rows the time and the values of the signals, with increasing times
+   */
+  TableSignal(Smoothness smoothness, double[][] rows) {
+    this.hasInput = false;
+    this.smoothness = smoothness;
+    this.points = new double[rows.length];
+    this.values = new double[rows[0].length - 1][rows.length];
+    for (int i = 0; i < rows.length; i++) {
+      points[i] = rows[i][0];
+      for (int j = 0; j < values.length; j++) {
+        values[j][i] = rows[i][j + 1];
+      }
+    }
+  }
+
   private static RuntimeException unsupported(Declaration component, String what) {
     return FlatModel
         .unsupported("the table " + component.name() + " can't be simulated with " + what);
@@ -105,6 +125,26 @@ final class TableSignal {
       }
     }
     return F.Piecewise(pieces, F.num(v[last]));
+  }
+
+  /** A signal as a function of numbers. */
+  DoubleUnaryOperator function(int index) {
+    double[] v = values[index];
+    double[] slopes = smoothness == Smoothness.ContinuousDerivative ? slopes(v) : null;
+    int last = points.length - 1;
+    return x -> {
+      if (x >= points[last]) {
+        return v[last];
+      }
+      if (x < points[0]) {
+        return v[0];
+      }
+      int found = Arrays.binarySearch(points, x);
+      int i = found >= 0 ? found : -found - 2;
+      double s = x - points[i];
+      double[] c = coefficients(v, slopes, i, points[i + 1] - points[i]);
+      return c[0] + s * (c[1] + s * (c[2] + s * c[3]));
+    };
   }
 
   /** The polynomial of the distance from the left point of a segment. */
