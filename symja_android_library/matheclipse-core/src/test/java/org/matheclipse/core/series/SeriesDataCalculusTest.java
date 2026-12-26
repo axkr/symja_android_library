@@ -151,4 +151,42 @@ public class SeriesDataCalculusTest extends ExprEvaluatorTestCase {
     check("N(Derivative(2)[Zeta][0],25)", //
         "-2.0063564559085848512101");
   }
+
+  @Test
+  public void testBesselKOfIntegerOrder() {
+    check("Series(BesselK(0,3*x),{x,0,2})", //
+        "-EulerGamma+Log(2)-Log(3)-Log(x)+1/4*(9-9*EulerGamma+9*Log(2)-9*Log(3)-9*Log(x))*x^\n"
+            + "2+O(x)^3");
+    check("Series(BesselK(2,x),{x,0,1})", //
+        "2/x^2-1/2+O(x)^2");
+    check("Series(BesselK(1,Sqrt(x)),{x,0,1})", //
+        "1/Sqrt(x)+1/4*(-1+2*EulerGamma-2*Log(2)+Log(x))*Sqrt(x)+O(x)^(3/2)");
+    check("Series(BesselY(1,3*Sqrt(x)),{x,0,1})", //
+        "-2/(3*Pi*Sqrt(x))+((-3+6*EulerGamma-6*Log(2)+6*Log(3)+3*Log(x))*Sqrt(x))/(2*Pi)+O(x)^(\n"
+            + "3/2)");
+    // the numeric value next to the point
+    check("Abs(Normal(Series(BesselK(3,x+x^2),{x,0,9}))-BesselK(3,x+x^2)/.x->1/100``40)<10^-15", //
+        "True");
+  }
+
+  @Test
+  public void testHighOrderOfRationalSeries() {
+    check("s=Series(Log(1+x),{x,0,1500}); {SeriesCoefficient(s,1499),SeriesCoefficient(s,1500)}", //
+        "{1/1499,-1/1500}");
+    check("s=Series(Exp(2*x),{x,0,400}); SeriesCoefficient(s,300)==2^300/300!", //
+        "True");
+    check("s=Series(Sin(x)/(1-x),{x,0,300}); "
+        + "SeriesCoefficient(s,300)==Sum((-1)^k/(2*k+1)!,{k,0,149})", //
+        "True");
+  }
+
+  @Test
+  public void testProductOfRationalSeries() {
+    // the product in integers has the zeros, the negative exponents and the order of the factors
+    check("SeriesData(x,0,Table(1/k,{k,20}),-3,17,1)*SeriesData(x,0,Table((-1)^k*k,{k,18}),1,19,1)"
+        + "-Sum(SeriesData(x,0,{1/k},k-4,17,1)*SeriesData(x,0,Table((-1)^j*j,{j,18}),1,19,1),{k,20})", //
+        "O(x)^16");
+    check("Series(Cos(2*x)*(1-x^2),{x,0,40})-Series(Cos(2*x),{x,0,40})+x^2*Series(Cos(2*x),{x,0,40})", //
+        "O(x)^41");
+  }
 }

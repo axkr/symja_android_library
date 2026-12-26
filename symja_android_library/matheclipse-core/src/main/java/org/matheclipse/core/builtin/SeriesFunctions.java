@@ -2814,6 +2814,12 @@ public class SeriesFunctions {
         if (!(right instanceof ASTSeriesData) || x.isPositiveResult()) {
           return right instanceof ASTSeriesData ? right : F.NIL;
         }
+        if (((ASTSeriesData) right).puiseuxDenominator() != 1
+            || !((ASTSeriesData) right).arg3().isFree(x, true)) {
+          // fractional powers and coefficients with logarithms of the variable can't be compared:
+          // don't expand f(-t), which may take long
+          return F.NIL;
+        }
         // in a variable of its own: an assumption about the sign of x is not one about -x
         ISymbol t = F.Dummy("t");
         IExpr mirrored = engine.evaluate(F.Series(

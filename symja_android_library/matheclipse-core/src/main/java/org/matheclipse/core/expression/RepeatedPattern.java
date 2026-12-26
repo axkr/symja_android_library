@@ -1,6 +1,7 @@
 package org.matheclipse.core.expression;
 
 import java.util.List;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.RuleConfig;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.form.output.WolframFormFactory;
@@ -8,6 +9,7 @@ import org.matheclipse.core.generic.GenericPair;
 import org.matheclipse.core.interfaces.EvalFlags;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.IPatternSequence;
@@ -776,4 +778,50 @@ public class RepeatedPattern extends AbstractPatternSequence {
     return result;
   }
 
+  /**
+   * The pattern object of <code>p..</code> while an expression is read. Nothing is evaluated then,
+   * <code>Hold[a..]</code> keeps the symbol <code>a</code>: only what is a pattern object already
+   * is made a repetition, any other expression waits for the evaluation, or for
+   * {@link #inPattern(IExpr, EvalEngine)}.
+   */
+  public static @AllowNIL IExpr whileParsing(IAST ast, EvalEngine engine) {
+    if (ast.isAST1() && ast.arg1() instanceof IPatternObject) {
+      return F.$Repeated(ast.arg1(), 1, Integer.MAX_VALUE, engine);
+    }
+    return F.NIL;
+  }
+
+  /**
+   * An expression which is used as a pattern, with a pattern object for every
+   * <code>Repeated(...)</code> and <code>RepeatedNull(...)</code> in it. The evaluation makes them
+   * only in arguments which aren't held: <code>f({(1|2)..}) := ...</code> has to match also if
+   * <code>f</code> has the attribute <code>HoldAll</code>.
+   *
+   * <p>
+   * The test of a <code>Condition</code> or a <code>PatternTest</code> is no pattern, it is evaluated
+   * with the values of a match; the content of <code>Verbatim</code> stands for itself.
+   */
+  public static IExpr inPattern(IExpr expr, EvalEngine engine) {
+    if (!expr.isAST() || expr.isFree(RepeatedPattern::isRepeatedAST, true)) {
+      return expr;
+    }
+    return expr.replaceAll(x -> {
+      if (x.isAST(S.Verbatim)) {
+        return x;
+      }
+      if (x.isAST(S.Condition, 3) || x.isAST(S.PatternTest, 3)) {
+        return ((IAST) x).setAtCopy(1, inPattern(x.first(), engine));
+      }
+      if (isRepeatedAST(x)) {
+        IAST repeated = ((IAST) x).setAtCopy(1, inPattern(x.first(), engine));
+        return ((IBuiltInSymbol) x.head()).getEvaluator().evaluate(repeated, engine).orElse(x);
+      }
+      return F.NIL;
+    }).orElse(expr);
+  }
+
+  private static boolean isRepeatedAST(IExpr x) {
+    return (x.isAST(S.Repeated) || x.isAST(S.RepeatedNull))
+        && (x.argSize() == 1 || x.argSize() == 2);
+  }
 }

@@ -20,9 +20,9 @@ public class BoxesAndColorGradientsTest extends ExprEvaluatorTestCase {
     // a derivative as the base of a power is bracketed
     check("ToBoxes(Derivative(2)[g]^3) // InputForm", //
         "SuperscriptBox(RowBox({\"(\",SuperscriptBox(\"g\",\"′′\",MultilineFunction->None),\")\"}),\"3\")");
-    // the order of a partial derivative stays in the call form
+    // the orders of a partial derivative in parentheses
     check("ToBoxes(Derivative(1, 0)[g]) // InputForm", //
-        "RowBox({RowBox({\"Derivative\",\"[\",RowBox({\"1\",\",\",\"0\"}),\"]\"}),\"[\",\"g\",\"]\"})");
+        "SuperscriptBox(\"g\",TagBox(RowBox({\"(\",RowBox({\"1\",\",\",\"0\"}),\")\"}),Derivative),MultilineFunction->None)");
   }
 
   @Test

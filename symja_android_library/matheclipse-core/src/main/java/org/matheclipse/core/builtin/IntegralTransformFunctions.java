@@ -1122,18 +1122,15 @@ public final class IntegralTransformFunctions {
       if (!n.isSymbol()) {
         return F.NIL;
       }
-      // a DiscreteDelta shifts the other sequence
-      IExpr delta = deltaShift(f, n, engine);
-      if (delta.isPresent()) {
-        IExpr[] split = splitConstant(f, n);
-        return isNoInteger(delta, engine) ? F.C0
-            : F.Times(split[0], F.subst(g, n, F.Subtract(m, delta)));
+      if (f.isZero() || g.isZero()) {
+        return F.C0;
       }
-      delta = deltaShift(g, n, engine);
-      if (delta.isPresent()) {
-        IExpr[] split = splitConstant(g, n);
-        return isNoInteger(delta, engine) ? F.C0
-            : F.Times(split[0], F.subst(f, n, F.Subtract(m, delta)));
+      IExpr shifted = convolveDeltas(f, g, n, m, engine);
+      if (shifted.isNIL()) {
+        shifted = convolveDeltas(g, f, n, m, engine);
+      }
+      if (shifted.isPresent()) {
+        return shifted;
       }
       ISymbol k = F.Dummy("k");
       IExpr causalF = withoutUnitStep(f, n);
@@ -1157,6 +1154,29 @@ public final class IntegralTransformFunctions {
       }
       IExpr result = engine.evalQuiet(sum);
       return result.has(x -> x == S.Sum, true) ? F.NIL : result;
+    }
+
+    /**
+     * A <code>DiscreteDelta</code> shifts the other sequence, so a sum of them gives the sum of the
+     * shifted sequences.
+     *
+     * @return {@link F#NIL} if a term of <code>deltas</code> is no multiple of a delta
+     */
+    private static @AllowNIL IExpr convolveDeltas(IExpr deltas, IExpr sequence, IExpr n, IExpr m,
+        EvalEngine engine) {
+      final IAST terms = deltas.isPlus() ? (IAST) deltas : F.Plus(deltas);
+      final IASTAppendable result = F.PlusAlloc(terms.argSize());
+      for (IExpr term : terms) {
+        final IExpr shift = deltaShift(term, n, engine);
+        if (shift.isNIL()) {
+          return F.NIL;
+        }
+        if (!isNoInteger(shift, engine)) {
+          result.append(F.Times(splitConstant(term, n)[0],
+              F.subst(sequence, n, F.Subtract(m, shift))));
+        }
+      }
+      return result;
     }
 
     /** Whether <code>shift</code> is known to be no integer: then no term of the sum is reached. */

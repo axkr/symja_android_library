@@ -3179,11 +3179,10 @@ public class SeriesTest extends ExprEvaluatorTestCase {
   public void testSeriesMonomialArgument() {
     // the series of f(y) with y -> c*z^k, logarithms included
     check("Series(BesselK(1, 3*z), {z, 0, 3})", //
-        "1/(3*z)+3/4*(-1+2*EulerGamma-2*Log(2)+2*Log(3*z))*z+27/32*(-5/2+2*EulerGamma-2*Log(\n"
-            + "2)+2*Log(3*z))*z^3+O(z)^4");
+        "1/(3*z)+1/4*(-3+6*EulerGamma-6*Log(2)+6*Log(3)+6*Log(z))*z+1/64*(-135+108*EulerGamma-\n"
+            + "108*Log(2)+108*Log(3)+108*Log(z))*z^3+O(z)^4");
     check("Series(BesselK(0, z^3), {z, 0, 6})", //
-        "1/2*(-2*EulerGamma+2*Log(2)-2*Log(z^3))+1/8*(2-2*EulerGamma+2*Log(2)-2*Log(z^3))*z^\n"
-            + "6+O(z)^7");
+        "-EulerGamma+Log(2)-Log(z^3)+1/4*(1-EulerGamma+Log(2)-Log(z^3))*z^6+O(z)^7");
   }
 
   @Test

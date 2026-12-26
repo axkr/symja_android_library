@@ -116,4 +116,34 @@ public class PlotStyleAndShowOptionsTest extends ExprEvaluatorTestCase {
         + "Round(MinMax/@Transpose(First(Cases(g,GraphicsComplex(v_,__):>v,{0,Infinity}))),0.01)", //
         "{{-2.0,2.0},{0.0,2.0},{0.0,2.0}}");
   }
+
+  /** A list in the list of styles belongs to one curve, also if there is a single curve. */
+  @Test
+  public void testStylesPerCurveForSingleCurve() {
+    check("Cases(Plot(x^2,{x,0,2},PlotStyle->{{Green,Thickness(0.03)},Blue}), "
+        + "RGBColor(__)|Thickness(_), Infinity)", //
+        "{RGBColor(0,1,0),Thickness(0.03)}");
+    check("Cases(ListLinePlot({2,5,3},PlotStyle->{{Green,Thickness(0.03)},Blue}), "
+        + "RGBColor(__)|Thickness(_), Infinity)", //
+        "{RGBColor(0,1,0),Thickness(0.03)}");
+  }
+
+  /** The swatch of a legend has the colour of the curve. */
+  @Test
+  public void testLegendColorOfStyleList() {
+    check("Cases(Plot(x^2,{x,0,2},PlotStyle->{Thickness(0.03),Green},PlotLegends->{\"p\"}), "
+        + "LineLegend(c_,_):>c, Infinity)", //
+        "{{RGBColor(0.0,1.0,0.0)}}");
+    check("Cases(Plot({x,x^2},{x,0,2},PlotStyle->{{Thickness(0.03),Green},Blue},"
+        + "PlotLegends->{\"p\",\"q\"}), LineLegend(c_,_):>c, Infinity)", //
+        "{{RGBColor(0.0,1.0,0.0),RGBColor(0.0,0.0,1.0)}}");
+  }
+
+  /** With several curves the first label has the colour of the first curve. */
+  @Test
+  public void testLegendWithFewerLabelsThanCurves() {
+    check("Cases(Plot({x,x^2},{x,0,2},PlotStyle->{Green,Blue},PlotLegends->{\"p\"}), "
+        + "LineLegend(c_,_):>c, Infinity)", //
+        "{{RGBColor(0.0,1.0,0.0)}}");
+  }
 }

@@ -25,6 +25,7 @@ import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.NumStr;
+import org.matheclipse.core.expression.RepeatedPattern;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.EvalFlags.Flag;
 import org.matheclipse.core.interfaces.IAST;
@@ -287,7 +288,7 @@ public class ExprParser extends Scanner {
           expr = S.OptionsPattern.getEvaluator().evaluate(ast, fEngine);
           break;
         case ID.Repeated:
-          expr = S.Repeated.getEvaluator().evaluate(ast, fEngine);
+          expr = RepeatedPattern.whileParsing(ast, fEngine);
           break;
         case ID.Complex:
           // only two numbers make a complex number; HoldPattern[Complex[b__]] is a pattern

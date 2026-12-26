@@ -944,7 +944,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
 
     IASTAppendable result = graphicsOptions.graphics(labelledContent(graphicsPrimitives, plotAST));
     // System.out.println(result);
-    return GraphicsOptions.legended(result);
+    return GraphicsOptions.legended(result, graphicsOptions.getColorIndex() == 1);
   }
 
   /**

@@ -14,6 +14,7 @@ import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.NumStr;
+import org.matheclipse.core.expression.RepeatedPattern;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -1354,7 +1355,7 @@ public class AST2Expr {
           }
           break;
         case ID.Repeated:
-          expr = S.Repeated.getEvaluator().evaluate(ast, fEngine);
+          expr = RepeatedPattern.whileParsing(ast, fEngine);
           if (expr.isPresent()) {
             return expr;
           }

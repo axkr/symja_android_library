@@ -11,6 +11,8 @@ import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
+import org.matheclipse.core.expression.PatternNested;
+import org.matheclipse.core.expression.RepeatedPattern;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.form.NumberFormatter;
 import org.matheclipse.core.form.OperatorFormLayout;
@@ -26,9 +28,11 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.parser.BoxNotation;
 import org.matheclipse.core.patternmatching.RulesData;
 import org.matheclipse.parser.client.operator.ASTNodeFactory;
 import org.matheclipse.parser.client.operator.InfixOperator;
@@ -76,9 +80,13 @@ public class BoxesFunctions {
     // draws
     // the arrow itself
     private static final StandardFormOperator RULE =
-        new StandardFormOperator(Precedence.RULE, "->");
+        new StandardFormOperator(Precedence.RULE, "->", InfixOperator.RIGHT_ASSOCIATIVE);
     private static final StandardFormOperator RULE_DELAYED =
-        new StandardFormOperator(Precedence.RULEDELAYED, ":>");
+        new StandardFormOperator(Precedence.RULEDELAYED, ":>", InfixOperator.RIGHT_ASSOCIATIVE);
+    private static final StandardFormOperator APPLY =
+        new StandardFormOperator(Precedence.APPLY, "@@", InfixOperator.RIGHT_ASSOCIATIVE);
+    private static final StandardFormOperator MAP_APPLY =
+        new StandardFormOperator(Precedence.MAPAPPLY, "@@@", InfixOperator.RIGHT_ASSOCIATIVE);
 
     private static final Map<ISymbol, StandardFormOperator> OPERATOR_MAP =
         new IdentityHashMap<ISymbol, StandardFormOperator>();
@@ -90,13 +98,62 @@ public class BoxesFunctions {
     private static final Map<ISymbol, StandardFormOperator> PREFIX_OPERATOR_MAP =
         new IdentityHashMap<ISymbol, StandardFormOperator>();
 
+    /** The operators written behind their only argument: <code>a++</code>, <code>a..</code>. */
+    private static final Map<ISymbol, StandardFormOperator> POSTFIX_OPERATOR_MAP =
+        new IdentityHashMap<ISymbol, StandardFormOperator>();
+
+    static {
+      PREFIX_OPERATOR_MAP.put(S.PreIncrement,
+          new StandardFormOperator(Precedence.PREINCREMENT, "++"));
+      PREFIX_OPERATOR_MAP.put(S.PreDecrement,
+          new StandardFormOperator(Precedence.PREDECREMENT, "--"));
+      POSTFIX_OPERATOR_MAP.put(S.Increment, new StandardFormOperator(Precedence.INCREMENT, "++"));
+      POSTFIX_OPERATOR_MAP.put(S.Decrement, new StandardFormOperator(Precedence.DECREMENT, "--"));
+      POSTFIX_OPERATOR_MAP.put(S.Unset, new StandardFormOperator(Precedence.UNSET, "=."));
+      POSTFIX_OPERATOR_MAP.put(S.Function, new StandardFormOperator(Precedence.FUNCTION, "&"));
+      POSTFIX_OPERATOR_MAP.put(S.Repeated, new StandardFormOperator(Precedence.REPEATED, ".."));
+      POSTFIX_OPERATOR_MAP.put(S.RepeatedNull,
+          new StandardFormOperator(Precedence.REPEATEDNULL, "..."));
+    }
+
     private static class StandardFormOperator {
-      protected int fPrecedence;
-      protected String fOperator;
+      protected final int fPrecedence;
+      protected final String fOperator;
+      /** One of the grouping constants of {@link InfixOperator}. */
+      protected final int fGrouping;
 
       public StandardFormOperator(final int precedence, final String oper) {
+        this(precedence, oper, InfixOperator.NONE);
+      }
+
+      public StandardFormOperator(final int precedence, final String oper, final int grouping) {
         fPrecedence = precedence;
         fOperator = oper;
+        fGrouping = grouping;
+      }
+
+      /**
+       * Whether the operator writes a call with this number of arguments. An operator which groups
+       * to one side takes two of them: <code>Map(f, x, {2})</code> is not <code>f/@x/@{2}</code>.
+       */
+      boolean isWritten(final IAST f) {
+        final int argSize = f.argSize();
+        return argSize == 2 || (argSize > 2 && (fGrouping == InfixOperator.NONE
+            || f.isAST(S.PlusMinus) || f.isAST(S.MinusPlus)));
+      }
+
+      /**
+       * The precedence the argument <code>i</code> is written with: an operand which binds as
+       * tightly as the operator needs parentheses, except on the side the operator groups to.
+       * <code>(a -&gt; b) -&gt; c</code> is not <code>a -&gt; b -&gt; c</code>, and
+       * <code>(a &lt; b) &lt; c</code> is no chain of comparisons.
+       */
+      int operandPrecedence(final IAST f, final int i) {
+        if (f.argSize() == 2 && i == (fGrouping == InfixOperator.RIGHT_ASSOCIATIVE ? 2
+            : fGrouping == InfixOperator.LEFT_ASSOCIATIVE ? 1 : 0)) {
+          return fPrecedence;
+        }
+        return fPrecedence + 1;
       }
 
       /**
@@ -121,8 +178,11 @@ public class BoxesFunctions {
             // an operator as tight as a sum, like a +- b, writes a sum operand in parentheses:
             // (a + b) +- c
             row.append(standardFormRecursive(arg, fPrecedence + 1, form, engine));
+          } else if (i > 1 && i == f.argSize() && arg == S.Null
+              && f.isAST(S.CompoundExpression)) {
+            // a;b; ends with its operator
           } else {
-            row.append(standardFormRecursive(arg, fPrecedence, form, engine));
+            row.append(standardFormRecursive(arg, operandPrecedence(f, i), form, engine));
           }
           if (i < f.argSize()) {
             if (fOperator.compareTo("") != 0) {
@@ -159,7 +219,8 @@ public class BoxesFunctions {
      * be looked for here rather than by the evaluator's own up-value probe, because
      * <code>MakeBoxes</code> is HoldAllComplete and that probe is skipped for such a head.
      */
-    private static @AllowNIL IExpr upValueBoxes(IExpr expr, IExpr form, EvalEngine engine) {
+    private static @AllowNIL IExpr upValueBoxes(IExpr expr, int precedence, IExpr form,
+        EvalEngine engine) {
       // an object held as an atom (a Graph, a ByteArray, ...) carries its head like an expression
       if (engine == null || !(expr.isASTOrAssociation() || expr instanceof IDataExpr)
           || !RulesData.isUpRulesDefined()) {
@@ -182,8 +243,43 @@ public class BoxesFunctions {
           boxes = head.evalUpRules(F.binaryAST2(S.MakeBoxes, normal, form), engine);
         }
       }
+      if (boxes.isNIL() && expr.isASTOrAssociation()) {
+        return formatBoxes((IAST) expr, head, precedence, form, engine);
+      }
       return boxes;
     }
+
+    /**
+     * The boxes of what a definition <code>Format[expr_head, form] := …</code>, or one for every
+     * form, shows the expression as, in parentheses if its operator binds less tightly than
+     * <code>precedence</code>. They read back as the expression.
+     */
+    private static @AllowNIL IExpr formatBoxes(IAST expr, ISymbol head, int precedence,
+        IExpr form, EvalEngine engine) {
+      IExpr formatted = head.evalUpRules(F.binaryAST2(S.Format, expr, form), engine);
+      if (formatted.isNIL()) {
+        formatted = head.evalUpRules(F.unaryAST1(S.Format, expr), engine);
+      }
+      if (formatted.isNIL() || formatted.equals(expr)) {
+        return F.NIL;
+      }
+      final int limit = engine.getRecursionLimit();
+      final int[] depth = FORMAT_DEPTH.get();
+      if (limit > 0 && depth[0] >= limit) {
+        return F.NIL;
+      }
+      depth[0]++;
+      try {
+        return F.ternaryAST3(S.InterpretationBox,
+            standardFormRecursive(formatted, precedence, form, engine), expr,
+            F.Rule(S.Editable, S.False));
+      } finally {
+        depth[0]--;
+      }
+    }
+
+    /** The number of <code>Format</code> definitions the boxes are being made inside. */
+    private static final ThreadLocal<int[]> FORMAT_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
 
     /**
      * Boxes which a definition gave for an expression carry no operator precedence. In a product,
@@ -192,12 +288,18 @@ public class BoxesFunctions {
      */
     private static IExpr parenthesizeDefinedBoxes(IExpr boxes, int precedence) {
       IExpr core = boxes;
-      while ((core.isAST(S.FormBox) || core.isAST(S.TagBox) || core.isAST(S.StyleBox))
+      while ((core.isAST(S.FormBox) || core.isAST(S.TagBox) || core.isAST(S.StyleBox)
+          || core.isAST(S.InterpretationBox))
           && core.argSize() >= 1) {
         core = core.first();
       }
       boolean row = core.isAST(S.RowBox, 2) && core.first().isList()
           && ((IAST) core.first()).argSize() > 1;
+      if (row && core.first().argSize() == 3 && ((IAST) core.first()).arg1().equals(F.$str("("))
+          && ((IAST) core.first()).arg3().equals(F.$str(")"))) {
+        // in parentheses already
+        return boxes;
+      }
       boolean superscript = core.isAST(S.SuperscriptBox) || core.isAST(S.SubsuperscriptBox);
       if ((row && precedence >= Precedence.TIMES)
           || (superscript && precedence >= Precedence.POWER)) {
@@ -347,7 +449,7 @@ public class BoxesFunctions {
 
     private static IExpr standardFormRecursive(final IExpr expr, final int precedence,
         final IExpr form, final EvalEngine engine) {
-      IExpr boxes = upValueBoxes(expr, form, engine);
+      IExpr boxes = upValueBoxes(expr, precedence, form, engine);
       if (boxes.isPresent()) {
         return parenthesizeDefinedBoxes(boxes, precedence);
       }
@@ -448,6 +550,10 @@ public class BoxesFunctions {
         IAST function = (IAST) expr;
         if (function.size() > 0) {
           if (function.isList()) {
+            if (form == S.TraditionalForm && isMatrixOfEntries(function)) {
+              return F.RowBox(F.list(F.$str("("),
+                  F.unaryAST1(S.GridBox, gridRows(function, true, form, engine)), F.$str(")")));
+            }
             IASTAppendable list = F.ListAlloc(3);
             list.append("{");
             // {} is RowBox({"{","}"}), with no empty row in between
@@ -476,12 +582,9 @@ public class BoxesFunctions {
                     : function.isAST(S.ConjugateTranspose) ? "ConjugateTranspose" : "Conjugate"),
                 F.Rule(S.SyntaxForm, S.SuperscriptBox));
           }
-          if (function.isAST1() && function.head().isAST(S.Derivative, 2)
-              && function.arg1().isSymbol()) {
-            IExpr derivative = derivativeBox(function.head().first(), function.arg1(), form, engine);
-            if (derivative.isPresent()) {
-              return derivative;
-            }
+          if (function.isAST1() && function.head().isAST(S.Derivative)
+              && function.head().argSize() >= 1) {
+            return derivativeBox((IAST) function.head(), function.arg1(), form, engine);
           }
           if (form == S.TraditionalForm) {
             IExpr traditional = traditionalLogicBox(function, precedence, form, engine);
@@ -523,10 +626,13 @@ public class BoxesFunctions {
           if (function.isAST(S.Part) && function.argSize() >= 2) {
             return partBox(function, form, engine);
           }
+          IExpr operatorBox = operatorBox(function, precedence, form, engine);
+          if (operatorBox.isPresent()) {
+            return operatorBox;
+          }
           if (function.head().isSymbol()) {
             StandardFormOperator operator = operatorFor((ISymbol) function.head());
-            StandardFormOperator prefix =
-                operator == null ? null : PREFIX_OPERATOR_MAP.get(function.head());
+            StandardFormOperator prefix = PREFIX_OPERATOR_MAP.get(function.head());
             if (prefix != null && function.argSize() == 1) {
               // ±a: the operand of a lower precedence in parentheses
               return parenthesizeRow(
@@ -534,7 +640,7 @@ public class BoxesFunctions {
                       prefix.fPrecedence + 1, form, engine))),
                   prefix.fPrecedence, precedence);
             }
-            if (operator != null) {
+            if (operator != null && operator.isWritten(function)) {
               IASTAppendable argsList = F.ListAlloc(function.size());
               if (operator.convert(argsList, function, precedence, form, engine)) {
                 return F.RowBox(argsList);
@@ -564,11 +670,16 @@ public class BoxesFunctions {
           IASTAppendable list = F.ListAlloc(4);
           // a head which is an operator expression needs parentheses: (a+b)[c] isn't a+b[c]
           list.append(
-              standardFormRecursive(function.head(), Precedence.APPLY_HEAD, form, engine));
+              standardFormRecursive(function.head(), PART_PRECEDENCE, form, engine));
           list.append("[");
           appendArgumentRow(list, function, form, engine);
           list.append("]");
           return F.RowBox(list);
+        }
+      } else if (expr instanceof IPatternObject) {
+        IExpr pattern = patternBox((IPatternObject) expr, precedence, form, engine);
+        if (pattern.isPresent()) {
+          return pattern;
         }
       } else if (expr.isSymbol()) {
         return F.$str(expr.toString());
@@ -576,6 +687,125 @@ public class BoxesFunctions {
         return numberBox((INumber) expr, precedence, form);
       }
       return F.$str(expr.toString());
+    }
+
+    /**
+     * The pattern objects which are written with an operator: <code>a:p</code>, <code>p..</code>
+     * and <code>p...</code>.
+     *
+     * @return {@link F#NIL} for a pattern which is one word, like <code>x_</code>
+     */
+    private static @AllowNIL IExpr patternBox(IPatternObject pattern, int precedence, IExpr form,
+        EvalEngine engine) {
+      if (pattern instanceof RepeatedPattern || pattern instanceof PatternNested) {
+        IAST fullForm = pattern.toFullFormAST();
+        if (fullForm != null && fullForm.isPresent()) {
+          return standardFormRecursive(fullForm, precedence, form, engine);
+        }
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The operators which aren't plain infix operators between their arguments: the ones written
+     * behind their argument, slots, definitions with a tag, <code>x_:0</code>, a message name and
+     * a chain of different comparisons.
+     *
+     * @return {@link F#NIL} for any other function
+     */
+    private static @AllowNIL IExpr operatorBox(IAST function, int precedence, IExpr form,
+        EvalEngine engine) {
+      final IExpr head = function.head();
+      if (!head.isBuiltInSymbol()) {
+        return F.NIL;
+      }
+      final int argSize = function.argSize();
+      if (argSize == 1) {
+        IExpr arg1 = function.arg1();
+        if (head == S.Slot || head == S.SlotSequence) {
+          if ((arg1.isInteger() && !arg1.isNegative())
+              || (head == S.Slot && arg1.isString() && isName(arg1.toString()))) {
+            return F.$str((head == S.Slot ? "#" : "##") + arg1.toString());
+          }
+          return F.NIL;
+        }
+        StandardFormOperator postfix = POSTFIX_OPERATOR_MAP.get(head);
+        if (postfix != null) {
+          return parenthesizeRow(
+              F.RowBox(F.list(
+                  standardFormRecursive(arg1, postfix.fPrecedence + 1, form, engine),
+                  F.$str(postfix.fOperator))),
+              postfix.fPrecedence, precedence);
+        }
+        return F.NIL;
+      }
+      if (function.isAST(S.Apply, 4) && function.arg3().isList1()
+          && function.arg3().first().isOne()) {
+        // Apply(f, x, {1}) is what f@@@x is read as
+        IASTAppendable row = F.ListAlloc(3);
+        MAP_APPLY.convert(row, F.Apply(function.arg1(), function.arg2()), precedence, form, engine);
+        return F.RowBox(row);
+      }
+      if (argSize == 2 && head == S.Pattern && function.arg1().isSymbol()) {
+        return parenthesizeRow(F.RowBox(F.list(F.$str(function.arg1().toString()), F.$str(":"),
+            standardFormRecursive(function.arg2(), Precedence.PATTERN + 1, form, engine))),
+            Precedence.PATTERN, precedence);
+      }
+      if (argSize == 2 && head == S.Optional && function.arg1() instanceof IPatternObject) {
+        return parenthesizeRow(F.RowBox(F.list(
+            standardFormRecursive(function.arg1(), Precedence.PATTERN + 1, form, engine),
+            F.$str(":"),
+            standardFormRecursive(function.arg2(), Precedence.PATTERN + 1, form, engine))),
+            Precedence.PATTERN, precedence);
+      }
+      if (argSize == 2 && head == S.MessageName && function.arg2().isString()
+          && isName(function.arg2().toString())) {
+        return F.binaryAST2(S.StyleBox, F.RowBox(F.list(
+            standardFormRecursive(function.arg1(), PART_PRECEDENCE, form, engine), F.$str("::"),
+            F.$str(function.arg2().toString()))), F.$str("MessageName"));
+      }
+      if (argSize == 2 && head == S.Divide) {
+        return F.FractionBox(standardFormRecursive(function.arg1(), 0, form, engine),
+            standardFormRecursive(function.arg2(), 0, form, engine));
+      }
+      if ((argSize == 3 && (head == S.TagSet || head == S.TagSetDelayed))
+          || (argSize == 2 && head == S.TagUnset)) {
+        IASTAppendable row = F.ListAlloc(5);
+        row.append(standardFormRecursive(function.arg1(), Precedence.TAGSET + 1, form, engine));
+        row.append(F.$str("/:"));
+        row.append(standardFormRecursive(function.arg2(), Precedence.TAGSET + 1, form, engine));
+        row.append(F.$str(head == S.TagSet ? "=" : head == S.TagSetDelayed ? ":=" : "=."));
+        if (argSize == 3) {
+          row.append(standardFormRecursive(function.arg3(), Precedence.TAGSET, form, engine));
+        }
+        return parenthesizeRow(F.RowBox(row), Precedence.TAGSET, precedence);
+      }
+      if (head == S.Inequality && argSize >= 3 && (argSize & 1) == 1) {
+        IASTAppendable row = F.ListAlloc(argSize);
+        for (int i = 1; i <= argSize; i++) {
+          IExpr arg = function.get(i);
+          if ((i & 1) == 0) {
+            StandardFormOperator comparison =
+                traditionalComparison(arg) == null ? null : operatorFor((ISymbol) arg);
+            if (comparison == null) {
+              return F.NIL;
+            }
+            row.append(comparison.fOperator);
+          } else {
+            row.append(standardFormRecursive(arg, Precedence.LESS + 1, form, engine));
+          }
+        }
+        return parenthesizeRow(F.RowBox(row), Precedence.LESS, precedence);
+      }
+      return F.NIL;
+    }
+
+    /** Whether the text is a name: a letter, then letters and digits. */
+    private static boolean isName(String text) {
+      if (text.isEmpty() || !Character.isLetter(text.charAt(0))) {
+        return false;
+      }
+      return text.chars().allMatch(Character::isLetterOrDigit);
     }
 
     /**
@@ -716,6 +946,18 @@ public class BoxesFunctions {
           S.ArcCosh, S.ArcTanh, S.ArcCoth, S.ArcSech, S.ArcCsch};
       for (ISymbol symbol : inverse) {
         INVERSE_NAMES.put(symbol, symbol.toString().substring(3).toLowerCase(java.util.Locale.ROOT));
+      }
+    }
+
+    static {
+      for (Map.Entry<ISymbol, String> entry : TRADITIONAL_NAMES.entrySet()) {
+        BoxNotation.addTraditionalName(entry.getValue(), entry.getKey().toString());
+      }
+      for (Map.Entry<ISymbol, String> entry : LOWER_CASE_NAMES.entrySet()) {
+        BoxNotation.addTraditionalName(entry.getValue(), entry.getKey().toString());
+      }
+      for (Map.Entry<ISymbol, String> entry : INVERSE_NAMES.entrySet()) {
+        BoxNotation.addInverseName(entry.getValue(), entry.getKey().toString());
       }
     }
 
@@ -963,7 +1205,7 @@ public class BoxesFunctions {
             }
             row.append(operator);
           } else {
-            row.append(standardFormRecursive(function.get(i), Precedence.LESS, form, engine));
+            row.append(standardFormRecursive(function.get(i), Precedence.LESS + 1, form, engine));
           }
         }
         return parenthesizeRow(F.RowBox(row), Precedence.LESS, precedence);
@@ -1004,7 +1246,7 @@ public class BoxesFunctions {
           row.append(F.RowBox(
               F.list(F.$str("("), standardFormRecursive(arg, 0, form, engine), F.$str(")"))));
         } else {
-          row.append(standardFormRecursive(arg, operatorPrecedence, form, engine));
+          row.append(standardFormRecursive(arg, operatorPrecedence + 1, form, engine));
         }
       }
       return parenthesizeRow(F.RowBox(row), operatorPrecedence, precedence);
@@ -1627,6 +1869,16 @@ public class BoxesFunctions {
       return F.NIL;
     }
 
+    /** Whether the list is a rectangular matrix, with entries which are no lists themselves. */
+    private static boolean isMatrixOfEntries(IAST list) {
+      if (list.argSize() == 0 || !list.arg1().isList() || list.arg1().argSize() == 0) {
+        return false;
+      }
+      final int columns = list.arg1().argSize();
+      return list.forAll(row -> row.isList() && row.argSize() == columns
+          && ((IAST) row).forAll(x -> !x.isList()));
+    }
+
     /** A column has one cell per element, including elements which are themselves lists. */
     private static @AllowNIL IExpr columnBox(IAST ast, IExpr form, EvalEngine engine) {
       IExpr alignment = S.Left;
@@ -1767,7 +2019,8 @@ public class BoxesFunctions {
           ISymbol head = infix == null ? null : systemSymbol(operator.getFunctionName());
           if (head != null && !OPERATOR_MAP.containsKey(head)) {
             OPERATOR_MAP.put(head,
-                new StandardFormOperator(infix.getPrecedence(), infix.getOperatorString()));
+                new StandardFormOperator(infix.getPrecedence(), infix.getOperatorString(),
+                    ((InfixOperator) infix).getGrouping()));
             PREFIX_OPERATOR_MAP.put(head,
                 new StandardFormOperator(operator.getPrecedence(), operator.getOperatorString()));
           }
@@ -1784,7 +2037,8 @@ public class BoxesFunctions {
           continue;
         }
         OPERATOR_MAP.put(head,
-            new StandardFormOperator(operator.getPrecedence(), operator.getOperatorString()));
+            new StandardFormOperator(operator.getPrecedence(), operator.getOperatorString(),
+                ((InfixOperator) operator).getGrouping()));
       }
     }
 
@@ -1868,7 +2122,11 @@ public class BoxesFunctions {
      * whose <code>!</code> would otherwise carry the exponent.
      */
     private static IExpr powerBaseBox(IExpr base, IExpr form, EvalEngine engine) {
-      IExpr box = standardFormRecursive(base, Precedence.POWER, form, engine);
+      return powerBaseBox(base, Precedence.POWER, form, engine);
+    }
+
+    private static IExpr powerBaseBox(IExpr base, int precedence, IExpr form, EvalEngine engine) {
+      IExpr box = standardFormRecursive(base, precedence, form, engine);
       if (box.isAST(S.SuperscriptBox) || isSuperscriptTemplate(box)
           || base.isAST(S.Factorial, 2) || base.isAST(S.Factorial2, 2)) {
         return F.RowBox(F.list(F.$str("("), box, F.$str(")")));
@@ -1877,23 +2135,25 @@ public class BoxesFunctions {
     }
 
     /**
-     * <code>Derivative(n)(f)</code> of a function symbol as <code>f</code> with <code>n</code> prime
-     * marks, from the order <code>4</code> on with the order in parentheses.
-     *
-     * @return {@link F#NIL} for an order which is not a positive machine integer
+     * <code>Derivative(n)(f)</code> as <code>f</code> with <code>n</code> prime marks up to the
+     * order <code>3</code>, any other order and the orders of a function of several arguments in
+     * parentheses: <code>f^(1,2)</code>.
      */
-    private static @AllowNIL IExpr derivativeBox(IExpr order, IExpr f, IExpr form,
-        EvalEngine engine) {
-      int n = order.isInteger() ? order.toIntDefault() : -1;
-      if (n < 1) {
-        return F.NIL;
+    private static IExpr derivativeBox(IAST orders, IExpr f, IExpr form, EvalEngine engine) {
+      int n = orders.argSize() == 1 && orders.arg1().isInteger() ? orders.arg1().toIntDefault() : -1;
+      IExpr mark;
+      if (n >= 1 && n <= 3) {
+        mark = F.$str("′".repeat(n));
+      } else {
+        IASTAppendable row = F.ListAlloc(3);
+        row.append("(");
+        appendArgumentRow(row, orders, form, engine);
+        row.append(")");
+        mark = F.binaryAST2(S.TagBox, F.RowBox(row), S.Derivative);
       }
-      IExpr mark = n <= 3 ? F.$str("′".repeat(n))
-          : F.binaryAST2(S.TagBox,
-              F.RowBox(F.list(F.$str("("), F.$str(Integer.toString(n)), F.$str(")"))),
-              S.Derivative);
-      return F.ternaryAST3(S.SuperscriptBox, standardFormRecursive(f, Precedence.POWER, form, engine),
-          mark, F.Rule(S.MultilineFunction, S.None));
+      return F.ternaryAST3(S.SuperscriptBox,
+          powerBaseBox(f, Precedence.DERIVATIVE + 1, form, engine), mark,
+          F.Rule(S.MultilineFunction, S.None));
     }
 
     /** A template like the one of <code>Transpose(m)</code> which is set as a superscript. */
@@ -1944,21 +2204,24 @@ public class BoxesFunctions {
         int start = 2;
         if (coefficient.isMinusOne()) {
           factors.append(F.RowBox(F.list(F.$str("-"),
-              standardFormRecursive(times.arg2(), Precedence.TIMES, form, engine))));
+              standardFormRecursive(times.arg2(), minusOperandPrecedence(times.arg2()), form,
+                  engine))));
           start = 3;
         } else {
           factors.append(numberBox((INumber) coefficient, Precedence.TIMES, form));
         }
         for (int i = start; i < times.size(); i++) {
           factors.append(standardFormRecursive(times.get(i),
-              factorPrecedence(times.get(i), Precedence.TIMES), form, engine));
+              factorPrecedence(times.get(i), Precedence.TIMES, true), form, engine));
         }
         return parenthesize(riffle(factors, " "), Precedence.TIMES, precedence);
       }
       if (positive.isPresent()) {
         // -x and -(b/2) carry their sign in front, as a sum writes it between its terms
         IExpr negated = F.RowBox(
-            F.list(F.$str("-"), standardFormRecursive(positive, Precedence.TIMES, form, engine)));
+            F.list(F.$str("-"), standardFormRecursive(positive,
+                times.argSize() == 2 ? minusOperandPrecedence(positive) : Precedence.TIMES, form,
+                engine)));
         return parenthesize(negated, Precedence.TIMES, precedence);
       }
       IASTAppendable numerator = F.ListAlloc(times.size());
@@ -2086,7 +2349,7 @@ public class BoxesFunctions {
       factors.append(rational.isNegative() ? F.RowBox(F.list(F.$str("-"), fraction)) : fraction);
       for (int i = 2; i < times.size(); i++) {
         factors.append(standardFormRecursive(times.get(i),
-            factorPrecedence(times.get(i), Precedence.TIMES), form, engine));
+            factorPrecedence(times.get(i), Precedence.TIMES, true), form, engine));
       }
       return riffle(factors, " ");
     }
@@ -2102,7 +2365,10 @@ public class BoxesFunctions {
         return parenthesize(coefficientInFrontBox((IAST) positive, form, engine), Precedence.TIMES,
             Precedence.PLUS);
       }
-      return standardFormRecursive(positive, Precedence.PLUS, form, engine);
+      // a - (b + c) and a - (-b): what is subtracted is no sum and has no sign of its own
+      return standardFormRecursive(positive,
+          withoutMinus(positive).isPresent() ? Precedence.TIMES + 1 : Precedence.PLUS + 1, form,
+          engine);
     }
 
     /**
@@ -2250,7 +2516,7 @@ public class BoxesFunctions {
       IASTAppendable result = F.ListAlloc(expressions.size());
       for (int i = 1; i < expressions.size(); i++) {
         IExpr expression = expressions.get(i);
-        int factorPrecedence = factorPrecedence(expression, precedence);
+        int factorPrecedence = factorPrecedence(expression, precedence, i > 1);
         if (i == 1 && precedence == Precedence.TIMES && expression.isTimes()
             && expression.first().isMinusOne()) {
           // a held -a x is the product of -a and x, written without brackets
@@ -2261,10 +2527,22 @@ public class BoxesFunctions {
       return result;
     }
 
-    /** The precedence a factor is read at: one more than a product for a product. */
-    private static int factorPrecedence(IExpr factor, int precedence) {
-      return precedence == Precedence.TIMES && factor.isTimes() ? Precedence.TIMES + 1
-          : precedence;
+    /**
+     * The precedence a factor is read at: one more than a product for a product, and for a
+     * negative number behind another factor or a minus sign, <code>a (-3)</code>.
+     */
+    private static int factorPrecedence(IExpr factor, int precedence, boolean behind) {
+      return precedence == Precedence.TIMES
+          && (factor.isTimes() || (behind && isNegativeNumber(factor))) ? Precedence.TIMES + 1
+              : precedence;
+    }
+
+    /**
+     * The precedence of the operand of a minus sign, which binds more tightly than a product and
+     * operators like <code>⊗</code>: <code>-(a b)</code>, <code>-(-a)</code>, <code>-(a⊗b)</code>.
+     */
+    private static int minusOperandPrecedence(IExpr operand) {
+      return operand.isTimes() || operand.isNumber() ? Precedence.TIMES + 1 : Precedence.PREMINUS;
     }
 
     private static @AllowNIL IExpr plusBox(IAST plus, int precedence, IExpr form, EvalEngine engine) {
@@ -2283,7 +2561,8 @@ public class BoxesFunctions {
           row.append(F.$str("+"));
         }
         row.append(negative ? positiveTermBox(term, positive, form, engine)
-            : standardFormRecursive(term, Precedence.PLUS, form, engine));
+            : standardFormRecursive(term, i > 1 ? Precedence.PLUS + 1 : Precedence.PLUS, form,
+                engine));
       }
       return parenthesize(F.RowBox(row), Precedence.PLUS, precedence);
     }
@@ -2413,6 +2692,7 @@ public class BoxesFunctions {
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.HOLDALLCOMPLETE);
+      OPERATOR_MAP.put(S.Apply, APPLY);
       OPERATOR_MAP.put(S.Rule, RULE);
       OPERATOR_MAP.put(S.RuleDelayed, RULE_DELAYED);
       super.setUp(newSymbol);

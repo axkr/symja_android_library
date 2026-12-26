@@ -5,6 +5,8 @@ import java.io.Externalizable;
 import java.io.IOException;
 import java.io.ObjectInput;
 import java.io.ObjectOutput;
+import java.math.BigInteger;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -1217,6 +1219,18 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     return engine.evaluate(F.Times(factor, sum));
   }
 
+  /** The indices from <code>start</code> on of the elements which aren't <code>0</code>. */
+  private static int[] nonZeroIndices(IExpr[] values, int start) {
+    int[] indices = new int[values.length];
+    int size = 0;
+    for (int i = start; i < values.length; i++) {
+      if (!values[i].isZero()) {
+        indices[size++] = i;
+      }
+    }
+    return Arrays.copyOf(indices, size);
+  }
+
   /**
    * The series of <code>value0*Exp(factor*(this-c0))</code>, where <code>c0</code> is the
    * constant term of this series. The coefficients of <code>f = Exp(h)</code> follow from
@@ -1254,18 +1268,21 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       IExpr c = coefficient(j);
       scaledH[j] = c.isZero() ? F.C0 : engine.evaluate(F.Times(factorial, factor, c));
     }
+    final int[] nonZeroH = nonZeroIndices(scaledH, 1);
+    // Binomial(k-1,j-1) for each j with a term in the exponent
+    final IInteger[] binomials = new IInteger[nonZeroH.length];
     final IExpr[] scaledF = new IExpr[truncate];
     scaledF[0] = F.C1;
     for (int k = 1; k < truncate; k++) {
       engine.checkTimeLimit();
-      IASTAppendable sum = F.PlusAlloc(k);
-      IInteger binomial = F.C1;
-      for (int j = 1; j <= k; j++) {
-        if (!scaledH[j].isZero() && !scaledF[k - j].isZero()) {
-          sum.append(F.Times(binomial, scaledH[j], scaledF[k - j]));
+      IASTAppendable sum = F.PlusAlloc(Math.min(k, nonZeroH.length));
+      for (int i = 0; i < nonZeroH.length && nonZeroH[i] <= k; i++) {
+        final int j = nonZeroH[i];
+        // Binomial(k-1,j-1) from Binomial(k-2,j-1)
+        binomials[i] = j == k ? F.C1 : binomials[i].multiply(k - 1).div(k - j);
+        if (!scaledF[k - j].isZero()) {
+          sum.append(F.Times(binomials[i], scaledH[j], scaledF[k - j]));
         }
-        // Binomial(k-1,j) from Binomial(k-1,j-1)
-        binomial = binomial.multiply(k - j).div(j);
       }
       IExpr value = engine.evaluate(sum.oneIdentity0());
       scaledF[k] = value.isNumber() ? value : engine.evaluate(F.Expand(value));
@@ -1862,6 +1879,10 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
     } else if (function.isLog() && function.first().equals(x) && x0.isZero() && n >= 0) {
       result = new ASTSeriesData(x, x0, F.list(function), 0, n + 1, 1);
+    } else if (function.isLog() && x0.isZero() && n >= 0
+        && (quotient = logarithmOfMonomial(function.first(), x, engine)).isPresent()) {
+      // Log(2*Sqrt(x)) is the constant term Log(2)+Log(x)/2
+      result = new ASTSeriesData(x, x0, F.list(quotient), 0, n + 1, 1);
     } else if (function.isAST(S.Sum, 3) && n >= 0) {
       // the terms vanish to an order growing with the index: only finitely many are needed
       result = IndexedSumSeries.sumSeries((IAST) function, x, x0, n, direction, engine);
@@ -2580,8 +2601,8 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
 
   /**
    * The series of <code>CosIntegral(g)</code>, <code>CoshIntegral(g)</code>,
-   * <code>ExpIntegralEi(g)</code>, <code>Gamma(-m, g)</code> and <code>BesselY(m, g)</code> at a
-   * point where <code>g</code> vanishes, and of <code>LogIntegral(g)</code> where <code>g</code> is
+   * <code>ExpIntegralEi(g)</code>, <code>Gamma(-m, g)</code>, <code>BesselY(m, g)</code> and
+   * <code>BesselK(m, g)</code> at a point where <code>g</code> vanishes, and of <code>LogIntegral(g)</code> where <code>g</code> is
    * <code>1</code>. They have a logarithm of the argument:
    *
    * <pre>
@@ -2601,7 +2622,8 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     final int m = function.isAST2() ? function.first().toIntDefault() : Config.INVALID_INT;
     final boolean gamma = function.isAST(S.Gamma, 3) && m <= 0 && m > -1000 && F.isPresent(m);
     final boolean besselY = function.isAST(S.BesselY, 3) && m < 1000 && m > -1000;
-    if (!cos && !cosh && !ei && !gamma && !besselY) {
+    final boolean besselK = function.isAST(S.BesselK, 3) && m < 1000 && m > -1000;
+    if (!cos && !cosh && !ei && !gamma && !besselY && !besselK) {
       return null;
     }
     final IExpr g = li ? engine.evaluate(F.Log(function.arg1())) : function.last();
@@ -2621,8 +2643,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           engine);
     }
     final IASTAppendable sum = F.PlusAlloc(terms + 4);
-    if (besselY) {
-      besselYTerms(m, g, terms, sum);
+    if (besselY || besselK) {
+      if (besselK) {
+        besselKTerms(Math.abs(m), g, terms, sum);
+      } else {
+        besselYTerms(m, g, terms, sum);
+      }
       return togetherLogarithmicCoefficients(
           seriesDataRecursive(engine.evaluate(sum), x, x0, n, direction, engine), engine);
     }
@@ -2742,6 +2768,32 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
   }
 
   /**
+   * <code>Log(c*x^r)</code> with a root of <code>x</code> as <code>Log(c)+r*Log(x)</code>, which
+   * holds in the complex plane for a positive <code>c</code> and <code>-1 &lt; r &lt; 1</code>.
+   *
+   * @return {@link F#NIL} for any other argument
+   */
+  private static @AllowNIL IExpr logarithmOfMonomial(IExpr arg, IExpr x, EvalEngine engine) {
+    IExpr c = F.C1;
+    IExpr power = arg;
+    if (arg.isTimes()) {
+      final IAST factors = (IAST) arg;
+      final int position = factors.indexOf(factor -> !factor.isFree(x));
+      if (position <= 0) {
+        return F.NIL;
+      }
+      power = factors.get(position);
+      c = factors.removeAtCopy(position).oneIdentity1();
+    }
+    final IExpr r = power.isPower() && power.base().equals(x) ? power.exponent() : F.NIL;
+    if (!r.isFraction() || r.greater(F.C1).isTrue() || !r.greater(F.CN1).isTrue() || !c.isFree(x)
+        || !(c.isOne() || c.isPositiveResult())) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.Plus(F.Log(c), F.Times(r, F.Log(x))));
+  }
+
+  /**
    * Append the terms of <code>BesselY(m, g)</code> up to the power <code>g^n</code> (DLMF 10.8.1).
    */
   private static void besselYTerms(int m, IExpr g, int n, IASTAppendable sum) {
@@ -2758,6 +2810,26 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           F.Power(half, F.ZZ(2 * k + order)),
           F.Subtract(F.Times(F.C2, F.Subtract(F.Log(g), F.Log(F.C2))),
               F.Plus(F.PolyGamma(F.C0, F.ZZ(k + 1)), F.PolyGamma(F.C0, F.ZZ(k + order + 1))))));
+    }
+  }
+
+  /**
+   * Append the terms of <code>BesselK(m, g)</code> for <code>m &gt;= 0</code> up to the power
+   * <code>g^n</code> (DLMF 10.31.1).
+   */
+  private static void besselKTerms(int m, IExpr g, int n, IASTAppendable sum) {
+    final IExpr half = F.Times(F.C1D2, g);
+    for (int k = 0; k < m && 2 * k - m <= n; k++) {
+      sum.append(F.Times((k & 1) == 0 ? F.C1D2 : F.CN1D2, F.Factorial(F.ZZ(m - k - 1)),
+          F.Power(F.Factorial(F.ZZ(k)), F.CN1), F.Power(half, F.ZZ(2 * k - m))));
+    }
+    for (int k = 0; 2 * k + m <= n; k++) {
+      sum.append(F.Times((m & 1) == 0 ? F.C1D2 : F.CN1D2,
+          F.Power(F.Times(F.Factorial(F.ZZ(k)), F.Factorial(F.ZZ(k + m))), F.CN1),
+          F.Power(half, F.ZZ(2 * k + m)),
+          F.Subtract(
+              F.Plus(F.PolyGamma(F.C0, F.ZZ(k + 1)), F.PolyGamma(F.C0, F.ZZ(k + m + 1))),
+              F.Times(F.C2, F.Subtract(F.Log(g), F.Log(F.C2))))));
     }
   }
 
@@ -4149,6 +4221,47 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
   }
 
   /**
+   * The composition with a single term <code>c*x^(k/d)</code>, a rational <code>c</code> and
+   * <code>k &gt; 0</code>: the coefficients move to the multiples of <code>k</code>.
+   *
+   * @param term the inner series without its constant term
+   * @param truncate the result is truncated at this order or a lower one
+   * @return <code>null</code> if <code>term</code> has another form
+   */
+  private ASTSeriesData composeMonomial(ASTSeriesData term, int truncate, EvalEngine engine) {
+    final int k = term.minExponent;
+    if (puiseuxDenominator != 1 || k <= 0 || term.coefficientMap.size() != 1
+        || !term.coefficient(k).isRational()) {
+      return null;
+    }
+    final IExpr c = term.coefficient(k);
+    // (c*x^k+O(x)^t)^n == c^n*x^(n*k)+O(x)^((n-1)*k+t)
+    long order = truncate;
+    for (int n = minExponent; n < exponentBound; n++) {
+      final IExpr coefficient = coefficient(n);
+      if (coefficient instanceof ASTSeriesData) {
+        return null;
+      }
+      if (n != 0 && !coefficient.isZero()) {
+        order = Math.min(order, (n - 1L) * k + term.truncateOrder);
+      }
+    }
+    if (order < Integer.MIN_VALUE || (long) minExponent * k < Integer.MIN_VALUE) {
+      return null;
+    }
+    ASTSeriesData series = new ASTSeriesData(term.expansionVariable, term.expansionPoint, 0,
+        (int) order, term.puiseuxDenominator);
+    for (int n = minExponent; n < exponentBound && (long) n * k < order; n++) {
+      final IExpr coefficient = coefficient(n);
+      if (!coefficient.isZero()) {
+        series.setCoeff(n * k, c.isOne() ? coefficient
+            : engine.evaluate(F.Times(coefficient, F.Power(c, F.ZZ(n)))));
+      }
+    }
+    return series;
+  }
+
+  /**
    * The composition of this series with <code>series2</code>, whose sum starts with the order
    * <code>truncate</code>: every term <code>c*(series2-x0)^p</code> lowers it to its own order.
    *
@@ -4170,6 +4283,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       x0Term = series2;
     } else {
       x0Term = series2.subtract(expansionPoint);
+    }
+    if (argument == null) {
+      ASTSeriesData monomialSeries = composeMonomial(x0Term, truncate, engine);
+      if (monomialSeries != null) {
+        return monomialSeries;
+      }
     }
     for (int n = minExponent; n < exponentBound; n++) {
       IExpr temp = substitutedCoefficient(coefficient(n), argument, engine);
@@ -5685,21 +5804,24 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
 
     // the normalized coefficients a(j)/a(0) of the series, computed once
     IExpr[] normalized = new IExpr[numTerms];
+    normalized[0] = F.C1;
     for (int j = 1; j < numTerms; j++) {
       IExpr coeff = getCoeffSafe(actualNMin + j);
       normalized[j] = coeff.isZero() ? F.C0
           : engine.evaluate(together ? F.Together(F.Divide(coeff, cMin)) : F.Divide(coeff, cMin));
     }
-    final IExpr exponent = p;
+    final int[] nonZero = nonZeroIndices(normalized, 1);
     for (int k = 1; k < numTerms; k++) {
-      final int order = k;
       // the terms are collected and added up once
-      IExpr ck = F.intSum(j -> normalized[j].isZero() //
-          ? F.C0
-          : F.Times(F.Subtract(F.Times(exponent, F.ZZ(j)), F.ZZ(order - j)), normalized[j],
-              c[order - j]),
-          1, k, false);
-      c[k] = engine.evaluate(F.Divide(ck, F.ZZ(k)));
+      IASTAppendable ck = F.PlusAlloc(Math.min(k, nonZero.length));
+      for (int i = 0; i < nonZero.length && nonZero[i] <= k; i++) {
+        final int j = nonZero[i];
+        if (!c[k - j].isZero()) {
+          ck.append(F.Times(p.multiply(F.ZZ(j)).subtract(F.ZZ(k - j)), normalized[j], c[k - j]));
+        }
+      }
+      c[k] = ck.argSize() == 0 ? F.C0
+          : engine.evaluate(F.Divide(engine.evaluate(ck.oneIdentity0()), F.ZZ(k)));
       if (together && !c[k].isNumber()) {
         c[k] = engine.evaluate(F.Together(c[k]));
       } else if (!c[k].isNumber()) {
@@ -6332,11 +6454,97 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     return 7;
   }
 
+  /** From this number of coefficients on a product of rational series is computed in integers. */
+  private static final int RATIONAL_PRODUCT_SIZE = 16;
+
+  /**
+   * Set the coefficients of the product of two series with rational coefficients in
+   * <code>product</code>. The coefficients of a factor are brought to a common denominator: the sums
+   * are sums of integers, and each coefficient of the product is reduced once.
+   *
+   * @param scaleA the factor of the exponents of <code>a</code> in the product
+   * @param scaleB the factor of the exponents of <code>b</code> in the product
+   * @return <code>false</code> if a coefficient isn't rational or the series are short
+   */
+  private static boolean rationalProduct(ASTSeriesData a, int scaleA, ASTSeriesData b, int scaleB,
+      ASTSeriesData product) {
+    if (Math.min(a.coefficientMap.size(), b.coefficientMap.size()) < RATIONAL_PRODUCT_SIZE) {
+      return false;
+    }
+    final BigInteger[] numeratorsA = new BigInteger[a.exponentBound - a.minExponent];
+    final BigInteger denominatorA = a.commonDenominator(numeratorsA);
+    if (denominatorA == null) {
+      return false;
+    }
+    final BigInteger[] numeratorsB = new BigInteger[b.exponentBound - b.minExponent];
+    final BigInteger denominatorB = b.commonDenominator(numeratorsB);
+    if (denominatorB == null) {
+      return false;
+    }
+    final EvalEngine engine = EvalEngine.get();
+    final int start = a.minExponent * scaleA + b.minExponent * scaleB;
+    final BigInteger[] sums = new BigInteger[Math.max(0, product.truncateOrder - start)];
+    for (int i = 0; i < numeratorsA.length; i++) {
+      if (numeratorsA[i] == null) {
+        continue;
+      }
+      engine.checkTimeLimit();
+      for (int j = 0; j < numeratorsB.length; j++) {
+        final int index = i * scaleA + j * scaleB;
+        if (index >= sums.length) {
+          break;
+        }
+        if (numeratorsB[j] != null) {
+          final BigInteger term = numeratorsA[i].multiply(numeratorsB[j]);
+          sums[index] = sums[index] == null ? term : sums[index].add(term);
+        }
+      }
+    }
+    final BigInteger denominator = denominatorA.multiply(denominatorB);
+    for (int i = 0; i < sums.length; i++) {
+      if (sums[i] != null && sums[i].signum() != 0) {
+        engine.checkTimeLimit();
+        product.setCoeff(start + i, F.QQ(sums[i], denominator).normalize());
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The least common denominator of the coefficients.
+   *
+   * @param numerators set to the numerators over the common denominator, <code>null</code> for
+   *        <code>0</code>
+   * @return <code>null</code> if a coefficient isn't rational
+   */
+  private BigInteger commonDenominator(BigInteger[] numerators) {
+    BigInteger denominator = BigInteger.ONE;
+    for (int i = 0; i < numerators.length; i++) {
+      final IExpr coefficient = coefficient(minExponent + i);
+      if (!coefficient.isRational()) {
+        return null;
+      }
+      final BigInteger d = ((IRational) coefficient).toBigDenominator();
+      denominator = denominator.multiply(d.divide(denominator.gcd(d)));
+    }
+    for (int i = 0; i < numerators.length; i++) {
+      final IRational coefficient = (IRational) coefficient(minExponent + i);
+      if (!coefficient.isZero()) {
+        numerators[i] =
+            coefficient.toBigNumerator().multiply(denominator.divide(coefficient.toBigDenominator()));
+      }
+    }
+    return denominator;
+  }
+
   public ASTSeriesData sqrPS() {
     int newPower = truncateOrder + minExponent;
     int minSize = minExponent + minExponent;
     ASTSeriesData series =
         new ASTSeriesData(expansionVariable, expansionPoint, minSize, newPower, puiseuxDenominator);
+    if (rationalProduct(this, 1, this, 1, series)) {
+      return series;
+    }
     for (int n = minSize; n < newPower; n++) {
       IASTAppendable sum = F.PlusAlloc(n - minSize + 1);
       for (int k = this.minExponent; k < this.exponentBound; k++) {
@@ -6521,6 +6729,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     ASTSeriesData series =
         new ASTSeriesData(expansionVariable, expansionPoint, minSize, newPower, newDenominator);
 
+    if (rationalProduct(this, scaleA, b, scaleB, series)) {
+      return series;
+    }
     for (int n = minSize; n < newPower; n++) {
       IASTAppendable sum = F.PlusAlloc(n - minSize + 1);
       for (int k = this.minExponent; k < this.exponentBound; k++) {

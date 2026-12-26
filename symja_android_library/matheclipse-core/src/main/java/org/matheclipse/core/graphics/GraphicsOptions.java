@@ -1282,22 +1282,23 @@ public class GraphicsOptions {
   private static RGBColor userStyleColor(int functionColorNumber, IExpr plotStyle) {
     if (plotStyle != null && plotStyle.isPresent()
         && (!plotStyle.isList() || plotStyle.argSize() > 0)) {
-      IExpr temp = getPlotStyle(plotStyle, functionColorNumber);
-      if (temp.isASTSizeGE(S.Directive, 2)) {
-        IAST directive = (IAST) temp;
-        for (int j = 1; j < directive.size(); j++) {
-          temp = directive.get(j);
-          RGBColor color = Convert.toAWTColor(temp);
-          if (color != null)
-            return color;
-        }
-      } else {
-        RGBColor color = Convert.toAWTColor(temp);
-        if (color != null)
-          return color;
-      }
+      return styleColor(getPlotStyle(plotStyle, functionColorNumber));
     }
     return null;
+  }
+
+  /** The last colour among the parts of a style, as the curve is drawn, or null. */
+  private static RGBColor styleColor(IExpr style) {
+    List<IExpr> parts = new ArrayList<IExpr>();
+    flattenStyle(style, parts);
+    RGBColor result = null;
+    for (IExpr part : parts) {
+      RGBColor color = Convert.toAWTColor(part);
+      if (color != null) {
+        result = color;
+      }
+    }
+    return result;
   }
 
   public static IAST plotStyleColorExpr(int functionColorNumber, IAST plotStyle) {
@@ -1494,10 +1495,12 @@ public class GraphicsOptions {
   /**
    * The <code>PlotStyle</code> entry of curve number <code>index</code>, counted from zero, of
    * <code>curveCount</code> curves. A list gives one entry per curve, read round and round - but
-   * for a single curve the whole list is its style.
+   * for a single curve the whole list is its style, unless an entry is a list itself:
+   * <code>{{Red,Thick},Blue}</code> is a list of styles for several curves.
    */
   public static IExpr curvePlotStyle(IExpr plotStyleOption, int index, int curveCount) {
-    if (curveCount == 1 && plotStyleOption.isList() && plotStyleOption.argSize() > 1) {
+    if (curveCount == 1 && plotStyleOption.isList() && plotStyleOption.argSize() > 1
+        && !((IAST) plotStyleOption).exists(style -> style.isList())) {
       return plotStyleOption;
     }
     return getPlotStyle(plotStyleOption, index);
@@ -3231,6 +3234,14 @@ public class GraphicsOptions {
    * a <code>Graphics3D</code>.
    */
   public static IAST legended(IAST graphics) {
+    return legended(graphics, false);
+  }
+
+  /**
+   * @param singleCurve whether the plot has only one curve, so that a list of styles is the style of
+   *        this curve
+   */
+  public static IAST legended(IAST graphics, boolean singleCurve) {
     if (graphics.argSize() < 1) {
       return graphics;
     }
@@ -3291,7 +3302,7 @@ public class GraphicsOptions {
         addToMethod(cleaned, entries);
       }
     }
-    IExpr legend = toLegend(legendSpec, plotStyle, joined.isTrue());
+    IExpr legend = toLegend(legendSpec, plotStyle, joined.isTrue(), singleCurve);
     return legend.isPresent() ? F.binaryAST2(S.Legended, cleaned, legend) : cleaned;
   }
 
@@ -3299,21 +3310,26 @@ public class GraphicsOptions {
    * The legend for a <code>PlotLegends</code> setting, or {@link F#NIL} when it asks for no legend
    * Symja draws.
    */
-  private static IExpr toLegend(IExpr spec, IExpr plotStyle, boolean joined) {
+  private static IExpr toLegend(IExpr spec, IExpr plotStyle, boolean joined,
+      boolean singleCurve) {
     if (spec.isNIL() || spec.isNone() || spec.isFalse() || spec.isTrue() || spec == S.Automatic) {
       return F.NIL;
     }
     if (spec.isAST(S.Placed) && spec.argSize() >= 1) {
       // a placement the caller asked for is kept, around the legend it places
-      IExpr inner = toLegend(spec.first(), plotStyle, joined);
+      IExpr inner = toLegend(spec.first(), plotStyle, joined, singleCurve);
       return inner.isPresent() ? ((IAST) spec).setAtCopy(1, bareLegend(inner)) : F.NIL;
     }
     IExpr legend;
     if (spec.isList() && spec.argSize() > 0) {
       IAST labels = (IAST) spec;
-      IAST style = plotStyle.isPresent() && !plotStyle.isNone()
-          ? (plotStyle.isList() ? (IAST) plotStyle : F.list(plotStyle))
-          : F.CEmptyList;
+      IAST style = F.CEmptyList;
+      if (plotStyle.isPresent() && !plotStyle.isNone()) {
+        // the whole list may be the style of a single curve; several labels take one entry each
+        final boolean wholeList = singleCurve && labels.argSize() == 1
+            && curvePlotStyle(plotStyle, 0, 1).equals(plotStyle);
+        style = plotStyle.isList() && !wholeList ? (IAST) plotStyle : F.list(plotStyle);
+      }
       IASTAppendable colors = F.ListAlloc(labels.argSize());
       for (int i = 0; i < labels.argSize(); i++) {
         colors.append(plotStyleColorExpr(i, style));

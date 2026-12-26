@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -131,6 +132,25 @@ public final class BoxNotation {
   /** Escapes nested deeper than this have no reading; the text is input of a user. */
   private static final int MAX_DEPTH = 64;
 
+  /** The names <code>TraditionalForm</code> writes in lower case: <code>sin</code> is Sin. */
+  private static final Map<String, String> TRADITIONAL_NAMES = new ConcurrentHashMap<>();
+
+  /** The names which <code>sin^-1</code> is written with: <code>sin</code> is ArcSin. */
+  private static final Map<String, String> INVERSE_NAMES = new ConcurrentHashMap<>();
+
+  /** Let the boxes of <code>TraditionalForm</code> read the call <code>written(x)</code>. */
+  public static void addTraditionalName(String written, String name) {
+    TRADITIONAL_NAMES.put(written, name);
+  }
+
+  /** Let the boxes of <code>TraditionalForm</code> read the call <code>written^-1(x)</code>. */
+  public static void addInverseName(String written, String name) {
+    INVERSE_NAMES.put(written, name);
+  }
+
+  /** Whether the boxes are read as <code>TraditionalForm</code>, where f(x) is a call. */
+  private boolean traditional = false;
+
   private BoxNotation(SourceParser parser) {
     this.parser = parser;
   }
@@ -177,11 +197,129 @@ public final class BoxNotation {
    * @return <code>null</code> if the boxes have no reading
    */
   public static IExpr toExpression(IExpr boxes, SourceParser parser) {
+    return toExpression(boxes, false, parser);
+  }
+
+  /**
+   * The expression which <code>boxes</code> are the typeset form of.
+   *
+   * @param traditional whether the boxes are written in <code>TraditionalForm</code>
+   * @return <code>null</code> if the boxes have no reading
+   */
+  public static IExpr toExpression(IExpr boxes, boolean traditional, SourceParser parser) {
     try {
-      return new BoxNotation(parser).expression(boxes);
+      BoxNotation notation = new BoxNotation(parser);
+      notation.traditional = traditional;
+      return notation.expression(boxes);
     } catch (Unreadable | SyntaxError e) {
       return null;
     }
+  }
+
+  /**
+   * The text of an input in <code>TraditionalForm</code> as input source: a name directly followed
+   * by an opening parenthesis is a call, <code>sin(x)</code> is <code>Sin[x]</code>, while
+   * <code>a (b+c)</code> with a space stays a product. So are <code>f'(x)</code> and
+   * <code>f(x)(y)</code>. Comments are kept as they are.
+   */
+  public static String traditionalSource(String text) {
+    StringBuilder buf = new StringBuilder(text.length());
+    // the closing bracket of every open parenthesis
+    StringBuilder closing = new StringBuilder();
+    int i = 0;
+    while (i < text.length()) {
+      char ch = text.charAt(i);
+      if (ch == '"') {
+        int end = stringEnd(text, i);
+        buf.append(text, i, end);
+        i = end;
+        continue;
+      }
+      if (Character.isLetter(ch) || ch == '$') {
+        int end = i + 1;
+        while (end < text.length() && (Character.isLetterOrDigit(text.charAt(end))
+            || text.charAt(end) == '$' || text.charAt(end) == '`')) {
+          end++;
+        }
+        String name = text.substring(i, end);
+        int open = callParenthesis(text, end);
+        if (open >= 0) {
+          buf.append(TRADITIONAL_NAMES.getOrDefault(name, name)).append(text, end, open)
+              .append('[');
+          closing.append(']');
+          i = open + 1;
+        } else {
+          buf.append(codeText(name));
+          i = end;
+        }
+        continue;
+      }
+      if (text.startsWith("(*", i)) {
+        int end = commentEnd(text, i);
+        buf.append(text, i, end);
+        i = end;
+        continue;
+      }
+      if (ch == '(') {
+        closing.append(')');
+        buf.append(ch);
+      } else if (ch == ')' && closing.length() > 0) {
+        char bracket = closing.charAt(closing.length() - 1);
+        buf.append(bracket);
+        closing.setLength(closing.length() - 1);
+        int open = bracket == ']' ? callParenthesis(text, i + 1) : -1;
+        if (open >= 0) {
+          // the value of a call is called: f(x)(y)
+          buf.append(text, i + 1, open).append('[');
+          closing.append(']');
+          i = open;
+        }
+      } else {
+        buf.append(codeText(String.valueOf(ch)));
+      }
+      i++;
+    }
+    return buf.toString();
+  }
+
+  /**
+   * The index of the parenthesis which calls the function ending in front of <code>from</code>:
+   * only the marks of a derivative and comments may stand between them.
+   *
+   * @return <code>-1</code> if the function isn't called
+   */
+  private static int callParenthesis(String text, int from) {
+    int i = from;
+    while (i < text.length()) {
+      if (text.startsWith("(*", i)) {
+        i = commentEnd(text, i);
+      } else if (text.charAt(i) == '\'') {
+        i++;
+      } else {
+        return text.charAt(i) == '(' ? i : -1;
+      }
+    }
+    return -1;
+  }
+
+  /** The index behind the comment which starts at <code>start</code>; comments may be nested. */
+  private static int commentEnd(String text, int start) {
+    int level = 0;
+    int i = start;
+    while (i < text.length()) {
+      if (text.startsWith("(*", i)) {
+        level++;
+        i += 2;
+      } else if (text.startsWith("*)", i)) {
+        i += 2;
+        if (--level == 0) {
+          return i;
+        }
+      } else {
+        i++;
+      }
+    }
+    return i;
   }
 
   /**
@@ -837,6 +975,7 @@ public final class BoxNotation {
       if (arguments.size() == 2) {
         if (isSymbol(arguments.get(1), "StandardForm")
             || isSymbol(arguments.get(1), "TraditionalForm")) {
+          traditional = isSymbol(arguments.get(1), "TraditionalForm");
           return expression(arguments.get(0));
         }
         throw new Unreadable();
@@ -1026,7 +1165,8 @@ public final class BoxNotation {
     switch (head) {
       case "fractionbox":
         if (size == 2) {
-          return "(" + source(args.get(0)) + ")/(" + source(args.get(1)) + ")";
+          // in parentheses as a whole: the box is one operand of the operator beside it
+          return "((" + source(args.get(0)) + ")/(" + source(args.get(1)) + "))";
         }
         break;
       case "superscriptbox":
@@ -1041,8 +1181,8 @@ public final class BoxNotation {
         break;
       case "subsuperscriptbox":
         if (size == 3) {
-          return "(Subscript[" + source(args.get(0)) + ", " + source(args.get(1)) + "])^("
-              + source(args.get(2)) + ")";
+          return "((Subscript[" + source(args.get(0)) + ", " + source(args.get(1)) + "])^("
+              + source(args.get(2)) + "))";
         }
         break;
       case "overscriptbox":
@@ -1092,10 +1232,22 @@ public final class BoxNotation {
           return source(args.get(0));
         }
         break;
+      case "formbox":
+        if (size >= 1) {
+          final boolean outer = traditional;
+          if (size >= 2) {
+            traditional = isSymbol(args.get(1), "TraditionalForm");
+          }
+          try {
+            return source(args.get(0));
+          } finally {
+            traditional = outer;
+          }
+        }
+        break;
       case "stylebox":
       case "framebox":
       case "adjustmentbox":
-      case "formbox":
         if (size >= 1) {
           return source(args.get(0));
         }
@@ -1166,11 +1318,11 @@ public final class BoxNotation {
   private String superscriptSource(IExpr baseBox, IExpr scriptBox) {
     int primes = primeMarks(scriptBox);
     if (primes > 0) {
-      StringBuilder buf = new StringBuilder(source(baseBox));
+      StringBuilder buf = new StringBuilder("(").append(source(baseBox));
       for (int i = 0; i < primes; i++) {
         buf.append('\'');
       }
-      return buf.toString();
+      return buf.append(')').toString();
     }
     String base = source(baseBox);
     String orders = derivativeOrders(scriptBox);
@@ -1189,7 +1341,7 @@ public final class BoxNotation {
       // a script which is no expression - the charge of an ion - is kept as it is drawn
       return "Superscript[" + base + ", " + quoted(script) + "]";
     }
-    return "(" + base + ")^(" + script + ")";
+    return "((" + base + ")^(" + script + "))";
   }
 
   private String subscriptSource(IExpr baseBox, IExpr scriptBox) {
@@ -1363,11 +1515,47 @@ public final class BoxNotation {
     return part.isString() && part.toString().equals(text);
   }
 
+  /** Whether the character may be a part of an operator of several characters. */
+  private static boolean isOperatorCharacter(char ch) {
+    return "+-*/=<>!&|.:;@~?^".indexOf(ch) >= 0;
+  }
+
+  /**
+   * The operators of several characters which contain one of the characters the linear syntax reads
+   * as a piece of its own, see {@link #PUNCTUATION}.
+   */
+  private static final String[] SPLIT_OPERATORS = {"===", "=!=", "==", "!=", "<=", ">=", ":=",
+      "^:=", "^=", "=.", "+=", "-=", "*=", "/=", "//=", "++", "--", "**", "->", "|->", "<->", "/;",
+      "/:", "/.", "//.", "/@", "//@", "//", "/*", "@*"};
+
+  private static boolean isOperatorText(String text) {
+    return !text.isEmpty() && text.chars().allMatch(ch -> isOperatorCharacter((char) ch));
+  }
+
+  /** Whether the pieces of one row up to here are an operator, or the beginning of one. */
+  private static boolean startsSplitOperator(String text) {
+    for (String operator : SPLIT_OPERATORS) {
+      if (operator.startsWith(text)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Append a piece of source behind another one. Two pieces which would run together into one
    * name are a product.
    */
   private static void juxtapose(StringBuilder result, String piece) {
+    if (piece.length() > 0 && result.length() > 0) {
+      char last = result.charAt(result.length() - 1);
+      char first = piece.charAt(0);
+      if (isOperatorCharacter(first) && (isOperatorCharacter(last)
+          || (first == '.' && Character.isDigit(last)))) {
+        // two operators beside each other are no longer one: u! = b is not u != b
+        result.append(' ');
+      }
+    }
     boolean pieceStartsWithLetter = piece.length() > 0 && Character.isLetter(piece.charAt(0));
     boolean runHasLetter = false;
     for (int i = result.length() - 1; i >= 0; i--) {
@@ -1588,12 +1776,65 @@ public final class BoxNotation {
     return arguments;
   }
 
+  /** Whether the script is <code>-1</code>, the mark of an inverse function. */
+  private static boolean isInverseMark(IExpr script) {
+    return script.isAST(S.RowBox, 2) && script.first().isList2()
+        && isText(script.first().first(), "-") && isText(script.first().second(), "1")
+        || isText(script, "-1");
+  }
+
+  /**
+   * Whether the superscript box is an inverse function with a name of its own, like
+   * <code>sin^-1</code>; <code>log^-1(x)</code> is a power.
+   */
+  private static boolean isInverseFunction(IExpr superscript) {
+    return isInverseMark(superscript.second()) && superscript.first().isString()
+        && INVERSE_NAMES.containsKey(superscript.first().toString().trim());
+  }
+
+  /**
+   * The source of the function which a part in front of parentheses calls in
+   * <code>TraditionalForm</code>: a name, a name with an exponent such as <code>sin^2</code> or
+   * <code>sin^-1</code>, or a derivative.
+   *
+   * @return <code>null</code> if the part is no function
+   */
+  private String calledFunction(IExpr part) {
+    if (part.isString()) {
+      String text = part.toString().trim();
+      if (text.isEmpty() || !text.chars().allMatch(Character::isLetterOrDigit)
+          || !Character.isLetter(text.charAt(0)) || CODE.containsKey(text.charAt(0))) {
+        return null;
+      }
+      return TRADITIONAL_NAMES.getOrDefault(text, text);
+    }
+    if (isHead(part, "rowbox") && part.first().isList() && part.first().argSize() == 4
+        && isText(((IAST) part.first()).arg2(), "(")
+        && calledFunction(((IAST) part.first()).arg1()) != null) {
+      // f(x)(y)
+      return source(part);
+    }
+    if (isHead(part, "superscriptbox") && ((IAST) part).argSize() >= 2) {
+      IExpr base = part.first();
+      if (primeMarks(part.second()) > 0 || derivativeOrders(part.second()) != null) {
+        return source(part);
+      }
+      String written = base.isString() ? base.toString().trim() : "";
+      return isInverseFunction(part) ? INVERSE_NAMES.get(written) : TRADITIONAL_NAMES.get(written);
+    }
+    return null;
+  }
+
   /** The source of a row: its parts one after the other. */
   private String rowSource(List<IExpr> parts) {
     StringBuilder result = new StringBuilder();
+    // the operator characters at the end of the result which are pieces of this row
+    String operatorRun = "";
     int i = 0;
     while (i < parts.size()) {
       IExpr part = parts.get(i);
+      final String previousRun = operatorRun;
+      operatorRun = "";
       if (i + 1 < parts.size()) {
         // a sum or a product stands before its body, which is the rest of the row
         String[] operator = bigOperator(part);
@@ -1632,6 +1873,19 @@ public final class BoxNotation {
       }
       if (i + 3 < parts.size() && isText(parts.get(i + 1), "(")
           && isText(parts.get(i + 3), ")")) {
+        String name = traditional ? calledFunction(part) : null;
+        if (name != null) {
+          // sin(x), sin^2(x), sin^-1(x) and f(x)
+          List<String> arguments = callArguments(parts.get(i + 2));
+          String call = name + "["
+              + (arguments == null ? source(parts.get(i + 2)) : String.join(", ", arguments)) + "]";
+          IExpr exponent = isHead(part, "superscriptbox") && !isInverseFunction(part)
+              && primeMarks(part.second()) == 0 && derivativeOrders(part.second()) == null
+                  ? part.second() : null;
+          juxtapose(result, exponent == null ? call : "((" + call + ")^(" + source(exponent) + "))");
+          i += 4;
+          continue;
+        }
         // f(x, y) written the way a textbook writes it
         List<String> arguments = callArguments(parts.get(i + 2));
         if (arguments != null) {
@@ -1642,6 +1896,11 @@ public final class BoxNotation {
         }
       }
       String piece = source(part);
+      if (i > 0 && isHead(part, "rowbox") && part.first().isList2()
+          && (isText(part.first().first(), "++") || isText(part.first().first(), "--"))) {
+        // the operator stands in front of its operand, not behind what is before the row
+        piece = "(" + piece + ")";
+      }
       if (isHead(part, "rowbox") && hasPredecessor(parts, i) && hasTopLevelAssignment(piece)
           && !hasTopLevelComma(piece)) {
         // a row of its own is a group: its assignment must not take what stands before it
@@ -1652,6 +1911,23 @@ public final class BoxNotation {
         }
         piece = (semicolons & 1) != 0 ? "(" + piece.substring(0, piece.length() - 1) + ");"
             : "(" + piece + ")";
+      }
+      if (part.isString() && isOperatorText(piece)) {
+        operatorRun = previousRun + piece;
+        if (!previousRun.isEmpty() && startsSplitOperator(operatorRun)) {
+          // a := b is written with the pieces ":" and "="
+          result.append(piece);
+          i++;
+          continue;
+        }
+        if (piece.equals(".") && i > 0 && i + 1 == parts.size() && parts.get(i - 1).isString()
+            && result.length() > 0 && Character.isDigit(result.charAt(result.length() - 1))) {
+          // the number 1.
+          result.append(piece);
+          i++;
+          continue;
+        }
+        operatorRun = piece;
       }
       juxtapose(result, piece);
       i++;

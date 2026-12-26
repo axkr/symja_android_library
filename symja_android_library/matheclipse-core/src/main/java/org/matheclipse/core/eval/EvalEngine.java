@@ -79,6 +79,7 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.OptionsPattern;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.RepeatedPattern;
 import org.matheclipse.core.expression.UniformFlags;
 import org.matheclipse.core.integrate.rubi.UtilityFunctionCtors;
 import org.matheclipse.core.interfaces.Attribute;
@@ -4151,7 +4152,11 @@ public class EvalEngine implements Serializable {
     try {
       fEvalLHSMode = true;
       fEvalRHSMode = false;
-      return evalSetAttributesRecursive(ast, noEvaluation, evalNumericFunction, 0);
+      IExpr pattern = RepeatedPattern.inPattern(ast, this);
+      if (!pattern.isAST()) {
+        return pattern;
+      }
+      return evalSetAttributesRecursive((IAST) pattern, noEvaluation, evalNumericFunction, 0);
     } finally {
       fEvalLHSMode = evalLHSMode;
       fEvalRHSMode = evalRHSMode;
@@ -5122,14 +5127,16 @@ public class EvalEngine implements Serializable {
    * <b>Note:</b> if this method catches exception <code>
    * org.matheclipse.parser.client.math.MathException</code>, it returns the input expression.
    *
-   * @param expr the object which should be evaluated
+   * @param patternExpr the object which should be evaluated
    * @return the evaluated object
    */
-  public final IExpr evalPattern(final IExpr expr) {
+  public final IExpr evalPattern(final IExpr patternExpr) {
+    IExpr expr = patternExpr;
     boolean numericMode = fNumericMode;
     boolean patternMatcherMode = fEvalPatternMatcherMode;
     try {
       fEvalPatternMatcherMode = true;
+      expr = RepeatedPattern.inPattern(patternExpr, this);
       if (expr.isFreeOfPatterns()) {
         return evalWithoutNumericReset(expr);
       }
