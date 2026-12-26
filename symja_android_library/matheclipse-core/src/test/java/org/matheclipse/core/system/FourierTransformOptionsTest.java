@@ -7,7 +7,7 @@ public class FourierTransformOptionsTest extends ExprEvaluatorTestCase {
   @Test
   public void testStepFunctions() {
     check("FourierTransform(t^3*E^(-2*t)*HeavisideTheta(t),t,w)", //
-        "(3*Sqrt(2))/(Sqrt(Pi)*(I*2+w)^4)");
+        "(3*Sqrt(2/Pi))/(I*2+w)^4");
     check("FourierTransform(E^(3*t)*HeavisideTheta(2-t),t,w)", //
         "E^(6+I*2*w)/(Sqrt(2*Pi)*(3+I*w))");
     check("FourierTransform(UnitStep(t-3),t,w)", //
@@ -19,29 +19,29 @@ public class FourierTransformOptionsTest extends ExprEvaluatorTestCase {
   @Test
   public void testAbsKernel() {
     check("FourierTransform(Abs(t)^5,t,w)", //
-        "(-120*Sqrt(2))/(Sqrt(Pi)*w^6)");
+        "(-120*Sqrt(2/Pi))/w^6");
     check("FourierTransform(Abs(t)^(3/2),t,w)", //
         "-3/(4*Abs(w)^(5/2))");
     check("FourierTransform(Abs(t)^(-1/3),t,w)", //
         "Gamma(2/3)/(Sqrt(2*Pi)*Abs(w)^(2/3))");
     check("FourierTransform(t^2*E^(-3*Abs(t)),t,w)", //
-        "(-18*Sqrt(2)*(-3+w^2))/(Sqrt(Pi)*(9+w^2)^3)");
+        "(-18*Sqrt(2/Pi)*(-3+w^2))/(9+w^2)^3");
     check("FourierTransform(Abs(t)*E^(-a*Abs(t)),t,w,Assumptions->a>0)", //
-        "(Sqrt(2)*(a^2-w^2))/(Sqrt(Pi)*(a^2+w^2)^2)");
+        "(Sqrt(2/Pi)*(a^2-w^2))/(a^2+w^2)^2");
   }
 
   @Test
   public void testPowersOfQuadratic() {
     check("FourierTransform(1/(9+t^2)^2,t,w)", //
-        "(Sqrt(Pi)*(1+3*Abs(w)))/(54*Sqrt(2)*E^(3*Abs(w)))");
+        "(Sqrt(Pi/2)*(1+3*Abs(w)))/(54*E^(3*Abs(w)))");
     check("FourierTransform(t/(4+t^2)^2,t,w)", //
-        "(I*1/4*Sqrt(Pi)*Abs(w)*Sign(w))/(Sqrt(2)*E^(2*Abs(w)))");
+        "(I*1/4*Sqrt(Pi/2)*Abs(w)*Sign(w))/E^(2*Abs(w))");
   }
 
   @Test
   public void testDiracDeltaDerivatives() {
     check("FourierTransform(t^3,t,w,FourierParameters->{0,3})", //
-        "I*1/81*Sqrt(6*Pi)*Derivative(3)[DiracDelta][w]");
+        "I*1/27*Sqrt(2/3*Pi)*Derivative(3)[DiracDelta][w]");
     check("InverseFourierTransform(w^3,w,t)", //
         "-I*Sqrt(2*Pi)*Derivative(3)[DiracDelta][t]");
   }
@@ -107,7 +107,7 @@ public class FourierTransformOptionsTest extends ExprEvaluatorTestCase {
     check("FourierTransform(1/(a+t^2)^3,t,w,Assumptions->a<0)", //
         "FourierTransform(1/(a+t^2)^3,t,w,Assumptions->a<0)");
     check("FourierTransform(1/(a+t^2)^2,t,w,Assumptions->a>0)", //
-        "(Sqrt(Pi)*(1+Sqrt(a)*Abs(w)))/(2*Sqrt(2)*a^(3/2)*E^(Sqrt(a)*Abs(w)))");
+        "(Sqrt(Pi/2)*(1+Sqrt(a)*Abs(w)))/(2*a^(3/2)*E^(Sqrt(a)*Abs(w)))");
   }
 
   @Test

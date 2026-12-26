@@ -11,7 +11,7 @@ public class ContinuousWaveletsTest extends ExprEvaluatorTestCase {
     check("WaveletPsi(MexicanHatWavelet(2),t)", //
         "(Sqrt(2/3)*(1-t^2/4))/(E^(t^2/8)*Pi^(1/4))");
     check("WaveletPsi(PaulWavelet(1),t)", //
-        "(I*2)/(Sqrt(2*Pi)*(1-I*t)^2)");
+        "(I*Sqrt(2/Pi))/(1-I*t)^2");
     check("WaveletPsi(GaborWavelet(5),t)", //
         "E^(I*5*t-t^2/2)/Pi^(1/4)");
     // the formulas and the machine numbers agree

@@ -35,7 +35,7 @@ public class ConjugateDenominatorSimplifyTest extends ExprEvaluatorTestCase {
     check("(-5/(-4+Sqrt(3)))^(1/3)", //
         "(5/(4-Sqrt(3)))^(1/3)");
     check("Sqrt(5)*Sqrt(-1/(-4+Sqrt(3)))", //
-        "Sqrt(5)/Sqrt(4-Sqrt(3))");
+        "Sqrt(5/(4-Sqrt(3)))");
     check("N(Sqrt(-(4+Sqrt(3))/(-4+Sqrt(3)))*Sqrt(-3+4*Sqrt(3)), 20)", //
         "3.1509051446013904362");
     check("Sqrt(3)*Sqrt(Pi)", //

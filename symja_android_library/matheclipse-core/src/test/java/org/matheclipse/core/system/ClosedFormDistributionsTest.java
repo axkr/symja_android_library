@@ -12,9 +12,9 @@ public class ClosedFormDistributionsTest extends ExprEvaluatorTestCase {
   @Test
   public void testChiDistribution() {
     check("PDF(ChiDistribution(3), x)", //
-        "Piecewise({{(Sqrt(2)*x^2)/(E^(x^2/2)*Sqrt(Pi)),x>0}},0)");
+        "Piecewise({{(Sqrt(2/Pi)*x^2)/E^(x^2/2),x>0}},0)");
     check("{Mean(ChiDistribution(3)), Simplify(Variance(ChiDistribution(3)))}", //
-        "{(2*Sqrt(2))/Sqrt(Pi),3-8/Pi}");
+        "{2*Sqrt(2/Pi),3-8/Pi}");
     check("CDF(ChiDistribution(3), InverseCDF(ChiDistribution(3), 0.3))", //
         "0.3");
     check("DistributionParameterQ(ChiDistribution(-1))", //
@@ -242,7 +242,7 @@ public class ClosedFormDistributionsTest extends ExprEvaluatorTestCase {
         "1/(3*E^((2-x)^2/18)*Sqrt(2*Pi))");
     // q < 1: a compact support
     check("PDF(TsallisQGaussianDistribution(2, 3, 1/3), {2, 12})", //
-        "{4/9*Sqrt(2)/Sqrt(3/2*Pi^2),0}");
+        "{8/(9*Sqrt(3)*Pi),0}");
     check("{Variance(TsallisQGaussianDistribution(2, 3, 1/3)), Variance(TsallisQGaussianDistribution(2, 3, 9/5)), Mean(TsallisQGaussianDistribution(2, 3, 5/2)), Variance(TsallisQGaussianDistribution(2, 3, 5/2))}", //
         "{9/2,Infinity,Indeterminate,Indeterminate}");
     check("NIntegrate(PDF(TsallisQGaussianDistribution(1, 2, 3/2), x), {x, -Infinity, Infinity})", //

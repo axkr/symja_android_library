@@ -349,6 +349,13 @@ final class DSolveODE {
     timesAST.forEach(expr -> {
       if (expr.isFree(y)) {
         fx.append(expr);
+      } else if (expr.isPower() && expr.exponent().isPlus() && expr.base().isFree(x)
+          && expr.base().isFree(y)
+          && ((IAST) expr.exponent()).forAll(term -> term.isFree(x) || term.isFree(y))) {
+        // E^(2*x-y) is E^(2*x)*E^(-y)
+        IAST[] terms = ((IAST) expr.exponent()).filter(term -> term.isFree(y));
+        fx.append(F.Power(expr.base(), terms[0].oneIdentity0()));
+        gy.append(F.Power(expr.base(), terms[1].oneIdentity0()));
       } else {
         gy.append(expr);
       }
@@ -362,6 +369,11 @@ final class DSolveODE {
       return null;
     }
     return new IExpr[] {fxExpr, gyExpr};
+  }
+
+  /** Whether each factor of the expression is a function of <code>x</code> or of <code>y</code>. */
+  static boolean isSeparated(IExpr expr, IExpr x, IExpr y, EvalEngine engine) {
+    return separateFactors(engine, expr, x, y) != null;
   }
 
   /**
@@ -919,6 +931,25 @@ final class DSolveODE {
       return F.NIL;
     }
     return kept.argSize() == 1 ? kept.arg1() : kept;
+  }
+
+  /**
+   * <code>q*Log(u)</code> for <code>Log(u^q)</code> with a negative <code>q</code>, and
+   * <code>-Log(-u)</code> for <code>Log(-1/u)</code>.
+   */
+  private static @AllowNIL IExpr logOfReciprocal(IExpr expr) {
+    if (!expr.isLog()) {
+      return F.NIL;
+    }
+    IExpr argument = expr.first();
+    if (argument.isTimes() && argument.argSize() == 2 && argument.first().isRational()
+        && argument.second().isPower() && argument.second().exponent().isMinusOne()) {
+      return F.Negate(F.Log(F.Expand(F.Divide(argument.second().base(), argument.first()))));
+    }
+    return argument.isPower() && argument.exponent().isRational()
+        && argument.exponent().isNegative()
+            ? F.Times(argument.exponent(), F.Log(argument.base()))
+            : F.NIL;
   }
 
   /**
@@ -4202,6 +4233,8 @@ final class DSolveODE {
     for (int r = 1; r <= roots.argSize(); r++) {
       IExpr root = roots.get(r);
       root = DSolveUtil.stripConditionalExpression(root);
+      // -Log(u) for Log(1/u): the answer is verified below
+      root = engine.evaluate(F.subst(root, DSolveODE::logOfReciprocal));
       root = DSolveUtil.constantOutOfExponent(root, engine);
       root = DSolveUtil.absorbConstants(root, F.list(c_n), false, engine);
       // absorbing the constants expands, which distributes a numerator over its denominator

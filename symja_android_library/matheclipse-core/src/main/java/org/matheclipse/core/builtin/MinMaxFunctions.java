@@ -123,9 +123,10 @@ public class MinMaxFunctions {
       if (point.isPresent()) {
         return point == ast ? F.NIL : point;
       }
-      if (ast.arg1().isList() || x.isList()) {
+      if (ast.arg1().isList() || x.isList() || x.isAST(S.Element, 3)) {
         // {objective, constraints} or several variables: the point of the extremum
-        return constrainedPoint(engine.evaluate(constrained(ast.arg1(), x)), x);
+        return constrainedPoint(engine.evaluate(constrained(ast.arg1(), x)),
+            x.isAST(S.Element, 3) ? x.first() : x);
       }
       if (x.isSymbol() || (x.isAST() && !x.isList())) {
         IExpr result = optimize(ast.topHead(), ast.arg1(), x, engine);

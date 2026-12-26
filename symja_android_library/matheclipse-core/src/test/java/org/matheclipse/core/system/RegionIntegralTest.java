@@ -132,7 +132,7 @@ public class RegionIntegralTest extends ExprEvaluatorTestCase {
   @Test
   public void testEmptyRegionHasNoComplexBounds() {
     check("RegionBounds(ImplicitRegion(x^2+y^2<=-1,{x,y}))", //
-        "RegionBounds(ImplicitRegion(x^2+y^2<=-1,{x,y}))");
+        "{{Infinity,-Infinity},{Infinity,-Infinity}}");
   }
 
   @Test

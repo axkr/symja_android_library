@@ -1304,10 +1304,10 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve(Sqrt(x)-2*x+x^2==0,x)", //
         "{{x->0},{x->1}}");
     check("Solve((2*x+x^2)^2-x==0,x)", //
-        "{{x->0},{x->-4/3+(43/2+3/2*Sqrt(177))^(1/3)/3+4/3*2^(1/3)/(43+3*Sqrt(177))^(1/3)},{x->-\n"
-            + "4/3+2/3*(2^(1/3)*(-1+I*Sqrt(3)))/(43+3*Sqrt(177))^(1/3)+((-1-I*Sqrt(3))*(43+3*Sqrt(\n"
-            + "177))^(1/3))/(6*2^(1/3))},{x->-4/3+2/3*(2^(1/3)*(-1-I*Sqrt(3)))/(43+3*Sqrt(177))^(\n"
-            + "1/3)+((-1+I*Sqrt(3))*(43+3*Sqrt(177))^(1/3))/(6*2^(1/3))}}");
+        "{{x->0},{x->-4/3+(43/2+3/2*Sqrt(177))^(1/3)/3+4/3*(2/(43+3*Sqrt(177)))^(1/3)},{x->-\n"
+            + "4/3+2/3*(-1+I*Sqrt(3))*(2/(43+3*Sqrt(177)))^(1/3)+1/6*(-1-I*Sqrt(3))*(1/2*(43+3*Sqrt(\n"
+            + "177)))^(1/3)},{x->-4/3+2/3*(-1-I*Sqrt(3))*(2/(43+3*Sqrt(177)))^(1/3)+1/6*(-1+I*Sqrt(\n"
+            + "3))*(1/2*(43+3*Sqrt(177)))^(1/3)}}");
 
     check("Solve({x^2-11==y, x+y==-9}, {x,y})", //
         "{{x->-2,y->-7},{x->1,y->-10}}");
@@ -1485,9 +1485,9 @@ public class SolveTest extends ExprEvaluatorTestCase {
     // y, z}, )", "");
 
     check("Solve((k*Q*q)/r^2+1/r^4==E,r)", //
-        "{{r->Sqrt(1/(2*E))*Sqrt(k*q*Q-Sqrt(4*E+k^2*q^2*Q^2))},{r->-Sqrt(1/(2*E))*Sqrt(k*q*Q-Sqrt(\n"
-            + "4*E+k^2*q^2*Q^2))},{r->Sqrt(1/(2*E))*Sqrt(k*q*Q+Sqrt(4*E+k^2*q^2*Q^2))},{r->-Sqrt(\n"
-            + "1/(2*E))*Sqrt(k*q*Q+Sqrt(4*E+k^2*q^2*Q^2))}}");
+        "{{r->Sqrt(k*q*Q-Sqrt(4*E+k^2*q^2*Q^2))/Sqrt(2*E)},{r->-Sqrt(k*q*Q-Sqrt(4*E+k^2*q^\n"
+            + "2*Q^2))/Sqrt(2*E)},{r->Sqrt(k*q*Q+Sqrt(4*E+k^2*q^2*Q^2))/Sqrt(2*E)},{r->-Sqrt(k*q*Q+Sqrt(\n"
+            + "4*E+k^2*q^2*Q^2))/Sqrt(2*E)}}");
     // issue #120
     check("Solve(Sin(x)*x==0, x, GenerateConditions->False)", //
         "{{x->0}}");

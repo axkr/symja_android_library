@@ -40,7 +40,7 @@ public class DiscreteAsymptoticCalculusTest extends ExprEvaluatorTestCase {
     check("DiscreteAsymptotic(HarmonicNumber(k), k->Infinity)", //
         "Log(k)");
     check("DiscreteAsymptotic(Binomial(3*k,k), k->Infinity)", //
-        "3^(1/2+3*k)/(2^(1+2*k)*Sqrt(k)*Sqrt(Pi))");
+        "(3^(3*k)*Sqrt(3/Pi))/(2^(1+2*k)*Sqrt(k))");
     check("DiscreteAsymptotic(Binomial(k,4), k->Infinity)", //
         "k^4/24");
     check("DiscreteAsymptotic(Gamma(k+2), k->Infinity)", //
@@ -48,7 +48,7 @@ public class DiscreteAsymptoticCalculusTest extends ExprEvaluatorTestCase {
     check("DiscreteAsymptotic((k+1)!, {k, Infinity, 2})", //
         "((1+13/(12*k))*k^(3/2+k)*Sqrt(2*Pi))/E^k");
     check("DiscreteAsymptotic(Log(Gamma(k)), k->Infinity, SeriesTermGoal->2)", //
-        "Log(Sqrt(2*Pi)/(12*E^k*k^(3/2-k))+Sqrt(2*Pi)/(E^k*k^(1/2-k)))");
+        "Log(Sqrt(Pi/2)/(6*E^k*k^(3/2-k))+Sqrt(2*Pi)/(E^k*k^(1/2-k)))");
     check("DiscreteAsymptotic(g(k), k->Infinity)", //
         "g(k)");
     check("DiscreteAsymptotic(Cos(k), k->Infinity)", //

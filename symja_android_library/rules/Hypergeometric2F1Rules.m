@@ -11,7 +11,7 @@ Hypergeometric2F1(-1/2,3/2,-5/2,z_) := (5 + 16*(-1 + z)*z)/(5*(1 - z)^(7/2)),
 Hypergeometric2F1(-1/2,3/2,-3/2,z_) := (1 - 2*z)/(1 - z)^(5/2), 
 Hypergeometric2F1(-1/2,3/2,-1/2,z_) := 1/(1 - z)^(3/2), 
 Hypergeometric2F1(-1/2,3/2,1/2,z_) := (1 - 2*z)/Sqrt(1 - z), 
-Hypergeometric2F1(-1/2,3/2,1,z_) := (2*(2*EllipticE(z) - EllipticK(z)))/Pi, 
+Hypergeometric2F1(-1/2,3/2,1,z_) := (2*(2*EllipticE(z) - EllipticK(z)))/Pi /; z=!=1, 
 Hypergeometric2F1(-1/2,3/2,3/2,z_) := Sqrt(1 - z),
 Hypergeometric2F1(-1/2,3/2,2,z_) := (4*((-1 + 2*z)*EllipticE(z) - (-1 + z)*EllipticK(z)))/(3*Pi*z) /; z=!=0&&z=!=1,
 Hypergeometric2F1(-1/2,3/2,5/2,a_.*z_^n_.) := (1-a*z^n)^(3/2)*(3/(4*(1-a*z^n))+(3*(-2*a*z^n+(2*Sqrt(a)*z^(n/2)*ArcSin(Sqrt(a)*z^(n/2)))/Sqrt(1-a*z^n)))/(z^(2*n)*16*a^2*(1-a*z^n))) /; a*z^n=!=0&&a*z^n=!=1,
@@ -114,6 +114,7 @@ Hypergeometric2F1(1, 2, 5/2, z_) := (3*(-2*z+(2*Sqrt(z)*ArcSin(Sqrt(z)))/Sqrt(1-
 Hypergeometric2F1(3/2, 2, 5/2, a_. * z_^n_.) := -((3*(Sqrt(a)*z^(n/2) - ArcTanh(Sqrt(a)*z^(n/2)) + a*z^n*ArcTanh(Sqrt(a)*z^(n/2))))/(z^((3*n)/2)*(2*a^(3/2)*(-1 + a*z^n)))) /; a*z^n=!=0&&a*z^n=!=1,
  
 Hypergeometric2F1(m_Integer, n_Integer, 2, 1) := CatalanNumber(-n) /; n<0 && m == (n+1),
+Hypergeometric2F1(1, b_, 2, 1) := 1/(1-b) /; !NumericQ(b),
 Hypergeometric2F1(a_, b_, c_, 1) := (Gamma(c)*Gamma(c-a-b))/(Gamma(c-a)*Gamma(c-b)) /; Re(c-a-b)>0,
 Hypergeometric2F1(a_, b_, c_, z_) := ((1-z)^(-1-a)*(z*a/(b - 1)-z*b/(b - 1)+z/(b - 1)+b/(b - 1)-1/(b - 1))) /; NumberQ(b)&&NumberQ(c)&&!(IntegerQ(c)&&c<=0)&&PossibleZeroQ(b-1-c)&&!PossibleZeroQ(z-1),
 Hypergeometric2F1(b_, a_, c_, z_) := ((1-z)^(-1-a)*(z*a/(b - 1)-z*b/(b - 1)+z/(b - 1)+b/(b - 1)-1/(b - 1))) /; NumberQ(b)&&NumberQ(c)&&!(IntegerQ(c)&&c<=0)&&PossibleZeroQ(b-1-c)&&!PossibleZeroQ(z-1)

@@ -2425,10 +2425,12 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     // WMA: E^SeriesData(x,Infinity,{-1+Log(x)},-1,4,1) *
     // SeriesData(x,Infinity,{Sqrt(2*Pi),0,Sqrt(Pi/2)/6,0,Sqrt(Pi/2)/144},1,7,2)
     check("Series(Gamma(x), {x, Infinity, 3}) // InputForm", //
-        "SeriesData(x,Infinity,{Sqrt(2*Pi),0,Sqrt(2*Pi)/12,0,Sqrt(2*Pi)/288},1,7,2)*E^SeriesData(x,Infinity,{-1+Log(x)},-1,4,1)");
+        "SeriesData(x,Infinity,{Sqrt(2*Pi),0,Sqrt(Pi/2)/6,0,Sqrt(Pi/2)/144},1,7,2)*E^SeriesDa"
+            + "ta(x,Infinity,{-1+Log(x)},-1,4,1)");
     // WMA: the same series times x, from (1/x)^(-1/2) to O(1/x)^(5/2)
     check("Series(x!, {x, Infinity, 2}) // InputForm", //
-        "SeriesData(x,Infinity,{Sqrt(2*Pi),0,Sqrt(2*Pi)/12,0,Sqrt(2*Pi)/288},-1,5,2)*E^SeriesData(x,Infinity,{-1+Log(x)},-1,3,1)");
+        "SeriesData(x,Infinity,{Sqrt(2*Pi),0,Sqrt(Pi/2)/6,0,Sqrt(Pi/2)/144},-1,5,2)*E^SeriesD"
+            + "ata(x,Infinity,{-1+Log(x)},-1,3,1)");
     // WMA: SeriesData(x,Infinity,{1},-2,8,2)
     check("Series(Gamma(x + 1)/Gamma(x), {x, Infinity, 3})", //
         "x+O(1/x)^4");
@@ -2441,8 +2443,8 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("Series(LogGamma(x+1/2), {x, Infinity, 3})", //
         "(-1+Log(x))*x+Log(2*Pi)/2-1/(24*x)+7/(2880*x^3)+O(1/x)^4");
     check("Series(Gamma(x+1/2), {x, Infinity, 2}) // InputForm", //
-        "SeriesData(x,Infinity,{Sqrt(2*Pi),0,-Sqrt(2*Pi)/24,0,Sqrt(2*Pi)/1152},0,5,2)*E^SeriesData(x,"
-            + "Infinity,{-1+Log(x)},-1,3,1)");
+        "SeriesData(x,Infinity,{Sqrt(2*Pi),0,-Sqrt(Pi/2)/12,0,Sqrt(Pi/2)/576},0,5,2)*E^Series"
+            + "Data(x,Infinity,{-1+Log(x)},-1,3,1)");
   }
 
   /**

@@ -540,22 +540,22 @@ public class PolynomialFunctionsTest extends ExprEvaluatorTestCase {
   @Test
   public void testSphericalHarmonicY() {
     check("SphericalHarmonicY(-6,5,a,b)", //
-        "-3/32*(Sqrt(77)*E^(I*5*b)*Sin(a)^5)/Sqrt(Pi)");
+        "-3/32*E^(I*5*b)*Sqrt(77/Pi)*Sin(a)^5");
 
     // Y(l,-m) == (-1)^m*Conjugate(Y(l,m))
     check("SphericalHarmonicY(-6,-5,a,b)", //
-        "3/32*(Sqrt(77)*Sin(a)^5)/(E^(I*5*b)*Sqrt(Pi))");
+        "3/32*(Sqrt(77/Pi)*Sin(a)^5)/E^(I*5*b)");
     check("SphericalHarmonicY(-6,-6,a,b)", //
         "0");
 
     check("SphericalHarmonicY(6,5,a,b)", //
-        "-3/32*(Sqrt(1001)*E^(I*5*b)*Cos(a)*Sin(a)^5)/Sqrt(Pi)");
+        "-3/32*E^(I*5*b)*Sqrt(1001/Pi)*Cos(a)*Sin(a)^5");
     check("SphericalHarmonicY(6,5,a,b)", //
-        "-3/32*(Sqrt(1001)*E^(I*5*b)*Cos(a)*Sin(a)^5)/Sqrt(Pi)");
+        "-3/32*E^(I*5*b)*Sqrt(1001/Pi)*Cos(a)*Sin(a)^5");
     check("SphericalHarmonicY(5,6,a,b)", //
         "0");
     check("SphericalHarmonicY(27, 5, Pi/4, 0)", //
-        "-44580915/549755813888*Sqrt(62093031)/Sqrt(2*Pi)");
+        "-44580915/549755813888*Sqrt(62093031/(2*Pi))");
     check("N(SphericalHarmonicY(27, 5, Pi/4, 0),50)", //
         "-0.25492395213084562609690191673291502381506002910717");
     check("N(-44580915/549755813888*Sqrt(62093031)/Sqrt(2*Pi),50)", //

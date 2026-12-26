@@ -75,7 +75,8 @@ public class Convolve extends AbstractFunctionEvaluator {
       IExpr gShifted = F.subst(gAmplitude, x, F.Subtract(y, x));
       IExpr inner = engine.evaluate(F.Integrate(F.Times(fAmplitude, gShifted), F.list(x, F.C0, y)));
       if (inner.isPresent() && !inner.isIndeterminate() && inner.isFree(S.Integrate)) {
-        return engine.evaluate(F.Times(F.UnitStep(y), inner));
+        final boolean theta = !f.isFree(S.HeavisideTheta) || !g.isFree(S.HeavisideTheta);
+        return engine.evaluate(F.Times(theta ? F.HeavisideTheta(y) : F.UnitStep(y), inner));
       }
     }
 
@@ -86,9 +87,7 @@ public class Convolve extends AbstractFunctionEvaluator {
     final IExpr[] gGauss = gaussianParameters(g, x, engine);
     if (fGauss != null && gGauss != null) {
       IExpr sum = engine.evaluate(F.Together(F.Plus(fGauss[1], gGauss[1])));
-      // Sqrt(Pi/2) for a number, Sqrt(Pi)/Sqrt(a+b) for a symbolic width, as Mathematica writes them
-      IExpr root = sum.isNumber() ? F.Sqrt(F.Divide(S.Pi, sum))
-          : F.Divide(F.Sqrt(S.Pi), F.Sqrt(sum));
+      IExpr root = gaussianRoot(sum);
       IExpr amplitude = F.Times(fGauss[0], gGauss[0], root);
       IExpr shift = F.Subtract(y, F.Plus(fGauss[2], gGauss[2]));
       IExpr width = F.Together(F.Divide(F.Times(fGauss[1], gGauss[1]), sum));
@@ -96,15 +95,64 @@ public class Convolve extends AbstractFunctionEvaluator {
       return engine.evaluate(F.Times(amplitude, F.Exp(exponent)));
     }
 
+    if (fAmplitude.isPresent() != gAmplitude.isPresent()) {
+      // one causal signal: Integrate(f0(x)*g(y-x), {x, 0, Infinity})
+      final IExpr amplitude = fAmplitude.isPresent() ? fAmplitude : gAmplitude;
+      final IExpr other = F.subst(fAmplitude.isPresent() ? g : f, x, F.Subtract(y, x));
+      final IExpr[] gauss =
+          gaussianParameters(engine.evaluate(F.Times(amplitude, other)), x, engine);
+      if (gauss != null) {
+        // Integrate(A*E^(-a*(x-m)^2), {x, 0, Infinity})
+        final IExpr factor =
+            F.subst(gauss[0], t -> t.isExp() ? F.Exp(F.Expand(t.exponent())) : F.NIL);
+        final IExpr argument =
+            engine.evaluate(F.Expand(F.Times(F.Sqrt(gauss[1]), gauss[2])));
+        final IExpr erf = engine.evaluate(F.Erf(argument));
+        return engine.evaluate(F.Times(F.C1D2, factor, gaussianRoot(gauss[1]),
+            erf.isNegative() || erf.isTimes() && erf.first().isMinusOne() //
+                ? F.Erfc(F.Negate(argument))
+                : F.Plus(F.C1, erf)));
+      }
+      final IExpr oneSided =
+          integrateForReal(F.Times(amplitude, other), F.list(x, F.C0, F.CInfinity), y, engine);
+      if (isValue(oneSided, x) && !oneSided.isConditionalExpression()) {
+        return engine.evaluate(F.Simplify(oneSided));
+      }
+    }
+
     // 5. general definition: Convolve(f,g,x,y) == Integrate(f(x)*g(y-x), {x, -Infinity, Infinity})
-    IExpr gShifted = F.subst(g, x, F.Subtract(y, x));
+    final IAST realLine = F.list(x, F.CNInfinity, F.CInfinity);
     IExpr integral =
-        engine.evaluate(F.Integrate(F.Times(f, gShifted), F.list(x, F.CNInfinity, F.CInfinity)));
-    if (integral.isPresent() && integral.isFree(S.Integrate) && integral.isFree(x)
-        && !integral.isIndeterminate() && integral.isFree(S.DirectedInfinity)) {
+        integrateForReal(F.Times(f, F.subst(g, x, F.Subtract(y, x))), realLine, y, engine);
+    if (!isValue(integral, x) && (fAmplitude.isPresent() || gAmplitude.isPresent())) {
+      // the convolution is commutative
+      integral = integrateForReal(F.Times(g, F.subst(f, x, F.Subtract(y, x))), realLine, y, engine);
+    }
+    if (isValue(integral, x)) {
       return engine.evaluate(F.Simplify(integral));
     }
     return F.NIL;
+  }
+
+  /** The integral over a range for a real <code>y</code>, the variable of the convolution. */
+  private static IExpr integrateForReal(IExpr integrand, IAST range, IExpr y, EvalEngine engine) {
+    return engine.evalQuiet(y.isVariable() //
+        ? F.Integrate(integrand, range, F.Rule(S.Assumptions, F.Element(y, S.Reals)))
+        : F.Integrate(integrand, range));
+  }
+
+  /** <code>Sqrt(Pi/a)</code> for a number, <code>Sqrt(Pi)/Sqrt(a)</code> for a symbolic width. */
+  private static IExpr gaussianRoot(IExpr a) {
+    return a.isNumber() ? F.Sqrt(F.Divide(S.Pi, a)) : F.Divide(F.Sqrt(S.Pi), F.Sqrt(a));
+  }
+
+  private static boolean isStep(IExpr f, IExpr x) {
+    return (f.isAST(S.UnitStep, 2) || f.isAST(S.HeavisideTheta, 2)) && f.first().equals(x);
+  }
+
+  private static boolean isValue(IExpr integral, IExpr x) {
+    return integral.isPresent() && integral.isFree(S.Integrate) && integral.isFree(x)
+        && !integral.isIndeterminate() && integral.isFree(S.DirectedInfinity);
   }
 
   /**
@@ -127,16 +175,17 @@ public class Convolve extends AbstractFunctionEvaluator {
   }
 
   /**
-   * If <code>f</code> is a causal signal <code>f0(x)*UnitStep(x)</code> return the amplitude
+   * If <code>f</code> is a causal signal <code>f0(x)*UnitStep(x)</code> or
+   * <code>f0(x)*HeavisideTheta(x)</code> return the amplitude
    * <code>f0(x)</code> (which may still depend on <code>x</code>). Otherwise return {@link F#NIL}.
    */
   private static IExpr causalAmplitude(IExpr f, IExpr x) {
-    if (f.isAST(S.UnitStep, 2) && f.first().equals(x)) {
+    if (isStep(f, x)) {
       return F.C1;
     }
     if (f.isTimes()) {
       IAST times = (IAST) f;
-      int index = times.indexOf(t -> t.isAST(S.UnitStep, 2) && t.first().equals(x));
+      int index = times.indexOf(t -> isStep(t, x));
       if (index > 0) {
         return times.removeAtCopy(index).oneIdentity1();
       }

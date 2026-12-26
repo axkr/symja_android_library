@@ -24,7 +24,7 @@ public class SurvivalTailTest extends ExprEvaluatorTestCase {
     check("SurvivalFunction(HalfNormalDistribution(2),x)", //
         "Piecewise({{Erfc((2*x)/Sqrt(Pi)),x>0}},1)");
     check("SurvivalFunction(MaxwellDistribution(2),x)", //
-        "Piecewise({{(Sqrt(2/Pi)*x)/(2*E^(x^2/8))+Erfc(x/(2*Sqrt(2))),x>0}},1)");
+        "Piecewise({{x/(E^(x^2/8)*Sqrt(2*Pi))+Erfc(x/(2*Sqrt(2))),x>0}},1)");
     check("SurvivalFunction(BetaDistribution(2,3),x)", //
         "Piecewise({{-(-1+x)^3*(1+3*x),0<x<1},{0,x>=1}},1)");
   }

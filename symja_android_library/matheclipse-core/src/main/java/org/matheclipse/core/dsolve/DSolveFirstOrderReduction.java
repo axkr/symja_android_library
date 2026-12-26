@@ -102,6 +102,10 @@ final class DSolveFirstOrderReduction {
   private static IExpr alongOneLine(IExpr right, IExpr yFunction, IExpr xVar, IExpr yDummy,
       IExpr c_n, boolean logarithmic, boolean inert, DSolveContext ctx) {
     EvalEngine engine = ctx.engine;
+    if (!logarithmic && DSolveODE.isSeparated(right, xVar, yDummy, engine)) {
+      // E^(a*x+b*y) is a product of functions of x and y: solved without a combination of them
+      return F.NIL;
+    }
     IExpr rate = logarithmic ? engine.evaluate(F.Times(xVar, right)) : right;
     IExpr byY = engine.evaluate(F.D(rate, yDummy));
     if (byY.isZero()) {

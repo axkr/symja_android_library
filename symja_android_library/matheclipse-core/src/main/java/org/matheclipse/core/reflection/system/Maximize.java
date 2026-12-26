@@ -94,6 +94,9 @@ public class Maximize extends AbstractFunctionEvaluator {
    */
   static @AllowNIL IExpr optimum(final IAST ast, final boolean isMax, final ISymbol numeric,
       final Function<IAST, IExpr> exact, final EvalEngine engine) {
+    if (ast.isAST2() && ast.arg2().isAST(S.Element, 3)) {
+      return optimum(inRegion(ast), isMax, numeric, exact, engine);
+    }
     if (OptimizationVariables.isInvalid(ast.topHead(), ast.arg2(), false, engine)
         || ast.arg1().isEmptyList()) {
       return F.NIL;
@@ -108,6 +111,27 @@ public class Maximize extends AbstractFunctionEvaluator {
       return plain.isList() ? plain : optimum(plain, isMax, numeric, exact, engine);
     }
     return withNumericFallback(ast, numeric, engine, () -> exact.apply(ast));
+  }
+
+  /**
+   * The problem <code>{f, cons}</code> with the variables given as
+   * <code>Element(vars, region)</code>: the variables are <code>vars</code> and the
+   * <code>region</code> is one more constraint.
+   */
+  private static IAST inRegion(final IAST ast) {
+    final IExpr element = ast.arg2();
+    final IExpr variables = element.first();
+    final IExpr region = element.second();
+    final IExpr condition = region == S.Integers || region == S.Reals ? element
+        : F.binaryAST2(S.RegionMember, region, variables.makeList());
+    final IASTAppendable problem = F.ListAlloc(4);
+    if (ast.arg1().isList()) {
+      problem.appendArgs((IAST) ast.arg1());
+    } else {
+      problem.append(ast.arg1());
+    }
+    problem.append(EvalEngine.get().evaluate(condition));
+    return F.binaryAST2(ast.head(), problem, variables);
   }
 
   /**
@@ -641,6 +665,18 @@ public class Maximize extends AbstractFunctionEvaluator {
     final boolean report = head == S.Minimize || head == S.Maximize;
     function = withoutAbsOfEvenPowers(function, varList, engine);
     if (function.isList2()) {
+      final IExpr objective = function.first();
+      if (varList.forAll(v -> objective.isFree(v))) {
+        // constant: any point of the region
+        final IExpr points =
+            engine.evalQuiet(F.ternaryAST3(S.FindInstance, function.second(), varList, S.Reals));
+        if (points.isEmptyList()) {
+          return infeasible(head, objective, function.second(), varList, isMax, engine);
+        }
+        return points.isList1() && points.first().isListOfRules()
+            ? F.list(objective, points.first())
+            : F.NIL;
+      }
       if (report) {
         IExpr eliminated = eliminatedExtremum(head, function.first(), function.second(), varList,
             engine);
@@ -666,12 +702,27 @@ public class Maximize extends AbstractFunctionEvaluator {
         // the stationary points of the form with the roots miss the points where a root is 0
         return radicalExtremum(head, function.first(), function.second(), varList, isMax, engine);
       }
+      result = piecewiseLinearExtremum(head, function.first(), function.second(), varList, isMax,
+          engine);
+      if (result.isNIL() && report) {
+        result = splitExtremum(head, function.first(), function.second(), varList, isMax, engine);
+      }
+      if (result.isPresent()) {
+        return result;
+      }
       result = lagrangeExtremum(head, function.first(), function.second(), varList, isMax, engine);
       if (result.isPresent() || !report) {
         return result;
       }
-      return unprovedRegionExtremum(head, function.first(), function.second(), varList, isMax,
+      result = unprovedRegionExtremum(head, function.first(), function.second(), varList, isMax,
           engine);
+      if (result.isNIL()) {
+        result = linearlyEliminatedExtremum(head, function.first(), function.second(), varList,
+            isMax, engine);
+      }
+      return result.isPresent() ? result
+          : quotientEliminatedExtremum(head, function.first(), function.second(), varList, isMax,
+              engine);
     }
     if (!function.isList()) {
       // unconstrained multivariate quadratic
@@ -685,9 +736,458 @@ public class Maximize extends AbstractFunctionEvaluator {
           return result;
         }
       }
-      return unconstrainedExtremum(head, function, varList, isMax, engine);
+      result = piecewiseLinearExtremum(head, function, S.True, varList, isMax, engine);
+      if (result.isNIL() && report) {
+        result = splitExtremum(head, function, S.True, varList, isMax, engine);
+      }
+      return result.isPresent() ? result
+          : unconstrainedExtremum(head, function, varList, isMax, engine);
     }
     return F.NIL;
+  }
+
+  /**
+   * The extremum with a linear equation solved for one of its variables:
+   * <code>x^3+y</code> with <code>x+y==1</code> is <code>x^3+1-x</code>.
+   *
+   * @return {@link F#NIL} if there is no such equation or the reduced problem is not decided
+   */
+  private static @AllowNIL IExpr linearlyEliminatedExtremum(ISymbol head, IExpr objective,
+      IExpr constraint, IAST varList, boolean isMax, EvalEngine engine) {
+    List<IExpr> conjuncts = new ArrayList<>();
+    flattenConstraints(constraint, conjuncts);
+    IASTAppendable solved = F.ast(S.And, conjuncts.size());
+    boolean found = false;
+    for (IExpr c : conjuncts) {
+      if (!found && c.isAST(S.Equal, 3)) {
+        final IExpr equation = solvedLinearEquation(c, varList, engine);
+        found = equation != c;
+        solved.append(equation);
+      } else {
+        solved.append(c);
+      }
+    }
+    if (!found) {
+      return F.NIL;
+    }
+    final IExpr result =
+        eliminatedExtremum(head, objective, solved.oneIdentity1(), varList, engine);
+    if (result.isList2() && result.first().isDirectedInfinity()) {
+      // the minimum over no points is Infinity
+      return (isMax ? result.first().isNegativeInfinity() : result.first().isInfinity())
+          ? infeasible(head, objective, constraint, varList, isMax, engine)
+          : unboundedResult(head, varList, isMax, engine);
+    }
+    return result;
+  }
+
+  /**
+   * The extremum in two variables with an equation <code>a*y==b</code> for a polynomial
+   * <code>a</code> of the other variable and a number <code>b</code> which is not <code>0</code>:
+   * <code>a</code> has no zero in the region, and <code>y</code> is <code>b/a</code>.
+   *
+   * @return {@link F#NIL} if there is no such equation or the reduced problem is not decided
+   */
+  private static @AllowNIL IExpr quotientEliminatedExtremum(ISymbol head, IExpr objective,
+      IExpr constraint, IAST varList, boolean isMax, EvalEngine engine) {
+    if (varList.argSize() != 2) {
+      return F.NIL;
+    }
+    final List<IExpr> conjuncts = new ArrayList<>();
+    flattenConstraints(constraint, conjuncts);
+    for (int k = 0; k < conjuncts.size(); k++) {
+      final IExpr c = conjuncts.get(k);
+      if (!c.isAST(S.Equal, 3)) {
+        continue;
+      }
+      final IExpr difference = engine.evaluate(F.Expand(F.Subtract(c.first(), c.second())));
+      for (int i = 2; i >= 1; i--) {
+        final IExpr y = varList.get(i);
+        final IExpr x = varList.get(3 - i);
+        final IExpr a = engine.evaluate(F.D(difference, y));
+        final IExpr b = engine.evaluate(F.Negate(F.xreplace(difference, y, F.C0)));
+        if (!a.isFree(y) || !a.isPolynomial(x) || a.isFree(x) || !b.isReal() || b.isZero()) {
+          continue;
+        }
+        final IExpr quotient = F.Divide(b, a);
+        final IASTAppendable rest = F.ast(S.And, conjuncts.size());
+        rest.append(F.Unequal(a, F.C0));
+        for (int j = 0; j < conjuncts.size(); j++) {
+          if (j != k) {
+            rest.append(F.xreplace(conjuncts.get(j), y, quotient));
+          }
+        }
+        final IExpr region = engine.evalQuiet(F.Reduce(rest, x, S.Reals));
+        if (region.isFalse() || !region.isFree(S.Reduce)) {
+          return F.NIL;
+        }
+        final IExpr reduced = engine.evaluate(F.xreplace(objective, y, quotient));
+        final IExpr result =
+            engine.evalQuiet(F.binaryAST2(head, F.List(reduced, region), F.list(x)));
+        if (!result.isList2() || !result.second().isList1()) {
+          return F.NIL;
+        }
+        if (result.first().isDirectedInfinity()) {
+          return unboundedResult(head, varList, isMax, engine);
+        }
+        final IExpr at = result.second().first().second();
+        if (!at.isRealResult() || !engine.evalTrue(F.xreplace(region, x, at))) {
+          // the limit at an end of the region
+          return F.NIL;
+        }
+        final IExpr value = engine.evaluate(F.xreplace(quotient, x, at));
+        return F.list(result.first(),
+            i == 2 ? F.list(F.Rule(x, at), F.Rule(y, value))
+                : F.list(F.Rule(y, value), F.Rule(x, at)));
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * An objective with <code>Abs</code>, <code>Max</code> and <code>Min</code> of linear expressions
+   * under linear constraints as a linear program: with a new variable <code>u</code> for each of
+   * them, the minimum of <code>Abs(x)+Max(x,y)</code> is the one of <code>u1+u2</code> for
+   * <code>x&lt;=u1&amp;&amp;-x&lt;=u1&amp;&amp;x&lt;=u2&amp;&amp;y&lt;=u2</code>.
+   *
+   * @return {@link F#NIL} if the objective isn't of this kind, or the coefficient of such a function
+   *         has the sign for which the linear program is another problem
+   */
+  private static @AllowNIL IExpr piecewiseLinearExtremum(ISymbol head, IExpr objective,
+      IExpr constraint, IAST varList, boolean isMax, EvalEngine engine) {
+    if (varList.forAll(v -> !hasKinkFunction(objective, v))) {
+      return F.NIL;
+    }
+    final List<IExpr> functions = new ArrayList<>();
+    final IASTAppendable allVars = varList.copyAppendable();
+    final IExpr linear = engine.evaluate(F.Expand(F.subst(objective, t -> {
+      if (t.isAbs() || t.isAST(S.Max) || t.isAST(S.Min)) {
+        int index = functions.indexOf(t);
+        if (index < 0) {
+          index = functions.size();
+          functions.add(t);
+          allVars.append(F.Dummy("u" + index));
+        }
+        return allVars.get(varList.size() + index);
+      }
+      return F.NIL;
+    })));
+    if (functions.size() > 6 || !linear.isPolynomial(allVars)) {
+      return F.NIL;
+    }
+    final IASTAppendable conditions = F.ast(S.And);
+    flattenInto(constraint, conditions);
+    for (int i = 0; i < functions.size(); i++) {
+      final IExpr u = allVars.get(varList.size() + i);
+      final IExpr coefficient = engine.evaluate(F.D(linear, u));
+      if (!coefficient.isReal() || coefficient.isZero()) {
+        return F.NIL;
+      }
+      final boolean above = coefficient.isPositive() != isMax;
+      if (!addBounds(functions.get(i), u, above, conditions)) {
+        return F.NIL;
+      }
+    }
+    final IExpr allConditions = engine.evaluate(conditions.oneIdentity1());
+    final int relations = binaryRelations(allConditions).size();
+    // the vertices are the solutions of as many equations as there are variables
+    final long vertices = binomial(relations, allVars.argSize());
+    IExpr result = F.NIL;
+    if (vertices > MAX_VERTICES) {
+      result = simplexExtremum(head, linear, allConditions, allVars, varList.argSize(), isMax,
+          engine);
+    }
+    if (result.isNIL() && vertices <= 20L * MAX_VERTICES) {
+      result = TimeLimits.callOrNil(engine, () -> linearProgrammingExtremum(head, linear,
+          allConditions, allVars, isMax, engine), VERTICES_MILLIS);
+    }
+    if (result.isNIL() && vertices <= MAX_VERTICES) {
+      // a region without a vertex, like the one of Abs(s-t)
+      result = simplexExtremum(head, linear, allConditions, allVars, varList.argSize(), isMax,
+          engine);
+    }
+    if (!result.isList2() || !result.second().isList()) {
+      return F.NIL;
+    }
+    return F.list(result.first(),
+        ((IAST) result.second()).select(rule -> varList.contains(rule.first())));
+  }
+
+  /** The most functions <code>Abs</code>, <code>Max</code> and <code>Min</code> which are split. */
+  private static final int MAX_SPLITS = 6;
+
+  /**
+   * The best of the extrema in which a function <code>Abs</code>, <code>Max</code> or
+   * <code>Min</code> is replaced by one of its branches: the maximum of <code>Abs(s)+t</code> is the
+   * larger one of the maxima of <code>s+t</code> and <code>-s+t</code> over the same region. An
+   * <code>Abs(s)</code> inside of another such function is <code>s</code> for <code>s&gt;=0</code>
+   * and <code>-s</code> for <code>s&lt;=0</code>.
+   *
+   * @return {@link F#NIL} if there is nothing to split or one of the extrema is not decided
+   */
+  private static @AllowNIL IExpr splitExtremum(ISymbol head, IExpr objective, IExpr constraint,
+      IAST varList, boolean isMax, EvalEngine engine) {
+    if (varList.forAll(v -> !hasKinkFunction(objective, v))) {
+      return F.NIL;
+    }
+    final List<IExpr> functions = new ArrayList<>();
+    final List<IExpr> inner = new ArrayList<>();
+    F.subst(objective, t -> {
+      if (t.isAbs() || t.isAST(S.Max) || t.isAST(S.Min)) {
+        if (!functions.contains(t)) {
+          functions.add(t);
+          t.isFree(u -> {
+            if (u != t && u.isAbs() && !hasKinkFunction(u.first()) && !inner.contains(u)) {
+              inner.add(u);
+            }
+            return false;
+          }, false);
+        }
+        return S.True;
+      }
+      return F.NIL;
+    });
+    if (functions.size() + inner.size() > MAX_SPLITS) {
+      return F.NIL;
+    }
+    final List<IExpr> problems = new ArrayList<>();
+    if (inner.size() > 0) {
+      final IExpr abs = inner.get(0);
+      final IExpr negated = F.Negate(abs.first());
+      problems.add(F.List(F.subst(objective, abs, abs.first()),
+          F.And(constraint, F.GreaterEqual(abs.first(), F.C0))));
+      problems.add(
+          F.List(F.subst(objective, abs, negated), F.And(constraint, F.LessEqual(abs.first(), F.C0))));
+    } else {
+      for (IExpr function : functions) {
+        final IExpr u = F.Dummy("u");
+        final IExpr linear = engine.evaluate(F.Expand(F.subst(objective, function, u)));
+        final IExpr coefficient = engine.evaluate(F.D(linear, u));
+        if (!coefficient.isReal() || coefficient.isZero()) {
+          return F.NIL;
+        }
+        final boolean larger = coefficient.isPositive() == isMax;
+        if (larger ? !function.isAST(S.Min) : function.isAST(S.Min)) {
+          final IAST branches =
+              function.isAbs() ? F.List(function.first(), F.Negate(function.first()))
+                  : (IAST) function;
+          for (IExpr branch : branches) {
+            final IExpr replaced = F.subst(linear, u, branch);
+            problems.add(constraint.isTrue() ? replaced : F.List(replaced, constraint));
+          }
+          break;
+        }
+      }
+    }
+    if (problems.isEmpty()) {
+      return F.NIL;
+    }
+    final IExpr best = TimeLimits.callOrNil(engine,
+        () -> bestOf(head, problems, varList, isMax, engine), VERTICES_MILLIS);
+    return best.isList2() && best.first().isDirectedInfinity()
+        && (isMax ? best.first().isNegativeInfinity() : best.first().isInfinity())
+            ? infeasible(head, objective, constraint, varList, isMax, engine)
+            : best;
+  }
+
+  /**
+   * The best of the extrema of the problems, of equal ones the one with the smallest point.
+   *
+   * @return {@link F#NIL} if one of them is not decided
+   */
+  private static @AllowNIL IExpr bestOf(ISymbol head, List<IExpr> problems, IAST varList,
+      boolean isMax, EvalEngine engine) {
+    IExpr best = F.NIL;
+    for (IExpr problem : problems) {
+      engine.checkTimeLimit();
+      final IExpr result = engine.evalQuiet(F.binaryAST2(head, problem, varList));
+      if (!result.isList2() || !result.second().isListOfRules()
+          || result.second().argSize() != varList.argSize()) {
+        return F.NIL;
+      }
+      final IExpr value = result.first();
+      if (isMax ? value.isInfinity() : value.isNegativeInfinity()) {
+        return unboundedResult(head, varList, isMax, engine);
+      }
+      if (value.isDirectedInfinity()) {
+        // no feasible point
+        if (best.isNIL()) {
+          best = result;
+        }
+        continue;
+      }
+      if (best.isNIL() || best.first().isDirectedInfinity()
+          || isBetter(value, best.first(), isMax, engine)
+          || (!isBetter(best.first(), value, isMax, engine)
+              && isLexSmaller((IAST) result.second(), (IAST) best.second()))) {
+        best = result;
+      }
+    }
+    return best;
+  }
+
+  /** The largest number of candidates for a vertex which are solved one by one. */
+  private static final long MAX_VERTICES = 500L;
+
+  private static final long VERTICES_MILLIS = 5_000L;
+
+  /** <code>Binomial(m, k)</code>, or <code>Long.MAX_VALUE</code> for a value above 10^9. */
+  private static long binomial(int m, int k) {
+    if (k < 0 || k > m) {
+      return 0L;
+    }
+    long result = 1L;
+    for (int i = 1; i <= Math.min(k, m - k); i++) {
+      result = result * (m - i + 1) / i;
+      if (result > 1_000_000_000L) {
+        return Long.MAX_VALUE;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * A linear program with rational coefficients by the simplex method. Of several optimal points
+   * the one with the smallest value of the first variable, then of the second one, ... is
+   * returned.
+   *
+   * @param count the number of leading variables whose values make the points different
+   * @return {@link F#NIL} if a coefficient is not rational or there is no point which satisfies the
+   *         constraints
+   */
+  private static @AllowNIL IExpr simplexExtremum(ISymbol head, IExpr objective, IExpr constraint,
+      IAST varList, int count, boolean isMax, EvalEngine engine) {
+    final int n = varList.argSize();
+    final IExpr[] vars = new IExpr[n];
+    for (int i = 0; i < n; i++) {
+      vars[i] = varList.get(i + 1);
+    }
+    final BigFraction[] c = rationalRow(linearCoefficients(objective, vars, engine), n + 1);
+    if (c == null) {
+      return F.NIL;
+    }
+    final List<BigFraction[]> rows = new ArrayList<>();
+    final List<Integer> relations = new ArrayList<>();
+    final List<BigFraction> bounds = new ArrayList<>();
+    final List<Integer> strict = new ArrayList<>();
+    for (IExpr r : binaryRelations(constraint)) {
+      final IExpr difference;
+      if (r.isAST(S.LessEqual, 3) || r.isAST(S.Less, 3) || r.isAST(S.Equal, 3)) {
+        difference = F.Subtract(r.first(), r.second());
+      } else if (r.isAST(S.GreaterEqual, 3) || r.isAST(S.Greater, 3)) {
+        difference = F.Subtract(r.second(), r.first());
+      } else {
+        return F.NIL;
+      }
+      final BigFraction[] row =
+          rationalRow(linearCoefficients(engine.evaluate(difference), vars, engine), n + 1);
+      if (row == null) {
+        return F.NIL;
+      }
+      if (r.isAST(S.Less) || r.isAST(S.Greater)) {
+        strict.add(rows.size());
+      }
+      rows.add(java.util.Arrays.copyOf(row, n));
+      relations.add(r.isAST(S.Equal) ? RationalSimplex.EQ : RationalSimplex.LEQ);
+      bounds.add(row[n].negate());
+    }
+    final BigFraction[] cost = java.util.Arrays.copyOf(c, n);
+    if (isMax) {
+      for (int j = 0; j < n; j++) {
+        cost[j] = cost[j].negate();
+      }
+    }
+    RationalSimplex.Result result = minimize(cost, rows, relations, bounds);
+    if (result.status == RationalSimplex.Status.UNBOUNDED) {
+      return F.list(isMax ? F.CInfinity : F.CNInfinity,
+          varList.map(v -> F.Rule(v, S.Indeterminate), 1));
+    }
+    if (result.status != RationalSimplex.Status.OPTIMAL) {
+      return F.NIL;
+    }
+    final BigFraction optimum = result.value;
+    rows.add(cost);
+    relations.add(RationalSimplex.EQ);
+    bounds.add(optimum);
+    for (int j = 0; j < count; j++) {
+      engine.checkTimeLimit();
+      final BigFraction[] unit = new BigFraction[n];
+      java.util.Arrays.fill(unit, BigFraction.ZERO);
+      unit[j] = BigFraction.ONE;
+      final RationalSimplex.Result smallest = minimize(unit, rows, relations, bounds);
+      if (smallest.status == RationalSimplex.Status.OPTIMAL) {
+        result = smallest;
+      }
+      rows.add(unit);
+      relations.add(RationalSimplex.EQ);
+      bounds.add(result.point[j]);
+    }
+    for (int k : strict) {
+      BigFraction value = bounds.get(k).negate();
+      for (int j = 0; j < n; j++) {
+        value = value.add(rows.get(k)[j].multiply(result.point[j]));
+      }
+      if (value.signum() == 0) {
+        // the point lies on the boundary of a strict inequality: it is returned anyway
+        Errors.printMessage(head, "wksol", F.List(isMax ? "maximum" : "minimum"), engine);
+        break;
+      }
+    }
+    final IASTAppendable rules = F.ListAlloc(n);
+    for (int j = 0; j < n; j++) {
+      rules.append(F.Rule(vars[j], rational(result.point[j])));
+    }
+    return F.list(rational((isMax ? optimum.negate() : optimum).add(c[n])), rules);
+  }
+
+  private static RationalSimplex.Result minimize(BigFraction[] cost, List<BigFraction[]> rows,
+      List<Integer> relations, List<BigFraction> bounds) {
+    return RationalSimplex.minimize(cost, rows.toArray(new BigFraction[0][]),
+        relations.stream().mapToInt(Integer::intValue).toArray(),
+        bounds.toArray(new BigFraction[0]));
+  }
+
+  private static void flattenInto(IExpr constraint, IASTAppendable conditions) {
+    if (!constraint.isTrue()) {
+      final List<IExpr> conjuncts = new ArrayList<>();
+      flattenConstraints(constraint, conjuncts);
+      conjuncts.forEach(conditions::append);
+    }
+  }
+
+  /**
+   * Append the conditions for <code>u&gt;=function</code> if <code>above</code> is set, else those
+   * for <code>u&lt;=function</code>.
+   *
+   * @return <code>false</code> if this is no conjunction of linear conditions
+   */
+  private static boolean addBounds(IExpr function, IExpr u, boolean above,
+      IASTAppendable conditions) {
+    if (function.isAbs()) {
+      if (!above || hasKinkFunction(function.first())) {
+        return false;
+      }
+      conditions.append(F.LessEqual(function.first(), u));
+      conditions.append(F.LessEqual(F.Negate(function.first()), u));
+      return true;
+    }
+    if (function.isAST(above ? S.Max : S.Min)) {
+      for (IExpr arg : (IAST) function) {
+        if (!addBounds(arg, u, above, conditions)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (hasKinkFunction(function)) {
+      return false;
+    }
+    conditions.append(above ? F.LessEqual(function, u) : F.LessEqual(u, function));
+    return true;
+  }
+
+  private static boolean hasKinkFunction(IExpr expr) {
+    return !expr.isFree(e -> e.isAbs() || e.isAST(S.Max) || e.isAST(S.Min), false);
   }
 
   /**
@@ -1758,7 +2258,14 @@ public class Maximize extends AbstractFunctionEvaluator {
     if (kinked && !kinkPoints(objective, x, kinks, kinkFamilies, engine)) {
       return F.NIL;
     }
+    if (objective.isFree(x)) {
+      return constantOn(objective, x, intervalData, engine);
+    }
     Extremum best = new Extremum(isMax);
+    // the first piece on which the objective is constant and which no constraint cuts off
+    final boolean realLine = isRealLine(intervalData);
+    IExpr flatValue = F.NIL;
+    IExpr flatPoint = F.NIL;
     for (int i = 1; i < intervalData.size(); i++) {
       IAST interval = intervalEntry(intervalData, i);
       if (interval.isNIL()) {
@@ -1789,6 +2296,13 @@ public class Maximize extends AbstractFunctionEvaluator {
             pieceHiClosed, best, engine)) {
           return F.NIL;
         }
+        if ((realLine ? breaks.size() > 0 : j > 0 && j < breaks.size()) && branch.isFree(x)
+            && (flatValue.isNIL() || isBetter(branch, flatValue, isMax, engine))) {
+          flatValue = branch;
+          flatPoint = j == 0 ? engine.evaluate(F.Subtract(pieceHi, F.C1))
+              : j == breaks.size() ? engine.evaluate(F.Plus(pieceLo, F.C1))
+                  : innerPoint(pieceLo, pieceHi, engine);
+        }
         pieceLo = pieceHi;
         pieceLoClosed = true;
       }
@@ -1796,7 +2310,36 @@ public class Maximize extends AbstractFunctionEvaluator {
     if (best.value.isNIL()) {
       return F.NIL;
     }
-    return F.list(best.value, F.list(F.Rule(x, best.point)));
+    final IExpr point = flatValue.isPresent() && !isBetter(best.value, flatValue, isMax, engine) //
+        ? flatPoint
+        : best.point;
+    return F.list(best.value, F.list(F.Rule(x, point)));
+  }
+
+  /** The constant objective at a point of the first interval. */
+  @AllowNIL
+  private static IExpr constantOn(IExpr objective, IExpr x, IAST intervalData, EvalEngine engine) {
+    final IAST interval = intervalData.argSize() > 0 ? intervalEntry(intervalData, 1) : F.NIL;
+    if (interval.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr lo = interval.arg1();
+    final IExpr hi = interval.arg4();
+    final IExpr point;
+    if (interval.arg2() == S.LessEqual) {
+      point = lo;
+    } else if (interval.arg3() == S.LessEqual) {
+      point = hi;
+    } else if (lo.isNegativeInfinity()) {
+      point = hi.isInfinity() ? F.C0 : engine.evaluate(F.Subtract(hi, F.C1));
+    } else {
+      point = hi.isInfinity() ? engine.evaluate(F.Plus(lo, F.C1)) : innerPoint(lo, hi, engine);
+    }
+    return F.list(objective, F.list(F.Rule(x, point)));
+  }
+
+  private static boolean isBetter(IExpr value, IExpr other, boolean isMax, EvalEngine engine) {
+    return engine.evalTrue(isMax ? F.Greater(value, other) : F.Less(value, other));
   }
 
   /**
@@ -2754,6 +3297,9 @@ public class Maximize extends AbstractFunctionEvaluator {
 
       // Sum(k_i*v_i^2) <= B with B = rhs - constLhs
       IExpr b = engine.evaluate(F.Subtract(rhs, constLhs));
+      if (b.isNegativeResult()) {
+        return infeasible(head, objective, constraint, varList, isMax, engine);
+      }
       IExpr sumA2K = engine.evaluate(s2);
       IExpr factor = isMax ? F.C1 : F.CN1;
       IExpr normFactor = F.Sqrt(F.Divide(b, sumA2K)); // Sqrt(B / Sum(a_i^2/k_i))
@@ -3960,7 +4506,7 @@ public class Maximize extends AbstractFunctionEvaluator {
         for (int idx : combo) {
           equations.append(F.Equal(boundary.get(idx), F.C0));
         }
-        IExpr solution = engine.evaluate(F.SolveDistinct(equations, varList, S.Reals));
+        IExpr solution = engine.evalQuiet(F.SolveDistinct(equations, varList, S.Reals));
         if (!solution.isListOfLists()) {
           continue;
         }
@@ -5003,6 +5549,8 @@ public class Maximize extends AbstractFunctionEvaluator {
     }
     final int cells = positions.size() + 1;
     List<IExpr> candidates = new ArrayList<>(breakpoints);
+    // a point inside of the first piece on which the function is constant
+    List<IExpr> flat = new ArrayList<>();
     for (int cell = 0; cell < cells; cell++) {
       final double from = cell == 0 ? Double.NEGATIVE_INFINITY : positions.get(cell - 1);
       final double to = cell == cells - 1 ? Double.POSITIVE_INFINITY : positions.get(cell);
@@ -5023,9 +5571,14 @@ public class Maximize extends AbstractFunctionEvaluator {
       IExpr derivative = engine.evaluate(F.D(piece, x));
       if (derivative.isZero()) {
         // a constant piece: attained at each of its points
-        if (cells == 1 || cell == 0 || cell == cells - 1) {
-          candidates.add(cell == 0 && cells > 1 ? breakpoints.get(0)
-              : cells == 1 ? F.C0 : breakpoints.get(breakpoints.size() - 1));
+        if (cells == 1) {
+          candidates.add(F.C0);
+        } else if (cell == 0) {
+          flat.add(engine.evaluate(F.Subtract(breakpoints.get(0), F.C1)));
+        } else if (cell == cells - 1) {
+          flat.add(engine.evaluate(F.Plus(breakpoints.get(cell - 1), F.C1)));
+        } else {
+          flat.add(innerPoint(breakpoints.get(cell - 1), breakpoints.get(cell), engine));
         }
       } else {
         List<IExpr> stationary = realSolutions(derivative, x, engine);
@@ -5075,7 +5628,20 @@ public class Maximize extends AbstractFunctionEvaluator {
     if (bestValue.isNIL()) {
       return F.NIL;
     }
+    for (IExpr point : flat) {
+      if (orderAgainstBest(engine.evaluate(F.xreplace(function, x, point)), bestValue, isMax,
+          engine) == 0) {
+        bestPoint = point;
+        break;
+      }
+    }
     return F.list(simplifyCriticalValue(bestValue, engine), F.list(F.Rule(x, bestPoint)));
+  }
+
+  /** The middle of the interval, or of its part below <code>0</code>, which divides it, too. */
+  private static IExpr innerPoint(IExpr lo, IExpr hi, EvalEngine engine) {
+    final IExpr upper = endValue(lo, engine) < 0.0 && endValue(hi, engine) > 0.0 ? F.C0 : hi;
+    return engine.evaluate(F.Times(F.C1D2, F.Plus(lo, upper)));
   }
 
   private static void collectAbsArguments(IExpr expr, List<IExpr> arguments) {
@@ -5148,13 +5714,25 @@ public class Maximize extends AbstractFunctionEvaluator {
   static IExpr extremum(ISymbol head, IExpr function, IExpr x, boolean isMax,
       EvalEngine engine) {
     try {
-      if (function.isFree(x) && function.isRealResult()) {
+      if (function.isFree(x) && (function.isRealResult() || !function.isNumericFunction(true))) {
         // a constant: attained everywhere
         return F.list(function, F.list(F.Rule(x, F.C0)));
       }
       IExpr piecewise = absoluteValueExtremum(function, x, isMax, engine);
       if (piecewise.isPresent()) {
         return piecewise;
+      }
+      if (x.isSymbol() && hasKinkFunction(function, x)
+          && engine.evalQuiet(F.Denominator(F.Together(function))).isFree(x)) {
+        // smooth between the kinks and without poles: decided piece by piece
+        final IAST realLine = F.CRealsIntervalData;
+        piecewise = unboundedUnivariateExtremum(function, x, realLine, isMax, engine);
+        if (piecewise.isNIL()) {
+          piecewise = univariateIntervalExtremum(function, x, realLine, isMax, engine);
+        }
+        if (piecewise.isPresent()) {
+          return piecewise;
+        }
       }
       // bounded linear-trigonometric objective (a*Sin(x) + b*Cos(x) + c)
       IExpr trig = linearTrigExtremum(function, x, isMax, engine);

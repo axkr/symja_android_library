@@ -66,18 +66,18 @@ public class SquaresResultantTransformTest extends ExprEvaluatorTestCase {
   @Test
   public void testFourierTransformQuadraticDenominator() {
     check("FourierTransform(1/((t-3)^2+4), t, w)", //
-        "(E^(I*3*w-2*Abs(w))*Sqrt(Pi))/(2*Sqrt(2))");
+        "1/2*E^(I*3*w-2*Abs(w))*Sqrt(Pi/2)");
     check("FourierTransform(1/(t^2+2*t+5), t, w)", //
-        "Sqrt(Pi)/(2*Sqrt(2)*E^(I*w+2*Abs(w)))");
+        "Sqrt(Pi/2)/(2*E^(I*w+2*Abs(w)))");
     // two real poles: the principal value
     check("FourierTransform(1/(t^2-4), t, w)", //
-        "(-Sqrt(Pi)*Cos(Abs(w))*Sin(Abs(w)))/Sqrt(2)");
+        "-Sqrt(Pi/2)*Cos(Abs(w))*Sin(Abs(w))");
     check("FourierTransform(t/(t^2+4), t, w)", //
-        "(I*Sqrt(Pi)*Sign(w))/(Sqrt(2)*E^(2*Abs(w)))");
+        "(I*Sqrt(Pi/2)*Sign(w))/E^(2*Abs(w))");
     check("FourierTransform(t^2/(t^2+4), t, w)", //
         "((-2*Pi)/E^(2*Abs(w))+2*Pi*DiracDelta(w))/Sqrt(2*Pi)");
     check("FourierTransform(Sinc(t-3), t, w)", //
-        "(E^(I*3*w)*Sqrt(Pi)*(Sign(1-w)+Sign(1+w)))/(2*Sqrt(2))");
+        "1/2*E^(I*3*w)*Sqrt(Pi/2)*(Sign(1-w)+Sign(1+w))");
   }
 
   @Test
@@ -85,10 +85,10 @@ public class SquaresResultantTransformTest extends ExprEvaluatorTestCase {
     // the principal value, and its derivatives for a pole of higher order
     check("{FourierTransform(1/t, t, w), FourierTransform(1/(t-2)^2, t, w), "
         + "FourierTransform(1/(t^2-4*t+4), t, w)}", //
-        "{(I*Sqrt(Pi)*Sign(w))/Sqrt(2),(-E^(I*2*w)*Sqrt(Pi)*w*Sign(w))/Sqrt(2),(-E^(I*2*w)*Sqrt("
-            + "Pi)*w*Sign(w))/Sqrt(\n2)}");
+        "{I*Sqrt(Pi/2)*Sign(w),-E^(I*2*w)*Sqrt(Pi/2)*w*Sign(w),-E^(I*2*w)*Sqrt(Pi/2)*w*Sign(w"
+            + ")}");
     check("InverseFourierTransform(1/w, w, t)", //
-        "(-I*Sqrt(Pi)*Sign(t))/Sqrt(2)");
+        "-I*Sqrt(Pi/2)*Sign(t)");
     // a real exponential has no transform next to a function of a real frequency
     check("Head(FourierTransform(E^t/(t-1), t, w))", //
         "FourierTransform");
@@ -189,9 +189,9 @@ public class SquaresResultantTransformTest extends ExprEvaluatorTestCase {
         "1/(-I*2+t)");
     // a symbolic pole covers both cases
     check("FourierTransform(1/(t-a), t, w) /. {{a->2}, {a->1-3*I}}", //
-        "{(I*E^(I*2*w)*Sqrt(Pi)*Sign(w))/Sqrt(2),-I*E^((3+I)*w)*Sqrt(2*Pi)*HeavisideTheta(-w)}");
+        "{I*E^(I*2*w)*Sqrt(Pi/2)*Sign(w),-I*E^((3+I)*w)*Sqrt(2*Pi)*HeavisideTheta(-w)}");
     check("FourierTransform(1/(t-a), t, w, Assumptions->Element(a,Reals))", //
-        "(I*E^(I*a*w)*Sqrt(Pi)*Sign(w))/Sqrt(2)");
+        "I*E^(I*a*w)*Sqrt(Pi/2)*Sign(w)");
     // the frequency must stay real
     check("Head(FourierTransform(E^t/(t-I), t, w))", //
         "FourierTransform");

@@ -7686,6 +7686,13 @@ public final class LinearAlgebra {
           // a symbolic entry: numbers have their singular values computed below. Large entries
           // give a closed form too large to be of use, and the matrix stays as it is
           final IAST m = (IAST) arg1.normal(false);
+          if (m.isNumericFunction(true) && m.isFree(x -> x.isInexactNumber(), false)) {
+            // constants like Pi: the singular values can be compared
+            final IExpr values = engine.evalQuiet(F.SingularValueList(m));
+            if (values.isList() && values.argSize() > 0 && values.first().isNumericFunction(true)) {
+              return values.first();
+            }
+          }
           final IExpr norm = TimeLimits.callOrNil(engine,
               () -> symbolicSpectralNorm2x2(m, engine), SYMBOLIC_NORM_MILLIS);
           if (norm.isPresent()) {
@@ -9908,6 +9915,17 @@ public final class LinearAlgebra {
           }
         }
         int vectorLength = singularValueList.isVector();
+        if (vectorLength > 0 && singularValueList.isNumericFunction(true)
+            && singularValueList.isFree(x -> x.isInexactNumber(), false)) {
+          // the root of a square of constants: 1+Pi for Sqrt(1+2*Pi+Pi^2)
+          singularValueList = ((IAST) singularValueList).map(x -> {
+            if (x.isSqrt() && x.base().isPlus() && !x.base().isFree(y -> y.isSymbol(), false)) {
+              final IExpr root = engine.evalQuiet(F.Sqrt(F.Factor(x.base())));
+              return root.leafCount() < x.leafCount() ? root : x;
+            }
+            return x;
+          });
+        }
         if (vectorLength > 0) {
           singularValueList = dropSmallValues(
               ((IAST) singularValueList).filter(x -> keepSingularValue(x, engine))[0], tolerance,

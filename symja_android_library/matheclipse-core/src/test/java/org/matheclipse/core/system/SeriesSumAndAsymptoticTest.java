@@ -13,7 +13,7 @@ public class SeriesSumAndAsymptoticTest extends ExprEvaluatorTestCase {
     check("N(Hypergeometric2F1(1,3/2,-3/2,1/3))-Hypergeometric2F1(1.0,1.5,-1.5,1/3)//Chop", //
         "0");
     check("Hypergeometric2F1(1,3/2,2,z)", //
-        "(2*(-1+1/Sqrt(1-z)))/z");
+        "(2*(1-Sqrt(1-z)))/(Sqrt(1-z)*z)");
   }
 
   @Test
@@ -27,7 +27,7 @@ public class SeriesSumAndAsymptoticTest extends ExprEvaluatorTestCase {
   @Test
   public void testSums() {
     check("Sum(Binomial(2*n,n)*x^n,{n,1,Infinity})", //
-        "-1+1/Sqrt(1-4*x)");
+        "(1-Sqrt(1-4*x))/Sqrt(1-4*x)");
     check("Sum(x^k/(k^2+3*k+2),{k,0,Infinity})", //
         "(x+Log(1-x)-x*Log(1-x))/x^2");
     check("Sum(1/(k^2+4)^2,{k,1,Infinity})", //

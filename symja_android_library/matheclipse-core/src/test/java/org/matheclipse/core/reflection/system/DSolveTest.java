@@ -784,7 +784,7 @@ public class DSolveTest extends ExprEvaluatorTestCase {
     // incomplete gamma functions of it over Sqrt(-t^2): no value at t == 0, so the conditions
     // there could not be fitted. Written with a positive argument it is Erfi, and real.
     check("DSolve({y''(t) + t*y'(t) + y(t) == 0, y(0) == 0, y'(0) == 1}, y(t), t)", //
-        "{{y(t)->(Sqrt(Pi)*Erfi(t/Sqrt(2)))/(Sqrt(2)*E^(t^2/2))}}");
+        "{{y(t)->(Sqrt(Pi/2)*Erfi(t/Sqrt(2)))/E^(t^2/2)}}");
     checkResidualIn("y''(t) + t*y'(t) + y(t) == 0", "y''(t) + t*y'(t) + y(t)",
         "{C(1)->3/7, C(2)->5/11, t->-7/10}");
     // a series which terminates is still the polynomial
@@ -1311,7 +1311,7 @@ public class DSolveTest extends ExprEvaluatorTestCase {
   @Tag(TestTags.SLOW)
   public void testDSolveWeber() {
     check("DSolve(y''(x) + 3*x*y'(x) + (2*x^2 + 4)*y(x) == 0, y(x), x)", //
-        "{{y(x)->-C(1)/E^x^2+(x^2*C(1))/E^x^2+(-x*C(2))/(2*E^(x^2/2))+(-Sqrt(2*Pi)*C(2)*Erfi(x/Sqrt(\n2)))/(4*E^x^2)+(Sqrt(2*Pi)*x^2*C(2)*Erfi(x/Sqrt(2)))/(4*E^x^2)}}");
+        "{{y(x)->-C(1)/E^x^2+(x^2*C(1))/E^x^2+(-x*C(2))/(2*E^(x^2/2))+(-Sqrt(Pi/2)*C(2)*Erfi(x/Sqrt(\n2)))/(2*E^x^2)+(Sqrt(Pi/2)*x^2*C(2)*Erfi(x/Sqrt(2)))/(2*E^x^2)}}");
     checkResidual("y''(x) + 3*x*y'(x) + (2*x^2 + 4)*y(x) == 0", //
         "y''(x) + 3*x*y'(x) + (2*x^2 + 4)*y(x)", "{C(1)->7/5, C(2)->3/4, x->13/10}");
     // one whose Gaussian is complex, so that both solutions are written with the same one
@@ -1537,12 +1537,11 @@ public class DSolveTest extends ExprEvaluatorTestCase {
         "{{y(x)->Tan(x)}}");
     check("DSolve({y'(x) == 1 + y(x)^2, y(0) == 1}, y(x), x)", //
         "{{y(x)->Tan(Pi/4+x)}}");
-    // Log(3*E^(2*x) - 2), in the shape the reduction along 2*x - y(x) writes it
     check("DSolve({y'(x) == 6*E^(2*x - y(x)), y(0) == 0}, y(x), x)", //
-        "{{y(x)->2*x+Log(3-2/E^(2*x))}}");
+        "{{y(x)->Log(-2+3*E^(2*x))}}");
     // and the general solution of it keeps its arbitrary constant rather than a branch index
     check("DSolve(y'(x) == 6*E^(2*x - y(x)), y(x), x)", //
-        "{{y(x)->2*x+Log(3-1/E^(2*x-2*C(1)))}}");
+        "{{y(x)->Log(3*E^(2*x)+C(1))}}");
     // the general solution of the same equations keeps its arbitrary constant
     check("DSolve(y'(x) == 1 + y(x)^2, y(x), x)", //
         "{{y(x)->Tan(x+C(1))}}");

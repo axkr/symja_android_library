@@ -16528,7 +16528,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check(
         "{WaveletPhi(HaarWavelet(), 2/5), WaveletPsi(HaarWavelet(), 3/5), WaveletPsi(HaarWavelet(), 1), "
             + "WaveletPhi(HaarWavelet(), -0.5), WaveletPsi(DaubechiesWavelet(3), 3.0)}", //
-        "{1,-1,0,0.0,0.0}");
+        "{1.0,-1.0,0.0,0.0,0.0}");
     check("WaveletPhi(DaubechiesWavelet(2), x)", //
         "WaveletPhi(DaubechiesWavelet(2),x)");
     // partition of unity
@@ -19504,15 +19504,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "0.0");
     // the absolute value of an exact zero which no rule cancels: its size is the one of the terms,
     // asked for once, not again for Abs(Abs(...)) on every level
-    check("N(Abs(5*Sqrt(10)*Pi^(3/2) - 5*Pi*Sqrt(10*Pi)), 20) // InputForm", //
-        "0``68.0553");
+    check("N(Abs(Sqrt(2) + Sqrt(7) - Sqrt(9 + 2*Sqrt(14))), 20) // InputForm", //
+        "0``69.5229");
     // a function of such a zero keeps the error of its argument
-    check("N(Sin(Abs(5*Sqrt(10)*Pi^(3/2) - 5*Pi*Sqrt(10*Pi))), 20) // InputForm", //
-        "0``68.0553");
-    check("N(Sin(10^20*(5*Sqrt(10)*Pi^(3/2) - 5*Pi*Sqrt(10*Pi))), 20) // InputForm", //
-        "0``48.0553");
-    check("N(Abs(Abs(5*Sqrt(10)*Pi^(3/2) - 5*Pi*Sqrt(10*Pi))*7), 20) // InputForm", //
-        "0``67.2102");
+    check("N(Sin(Abs(Sqrt(2) + Sqrt(7) - Sqrt(9 + 2*Sqrt(14)))), 20) // InputForm", //
+        "0``70");
+    check("N(Sin(10^20*(Sqrt(2) + Sqrt(7) - Sqrt(9 + 2*Sqrt(14)))), 20) // InputForm", //
+        "0``49.5229");
+    check("N(Abs(Abs(Sqrt(2) + Sqrt(7) - Sqrt(9 + 2*Sqrt(14)))*7), 20) // InputForm", //
+        "0``68.6778");
     // a large argument which doesn't cancel isn't the size of the error: Log and ArcTan shrink it
     check("N(Log(10^100) - 100*Log(10), 30) // InputForm", //
         "0``77.6378");
@@ -19556,7 +19556,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Series(Gamma(x+1)/(E^(-x)*x^(x+1/2)*Sqrt(2*Pi)), {x,Infinity,3}) // InputForm", //
         "SeriesData(x,Infinity,{1,1/12,1/288,-139/51840},0,4,1)");
     check("Normal(Series(Gamma(x+2)/(E^(-x)*x^(x+3/2)), {x,Infinity,1}))", //
-        "Sqrt(2*Pi)+13/12*Sqrt(2*Pi)/x");
+        "Sqrt(2*Pi)+13/6*Sqrt(Pi/2)/x");
     check("Series(LogGamma(x+1) - (x+1/2)*Log(x) + x, {x,Infinity,3}) // InputForm", //
         "SeriesData(x,Infinity,{Log(2*Pi)/2,1/12,0,-1/360},0,4,1)");
     // no expansion in powers of 1/x, and no endless search for one
@@ -25725,7 +25725,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // sympy gh-7383
     check(
         "Integrate(D(Erf(a*Sqrt(x^2+z^2)/Sqrt(2))/Sqrt(x^2+z^2), {z,2}) /. x->Sqrt(R^2-z^2), {z,-R,R}, Assumptions->R>0&&a>0)", //
-        "-2/3*(Sqrt(2)*a^3*R)/(E^(1/2*a^2*R^2)*Sqrt(Pi))");
+        "-2/3*(a^3*Sqrt(2/Pi)*R)/E^(1/2*a^2*R^2)");
   }
 
   @Test
@@ -36251,7 +36251,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
     // github #114
     check("Sqrt(1/(2*Surd(-Cos(9/20*Pi),3)))", //
-        "I*Sqrt(1/(2*Cos(9/20*Pi)^(1/3)))");
+        "I/Sqrt(2*Cos(9/20*Pi)^(1/3))");
     check("0^(13+n)/a", //
         "0^(13+n)/a");
     check(" 2^(2*I) - 2^(-2*I) - 2*I*Sin(Log(4)) // FullSimplify", //
@@ -42824,9 +42824,8 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testStruveH() {
     check("StruveH(5/2, z)", //
-        "(24*Sqrt(2)*Pi+4*Sqrt(2*Pi^2)*z^2+Sqrt(2*Pi^2)*z^4-24*Sqrt(2/Pi)*Pi^(3/2)*Cos(z)+\n" //
-            + "8*Sqrt(2/Pi)*Pi^(3/2)*z^2*Cos(z)-24*Sqrt(2/Pi)*Pi^(3/2)*z*Sin(z))/(8*Pi^(3/2)*z^(\n" //
-            + "5/2))");
+        "(24*Sqrt(2*Pi)+4*Sqrt(2*Pi)*z^2+Sqrt(2*Pi)*z^4-24*Sqrt(2*Pi)*Cos(z)+8*Sqrt(2*Pi)*z^\n"
+            + "2*Cos(z)-24*Sqrt(2*Pi)*z*Sin(z))/(8*Pi*z^(5/2))");
     check("StruveH(-7/2, z)", //
         "(15*Sqrt(2/Pi)*z*Cos(z)-Sqrt(2/Pi)*z^3*Cos(z)-15*Sqrt(2/Pi)*Sin(z)+6*Sqrt(2/Pi)*z^\n"
             + "2*Sin(z))/z^(7/2)");
@@ -42881,8 +42880,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testStruveL() {
     check("StruveL(3/2, z)", //
-        "(2*Sqrt(Pi)-Sqrt(Pi)*z^2-2*Sqrt(Pi)*Cosh(z)+2*Sqrt(Pi)*z*Sinh(z))/(Sqrt(2*Pi^2)*z^(\n"
-            + "3/2))");
+        "(2-z^2-2*Cosh(z)+2*z*Sinh(z))/(Sqrt(2*Pi)*z^(3/2))");
     check("StruveL(-3/2, z)", //
         "(Sqrt(2/Pi)*z*Cosh(z)-Sqrt(2/Pi)*Sinh(z))/z^(3/2)");
     check("StruveL(-5/2, z)", //
@@ -44275,13 +44273,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "Sqrt(3)");
     check("(Pi/3)^(1/3)/(3*Pi)^(1/3)", //
         "1/3^(2/3)");
-    // no rational quotient: the radicals stay apart
+    // no rational quotient: one radical of the quotient
     check("Sqrt(Pi)/Sqrt(2)", //
-        "Sqrt(Pi)/Sqrt(2)");
+        "Sqrt(Pi/2)");
     check("Sqrt(Pi)/Sqrt(E)", //
-        "Sqrt(Pi)/Sqrt(E)");
+        "Sqrt(Pi/E)");
     check("Sqrt(2+2*Pi)/Sqrt(1+Pi)", //
-        "Sqrt(2+2*Pi)/Sqrt(1+Pi)");
+        "Sqrt(2)");
     check("Pi^(1/3)*(2*Pi)^(-1/3)", //
         "1/2^(1/3)");
     check("(Pi/2)^(-1/2)*(2*Pi)^(1/2)", //

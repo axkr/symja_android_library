@@ -14,29 +14,29 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
     check("FourierTransform(Exp(-3*t^2 + t), t, w)", //
         "E^((1+I*w)^2/12)/Sqrt(6)");
     check("FourierTransform(Exp(-2*Abs(t)), t, w)", //
-        "(2*Sqrt(2))/(Sqrt(Pi)*(4+w^2))");
+        "(2*Sqrt(2/Pi))/(4+w^2)");
     check("FourierTransform(HeavisideTheta(t)*Exp(-5*t), t, w)", //
         "1/(Sqrt(2*Pi)*(5-I*w))");
     check("FourierTransform(1/(4 + t^2), t, w)", //
-        "Sqrt(Pi)/(2*Sqrt(2)*E^(2*Abs(w)))");
+        "Sqrt(Pi/2)/(2*E^(2*Abs(w)))");
     check("FourierTransform(DiracDelta(t - 3), t, w)", //
         "E^(I*3*w)/Sqrt(2*Pi)");
     check("FourierTransform(1, t, w)", //
         "Sqrt(2*Pi)*DiracDelta(w)");
     check("FourierTransform(Cos(2*t), t, w)", //
-        "(Pi*(DiracDelta(-2+w)+DiracDelta(2+w)))/Sqrt(2*Pi)");
+        "Sqrt(Pi/2)*(DiracDelta(-2+w)+DiracDelta(2+w))");
     check("FourierTransform(Sin(3*t)/t, t, w)", //
-        "(Sqrt(Pi)*(Sign(3-w)+Sign(3+w)))/(2*Sqrt(2))");
+        "1/2*Sqrt(Pi/2)*(Sign(3-w)+Sign(3+w))");
     check("FourierTransform(t*Exp(-t^2), t, w)", //
         "(I*1/2*w)/(Sqrt(2)*E^(w^2/4))");
     check("FourierTransform(Sign(t), t, w)", //
-        "(I*Sqrt(2))/(Sqrt(Pi)*w)");
+        "(I*Sqrt(2/Pi))/w");
     check("FourierTransform(HeavisideTheta(t), t, w)", //
         "(I/w+Pi*DiracDelta(w))/Sqrt(2*Pi)");
     check("FourierTransform(Exp(-t^2), t, w, FourierParameters -> {1, -1})", //
         "Sqrt(Pi)/E^(w^2/4)");
     check("FourierTransform(Exp(-Abs(t))*Cos(t), t, w)", //
-        "(2*(2+w^2))/(Sqrt(2*Pi)*(4+w^4))");
+        "(Sqrt(2/Pi)*(2+w^2))/(4+w^4)");
   }
 
   @Test
@@ -352,7 +352,7 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
     check("FourierTransform(f(t),t,w)", //
         "FourierTransform(f(t),t,w)");
     check("FourierTransform(UnitBox(t/4-1),t,w)", //
-        "(2*Sqrt(2)*E^(I*4*w)*Sinc(2*w))/Sqrt(Pi)");
+        "2*E^(I*4*w)*Sqrt(2/Pi)*Sinc(2*w)");
     check("FourierTransform(UnitBox(-2*t),t,w)", //
         "Sinc(w/4)/(2*Sqrt(2*Pi))");
     check("FourierTransform(a*UnitBox(t/3)-5/(t^2+1),t,w)", //
@@ -390,8 +390,8 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
   @Test
   public void testFourierTransformPowerTimesSinc() {
     check("FourierTransform(t*Sinc(t),t,w)", //
-        "(-I*Sqrt(Pi)*(-DiracDelta(1-w)+DiracDelta(1+w)))/Sqrt(2)");
+        "-I*Sqrt(Pi/2)*(-DiracDelta(1-w)+DiracDelta(1+w))");
     check("FourierTransform(t^2*Sinc(t),t,w)", //
-        "(-Sqrt(Pi)*(DiracDelta'(1-w)+DiracDelta'(1+w)))/Sqrt(2)");
+        "-Sqrt(Pi/2)*(DiracDelta'(1-w)+DiracDelta'(1+w))");
   }
 }

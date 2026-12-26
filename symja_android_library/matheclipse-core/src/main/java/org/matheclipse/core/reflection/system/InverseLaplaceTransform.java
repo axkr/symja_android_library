@@ -6,6 +6,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.generic.UnaryNumerical;
 import org.matheclipse.core.interfaces.IAST;
@@ -852,6 +853,10 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
     if (logResult.isPresent()) {
       return logResult;
     }
+    IExpr byDerivative = inverseByDerivative(f, s, t, engine);
+    if (byDerivative.isPresent()) {
+      return byDerivative;
+    }
     // Rule: f == s => DiracDelta'(t)
     if (f.equals(s)) {
       return F.unaryAST1(F.unaryAST1(F.Derivative(F.C1), S.DiracDelta), t);
@@ -939,6 +944,49 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
     IExpr logK = engine.evaluate(F.Log(k));
     return engine.evaluate(F.Times(F.Divide(F.Power(t, F.Subtract(v, F.C1)), F.Gamma(v)),
         F.Plus(logK, F.PolyGamma(v), F.Negate(F.Log(t)))));
+  }
+
+  /**
+   * A logarithm or an inverse trigonometric or hyperbolic function which vanishes at
+   * <code>s == Infinity</code> and has a rational derivative <code>g</code>: the inverse transform is
+   * the one of <code>g</code> divided by <code>-t</code>, as <code>(1-E^(-t))/t</code> for
+   * <code>Log(1+1/s)</code>.
+   */
+  private static IExpr inverseByDerivative(IExpr f, IExpr s, IExpr t, EvalEngine engine) {
+    if (!f.isAST1() || !f.isFunctionID(ID.Log, ID.ArcTan, ID.ArcCot, ID.ArcTanh, ID.ArcCoth)) {
+      return F.NIL;
+    }
+    IExpr argument = engine.evaluate(F.Together(f.first()));
+    if (!engine.evaluate(F.Numerator(argument)).isPolynomial(s)
+        || !engine.evaluate(F.Denominator(argument)).isPolynomial(s)
+        || !engine.evalQuiet(F.Limit(f, F.Rule(s, F.CInfinity))).isZero()) {
+      return F.NIL;
+    }
+    if (t.isZero()) {
+      // the quotient by t has a limit at time 0
+      final IExpr time = F.Dummy("t");
+      final IExpr inverse = inverseByDerivative(f, s, time, engine);
+      final IExpr limit =
+          inverse.isPresent() ? engine.evalQuiet(F.Limit(inverse, F.Rule(time, F.C0))) : F.NIL;
+      return limit.isPresent() && limit.isFree(time) && !limit.isIndeterminate() ? limit : F.NIL;
+    }
+    if (f.isFunctionID(ID.ArcTanh, ID.ArcCoth)) {
+      final boolean isArcTanh = f.isFunctionID(ID.ArcTanh);
+      final IExpr k = engine.evaluate(isArcTanh ? F.Numerator(argument) : F.Denominator(argument));
+      final IExpr[] linear = engine
+          .evaluate(isArcTanh ? F.Denominator(argument) : F.Numerator(argument)).linear(s);
+      if (k.isFree(s) && linear != null && !linear[1].isZero()) {
+        // ArcTanh(k/(a+b*s)) => E^(-a*t/b)*Sinh(k*t/b)/t
+        final IExpr time = F.Divide(t, linear[1]);
+        return engine.evaluate(F.Divide(
+            F.Times(F.Exp(F.Times(F.CN1, linear[0], time)), F.Sinh(F.Times(k, time))), t));
+      }
+    }
+    IExpr derivative = engine.evaluate(F.Apart(F.Together(F.D(f, s)), s));
+    IExpr inverse = engine.evaluate(F.InverseLaplaceTransform(derivative, s, t));
+    return inverse.isFree(S.InverseLaplaceTransform)
+        ? engine.evaluate(F.Divide(F.Expand(F.Negate(inverse)), t))
+        : F.NIL;
   }
 
   private static IExpr inverseOfSqrtQuadratic(IExpr f, IExpr s, IExpr t, EvalEngine engine) {

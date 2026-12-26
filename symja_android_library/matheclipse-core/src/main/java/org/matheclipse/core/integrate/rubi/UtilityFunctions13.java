@@ -286,7 +286,7 @@ class UtilityFunctions13 {
                               Simplify(Times(Power(Negate(u), Times(m, Power(GCD(m, n), CN1))),
                                   Power(v, Times(n, Power(GCD(m, n), CN1))))))),
                       Condition(
-                          FixSimplify(Times(CN1, w,
+                          FixSimplify(Times(Power(CN1, m), w,
                               Power(z, GCD(m, n)))),
                           Or(AbsurdNumberQ(z), SqrtNumberSumQ(z)))),
                   And(IntegerQ(m), FractionQ(n), SqrtNumberSumQ(u), SqrtNumberSumQ(v), LtQ(u, C0),
@@ -298,7 +298,7 @@ class UtilityFunctions13 {
                           Simplify(Times(Power(Negate(u), Times(m, Power(GCD(m, Negate(n)), CN1))),
                               Power(v, Times(n, Power(GCD(m, Negate(n)), CN1))))))),
                       Condition(
-                          FixSimplify(Times(CN1, w, Power(z, GCD(m, Negate(n))))), Or(
+                          FixSimplify(Times(Power(CN1, m), w, Power(z, GCD(m, Negate(n))))), Or(
                               AbsurdNumberQ(z), SqrtNumberSumQ(z)))),
                   And(IntegerQ(m), FractionQ(n), SqrtNumberSumQ(u), SqrtNumberSumQ(Power(v, CN1)),
                       LtQ(u, C0), GtQ(v, C0)))),

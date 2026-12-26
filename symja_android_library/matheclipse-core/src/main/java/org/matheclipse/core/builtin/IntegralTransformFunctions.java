@@ -1126,12 +1126,14 @@ public final class IntegralTransformFunctions {
       IExpr delta = deltaShift(f, n, engine);
       if (delta.isPresent()) {
         IExpr[] split = splitConstant(f, n);
-        return F.Times(split[0], F.subst(g, n, F.Subtract(m, delta)));
+        return isNoInteger(delta, engine) ? F.C0
+            : F.Times(split[0], F.subst(g, n, F.Subtract(m, delta)));
       }
       delta = deltaShift(g, n, engine);
       if (delta.isPresent()) {
         IExpr[] split = splitConstant(g, n);
-        return F.Times(split[0], F.subst(f, n, F.Subtract(m, delta)));
+        return isNoInteger(delta, engine) ? F.C0
+            : F.Times(split[0], F.subst(f, n, F.Subtract(m, delta)));
       }
       ISymbol k = F.Dummy("k");
       IExpr causalF = withoutUnitStep(f, n);
@@ -1157,11 +1159,24 @@ public final class IntegralTransformFunctions {
       return result.has(x -> x == S.Sum, true) ? F.NIL : result;
     }
 
+    /** Whether <code>shift</code> is known to be no integer: then no term of the sum is reached. */
+    private static boolean isNoInteger(IExpr shift, EvalEngine engine) {
+      return shift.isInexactNumber() ? !shift.isNumIntValue()
+          : engine.evaluate(F.Element(shift, S.Integers)).isFalse();
+    }
+
     /** <code>c</code> if the sequence is a constant times <code>DiscreteDelta(n - c)</code>. */
     private static @AllowNIL IExpr deltaShift(IExpr f, IExpr n, EvalEngine engine) {
       IExpr rest = splitConstant(f, n)[1];
-      if (rest.isAST(S.DiscreteDelta, 2)) {
-        IAST c = coefficients(rest.first(), n, engine);
+      IExpr zero = rest.isAST(S.DiscreteDelta, 2) || rest.isAST(S.KroneckerDelta, 2) ? rest.first()
+          : rest.isAST(S.KroneckerDelta, 3)
+              ? engine.evaluate(F.Subtract(rest.first(), rest.second()))
+              : F.NIL;
+      if (zero.isPresent()) {
+        IAST c = coefficients(zero, n, engine);
+        if (c != null && c.argSize() == 2 && c.arg2().isMinusOne()) {
+          return c.arg1();
+        }
         if (c != null && c.argSize() == 2 && c.arg2().isOne()) {
           return F.Negate(c.arg1());
         }

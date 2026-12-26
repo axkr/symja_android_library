@@ -145,6 +145,10 @@ public class StatisticsFunctions {
           new org.matheclipse.core.builtin.StochasticProcesses.OrnsteinUhlenbeckProcess());
       S.ARMAProcess.setEvaluator(
           new org.matheclipse.core.builtin.StochasticProcesses.ARMAProcess());
+      S.ARProcess.setEvaluator(
+          new org.matheclipse.core.builtin.StochasticProcesses.ARMAProcess());
+      S.MAProcess.setEvaluator(
+          new org.matheclipse.core.builtin.StochasticProcesses.ARMAProcess());
       S.WeakStationarity.setEvaluator(
           new org.matheclipse.core.builtin.StochasticProcesses.WeakStationarity());
       S.CovarianceFunction

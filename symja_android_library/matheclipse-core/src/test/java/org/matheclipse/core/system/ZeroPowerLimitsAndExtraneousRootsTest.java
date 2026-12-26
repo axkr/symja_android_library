@@ -158,10 +158,10 @@ public class ZeroPowerLimitsAndExtraneousRootsTest extends ExprEvaluatorTestCase
     check("Minimize({Max(2*w, 3 - w), -1 <= w <= 4}, w)", //
         "{2,{w->1}}");
     check("Maximize({Min(w, 6 - w, 2), 0 <= w <= 6}, w)", //
-        "{2,{w->2}}");
-    // constant between the kinks
+        "{2,{w->5/2}}");
+    // constant between the kinks: a point inside of the stretch
     check("Minimize({Abs(w - 2) + Abs(w - 5), w >= 0}, w)", //
-        "{3,{w->2}}");
+        "{3,{w->7/2}}");
     check("Minimize({Abs(Abs(w) - 2), -3 <= w <= 1}, w)", //
         "{0,{w->-2}}");
     // a periodic family of kinks in a bounded interval

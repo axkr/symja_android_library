@@ -362,7 +362,7 @@ public class DistributionTest extends ExprEvaluatorTestCase {
   public void testExpectationConditioned() {
     // E(expr | pred) == E(expr*Boole(pred)) / P(pred)
     check("Expectation(Conditioned(x, x > 0), Distributed(x, NormalDistribution()))", //
-        "2/Sqrt(2*Pi)");
+        "Sqrt(2/Pi)");
     check("NExpectation(Conditioned(x, x > 0), Distributed(x, NormalDistribution()))", //
         "0.797885");
     check("NProbability(Conditioned(x > 1, x > 0), Distributed(x, NormalDistribution()))", //
@@ -2767,7 +2767,7 @@ public class DistributionTest extends ExprEvaluatorTestCase {
         "{0,1/2,1,2,3}");
     // the standard form of NormalDistribution() and infinite thresholds
     check("PDF(SplicedDistribution({1,2}, {-Infinity,0,Infinity}, {NormalDistribution(), ExponentialDistribution(1)}), x)", //
-        "Piecewise({{2/(3*E^(x^2/2)*Sqrt(2*Pi)),x<=0},{2/(3*E^x),x>0}},0)");
+        "Piecewise({{Sqrt(2/Pi)/(3*E^(x^2/2)),x<=0},{2/(3*E^x),x>0}},0)");
     check("InverseCDF(SplicedDistribution({1,2}, {-Infinity,0,Infinity}, {NormalDistribution(), ExponentialDistribution(1)}), {0,1/3,2/3,1})", //
         "{-Infinity,0,Log(2),Infinity}");
     // a component without weight
@@ -2789,7 +2789,7 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("Probability(x>1/2&&x<2, Distributed(x, SplicedDistribution({1,1}, {0,1,3}, {UniformDistribution({0,1}), UniformDistribution({1,3})})))", //
         "1/2");
     check("Mean(SplicedDistribution({1,2}, {-Infinity,0,Infinity}, {NormalDistribution(), ExponentialDistribution(1)}))", //
-        "2/3-2/(3*Sqrt(2*Pi))");
+        "2/3-Sqrt(2/Pi)/3");
   }
 
   /** The mean of a symmetric distribution is 0, and its power 0 is 1. */

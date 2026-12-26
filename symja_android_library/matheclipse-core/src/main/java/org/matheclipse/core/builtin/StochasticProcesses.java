@@ -124,20 +124,16 @@ public final class StochasticProcesses {
    * process <code>x(t) = a1 x(t-1) + ... + ap x(t-p) + e(t) + b1 e(t-1) + ... + bq e(t-q)</code>
    * with white noise <code>e</code> of variance <code>v</code>;
    * <code>ARMAProcess(c, {a1, ...}, {b1, ...}, v)</code> adds the constant <code>c</code>.
-   * <code>proc(t)</code> of a numeric weakly stationary process is its normal distribution.
+   * <code>proc(t)</code> of a weakly stationary process is its normal distribution, for
+   * <code>ARProcess</code> and <code>MAProcess</code>, too.
    */
   public static final class ARMAProcess extends AbstractEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       // proc(t)
-      if (ast.head().isAST(S.ARMAProcess) && ast.isAST1()) {
-        Arma arma = Arma.of((IAST) ast.head());
-        if (arma != null) {
-          double[] gamma = arma.autocovariances(1);
-          if (gamma != null) {
-            return F.NormalDistribution(F.num(arma.mean()), F.num(Math.sqrt(gamma[0])));
-          }
-        }
+      if (ast.isAST1() && (ast.head().isAST(S.ARMAProcess) || ast.head().isAST(S.ARProcess)
+          || ast.head().isAST(S.MAProcess)) && !ast.arg1().isList()) {
+        return CovarianceFunction.stationarySlice((IAST) ast.head(), engine);
       }
       return F.NIL;
     }
@@ -511,6 +507,11 @@ public final class StochasticProcesses {
       if (ast.isAST2()) {
         lag = ast.arg2();
       } else if (ast.isAST3()) {
+        IExpr diffusion =
+            diffusionCovariance((IAST) ast.arg1(), ast.arg2(), ast.arg3(), correlation, engine);
+        if (diffusion.isPresent()) {
+          return diffusion;
+        }
         lag = engine.evaluate(F.Abs(F.Subtract(ast.arg2(), ast.arg3())));
       } else {
         return F.NIL;
@@ -575,6 +576,47 @@ public final class StochasticProcesses {
         IExpr value = k >= 0 ? lagValue(gamma, k, variance, engine) : F.NIL;
         return value.isPresent() ? value : ast.setAtCopy(2, x);
       });
+    }
+
+    /**
+     * The covariance or correlation of the values of a <code>WienerProcess</code> at two times,
+     * <code>sigma^2*Min(s, t)</code>, or of a stationary <code>OrnsteinUhlenbeckProcess</code>,
+     * <code>sigma^2/(2*theta)*E^(-theta*Abs(s-t))</code>.
+     */
+    private static @AllowNIL IExpr diffusionCovariance(IAST process, IExpr s, IExpr t,
+        boolean correlation, EvalEngine engine) {
+      if (s.isList() || t.isList()) {
+        return F.NIL;
+      }
+      IExpr covariance;
+      if (process.isAST(S.WienerProcess, 3)) {
+        if (engine.evalTrue(F.Less(s, F.C0)) || engine.evalTrue(F.Less(t, F.C0))) {
+          // the process starts at time 0
+          return F.NIL;
+        }
+        if (correlation) {
+          // the value at time 0 is a constant, which has no correlation
+          if (s.isZero() || t.isZero()) {
+            return F.NIL;
+          }
+          return s.equals(t) ? F.C1
+              : engine.evaluate(F.Divide(F.Min(s, t), F.Sqrt(F.Times(s, t))));
+        }
+        covariance = F.Times(F.Sqr(process.arg2()), F.Min(s, t));
+      } else if (process.isAST(S.OrnsteinUhlenbeckProcess, 4)) {
+        IExpr theta = process.arg3();
+        if (theta.isNumericFunction(true) && !theta.isPositiveResult()) {
+          // only a positive rate gives a stationary process
+          Errors.printMessage((ISymbol) process.head(), "nonwkst", F.CEmptyList, engine);
+          return F.NIL;
+        }
+        IExpr decay = F.Exp(F.Times(F.CN1, theta, F.Abs(F.Subtract(s, t))));
+        covariance = correlation ? decay
+            : F.Times(F.Divide(F.Sqr(process.arg2()), F.Times(F.C2, theta)), decay);
+      } else {
+        return F.NIL;
+      }
+      return engine.evaluate(covariance);
     }
 
     /**
@@ -702,6 +744,28 @@ public final class StochasticProcesses {
         return F.Piecewise(cases, gamma[q - 1]);
       }
       return F.NIL;
+    }
+
+    /**
+     * The normal distribution of a weakly stationary process at any time, with the mean
+     * <code>c/(1-a1-...-ap)</code>.
+     *
+     * @return {@link F#NIL} for another process
+     */
+    static @AllowNIL IExpr stationarySlice(IAST process, EvalEngine engine) {
+      IExpr[] parameters = armaParameters(process, false);
+      if (parameters == null || notStationary(process, engine)) {
+        return F.NIL;
+      }
+      IAST a = (IAST) parameters[0];
+      IAST b = (IAST) parameters[1];
+      IExpr[] gamma = autocovariances(a, b, parameters[2], 0, engine);
+      if (gamma == null) {
+        return F.NIL;
+      }
+      IExpr mean = process.arg1().isList() ? F.C0
+          : F.Divide(process.arg1(), F.Subtract(F.C1, a.apply(S.Plus)));
+      return F.NormalDistribution(mean, F.Sqrt(factored(gamma[0], engine)));
     }
 
     /** The value, factored if it is symbolic and exact. */
@@ -1106,8 +1170,9 @@ public final class StochasticProcesses {
         rhs.append(F.Times(v, sum.oneIdentity0()));
       }
       IExpr solution = engine.evaluate(F.LinearSolve(engine.evaluate(matrix), engine.evaluate(rhs)));
-      if (!solution.isList() || solution.argSize() != m + 1
-          || !((IAST) solution).forAll(IExpr::isNumber)) {
+      if (!solution.isList() || solution.argSize() != m + 1 || !((IAST) solution)
+          .forAll(x -> x.isNumber() || !v.isNumber() || !a.forAll(IExpr::isNumber)
+              || !b.forAll(IExpr::isNumber))) {
         return null;
       }
       IExpr[] gamma = new IExpr[Math.max(h, m) + 1];

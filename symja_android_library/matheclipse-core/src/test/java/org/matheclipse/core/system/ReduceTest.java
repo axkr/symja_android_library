@@ -903,7 +903,7 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "Sqrt(x)>Sin(x)");
     // t^3-t-1==0 for t==Sqrt(x)
     check("Reduce(Sqrt(x) > x^(3/2) - 1, x, Reals)", //
-        "x>=0&&x<2/3+(25/2+3/2*Sqrt(69))^(1/3)/3+2^(1/3)/(3*(25+3*Sqrt(69))^(1/3))");
+        "x>=0&&x<2/3+(25/2+3/2*Sqrt(69))^(1/3)/3+(2/(25+3*Sqrt(69)))^(1/3)/3");
   }
 
   /**

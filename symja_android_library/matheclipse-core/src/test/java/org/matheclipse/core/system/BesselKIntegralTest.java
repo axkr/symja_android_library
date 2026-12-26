@@ -63,7 +63,7 @@ public class BesselKIntegralTest extends ExprEvaluatorTestCase {
   @Test
   public void testFunctionExpand() {
     check("FunctionExpand(BesselK(5/2,3))", //
-        "7/3*Sqrt(Pi/2)/(Sqrt(3)*E^3)");
+        "7/3*Sqrt(Pi/6)/E^3");
     check("BesselK(5/2,3)", //
         "BesselK(5/2,3)");
   }

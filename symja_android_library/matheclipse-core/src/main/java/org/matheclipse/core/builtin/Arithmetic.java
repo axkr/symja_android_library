@@ -5747,8 +5747,12 @@ public final class Arithmetic {
           return result;
         }
         if (exponent.isFraction()) {
+          IExpr temp = ConstantRadicals.power(baseTimes, (IFraction) exponent);
+          if (temp.isPresent()) {
+            return temp;
+          }
           // (a * b * c)^n => a^n * b^n * c^n => result * (rest ^ exponent)
-          IExpr temp = powerTimesFraction(baseTimes, (IFraction) exponent);
+          temp = powerTimesFraction(baseTimes, (IFraction) exponent);
           if (temp.isPresent()) {
             return temp;
           }
@@ -8899,6 +8903,12 @@ public final class Arithmetic {
                   return F.Power(arg2, power0Exponent.inc());
                 }
               }
+              if (!arg2.isPower() && !arg2.isNumber()) {
+                IExpr temp = ConstantRadicals.times(power0Base, power0Exponent, arg2, F.C1);
+                if (temp.isPresent()) {
+                  return temp;
+                }
+              }
               if (arg2.isPower()) {
                 IExpr power1Base = arg2.base();
                 IExpr power1Exponent = arg2.exponent();
@@ -9398,6 +9408,14 @@ public final class Arithmetic {
      * @return
      */
     private @AllowNIL IExpr timesArgPower(final IExpr arg1, IExpr base2, IExpr exponent2) {
+      final IExpr radical = arg1.isRational()
+          ? ConstantRadicals.times((IRational) arg1, base2, exponent2, EvalEngine.get())
+          : arg1.isComplex()
+              ? ConstantRadicals.times((IComplex) arg1, base2, exponent2, EvalEngine.get())
+              : arg1.isNumber() ? F.NIL : ConstantRadicals.times(arg1, F.C1, base2, exponent2);
+      if (radical.isPresent()) {
+        return radical;
+      }
       if (arg1.isNumber() && base2.isRational() && exponent2.isFraction()) {
         if (arg1.isExactNumber() && exponent2.isNegative()) {
           // arg1_ * base2_ ^exponent2_ /; expoennt2 negative fraction; base rational; arg1
@@ -9924,6 +9942,10 @@ public final class Arithmetic {
   }
 
   private static @AllowNIL IExpr timesPowerPower(IExpr base1, IExpr exponent1, IExpr base2, IExpr exponent2) {
+    final IExpr radical = ConstantRadicals.times(base1, exponent1, base2, exponent2);
+    if (radical.isPresent()) {
+      return radical;
+    }
     if (exponent1.isNumber()) {
       if (exponent2.isNumber()) {
         if (base1.equals(base2)) {

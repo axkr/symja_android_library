@@ -45,7 +45,7 @@ public class InverseLaplacePeriodicTest extends ExprEvaluatorTestCase {
     check("InverseLaplaceTransform(Exp(-3*s-2)/s^2,s,t)", //
         "((-3+t)*HeavisideTheta(-3+t))/E^2");
     check("InverseLaplaceTransform(Exp(2/s)/s^(3/2),s,t)", //
-        "1/2*Sqrt(2/Pi)*Sinh(2*Sqrt(2)*Sqrt(t))");
+        "Sinh(2*Sqrt(2)*Sqrt(t))/Sqrt(2*Pi)");
     check("InverseLaplaceTransform(Exp(5/s)/s,s,t)", //
         "BesselI(0,2*Sqrt(5)*Sqrt(t))");
   }

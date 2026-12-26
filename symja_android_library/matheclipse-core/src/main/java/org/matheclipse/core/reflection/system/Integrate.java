@@ -1708,7 +1708,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               // the antiderivative may jump at a zero between the limits, like x==a of
               // Sqrt((x-a)^2*(x-b)^2): its values at the limits don't give the integral then
               if (realParameters.isEmpty()) {
-                return value;
+                return exponentialForm(engine.evaluate(value), arg1, engine);
               }
               // checked at real values of the parameters only
               return disagreesWithQuadrature(arg1, variable, xList.arg2(), xList.arg3(), value,
@@ -5225,6 +5225,20 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     return withPoleConditions(realForm(difference, integrand, engine), poleConditions, engine);
+  }
+
+  /**
+   * A value with <code>Cosh(c)</code> and <code>Sinh(c)</code> of constants, which come from the
+   * exponential integral of a complex argument, in terms of <code>E^c</code> if it is shorter:
+   * <code>Pi/E^2</code> for <code>Pi*Cosh(2)-Pi*Sinh(2)</code>.
+   */
+  private static IExpr exponentialForm(IExpr value, IExpr integrand, EvalEngine engine) {
+    if (value.isFree(S.Cosh) || value.isFree(S.Sinh) || !value.isNumericFunction(true)
+        || !integrand.isFree(S.Cosh) || !integrand.isFree(S.Sinh)) {
+      return value;
+    }
+    final IExpr exponentials = engine.evaluate(F.Expand(F.TrigToExp(value)));
+    return exponentials.leafCount() < value.leafCount() ? exponentials : value;
   }
 
   /**

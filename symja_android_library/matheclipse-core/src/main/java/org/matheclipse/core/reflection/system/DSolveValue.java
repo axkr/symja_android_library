@@ -80,6 +80,16 @@ public class DSolveValue extends AbstractFunctionEvaluator {
       }
     });
 
+    if (vars.isEmpty() && !expr.isSymbol()
+        && !(expr.isList() && ((IAST) expr).forAll(e -> e.isSymbol()))) {
+      // y(2) or y'(0)+1: the unknown functions of the equations which occur in the expression
+      addUnknownsOfEquations(eqns, expr, xVar, vars);
+      if (vars.isEmpty()) {
+        // an expression without an unknown function is its own value if there is a solution
+        addUnknownsOfEquations(eqns, F.NIL, xVar, vars);
+      }
+    }
+
     if (!vars.isEmpty()) {
       if (vars.size() == 1) {
         dependentVars = vars.iterator().next();
@@ -126,6 +136,27 @@ public class DSolveValue extends AbstractFunctionEvaluator {
     }
 
     return F.NIL;
+  }
+
+  /**
+   * Collect the symbols <code>y</code> which occur in <code>expr</code> and, as <code>y(x)</code> or
+   * a derivative of it, in the equations; all such symbols of the equations if <code>expr</code> is
+   * {@link F#NIL}.
+   */
+  private static void addUnknownsOfEquations(IExpr eqns, IExpr expr, IExpr xVar,
+      java.util.Set<IExpr> vars) {
+    eqns.isFree(node -> {
+      if (node.isAST1() && !node.first().isFree(xVar)) {
+        IAST[] derivative = ((IAST) node).isDerivativeAST1();
+        IExpr unknown = derivative == null ? node.head()
+            : node.head().argSize() == 1 ? node.head().first() : F.NIL;
+        if (unknown.isPresent() && unknown.isSymbol() && !unknown.isBuiltInSymbol()
+            && (expr.isNIL() || !expr.isFree(unknown, true))) {
+          vars.add(unknown);
+        }
+      }
+      return false;
+    }, false);
   }
 
   /**

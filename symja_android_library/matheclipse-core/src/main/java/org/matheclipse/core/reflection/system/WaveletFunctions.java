@@ -17,7 +17,6 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
-import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -44,8 +43,8 @@ import org.matheclipse.core.interfaces.ISymbol;
  * refinement matrix for the eigenvalue <code>1</code>, and each binary digit of the fractional
  * part of <code>x</code> applies one of the two refinement matrices to that vector. This also
  * works for the rough scaling functions of short filters, which no interpolation on a grid
- * resolves. An exact <code>x</code> gives an exact result for the Haar wavelet and outside of the
- * support; other exact or symbolic arguments leave the call unevaluated.
+ * resolves. An exact number <code>x</code> gives a machine number too; a symbolic argument gives a
+ * <code>Piecewise</code> function for the Haar wavelet and leaves the other calls unevaluated.
  */
 public class WaveletFunctions {
 
@@ -843,22 +842,27 @@ public class WaveletFunctions {
         return battleLemarieValue(battleLemarie[0], battleLemarie[1], ast.arg2());
       }
       Scaling scaling = scaling(ast.arg1());
+      if (scaling == null) {
+        return F.NIL;
+      }
       IExpr x = ast.arg2();
-      if (scaling == null || !x.isReal()) {
+      boolean isRealValue = x.isNumericFunction(true) && x.isRealResult();
+      if (wave.isAST(S.HaarWavelet)) {
+        if (x.isList()) {
+          return x.mapThread(ast, 2);
+        }
+        if (isRealValue) {
+          return engine.evalN(haarValue(x));
+        }
+        return x.isNumericFunction(true) || x.isSparseArray() || x.isAssociation() || x.isString()
+            || x.isIndeterminate() || x.isComplexInfinity() ? F.NIL : haarValue(x);
+      }
+      if (!isRealValue) {
         return F.NIL;
       }
       double value = x.evalf() + offset(wave, scaling);
       double[] support = support(scaling.order());
-      if (value < support[0] || value >= support[1]) {
-        return x.isInexactNumber() ? F.CD0 : F.C0;
-      }
-      if (x.isInexactNumber()) {
-        return F.num(value(scaling, value));
-      }
-      if (scaling.order() == 1) {
-        return exactHaar((IReal) x);
-      }
-      return F.NIL;
+      return value < support[0] || value >= support[1] ? F.CD0 : F.num(value(scaling, value));
     }
 
     /** A continuous wavelet family has no scaling function. */
@@ -933,8 +937,8 @@ public class WaveletFunctions {
 
     abstract double value(Scaling scaling, double x);
 
-    /** The value of the Haar function at an exact <code>x</code> inside of its support. */
-    abstract IExpr exactHaar(IReal x);
+    /** The Haar function of <code>x</code>. */
+    abstract IExpr haarValue(IExpr x);
 
     @Override
     public int[] expectedArgSize(IAST ast) {
@@ -1011,8 +1015,9 @@ public class WaveletFunctions {
     }
 
     @Override
-    IExpr exactHaar(IReal x) {
-      return F.C1;
+    IExpr haarValue(IExpr x) {
+      return F.Piecewise(
+          F.list(F.list(F.C1, F.And(F.LessEqual(F.C0, x), F.Less(x, F.C1)))), F.C0);
     }
   }
 
@@ -1079,8 +1084,10 @@ public class WaveletFunctions {
     }
 
     @Override
-    IExpr exactHaar(IReal x) {
-      return x.isLT(F.C1D2) ? F.C1 : F.CN1;
+    IExpr haarValue(IExpr x) {
+      return F.Piecewise(
+          F.list(F.list(F.CN1, F.Less(F.C1D2, x, F.C1)), F.list(F.C1, F.Less(F.C0, x, F.C1D2))),
+          F.C0);
     }
   }
 

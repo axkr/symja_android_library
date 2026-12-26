@@ -1898,11 +1898,24 @@ public class DateTimeFunctions {
       if (spec == null) {
         return F.NIL;
       }
+      IExpr option = F.NIL;
+      if (ast.isAST2()) {
+        if (!ast.arg2().isRuleAST() || ast.arg2().first() != S.TimeZone) {
+          return F.NIL;
+        }
+        option = ast.arg2().second();
+        if (option != S.Automatic && Double.isNaN(zoneHours(option, spec.instant, true))) {
+          return F.NIL;
+        }
+      }
       LocalDateTime date = spec.instant;
-      IExpr timeZone = spec.dateObject.getTimeZone();
-      if (timeZone != S.None && timeZone.isReal()) {
-        // the date object is given in a local time zone - convert back to GMT
-        date = plusSecondsOrNull(date, -timeZone.evalf() * 3600.0);
+      // the time zone of a date object is its own
+      IExpr timeZone = option.isPresent() && option != S.Automatic
+          && !(ast.arg1() instanceof DateObjectExpr) ? option : spec.dateObject.getTimeZone();
+      double hours = zoneHours(timeZone, date, true);
+      if (!Double.isNaN(hours)) {
+        // the date is given in a local time zone - convert back to GMT
+        date = plusSecondsOrNull(date, -hours * 3600.0);
         if (date == null) {
           return F.NIL;
         }
@@ -1917,7 +1930,7 @@ public class DateTimeFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_0_1;
+      return ARGS_0_2;
     }
   }
 

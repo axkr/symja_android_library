@@ -658,8 +658,9 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
         "{-Infinity,{t->-Infinity}}");
     check("Maximize(-Abs(t+2) - t^2, t)", //
         "{-7/4,{t->-1/2}}");
+    // zero on the ray t>=0: a point inside of it
     check("Minimize(Abs(t) - t, t)", //
-        "{0,{t->0}}");
+        "{0,{t->1}}");
     check("Minimize(7, t)", //
         "{7,{t->0}}");
   }
@@ -741,7 +742,10 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
     check("Minimize({u^2 + v^2, v == 3*u + 2}, {u, v})", //
         "{2/5,{u->-3/5,v->1/5}}");
     check("Minimize({(u-2)^2 + (v-1)^2, u == w && v == w^2}, {u, v, w})", //
-        "{(2-1/(6*(18+Sqrt(318)))^(1/3)-(6*(18+Sqrt(318)))^(1/3)/6)^2+(1-(1/(6*(18+Sqrt(\n318)))^(1/3)+(6*(18+Sqrt(318)))^(1/3)/6)^2)^2,{u->(108+6*Sqrt(318))^(1/3)/6+2^(1/\n3)/(216+12*Sqrt(318))^(1/3),v->((108+6*Sqrt(318))^(1/3)/6+2^(1/3)/(216+12*Sqrt(\n318))^(1/3))^2,w->(108+6*Sqrt(318))^(1/3)/6+2^(1/3)/(216+12*Sqrt(318))^(1/3)}}");
+        "{(2-(6*(18+Sqrt(318)))^(1/3)/6-(2/(216+12*Sqrt(318)))^(1/3))^2+(1-((6*(18+Sqrt(\n"
+            + "318)))^(1/3)/6+(2/(216+12*Sqrt(318)))^(1/3))^2)^2,{u->(108+6*Sqrt(318))^(1/3)/6+(\n"
+            + "2/(216+12*Sqrt(318)))^(1/3),v->((108+6*Sqrt(318))^(1/3)/6+(2/(216+12*Sqrt(318)))^(\n"
+            + "1/3))^2,w->(108+6*Sqrt(318))^(1/3)/6+(2/(216+12*Sqrt(318)))^(1/3)}}");
     check("Minimize({u^2*v^2/(u^2 + v^2 + 3), u^2 + v^2 >= 4}, {u, v})", //
         "{0,{u->-2,v->0}}");
     // the constraints as further elements of the list

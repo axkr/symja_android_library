@@ -2,6 +2,7 @@ package org.matheclipse.core.sympy.simplify;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -248,7 +249,7 @@ public class SqrtDenest {
   public static IExpr sqrtdenest(IExpr expr, int maxIter) {
     // >>> sqrtdenest(sqrt(5 + 2 * sqrt(6)))
     // sqrt(2) + sqrt(3)
-    expr = eval(F.ExpandAll(expr));
+    expr = eval(F.ExpandAll(F.subst(expr, t -> denestQuotient(t, maxIter))));
     for (int i = 0; i < maxIter; i++) {
       IExpr z = sqrtdenest0(expr);
       if (expr.equals(z)) {
@@ -338,6 +339,29 @@ public class SqrtDenest {
       }
       return null;
     }
+  }
+
+  /**
+   * The root of a quotient <code>Sqrt(n/d)</code> with sums in it as the quotient of the denested
+   * roots of <code>n</code> and <code>d</code>.
+   *
+   * @return {@link F#NIL} if none of the two is denested
+   */
+  private static @AllowNIL IExpr denestQuotient(IExpr expr, int maxIter) {
+    if (!expr.isSqrt() || !expr.base().isTimes()
+        || !((IAST) expr.base()).exists(x -> x.isPlus())
+        || !((IAST) expr.base())
+            .exists(x -> x.isPower() && x.exponent().isMinusOne() && x.base().isPlus())) {
+      return F.NIL;
+    }
+    IExpr n = sqrt(eval(F.Numerator(expr.base())));
+    IExpr d = sqrt(eval(F.Denominator(expr.base())));
+    IExpr denestedN = sqrtdenest(n, maxIter);
+    IExpr denestedD = sqrtdenest(d, maxIter);
+    if (n.equals(denestedN) && d.equals(denestedD)) {
+      return F.NIL;
+    }
+    return eval(F.Times(denestedN, RadSimp.radsimp(eval(F.Power(denestedD, F.CN1)))));
   }
 
   /** Returns expr after denesting its arguments. */
