@@ -13,6 +13,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 import edu.jas.arith.BigRational;
 import edu.jas.poly.GenPolynomial;
 
@@ -44,6 +45,28 @@ public final class SparsePolynomials {
   }
 
   /**
+   * The exponent <code>q</code> of a term <code>c*x^q</code> with a rational <code>q</code>.
+   *
+   * @param coefficient the factors of <code>c</code> are appended to this product
+   * @return <code>null</code> if <code>term</code> has another form
+   */
+  public static IRational monomialExponent(IExpr term, IExpr x, IASTAppendable coefficient) {
+    IRational exponent = F.C0;
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
+      if (factor.isFree(x)) {
+        coefficient.append(factor);
+      } else if (factor.equals(x)) {
+        exponent = exponent.add(F.C1);
+      } else if (factor.isPower() && factor.base().equals(x) && factor.exponent().isRational()) {
+        exponent = exponent.add((IRational) factor.exponent());
+      } else {
+        return null;
+      }
+    }
+    return exponent;
+  }
+
+  /**
    * The remainder of the expanded polynomial <code>p</code> divided by the polynomial
    * <code>d</code> with rational coefficients. Each power <code>x^e</code> of <code>p</code> is
    * reduced by repeated squaring modulo <code>d</code>, so <code>x^(10^20)</code> needs 67 steps.
@@ -60,20 +83,12 @@ public final class SparsePolynomials {
     int highTerms = 0;
     boolean outOfRange = false;
     for (IExpr term : p.isPlus() ? (IAST) p : F.Plus(p)) {
-      IInteger exponent = F.C0;
       IASTAppendable coefficient = F.TimesAlloc(4);
-      for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
-        if (factor.isFree(x)) {
-          coefficient.append(factor);
-        } else if (factor.equals(x)) {
-          exponent = exponent.add(F.C1);
-        } else if (factor.isPower() && factor.base().equals(x) && factor.exponent().isInteger()
-            && factor.exponent().isPositive()) {
-          exponent = exponent.add((IInteger) factor.exponent());
-        } else {
-          return F.NIL;
-        }
+      final IRational power = monomialExponent(term, x, coefficient);
+      if (power == null || !power.isInteger() || power.isNegative()) {
+        return F.NIL;
       }
+      final IInteger exponent = power.numerator();
       if (exponent.isGT(F.ZZ(MIN_SPARSE_DEGREE))) {
         highTerms++;
         outOfRange |= F.isNotPresent(exponent.toIntDefault());

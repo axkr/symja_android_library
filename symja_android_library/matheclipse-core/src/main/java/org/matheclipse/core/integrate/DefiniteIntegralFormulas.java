@@ -17,6 +17,7 @@ import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.polynomials.SparsePolynomials;
 
 /**
  * Closed forms of definite integrals over <code>{0, c}</code>, <code>{c, Infinity}</code>,
@@ -195,6 +196,36 @@ public final class DefiniteIntegralFormulas {
     return e.isTimes() ? (IAST) e : F.Times(e);
   }
 
+  /** <code>base^exponent</code>. */
+  private static final class RationalPower {
+    final IExpr base;
+    final IRational exponent;
+
+    RationalPower(IExpr base, IRational exponent) {
+      this.base = base;
+      this.exponent = exponent;
+    }
+  }
+
+  /**
+   * The factors of the integrand which depend on <code>x</code>, as rational powers.
+   *
+   * @param constant the other factors are appended to this product
+   */
+  private List<RationalPower> rationalPowers(IASTAppendable constant) {
+    final List<RationalPower> powers = new ArrayList<RationalPower>();
+    for (IExpr factor : factors(f)) {
+      if (factor.isFree(x)) {
+        constant.append(factor);
+      } else if (factor.isPower() && factor.exponent().isRational()) {
+        powers.add(new RationalPower(factor.base(), (IRational) factor.exponent()));
+      } else {
+        powers.add(new RationalPower(factor, F.C1));
+      }
+    }
+    return powers;
+  }
+
   /** The integral of <code>g</code>, or {@link F#NIL} if it isn't found in a short time. */
   private @AllowNIL IExpr innerIntegral(IExpr g, IExpr variable, IExpr a, IExpr b) {
     IExpr value = TimeLimits.evaluateOrNil(F.Quiet(F.Integrate(g, F.List(variable, a, b))),
@@ -274,18 +305,9 @@ public final class DefiniteIntegralFormulas {
       final TreeMap<IRational, IExpr> terms = new TreeMap<IRational, IExpr>();
       for (IExpr term : sum) {
         IASTAppendable coefficient = F.TimesAlloc(3);
-        IRational exponent = F.C0;
-        for (IExpr factor : factors(term)) {
-          if (factor.isFree(x)) {
-            coefficient.append(factor);
-          } else if (factor.equals(x)) {
-            exponent = exponent.add(F.C1);
-          } else if (factor.isPower() && factor.base().equals(x)
-              && factor.exponent().isRational()) {
-            exponent = exponent.add((IRational) factor.exponent());
-          } else {
-            return false;
-          }
+        final IRational exponent = SparsePolynomials.monomialExponent(term, x, coefficient);
+        if (exponent == null) {
+          return false;
         }
         terms.merge(exponent, coefficient.oneIdentity1(), (u, v) -> eval(F.Plus(u, v)));
       }
@@ -867,17 +889,9 @@ public final class DefiniteIntegralFormulas {
     final IRational[] powers = {F.C0, F.C0};
     final IASTAppendable constant = F.TimesAlloc(4);
     boolean root = false;
-    for (IExpr factor : factors(f)) {
-      if (factor.isFree(x)) {
-        constant.append(factor);
-        continue;
-      }
-      IExpr base = factor;
-      IRational q = F.C1;
-      if (factor.isPower() && factor.exponent().isRational()) {
-        base = factor.base();
-        q = (IRational) factor.exponent();
-      }
+    for (RationalPower power : rationalPowers(constant)) {
+      final IExpr base = power.base;
+      final IRational q = power.exponent;
       root |= !q.isInteger();
       if (!collectZeros(base, q, powers, constant)) {
         return F.NIL;
@@ -1144,20 +1158,12 @@ public final class DefiniteIntegralFormulas {
     if (!lower.isZero() || !upper.equals(F.CPiHalf) || f.isFree(S.Log, true)) {
       return F.NIL;
     }
-    final IRational[] power = {F.C0, F.C0};
+    final IRational[] powers = {F.C0, F.C0};
     final int[] logs = {0, 0, 0};
     IASTAppendable constant = F.TimesAlloc(3);
-    for (IExpr factor : factors(f)) {
-      if (factor.isFree(x)) {
-        constant.append(factor);
-        continue;
-      }
-      IExpr base = factor;
-      IRational q = F.C1;
-      if (factor.isPower() && factor.exponent().isRational()) {
-        base = factor.base();
-        q = (IRational) factor.exponent();
-      }
+    for (RationalPower power : rationalPowers(constant)) {
+      final IExpr base = power.base;
+      final IRational q = power.exponent;
       if (base.isLog()) {
         final int m = q.toIntDefault();
         IExpr argument = base.first();
@@ -1175,13 +1181,13 @@ public final class DefiniteIntegralFormulas {
         }
       } else if (base.isAST1() && base.first().equals(x)) {
         if (base.isSin() || base.isAST(S.Csc)) {
-          power[0] = power[0].add(base.isSin() ? q : q.negate());
+          powers[0] = powers[0].add(base.isSin() ? q : q.negate());
         } else if (base.isCos() || base.isAST(S.Sec)) {
-          power[1] = power[1].add(base.isCos() ? q : q.negate());
+          powers[1] = powers[1].add(base.isCos() ? q : q.negate());
         } else if (base.isTan() || base.isAST(S.Cot)) {
           final IRational r = base.isTan() ? q : q.negate();
-          power[0] = power[0].add(r);
-          power[1] = power[1].subtract(r);
+          powers[0] = powers[0].add(r);
+          powers[1] = powers[1].subtract(r);
         } else {
           return F.NIL;
         }
@@ -1190,8 +1196,8 @@ public final class DefiniteIntegralFormulas {
       }
     }
     final int order = logs[0] + logs[1] + logs[2];
-    final IRational a = power[0].add(F.C1).multiply(F.C1D2);
-    final IRational b = power[1].add(F.C1).multiply(F.C1D2);
+    final IRational a = powers[0].add(F.C1).multiply(F.C1D2);
+    final IRational b = powers[1].add(F.C1).multiply(F.C1D2);
     if (order == 0 || order > MAX_LOG_POWER || !a.isPositive() || !b.isPositive()) {
       return F.NIL;
     }

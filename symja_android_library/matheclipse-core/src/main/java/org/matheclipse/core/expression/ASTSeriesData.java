@@ -4604,6 +4604,16 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
   }
 
   /**
+   * A series without coefficients, whose exponent bounds are those of this series moved by
+   * <code>shift</code> indices.
+   */
+  private ASTSeriesData shiftedOrder(int shift) {
+    return new ASTSeriesData(expansionVariable, expansionPoint, minExponent + shift,
+        minExponent + shift, truncateOrder + shift, puiseuxDenominator,
+        new OpenIntToIExprHashMap<IExpr>());
+  }
+
+  /**
    * Differentiation of a power series.
    *
    * @param x the variable
@@ -4615,9 +4625,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
         // a power (x-x0)^p becomes p*(x-x0)^(p-1); at infinity the index i is the exponent of 1/x
         final boolean atInfinity = expansionPoint.isDirectedInfinity();
         final int shift = atInfinity ? puiseuxDenominator : -puiseuxDenominator;
-        ASTSeriesData series =
-            new ASTSeriesData(x, expansionPoint, minExponent + shift, minExponent + shift,
-                truncateOrder + shift, puiseuxDenominator, new OpenIntToIExprHashMap<IExpr>());
+        ASTSeriesData series = shiftedOrder(shift);
         for (int i = minExponent; i < exponentBound; i++) {
           IExpr coeff = this.coefficient(i);
           if (coeff != null && !coeff.isZero()) {
@@ -5067,9 +5075,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       final boolean atInfinity = expansionPoint.isDirectedInfinity();
       final int shift = atInfinity ? -puiseuxDenominator : puiseuxDenominator;
       // pure O(...) terms shift their bounds
-      ASTSeriesData series = new ASTSeriesData(x, expansionPoint, minExponent + shift,
-          minExponent + shift, truncateOrder + shift, puiseuxDenominator,
-          new OpenIntToIExprHashMap<IExpr>());
+      ASTSeriesData series = shiftedOrder(shift);
 
       for (int i = minExponent; i < exponentBound; i++) {
         IExpr coeff = this.coefficient(i);
