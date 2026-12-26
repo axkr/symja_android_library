@@ -392,6 +392,12 @@ public class Zeta extends AbstractArg12 {
    * @return <code>F.NIL</code> outside a numeric mode or for arguments which are not numbers
    */
   @AllowNIL
+  /**
+   * The most terms added for a second argument with a negative real part, if there is no iteration
+   * limit.
+   */
+  private static final int MAX_SHIFTED_TERMS = 100_000_000;
+
   private IExpr numericHurwitzZeta(IExpr s, IExpr a) {
     if (!s.isNumber() || !a.isNumber()) {
       return F.NIL;
@@ -423,13 +429,15 @@ public class Zeta extends AbstractArg12 {
             // Zeta[s, a] = Zeta[s, a + m] + Sum[((a + k)^2)^(-s/2), {k, 0, m - 1}]
             // where any term with a + k == 0 is excluded.
             int m = (int) Math.floor(-aReal) + 1;
-            if (m > 0 && m <= engine.getIterationLimit()) {
+            final int iterationLimit = engine.getIterationLimit();
+            if (m > 0 && m <= (iterationLimit < 0 ? MAX_SHIFTED_TERMS : iterationLimit)) {
               final CompensatedSum re = new CompensatedSum();
               final CompensatedSum im = new CompensatedSum();
               // Equivalent to -s/2
               Complex negSHalf = sc.divide(new Complex(-2.0));
 
               for (int k = 0; k < m; k++) {
+                engine.checkTimeLimit();
                 Complex ak = ac.add(k);
                 // Exclude term where k + a == 0
                 if (ak.getReal() == 0.0 && ak.getImaginary() == 0.0) {

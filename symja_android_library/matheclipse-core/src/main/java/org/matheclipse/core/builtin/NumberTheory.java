@@ -1973,7 +1973,9 @@ public final class NumberTheory {
         continuedFractionList.append(isNegative ? F.ZZ(denominator.negate()) : F.ZZ(denominator));
       } else {
         continuedFractionList = F.ListAlloc(10);
-        while (denominator.compareTo(BigInteger.ONE) > 0 && (0 < iterationLimit--)) {
+        // a negative limit is no limit
+        int steps = iterationLimit < 0 ? Integer.MAX_VALUE : iterationLimit;
+        while (denominator.compareTo(BigInteger.ONE) > 0 && 0 < steps--) {
           BigInteger[] divideAndRemainder = numerator.divideAndRemainder(denominator);
           continuedFractionList.append(
               isNegative ? F.ZZ(divideAndRemainder[0].negate()) : F.ZZ(divideAndRemainder[0]));
@@ -3460,7 +3462,7 @@ public final class NumberTheory {
           ASTElementLimitExceeded.throwIt(ni);
         }
         int iterationLimit = EvalEngine.get().getIterationLimit();
-        if (iterationLimit <= ni) {
+        if (iterationLimit >= 0 && iterationLimit <= ni) {
           IterationLimitExceeded.throwIt(ni, ast);
         }
       } else {

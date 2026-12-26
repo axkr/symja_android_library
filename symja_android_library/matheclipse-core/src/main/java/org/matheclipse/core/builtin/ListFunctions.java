@@ -1553,13 +1553,10 @@ public final class ListFunctions {
         }
         int m = Config.INVALID_INT;
         int n = Config.INVALID_INT;
-        if (ast.arg2().isList2()) {
-          IAST list = (IAST) ast.arg2();
-          m = list.arg1().toMachineInt();
-          n = list.arg2().toMachineInt();
-        } else {
-          n = ast.arg2().toMachineInt();
-          m = n;
+        final int[] margin = padMargin(ast.arg2());
+        if (margin != null) {
+          m = margin[0];
+          n = margin[1];
         }
         // a positive amount pads that side, a negative amount trims that many elements from it,
         // and 0 leaves the side unchanged

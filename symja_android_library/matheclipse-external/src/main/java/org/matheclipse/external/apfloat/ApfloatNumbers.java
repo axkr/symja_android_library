@@ -132,7 +132,8 @@ public final class ApfloatNumbers {
     if (precision > 15 && Math.abs(x.doubleValue() - Math.E) > 1.0e-13) {
       return false;
     }
-    return x.equals(ApfloatMath.exp(new Apfloat(1, precision)));
+    // the last digit depends on the rounding
+    return x.equalDigits(ApfloatMath.exp(new Apfloat(1, precision))) >= precision - 1;
   }
 
   /**

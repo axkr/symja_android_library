@@ -32,6 +32,7 @@ import org.matheclipse.external.apfloat.ApfloatTrigMath;
 import org.matheclipse.external.apfloat.ApcomplexZetaMath;
 import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.external.apfloat.ApfloatExceptions;
+import org.matheclipse.external.apfloat.ApfloatFastHelper;
 import org.matheclipse.external.apfloat.ApfloatFunctions;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApfloatTolerance;
@@ -957,7 +958,7 @@ public class ApfloatNum implements INum {
     if (digits <= helper.precision() || digits > limit) {
       return helper;
     }
-    return new FixedPrecisionApfloatHelper(digits);
+    return new ApfloatFastHelper(digits);
   }
 
   /**

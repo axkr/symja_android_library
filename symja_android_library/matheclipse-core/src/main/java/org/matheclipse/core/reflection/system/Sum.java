@@ -522,7 +522,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
           // no series, or an irreducible polynomial in the term
           return F.NIL;
         }
-        final IExpr value = withoutSymbolicFactors(firstTerm, aList, bList, z, engine);
+        final IExpr value = TimeLimits.callOrNil(engine,
+            () -> withoutSymbolicFactors(firstTerm, aList, bList, z, engine),
+            MachineProfile.millis(SYMBOLIC_FACTORS_MILLIS));
         if (value.isNIL()) {
           return F.NIL;
         }
@@ -541,52 +543,83 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
     }
 
-    /** The largest difference of two parameters in {@link #withoutSymbolicFactors}. */
-    private static final int MAX_SYMBOLIC_FACTORS = 8;
+    /** The most factors of the summand with a symbol in {@link #withoutSymbolicFactors}. */
+    private static final int MAX_SYMBOLIC_FACTORS = 16;
+
+    /** The time for the coefficients and functions in {@link #withoutSymbolicFactors}. */
+    private static final long SYMBOLIC_FACTORS_MILLIS = 5_000L;
 
     /**
      * <code>factor</code> times the hypergeometric function of the parameters. The factors
      * <code>(k+c)*...*(k+c+m-1)</code> of the summand with a symbol in <code>c</code> give an upper
      * parameter <code>c+m</code> and a lower one <code>c</code>, where the function has a pole for
-     * <code>c == 0</code>. The Pochhammer symbol of <code>c+m</code> is the one of
-     * <code>c+m-1</code> times <code>1+k/(c+m-1)</code>, so the function is split into two with a
-     * difference of <code>m-1</code>, until the parameters cancel, and <code>factor</code> cancels
-     * the <code>c</code> in the denominator.
+     * <code>c == 0</code>. The product of all these factors is a polynomial in the summation index
+     * <code>k</code>, written as a sum of the falling factorials <code>k*(k-1)*...*(k-j+1)</code>.
+     * Each of these gives a function with all other parameters raised by <code>j</code>, and
+     * <code>factor</code> cancels the <code>c</code> in the denominator.
      */
     private static @AllowNIL IExpr withoutSymbolicFactors(IExpr factor, IAST aList, IAST bList,
         IExpr z, EvalEngine engine) {
-      for (int i = 1; i <= bList.argSize(); i++) {
-        final IExpr c = bList.get(i);
-        if (c.isNumericFunction(true)) {
+      IAST a = aList;
+      IAST b = bList;
+      // the coefficients of the falling factorials
+      final java.util.List<IExpr> falling = new ArrayList<>();
+      falling.add(F.C1);
+      final IASTAppendable denominator = F.TimesAlloc(MAX_SYMBOLIC_FACTORS);
+      for (int i = 1; i <= b.argSize();) {
+        final IExpr c = b.get(i);
+        final int j = c.isNumericFunction(true) ? 0
+            : symbolicFactors(a, c, MAX_SYMBOLIC_FACTORS - denominator.argSize(), engine);
+        if (j == 0) {
+          i++;
           continue;
         }
-        for (int j = 1; j <= aList.argSize(); j++) {
-          final int m = engine.evaluate(F.Together(F.Subtract(aList.get(j), c))).toIntDefault();
-          if (m < 1 || m > MAX_SYMBOLIC_FACTORS) {
-            continue;
+        final int m = engine.evaluate(F.Together(F.Subtract(a.get(j), c))).toIntDefault();
+        for (int l = 0; l < m; l++) {
+          engine.checkTimeLimit();
+          final IExpr shift = engine.evaluate(F.Plus(c, F.ZZ(l)));
+          denominator.append(shift);
+          // (k+shift)*k*(k-1)*...*(k-n+1) == k*(k-1)*...*(k-n) + (n+shift)*k*(k-1)*...*(k-n+1)
+          falling.add(F.C0);
+          for (int n = falling.size() - 1; n >= 0; n--) {
+            falling.set(n,
+                engine.evaluate(F.Expand(F.Plus(n > 0 ? falling.get(n - 1) : F.C0,
+                    F.Times(F.Plus(F.ZZ(n), shift), falling.get(n))))));
           }
-          final IAST a = aList.removeAtCopy(j);
-          final IAST b = bList.removeAtCopy(i);
-          final IAST nextA = shifted(a, F.C1, engine);
-          final IAST nextB = shifted(b, F.C1, engine);
-          final IExpr next = engine.evaluate(F.Cancel(F.Together(
-              F.Times(factor, z, product(a), F.Power(F.Times(product(b), c), F.CN1)))));
-          final IExpr first;
-          final IExpr second;
-          if (m == 1) {
-            first = withoutSymbolicFactors(factor, a, b, z, engine);
-            second = withoutSymbolicFactors(next, nextA, nextB, z, engine);
-          } else {
-            first = withoutSymbolicFactors(factor,
-                a.appendClone(engine.evaluate(F.Plus(c, F.ZZ(m - 1)))), bList, z, engine);
-            second = withoutSymbolicFactors(next, nextA.appendClone(aList.get(j)),
-                nextB.appendClone(engine.evaluate(F.Plus(c, F.C1))), z, engine);
-          }
-          return first.isNIL() || second.isNIL() ? F.NIL : F.Plus(first, second);
+        }
+        a = a.removeAtCopy(j);
+        b = b.removeAtCopy(i);
+      }
+      final int size = falling.size();
+      final IASTAppendable sum = F.PlusAlloc(size);
+      IExpr next = engine.evaluate(F.Divide(factor, denominator.oneIdentity1()));
+      for (int j = 0; j < size; j++) {
+        engine.checkTimeLimit();
+        final IExpr value = reducedHypergeometric(a, b, z, engine);
+        if (value.isNIL()) {
+          return F.NIL;
+        }
+        sum.append(F.Times(size == 1 ? factor
+            : engine.evaluate(F.Cancel(F.Together(F.Times(next, falling.get(j))))), value));
+        if (j < size - 1) {
+          next = engine
+              .evaluate(F.Times(next, z, product(a), F.Power(product(b), F.CN1)));
+          a = shifted(a, F.C1, engine);
+          b = shifted(b, F.C1, engine);
         }
       }
-      final IExpr value = reducedHypergeometric(aList, bList, z, engine);
-      return value.isNIL() ? F.NIL : F.Times(factor, value);
+      return sum.oneIdentity1();
+    }
+
+    /**
+     * The index of a parameter in <code>aList</code> which is <code>c</code> plus an integer from
+     * <code>1</code> to <code>max</code>, or <code>0</code>.
+     */
+    private static int symbolicFactors(IAST aList, IExpr c, int max, EvalEngine engine) {
+      return aList.indexOf(a -> {
+        final int m = engine.evaluate(F.Together(F.Subtract(a, c))).toIntDefault();
+        return m >= 1 && m <= max;
+      });
     }
 
     /**
@@ -1500,6 +1533,18 @@ public class Sum extends ListFunctions.Table implements SumRules {
           S.Exponent, S.Part, S.Depth, S.LeafCount, S.Variables, S.Length, S.Dimensions,
           S.Coefficient);
 
+  /**
+   * The built-in functions whose evaluation changes the value of a symbol, has local variables or an
+   * output: they are evaluated once for each term, as the random functions are. In
+   * <code>g=GCD(u,v); If(g>1,u*g,0)</code> a symbolic <code>v</code> decides the condition before
+   * <code>v</code> has a value.
+   */
+  private static final java.util.Set<ISymbol> SIDE_EFFECT_FUNCTIONS = java.util.Set.of(
+      S.CompoundExpression, S.Set, S.SetDelayed, S.Unset, S.Clear, S.ClearAll, S.Module, S.Block,
+      S.Do, S.For, S.While, S.Print, S.Echo, S.Sow, S.Throw, S.AppendTo, S.PrependTo, S.AddTo,
+      S.SubtractFrom, S.TimesBy, S.DivideBy, S.Increment, S.Decrement, S.PreIncrement,
+      S.PreDecrement, S.AssociateTo);
+
   /** Most terms of a sum or product with a user-defined function evaluated one by one. */
   private static final long MAX_TERM_BY_TERM = 100_000L;
 
@@ -1511,8 +1556,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
     ISymbol head = (ISymbol) x.head();
     // the symbol name is lower case with the relaxed syntax
     String name = head.getSymbolName();
-    return STRUCTURAL_FUNCTIONS.contains(head)
+    return STRUCTURAL_FUNCTIONS.contains(head) || SIDE_EFFECT_FUNCTIONS.contains(head)
+        || name.regionMatches(true, 0, "Random", 0, 6)
         || (name.length() > 1 && Character.toUpperCase(name.charAt(name.length() - 1)) == 'Q');
+  }
+
+  /** Test if a closed form has a function which its summand doesn't have. */
+  private static boolean hasNewFunction(IExpr closedForm, IExpr summand) {
+    return !closedForm.isFree(x -> x.isAST() && !x.isPlus() && !x.isTimes() && !x.isPower()
+        && !x.isList() && summand.isFree(x.head(), true), false);
   }
 
   /** Test if <code>x</code> calls a symbol which has user-defined rules. */
@@ -1913,6 +1965,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
           if (reducedResult.isPresent() && !reducedResult.equals(reducedSumForm)
               && reducedResult.isFreeAST(S.Sum) && reducedResult.isFreeAST(S.DifferenceRoot)
               && !Iterator.losesVariable(lastList, reducedResult, outerVariables)) {
+            if (hasNewFunction(reducedResult, preevaledSum.arg1())
+                && hasNumericIterators(preevaledSum)
+                && termCount(preevaledSum, engine) <= MAX_TERM_BY_TERM) {
+              // the closed form of Sum(i!, {i,0,k}) has a Subfactorial of a negative number for
+              // each number k, which has no simpler form, though its value is an integer
+              IExpr terms = evaluateTableThrow(preevaledSum, Plus(), Plus(), engine);
+              return terms.isPresent() ? terms : F.NIL;
+            }
             IASTMutable result = sumForm.removeAtCopy(sumForm.argSize());
             result.set(1, reducedResult);
             // the outer sums must have a closed form too, otherwise the sum stays unevaluated as a
@@ -3493,6 +3553,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
   private static final int MAX_ARITHMETIC_GEOMETRIC_DEGREE = 12;
 
   /**
+   * The highest degree of the polynomial in {@link #polynomialTimesPowerSum} if the ratio and the
+   * coefficients are rational: the sum is a rational number then.
+   */
+  private static final int MAX_RATIONAL_DEGREE = 100;
+
+  /**
    * <code>Sum(p(k)*r^k, {k, a, Infinity})</code> for a polynomial <code>p</code> and a number
    * <code>r</code> with <code>Abs(r) &lt; 1</code>: with <code>k == a + j</code> and
    * <code>p(a + j) == Sum(c_m*j^m)</code> it is
@@ -3501,7 +3567,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * @return {@link F#NIL} if the summand isn't of this kind
    */
   private static IExpr polynomialTimesPowerSum(IExpr expr, ISymbol k, IInteger a,
-      EvalEngine engine) {
+      boolean rational, EvalEngine engine) {
     IExpr r = F.NIL;
     IASTAppendable rest = F.TimesAlloc(expr.isTimes() ? expr.argSize() : 1);
     for (IExpr factor : expr.isTimes() ? (IAST) expr : F.List(expr)) {
@@ -3524,6 +3590,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
     if (r.isNIL() || !r.isFree(k) || r.isOne() || !r.isFree(x -> x.isInexactNumber(), false)) {
       return F.NIL;
     }
+    if (rational && !r.isRational()) {
+      return F.NIL;
+    }
     // a symbolic ratio gives the closed form of the formal series, a number has to be inside the
     // unit disk
     if (r.isNumericFunction(true) && !engine.evalTrue(F.Less(F.Abs(r), F.C1))) {
@@ -3537,13 +3606,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr shifted = engine.evaluate(F.Expand(F.subst(p, k, F.Plus(a, j))));
     IExpr degree = engine.evaluate(F.Exponent(shifted, j));
     int n = degree.toIntDefault();
-    if (n < 0 || n > MAX_ARITHMETIC_GEOMETRIC_DEGREE) {
+    if (n < 0 || n > (rational ? MAX_RATIONAL_DEGREE : MAX_ARITHMETIC_GEOMETRIC_DEGREE)) {
       return F.NIL;
     }
     IASTAppendable sum = F.PlusAlloc(n + 1);
     for (int m = 0; m <= n; m++) {
       IExpr c = engine.evaluate(F.Coefficient(shifted, j, F.ZZ(m)));
-      if (!c.isFree(j)) {
+      if (!c.isFree(j) || rational && !c.isRational()) {
         return F.NIL;
       }
       sum.append(F.Times(c,
@@ -4117,6 +4186,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
         return polyLog;
       }
     }
+    if (to.isInfinity() && from.isInteger()) {
+      // the hypergeometric form needs the roots of the polynomial, the rational value doesn't
+      IExpr value = polynomialTimesPowerSum(expr, var, (IInteger) from, true, engine);
+      if (value.isPresent()) {
+        return value;
+      }
+    }
     // hypergeometric summand over [from, Infinity) -> HypergeometricPFQ closed form. Used as a last
     // resort so that summands handled by the rules/reduction above keep their established form.
     if (from.isInteger() && !from.isNegative()) {
@@ -4134,7 +4210,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
     if (from.isInteger()) {
       // a polynomial times r^k, which the hypergeometric closed form leaves for a ratio like
       // 999/1000
-      IExpr geometric = polynomialTimesPowerSum(expr, var, (IInteger) from, engine);
+      IExpr geometric = polynomialTimesPowerSum(expr, var, (IInteger) from, false, engine);
       if (geometric.isPresent()) {
         return geometric;
       }

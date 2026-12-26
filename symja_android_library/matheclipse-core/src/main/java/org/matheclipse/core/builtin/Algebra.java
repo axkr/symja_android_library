@@ -1062,6 +1062,27 @@ public class Algebra {
       return F.NIL;
     }
 
+    /**
+     * A fraction with a sum of fractions as a factor of the numerator, like
+     * <code>q*(1-1/q)/(q-1)</code>, whose common factors only show over one denominator.
+     *
+     * @return {@link F#NIL} if the fraction isn't simpler over one denominator
+     */
+    private static @AllowNIL IExpr cancelNestedFractions(IExpr arg1, EvalEngine engine) {
+      if (!arg1.isTimes()) {
+        return F.NIL;
+      }
+      final Optional<IExpr[]> parts = AlgebraUtil.fractionalParts(arg1, false);
+      if (!parts.isPresent() || !AlgebraUtil.isPolynomial(parts.get()[1])
+          || parts.get()[0].isFree(x -> x.isPlus() && ((IAST) x).exists(
+              t -> t.isPowerReciprocal() || t.isTimes() && ((IAST) t).exists(IExpr::isPowerReciprocal)),
+              false)) {
+        return F.NIL;
+      }
+      final IExpr together = engine.evaluate(F.Together(arg1));
+      return together.leafCount() < arg1.leafCount() ? together : F.NIL;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
@@ -1111,7 +1132,10 @@ public class Algebra {
       if (temp.isPresent()) {
         return temp;
       }
-      IExpr result = cancelNIL(arg1, engine).orElse(arg1);
+      IExpr result = cancelNIL(arg1, engine);
+      if (result.isNIL()) {
+        result = cancelNestedFractions(arg1, engine).orElse(arg1);
+      }
       return contentForm(result, engine).orElse(result);
       // if (temp.isPresent()) {
       // return temp;

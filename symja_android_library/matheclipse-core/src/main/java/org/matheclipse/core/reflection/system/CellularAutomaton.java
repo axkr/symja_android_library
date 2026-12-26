@@ -77,8 +77,8 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
         int dt = 1;
         boolean returnSingleStep = false;
         boolean isOperatorForm = false;
-        // the offsets {x1, x2} of the cells to return, relative to the first given cell
-        int[] xWindow = null;
+        // the offsets of the cells to return in each dimension, or null for the default region
+        Offsets[] offsetSpecs = null;
 
         IExpr tSpec = (argSize >= 3) ? ast.arg3() : F.C1;
 
@@ -88,15 +88,13 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
             tEnd = tSpec.toIntDefault(-1);
           } else if (tSpec.isList()) {
             IAST tList = (IAST) tSpec;
-            if (tList.argSize() >= 2 && tList.arg2().isList()
-                && (tList.arg2().argSize() == 1 || tList.arg2().argSize() == 2)
-                && ((IAST) tList.arg2()).forAll(IExpr::isInteger)) {
-              // {x} is the window of the single cell x
-              xWindow = new int[] {tList.arg2().first().toIntDefault(),
-                  ((IAST) tList.arg2()).last().toIntDefault()};
-              if (F.isNotPresent(xWindow[0]) || F.isNotPresent(xWindow[1])
-                  || xWindow[1] - xWindow[0] > Config.MAX_AST_SIZE) {
-                return F.NIL;
+            if (tList.argSize() >= 2) {
+              offsetSpecs = new Offsets[tList.argSize() - 1];
+              for (int i = 0; i < offsetSpecs.length; i++) {
+                offsetSpecs[i] = Offsets.of(tList.get(i + 2));
+                if (offsetSpecs[i] == null) {
+                  return F.NIL;
+                }
               }
             }
             if (tList.argSize() >= 1) {
@@ -169,8 +167,9 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
           if (rule.isList() && rule.argSize() >= 3 && rule.first().isInteger()
               && rule.getAt(3).isList3() && ((IAST) rule.getAt(3)).forAll(IExpr::isInteger)) {
             // {n, k, {r1, r2, r3}}: a rule on three-dimensional arrays
-            return evaluateInteger3D((IAST) rule, (IAST) init, stepsToGenerate, tStart, tEnd, dt,
-                returnSingleStep, isOperatorForm);
+            return selectCells(evaluateInteger3D((IAST) rule, (IAST) init, stepsToGenerate, tStart,
+                tEnd, dt, returnSingleStep, isOperatorForm, offsetSpecs), offsetSpecs, 3,
+                returnSingleStep);
           }
 
           if (rule.isInteger()) {
@@ -413,14 +412,12 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
             }
             if (is2D) {
               result = evaluateInteger2D(baseRule, k, rY, rX, s, isTotalistic, explicitWeights,
-                  (IAST) init, stepsToGenerate, tStart, tEnd, dt, returnSingleStep, isOperatorForm);
+                  (IAST) init, stepsToGenerate, tStart, tEnd, dt, returnSingleStep, isOperatorForm,
+                  offsetSpecs);
             } else {
               result = evaluateInteger1D(baseRule, k, r, s, isTotalistic, explicitWeights,
                   (IAST) init, stepsToGenerate, tStart, tEnd, dt, returnSingleStep, isOperatorForm,
-                  xWindow);
-              if (xWindow != null && result.isPresent() && !init.exists(x -> x.isList())) {
-                result = cyclicWindow(result, xWindow);
-              }
+                  offsetSpecs);
             }
           }
 
@@ -445,31 +442,160 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
             }
             if (is2D) {
               result = evaluateGeneral2D(rule, (IAST) init, stepsToGenerate, tStart, tEnd, dt,
-                  returnSingleStep, isOperatorForm, rY, rX, engine);
+                  returnSingleStep, isOperatorForm, rY, rX, offsetSpecs, engine);
             } else {
               result = evaluateGeneral1D(rule, (IAST) init, stepsToGenerate, tStart, tEnd, dt,
-                  returnSingleStep, isOperatorForm, engine);
+                  returnSingleStep, isOperatorForm, offsetSpecs, engine);
             }
           }
 
           if (result.isPresent()) {
-            return result;
+            return selectCells(result, offsetSpecs, is2D ? 2 : 1, returnSingleStep);
           }
         }
       } catch (RuntimeException e) {
+        Errors.rethrowsInterruptException(e);
       }
     }
     return F.NIL;
   }
 
-  /** The rows of an evolution on a cycle restricted to the cells of the window. */
-  private static IExpr cyclicWindow(IExpr rows, int[] window) {
-    if (!rows.first().isList()) {
-      // a single step
-      return F.mapRange(window[0], window[1] + 1,
-          x -> rows.getAt(Math.floorMod(x, rows.argSize()) + 1));
+  /**
+   * The cells to return in one dimension, given by their offsets relative to the first cell of the
+   * initial condition: <code>x</code> are the offsets from <code>0</code> to <code>x</code>,
+   * <code>{x}</code> is the single offset <code>x</code>, <code>{{x}}</code> the same without the
+   * list around the cell, <code>{x1, x2}</code> and <code>{x1, x2, dx}</code> are ranges.
+   * <code>All</code> are the cells which the initial condition can affect, and
+   * <code>Automatic</code> the smallest range with all the cells which differ from the background.
+   */
+  private static final class Offsets {
+    /** The most cells in all steps, if fewer are computed. */
+    static final int MAX_CELLS = 50_000_000;
+
+    static final Offsets AUTOMATIC = new Offsets(0, 0, 1, false);
+    static final Offsets ALL = new Offsets(0, 0, 1, false);
+
+    final int first;
+    final int last;
+    final int step;
+    /** <code>{{x}}</code>: the cell itself, not a list of it. */
+    final boolean single;
+
+    private Offsets(int first, int last, int step, boolean single) {
+      this.first = first;
+      this.last = last;
+      this.step = step;
+      this.single = single;
     }
-    return ((IAST) rows).map(row -> cyclicWindow(row, window));
+
+    /** @return <code>null</code> if <code>spec</code> is no specification of offsets */
+    static Offsets of(IExpr spec) {
+      if (spec == S.Automatic) {
+        return AUTOMATIC;
+      }
+      if (spec == S.All) {
+        return ALL;
+      }
+      final boolean single = spec.isList1() && spec.first().isList1();
+      final IExpr range = single ? spec.first() : spec;
+      final int[] values;
+      if (range.isInteger()) {
+        values = new int[] {range.toIntDefault()};
+      } else if (range.isList() && range.argSize() >= 1 && range.argSize() <= 3
+          && ((IAST) range).forAll(IExpr::isInteger)) {
+        values = new int[range.argSize()];
+        for (int i = 0; i < values.length; i++) {
+          values[i] = range.getAt(i + 1).toIntDefault();
+        }
+      } else {
+        return null;
+      }
+      for (int value : values) {
+        if (F.isNotPresent(value) || Math.abs((long) value) > Config.MAX_AST_SIZE) {
+          return null;
+        }
+      }
+      if (range.isInteger()) {
+        return new Offsets(Math.min(0, values[0]), Math.max(0, values[0]), 1, false);
+      }
+      final int step = values.length == 3 ? values[2] : 1;
+      return step <= 0 ? null
+          : new Offsets(values[0], values.length == 1 ? values[0] : values[1], step, single);
+    }
+
+    private static Offsets at(Offsets[] specs, int dimension) {
+      return specs == null || dimension >= specs.length ? AUTOMATIC : specs[dimension];
+    }
+
+    /**
+     * The index of the first cell to return in a grid whose initial cells start at the index
+     * <code>padding</code>.
+     *
+     * @param automatic the index in the default region
+     */
+    static int first(Offsets[] specs, int dimension, int padding, int automatic) {
+      final Offsets spec = at(specs, dimension);
+      return spec == AUTOMATIC ? automatic : spec == ALL ? 0 : padding + spec.first;
+    }
+
+    /** The index of the last cell to return in a grid of <code>size</code> cells. */
+    static int last(Offsets[] specs, int dimension, int padding, int size, int automatic) {
+      final Offsets spec = at(specs, dimension);
+      return spec == AUTOMATIC ? automatic : spec == ALL ? size - 1 : padding + spec.last;
+    }
+
+    /**
+     * Test that the evolution restricted to the offsets has room in memory.
+     *
+     * @param computed the number of cells of all the computed steps, which had room
+     * @param steps the number of steps to return
+     * @param sizes the number of offsets in each dimension
+     * @throws ASTElementLimitExceeded if there are too many cells
+     */
+    static void checkSize(Offsets[] specs, long computed, int steps, long... sizes) {
+      if (specs == null) {
+        return;
+      }
+      double cells = steps;
+      for (long size : sizes) {
+        cells *= Math.max(0L, size);
+      }
+      if (cells > Math.min(Math.max(MAX_CELLS, computed), Config.MAX_AST_SIZE)) {
+        ASTElementLimitExceeded.throwIt((long) cells);
+      }
+    }
+
+    /** The index of a cell in the grid, or <code>-1</code> for a cell of the background. */
+    static int index(int i, int size, boolean isCyclic) {
+      return isCyclic ? Math.floorMod(i, size) : i >= 0 && i < size ? i : -1;
+    }
+  }
+
+  /**
+   * The cells of the ranges of <code>specs</code> with a step, and without the lists around single
+   * cells.
+   *
+   * @param result the list of the requested steps, or one step
+   */
+  private static IExpr selectCells(IExpr result, Offsets[] specs, int dimensions,
+      boolean isSingleStep) {
+    if (specs == null || !result.isList()) {
+      return result;
+    }
+    return selectCells(result, specs, isSingleStep ? 0 : -1, dimensions);
+  }
+
+  private static IExpr selectCells(IExpr cells, Offsets[] specs, int dimension, int dimensions) {
+    if (dimension >= Math.min(specs.length, dimensions) || !cells.isList()) {
+      return cells;
+    }
+    final IAST list = (IAST) cells;
+    final int step = dimension < 0 ? 1 : specs[dimension].step;
+    final IASTAppendable selected = F.ListAlloc(list.argSize() / step + 1);
+    for (int i = 1; i < list.size(); i += step) {
+      selected.append(selectCells(list.get(i), specs, dimension + 1, dimensions));
+    }
+    return dimension >= 0 && specs[dimension].single ? selected.arg1() : selected;
   }
 
   /**
@@ -985,7 +1111,7 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
 
   private IExpr evaluateInteger1D(IInteger ruleNum, int k, int r, int s, boolean isTotalistic,
       int[][] explicitWeights, IAST init, int steps, int tStart, int tEnd, int dt,
-      boolean returnSingleStep, boolean isOperatorForm, int[] xWindow) {
+      boolean returnSingleStep, boolean isOperatorForm, Offsets[] offsetSpecs) {
     if (k < 2 || r < 0 || s < 1)
       return F.NIL;
 
@@ -1002,9 +1128,9 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
     }
 
     if (s == 1 && !isOperatorForm && init.argSize() == 2 && init.arg1().isList()
-        && (init.arg2().isList() || (init.arg2().isInteger() && xWindow != null))) {
+        && init.arg2().isList()) {
       // {cells, {b1, b2, ...}}: the cells on a background which repeats the block
-      int[] block = integers(init.arg2().makeList(), k);
+      int[] block = integers((IAST) init.arg2(), k);
       IAST cells = (IAST) init.arg1();
       if (cells.argSize() == 1 && cells.arg1().isList()) {
         cells = (IAST) cells.arg1();
@@ -1014,7 +1140,7 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
         return F.NIL;
       }
       return evaluateOnBackground(ruleBits, k, r, isTotalistic, explicitWeights, seed, block,
-          steps, tStart, tEnd, dt, returnSingleStep, xWindow);
+          steps, tStart, tEnd, dt, returnSingleStep, offsetSpecs);
     }
 
     if (s == 1 && init.argSize() == 1 && init.arg1().isList()) {
@@ -1169,15 +1295,21 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
       }
     }
 
+    minX = Offsets.first(offsetSpecs, 0, padding, minX);
+    maxX = Offsets.last(offsetSpecs, 0, padding, gridSize, maxX);
+    Offsets.checkSize(offsetSpecs, (long) gridSize * history.size(),
+        1 + Math.abs(tEnd - tStart) / Math.abs(localDt), maxX - (long) minX + 1);
     IASTAppendable resultList = F.ListAlloc();
     for (int tIdx = tStart; (localDt > 0 ? tIdx <= tEnd : tIdx >= tEnd); tIdx += localDt) {
       int hIdx = s - 1 + tIdx;
       if (hIdx >= 0 && hIdx < history.size()) {
         int[] state = history.get(hIdx);
-        IASTAppendable row = F.ListAlloc(maxX - minX + 1);
+        int b = bgHistory.get(hIdx);
+        IASTAppendable row = F.ListAlloc(Math.max(0, maxX - minX + 1));
         // CPD-ON
         for (int i = minX; i <= maxX; i++) {
-          row.append(F.ZZ(state[i]));
+          int index = Offsets.index(i, gridSize, isCyclic);
+          row.append(F.ZZ(index < 0 ? b : state[index]));
         }
         resultList.append(row);
       }
@@ -1235,12 +1367,12 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
    * The evolution of the cells <code>seed</code>, the first one at offset 0, on a background in
    * which offset <code>x</code> holds <code>block[x mod p]</code>. The background evolves on its
    * own period; the seeded line is computed on a window so wide that every cell outside of it still
-   * follows the background. Without <code>xWindow</code> the rows keep the cells which differ from
-   * the background at one of the requested steps.
+   * follows the background. Without <code>offsetSpecs</code> the rows keep the cells which differ
+   * from the background at one of the requested steps.
    */
   private static IExpr evaluateOnBackground(int[] ruleBits, int k, int r, boolean isTotalistic,
       int[][] explicitWeights, int[] seed, int[] block, int steps, int tStart, int tEnd, int dt,
-      boolean returnSingleStep, int[] xWindow) {
+      boolean returnSingleStep, Offsets[] offsetSpecs) {
     final int p = block.length;
     final int localDt = (dt == 0) ? 1 : dt;
     if (tStart < 0 || tEnd < 0) {
@@ -1286,27 +1418,28 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
       lines.add(line);
     }
 
-    int minX;
-    int maxX;
-    if (xWindow != null) {
-      minX = xWindow[0];
-      maxX = xWindow[1];
-    } else {
-      minX = Integer.MAX_VALUE;
-      maxX = Integer.MIN_VALUE;
-      for (int t = tStart; (localDt > 0 ? t <= tEnd : t >= tEnd); t += localDt) {
-        if (t < lines.size()) {
-          int[] cells = lines.get(t);
-          int[] bg = backgrounds.get(t);
-          for (int i = 0; i < cells.length; i++) {
-            if (cells[i] != bg[Math.floorMod(left + i, p)]) {
-              minX = Math.min(minX, left + i);
-              maxX = Math.max(maxX, left + i);
-            }
+    int minX = Integer.MAX_VALUE;
+    int maxX = Integer.MIN_VALUE;
+    for (int t = tStart; (localDt > 0 ? t <= tEnd : t >= tEnd); t += localDt) {
+      if (t < lines.size()) {
+        int[] cells = lines.get(t);
+        int[] bg = backgrounds.get(t);
+        for (int i = 0; i < cells.length; i++) {
+          if (cells[i] != bg[Math.floorMod(left + i, p)]) {
+            minX = Math.min(minX, left + i);
+            maxX = Math.max(maxX, left + i);
           }
         }
       }
     }
+    // the offsets here are relative to the first given cell, the grid of all the cells which can be
+    // affected starts at -r*steps
+    final int affected = r * steps;
+    minX = Offsets.first(offsetSpecs, 0, affected, minX + affected) - affected;
+    maxX = Offsets.last(offsetSpecs, 0, affected, seed.length + 2 * affected, maxX + affected)
+        - affected;
+    Offsets.checkSize(offsetSpecs, width * lines.size(),
+        1 + Math.abs(tEnd - tStart) / Math.abs(localDt), maxX - (long) minX + 1);
     IASTAppendable resultList = F.ListAlloc();
     for (int t = tStart; (localDt > 0 ? t <= tEnd : t >= tEnd); t += localDt) {
       if (t < lines.size()) {
@@ -1331,7 +1464,7 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
    */
   private IExpr evaluateInteger2D(IInteger ruleNum, int k, int rY, int rX, int s,
       boolean isTotalistic, int[][] explicitWeights, IAST init, int steps, int tStart, int tEnd,
-      int dt, boolean returnSingleStep, boolean isOperatorForm) {
+      int dt, boolean returnSingleStep, boolean isOperatorForm, Offsets[] offsetSpecs) {
     if (k < 2 || rY < 0 || rX < 0 || s < 1)
       return F.NIL;
 
@@ -1516,17 +1649,28 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
       }
     }
 
+    minY = Offsets.first(offsetSpecs, 0, paddingY, minY);
+    maxY = Offsets.last(offsetSpecs, 0, paddingY, gridY, maxY);
+    minX = Offsets.first(offsetSpecs, 1, paddingX, minX);
+    maxX = Offsets.last(offsetSpecs, 1, paddingX, gridX, maxX);
+    Offsets.checkSize(offsetSpecs, (long) gridY * gridX * history.size(),
+        1 + Math.abs(tEnd - tStart) / Math.abs(localDt), maxY - (long) minY + 1, maxX - (long) minX + 1);
+    final EvalEngine engine = EvalEngine.get();
     IASTAppendable resultList = F.ListAlloc();
     for (int tIdx = tStart; (localDt > 0 ? tIdx <= tEnd : tIdx >= tEnd); tIdx += localDt) {
       int hIdx = s - 1 + tIdx;
       if (hIdx >= 0 && hIdx < history.size()) {
         int[] state = history.get(hIdx);
-        IASTAppendable matrix = F.ListAlloc(maxY - minY + 1);
+        int b = bgHistory.get(hIdx);
+        IASTAppendable matrix = F.ListAlloc(Math.max(0, maxY - minY + 1));
         // CPD-ON
         for (int y = minY; y <= maxY; y++) {
-          IASTAppendable row = F.ListAlloc(maxX - minX + 1);
+          engine.checkTimeLimit();
+          final int iy = Offsets.index(y, gridY, isCyclic);
+          IASTAppendable row = F.ListAlloc(Math.max(0, maxX - minX + 1));
           for (int x = minX; x <= maxX; x++) {
-            row.append(F.ZZ(state[y * gridX + x]));
+            final int ix = Offsets.index(x, gridX, isCyclic);
+            row.append(F.ZZ(iy < 0 || ix < 0 ? b : state[iy * gridX + ix]));
           }
           matrix.append(row);
         }
@@ -1565,7 +1709,7 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
    * every slice of the array on its own.
    */
   private IExpr evaluateInteger3D(IAST rule, IAST init, int steps, int tStart, int tEnd, int dt,
-      boolean returnSingleStep, boolean isOperatorForm) {
+      boolean returnSingleStep, boolean isOperatorForm, Offsets[] offsetSpecs) {
     IInteger ruleNum = (IInteger) rule.arg1();
     if (ruleNum.isNegative()) {
       // The specified rule number `1` should be non-negative.
@@ -1804,19 +1948,33 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
       }
     }
 
+    for (int d = 0; d < 3; d++) {
+      min[d] = Offsets.first(offsetSpecs, d, padding[d], min[d]);
+      max[d] = Offsets.last(offsetSpecs, d, padding[d], grid[d], max[d]);
+    }
+    Offsets.checkSize(offsetSpecs, cellCount * history.size(),
+        1 + Math.abs(tEnd - tStart) / Math.abs(localDt), max[0] - (long) min[0] + 1,
+        max[1] - (long) min[1] + 1, max[2] - (long) min[2] + 1);
+    final EvalEngine engine = EvalEngine.get();
     IASTAppendable resultList = F.ListAlloc();
     for (int tIdx = tStart; (localDt > 0 ? tIdx <= tEnd : tIdx >= tEnd); tIdx += localDt) {
       int hIdx = s - 1 + tIdx;
       if (hIdx >= 0 && hIdx < history.size()) {
         int[] state = history.get(hIdx);
-        IASTAppendable array = F.ListAlloc(max[0] - min[0] + 1);
+        int b = bgHistory.get(hIdx);
+        IASTAppendable array = F.ListAlloc(Math.max(0, max[0] - min[0] + 1));
         // CPD-ON
         for (int z = min[0]; z <= max[0]; z++) {
-          IASTAppendable matrix = F.ListAlloc(max[1] - min[1] + 1);
+          final int iz = Offsets.index(z, grid[0], isCyclic);
+          IASTAppendable matrix = F.ListAlloc(Math.max(0, max[1] - min[1] + 1));
           for (int y = min[1]; y <= max[1]; y++) {
-            IASTAppendable row = F.ListAlloc(max[2] - min[2] + 1);
+            engine.checkTimeLimit();
+            final int iy = Offsets.index(y, grid[1], isCyclic);
+            IASTAppendable row = F.ListAlloc(Math.max(0, max[2] - min[2] + 1));
             for (int x = min[2]; x <= max[2]; x++) {
-              row.append(F.ZZ(state[(z * grid[1] + y) * grid[2] + x]));
+              final int ix = Offsets.index(x, grid[2], isCyclic);
+              row.append(F.ZZ(iz < 0 || iy < 0 || ix < 0 ? b
+                  : state[(iz * grid[1] + iy) * grid[2] + ix]));
             }
             matrix.append(row);
           }
@@ -1901,7 +2059,7 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
    * Evaluates general symbolic 1D rules such as explicit replacement lists and pure functions.
    */
   private IExpr evaluateGeneral1D(IExpr rule, IAST init, int steps, int tStart, int tEnd, int dt,
-      boolean returnSingleStep, boolean isOperatorForm, EvalEngine engine) {
+      boolean returnSingleStep, boolean isOperatorForm, Offsets[] offsetSpecs, EvalEngine engine) {
 
     if (init.argSize() == 1 && init.arg1().isList()) {
       init = (IAST) init.arg1();
@@ -2135,14 +2293,20 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
       }
     }
 
+    minX = Offsets.first(offsetSpecs, 0, padding, minX);
+    maxX = Offsets.last(offsetSpecs, 0, padding, gridSize, maxX);
+    Offsets.checkSize(offsetSpecs, (long) gridSize * history.size(),
+        1 + Math.abs(tEnd - tStart) / Math.abs(localDt), maxX - (long) minX + 1);
     IASTAppendable resultList = F.ListAlloc();
     for (int tIdx = tStart; (localDt > 0 ? tIdx <= tEnd : tIdx >= tEnd); tIdx += localDt) {
       int hIdx = tIdx;
       if (hIdx >= 0 && hIdx < history.size()) {
         IExpr[] state = history.get(hIdx);
-        IASTAppendable row = F.ListAlloc(maxX - minX + 1);
+        IExpr b = bgHistory.get(hIdx);
+        IASTAppendable row = F.ListAlloc(Math.max(0, maxX - minX + 1));
         for (int i = minX; i <= maxX; i++) {
-          row.append(state[i]);
+          int index = Offsets.index(i, gridSize, isCyclic);
+          row.append(index < 0 ? b : state[index]);
         }
         resultList.append(row);
       }
@@ -2165,7 +2329,8 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
    * Evaluates general symbolic rules such as explicit replacement lists and pure functions in 2D.
    */
   private IExpr evaluateGeneral2D(IExpr rule, IAST init, int steps, int tStart, int tEnd, int dt,
-      boolean returnSingleStep, boolean isOperatorForm, int rY, int rX, EvalEngine engine) {
+      boolean returnSingleStep, boolean isOperatorForm, int rY, int rX, Offsets[] offsetSpecs,
+      EvalEngine engine) {
 
     boolean isExplicitRule = rule.isList() && rule.argSize() > 0 && rule.get(1).isRuleAST();
     boolean isGeneralFunList =
@@ -2375,16 +2540,26 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
       }
     }
 
+    minY = Offsets.first(offsetSpecs, 0, paddingY, minY);
+    maxY = Offsets.last(offsetSpecs, 0, paddingY, gridY, maxY);
+    minX = Offsets.first(offsetSpecs, 1, paddingX, minX);
+    maxX = Offsets.last(offsetSpecs, 1, paddingX, gridX, maxX);
+    Offsets.checkSize(offsetSpecs, (long) gridY * gridX * history.size(),
+        1 + Math.abs(tEnd - tStart) / Math.abs(localDt), maxY - (long) minY + 1, maxX - (long) minX + 1);
     IASTAppendable resultList = F.ListAlloc();
     for (int tIdx = tStart; (localDt > 0 ? tIdx <= tEnd : tIdx >= tEnd); tIdx += localDt) {
     // CPD-ON
       if (tIdx >= 0 && tIdx < history.size()) {
         IExpr[] state = history.get(tIdx);
-        IASTAppendable matrix = F.ListAlloc(maxY - minY + 1);
+        IExpr b = bgHistory.get(tIdx);
+        IASTAppendable matrix = F.ListAlloc(Math.max(0, maxY - minY + 1));
         for (int y = minY; y <= maxY; y++) {
-          IASTAppendable row = F.ListAlloc(maxX - minX + 1);
+          engine.checkTimeLimit();
+          final int iy = Offsets.index(y, gridY, isCyclic);
+          IASTAppendable row = F.ListAlloc(Math.max(0, maxX - minX + 1));
           for (int x = minX; x <= maxX; x++) {
-            row.append(state[y * gridX + x]);
+            final int ix = Offsets.index(x, gridX, isCyclic);
+            row.append(iy < 0 || ix < 0 ? b : state[iy * gridX + ix]);
           }
           matrix.append(row);
         }

@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.IterationLimitExceeded;
@@ -140,6 +141,9 @@ public class PowerRange extends AbstractFunctionEvaluator {
     return result;
   }
 
+  /** The most terms of a symbolic range, if there is no iteration limit. */
+  private static final int MAX_TERMS = 10_000_000;
+
   /**
    * Logic for symbolic inputs. Solves for n in: start * ratio^n = limit
    */
@@ -174,12 +178,15 @@ public class PowerRange extends AbstractFunctionEvaluator {
       int n = nExpr.toIntDefault();
 
       // Ensure n is non-negative and fits in memory limits
-      if (n >= 0 && n < engine.getIterationLimit()) {
+      final int iterationLimit = engine.getIterationLimit();
+      if (n >= 0 && n < (iterationLimit < 0 ? Math.min(MAX_TERMS, Config.MAX_AST_SIZE)
+          : iterationLimit)) {
         IASTAppendable result = F.ListAlloc(n + 1);
         IExpr current = start;
 
         // Iteratively multiply to preserve structural cancellations
         for (int i = 0; i <= n; i++) {
+          engine.checkTimeLimit();
           result.append(current);
           if (i < n) {
             current = engine.evaluate(F.Times(current, ratio));

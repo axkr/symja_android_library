@@ -195,8 +195,7 @@ public final class ApfloatFunctions {
         || exponent.scale() > precision) {
       return h.pow(base, exponent);
     }
-    return ApfloatMath.pow(base.precision(precision + digits + 3),
-        exponent.precision(precision + digits + 3)).precision(precision);
+    return new ApfloatFastHelper(precision + digits + 3).pow(base, exponent).precision(precision);
   }
 
   /**

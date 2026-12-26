@@ -16,6 +16,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.matheclipse.external.apfloat.ApfloatRounding;
+import org.matheclipse.external.apfloat.ApfloatFastHelper;
 import org.matheclipse.external.apfloat.ApfloatSignificance;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatArithmeticException;
@@ -1580,11 +1581,10 @@ public class ApcomplexNum implements IComplexNum {
       // point are no digits of the phase, so the reduction gets as many more
       final long precision = h.precision();
       final Apfloat phase = im.precision(precision + im.scale() + 5);
-      final Apfloat magnitude =
-          ApfloatMath.exp(fApcomplex.real().precision(precision + 5));
+      final Apcomplex value = new ApfloatFastHelper(precision + 5)
+          .exp(new Apcomplex(fApcomplex.real().precision(precision + 5), phase));
       return functionResult(ApfloatSignificance.Function.EXP, new Apcomplex(
-          magnitude.multiply(ApfloatMath.cos(phase)).precision(precision),
-          magnitude.multiply(ApfloatMath.sin(phase)).precision(precision)));
+          value.real().precision(precision), value.imag().precision(precision)));
     }
     return functionResult(ApfloatSignificance.Function.EXP, h.exp(fApcomplex));
   }

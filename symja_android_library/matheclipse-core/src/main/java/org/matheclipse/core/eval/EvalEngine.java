@@ -112,6 +112,7 @@ import org.matheclipse.core.patternmatching.PatternMatcherAndEvaluator;
 import org.matheclipse.core.patternmatching.RulesData;
 import org.matheclipse.core.visit.ModuleReplaceAll;
 import org.matheclipse.core.visit.VisitorReplaceEvalf;
+import org.matheclipse.external.apfloat.ApfloatFastHelper;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApfloatTolerance;
 import org.matheclipse.parser.client.ParserConfig;
@@ -404,7 +405,7 @@ public class EvalEngine implements Serializable {
    * Apfloat library.
    */
   private final static FixedPrecisionApfloatHelper APFLOAT_HELPER_DOUBLE =
-      new FixedPrecisionApfloatHelper(ParserConfig.MACHINE_PRECISION + 1);
+      new ApfloatFastHelper(ParserConfig.MACHINE_PRECISION + 1);
 
   /**
    * Get the thread local evaluation engine instance
@@ -438,7 +439,7 @@ public class EvalEngine implements Serializable {
   public static FixedPrecisionApfloatHelper getApfloat(EvalEngine engine) {
     FixedPrecisionApfloatHelper h = engine.fApfloatHelper;
     if (h == null) {
-      h = new FixedPrecisionApfloatHelper(Config.MAX_PRECISION_APFLOAT - 1);
+      h = new ApfloatFastHelper(Config.MAX_PRECISION_APFLOAT - 1);
     }
     return h;
   }
@@ -471,11 +472,11 @@ public class EvalEngine implements Serializable {
 
   private static FixedPrecisionApfloatHelper helperOf(long precision) {
     if (precision >= APFLOAT_HELPERS.length) {
-      return new FixedPrecisionApfloatHelper(precision);
+      return new ApfloatFastHelper(precision);
     }
     FixedPrecisionApfloatHelper h = APFLOAT_HELPERS[(int) precision];
     if (h == null) {
-      h = new FixedPrecisionApfloatHelper(precision);
+      h = new ApfloatFastHelper(precision);
       APFLOAT_HELPERS[(int) precision] = h;
     }
     return h;
@@ -7580,7 +7581,7 @@ public class EvalEngine implements Serializable {
     final long precision = ParserConfig.MACHINE_PRECISION;
     FixedPrecisionApfloatHelper oldHelper = fApfloatHelper;
     try {
-      fApfloatHelper = new FixedPrecisionApfloatHelper(precision + 1);
+      fApfloatHelper = new ApfloatFastHelper(precision + 1);
       incEpoch();
       IASTMutable promoted = ast.copy();
       for (int i = 1; i < promoted.size(); i++) {
@@ -8215,7 +8216,7 @@ public class EvalEngine implements Serializable {
     if (ParserConfig.MACHINE_PRECISION > precision) {
       fApfloatHelper = null;
     } else {
-      fApfloatHelper = new FixedPrecisionApfloatHelper(precision);
+      fApfloatHelper = new ApfloatFastHelper(precision);
     }
     if (oldPrecision != getNumericPrecision()) {
       // setting the precision it already has changes no result; numeric evaluation does that on

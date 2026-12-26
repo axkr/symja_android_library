@@ -1,7 +1,9 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
@@ -204,8 +206,10 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     if (result.isIndeterminate()
-        && sequence.has(x -> trigPeriod(x, variable, engine).isPresent(), false)) {
-      // more residue classes than are tried: the sequence may be constant on the integers
+        && sequence.has(x -> trigPeriod(x, variable, engine).isPresent()
+            || hasUndecidedPhase(x, variable, engine), false)) {
+      // more residue classes than are tried, or another multiple of Pi: the sequence may be
+      // constant on the integers
       return F.NIL;
     }
     return result;
@@ -213,9 +217,10 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
 
   /**
    * The limit of a sequence with <code>Mod(a*n+b, m)</code> or a trigonometric function of
-   * <code>r*Pi*n+g(n)</code> with a rational <code>r</code>: on every residue class of
-   * <code>n</code> the first is constant, and <code>r*Pi*n</code> can be replaced by a constant in
-   * the second. The sequence has a limit if all classes have the same.
+   * <code>r*Pi*n^k+g(n)</code> with a rational <code>r</code>: on every residue class of
+   * <code>n</code> the first is constant, and <code>r*Pi*n^k</code> can be replaced by a constant
+   * in the second. The sign of a power like <code>(-1)^n</code> is constant, too. The sequence has
+   * a limit if all classes have the same.
    *
    * @return {@link F#NIL} if there is no such function or a limit isn't found
    */
@@ -235,10 +240,22 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
       }
       return false;
     }, false);
-    final int classes = period[0].toIntDefault();
-    if (period[0].isOne() && !isTrigonometric[0]) {
+    final Set<IExpr> negativePowers = new HashSet<>();
+    sequence.has(x -> {
+      if (isNegativePower(x, variable, engine)) {
+        negativePowers.add(x);
+      }
+      return false;
+    }, false);
+    final boolean isPowersOnly = period[0].isOne() && !isTrigonometric[0];
+    if (isPowersOnly && negativePowers.size() < 2) {
+      // the signs of two powers may cancel, as in (-3)^n*(-1)^n
       return F.NIL;
     }
+    if (!negativePowers.isEmpty()) {
+      period[0] = period[0].lcm(F.C2);
+    }
+    final int classes = period[0].toIntDefault();
     // two classes with different limits decide, also if there are too many to try all
     final boolean isAll = classes >= 1 && classes <= MAX_RESIDUE_CLASSES;
     IExpr result = F.NIL;
@@ -248,17 +265,25 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
         if (isModOfLinear(x, variable, engine)) {
           return F.subst(x, variable, residue);
         }
+        if (isNegativePower(x, variable, engine)) {
+          return F.Times(F.Power(F.CN1, F.subst(x.exponent(), variable, residue)),
+              F.Power(x.base().negate(), x.exponent()));
+        }
         return trigPeriod(x, variable, engine).isPresent()
             ? ((IAST) x).setAtCopy(1, onResidueClass(x.first(), variable, residue, engine))
             : F.NIL;
       }));
       IExpr limit = engine.evaluate(F.Limit(onClass, F.Rule(variable, limitPoint)));
-      if (!limit.isFree(S.Limit, true)) {
+      if (!limit.isFree(S.Limit, true) || limit.isIndeterminate()
+          && onClass.has(x -> hasUndecidedPhase(x, variable, engine), false)) {
         return F.NIL;
       }
       if (result.isPresent() && !Limit.isSameLimit(result, limit, engine)) {
-        // infinities with symbolic directions may be the same
-        return hasUnknownDirection(result) || hasUnknownDirection(limit) ? F.NIL : S.Indeterminate;
+        // infinities with symbolic directions may be the same; powers with alternating signs which
+        // grow, like (-3)^n, have the limit ComplexInfinity
+        return hasUnknownDirection(result) || hasUnknownDirection(limit)
+            || isPowersOnly && result.isDirectedInfinity() && limit.isDirectedInfinity() ? F.NIL
+                : S.Indeterminate;
       }
       result = limit;
     }
@@ -274,8 +299,8 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
   private static final int MAX_RESIDUE_CLASSES = 60;
 
   /**
-   * The least <code>p</code> for which the terms <code>r*Pi*n</code> in the argument of the
-   * trigonometric function <code>expr</code>, with a rational <code>r</code>, grow by a multiple of
+   * A <code>p</code> for which the terms <code>r*Pi*n^k</code> in the argument of the trigonometric
+   * function <code>expr</code>, with a rational <code>r</code>, grow by a multiple of
    * <code>2*Pi</code> from <code>n</code> to <code>n+p</code>.
    *
    * @return {@link F#NIL} if <code>expr</code> has no such term
@@ -288,21 +313,21 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
     boolean found = false;
     for (IExpr term : terms(expr.first(), engine)) {
       final IExpr slope = piSlope(term, variable, engine);
-      if (slope.isRational() && !slope.isZero()) {
+      if (slope.isPresent()) {
         found = true;
+        // a*n^k modulo the denominator only depends on n modulo the denominator
         period = period.lcm(((IRational) slope).divideBy(F.C2).denominator());
       }
     }
     return found ? period : F.NIL;
   }
 
-  /** The <code>argument</code> with <code>r*Pi*residue</code> for its terms <code>r*Pi*n</code>. */
+  /** The <code>argument</code> with <code>r*Pi*residue^k</code> for its terms <code>r*Pi*n^k</code>. */
   private static IExpr onResidueClass(IExpr argument, ISymbol variable, IExpr residue,
       EvalEngine engine) {
-    return terms(argument, engine).map(S.Plus, term -> {
-      final IExpr slope = piSlope(term, variable, engine);
-      return slope.isRational() && !slope.isZero() ? F.Times(slope, S.Pi, residue) : term;
-    });
+    return terms(argument, engine).map(S.Plus, term -> piSlope(term, variable, engine).isPresent()
+        ? F.subst(term, variable, residue)
+        : term);
   }
 
   private static IAST terms(IExpr argument, EvalEngine engine) {
@@ -310,8 +335,46 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
     return expanded.isPlus() ? (IAST) expanded : F.Plus(expanded);
   }
 
-  private static IExpr piSlope(IExpr term, ISymbol variable, EvalEngine engine) {
-    return engine.evaluate(F.Divide(term, F.Times(S.Pi, variable)));
+  /**
+   * The rational <code>r</code> of a <code>term == r*Pi*n^k</code> with an integer
+   * <code>k &gt; 0</code>, or {@link F#NIL}.
+   */
+  private static @AllowNIL IExpr piSlope(IExpr term, ISymbol variable, EvalEngine engine) {
+    if (term.isFree(S.Pi, true) || term.isFree(variable, true)) {
+      return F.NIL;
+    }
+    final IExpr degree = degree(term, variable, engine);
+    if (!degree.isInteger() || !degree.isPositive()) {
+      return F.NIL;
+    }
+    final IExpr slope =
+        engine.evaluate(F.Divide(term, F.Times(S.Pi, F.Power(variable, degree))));
+    return slope.isRational() && !slope.isZero() ? slope : F.NIL;
+  }
+
+  /** The rational <code>k</code> of a <code>term == c*n^k</code>; another expression otherwise. */
+  private static IExpr degree(IExpr term, ISymbol variable, EvalEngine engine) {
+    return engine.evalQuiet(F.Divide(F.Times(variable, F.D(term, variable)), term));
+  }
+
+  /**
+   * Whether <code>expr</code> is a trigonometric function whose argument has a multiple of
+   * <code>Pi</code> which isn't a power of <code>n</code>, like <code>Pi*n!</code> or
+   * <code>Pi*Sqrt(n^2+n)</code>. Its limit for a real <code>n</code> says nothing about the
+   * integers.
+   */
+  private static boolean hasUndecidedPhase(IExpr expr, ISymbol variable, EvalEngine engine) {
+    return expr.isAST1() && expr.isTrigFunction() && !expr.first().isFree(variable, true)
+        && !expr.first().isFree(S.Pi, true) && terms(expr.first(), engine)
+            .exists(term -> !term.isFree(S.Pi, true) && !term.isFree(variable, true)
+                && !degree(term, variable, engine).isRational());
+  }
+
+  /** Whether <code>expr</code> is <code>c^(a*n+b)</code> with integers and a negative number c. */
+  private static boolean isNegativePower(IExpr expr, ISymbol variable, EvalEngine engine) {
+    return expr.isPower() && expr.base().isNegative() && !expr.exponent().isFree(variable, true)
+        && engine.evaluate(F.D(expr.exponent(), variable)).isInteger()
+        && engine.evaluate(F.subst(expr.exponent(), variable, F.C0)).isInteger();
   }
 
   /** Whether <code>expr</code> is <code>Mod(a*n+b, m)</code> with integers and a positive m. */
@@ -401,7 +464,11 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     IExpr restLimit = engine.evaluate(F.Limit(rest, F.Rule(variable, limitPoint)));
-    if (restLimit.isNIL() || !restLimit.isFree(S.Limit, true)) {
+    if (restLimit.isNIL() || !restLimit.isFree(S.Limit, true)
+        || restLimit.isIndeterminate()
+            && rest.has(x -> trigPeriod(x, variable, engine).isPresent()
+                || hasUndecidedPhase(x, variable, engine), false)) {
+      // (-1)^n*Cos(Pi*n^2) is constant on the integers
       return F.NIL;
     }
     // bounded * 0 -> 0; bounded * anything else keeps oscillating

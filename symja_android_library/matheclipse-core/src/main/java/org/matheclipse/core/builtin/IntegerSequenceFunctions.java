@@ -750,6 +750,10 @@ public final class IntegerSequenceFunctions {
         return j < 0 || j > k ? F.C0
             : cyclotomicProduct(k, q, d -> k / d - j / d - (k - j) / d, engine);
       }
+      if (m.isZero()) {
+        // the empty product, also for a negative integer n where the quotient is 0/0
+        return F.C1;
+      }
       // quiet: the quotient is 0/0 for a negative integer n and an integer m
       return engine.evalQuiet(F.Times(qPochhammerTail(m, q, engine),
           qPochhammerTail(F.Subtract(n, m), q, engine), F.Power(

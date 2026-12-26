@@ -38,6 +38,28 @@ public class ParameterAndPoleEdgeCasesTest extends ExprEvaluatorTestCase {
         "a*HypergeometricPFQ({},{1,1},1)+HypergeometricPFQ({},{2,2},1)");
   }
 
+  /** The number of terms is linear in the number of symbolic factors. */
+  @Test
+  public void testSumWithManySymbolicFactors() {
+    check("s=Sum(Pochhammer(k+a,4)*Pochhammer(k+b,3)*x^k/(k!)^2, {k,0,Infinity}); FreeQ(s,Sum)", //
+        "True");
+    check("t=Sum(Pochhammer(k+1/3,4)*Pochhammer(k+2/5,3)*(1/7)^k/(k!)^2, {k,0,30});" //
+        + " Abs(N((s/.{a->1/3,b->2/5,x->1/7})-t,20))<10^(-15)", //
+        "True");
+    // a pole of the parameters for a==0
+    check("Abs(N((s/.{a->0,b->0,x->1/7})"
+        + "-Sum(Pochhammer(k,4)*Pochhammer(k,3)*(1/7)^k/(k!)^2, {k,0,30}),20))<10^(-15)", //
+        "True");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testSumWithTwelveSymbolicFactors() {
+    check("FreeQ(TimeConstrained(Sum(Pochhammer(k+a,6)*Pochhammer(k+b,6)*x^k/(k!)^2,"
+        + "{k,0,Infinity}), 20), $Aborted)", //
+        "True");
+  }
+
   @Test
   public void testRealValueForConjugateParameters() {
     check("HypergeometricPFQ({I,-I,1.0},{1+I,1-I},0.5)", //
@@ -79,6 +101,33 @@ public class ParameterAndPoleEdgeCasesTest extends ExprEvaluatorTestCase {
         "1");
     check("DiscreteLimit(Sin(Pi*n/2)/n,n->Infinity)", //
         "0");
+  }
+
+  /** Powers of the index in the phase: constant on the integers, though not for real numbers. */
+  @Test
+  public void testDiscreteLimitWithPolynomialPhase() {
+    check("DiscreteLimit(Sin(Pi*n/2)^2+Cos(Pi*n^2/2)^2,n->Infinity)", //
+        "1");
+    check("DiscreteLimit(2+Cos(Pi*n^2+Pi*n),n->Infinity)", //
+        "3");
+    check("DiscreteLimit(Sin(Pi*(n^3-n)/3),n->Infinity)", //
+        "0");
+    check("DiscreteLimit(Cos(Pi*n^2/2),n->Infinity)", //
+        "Indeterminate");
+    check("DiscreteLimit(Cos(Pi*n^2/200),n->Infinity)", //
+        "Indeterminate");
+    // the signs of the powers cancel
+    check("DiscreteLimit((-1)^n*Cos(Pi*n^2),n->Infinity)", //
+        "1");
+    check("DiscreteLimit((-1)^n+2*Sin(Pi*n/2)^2,n->Infinity)", //
+        "1");
+    check("DiscreteLimit((3^n+(-3)^n*Cos(Pi*n))/3^n,n->Infinity)", //
+        "2");
+    // not decided by the limit for real numbers
+    check("DiscreteLimit(Sin(Pi*Sqrt(n^2+n))^2,n->Infinity)", //
+        "DiscreteLimit(Sin(Sqrt(n+n^2)*Pi)^2,n->Infinity)");
+    check("DiscreteLimit(Sin(Pi*Sqrt(2)*n),n->Infinity)", //
+        "Indeterminate");
   }
 
   @Test

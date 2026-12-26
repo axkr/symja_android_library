@@ -8,6 +8,7 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.util.SolveUtils;
+import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -49,8 +50,19 @@ public class SolveAlways extends AbstractFunctionOptionEvaluator {
         return fallbackEliminate(originalAST, variables, argSize, engine);
       }
 
+      boolean hasSeries = false;
+      for (int i = 1; i <= termsEqualZeroList.argSize(); i++) {
+        final IExpr term = engine.evaluate(termsEqualZeroList.get(i));
+        if (!term.isFree(x -> x instanceof ASTSeriesData, false)) {
+          // an equation of power series is one for each of their coefficients
+          hasSeries = true;
+          termsEqualZeroList.set(i, engine.evaluate(F.Normal(term)));
+        }
+      }
+
       // Extract algebraic parameters strictly explicitly avoiding the `vars` defined
-      IAST equationVariables = VariablesSet.getAlgebraicVariables(ast.arg1(), false);
+      IAST equationVariables = VariablesSet
+          .getAlgebraicVariables(hasSeries ? termsEqualZeroList : ast.arg1(), false);
       IASTAppendable parameters = F.ListAlloc();
       for (int i = 1; i <= equationVariables.argSize(); i++) {
         if (!variables.contains(equationVariables.get(i))) {

@@ -1867,6 +1867,8 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       // a polynomial in the third argument; the quotient of q-Pochhammer symbols, which stands for
       // a very large first argument, is 0/0 at other points than 0
       return seriesDataRecursive(quotient, x, x0, n, direction, engine);
+    } else if ((quotient = qFactorialPolynomial(function, x, x0, engine)).isPresent()) {
+      return seriesDataRecursive(quotient, x, x0, n, direction, engine);
     } else if (function.isAST(S.QPochhammer, 3) && n >= 0
         && (result = qPochhammerSeries((IAST) function, x, x0, n, direction, engine)) != null) {
       // the infinite product truncated where its factors are 1 up to the order n
@@ -2096,6 +2098,32 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     final IExpr reciprocal = F.Power(denominator, F.CN1);
     return seriesDataRecursive(numerator.isOne() ? reciprocal : F.Times(numerator, reciprocal), x,
         x0, n, direction, engine);
+  }
+
+  /**
+   * <code>QFactorial(m, q)</code> for an integer <code>m >= 0</code> and <code>QGamma(m, q)</code>
+   * for an integer <code>m >= 1</code> with <code>x</code> in <code>q</code> as a polynomial in
+   * <code>q</code>, or as a quotient of q-Pochhammer symbols for a large <code>m</code> at
+   * <code>q == 0</code>; the quotient is <code>0/0</code> at <code>q == 1</code>.
+   *
+   * @return {@link F#NIL} for another function
+   */
+  private static @AllowNIL IExpr qFactorialPolynomial(IExpr function, IExpr x, IExpr x0,
+      EvalEngine engine) {
+    final boolean isGamma = function.isAST(S.QGamma, 3);
+    if (!isGamma && !function.isAST(S.QFactorial, 3) || !function.first().isInteger()
+        || function.second().isFree(x)) {
+      return F.NIL;
+    }
+    final IInteger m = isGamma ? ((IInteger) function.first()).dec() : (IInteger) function.first();
+    if (m.isNegative()) {
+      return F.NIL;
+    }
+    final IExpr q = function.second();
+    final IExpr polynomial =
+        engine.evalQuiet(F.FunctionExpand(F.binaryAST2(S.QFactorial, m, q)));
+    return polynomial.isFree(S.QFactorial, true) && (polynomial.isFree(S.QPochhammer, true)
+        || engine.evalQuiet(F.subst(q, x, x0)).isZero()) ? polynomial : F.NIL;
   }
 
   /**

@@ -7294,7 +7294,7 @@ public interface IExpr
       IExpr temp = accept(visitor);
       final EvalEngine engine = EvalEngine.get();
       int iterationLimit = engine.getIterationLimit();
-      if (maxIterations > 0 && maxIterations < iterationLimit) {
+      if (maxIterations > 0 && (iterationLimit < 0 || maxIterations < iterationLimit)) {
         iterationLimit = maxIterations;
       }
       int iterationCounter = 0;

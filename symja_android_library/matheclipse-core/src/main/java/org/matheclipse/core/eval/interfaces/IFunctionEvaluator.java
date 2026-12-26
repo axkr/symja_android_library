@@ -193,6 +193,11 @@ public interface IFunctionEvaluator extends IEvaluator {
   int[] ARGS_2_4 = new int[] {2, 4};
 
   /**
+   * The function is allowed to have 2 to 6 arguments.
+   */
+  int[] ARGS_2_6 = new int[] {2, 6};
+
+  /**
    * The function is allowed to have 2 or 4 arguments and the head must be the built-in symbol name
    * of the function or can call {@link F#operatorForm1Append(IAST)}
    */

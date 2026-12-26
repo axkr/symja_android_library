@@ -1500,7 +1500,7 @@ public class TensorFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_4;
+      return ARGS_2_6;
     }
   }
 
@@ -1634,7 +1634,9 @@ public class TensorFunctions {
      * element of the result contains <code>ker[[kL]]*list[[1]]</code>, the last one
      * <code>ker[[kR]]*list[[-1]]</code>. Positions outside of <code>list</code> are taken
      * cyclically from <code>list</code> itself, from the cyclically repeated padding list
-     * <code>p</code>, or are the value <code>p</code>.
+     * <code>p</code>, or are the value <code>p</code>; with the padding <code>{}</code> their
+     * terms are left out. The optional arguments 5 and 6 are the functions which are used in place
+     * of <code>Times</code> and <code>Plus</code>.
      *
      * @param convolve <code>true</code> for <code>ListConvolve</code>
      * @return {@link F#NIL} if the arguments don't fit
@@ -1673,7 +1675,10 @@ public class TensorFunctions {
       }
       IExpr padding = null;
       int[] paddingDim = null;
-      if (ast.argSize() >= 4) {
+      final IExpr timesFunction = ast.argSize() >= 5 ? ast.arg5() : S.Times;
+      final IExpr plusFunction = ast.argSize() >= 6 ? ast.get(6) : S.Plus;
+      final boolean unpadded = ast.argSize() >= 4 && ast.arg4().isEmptyList();
+      if (ast.argSize() >= 4 && !unpadded) {
         padding = ast.arg4().normal(false);
         if (padding.isList()) {
           IntList dims = LinearAlgebraUtil.dimensions((IAST) padding);
@@ -1704,15 +1709,16 @@ public class TensorFunctions {
         }
         windowSize *= kernelDim[d];
       }
-      if (rank == tensorDims.size()) {
+      if (rank == tensorDims.size() && !unpadded && timesFunction == S.Times
+          && plusFunction == S.Plus) {
         IExpr fast = MachineCorrelation.correlate(kernel, tensor, padding, kernelDim, tensorDim,
             paddingDim, left, outputDim);
         if (fast.isPresent()) {
           return fast;
         }
       }
-      return alignedLevel(kernel, tensor, padding, kernelDim, tensorDim, paddingDim, left,
-          outputDim, new int[rank], 0, windowSize);
+      return alignedLevel(kernel, tensor, unpadded ? F.NIL : padding, kernelDim, tensorDim,
+          paddingDim, left, outputDim, new int[rank], 0, windowSize, timesFunction, plusFunction);
     }
 
     /**
@@ -1740,12 +1746,16 @@ public class TensorFunctions {
       return true;
     }
 
+    /**
+     * @param padding <code>null</code> for a cyclic <code>tensor</code>, {@link F#NIL} to leave out
+     *        the terms outside of <code>tensor</code>
+     */
     private static IExpr alignedLevel(IAST kernel, IAST tensor, IExpr padding, int[] kernelDim,
         int[] tensorDim, int[] paddingDim, int[] left, int[] outputDim, int[] offset, int level,
-        int windowSize) {
+        int windowSize, IExpr timesFunction, IExpr plusFunction) {
       final int rank = outputDim.length;
       if (level == rank) {
-        IASTAppendable sum = F.PlusAlloc(windowSize);
+        IASTAppendable sum = F.ast(plusFunction, windowSize);
         int[] index = new int[rank];
         int[] position = new int[rank];
         for (int w = 0; w < windowSize; w++) {
@@ -1762,7 +1772,9 @@ public class TensorFunctions {
             position[d] = offset[d] + index[d] + 1 - left[d];
           }
           IExpr tensorElement = paddedElement(tensor, padding, tensorDim, paddingDim, position);
-          sum.append(F.Times(kernelElement, tensorElement));
+          if (tensorElement.isPresent()) {
+            sum.append(F.binaryAST2(timesFunction, kernelElement, tensorElement));
+          }
         }
         return sum;
       }
@@ -1770,7 +1782,7 @@ public class TensorFunctions {
       for (int i = 0; i < outputDim[level]; i++) {
         offset[level] = i;
         result.append(alignedLevel(kernel, tensor, padding, kernelDim, tensorDim, paddingDim, left,
-            outputDim, offset, level + 1, windowSize));
+            outputDim, offset, level + 1, windowSize, timesFunction, plusFunction));
       }
       return result;
     }
@@ -1778,8 +1790,10 @@ public class TensorFunctions {
     /**
      * The element of <code>tensor</code> at the 0-based <code>position</code>, or the padding
      * there if the position is outside of <code>tensor</code>.
+     *
+     * @return {@link F#NIL} if the position is outside and <code>padding</code> is {@link F#NIL}
      */
-    private static IExpr paddedElement(IAST tensor, IExpr padding, int[] tensorDim,
+    private static @AllowNIL IExpr paddedElement(IAST tensor, IExpr padding, int[] tensorDim,
         int[] paddingDim, int[] position) {
       boolean inside = insideTensor(tensorDim, position);
       if (padding != null && !inside && paddingDim == null) {
@@ -1889,7 +1903,7 @@ public class TensorFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_4;
+      return ARGS_2_6;
     }
 
   }

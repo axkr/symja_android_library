@@ -6122,7 +6122,7 @@ public class SeriesFunctions {
           return F.NIL;
         }
 
-        IExpr g0 = engine.evaluate(F.subst(gExpr, x, x0));
+        IExpr g0 = engine.evalQuiet(F.subst(gExpr, x, x0));
         if (!engine.evalQuiet(F.unaryAST1(fHead, g0)).isSpecialsFree()) {
           // a singularity of the outer function: no derivatives there
           return F.NIL;
@@ -6144,7 +6144,12 @@ public class SeriesFunctions {
 
         for (int k = 1; k <= nInt; k++) {
           currentFDeriv = engine.evaluate(F.D(currentFDeriv, yDum));
-          IExpr fDerivAtG0 = engine.evaluate(F.subst(currentFDeriv, yDum, g0));
+          IExpr fDerivAtG0 = engine.evalQuiet(F.subst(currentFDeriv, yDum, g0));
+          if (!fDerivAtG0.isSpecialsFree()) {
+            // a removable singularity of the derivative, as the one of ProductLog(y) with its
+            // factor ProductLog(y)/y at 0
+            return F.NIL;
+          }
 
           IExpr bellY = org.matheclipse.core.reflection.system.BellY.bellY(nInt, k, gDerivs,
               (IAST) function, engine, bellCache);
