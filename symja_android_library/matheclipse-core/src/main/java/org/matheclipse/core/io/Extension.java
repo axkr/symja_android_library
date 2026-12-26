@@ -46,6 +46,8 @@ public enum Extension {
   M, //
   /** MATLAB *.mat file */
   MAT, //
+  /** Modelica model */
+  MO, //
   /** Portable Any/Bit/Gray/Pixmap image formats */
   PNM, //
   /** compressed image format with alpha channel */

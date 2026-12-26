@@ -19,6 +19,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.io.SystemModelFormat;
 import org.matheclipse.core.io.net.SocketEntry;
 import org.matheclipse.core.io.net.SocketEvents;
 import org.matheclipse.core.io.net.SocketRegistry;
@@ -390,6 +391,10 @@ public class SocketFunctions {
       }
       if (arg1.isAST(S.TaskObject, 2)) {
         return F.booleSymbol(TaskFunctions.removeTask(arg1.first()));
+      }
+      SystemModelFormat models = SystemModelFormat.get();
+      if (models != null && models.deleteModel(arg1, engine)) {
+        return S.True;
       }
       return S.$Failed;
     }

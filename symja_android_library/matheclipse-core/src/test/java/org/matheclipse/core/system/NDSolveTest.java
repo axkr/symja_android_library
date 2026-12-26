@@ -207,6 +207,26 @@ public class NDSolveTest extends ExprEvaluatorTestCase {
         "InterpolatingFunction({{0.0,10.0}},<>)");
   }
 
+  @Test
+  public void testNDSolveValueListOfOneFunction() {
+    // a list was asked for, so that a list is returned
+    check("NDSolveValue({x'(t)==-x(t),x(0)==1},{x},{t,0,1})", //
+        "{InterpolatingFunction({{0.0,1.0}},<>)}");
+    check("NDSolveValue({x'(t)==-x(t),x(0)==1},{x(t)},{t,0,1})", //
+        "{InterpolatingFunction({{0.0,1.0}},<>)(t)}");
+    check("NDSolveValue({x'(t)==-x(t),x(0)==1},x,{t,0,1})", //
+        "InterpolatingFunction({{0.0,1.0}},<>)");
+    // a delay, a boundary value problem and more digits
+    check("NDSolveValue({x'(t)==-x(t-1),x(t/;t<=0)==1},{x},{t,0,1})", //
+        "{InterpolatingFunction({{0.0,1.0}},<>)}");
+    check("NDSolveValue({x''(t)==-x(t),x(0)==0,x(1)==1},{x},{t,0,1})", //
+        "{InterpolatingFunction({{0.0,1.0}},<>)}");
+    check("NDSolveValue({x'(t)==x(t),x(0)==1},{x},{t,0,1},WorkingPrecision->30)", //
+        "{InterpolatingFunction({{0.0,1.0}},<>)}");
+    check("ParametricNDSolveValue({x'(t)==-c*x(t),x(0)==1},{x},{t,0,1},{c})[2]", //
+        "{InterpolatingFunction({{0.0,1.0}},<>)}");
+  }
+
   // ndsolve_value can_evaluate
   @Test
   public void testNDSolveValueCanEvaluate() {
@@ -682,5 +702,47 @@ public class NDSolveTest extends ExprEvaluatorTestCase {
         "NDSolve({x'(t)==a(t),x(0)==0,WhenEvent(t==1,a(t)->-1)},x,{t,0,2},DiscreteVariables->{a})");
     check("MemberQ(Options(NDSolve)[[All, 1]], DiscreteVariables)", //
         "True");
+  }
+
+  /** An event whose action makes its own condition true again runs once. */
+  @Test
+  public void testWhenEventResetsItsOwnCondition() {
+    check("NDSolveValue({y''(t)==-10, y(0)==5, y'(0)==0, WhenEvent(y(t)<=0, "
+        + "{y(t)->0, y'(t)->-9/10*y'(t)})}, {y(1.5), y'(1.5)}, {t, 0, 1.6})", //
+        "{3.25,4.0}");
+  }
+
+  @Test
+  public void testEventSetOffUsesDerivative() {
+    check("NDSolveValue({x'(t)==-x(t), x(0)==1, n(0)==0, a(0)==0, WhenEvent(t==1, n(t)->1), "
+        + "WhenEvent(n(t)>=1, a(t)->x'(t))}, a(3/2), {t, 0, 2}, "
+        + "DiscreteVariables->{n, a}) + Exp(-1) // Chop(#, 10^-6)&", //
+        "0");
+    // the jump of n doubles the derivative
+    check("NDSolveValue({x'(t)==-n(t)*x(t), x(0)==1, n(0)==1, a(0)==0, WhenEvent(t==1, n(t)->2), "
+        + "WhenEvent(x'(t)<-1/2 && t>1/2, a(t)->x'(t))}, a(3/2), {t, 0, 2}, "
+        + "DiscreteVariables->{n, a}) + 2*Exp(-1) // Chop(#, 10^-6)&", //
+        "0");
+    // the derivative at a delayed time
+    check("Quiet(NDSolveValue({x'(t)==-x(t-1), x(t/;t<=0)==1, n(0)==0, a(0)==0, "
+        + "WhenEvent(t==1/2, n(t)->1), WhenEvent(n(t)>=1, a(t)->x'(t))}, a(3/2), {t, 0, 2}, "
+        + "DiscreteVariables->{n, a}))", //
+        "-1.0");
+  }
+
+  /** Of the alternative events at one time only the first one acts. */
+  @Test
+  public void testAlternativeEvents() {
+    check("NDSolveValue({x'(t)==1, x(0)==0, n(0)==0, "
+        + "WhenEvent(Mod(t,2)==0, n(t)->n(t)+10, \"Alternative\"->{1,0}), "
+        + "WhenEvent(Mod(t,1)==0, n(t)->n(t)+1, \"Alternative\"->{1,1})}, "
+        + "{n(1.5), n(2.5), n(3.5)}, {t, 0, 4}, DiscreteVariables->{n})", //
+        "{1.0,11.0,12.0}");
+    // the first event is found last, and the other one jumps to where its condition holds
+    check("NDSolveValue({x'(t)==1, x(0)==0, n(0)==0, "
+        + "WhenEvent(x(t)>=1, n(t)->n(t)+1, \"Alternative\"->{1,1}), "
+        + "WhenEvent(t>=1, {n(t)->n(t)+10, x(t)->2}, \"Alternative\"->{1,0})}, "
+        + "{n(1.5), x(1.5)}, {t, 0, 2}, DiscreteVariables->{n}) // Chop", //
+        "{10.0,2.5}");
   }
 }

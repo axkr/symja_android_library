@@ -84,6 +84,49 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testManyPieces() {
+    // y == n after the sum of 1/k up to n, until it stays at 40
+    checkValue(
+        "NDSolveValue({y'(t)==Piecewise(Table({k+1,k<=y(t)<k+1},{k,0,39})),y(0)==0},"
+            + "{y(HarmonicNumber(10)),y(5)},{t,0,5})", //
+        "{10,40}");
+    checkValue(
+        "NDSolveValue({y'(t)==Piecewise(Table({k,y(t)<k},{k,1,40})),y(0)==0},"
+            + "{y(HarmonicNumber(10)),y(5)},{t,0,5})", //
+        "{10,40}");
+    checkValue(
+        "NDSolveValue({y'(t)==Piecewise(Table({k,y(t)>=k-1},{k,40,1,-1})),y(0)==0},"
+            + "y(HarmonicNumber(10)),{t,0,3})", //
+        "10");
+    // slides along y == 11 between two of the pieces
+    checkValue(
+        "NDSolveValue({y'(t)==Piecewise(Table({If(k<12,1,-1),y(t)<k},{k,1,30})),y(0)==0},"
+            + "{y(5),y(20)},{t,0,20})", //
+        "{5,11}");
+  }
+
+  @Test
+  public void testPiecesOfDiscreteVariables() {
+    checkValue(
+        "NDSolveValue({y'(t)==Piecewise({{1,d(t)==0},{3,d(t)==1}},7),y(0)==0,d(0)==0,"
+            + "WhenEvent(t==1,d(t)->1)},y(2),{t,0,2},DiscreteVariables->{d})", //
+        "1+3");
+    // slides along y == 5 from t == 5/2 to the event
+    checkValue(
+        "NDSolveValue({y'(t)==Piecewise({{2,d(t)==1&&y(t)<5},{-1,d(t)==1},{1,y(t)<9}}),"
+            + "y(0)==0,d(0)==1,WhenEvent(t==3,d(t)->0)},{y(1),y(3),y(4),y(8)},{t,0,8},"
+            + "DiscreteVariables->{d})", //
+        "{2,5,6,9}");
+  }
+
+  @Test
+  public void testConditionalInsideOfASwitchingFunction() {
+    checkValue(
+        "NDSolveValue({y'(t)==1+UnitStep(If(y(t)>1,y(t)-2,-1)),y(0)==0},{y(1),y(3)},{t,0,3})", //
+        "{1,4}");
+  }
+
+  @Test
   public void testBranchWithoutValueBeyondTheSurface() {
     // (1-t/2)^2 until it reaches 0
     checkValue("NDSolveValue({y'(t)==If(y(t)>0,-Sqrt(y(t)),0),y(0)==1},y(3),{t,0,3})", //
@@ -106,6 +149,50 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
         "NDSolveValue({y''(t)==-10-2*Sign(y'(t)),y(0)==4,y'(0)==0,"
             + "WhenEvent(y(t)==0,y'(t)->-y'(t)/2)},y'(5/4),{t,0,5/4})", //
         "4-12/4");
+  }
+
+  @Test
+  public void testDiscreteVariableSetToTheThreshold() {
+    // b keeps its value between the events, so no flow tells the side of b == 0
+    checkValue(
+        "NDSolveValue({x'(t)==If(b(t)>0,1,-1),x(0)==0,b(0)==1,WhenEvent(x(t)>1,b(t)->0)},"
+            + "x(5/2),{t,0,3},DiscreteVariables->{b})", //
+        "1-3/2");
+    checkValue(
+        "NDSolveValue({x'(t)==If(b(t)>=0,1,-1),x(0)==0,b(0)==1,WhenEvent(x(t)>1,b(t)->0)},"
+            + "x(5/2),{t,0,3},DiscreteVariables->{b})", //
+        "5/2");
+    checkValue(
+        "NDSolveValue({x'(t)==Sign(b(t)),x(0)==0,b(0)==1,WhenEvent(x(t)>1,b(t)->0)},"
+            + "x(5/2),{t,0,3},DiscreteVariables->{b})", //
+        "1");
+    checkValue(
+        "NDSolveValue({x'(t)==Floor(b(t)),x(0)==0,b(0)==17/10,WhenEvent(x(t)>1,b(t)->2)},"
+            + "x(5/2),{t,0,3},DiscreteVariables->{b})", //
+        "1+3");
+    checkValue(
+        "NDSolveValue({x'(t)==If(b(t)>0&&x(t)<3,1,-1),x(0)==0,b(0)==1,"
+            + "WhenEvent(x(t)>1,b(t)->0)},x(5/2),{t,0,3},DiscreteVariables->{b})", //
+        "1-3/2");
+  }
+
+  @Test
+  public void testEventWhichSetsOffAnother() {
+    // n counts the seconds; nothing passes a zero when it becomes 3
+    checkValue(
+        "NDSolveValue({x'(t)==1+m(t),x(0)==0,n(0)==0,m(0)==0,WhenEvent(Mod(t,1)==0,n(t)->n(t)+1),"
+            + "WhenEvent(n(t)>=3,m(t)->1)},x(4),{t,0,4},DiscreteVariables->{n,m})", //
+        "3+2");
+    checkValue(
+        "NDSolveValue({x'(t)==1+m(t),x(0)==0,n(0)==0,m(0)==0,WhenEvent(Mod(t,1)==0,n(t)->n(t)+1),"
+            + "WhenEvent(n(t)==2,m(t)->1),WhenEvent(m(t)>1/2,n(t)->10)},"
+            + "{x(4),n(7/2)},{t,0,4},DiscreteVariables->{n,m})", //
+        "{2+4,11}");
+    // the jump of x to 0 makes the second condition true
+    checkValue(
+        "NDSolveValue({x'(t)==1,x(0)==1/2,n(0)==0,WhenEvent(x(t)>1,x(t)->0),"
+            + "WhenEvent(x(t)<1/4,n(t)->n(t)+1)},n(2),{t,0,2},DiscreteVariables->{n})", //
+        "2");
   }
 
   @Test
@@ -237,5 +324,22 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
         "{{1,4,7},{0,1,1}}");
     checkValue("NDSolveValue({m''(t)==-m(t),m(0)=={{1,2}},m'(0)=={{0,1}}},m'(1.0),{t,0,2})", //
         "{{-Sin(1.0),Cos(1.0)-2*Sin(1.0)}}");
+  }
+
+  @Test
+  public void testChainedComparisonOfDiscreteVariable() {
+    // b stays exactly on the bound
+    checkValue(
+        "NDSolveValue({y'(t)==If(0<=b(t)<y(t)+1,1,-1),y(0)==5,b(0)==0,WhenEvent(t==3,b(t)->1)},"
+            + "y(2),{t,0,4},DiscreteVariables->{b})", //
+        "5+2");
+    checkValue(
+        "NDSolveValue({y'(t)==If(y(t)+1>b(t)>2,1,-1),y(0)==5,b(0)==2,WhenEvent(t==3,b(t)->1)},"
+            + "y(2),{t,0,4},DiscreteVariables->{b})", //
+        "5-2");
+    checkValue(
+        "NDSolveValue({y'(t)==If(3>=b(t)>-y(t),1,-1),y(0)==5,b(0)==3,WhenEvent(t==3,b(t)->4)},"
+            + "y(4),{t,0,4},DiscreteVariables->{b})", //
+        "5+3-1");
   }
 }

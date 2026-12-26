@@ -76,7 +76,7 @@ public class IOInit {
 
     // initialize the optional modules matheclipse-image, matheclipse-audio, matheclipse-nlp,
     // matheclipse-astro, matheclipse-bio, matheclipse-chem, matheclipse-graphtheory,
-    // matheclipse-compile, matheclipse-internal and matheclipse-dataset:
+    // matheclipse-compile, matheclipse-internal, matheclipse-model and matheclipse-dataset:
     initOptional("matheclipse-image", () -> org.matheclipse.image.ImageInit.init());
     initOptional("matheclipse-audio", () -> org.matheclipse.audio.AudioInit.init());
     initOptional("matheclipse-nlp", () -> org.matheclipse.nlp.NLPInit.init());
@@ -94,6 +94,8 @@ public class IOInit {
     // registers the functions of the Internal` context, such as Internal`Bag or
     // Internal`InheritedBlock, which packages written for other systems call
     initOptional("matheclipse-internal", () -> org.matheclipse.internal.InternalInit.init());
+    // registers CreateSystemModel, SystemModel, ... and installs the Modelica reader and writer
+    initOptional("matheclipse-model", () -> org.matheclipse.model.ModelInit.init());
     // registers JSXGraph / ECharts / MathCell and installs the pages a JSFormData result is
     // shown in; without it those stay unevaluated and JSFormData is shown as text
     initOptional("matheclipse-jsgraphics",

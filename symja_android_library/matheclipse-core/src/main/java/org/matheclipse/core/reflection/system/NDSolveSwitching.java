@@ -3,8 +3,11 @@ package org.matheclipse.core.reflection.system;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.apfloat.Apfloat;
 import org.hipparchus.analysis.UnivariateFunction;
 import org.hipparchus.analysis.solvers.BracketedUnivariateSolver;
@@ -28,6 +31,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.util.MachineExpression;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -54,6 +58,12 @@ import org.matheclipse.external.apfloat.ApfloatTaylorModel;
  * with the value in between which keeps it there. A step size control which stepped across the jump
  * instead would shrink its steps for ever, and an integration which did not slide would chatter
  * across the surface.
+ *
+ * <p>
+ * The branches of a conditional are multiplied by indicators, of which the one of the branch which
+ * holds is 1 and the other ones are 0. They are symbols, too, whose values follow from the values
+ * of the switching terms: written with the terms, the indicators of n branches would be polynomials
+ * of up to 2^n products.
  */
 final class NDSolveSwitching {
 
@@ -93,6 +103,8 @@ final class NDSolveSwitching {
   private final EvalEngine fEngine;
   /** The symbols in place of the switching terms. */
   private final ISymbol[] fTerms;
+  /** The position of a symbol in {@link #fTerms}. */
+  private final Map<IExpr, Integer> fPositions = new HashMap<IExpr, Integer>();
   /** The switching functions, of which one may depend on the terms before it. */
   private final IExpr[] fArguments;
   /** <code>true</code> for a term <code>Floor(s)</code>, <code>false</code> for a step. */
@@ -104,6 +116,18 @@ final class NDSolveSwitching {
    * <code>null</code> where they are zero.
    */
   private final IExpr[][] fGradients;
+  /** The conditionals of the right hand sides and of the switching functions. */
+  private final Choice[] fChoices;
+  /**
+   * The terms and conditionals which a switching function and its derivatives depend on, or
+   * <code>null</code> if there are none.
+   */
+  private final Nested[] fNested;
+  /**
+   * The switching functions which depend on no other term, translated to machine number operations;
+   * <code>null</code> for one which couldn't be translated.
+   */
+  private final MachineExpression[] fMachine;
   /** <code>1</code> if the integration runs towards larger times, <code>-1</code> otherwise. */
   private final double fDirection;
 
@@ -150,9 +174,70 @@ final class NDSolveSwitching {
     }
   }
 
+  /** The branches of a conditional, the first of which whose test holds is taken. */
+  private static final class Choice {
+    /**
+     * The tests, combined with <code>And, Or</code> and <code>Not</code> of the symbols of the
+     * terms <code>UnitStep(s)</code>, which stand for <code>s &gt;= 0</code>, and of tests of
+     * discrete variables.
+     */
+    final List<IExpr> tests;
+    /**
+     * For every test the symbol which is 1 where it is the first one which holds and 0 elsewhere;
+     * the last symbol is 1 where none of them holds.
+     */
+    final ISymbol[] indicators;
+
+    Choice(List<IExpr> tests, ISymbol[] indicators) {
+      this.tests = tests;
+      this.indicators = indicators;
+    }
+  }
+
+  /** The terms and conditionals whose symbols an expression holds. */
+  private static final class Nested {
+    final int[] terms;
+    final Choice[] choices;
+
+    Nested(int[] terms, Choice[] choices) {
+      this.terms = terms;
+      this.choices = choices;
+    }
+  }
+
+  /** A point of the solution. */
+  private final class Point {
+    final double t;
+    final double[] state;
+    /** The state followed by the time, the variables of {@link #fMachine}. */
+    private double[] fVariables = null;
+    private IAST fRules = null;
+
+    Point(double t, double[] state) {
+      this.t = t;
+      this.state = state;
+    }
+
+    double[] variables() {
+      if (fVariables == null) {
+        fVariables = Arrays.copyOf(state, state.length + 1);
+        fVariables[state.length] = t;
+      }
+      return fVariables;
+    }
+
+    /** The rules for the state and the time. */
+    IAST rules() {
+      if (fRules == null) {
+        fRules = fSystem.substitutions(t, state);
+      }
+      return fRules;
+    }
+  }
+
   private NDSolveSwitching(FirstOrderSystem system, ISymbol[] terms, IExpr[] arguments,
-      boolean[] isFloor, IExpr[] timeRates, IExpr[][] gradients, boolean forward,
-      EvalEngine engine) {
+      boolean[] isFloor, IExpr[] timeRates, IExpr[][] gradients, Choice[] choices,
+      boolean forward, EvalEngine engine) {
     this.fSystem = system;
     this.fEngine = engine;
     this.fTerms = terms;
@@ -160,11 +245,54 @@ final class NDSolveSwitching {
     this.fIsFloor = isFloor;
     this.fTimeRates = timeRates;
     this.fGradients = gradients;
+    this.fChoices = choices;
+    for (int k = 0; k < terms.length; k++) {
+      fPositions.put(terms[k], k);
+    }
+    this.fNested = new Nested[terms.length];
+    this.fMachine = new MachineExpression[terms.length];
+    for (int k = 0; k < terms.length; k++) {
+      fNested[k] = nested(k);
+      if (fNested[k] == null) {
+        fMachine[k] = system.machineExpression(arguments[k], engine);
+      }
+    }
     this.fDirection = forward ? 1.0 : -1.0;
     this.fSurface = new double[terms.length];
     this.fSide = new double[terms.length];
     this.fSliding = new boolean[terms.length];
     Arrays.fill(fSide, 1.0);
+  }
+
+  /** The terms and conditionals in switching function <code>k</code> and its derivatives. */
+  private Nested nested(int k) {
+    final Set<IExpr> symbols = new HashSet<IExpr>();
+    collectSymbols(fArguments[k], symbols);
+    collectSymbols(fTimeRates[k], symbols);
+    for (IExpr derivative : fGradients[k]) {
+      if (derivative != null) {
+        collectSymbols(derivative, symbols);
+      }
+    }
+    final List<Choice> choices = new ArrayList<Choice>();
+    for (Choice choice : fChoices) {
+      if (Arrays.stream(choice.indicators).anyMatch(symbols::contains)) {
+        choices.add(choice);
+      }
+    }
+    final int[] terms =
+        symbols.stream().filter(fPositions::containsKey).mapToInt(fPositions::get).toArray();
+    return terms.length == 0 && choices.isEmpty() ? null
+        : new Nested(terms, choices.toArray(new Choice[choices.size()]));
+  }
+
+  private static void collectSymbols(IExpr expr, Set<IExpr> symbols) {
+    expr.isFree(x -> {
+      if (x.isSymbol()) {
+        symbols.add(x);
+      }
+      return false;
+    }, false);
   }
 
   // ---- the switching terms of the right hand sides ----------------------------------------------
@@ -229,7 +357,7 @@ final class NDSolveSwitching {
     }
     final FirstOrderSystem switched = system.restart(derivatives, system.t0, system.initialState);
     return new NDSolveSwitching(switched, symbols, arguments, isFloor, timeRates, gradients,
-        forward, engine);
+        form.fChoices.values().toArray(new Choice[form.fChoices.size()]), forward, engine);
   }
 
   private static boolean hasSwitch(FirstOrderSystem system) {
@@ -288,19 +416,6 @@ final class NDSolveSwitching {
         derivatives, system.t0, system.initialState);
   }
 
-  /** <code>true</code> if <code>expr</code> depends neither on the time nor on the state. */
-  private static boolean isConstant(IExpr expr, FirstOrderSystem system) {
-    if (!expr.isFree(system.timeVar)) {
-      return false;
-    }
-    for (ISymbol function : system.functions) {
-      if (!expr.isFree(function)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   /**
    * <code>Ceiling, Round, IntegerPart, FractionalPart, Mod, Quotient, SawtoothWave, SquareWave</code>
    * written with <code>Floor</code>. The values differ at the points where they jump only.
@@ -322,32 +437,55 @@ final class NDSolveSwitching {
      */
     private final List<IAST> fTerms = new ArrayList<IAST>();
     private final List<ISymbol> fSymbols = new ArrayList<ISymbol>();
+    /** The position of a term in {@link #fTerms}. */
+    private final Map<IAST, Integer> fPositions = new HashMap<IAST, Integer>();
+    /** The conditionals by their tests: the same tests have the same indicators everywhere. */
+    private final Map<List<IExpr>, Choice> fChoices = new LinkedHashMap<List<IExpr>, Choice>();
+    /** The symbols of the terms and the indicators of the conditionals. */
+    private final Set<IExpr> fSwitching = new HashSet<IExpr>();
 
     StepForm(FirstOrderSystem system, EvalEngine engine) {
       fSystem = system;
       fEngine = engine;
     }
 
+    /**
+     * <code>true</code> if <code>expr</code> depends on discrete variables only. Its value doesn't
+     * change between two events, so it has no switching function: the direction of the flow couldn't
+     * tell the side of a function which stays on its surface.
+     */
+    private boolean isDiscrete(IExpr expr) {
+      return fSystem.isDiscrete(expr) && isFreeOfTerms(expr);
+    }
+
+    /** <code>true</code> if <code>expr</code> holds none of the symbols in place of the terms. */
+    private boolean isFreeOfTerms(IExpr expr) {
+      return fSwitching.isEmpty()
+          || expr.isFree(x -> x.isSymbol() && fSwitching.contains(x), false);
+    }
+
     /** The symbol in place of the switching term <code>head(s)</code>. */
     private ISymbol term(ISymbol head, IExpr s) {
       final IAST term = F.unaryAST1(head, s);
-      int k = fTerms.indexOf(term);
-      if (k < 0) {
-        k = fTerms.size();
-        fTerms.add(term);
-        fSymbols.add(F.Dummy("NDSolve$term" + k));
+      final Integer known = fPositions.get(term);
+      if (known != null) {
+        return fSymbols.get(known);
       }
-      return fSymbols.get(k);
+      final ISymbol symbol = F.Dummy("NDSolve$term" + fTerms.size());
+      fPositions.put(term, fTerms.size());
+      fTerms.add(term);
+      fSymbols.add(symbol);
+      fSwitching.add(symbol);
+      return symbol;
     }
 
     /** <code>true</code> if <code>expr</code> depends neither on the time nor on the state. */
     private boolean isConstant(IExpr expr) {
-      return NDSolveSwitching.isConstant(expr, fSystem)
-          && (fSymbols.isEmpty() || expr.isFree(x -> fSymbols.contains(x), false));
+      return fSystem.isConstant(expr) && isFreeOfTerms(expr);
     }
 
     IExpr of(IExpr expr) {
-      if (!expr.isAST() || isConstant(expr)) {
+      if (!expr.isAST() || isConstant(expr) || isDiscrete(expr)) {
         return expr;
       }
       final IAST ast = (IAST) expr;
@@ -436,7 +574,7 @@ final class NDSolveSwitching {
         return F.Floor(s);
       }
       s = fEngine.evaluate(s);
-      if (isConstant(s)) {
+      if (isConstant(s) || isDiscrete(s)) {
         return F.Floor(s);
       }
       final IExpr negated = AbstractFunctionEvaluator.getNormalizedNegativeExpression(s);
@@ -457,8 +595,8 @@ final class NDSolveSwitching {
         return product.oneIdentity1();
       }
       if ((head == S.UnitBox || head == S.HeavisidePi) && ast.isAST1()) {
-        return simplify(F.Times(unitStep(F.Plus(ast.arg1(), F.C1D2)),
-            F.Subtract(F.C1, unitStep(F.Subtract(ast.arg1(), F.C1D2)))));
+        return F.Times(unitStep(F.Plus(ast.arg1(), F.C1D2)),
+            F.Subtract(F.C1, unitStep(F.Subtract(ast.arg1(), F.C1D2))));
       }
       return F.NIL;
     }
@@ -469,7 +607,7 @@ final class NDSolveSwitching {
      */
     private IExpr unitStep(IExpr s) {
       s = fEngine.evaluate(s);
-      if (isConstant(s)) {
+      if (isConstant(s) || isDiscrete(s)) {
         return F.UnitStep(s);
       }
       final IExpr negated = AbstractFunctionEvaluator.getNormalizedNegativeExpression(s);
@@ -477,15 +615,19 @@ final class NDSolveSwitching {
           : term(S.UnitStep, s);
     }
 
-    /** <code>If, Which, Piecewise</code> and <code>Boole</code> with the steps of their tests. */
+    /**
+     * <code>If, Which, Piecewise</code> and <code>Boole</code> as the sum of their branches, each
+     * one multiplied by its indicator.
+     */
     private @AllowNIL IExpr conditional(IAST ast) {
-      if (ast.isAST(S.Boole, 2)) {
-        return indicator(ast.arg1());
-      }
       final List<IExpr> tests = new ArrayList<IExpr>();
       final List<IExpr> values = new ArrayList<IExpr>();
       IExpr otherwise = F.NIL;
-      if (ast.isAST(S.If, 4)) {
+      if (ast.isAST(S.Boole, 2)) {
+        tests.add(ast.arg1());
+        values.add(F.C1);
+        otherwise = F.C0;
+      } else if (ast.isAST(S.If, 4)) {
         tests.add(ast.arg1());
         values.add(ast.arg2());
         otherwise = ast.arg3();
@@ -507,106 +649,243 @@ final class NDSolveSwitching {
       } else {
         return F.NIL;
       }
-      final IASTAppendable sum = F.PlusAlloc(tests.size() + 1);
-      // 1 where none of the tests up to now holds
-      IExpr rest = F.C1;
-      for (int i = 0; i < tests.size(); i++) {
-        final IExpr holds = indicator(tests.get(i));
-        if (holds.isNIL()) {
+      final List<IExpr> conditions = new ArrayList<IExpr>(tests.size());
+      boolean switches = false;
+      for (IExpr test : tests) {
+        final IExpr condition = condition(test);
+        if (condition.isNIL()) {
           return F.NIL;
         }
-        // each branch with its own indicator: their difference would cancel the smaller one
-        sum.append(F.Times(simplify(F.Times(rest, holds)), of(values.get(i))));
-        rest = simplify(F.Times(rest, F.Subtract(F.C1, holds)));
+        switches |= !isFreeOfTerms(condition);
+        conditions.add(condition);
       }
-      if (otherwise.isPresent()) {
-        sum.append(F.Times(rest, of(otherwise)));
-      } else if (!rest.isZero()) {
-        // no number where none of the tests holds
-        sum.append(F.Times(rest, F.Dummy("NDSolve$undefined")));
+      if (!switches) {
+        // the branch changes at events only
+        final IASTAppendable pieces = F.ListAlloc(tests.size());
+        for (int i = 0; i < tests.size(); i++) {
+          pieces.append(F.list(of(values.get(i)), tests.get(i)));
+        }
+        return F.Piecewise(pieces, otherwise.isPresent() ? of(otherwise) : undefined());
       }
+      final Choice choice = fChoices.computeIfAbsent(conditions, this::newChoice);
+      final IASTAppendable sum = F.PlusAlloc(tests.size() + 1);
+      for (int i = 0; i < tests.size(); i++) {
+        sum.append(F.Times(choice.indicators[i], of(values.get(i))));
+      }
+      sum.append(F.Times(choice.indicators[tests.size()],
+          otherwise.isPresent() ? of(otherwise) : undefined()));
       return sum;
     }
 
+    /** No number: the value where none of the tests holds. */
+    private static IExpr undefined() {
+      return F.Dummy("NDSolve$undefined");
+    }
+
+    private Choice newChoice(List<IExpr> conditions) {
+      final ISymbol[] indicators = new ISymbol[conditions.size() + 1];
+      for (int i = 0; i < indicators.length; i++) {
+        indicators[i] = F.Dummy("NDSolve$branch" + fChoices.size() + "$" + i);
+        fSwitching.add(indicators[i]);
+      }
+      return new Choice(conditions, indicators);
+    }
+
     /**
-     * The expression which is <code>1</code> where <code>test</code> holds and <code>0</code> where
-     * it doesn't.
+     * A test, written with the symbols of the terms <code>UnitStep(s)</code> in place of
+     * <code>s &gt;= 0</code>.
      *
      * @return {@link F#NIL} for a test which isn't built of inequalities
      */
-    private @AllowNIL IExpr indicator(IExpr test) {
+    private @AllowNIL IExpr condition(IExpr test) {
       if (isConstant(test)) {
         final IExpr value = fEngine.evaluate(test);
-        return value.isTrue() ? F.C1 : value.isFalse() ? F.C0 : F.NIL;
+        return value.isTrue() || value.isFalse() ? value : F.NIL;
+      }
+      if (isDiscrete(test)) {
+        return test;
       }
       if (!test.isAST() || test.argSize() < 1) {
         return F.NIL;
       }
       final IAST ast = (IAST) test;
-      if (ast.isNot()) {
-        final IExpr holds = indicator(ast.arg1());
-        return holds.isPresent() ? simplify(F.Subtract(F.C1, holds)) : F.NIL;
-      }
-      if (ast.isAnd() || ast.isOr()) {
-        // a || b is !(!a && !b)
-        final boolean or = ast.isOr();
-        IExpr all = F.C1;
+      if (ast.isNot() || ast.isAnd() || ast.isOr()) {
+        final IASTAppendable result = F.ast(ast.head(), ast.argSize());
         for (IExpr part : ast) {
-          final IExpr holds = indicator(part);
-          if (holds.isNIL()) {
+          final IExpr condition = condition(part);
+          if (condition.isNIL()) {
             return F.NIL;
           }
-          all = simplify(F.Times(all, or ? F.Subtract(F.C1, holds) : holds));
+          result.append(condition);
         }
-        return or ? simplify(F.Subtract(F.C1, all)) : all;
+        return result;
       }
-      if (ast.isAST(S.Inequality) && ast.argSize() >= 3 && (ast.argSize() & 1) == 1) {
-        IExpr all = F.C1;
-        for (int i = 1; i + 2 < ast.size(); i += 2) {
-          final IExpr holds = compared(ast.get(i + 1), ast.get(i), ast.get(i + 2));
-          if (holds.isNIL()) {
-            return F.NIL;
-          }
-          all = simplify(F.Times(all, holds));
-        }
-        return all;
-      }
+      final boolean inequality =
+          ast.isAST(S.Inequality) && ast.argSize() >= 3 && (ast.argSize() & 1) == 1;
       if (ast.argSize() < 2) {
         return F.NIL;
       }
-      IExpr all = F.C1;
-      for (int i = 1; i + 1 < ast.size(); i++) {
-        final IExpr holds = compared(ast.head(), ast.get(i), ast.get(i + 1));
-        if (holds.isNIL()) {
+      final IASTAppendable all = F.ast(S.And, ast.argSize());
+      for (int i = 1; i + (inequality ? 2 : 1) < ast.size(); i += inequality ? 2 : 1) {
+        final IExpr condition = inequality ? compared(ast.get(i + 1), ast.get(i), ast.get(i + 2))
+            : compared(ast.head(), ast.get(i), ast.get(i + 1));
+        if (condition.isNIL()) {
           return F.NIL;
         }
-        all = simplify(F.Times(all, holds));
+        all.append(condition);
       }
-      return all;
+      return all.oneIdentity0();
     }
 
-    /** The indicator of <code>u op v</code>. */
+    /** The test <code>u op v</code>. */
     private @AllowNIL IExpr compared(IExpr op, IExpr u, IExpr v) {
-      if (op == S.Greater || op == S.GreaterEqual) {
-        return unitStep(F.Subtract(of(u), of(v)));
+      final boolean less = op == S.Less || op == S.LessEqual;
+      if (!less && op != S.Greater && op != S.GreaterEqual) {
+        return F.NIL;
       }
-      if (op == S.Less || op == S.LessEqual) {
-        return simplify(F.Subtract(F.C1, unitStep(F.Subtract(of(u), of(v)))));
+      final IExpr s = fEngine.evaluate(F.Subtract(of(u), of(v)));
+      // a difference which stays zero between the events needs the relation as it is; any other one
+      // only passes through zero
+      if (isConstant(s)) {
+        final IExpr value = fEngine.evaluate(F.binaryAST2(op, s, F.C0));
+        return value.isTrue() || value.isFalse() ? value : F.NIL;
       }
-      return F.NIL;
+      if (isDiscrete(s)) {
+        return F.binaryAST2(op, s, F.C0);
+      }
+      // s >= 0 with the term of unitStep(s)
+      final IExpr negated = AbstractFunctionEvaluator.getNormalizedNegativeExpression(s);
+      final IExpr term = term(S.UnitStep, negated.isPresent() ? negated : s);
+      return negated.isPresent() == less ? term : F.Not(term);
     }
+  }
 
-    private boolean isStep(IExpr expr) {
-      final int k = fSymbols.indexOf(expr);
-      return k >= 0 && fTerms.get(k).isAST(S.UnitStep);
-    }
+  // ---- the indicators of the conditionals -------------------------------------------------------
 
-    /** A polynomial in steps, whose squares are the steps themselves. */
-    private IExpr simplify(IExpr indicators) {
-      final IExpr expanded = fEngine.evaluate(F.ExpandAll(indicators));
-      return fEngine.evaluate(F.subst(expanded, x -> x.isPower() && isStep(x.base())
-          && x.exponent().isInteger() && x.exponent().isPositive() ? x.base() : F.NIL));
+  /**
+   * The rules for the indicators of a conditional. A term which slides has a value between 0 and 1:
+   * the indicators are linear in each of these terms, with their values at 0 and 1.
+   *
+   * @param sides the sides of the terms
+   * @param symbolic <code>true</code> if the terms which slide stay symbols
+   * @param rules receives the rules
+   */
+  private void indicatorRules(Choice choice, double[] sides, boolean symbolic,
+      IASTAppendable rules) {
+    final Map<IExpr, IExpr> values = new HashMap<IExpr, IExpr>();
+    final IExpr[] indicators = indicators(choice, sides, symbolic, values);
+    for (int i = 0; i < indicators.length; i++) {
+      rules.append(F.Rule(choice.indicators[i], indicators[i]));
     }
+  }
+
+  /**
+   * The values of the indicators of a conditional.
+   *
+   * @param chosen the values <code>True</code> or <code>False</code> of the sliding terms for which
+   *        they are determined
+   */
+  private IExpr[] indicators(Choice choice, double[] sides, boolean symbolic,
+      Map<IExpr, IExpr> chosen) {
+    final int n = choice.tests.size();
+    final IExpr[] result = new IExpr[n + 1];
+    Arrays.fill(result, F.C0);
+    // the tests of discrete variables up to now, none of which may hold
+    final IASTAppendable open = F.ast(S.And);
+    for (int i = 0; i < n; i++) {
+      final IExpr[] sliding = new IExpr[1];
+      final IExpr test = decide(choice.tests.get(i), sides, chosen, sliding);
+      if (sliding[0] != null) {
+        fEngine.checkTimeLimit();
+        final IExpr term = sliding[0];
+        chosen.put(term, S.True);
+        final IExpr[] above = indicators(choice, sides, symbolic, chosen);
+        chosen.put(term, S.False);
+        final IExpr[] below = indicators(choice, sides, symbolic, chosen);
+        chosen.remove(term);
+        final int k = fPositions.get(term);
+        final IExpr weight = symbolic ? term : F.num(value(k, sides[k]));
+        for (int j = 0; j <= n; j++) {
+          result[j] = between(weight, above[j], below[j]);
+        }
+        return result;
+      }
+      if (test.isFalse()) {
+        continue;
+      }
+      if (test.isTrue()) {
+        result[i] = open.argSize() == 0 ? F.C1 : F.Boole(open.copy());
+        return result;
+      }
+      final IASTAppendable holds = open.copyAppendable();
+      holds.append(test);
+      result[i] = F.Boole(holds);
+      open.append(F.Not(test));
+    }
+    result[n] = open.argSize() == 0 ? F.C1 : F.Boole(open);
+    return result;
+  }
+
+  /** <code>weight*above+(1-weight)*below</code> */
+  private IExpr between(IExpr weight, IExpr above, IExpr below) {
+    if (above.equals(below)) {
+      return above;
+    }
+    final IASTAppendable sum = F.PlusAlloc(2);
+    if (!above.isZero()) {
+      sum.append(F.Times(weight, above));
+    }
+    if (!below.isZero()) {
+      sum.append(F.Times(F.Subtract(F.C1, weight), below));
+    }
+    return fEngine.evaluate(F.ExpandAll(sum.oneIdentity0()));
+  }
+
+  /**
+   * A test with the values of the terms.
+   *
+   * @param sliding receives the first sliding term without a value in <code>chosen</code> on which
+   *        the result depends
+   * @return <code>True</code>, <code>False</code> or a test of discrete variables
+   */
+  private IExpr decide(IExpr test, double[] sides, Map<IExpr, IExpr> chosen, IExpr[] sliding) {
+    if (test.isSymbol()) {
+      final Integer k = fPositions.get(test);
+      if (k == null) {
+        return test;
+      }
+      if (!fSliding[k]) {
+        return F.booleSymbol(value(k, sides[k]) > 0.5);
+      }
+      final IExpr value = chosen.get(test);
+      if (value == null && sliding[0] == null) {
+        sliding[0] = test;
+      }
+      return value != null ? value : test;
+    }
+    if (test.isNot()) {
+      final IExpr part = decide(test.first(), sides, chosen, sliding);
+      return part.isTrue() ? S.False : part.isFalse() ? S.True : F.Not(part);
+    }
+    if (test.isAnd() || test.isOr()) {
+      final boolean and = test.isAnd();
+      final IExpr[] partSliding = new IExpr[1];
+      final IASTAppendable rest = F.ast(test.head());
+      for (IExpr arg : (IAST) test) {
+        final IExpr part = decide(arg, sides, chosen, partSliding);
+        if (and ? part.isFalse() : part.isTrue()) {
+          return part;
+        }
+        if (!(and ? part.isTrue() : part.isFalse())) {
+          rest.append(part);
+        }
+      }
+      if (sliding[0] == null) {
+        sliding[0] = partSliding[0];
+      }
+      return rest.argSize() == 0 ? F.booleSymbol(and) : rest.oneIdentity0();
+    }
+    return test;
   }
 
   // ---- the integration --------------------------------------------------------------------------
@@ -711,10 +990,10 @@ final class NDSolveSwitching {
     double late = 0.0;
     if (fFired >= 0 && fFiredExit == 0.0) {
       final double[] sides = fSide.clone();
-      before = derivatives(t, state, sides);
-      final IAST rules = rules(fSystem.substitutions(t, state), sides);
-      final double past = distance(fFired, rules) - (fFiredOther ? fSide[fFired] : 0.0);
-      late = past / rate(fFired, rules, before);
+      final Point point = new Point(t, state);
+      before = derivatives(point, sides);
+      final double past = distance(fFired, point, sides) - (fFiredOther ? fSide[fFired] : 0.0);
+      late = past / rate(fFired, point, sides, before);
       if (!(late > 0.0 && late <= MAX_LATE * Math.max(1.0, Math.abs(t)))) {
         before = null;
         // the function reached its surface with hardly any slope
@@ -728,7 +1007,7 @@ final class NDSolveSwitching {
     if (before == null) {
       return state;
     }
-    final double[] after = derivatives(t, state, fSide.clone());
+    final double[] after = derivatives(new Point(t, state), fSide.clone());
     final double[] result = state.clone();
     for (int i = 0; i < result.length; i++) {
       result[i] += fDirection * late * (after[i] - before[i]);
@@ -767,8 +1046,7 @@ final class NDSolveSwitching {
   /** The distance of term {@link #fFired} to the surface it reached, positive in its stretch. */
   private double insideDistance(double t, DenseOutputModel solution) {
     final double[] state = solution.getInterpolatedState(t).getPrimaryState();
-    final double inside =
-        fSide[fFired] * distance(fFired, rules(fSystem.substitutions(t, state), fSide));
+    final double inside = fSide[fFired] * distance(fFired, new Point(t, state), fSide);
     return fFiredOther ? 1.0 - inside : inside;
   }
 
@@ -783,13 +1061,18 @@ final class NDSolveSwitching {
     double[] y = state;
     for (int step = 0; step < LATE_STEPS; step++) {
       final double time = t + step * h;
-      final double[] k1 = derivatives(time, y, fSide.clone());
-      final double[] k2 = derivatives(time + 0.5 * h, moved(y, 0.5 * h, k1), fSide.clone());
-      final double[] k3 = derivatives(time + 0.5 * h, moved(y, 0.5 * h, k2), fSide.clone());
-      final double[] k4 = derivatives(time + h, moved(y, h, k3), fSide.clone());
+      final double[] k1 = rates(time, y);
+      final double[] k2 = rates(time + 0.5 * h, moved(y, 0.5 * h, k1));
+      final double[] k3 = rates(time + 0.5 * h, moved(y, 0.5 * h, k2));
+      final double[] k4 = rates(time + h, moved(y, h, k3));
       y = moved(moved(moved(moved(y, h / 6.0, k1), h / 3.0, k2), h / 3.0, k3), h / 6.0, k4);
     }
     return isFinite(y) ? y : otherwise;
+  }
+
+  /** The derivative of the state with the current values of the terms. */
+  private double[] rates(double t, double[] state) {
+    return derivatives(new Point(t, state), fSide.clone());
   }
 
   private static double[] moved(double[] y, double h, double[] rates) {
@@ -960,7 +1243,7 @@ final class NDSolveSwitching {
       }
       final IAST rules = exactValues(sides);
       final IExpr[] derivatives = substitute(fSystem.derivatives, rules);
-      final IASTAppendable values = rules.copyAppendable();
+      IASTAppendable values = rules.copyAppendable();
       IExpr[] closed = close && isSliding() ? closed(derivatives, rules, values) : null;
       result = new Frozen(fSystem.restart(closed != null ? closed : derivatives, fSystem.t0,
           fSystem.initialState), closed != null, values, fEngine);
@@ -969,13 +1252,19 @@ final class NDSolveSwitching {
     return result;
   }
 
-  /** The rules for the integer values of the terms which don't slide. */
-  private IAST exactValues(double[] sides) {
+  /**
+   * The rules for the integer values of the terms which don't slide, and for the indicators, which
+   * may hold the symbols of the ones which do.
+   */
+  private IASTAppendable exactValues(double[] sides) {
     final IASTAppendable rules = F.ListAlloc(sides.length);
     for (int k = 0; k < sides.length; k++) {
       if (!fSliding[k]) {
         rules.append(F.Rule(fTerms[k], F.ZZ(Math.round(value(k, sides[k])))));
       }
+    }
+    for (Choice choice : fChoices) {
+      indicatorRules(choice, sides, true, rules);
     }
     return rules;
   }
@@ -994,7 +1283,8 @@ final class NDSolveSwitching {
    * The right hand sides with the values of one or two sliding terms solved for, if the rates of
    * their switching functions are linear in them.
    *
-   * @param values receives the rules for the values of the sliding terms
+   * @param values the rules for the terms and indicators, which receive the values of the sliding
+   *        terms
    * @return <code>null</code> if they aren't
    */
   private IExpr[] closed(IExpr[] derivatives, IAST rules, IASTAppendable values) {
@@ -1050,6 +1340,10 @@ final class NDSolveSwitching {
         solution.append(F.Rule(fTerms[slide.get(j)], F.Divide(numerator, determinant)));
       }
     }
+    for (int i = 1; i < values.size(); i++) {
+      // the indicators may depend on the sliding terms
+      values.set(i, F.Rule(values.get(i).first(), F.subst(values.get(i).second(), solution)));
+    }
     values.appendArgs(solution);
     final IExpr[] result = substitute(derivatives, solution);
     for (int i = 0; i < result.length; i++) {
@@ -1061,27 +1355,61 @@ final class NDSolveSwitching {
     return result;
   }
 
-  /** The rules of the state, together with the values of the switching terms on their sides. */
+  /** The rules for a state, together with the ones for all the terms on their sides. */
   private IAST rules(IAST stateRules, double[] sides) {
     final IASTAppendable rules = F.ListAlloc(stateRules.argSize() + sides.length);
     rules.appendArgs(stateRules);
     for (int k = 0; k < sides.length; k++) {
-      rules.append(F.Rule(fTerms[k], fSliding[k] ? F.num(value(k, sides[k]))
-          : F.ZZ(Math.round(value(k, sides[k])))));
+      rules.append(rule(k, sides));
     }
     return rules;
   }
 
+  /** The rules for a state, together with the ones switching function <code>k</code> depends on. */
+  private IAST rules(int k, IAST stateRules, double[] sides) {
+    final Nested nested = fNested[k];
+    if (nested == null) {
+      return stateRules;
+    }
+    final IASTAppendable rules = F.ListAlloc();
+    for (Choice choice : nested.choices) {
+      indicatorRules(choice, sides, false, rules);
+    }
+    for (int i = 1; i < rules.size(); i++) {
+      // the tests of discrete variables
+      rules.set(i, F.Rule(rules.get(i).first(), F.subst(rules.get(i).second(), stateRules)));
+    }
+    for (int i : nested.terms) {
+      rules.append(rule(i, sides));
+    }
+    rules.appendArgs(stateRules);
+    return rules;
+  }
+
+  /** The rule for the value of term <code>k</code>. */
+  private IExpr rule(int k, double[] sides) {
+    final double value = value(k, sides[k]);
+    return F.Rule(fTerms[k], fSliding[k] ? F.num(value) : F.ZZ(Math.round(value)));
+  }
+
   /** The distance of switching function <code>k</code> from its surface. */
-  private double distance(int k, IAST rules) {
-    return fEngine.evalN(F.subst(fArguments[k], rules)).evalfNaN() - fSurface[k];
+  private double distance(int k, Point point, double[] sides) {
+    if (fMachine[k] != null) {
+      final double value = fMachine[k].value(point.variables());
+      if (!Double.isNaN(value)) {
+        return value - fSurface[k];
+      }
+    }
+    return fEngine.evalN(F.subst(fArguments[k], rules(k, point.rules(), sides))).evalfNaN()
+        - fSurface[k];
   }
 
   /**
    * The derivative of switching function <code>k</code> along the integration, where the state has
    * the derivative <code>stateDot</code>.
    */
-  private double rate(int k, IAST rules, double[] stateDot) {
+  private double rate(int k, Point point, double[] sides, double[] stateDot) {
+    final IAST rules = rules(k, point.rules(), sides);
     double rate = fEngine.evalN(F.subst(fTimeRates[k], rules)).evalfNaN();
     for (int i = 0; i < stateDot.length; i++) {
       if (fGradients[k][i] != null) {
@@ -1110,13 +1438,13 @@ final class NDSolveSwitching {
   }
 
   /** The derivative of the state for the terms on the sides <code>sides</code>. */
-  private double[] derivative(double t, double[] state, IAST stateRules, double[] sides) {
+  private double[] derivative(Point point, double[] sides) {
     final Frozen frozen = frozen(sides, false);
     if (isSliding()) {
-      return frozen.ode.evaluate(rules(stateRules, sides));
+      return frozen.ode.evaluate(rules(point.rules(), sides));
     }
-    final double[] stateDot = frozen.ode.computeDerivatives(t, state);
-    return isFinite(stateDot) ? stateDot : beyond(t, state, stateRules, stateDot);
+    final double[] stateDot = frozen.ode.computeDerivatives(point.t, point.state);
+    return isFinite(stateDot) ? stateDot : beyond(point, stateDot);
   }
 
   /**
@@ -1126,8 +1454,8 @@ final class NDSolveSwitching {
    *
    * @param stateDot the derivative of the branch, which isn't finite
    */
-  private double[] beyond(double t, double[] state, IAST stateRules, double[] stateDot) {
-    if (!isFinite(state)) {
+  private double[] beyond(Point point, double[] stateDot) {
+    if (!isFinite(point.state)) {
       return stateDot;
     }
     final double[] surface = fSurface.clone();
@@ -1135,12 +1463,13 @@ final class NDSolveSwitching {
       final double[] sides = fSide.clone();
       boolean changed = false;
       for (int k = 0; k < sides.length; k++) {
-        final double s = distance(k, rules(stateRules, sides));
+        final double s = distance(k, point, sides);
         final double before = value(k, sides[k]);
         settle(k, s, sides);
         changed |= value(k, sides[k]) != before;
       }
-      return changed ? frozen(sides, false).ode.computeDerivatives(t, state) : stateDot;
+      return changed ? frozen(sides, false).ode.computeDerivatives(point.t, point.state)
+          : stateDot;
     } finally {
       System.arraycopy(surface, 0, fSurface, 0, surface.length);
     }
@@ -1166,9 +1495,8 @@ final class NDSolveSwitching {
    * @param sides the sides of the switching terms, where the search for those of the sliding ones
    *        starts; receives them
    */
-  private double[] derivatives(double t, double[] state, double[] sides) {
-    final IAST stateRules = fSystem.substitutions(t, state);
-    double[] stateDot = derivative(t, state, stateRules, sides);
+  private double[] derivatives(Point point, double[] sides) {
+    double[] stateDot = derivative(point, sides);
     int m = 0;
     final int[] slide = new int[sides.length];
     for (int k = 0; k < sides.length; k++) {
@@ -1184,9 +1512,8 @@ final class NDSolveSwitching {
       final double[] residual = new double[m];
       double norm = 0.0;
       double scale = 1.0;
-      IAST rules = rules(stateRules, sides);
       for (int a = 0; a < m; a++) {
-        residual[a] = rate(slide[a], rules, stateDot);
+        residual[a] = rate(slide[a], point, sides, stateDot);
         norm = Math.max(norm, Math.abs(residual[a]));
       }
       for (double d : stateDot) {
@@ -1199,10 +1526,9 @@ final class NDSolveSwitching {
       for (int b = 0; b < m; b++) {
         final double[] shifted = sides.clone();
         shifted[slide[b]] += h;
-        final double[] shiftedDot = derivative(t, state, stateRules, shifted);
-        rules = rules(stateRules, shifted);
+        final double[] shiftedDot = derivative(point, shifted);
         for (int a = 0; a < m; a++) {
-          jacobian[a][b] = (rate(slide[a], rules, shiftedDot) - residual[a]) / h;
+          jacobian[a][b] = (rate(slide[a], point, shifted, shiftedDot) - residual[a]) / h;
         }
       }
       final double[] step;
@@ -1216,7 +1542,7 @@ final class NDSolveSwitching {
       for (int a = 0; a < m; a++) {
         sides[slide[a]] -= step[a];
       }
-      stateDot = derivative(t, state, stateRules, sides);
+      stateDot = derivative(point, sides);
       if (NDSolve.maxNorm(step) <= 1.0e-15) {
         break;
       }
@@ -1233,7 +1559,7 @@ final class NDSolveSwitching {
    * @param exitSide the side it left it to
    */
   private void choose(double t, double[] state, int exit, double exitSide) {
-    final IAST stateRules = fSystem.substitutions(t, state);
+    final Point point = new Point(t, state);
     final double tolerance = SURFACE_TOLERANCE * scale(state);
     if (exit >= 0) {
       fSide[exit] = exitSide;
@@ -1244,7 +1570,7 @@ final class NDSolveSwitching {
       final double[] before = fSide.clone();
       final List<Integer> onSurface = new ArrayList<Integer>();
       for (int k = 0; k < fSide.length; k++) {
-        double s = distance(k, rules(stateRules, fSide));
+        double s = distance(k, point, fSide);
         if (fIsFloor[k] && Double.isFinite(s) && Math.abs(s) > tolerance) {
           // the surface next to the function
           final double nearest = Math.rint(s);
@@ -1262,11 +1588,11 @@ final class NDSolveSwitching {
         return;
       }
       if (onSurface.size() > MAX_CONFIGURED
-          || !(configure(t, state, stateRules, onSurface, exit)
-              || (exit >= 0 && configure(t, state, stateRules, onSurface, NOTHING)))) {
+          || !(configure(point, onSurface, exit)
+              || (exit >= 0 && configure(point, onSurface, NOTHING)))) {
         for (int k : onSurface) {
           if (k != exit) {
-            chooseSide(t, state, stateRules, k);
+            chooseSide(point, k);
           }
         }
       }
@@ -1285,8 +1611,7 @@ final class NDSolveSwitching {
    * @param fixed a term whose side isn't changed, or {@link #NOTHING}
    * @return <code>false</code> if there are none; the sides are unchanged then
    */
-  private boolean configure(double t, double[] state, IAST stateRules, List<Integer> onSurface,
-      int fixed) {
+  private boolean configure(Point point, List<Integer> onSurface, int fixed) {
     final double[] sides = fSide.clone();
     final boolean[] sliding = fSliding.clone();
     final int m = onSurface.size();
@@ -1319,7 +1644,7 @@ final class NDSolveSwitching {
           fSide[k] = choice[i] == 2 ? (sliding[k] ? sides[k] : 0.0)
               : choice[i] == 1 ? -current : current;
         }
-        if (isConsistent(t, state, stateRules, onSurface, fixed, strict == 1)) {
+        if (isConsistent(point, onSurface, fixed, strict == 1)) {
           return true;
         }
       }
@@ -1335,9 +1660,8 @@ final class NDSolveSwitching {
    * @param strict <code>false</code> to allow a flow along the surface of a term which doesn't
    *        slide
    */
-  private boolean isConsistent(double t, double[] state, IAST stateRules, List<Integer> onSurface,
-      int fixed, boolean strict) {
-    final double[] stateDot = derivatives(t, state, fSide);
+  private boolean isConsistent(Point point, List<Integer> onSurface, int fixed, boolean strict) {
+    final double[] stateDot = derivatives(point, fSide);
     double speed = 1.0;
     for (double d : stateDot) {
       if (Double.isNaN(d)) {
@@ -1348,9 +1672,8 @@ final class NDSolveSwitching {
     // a rate which is zero up to the error of the state is zero: at the edge of a sliding region
     // the flow on one side runs along the surface
     final double tolerance = SURFACE_TOLERANCE * speed;
-    final IAST rules = rules(stateRules, fSide);
     for (int k : onSurface) {
-      final double rate = rate(k, rules, stateDot);
+      final double rate = rate(k, point, fSide, stateDot);
       if (!fSliding[k]) {
         if (k != fixed && !(fSide[k] * rate > (strict ? tolerance : -tolerance))) {
           return false;
@@ -1360,8 +1683,8 @@ final class NDSolveSwitching {
       if (!(Math.abs(rate) <= tolerance) || !(Math.abs(fSide[k]) <= 1.0 + SURFACE_TOLERANCE)) {
         return false;
       }
-      final double ratePlus = sideRate(t, state, stateRules, k, 1.0);
-      final double rateMinus = sideRate(t, state, stateRules, k, -1.0);
+      final double ratePlus = sideRate(point, k, 1.0);
+      final double rateMinus = sideRate(point, k, -1.0);
       if (!(ratePlus <= tolerance && rateMinus >= -tolerance
           && rateMinus - ratePlus > tolerance)) {
         return false;
@@ -1371,16 +1694,16 @@ final class NDSolveSwitching {
   }
 
   /** The rate of switching function <code>k</code> with its term on the side <code>side</code>. */
-  private double sideRate(double t, double[] state, IAST stateRules, int k, double side) {
+  private double sideRate(Point point, int k, double side) {
     final double[] sides = fSide.clone();
     sides[k] = side;
-    return rate(k, rules(stateRules, sides), derivative(t, state, stateRules, sides));
+    return rate(k, point, sides, derivative(point, sides));
   }
 
   /** Choose the value of one term on its surface, the other ones given. */
-  private void chooseSide(double t, double[] state, IAST stateRules, int k) {
-    double ratePlus = sideRate(t, state, stateRules, k, 1.0);
-    double rateMinus = sideRate(t, state, stateRules, k, -1.0);
+  private void chooseSide(Point point, int k) {
+    double ratePlus = sideRate(point, k, 1.0);
+    double rateMinus = sideRate(point, k, -1.0);
     final double tolerance =
         SURFACE_TOLERANCE * Math.max(1.0, Math.max(Math.abs(ratePlus), Math.abs(rateMinus)));
     ratePlus = Math.abs(ratePlus) <= tolerance ? 0.0 : ratePlus;
@@ -1446,7 +1769,7 @@ final class NDSolveSwitching {
     public double[] computeDerivatives(double t, double[] state) {
       final double[] stateDot = fBranch.ode.computeDerivatives(t, state);
       return fBranch.closed || isFinite(stateDot) ? stateDot
-          : beyond(t, state, fSystem.substitutions(t, state), stateDot);
+          : beyond(new Point(t, state), stateDot);
     }
   }
 
@@ -1459,7 +1782,7 @@ final class NDSolveSwitching {
 
     @Override
     public double[] computeDerivatives(double t, double[] state) {
-      return derivatives(t, state, fSide);
+      return derivatives(new Point(t, state), fSide);
     }
   }
 
@@ -1497,13 +1820,13 @@ final class NDSolveSwitching {
      */
     @Override
     public double g(ODEStateAndDerivative state) {
+      final Point point = new Point(state.getTime(), state.getPrimaryState());
       if (fExit != 0.0) {
         final double[] sides = fSide.clone();
-        derivatives(state.getTime(), state.getPrimaryState(), sides);
+        derivatives(point, sides);
         return 1.0 + SURFACE_MARGIN - fExit * sides[fSwitch];
       }
-      final IAST stateRules = fSystem.substitutions(state.getTime(), state.getPrimaryState());
-      final double inside = fInside * distance(fSwitch, rules(stateRules, fSide));
+      final double inside = fInside * distance(fSwitch, point, fSide);
       return fMargin + (fOther ? 1.0 - inside : inside);
     }
 

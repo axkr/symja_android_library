@@ -1152,6 +1152,23 @@ public class EvalEngine implements Serializable {
    */
   private transient StoredOptions fBuiltinOptions;
 
+  /**
+   * The objects which feature modules keep for this session, by their type. The copies of this
+   * engine share the map.
+   */
+  private transient Map<Class<?>, Object> fSessionObjects;
+
+  /**
+   * The object of the given type which belongs to this session, for a feature module whose state
+   * must not be seen by the other sessions of a server.
+   *
+   * @param type the type, which only one module uses
+   * @param factory creates the object when it is asked for first
+   */
+  public <T> T sessionObject(Class<T> type, Supplier<T> factory) {
+    return type.cast(fSessionObjects.computeIfAbsent(type, k -> factory.get()));
+  }
+
   /** The options which hold for all engines if the JVM is one kernel. */
   private static final StoredOptions KERNEL_OPTIONS = new StoredOptions();
 
@@ -2071,6 +2088,7 @@ public class EvalEngine implements Serializable {
     engine.fAssumptions = fAssumptions;
     engine.fContextPath = fContextPath.copy();
     engine.fBuiltinOptions = fBuiltinOptions;
+    engine.fSessionObjects = fSessionObjects;
     engine.fLibraryFunction = fLibraryFunction;
     engine.fErrorPrintStream = fErrorPrintStream;
     engine.fEvalLHSMode = fEvalLHSMode;
@@ -7052,6 +7070,7 @@ public class EvalEngine implements Serializable {
     fContextPathStack = new ArrayDeque<ContextPath>();
     fContextPath = ContextPath.initialContext();
     fBuiltinOptions = new StoredOptions();
+    fSessionObjects = new java.util.concurrent.ConcurrentHashMap<Class<?>, Object>(4);
     f$Input = "";
     f$InputFileName = "";
     globalASTCache.invalidateAll();

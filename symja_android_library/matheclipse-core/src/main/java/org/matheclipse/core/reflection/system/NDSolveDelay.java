@@ -335,7 +335,7 @@ final class NDSolveDelay {
     if (ruleForm) {
       return F.list(solutions);
     }
-    return n == 1 ? solutions.arg1() : solutions;
+    return NDSolve.asRequested(ast, solutions);
   }
 
   /** Whether the equation is a history <code>y(t /; t &lt;= t0) == h(t)</code>. */
@@ -521,6 +521,7 @@ final class NDSolveDelay {
     }
     final TreeSet<Double> jumps = jumpTimes(t0, tMax);
     final NDSolve.FirstOrderSystem system = firstOrderSystem(state);
+    system.rates = this::derivativesAt;
     // created once, so that they go on with the same events in every piece
     final List<ODEEventDetector> detectors = settings.eventDetectors(system, true, engine);
     double from = t0;

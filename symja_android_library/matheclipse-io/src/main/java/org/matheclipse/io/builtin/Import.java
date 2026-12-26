@@ -36,6 +36,7 @@ import org.matheclipse.core.io.FileSandbox;
 import org.matheclipse.core.io.Graph6Format;
 import org.matheclipse.core.io.ImageFormat;
 import org.matheclipse.core.io.ImageFormatIO;
+import org.matheclipse.core.io.SystemModelFormat;
 import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.parser.client.Parser;
 import org.matheclipse.parser.client.SyntaxError;
@@ -208,6 +209,15 @@ public class Import extends AbstractEvaluator {
             Errors.printMessage(S.Import, "fmterr", F.list(F.stringx("MAT")), engine);
             return S.$Failed;
           }
+        case MO:
+          IExpr model = SystemModelFormat.read(java.nio.file.Files.readString(file.toPath(),
+              java.nio.charset.StandardCharsets.UTF_8), engine);
+          if (model.isPresent()) {
+            return model;
+          }
+          // Cannot import data as `1` format.
+          Errors.printMessage(S.Import, "fmterr", F.list(F.stringx("MO")), engine);
+          return S.$Failed;
         case TABLE:
           reader = new FileReader(file);
           return Convert.fromTable(reader);

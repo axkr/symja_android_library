@@ -21,6 +21,7 @@ import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.Graph6Format;
 import org.matheclipse.core.io.ImageFormatIO;
+import org.matheclipse.core.io.SystemModelFormat;
 import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.core.io.TextEncoding;
 import org.matheclipse.parser.client.SyntaxError;
@@ -107,6 +108,14 @@ public class ImportString extends AbstractEvaluator {
           return Convert.fromTable(new StringReader(str1));
         case RAWJSON:
           return JSONConvert.importJSON(str1, true);
+        case MO:
+          IExpr model = SystemModelFormat.read(str1, engine);
+          if (model.isPresent()) {
+            return model;
+          }
+          // Cannot import data as `1` format.
+          Errors.printMessage(S.ImportString, "fmterr", F.list(F.stringx("MO")), engine);
+          return S.$Failed;
         case XML:
           return org.matheclipse.core.convert.XMLConvert.importXML(str1);
         case STRING:

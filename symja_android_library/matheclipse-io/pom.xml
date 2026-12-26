@@ -101,6 +101,13 @@
 			<artifactId>matheclipse-internal</artifactId>
 			<version>${project.version}</version>
 		</dependency>
+		<!-- CreateSystemModel, SystemModel, ... and the Modelica format "MO";
+		registered through IOInit, so a deployment can exclude it -->
+		<dependency>
+			<groupId>${project.groupId}</groupId>
+			<artifactId>matheclipse-model</artifactId>
+			<version>${project.version}</version>
+		</dependency>
 		<!-- JSXGraph, ECharts and MathCell renderings, and the sandboxed iframe
 		pages a JSFormData result is shown in; reached only through IOInit and
 		the JSPageProvider interface of matheclipse-core, so a deployment can

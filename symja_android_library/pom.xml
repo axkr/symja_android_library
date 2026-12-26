@@ -66,6 +66,7 @@
 		<module>matheclipse-jsgraphics</module>
 		<module>matheclipse-internal</module>
 		<module>matheclipse-dataset</module>
+		<module>matheclipse-model</module>
 		<!-- 		<module>matheclipse-llm</module> -->
 		<module>matheclipse-api</module>
 		<module>matheclipse-io</module>
