@@ -59,14 +59,16 @@
 # (registered in AutomaticRules); only the static initializer runs.
 -keep class org.matheclipse.core.reflection.system.rules.*Rules { static <fields>; static <methods>; }
 
-# IOInit loads the optional OR-Tools module by name; nlp, astro, bio, chem and dataset are
-# referenced directly but are not part of the browser's jar set (IOInit catches the error).
+# IOInit loads the optional OR-Tools module by name; nlp, astro, bio, chem, dataset and
+# semantic are referenced directly but are not part of the browser's jar set (IOInit catches the
+# error).
 -dontwarn org.matheclipse.ortools.**
 -dontwarn org.matheclipse.nlp.**
 -dontwarn org.matheclipse.astro.**
 -dontwarn org.matheclipse.bio.**
 -dontwarn org.matheclipse.chem.**
 -dontwarn org.matheclipse.dataset.**
+-dontwarn org.matheclipse.semantic.**
 
 # Compile: the generated Java source is compiled at run time by Janino, which resolves the names it
 # uses by reflection over the loaded classes. The source can name any F/S member (heads, constants,

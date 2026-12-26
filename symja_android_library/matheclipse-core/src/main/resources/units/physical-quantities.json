@@ -39,6 +39,7 @@
     "Energy": "Joules",
     "Work": "Joules",
     "Heat": "Joules",
+    "SpringConstant": "Newtons/Meters",
     "Power": "Watts",
     "Action": "Joules*Seconds",
     "Torque": "Newtons*Meters",
@@ -88,6 +89,7 @@
     "AbsorbedDose": "Grays",
     "DoseEquivalent": "Sieverts",
     "DataRate": "Bits/Seconds",
+    "Unitless": "DimensionlessUnit",
     "Currency": "USDollars"
   }
 }
