@@ -3286,6 +3286,9 @@ public final class ListFunctions {
               } else {
                 maximumRemoveOperations = Validate.checkIntType(ast, 4);
               }
+              if (maximumRemoveOperations == 0) {
+                return arg1;
+              }
             }
 
             DeleteCasesPatternMatcherFunctor cpmf = new DeleteCasesPatternMatcherFunctor(matcher);

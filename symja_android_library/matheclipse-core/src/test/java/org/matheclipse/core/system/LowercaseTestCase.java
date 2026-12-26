@@ -5965,6 +5965,14 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testDeleteCasesCountZero() {
+    check("{DeleteCases({7,8,7}, 7, {1}, 0), DeleteCases({7,8,7}, 7, {1}, 1)}", //
+        "{{7,8,7},{8,7}}");
+    check("{DeleteCases({7,{8}}, _Integer, Infinity, 0), DeleteCases(<|x->7|>, 7, 1, 0)}", //
+        "{{7,{8}},<|x->7|>}");
+  }
+
+  @Test
   public void testDeleteCases() {
     // an atom at level 0 is deleted itself
     check("g(DeleteCases(42,_Integer,All))", //
@@ -23463,6 +23471,20 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{0,0}");
     check("SingularValueList({{0., 0.}, {0., 0.}, {0., 0.}})", //
         "{0.0,0.0}");
+  }
+
+  @Test
+  public void testSimplifyFractionTimesLog() {
+    check("Simplify({3/2*Log(4), -3/2*Log(4), 1/2*Log(9/4), 1/2*x*Log(16)})", //
+        "{Log(8),-Log(8),Log(3/2),x*Log(4)}");
+    check("Simplify({3/2*Log(4)-Log(8), 1/2*Log(9)+Log(2)})", //
+        "{0,Log(6)}");
+    // no exact root
+    check("Simplify({1/3*Log(16), 3/2*Log(2), 1/2*Log(9/8)})", //
+        "{Log(16)/3,3/2*Log(2),Log(9/8)/2}");
+    check(
+        "Simplify(-3/2*(-2*x*Log(2)+x^2*(-1+Log(2)))-(3*x*Log(2)-3/2*x^2*(-1+Log(2))))", //
+        "0");
   }
 
   @Test

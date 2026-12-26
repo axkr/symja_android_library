@@ -1394,7 +1394,15 @@ public class SimplifyUtil extends VisitorExpr {
    */
   private static final long MAX_TIMES_LOG_BITS = 4096L;
 
+  /**
+   * Fold a numeric coefficient into the logarithm of a real number: <code>3*Log(2)</code> is
+   * <code>Log(8)</code>. A fraction is folded if the argument has an exact root:
+   * <code>3/2*Log(4)</code> is <code>Log(8)</code>.
+   */
   private static @AllowNIL IExpr tryTimesLog(IAST timesAST) {
+    if (timesAST.size() > 2 && timesAST.first().isFraction()) {
+      return tryFractionTimesLog(timesAST);
+    }
     if (timesAST.size() > 2 && timesAST.first().isInteger() && !timesAST.first().isMinusOne()) {
       long n = ((IInteger) timesAST.first()).toLongDefault(Long.MAX_VALUE);
       if (n == Long.MAX_VALUE || n == Long.MIN_VALUE) {
@@ -1417,6 +1425,54 @@ public class SimplifyUtil extends VisitorExpr {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * Fold <code>p/q*Log(r)</code> into <code>Log(s^p)</code> for a positive rational number
+   * <code>r == s^q</code> with a rational <code>s</code>.
+   *
+   * @param timesAST a product with a fraction as the first factor
+   * @return {@link F#NIL} if no logarithm has an argument with an exact <code>q</code>-th root
+   */
+  private static @AllowNIL IExpr tryFractionTimesLog(IAST timesAST) {
+    IRational coefficient = (IRational) timesAST.first();
+    for (int i = 2; i < timesAST.size(); i++) {
+      IExpr log = timesAST.get(i);
+      if (log.isLog() && log.first().isRational() && log.first().isPositive()) {
+        IRational r = (IRational) log.first();
+        IInteger numerator = exactRoot(r.numerator(), coefficient.denominator());
+        IInteger denominator =
+            numerator == null ? null : exactRoot(r.denominator(), coefficient.denominator());
+        if (denominator != null) {
+          long n = coefficient.numerator().abs().toLongDefault(Long.MAX_VALUE);
+          long bits = Math.max(numerator.bitLength(), denominator.bitLength());
+          if (n <= MAX_TIMES_LOG_BITS / bits) {
+            IRational root = F.QQ(numerator, denominator).normalize();
+            IExpr power = S.Power.of(root, coefficient.numerator());
+            return timesAST.splice(i, 1, F.Log(power)).splice(1).oneIdentity0();
+          }
+        }
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The integer <code>s</code> with <code>s^q == n</code>.
+   *
+   * @param n a positive integer
+   * @param q an integer greater than <code>1</code>
+   * @return <code>null</code> if there is no such integer
+   */
+  private static IInteger exactRoot(IInteger n, IInteger q) {
+    if (n.isOne()) {
+      return n;
+    }
+    IInteger[] power = n.perfectPower();
+    if (power == null || !power[1].mod(q).isZero()) {
+      return null;
+    }
+    return power[0].powerRational(power[1].div(q).toLongDefault());
   }
 
   final IsBasicExpressionVisitor isBasicAST = new IsBasicExpressionVisitor();

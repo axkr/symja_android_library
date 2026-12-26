@@ -244,7 +244,7 @@ public class IntegralRepresentationsTest extends ExprEvaluatorTestCase {
     check("Integrate(E^(-a*x)*(Cos(b*x)-Cos(c*x))/x, {x,0,Infinity})", //
         "ConditionalExpression(Log((a^2+c^2)/(a^2+b^2))/2,a>0&&b∈Reals&&c∈Reals)");
     check("Integrate(E^(-2*x)*(1-Cos(3*x))/x, {x,0,Infinity})", //
-        "-Log(4)/2+Log(13)/2");
+        "Log(13/4)/2");
     check("N(Integrate(E^(-2*x)*(1-Cos(3*x))/x, {x,0,Infinity}))", //
         "0.589327");
     check("NIntegrate(E^(-2*x)*(1-Cos(3*x))/x, {x,0,Infinity})", //
