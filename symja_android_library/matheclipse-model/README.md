@@ -18,6 +18,12 @@ on `matheclipse-core` and has no third-party dependency. `ModelInit.init()` regi
 | `SystemModelSimulationData` | the result object: functions of the variables, values, events |
 | `SystemModelPlot` | plot simulated variables |
 | `SystemModelParametricSimulate` | simulation as a function of parameters and initial values |
+| `SystemModelSimulateSensitivity` | simulation with the derivatives with respect to parameters |
+| `FindSystemModelEquilibrium` | values at which the states don't change |
+| `SystemModelLinearize` | `StateSpaceModel` at an operating point |
+| `SystemModelMeasurements` | rise time, overshoot and other properties of a step response |
+| `SystemModelValidate`, `SystemModelValidationData` | check a requirement for uncertain values, and the result object |
+| `SystemModelAlways`, `SystemModelEventually`, `SystemModelSustain`, `SystemModelDelay`, `SystemModelUntil` | statements about the time in a requirement |
 | `Import`, `Export`, `ImportString`, `ExportString` | the format `"MO"` |
 
 The classes in `org.matheclipse.model`:
@@ -36,7 +42,16 @@ The classes in `org.matheclipse.model`:
 - `Simulation`: finds the values of the parameters, uses the equations which define a variable, finds
   the initial values, and runs `NDSolve` with a `WhenEvent` for each branch of a `when` equation.
 - `SimulationDataExpr`: the result object.
-- `SystemModelFunctions`, `SimulationFunctions`: the evaluators.
+- `Partial`: partial derivatives of an expression with branches such as `If`, `Abs` and `Max`.
+- `LocalModel`: a model near an operating point: Newton's method for an equilibrium, and the matrices of the
+  linear model.
+- `SensitivitySimulation`: integrates the variational equations together with the model. At an event the
+  derivatives jump by the change of the variables and of the time of the event. The rates of the states
+  are expressed by the variables first; what can't be solved for is a further variable.
+- `Measurements`: properties of a step response.
+- `TruthSignal`: the times at which a statement becomes true and false, or is so at an instant only.
+- `Validation`, `ValidationDataExpr`: the simulations for uncertain values, and the result object.
+- `SystemModelFunctions`, `SimulationFunctions`, `AnalysisFunctions`: the evaluators.
 
 Not translated yet: `"ExtendsModels"`, `Indexed` arrays, connector variables such as `p.v`,
 functions, records, discrete-time systems, and `WhenEvent(x(t)==c, ...)`, whose direction of
@@ -71,6 +86,13 @@ Things to know:
 - A table with an input makes `NDSolve` search the time at which each of its points is passed. A thousand
   points take some seconds. A table of the time has no such limit.
 
+- If two events happen at the same time only for the given values of the parameters, the variables have no
+  derivative with respect to them. `SystemModelSimulateSensitivity` then gives the one for the order in which
+  the events are found.
+- A state which slides along the switch of an `If` can be simulated, but `SystemModelSimulateSensitivity` gives
+  a message for it, and for `Floor` and similar functions of a state or parameter.
+- Random processes as inputs of `SystemModelValidate`, and units, aren't supported.
+
 ## Checking the generated source code
 
 The tests of this module are small and need no Modelica compiler. The end-to-end tests are in the
@@ -92,26 +114,19 @@ These symbols exist, but have no evaluator yet.
 
 | Group | Function | Purpose |
 | --- | --- | --- |
-| 1 Simulate | `SystemModelSimulateSensitivity` | simulation with sensitivities to parameters |
-| | `SystemModelProgressReporting` | option for progress messages |
-| 2 Analyse, design | `SystemModelLinearize` | `StateSpaceModel` at an operating point |
-| | `FindSystemModelEquilibrium` | search an equilibrium |
-| | `SystemModelCalibrate` | fit parameters to data |
-| | `SystemModelMeasurements` | properties of a response |
+| 1 Simulate | `SystemModelProgressReporting` | option for progress messages |
+| 2 Analyse, design | `SystemModelCalibrate` | fit parameters to data |
 | | `SystemModelUncertaintyPlot` | effect of uncertain inputs |
 | | `SystemModelReliability` | lifetime distribution of a model |
 | | `ConnectSystemModelController` | close the loop with a controller |
-| 3 Validate | `SystemModelValidate` | check a requirement |
-| | `SystemModelValidationData` | the result object of a validation |
-| | `SystemModelAlways`, `SystemModelEventually`, `SystemModelUntil`, `SystemModelSustain`, `SystemModelDelay` | temporal operators of a requirement |
-| 4 Low priority | `SystemModelSurrogateTrain`, `SystemModelSurrogate` | reduced models |
+| 3 Low priority | `SystemModelSurrogateTrain`, `SystemModelSurrogate` | reduced models |
 | | `SystemModelExamples` | browser of example models |
 | | `SystemModeler` | starts an external program |
 
 As one list:
 
 ```
-ConnectSystemModelController, FindSystemModelEquilibrium, SystemModelAlways, SystemModelCalibrate, SystemModelDelay, SystemModeler, SystemModelEventually, SystemModelExamples, SystemModelLinearize, SystemModelMeasurements, SystemModelProgressReporting, SystemModelReliability, SystemModelSimulateSensitivity, SystemModelSurrogate, SystemModelSurrogateTrain, SystemModelSustain, SystemModelUncertaintyPlot, SystemModelUntil, SystemModelValidate, SystemModelValidationData
+ConnectSystemModelController, SystemModelCalibrate, SystemModeler, SystemModelExamples, SystemModelProgressReporting, SystemModelReliability, SystemModelSurrogate, SystemModelSurrogateTrain, SystemModelUncertaintyPlot
 ```
 
 Symbols without an evaluator outside of this family which its functions accept, return or use:
