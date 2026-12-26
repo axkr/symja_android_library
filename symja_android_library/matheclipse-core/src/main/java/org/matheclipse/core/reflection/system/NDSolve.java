@@ -5821,6 +5821,17 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     private static final double SAME_CROSSING = 1.0e-9;
 
+    /**
+     * The time, relative to its size, in which more than {@link #MAX_CHATTER} zeros of one function
+     * are the rounding errors of a function which stays at zero.
+     */
+    private static final double CHATTER_TIME = 1.0e-6;
+
+    private static final int MAX_CHATTER = 10_000;
+
+    /** The most values in a row which are zero, before the function counts as constant. */
+    private static final int MAX_ZEROS = 1000;
+
     /** The most rounds of events which set off each other at one point of time. */
     private static final int MAX_EVENT_ROUNDS = 1000;
 
@@ -5848,6 +5859,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     /** The time of the last event this detector acted on. */
     private double fLastEvent = Double.NaN;
+    /** The start of the time in which the zeros are counted, and their number since then. */
+    private double fChatterStart = Double.NaN;
+    private int fChatter = 0;
+    /** The number of the last values of the function which were zero. */
+    private int fZeros = 0;
     /** Set by the action <code>"RemoveEvent"</code>. */
     private boolean fRemoved = false;
     /** The state the integration restarts from after a reset. */
@@ -6066,11 +6082,24 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           state.getPrimaryDerivative());
     }
 
+    /**
+     * The value of the function. The integrator goes past a zero in tiny steps, so a function which
+     * stays at zero gets a sign: an inequality doesn't hold there.
+     */
     @Override
     public double g(ODEStateAndDerivative state) {
       if (fIsDiscrete) {
         return 1.0;
       }
+      final double value = value(state);
+      if (value != 0.0) {
+        fZeros = 0;
+        return value;
+      }
+      return fZeros >= MAX_ZEROS || ++fZeros >= MAX_ZEROS ? -Double.MIN_NORMAL : value;
+    }
+
+    private double value(ODEStateAndDerivative state) {
       if (fMachine != null) {
         double[] point = java.util.Arrays.copyOf(state.getPrimaryState(), fSystem.dimension() + 1);
         point[fSystem.dimension()] = state.getTime();
@@ -6120,6 +6149,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     private Action act(ODEStateAndDerivative state, boolean increasing) {
       final double t = state.getTime();
+      checkChatter(t);
       if (fRemoved || (fBecomesTrue && increasing != fForward)
           || Math.abs(t - fLastEvent) <= SAME_EVENT * Math.max(1.0, Math.abs(t))) {
         return Action.CONTINUE;
@@ -6148,6 +6178,20 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         return Action.RESET_STATE;
       }
       return Action.CONTINUE;
+    }
+
+    /**
+     * Give up if the function has one zero after the other and the time doesn't go on. The
+     * integrator looks for all of them inside of one step, where it evaluates no right hand side.
+     */
+    private void checkChatter(double t) {
+      fEngine.checkTimeLimit();
+      if (!(Math.abs(t - fChatterStart) <= CHATTER_TIME * Math.max(1.0, Math.abs(t)))) {
+        fChatterStart = t;
+        fChatter = 0;
+      } else if (++fChatter > MAX_CHATTER) {
+        throw new MathIllegalStateException(LocalizedCoreFormats.MAX_COUNT_EXCEEDED, MAX_CHATTER);
+      }
     }
 
     /**

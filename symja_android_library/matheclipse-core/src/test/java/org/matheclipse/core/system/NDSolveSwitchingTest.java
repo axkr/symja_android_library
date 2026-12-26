@@ -1,6 +1,7 @@
 package org.matheclipse.core.system;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /**
  * <code>NDSolve</code> for right hand sides which jump: step functions, functions which round to an
@@ -341,5 +342,21 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
         "NDSolveValue({y'(t)==If(3>=b(t)>-y(t),1,-1),y(0)==5,b(0)==3,WhenEvent(t==3,b(t)->4)},"
             + "y(4),{t,0,4},DiscreteVariables->{b})", //
         "5+3-1");
+  }
+
+  /** The function of the event stays near its zero, or is exactly zero for some time. */
+  @Test
+  @Timeout(30)
+  public void testEventOnASurfaceWhichIsNotLeft() {
+    // slides along x(t) == 1 from t == 2/3 on; the crossing is found once at least
+    checkValue("NDSolveValue({x'(t)==If(x(t)>=1,-1,1)+0.5,x(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>1,n(t)->1)},x(0.5),{t,0,2},DiscreteVariables->{n})", //
+        "0.75");
+    checkValue("NDSolveValue({x'(t)==If(x(t)<1,1,0),x(0)==0,n(0)==0,WhenEvent(x(t)>1,"
+        + "n(t)->n(t)+1)},x(3),{t,0,3},DiscreteVariables->{n})", //
+        "1");
+    checkValue("NDSolveValue({x'(t)==If(t<1,1,If(t<2,0,1)),x(0)==0,n(0)==0,WhenEvent(x(t)>1,"
+        + "n(t)->n(t)+1)},{x(3),n(2.5)},{t,0,3},DiscreteVariables->{n})", //
+        "{2,1}");
   }
 }

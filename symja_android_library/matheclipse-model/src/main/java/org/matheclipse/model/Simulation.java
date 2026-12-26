@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import org.matheclipse.core.annotation.AllowNIL;
@@ -44,6 +45,9 @@ final class Simulation {
 
   /** The number of points of a simulation without an equation which has to be solved. */
   private static final int SAMPLES = 101;
+
+  /** Marks the event which terminates a simulation. */
+  private static final String TERMINATED = "Terminated";
 
   /** What a simulation is started with. */
   static final class Settings {
@@ -90,10 +94,29 @@ final class Simulation {
   private final Map<Variable, IExpr> initial = new LinkedHashMap<>();
   /** Conditions for the initial values which <code>NDSolve</code> has to solve. */
   private final List<Relation> openConditions = new ArrayList<>();
+  /** Whether an event terminated the simulation. */
+  private boolean isTerminated = false;
+  /** Whether the inputs stay functions of the time without a value. */
+  private final boolean isOpen;
 
   Simulation(FlatModel model, Settings settings, List<IExpr> parametric, EvalEngine engine) {
+    this(model, settings, parametric, false, engine);
+    initialValues();
+  }
+
+  /**
+   * The equations of a model whose inputs <code>u(t)</code> are open, without initial values. They
+   * can't be simulated.
+   */
+  static Simulation withOpenInputs(FlatModel model, Settings settings, EvalEngine engine) {
+    return new Simulation(model, settings, List.of(), true, engine);
+  }
+
+  private Simulation(FlatModel model, Settings settings, List<IExpr> parametric, boolean isOpen,
+      EvalEngine engine) {
     this.model = model;
     this.settings = settings;
+    this.isOpen = isOpen;
     this.engine = engine;
     String start = model.experiment.get("StartTime");
     this.from = settings.from != null ? settings.from : start == null ? F.C0 : time(start);
@@ -107,7 +130,78 @@ final class Simulation {
     parameters();
     prepare();
     eliminate();
-    initialValues();
+  }
+
+  // ------------------------------------------------------------------- the reduced equations
+
+  FlatModel model() {
+    return model;
+  }
+
+  /** The time at the start. */
+  IExpr startTime() {
+    return from;
+  }
+
+  /** The time at the end. */
+  IExpr endTime() {
+    return to;
+  }
+
+  /** The equations which are left after the definitions of variables. */
+  List<Relation> equations() {
+    return equations;
+  }
+
+  /** The unknowns of the equations whose derivative occurs in them. */
+  List<Variable> stateVariables() {
+    Set<IExpr> states = states();
+    return unknowns.stream().filter(v -> states.contains(model.valueOf(v))).toList();
+  }
+
+  /** The unknowns of the equations whose derivative doesn't occur in them. */
+  List<Variable> algebraicVariables() {
+    Set<IExpr> states = states();
+    return unknowns.stream().filter(v -> !states.contains(model.valueOf(v))).toList();
+  }
+
+  Set<Variable> discreteVariables() {
+    return discrete;
+  }
+
+  /** The value of a variable in terms of the ones in the equations. */
+  IExpr definition(Variable variable) {
+    IExpr value = model.valueOf(variable);
+    return definitions.getOrDefault(value, value);
+  }
+
+  /** The rules <code>x'(t) -> expression</code> of the equations which are solved for a rate. */
+  IAST rates() {
+    return rates;
+  }
+
+  /** The value of a parameter, or <code>null</code>. */
+  IExpr parameterValue(String name) {
+    return parameterValues.get(name);
+  }
+
+  /** The conditions for the initial values which are left to <code>NDSolve</code>. */
+  List<Relation> openConditions() {
+    return openConditions;
+  }
+
+  /** The conditions of the events. */
+  List<IExpr> conditions() {
+    return reactions.stream().flatMap(List::stream).map(Reaction::condition).toList();
+  }
+
+  boolean hasEvents() {
+    return !reactions.isEmpty();
+  }
+
+  /** The values of the states and discrete variables at the start. */
+  Map<Variable, IExpr> initialPoint() {
+    return initial;
   }
 
   private IExpr time(String text) {
@@ -305,9 +399,11 @@ final class Simulation {
       }
       reactions.add(list);
     }
-    inputs();
+    if (!isOpen) {
+      inputs();
+    }
     for (Variable variable : model.variables.values()) {
-      if (!discrete.contains(variable) && !definitions.containsKey(model.valueOf(variable))) {
+      if (!discrete.contains(variable) && !variable.isInput) {
         unknowns.add(variable);
       }
     }
@@ -390,7 +486,7 @@ final class Simulation {
     definitions.put(value, expr);
   }
 
-  private IExpr derivative(IExpr value) {
+  IExpr derivative(IExpr value) {
     return F.unaryAST1(F.unaryAST1(F.Derivative(F.C1), value.head()), model.time);
   }
 
@@ -506,8 +602,7 @@ final class Simulation {
 
   private boolean isDefinition(IExpr value, IExpr expr, Set<IExpr> states, boolean isAlgebraic) {
     Variable variable = byValue.get(value);
-    if (variable == null || discrete.contains(variable) || definitions.containsKey(value)
-        || !expr.isFree(variable.symbol)) {
+    if (variable == null || !unknowns.contains(variable) || !expr.isFree(variable.symbol)) {
       return false;
     }
     if (!states.contains(value)) {
@@ -923,7 +1018,7 @@ final class Simulation {
    * The new values which a <code>when</code> branch gives to the variables, in terms of the values
    * before the event. A variable which isn't in <code>pre(...)</code> means its new value.
    */
-  private List<Relation> changes(Reaction reaction) {
+  List<Relation> changes(Reaction reaction) {
     IASTAppendable assigned = F.ListAlloc();
     reaction.assignments().forEach(a -> assigned.append(F.Rule(a.lhs(), a.rhs())));
     List<Relation> all = new ArrayList<>(reaction.assignments());
@@ -960,8 +1055,13 @@ final class Simulation {
 
   // --------------------------------------------------------------------------- the solution
 
-  /** The equations, conditions and events for <code>NDSolve</code>. */
-  private IASTAppendable system(List<ISymbol> functions, IExpr eventTag) {
+  /**
+   * The equations, conditions and events for <code>NDSolve</code>.
+   *
+   * @param more the changes to make at an event besides the ones of the model
+   */
+  IASTAppendable system(List<ISymbol> functions, IExpr eventTag,
+      Function<Reaction, List<Relation>> more) {
     IASTAppendable system = F.ListAlloc();
     equations.forEach(e -> system.append(F.Equal(e.lhs(), e.rhs())));
     unknowns.forEach(v -> functions.add(v.symbol));
@@ -984,11 +1084,14 @@ final class Simulation {
         for (Relation change : changes(reaction)) {
           actions.append(F.Rule(change.lhs(), change.rhs()));
         }
+        more.apply(reaction).forEach(c -> actions.append(F.Rule(c.lhs(), c.rhs())));
         if (reaction.isTerminated()) {
           actions.append(F.stringx("StopIntegration"));
         }
         if (eventTag.isPresent()) {
-          actions.append(F.binaryAST2(S.Sow, model.time, eventTag));
+          IExpr mark = reaction.isTerminated() ? F.List(model.time, F.stringx(TERMINATED))
+              : model.time;
+          actions.append(F.binaryAST2(S.Sow, mark, eventTag));
         }
         IASTAppendable event = F.ast(S.WhenEvent, 3);
         event.append(engine.evaluate(withoutPre(reaction.condition())));
@@ -1002,7 +1105,8 @@ final class Simulation {
     return system;
   }
 
-  private IASTAppendable call(boolean isParametric, IAST system, IExpr target) {
+  private IASTAppendable call(boolean isParametric, IAST system, IExpr target,
+      IAST moreDiscrete) {
     IASTAppendable call = F.ast(isParametric ? S.ParametricNDSolveValue
         : S.NDSolveValue);
     call.append(system);
@@ -1011,9 +1115,10 @@ final class Simulation {
     if (isParametric) {
       call.append(symbolic);
     }
-    if (!discrete.isEmpty()) {
+    if (!discrete.isEmpty() || !moreDiscrete.isEmpty()) {
       IASTAppendable list = F.ListAlloc();
       discrete.forEach(v -> list.append(v.symbol));
+      list.appendArgs(moreDiscrete);
       call.append(F.Rule(S.DiscreteVariables, list));
     }
     call.appendArgs(settings.options);
@@ -1028,9 +1133,11 @@ final class Simulation {
    */
   private IExpr function(Variable variable, Map<ISymbol, IExpr> functions) {
     IExpr expr = definitions.get(model.valueOf(variable));
-    if (expr == null) {
-      return functions.get(variable.symbol);
-    }
+    return expr == null ? functions.get(variable.symbol) : function(expr, functions);
+  }
+
+  /** The function of the time for an expression in terms of the solutions. */
+  IExpr function(IExpr expr, Map<ISymbol, IExpr> functions) {
     ISymbol s = FlatModel.newSymbol("t");
     IExpr body = F.subst(expr, rates);
     body = F.subst(body, x -> x.isSymbol() && functions.containsKey(x) ? functions.get(x)
@@ -1044,24 +1151,49 @@ final class Simulation {
   /** Run the simulation. {@link F#NIL} if <code>NDSolve</code> found no solution. */
   @AllowNIL
   IExpr run(@AllowNIL IExpr variables) {
-    List<Variable> stored = selected(variables);
+    ISymbol tag = FlatModel.newSymbol("event");
+    List<ISymbol> symbols = new ArrayList<>();
+    IAST system = isStatic() ? F.CEmptyList : system(symbols, tag, r -> List.of());
+    Solution solution = solve(system, symbols, tag, F.CEmptyList);
+    return solution == null ? F.NIL : data(selected(variables), solution, F.CEmptyList);
+  }
+
+  /** Whether there is nothing to integrate. */
+  boolean isStatic() {
+    return equations.isEmpty() && reactions.isEmpty();
+  }
+
+  /**
+   * What <code>NDSolve</code> found, with the functions by the symbols it solved for, and the
+   * strings which the events sowed.
+   */
+  record Solution(Map<ISymbol, IExpr> functions, IAST interval, IAST samples,
+      IAST events, Set<String> marks) {
+  }
+
+  /**
+   * Solve a system for functions, or find the times to show if there are none.
+   *
+   * @param tag the tag of the times which the events sow
+   * @param moreDiscrete discrete variables of the system besides the ones of the model
+   * @return <code>null</code> if there is no solution
+   */
+  Solution solve(IAST system, List<ISymbol> symbols, ISymbol tag, IAST moreDiscrete) {
     Map<ISymbol, IExpr> functions = new HashMap<>();
     TreeSet<Double> events = new TreeSet<>();
+    Set<String> marks = new HashSet<>();
     IAST interval = F.List(engine.evalN(from), engine.evalN(to));
     IExpr samples = F.NIL;
-    if (!equations.isEmpty() || !reactions.isEmpty()) {
-      ISymbol tag = FlatModel.newSymbol("event");
-      List<ISymbol> symbols = new ArrayList<>();
-      IASTAppendable system = system(symbols, tag);
+    if (!symbols.isEmpty()) {
       IASTAppendable target = F.ListAlloc();
       symbols.forEach(target::append);
       IExpr result = engine.evaluate(
-          F.binaryAST2(S.Reap, call(false, system, target), tag));
+          F.binaryAST2(S.Reap, call(false, system, target, moreDiscrete), tag));
       // the function of a single variable may come without the list
       IAST solution = result.isList2() ? result.first().makeList() : F.CEmptyList;
       if (solution.argSize() != symbols.size()
           || !solution.forAll(f -> f.head().equals(S.InterpolatingFunction))) {
-        return F.NIL;
+        return null;
       }
       for (int i = 0; i < symbols.size(); i++) {
         functions.put(symbols.get(i), solution.get(i + 1));
@@ -1069,9 +1201,12 @@ final class Simulation {
       result.second().has(x -> {
         if (x.isReal()) {
           events.add(x.evalf());
+        } else if (x.isString()) {
+          marks.add(x.toString());
         }
         return false;
       }, false);
+      isTerminated = marks.contains(TERMINATED);
       // the last function is a state, a discrete variable or the clock
       IExpr last = solution.last();
       IExpr domain = engine.evaluate(F.unaryAST1(last, F.stringx("Domain")));
@@ -1088,20 +1223,44 @@ final class Simulation {
       double start = interval.arg1().evalf();
       samples = F.mapRange(0, SAMPLES, i -> F.num(start + i * step));
     }
+    IASTAppendable times = F.ListAlloc();
+    events.forEach(e -> times.append(F.num(e)));
+    return new Solution(functions, interval, (IAST) samples, times, marks);
+  }
+
+  /** Check that the simulation reached the end of its time range or was terminated by an event. */
+  void checkEnd(IAST interval) {
+    double end = to.evalf();
+    double reached = interval.arg2().evalf();
+    if (!isTerminated && end - reached > 1.0e-6 * (end - from.evalf())) {
+      throw FlatModel.unsupported("the simulation of " + model.name + " breaks off at the time "
+          + interval.arg2() + " before " + to);
+    }
+  }
+
+  /**
+   * The result object.
+   *
+   * @param sensitivities the rules from a variable and a parameter to a function
+   */
+  IExpr data(List<Variable> stored, Solution solution, IAST sensitivities) {
+    Map<ISymbol, IExpr> functions = solution.functions();
     IASTAppendable values = F.ListAlloc();
     for (Variable variable : stored) {
       values.append(F.Rule(F.stringx(variable.name), function(variable, functions)));
     }
     IASTAppendable parameters = F.ListAlloc();
-    parameterValues.forEach((key, value) -> parameters.append(F.Rule(F.stringx(key), value)));
-    IASTAppendable times = F.ListAlloc();
-    events.forEach(e -> times.append(F.num(e)));
+    parameterValues.forEach((key, value) -> parameters.append(F.Rule(F.stringx(key),
+        engine.evaluate(F.subst(value, x -> x.isSymbol() && functions.containsKey(x)
+            ? functions.get(x)
+            : F.NIL)))));
     Set<IExpr> states = states();
     IAST stateNames = names(stored.stream().filter(v -> states.contains(model.valueOf(v))));
     IAST outputs =
         names(stored.stream().filter(v -> v.isOutput && v.name.indexOf('.') < 0));
-    return new SimulationDataExpr(F.stringx(model.name), interval, values, parameters, stateNames,
-        outputs.isEmpty() ? stateNames : outputs, times, (IAST) samples);
+    return new SimulationDataExpr(F.stringx(model.name), solution.interval(), values, parameters,
+        stateNames, outputs.isEmpty() ? stateNames : outputs, solution.events(),
+        solution.samples(), sensitivities);
   }
 
   private static IAST names(Stream<Variable> variables) {
@@ -1111,7 +1270,7 @@ final class Simulation {
   }
 
   /** The variables whose functions are stored. */
-  private List<Variable> selected(@AllowNIL IExpr variables) {
+  List<Variable> selected(@AllowNIL IExpr variables) {
     if (!variables.isPresent() || !variables.isList()) {
       return new ArrayList<>(model.variables.values());
     }
@@ -1134,13 +1293,13 @@ final class Simulation {
    */
   IExpr parametric(IExpr variables) {
     List<ISymbol> symbols = new ArrayList<>();
-    IASTAppendable system = system(symbols, F.NIL);
+    IASTAppendable system = system(symbols, F.NIL, r -> List.of());
     Map<ISymbol, IExpr> functions = new HashMap<>();
     symbols.forEach(s -> functions.put(s, s));
     IExpr target = variables.isList()
         ? ((IAST) variables).map(v -> function(variable(v), functions))
         : function(variable(variables), functions);
     return ParametricFunctionExpr
-        .newInstance(call(true, system, target), symbolic);
+        .newInstance(call(true, system, target, F.CEmptyList), symbolic);
   }
 }

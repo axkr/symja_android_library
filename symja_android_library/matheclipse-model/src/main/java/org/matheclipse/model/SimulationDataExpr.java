@@ -23,12 +23,12 @@ public final class SimulationDataExpr extends ASTFunctionDataExpr {
   private static final long serialVersionUID = 1L;
 
   private static final int NAME = 1, INTERVAL = 2, VARIABLES = 3, PARAMETERS = 4, STATES = 5,
-      PLOTTED = 6, EVENTS = 7, SAMPLES = 8;
+      PLOTTED = 6, EVENTS = 7, SAMPLES = 8, SENSITIVITIES = 9;
 
   private static final String[] PROPERTIES = {"Events", "Model", "ModelName", "NumberOfEvents",
       "ParameterNames", "ParameterValues", "Properties", "RawData", "Samples",
-      "SimulationInterval", "SimulationLength", "StateVariables", "VariableNames",
-      "VariableValues"};
+      "SensitivityNames", "SensitivityValues", "SimulationInterval", "SimulationLength",
+      "StateVariables", "VariableNames", "VariableValues"};
 
   /** For the deserialization. */
   public SimulationDataExpr() {
@@ -41,11 +41,13 @@ public final class SimulationDataExpr extends ASTFunctionDataExpr {
    * @param plotted the names of the variables which are plotted by default
    * @param events the times of the events
    * @param samples the times of the steps
+   * @param sensitivities the rules from <code>{variable, parameter}</code> to the derivative of the
+   *        variable with respect to the parameter
    */
   SimulationDataExpr(IStringX modelName, IAST interval, IAST variables, IAST parameters,
-      IAST states, IAST plotted, IAST events, IAST samples) {
+      IAST states, IAST plotted, IAST events, IAST samples, IAST sensitivities) {
     super(S.SystemModelSimulationData, F.List(modelName, interval, variables, parameters, states,
-        plotted, events, samples));
+        plotted, events, samples, sensitivities));
   }
 
   private SimulationDataExpr(IAST data) {
@@ -60,6 +62,20 @@ public final class SimulationDataExpr extends ASTFunctionDataExpr {
     return part(INTERVAL);
   }
 
+  /** The times of the steps, and of the events. */
+  IAST samples() {
+    return part(SAMPLES);
+  }
+
+  IAST events() {
+    return part(EVENTS);
+  }
+
+  /** The rules from the names of the parameters to their values. */
+  IAST parameters() {
+    return part(PARAMETERS);
+  }
+
   /** The names of the outputs or states, or of all variables if there are none. */
   IAST plottedNames() {
     return part(PLOTTED).isEmpty() ? names(part(VARIABLES)) : part(PLOTTED);
@@ -72,7 +88,8 @@ public final class SimulationDataExpr extends ASTFunctionDataExpr {
   /**
    * The function of a variable or the value of a parameter.
    *
-   * @param key a name, a symbol, or the derivative <code>x'</code> of a variable
+   * @param key a name, a symbol, the derivative <code>x'</code> of a variable, or a list
+   *        <code>{variable, parameter}</code> for a sensitivity
    * @return {@link F#NIL} if there is no such name
    */
   @AllowNIL
@@ -80,6 +97,9 @@ public final class SimulationDataExpr extends ASTFunctionDataExpr {
     if (key.isAST1() && key.head().isAST(S.Derivative, 2)) {
       IExpr function = value(key.first(), engine);
       return function.isPresent() ? engine.evaluate(F.unaryAST1(key.head(), function)) : F.NIL;
+    }
+    if (key.isList2()) {
+      return sensitivity(key.first(), key.second(), engine);
     }
     for (int position : new int[] {VARIABLES, PARAMETERS}) {
       IAST rules = part(position);
@@ -99,6 +119,24 @@ public final class SimulationDataExpr extends ASTFunctionDataExpr {
         IASTAppendable list = F.ListAlloc(elements.size());
         elements.forEach(e -> list.append(F.unaryAST1(element(rules, e), t)));
         return F.Function(F.List(t), list);
+      }
+    }
+    return F.NIL;
+  }
+
+  @AllowNIL
+  private IExpr sensitivity(IExpr variable, IExpr parameter, EvalEngine engine) {
+    Set<String> variables = new LinkedHashSet<>();
+    Set<String> parameters = new LinkedHashSet<>();
+    part(SENSITIVITIES).forEach(r -> {
+      variables.add(r.first().first().toString());
+      parameters.add(r.first().second().toString());
+    });
+    String v = Simulation.nameOf(variable, variables, engine);
+    String p = Simulation.nameOf(parameter, parameters, engine);
+    for (IExpr rule : part(SENSITIVITIES)) {
+      if (rule.first().first().toString().equals(v) && rule.first().second().toString().equals(p)) {
+        return rule.second();
       }
     }
     return F.NIL;
@@ -179,6 +217,8 @@ public final class SimulationDataExpr extends ASTFunctionDataExpr {
       case "ParameterValues" -> part(PARAMETERS);
       case "Properties" -> F.mapRange(0, PROPERTIES.length, i -> F.stringx(PROPERTIES[i]));
       case "Samples" -> part(SAMPLES);
+      case "SensitivityNames" -> names(part(SENSITIVITIES));
+      case "SensitivityValues" -> part(SENSITIVITIES);
       case "SimulationInterval" -> interval();
       case "SimulationLength" -> engine
           .evaluate(F.Subtract(interval().arg2(), interval().arg1()));

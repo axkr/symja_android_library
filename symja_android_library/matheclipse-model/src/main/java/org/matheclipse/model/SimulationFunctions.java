@@ -24,20 +24,26 @@ final class SimulationFunctions {
   }
 
   /** The model of <code>SystemModel("name"), "name"</code>, or of a control system. */
-  private static SystemModel model(IExpr expr, EvalEngine engine) {
+  static SystemModel model(IExpr expr, EvalEngine engine) {
     if (expr.isAST(S.StateSpaceModel) || expr.isAST(S.TransferFunctionModel)) {
       return SystemModelFactory.fromControlSystem("ControlSystem", expr, engine).build();
     }
     return SystemModelFunctions.get(expr, engine);
   }
 
-  private static boolean isModel(IExpr expr) {
+  static boolean isModel(IExpr expr) {
     return expr.isString() || expr.isAST(S.SystemModel, 2) || expr.isAST(S.StateSpaceModel)
         || expr.isAST(S.TransferFunctionModel);
   }
 
+  /** Whether an argument is an end time or a range <code>{tmin, tmax}</code>. */
+  static boolean isRange(IExpr expr) {
+    return expr.isRealResult()
+        || expr.isList2() && expr.first().isRealResult() && expr.second().isRealResult();
+  }
+
   /** The arguments after the model. */
-  private static final class Arguments {
+  static final class Arguments {
     /** The variables, {@link F#NIL} if they aren't given. */
     IExpr variables = F.NIL;
     IExpr from = null;
@@ -200,7 +206,19 @@ final class SimulationFunctions {
   // ------------------------------------------------------------------------------ functions
 
   /** Simulate a model. {@link F#NIL} if there is no solution. */
-  private static @AllowNIL IExpr simulate(IAST ast, EvalEngine engine) {
+  static @AllowNIL IExpr simulate(IAST ast, EvalEngine engine) {
+    return simulate(ast, false, engine);
+  }
+
+  /**
+   * Simulate a model until the end of the time range or an event which terminates it. It is an
+   * error if the solution breaks off before. {@link F#NIL} if there is no solution.
+   */
+  static @AllowNIL IExpr simulateWhole(IAST ast, EvalEngine engine) {
+    return simulate(ast, true, engine);
+  }
+
+  private static @AllowNIL IExpr simulate(IAST ast, boolean isWhole, EvalEngine engine) {
     SystemModel model = model(ast.arg1(), engine);
     Arguments arguments = new Arguments(ast, 2);
     SystemModelRegistry registry = SystemModelRegistry.of(engine);
@@ -208,10 +226,13 @@ final class SimulationFunctions {
     for (Simulation.Settings settings : arguments.settings(model, engine)) {
       // the settings are written into the flat model
       FlatModel flat = new FlatModel(model, registry, engine);
-      IExpr result =
-          new Simulation(flat, settings, List.of(), engine).run(arguments.variables);
+      Simulation simulation = new Simulation(flat, settings, List.of(), engine);
+      IExpr result = simulation.run(arguments.variables);
       if (result.isNIL()) {
         return F.NIL;
+      }
+      if (isWhole) {
+        simulation.checkEnd(((SimulationDataExpr) result).interval());
       }
       results.append(result);
     }
@@ -291,11 +312,6 @@ final class SimulationFunctions {
           .parametric(ast.arg2());
     }
 
-    private static boolean isRange(IExpr expr) {
-      return expr.isRealResult() || expr.isList2() && expr.first().isRealResult()
-          && expr.second().isRealResult();
-    }
-
     @Override
     public int status() {
       return ImplementationStatus.PARTIAL_SUPPORT;
@@ -312,7 +328,9 @@ final class SimulationFunctions {
   /**
    * <code>SystemModelPlot(simulation, variables, {tmin, tmax}, options)</code>, where the first
    * argument may also be a list of simulations, a model, or a list of a model and the other
-   * arguments of <code>SystemModelSimulate</code>.
+   * arguments of <code>SystemModelSimulate</code>. The element <code>{v, p, d}</code> of the
+   * variables shows <code>v</code> and its bounds if the parameter <code>p</code> changes by the
+   * part <code>d</code>.
    */
   private static final class SystemModelPlot extends AbstractFunctionEvaluator {
     @Override
@@ -349,6 +367,14 @@ final class SimulationFunctions {
       return plot(simulations, variables, range, options, engine);
     }
 
+    private static IExpr value(SimulationDataExpr simulation, IExpr name, EvalEngine engine) {
+      IExpr function = simulation.value(name, engine);
+      if (function.isNIL()) {
+        throw new ArgumentTypeException("not a variable of the simulation: " + name);
+      }
+      return function;
+    }
+
     private static IExpr plot(IAST simulations, IExpr variables, @AllowNIL IExpr range,
         IASTAppendable options, EvalEngine engine) {
       IExpr t = FlatModel.newSymbol("t");
@@ -356,22 +382,34 @@ final class SimulationFunctions {
       IASTAppendable legends = F.ListAlloc();
       double from = Double.POSITIVE_INFINITY;
       double to = Double.NEGATIVE_INFINITY;
-      for (IExpr element : simulations) {
-        SimulationDataExpr simulation = (SimulationDataExpr) element;
+      for (IExpr object : simulations) {
+        SimulationDataExpr simulation = (SimulationDataExpr) object;
         IAST names = variables.equals(S.Automatic) ? simulation.plottedNames()
             : variables.equals(S.All)
                 ? (IAST) simulation.apply(F.unaryAST1(simulation, F.stringx("VariableNames")),
                     engine)
                 : variables.makeList();
-        for (IExpr name : names) {
-          IExpr function = simulation.value(name, engine);
-          if (function.isNIL()) {
-            throw new ArgumentTypeException("not a variable of the simulation: " + name);
-          }
+        for (IExpr element : names) {
+          boolean hasBounds = element.isList3() && element.last().isRealResult();
+          IExpr name = hasBounds ? element.first() : element;
+          IExpr function = value(simulation, name, engine);
           curves.append(F.unaryAST1(function, t));
           String label = name.toString();
+          if (hasBounds) {
+            IExpr parameter = value(simulation, element.second(), engine);
+            IExpr slope =
+                value(simulation, F.List(name, element.second()), engine);
+            IExpr change =
+                F.Times(element.last(), parameter, F.unaryAST1(slope, t));
+            curves.append(F.Plus(F.unaryAST1(function, t), change));
+            curves.append(F.Subtract(F.unaryAST1(function, t), change));
+            legends.append(F.stringx(label));
+            legends.append(F.stringx(label + " +"));
+            legends.append(F.stringx(label + " -"));
+            continue;
+          }
           legends.append(F.stringx(simulations.isAST1() ? label
-              : label + " (" + simulations.indexOf(element) + ")"));
+              : label + " (" + simulations.indexOf(object) + ")"));
         }
         from = Math.min(from, simulation.interval().arg1().evalf());
         to = Math.max(to, simulation.interval().arg2().evalf());
