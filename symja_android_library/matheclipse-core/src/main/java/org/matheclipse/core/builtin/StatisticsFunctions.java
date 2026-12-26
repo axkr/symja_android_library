@@ -1850,17 +1850,11 @@ public class StatisticsFunctions {
             result.append(x);
           }
         }
+        // the reciprocals of {1,-1} cancel: the mean is ComplexInfinity
         if (result.argSize() == 0) {
-          if (number.isZero()) {
-            return F.C0;
-          }
           return F.Times(F.ZZ(argSize), F.Power(number, F.CN1));
         }
         result.append(number);
-        IExpr temp = engine.evaluate(result);
-        if (temp.isZero()) {
-          return F.C0;
-        }
         return F.Times(F.ZZ(argSize), F.Power(result, F.CN1));
       }
       return F.NIL;

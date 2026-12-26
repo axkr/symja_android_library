@@ -146,6 +146,8 @@ public final class ClosedFormDistributions {
     java.util.function.Predicate<IExpr[]> momentsApply = p -> true;
     Template assumptions;
     Template pdf;
+    /** The density if the last parameter is the probability 1, or {@code null}. */
+    Template certainPdf;
     Template cdf;
     Template quantile;
     Template mean;
@@ -194,6 +196,12 @@ public final class ClosedFormDistributions {
 
     Formulas pdf(String s) {
       pdf = new Template(s);
+      return this;
+    }
+
+    /** The density if the last parameter is the probability 1: <code>pdf</code> has 0^0 there. */
+    Formulas certainPdf(String s) {
+      certainPdf = new Template(s);
       return this;
     }
 
@@ -344,7 +352,9 @@ public final class ClosedFormDistributions {
 
     @Override
     public @AllowNIL IExpr pdf(IAST dist, IExpr x, EvalEngine engine) {
-      return function(formulas.pdf, dist, x);
+      final boolean certain = formulas.certainPdf != null && dist.argSize() > 0
+          && dist.last().isOne();
+      return function(certain ? formulas.certainPdf : formulas.pdf, dist, x);
     }
 
     @Override
@@ -819,6 +829,7 @@ public final class ClosedFormDistributions {
   static Formulas negativeBinomial() {
     return new Formulas(2, 2).assumptions("#1>=0&&0<#2<=1")
         .pdf("Piecewise({{Binomial(x+#1-1,#1-1)*#2^#1*(1-#2)^x,x>=0}},0)")
+        .certainPdf("Piecewise({{#2,x==0}},0)")
         .cdf("Piecewise({{BetaRegularized(#2,#1,1+Floor(x)),x>=0}},0)")
         .mean("#1*(1-#2)/#2").variance("#1*(1-#2)/#2^2")
         .skewness("(2-#2)/Sqrt(#1*(1-#2))").generatingFunction("(#2/(1-(1-#2)*x))^#1");
@@ -828,6 +839,7 @@ public final class ClosedFormDistributions {
   static Formulas pascal() {
     return new Formulas(2, 2).assumptions("#1>0&&Element(#1,Integers)&&0<#2<=1")
         .pdf("Piecewise({{Binomial(x-1,#1-1)*#2^#1*(1-#2)^(x-#1),x>=#1}},0)")
+        .certainPdf("Piecewise({{#2,x==#1}},0)")
         .cdf("Piecewise({{BetaRegularized(#2,#1,1-#1+Floor(x)),x>=#1}},0)")
         .mean("#1/#2").variance("#1*(1-#2)/#2^2").skewness("(2-#2)/Sqrt(#1*(1-#2))")
         .generatingFunction("(#2*x/(1-(1-#2)*x))^#1");

@@ -847,6 +847,18 @@ public class StatisticsDiscreteDistributions {
 
 
   /**
+   * The density of a distribution with the single value <code>value</code>. The formulas with powers
+   * of a probability <code>0</code> or <code>1</code> have <code>0^0</code> there.
+   *
+   * @param value
+   * @param one the probability of <code>value</code>, an exact or a machine number <code>1</code>
+   */
+  private static IExpr pointMass(IExpr value, IExpr one) {
+    // Piecewise({{one, # == value}}, 0) &
+    return F.Function(F.Piecewise(F.list(F.list(one, F.Equal(F.Slot1, value))), F.C0));
+  }
+
+  /**
    *
    *
    * <pre>
@@ -1132,6 +1144,11 @@ public class StatisticsDiscreteDistributions {
                 : new org.hipparchus.distribution.discrete.BinomialDistribution(trials, p)
                     .probability(count));
           }
+        }
+        if ((m.isZero() || m.isOne()) && !n.isNegativeResult()) {
+          return callFunction(m.isZero() //
+              ? pointMass(F.C0, F.Subtract(F.C1, m))
+              : pointMass(n, m), k);
         }
         //
         IExpr function =
@@ -1568,6 +1585,9 @@ public class StatisticsDiscreteDistributions {
     public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
       if (dist.isAST1()) {
         IExpr n = dist.arg1();
+        if (n.isOne()) {
+          return callFunction(pointMass(F.C0, n), k);
+        }
         //
         IExpr function =
             // [$ (Piecewise({{(1 - n)^#*n, # >= 0}}, 0)) & $]

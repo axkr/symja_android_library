@@ -2,6 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntFunction;
 import java.util.function.IntUnaryOperator;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
@@ -568,6 +569,29 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
     /** The index of a cell in the grid, or <code>-1</code> for a cell of the background. */
     static int index(int i, int size, boolean isCyclic) {
       return isCyclic ? Math.floorMod(i, size) : i >= 0 && i < size ? i : -1;
+    }
+
+    /**
+     * The rows <code>minY..maxY</code> and columns <code>minX..maxX</code> of a grid with
+     * <code>gridY</code> rows and <code>gridX</code> columns.
+     *
+     * @param cell the value of the cell at an index <code>y * gridX + x</code> of the grid
+     * @param background the value of the cells outside of a grid which isn't cyclic
+     */
+    static IAST matrix(int minY, int maxY, int gridY, int minX, int maxX, int gridX,
+        boolean isCyclic, IntFunction<IExpr> cell, IExpr background, EvalEngine engine) {
+      final IASTAppendable matrix = F.ListAlloc(Math.max(0, maxY - minY + 1));
+      for (int y = minY; y <= maxY; y++) {
+        engine.checkTimeLimit();
+        final int iy = index(y, gridY, isCyclic);
+        final IASTAppendable row = F.ListAlloc(Math.max(0, maxX - minX + 1));
+        for (int x = minX; x <= maxX; x++) {
+          final int ix = index(x, gridX, isCyclic);
+          row.append(iy < 0 || ix < 0 ? background : cell.apply(iy * gridX + ix));
+        }
+        matrix.append(row);
+      }
+      return matrix;
     }
   }
 
@@ -1662,19 +1686,9 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
       if (hIdx >= 0 && hIdx < history.size()) {
         int[] state = history.get(hIdx);
         int b = bgHistory.get(hIdx);
-        IASTAppendable matrix = F.ListAlloc(Math.max(0, maxY - minY + 1));
         // CPD-ON
-        for (int y = minY; y <= maxY; y++) {
-          engine.checkTimeLimit();
-          final int iy = Offsets.index(y, gridY, isCyclic);
-          IASTAppendable row = F.ListAlloc(Math.max(0, maxX - minX + 1));
-          for (int x = minX; x <= maxX; x++) {
-            final int ix = Offsets.index(x, gridX, isCyclic);
-            row.append(F.ZZ(iy < 0 || ix < 0 ? b : state[iy * gridX + ix]));
-          }
-          matrix.append(row);
-        }
-        resultList.append(matrix);
+        resultList.append(Offsets.matrix(minY, maxY, gridY, minX, maxX, gridX, isCyclic,
+            i -> F.ZZ(state[i]), F.ZZ(b), engine));
       }
     }
 
@@ -2552,18 +2566,8 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
       if (tIdx >= 0 && tIdx < history.size()) {
         IExpr[] state = history.get(tIdx);
         IExpr b = bgHistory.get(tIdx);
-        IASTAppendable matrix = F.ListAlloc(Math.max(0, maxY - minY + 1));
-        for (int y = minY; y <= maxY; y++) {
-          engine.checkTimeLimit();
-          final int iy = Offsets.index(y, gridY, isCyclic);
-          IASTAppendable row = F.ListAlloc(Math.max(0, maxX - minX + 1));
-          for (int x = minX; x <= maxX; x++) {
-            final int ix = Offsets.index(x, gridX, isCyclic);
-            row.append(iy < 0 || ix < 0 ? b : state[iy * gridX + ix]);
-          }
-          matrix.append(row);
-        }
-        resultList.append(matrix);
+        resultList.append(Offsets.matrix(minY, maxY, gridY, minX, maxX, gridX, isCyclic,
+            i -> state[i], b, engine));
       }
     }
 

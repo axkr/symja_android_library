@@ -618,11 +618,22 @@ public class PiecewiseFunctions {
           }
           return F.NIL;
         }
+        final IExpr first = arg1;
         arg1 = temp;
         for (int i = 2; i < size; i++) {
           IExpr expr = engine.evaluate(ast.get(i));
-          if (expr.equals(arg1)) {
+          if (expr.equals(first) || expr.equals(arg1)) {
             continue;
+          }
+          if (isExactNumeric(first) && isExactNumeric(expr)) {
+            // exact numbers differ by however little: KroneckerDelta(10^20, 10^20+1) is 0
+            final IExpr isEqual = engine.evaluate(F.Equal(first, expr));
+            if (isEqual.isFalse()) {
+              return F.C0;
+            }
+            if (isEqual.isTrue()) {
+              continue;
+            }
           }
           if (isNumberArray(arg1) && isNumberArray(expr)) {
             // arrays of numbers: different shapes or a differing entry give 0
@@ -669,6 +680,10 @@ public class PiecewiseFunctions {
         return false;
       }
       return engine.evaluate(F.Equal(a, b)).isFalse();
+    }
+
+    private static boolean isExactNumeric(IExpr expr) {
+      return expr.isNumericFunction(true) && expr.isFree(x -> x.isInexactNumber(), false);
     }
 
     private static boolean isNumericQuantity(IExpr expr) {

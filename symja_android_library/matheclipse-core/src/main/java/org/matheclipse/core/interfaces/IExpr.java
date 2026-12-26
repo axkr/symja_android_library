@@ -1500,7 +1500,11 @@ public interface IExpr
     IExpr difference = engine.evaluate(F.Subtract(arg1, arg2));
     if (difference.isNumber()) {
       if (((INumber) difference).isZero(Config.DEFAULT_EQUALS_TOLERANCE)) {// Config.SPECIAL_FUNCTIONS_TOLERANCE))
-        return IExpr.COMPARE_TERNARY.TRUE;
+        // the exact difference may be a tiny number: I*Pi == I*Pi+10^-20 is False
+        final IExpr exactDifference = engine.evaluate(F.Subtract(this, that));
+        return exactDifference.isExactNumber() && !exactDifference.isZero()
+            ? IExpr.COMPARE_TERNARY.FALSE
+            : IExpr.COMPARE_TERNARY.TRUE;
       }
       return IExpr.COMPARE_TERNARY.FALSE;
     }

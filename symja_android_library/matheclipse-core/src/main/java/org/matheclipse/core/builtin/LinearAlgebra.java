@@ -9897,6 +9897,13 @@ public final class LinearAlgebra {
           }
           return machineValues;
         }
+        IAST columnNorms = scatteredSingularValues(normal, engine);
+        if (columnNorms.isPresent()) {
+          columnNorms = dropSmallValues(columnNorms, tolerance, engine);
+          return ast.isAST2()
+              ? takeValues(ast, columnNorms, Math.min(dim[0], dim[1]), F.C0, engine)
+              : columnNorms;
+        }
         // the eigenvalues of a large exact product take too long or lose the small singular values
         // to rounding
         IExpr singularValueList = Math.min(dim[0], dim[1]) > MAX_EXACT_EIGENVALUES ? F.NIL
@@ -10080,6 +10087,48 @@ public final class LinearAlgebra {
         }
       }
       return result;
+    }
+
+    /**
+     * The exact non-zero singular values of a matrix of rational numbers with at most one non-zero
+     * entry in every row, or at most one in every column, such as a diagonal matrix or a
+     * permutation matrix of any size: the columns (rows) are orthogonal, and their norms are the
+     * singular values.
+     *
+     * @return {@link F#NIL} if the matrix has other entries or another structure
+     */
+    private static @AllowNIL IAST scatteredSingularValues(IAST matrix, EvalEngine engine) {
+      final int rows = matrix.argSize();
+      final int columns = matrix.first().argSize();
+      final IRational[] rowSums = new IRational[rows];
+      final IRational[] columnSums = new IRational[columns];
+      boolean singleInRows = true;
+      boolean singleInColumns = true;
+      for (int i = 0; i < rows; i++) {
+        engine.checkTimeLimit();
+        final IAST row = (IAST) matrix.get(i + 1);
+        for (int j = 0; j < columns; j++) {
+          final IExpr x = row.get(j + 1);
+          if (!x.isRational()) {
+            return F.NIL;
+          }
+          if (x.isZero()) {
+            continue;
+          }
+          singleInRows &= rowSums[i] == null;
+          singleInColumns &= columnSums[j] == null;
+          if (!singleInRows && !singleInColumns) {
+            return F.NIL;
+          }
+          final IRational square = ((IRational) x).multiply((IRational) x);
+          rowSums[i] = rowSums[i] == null ? square : rowSums[i].add(square);
+          columnSums[j] = columnSums[j] == null ? square : columnSums[j].add(square);
+        }
+      }
+      final IRational[] squares = Arrays.stream(singleInRows ? columnSums : rowSums)
+          .filter(java.util.Objects::nonNull).toArray(IRational[]::new);
+      Arrays.sort(squares, java.util.Comparator.reverseOrder());
+      return F.mapRange(0, squares.length, i -> engine.evaluate(F.Sqrt(squares[i])));
     }
 
     /** The largest number of columns of {@link #rationalSingularValues(IAST, EvalEngine)}. */

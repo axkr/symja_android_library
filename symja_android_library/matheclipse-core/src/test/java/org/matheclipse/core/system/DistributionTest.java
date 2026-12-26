@@ -926,6 +926,28 @@ public class DistributionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testDiscreteDistributionsWithCertainOutcome() {
+    check("Table(PDF(BinomialDistribution(3,p),k),{p,{0,1}},{k,-1,4})", //
+        "{{0,1,0,0,0,0},{0,0,0,0,1,0}}");
+    check("PDF(BinomialDistribution(n,1),k)", //
+        "Piecewise({{1,k==n}},0)");
+    check("Table(PDF(d,k),{d,{GeometricDistribution(1),NegativeBinomialDistribution(3,1),"
+        + "PascalDistribution(2,1)}},{k,0,3})", //
+        "{{1,0,0,0},{1,0,0,0},{0,0,1,0}}");
+    check("Probability(k==0,Distributed(k,BinomialDistribution(5,0)))", //
+        "1");
+    check("{PDF(NegativeBinomialDistribution(3,1.0),0),PDF(GeometricDistribution(1.0),0),"
+        + "PDF(BinomialDistribution(5,0.0),0)}", //
+        "{1.0,1.0,1.0}");
+    // no value for a negative number of trials
+    check("{PDF(BinomialDistribution(-2,1),-2),PDF(BinomialDistribution(-2,0),0),"
+        + "PDF(BinomialDistribution(0,1),0),PDF(BinomialDistribution(0,0),0)}", //
+        "{0,0,1,1}");
+    check("PDF(BinomialDistribution(2,1/2),1)", //
+        "1/2");
+  }
+
+  @Test
   public void testNormalDistribution() {
     // message: NormalDistribution: Parameter 0 at position 2 in NormalDistribution(m,0) is expected
     // to be positive.

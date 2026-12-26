@@ -7282,6 +7282,28 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testDiscriminantOfMultipleRoot() {
+    // the terms with sums as coefficients cancel
+    check("Discriminant(Expand((a*x+3)^2*(x+1)),x)", //
+        "0");
+    check("Discriminant((x+a)^2*(x+b),x)", //
+        "0");
+    check("Discriminant((x+a)^2*(x+b)^2*(x+c),x)", //
+        "0");
+    check("Expand(Discriminant((a*x+b)*(c*x+d),x)-(a*d-b*c)^2)", //
+        "0");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testDiscriminantZeroTestTimeLimit() {
+    // the test for zero is limited in time
+    check("TimeConstrained(Head(Discriminant((x-Sqrt(a))^2*(x-Sqrt(b))^2*(x-c^(1/3)),x)),4)"
+        + "=!=$Aborted", //
+        "True");
+  }
+
+  @Test
   public void testDiscriminant() {
     // github #122
     check("Discriminant((2*x^5)-(19*x^4)+(58*x^3)-(67*x^2)+(56*x)-48,x)", //
@@ -26504,6 +26526,19 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testHarmonicMeanOfCancellingReciprocals() {
+    // Power: Infinite expression 1/0 encountered.
+    check("HarmonicMean({1,-1})", //
+        "ComplexInfinity");
+    check("HarmonicMean({2,3,-6/5})", //
+        "ComplexInfinity");
+    check("HarmonicMean({x,-x})", //
+        "ComplexInfinity");
+    check("{HarmonicMean({0,1}),HarmonicMean({1,-2})}", //
+        "{0,4}");
+  }
+
+  @Test
   public void testHarmonicMean() {
     checkNumeric("(1.01646-I*1.0)^(-1)", //
         "0.4999333728092652+I*0.49183772387429436");
@@ -28745,6 +28780,32 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "0.000438682");
     check("KolmogorovSmirnovTest(data1, data2, \"TestData\")", //
         "{0.46,0.000438682}");
+  }
+
+  @Test
+  public void testEqualExactComplexNumbers() {
+    check("{I*Pi==I*Pi+10^-20,Pi+I==Pi+I+10^-20*I,I*Pi==I*(Pi+10^-20)}", //
+        "{False,False,False}");
+    check("{I*Pi!=I*Pi+10^-20,E^(I*Pi/5)+10^-30==E^(I*Pi/5)}", //
+        "{True,False}");
+    check("{(1+I*Sqrt(2))^2==-1+2*I*Sqrt(2),E^(I*Pi/4)==(1+I)/Sqrt(2),(-1)^(1/3)==1/2+I*Sqrt(3)/2}", //
+        "{True,True,True}");
+  }
+
+  @Test
+  public void testKroneckerDeltaExactNumbers() {
+    // exact numbers aren't compared with the tolerance of machine numbers
+    check("{KroneckerDelta(10^20,10^20+1),KroneckerDelta(10^20,10^20)}", //
+        "{0,1}");
+    check("{KroneckerDelta(1/3,1/3+10^-30),KroneckerDelta(2^60+I,2^60+1+I)}", //
+        "{0,0}");
+    check("{KroneckerDelta(Sqrt(2),Sqrt(2)+10^-20),KroneckerDelta(I*Pi,I*Pi+10^-20)}", //
+        "{0,0}");
+    check("KroneckerDelta(Sqrt(2)+Sqrt(3),Sqrt(5+2*Sqrt(6)))", //
+        "1");
+    // a machine number among them keeps the tolerance
+    check("{KroneckerDelta(0.1+0.2,3/10),KroneckerDelta(10^17,1.0*10^17)}", //
+        "{1,1}");
   }
 
   @Test

@@ -4047,6 +4047,25 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSingularValueListOfLargeDiagonalMatrix() {
+    // orthogonal columns with one non-zero entry have exact singular values for every size
+    check("SingularValueList(IdentityMatrix(13))", //
+        "{1,1,1,1,1,1,1,1,1,1,1,1,1}");
+    check("{Norm(IdentityMatrix(40)),Norm(DiagonalMatrix(Range(-20,3)))}", //
+        "{1,20}");
+    check("SingularValueList(DiagonalMatrix(Range(14)/3),2)", //
+        "{14/3,13/3}");
+    check("Norm(Join(IdentityMatrix(13),2*Reverse(IdentityMatrix(13))))", //
+        "Sqrt(5)");
+    check("SingularValueList(Transpose(Join(IdentityMatrix(13),2*IdentityMatrix(13))),1)", //
+        "{Sqrt(5)}");
+    check("SingularValueList(DiagonalMatrix({0,1/2,0,-3}))", //
+        "{3,1/2}");
+    check("Norm(N(IdentityMatrix(13)))", //
+        "1.0");
+  }
+
+  @Test
   public void testSingularValueList() {
     // check("m1 = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}, {7.0, 8.0, 9.0}, {10.0, 11.0, 12.0}};", //
     // "");

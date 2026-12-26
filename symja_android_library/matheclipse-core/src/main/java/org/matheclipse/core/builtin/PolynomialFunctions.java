@@ -2214,6 +2214,9 @@ public class PolynomialFunctions {
 
     private final ISymbol[] vars = {F.a, F.b, F.c, F.d, F.e, F.f};
 
+    /** The time for testing if a symbolic discriminant is zero. */
+    private static final long ZERO_MILLIS = 1000L;
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
@@ -2263,7 +2266,15 @@ public class PolynomialFunctions {
           if (modulus.isInteger() && !modulus.isZero()) {
             return engine.evaluate(F.PolynomialMod(result, modulus));
           }
-          return result;
+          final IExpr discriminant = engine.evaluate(result);
+          if (!discriminant.isNumber() && TimeLimits.callOrNil(engine,
+              () -> discriminant.isPossibleZero(true) ? engine.evaluate(F.ExpandAll(discriminant))
+                  : F.NIL,
+              ZERO_MILLIS).isZero()) {
+            // a multiple root: the terms with composite coefficients cancel
+            return F.C0;
+          }
+          return discriminant;
         }
         return F.NIL;
       } catch (RuntimeException rex) {
