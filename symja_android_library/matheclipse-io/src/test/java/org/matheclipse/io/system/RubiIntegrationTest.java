@@ -693,7 +693,7 @@ public class RubiIntegrationTest extends AbstractTestCase {
         "(Sqrt(Pi/2)*FresnelS(Sqrt(b)*Sqrt(2/Pi)*x))/Sqrt(b)");
 
     check("Integrate(Sin(x)/Sqrt(x),x)", //
-        "2*Sqrt(Pi/2)*FresnelS(Sqrt(2/Pi)*Sqrt(x))");
+        "Sqrt(2*Pi)*FresnelS(Sqrt(2/Pi)*Sqrt(x))");
   }
 
   @Test
