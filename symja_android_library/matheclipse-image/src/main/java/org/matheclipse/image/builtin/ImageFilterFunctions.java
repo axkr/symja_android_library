@@ -2,7 +2,9 @@ package org.matheclipse.image.builtin;
 
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.FilterFunctions;
+import org.matheclipse.core.builtin.LocalFilterFunctions;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
@@ -36,13 +38,16 @@ import org.matheclipse.image.expression.data.ImageOptions;
  * <ul>
  * <li>linear: <code>GaussianFilter</code>, <code>ImageConvolve</code>, <code>ImageCorrelate</code>,
  * <code>DerivativeFilter</code>, <code>GradientFilter</code>,
+ * <code>LaplacianGaussianFilter</code>, <code>GradientOrientationFilter</code>,
  * <li>of the block around a pixel: <code>MeanFilter</code>, <code>GeometricMeanFilter</code>,
  * <code>MedianFilter</code>,
- * <code>MinFilter</code>, <code>MaxFilter</code>,
+ * <code>MinFilter</code>, <code>MaxFilter</code>, <code>RangeFilter</code>,
+ * <code>EntropyFilter</code>, <code>BilateralFilter</code>, <code>MeanShiftFilter</code>,
  * <li>morphological: <code>Dilation</code>, <code>Erosion</code>, <code>Opening</code>,
- * <code>Closing</code>, <code>MorphologicalComponents</code>, <code>MorphologicalGraph</code>,
- * <code>WatershedComponents</code>,
- * <code>DistanceTransform</code>.
+ * <code>Closing</code>, <code>TopHatTransform</code>, <code>BottomHatTransform</code>,
+ * <code>MorphologicalComponents</code>, <code>MorphologicalGraph</code>,
+ * <code>WatershedComponents</code>, <code>DistanceTransform</code>,
+ * <code>SkeletonTransform</code>.
  * </ul>
  *
  * <p>
@@ -71,6 +76,12 @@ public class ImageFilterFunctions {
       install(S.MaxFilter, new RankFilter(RankFilter.MAX));
       install(S.CommonestFilter, new CommonestFilter());
       install(S.TotalVariationFilter, new TotalVariationFilter());
+      install(S.RangeFilter, new BlockFilter(false));
+      install(S.EntropyFilter, new BlockFilter(true));
+      install(S.BilateralFilter, new JointFilter(false));
+      install(S.MeanShiftFilter, new JointFilter(true));
+      install(S.LaplacianGaussianFilter, new LaplacianGaussianFilter());
+      install(S.GradientOrientationFilter, new GradientOrientationFilter());
       S.ImageConvolve.setEvaluator(new ImageConvolve(true));
       S.ImageCorrelate.setEvaluator(new ImageConvolve(false));
       S.DerivativeFilter.setEvaluator(new DerivativeFilter());
@@ -79,6 +90,8 @@ public class ImageFilterFunctions {
       S.Erosion.setEvaluator(new Morphology(false, false));
       S.Opening.setEvaluator(new Morphology(false, true));
       S.Closing.setEvaluator(new Morphology(true, true));
+      S.TopHatTransform.setEvaluator(new HatTransform(true));
+      S.BottomHatTransform.setEvaluator(new HatTransform(false));
       S.CrossingDetect.setEvaluator(new CrossingDetect());
       S.MorphologicalComponents.setEvaluator(new MorphologicalComponents());
       S.MorphologicalEulerNumber.setEvaluator(new MorphologicalEulerNumber());
@@ -87,10 +100,9 @@ public class ImageFilterFunctions {
       S.WatershedComponents.setEvaluator(new WatershedComponents());
       S.MorphologicalGraph.setEvaluator(new MorphologicalGraph());
       S.Thinning.setEvaluator(new ThinningFilter());
-      S.ComponentMeasurements.setEvaluator(new ComponentMeasurements());
-      S.DeleteSmallComponents.setEvaluator(new DeleteSmallComponents());
       S.MorphologicalBinarize.setEvaluator(new MorphologicalBinarize());
       S.DistanceTransform.setEvaluator(new DistanceTransform());
+      S.SkeletonTransform.setEvaluator(new SkeletonTransform());
       S.Inpaint.setEvaluator(new Inpaint());
       S.ImageEffect.setEvaluator(new ImageEffect());
       S.ImageDeconvolve.setEvaluator(new ImageDeconvolve());
@@ -919,6 +931,186 @@ public class ImageFilterFunctions {
   }
 
   /**
+   * <code>RangeFilter(image, r)</code>, the difference of the largest and the smallest sample, and
+   * <code>EntropyFilter(image, r)</code>, the entropy <code>-Sum(p*Log(p))</code> of the shares
+   * <code>p</code> of the different samples, of the part of the <code>(2r+1) x (2r+1)</code> block
+   * which lies inside of the image. <code>{rows, columns}</code> gives the block two radii.
+   */
+  private static class BlockFilter extends ImageFilter {
+    private final boolean entropy;
+
+    BlockFilter(boolean entropy) {
+      this.entropy = entropy;
+    }
+
+    @Override
+    double[][] filter(double[][] channel, IAST ast, EvalEngine engine) {
+      final int[] radii = LocalFilterFunctions.blockRadii(ast.arg2());
+      if (radii == null) {
+        return null;
+      }
+      final int height = channel.length;
+      final int width = channel[0].length;
+      double[][] result = new double[height][width];
+      for (int y = 0; y < height; y++) {
+        final int firstRow = Math.max(0, y - radii[0]);
+        final int lastRow = (int) Math.min(height - 1L, (long) y + radii[0]);
+        for (int x = 0; x < width; x++) {
+          engine.checkTimeLimit();
+          final int firstColumn = Math.max(0, x - radii[1]);
+          final int columns = (int) Math.min(width - 1L, (long) x + radii[1]) - firstColumn + 1;
+          final double[] block = new double[(lastRow - firstRow + 1) * columns];
+          for (int row = firstRow; row <= lastRow; row++) {
+            System.arraycopy(channel[row], firstColumn, block, (row - firstRow) * columns, columns);
+          }
+          Arrays.sort(block);
+          result[y][x] = entropy ? entropy(block) : block[block.length - 1] - block[0];
+        }
+      }
+      return result;
+    }
+
+    /** The entropy of the sorted samples. */
+    private static double entropy(double[] sorted) {
+      double sum = 0.0;
+      int first = 0;
+      for (int i = 1; i <= sorted.length; i++) {
+        if (i == sorted.length || sorted[i] != sorted[first]) {
+          double share = (double) (i - first) / sorted.length;
+          sum -= share * Math.log(share);
+          first = i;
+        }
+      }
+      // not -0.0 for equal samples
+      return sum + 0.0;
+    }
+
+    @Override
+    double[][][] filter3D(double[][][] volume, IAST ast, EvalEngine engine) {
+      int radius = ast.arg2().toIntDefault();
+      if (entropy || radius < 0) {
+        return null;
+      }
+      double[][][] result = Volumes.block(volume, radius, Volumes.MAX);
+      double[][][] smallest = Volumes.block(volume, radius, Volumes.MIN);
+      for (int z = 0; z < result.length; z++) {
+        for (int y = 0; y < result[z].length; y++) {
+          for (int x = 0; x < result[z][y].length; x++) {
+            result[z][y][x] -= smallest[z][y][x];
+          }
+        }
+      }
+      return result;
+    }
+
+    @Override
+    boolean keepsType() {
+      return !entropy;
+    }
+  }
+
+  /** A filter which needs all channels of an image at once. */
+  private abstract static class ChannelsFilter extends ImageFilter {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!(ast.arg1() instanceof ImageExpr)) {
+        return ast.arg1() instanceof Image3DExpr ? F.NIL : listEvaluator.evaluate(ast, engine);
+      }
+      ImageExpr image = (ImageExpr) ast.arg1();
+      Raster raster = image.raster();
+      if (raster == null) {
+        return F.NIL;
+      }
+      double[][][] result =
+          filter(raster.toChannels(), raster.colorChannels(), ast, engine);
+      if (result == null) {
+        return F.NIL;
+      }
+      return keepsType() ? toImage(result, image.getOptions(), image.sampleType())
+          : toImage(result, ImageOptions.DEFAULT);
+    }
+
+    /**
+     * @param colorChannels the number of channels in front of an alpha channel
+     * @return <code>null</code> if the arguments behind the image aren't valid
+     */
+    abstract double[][][] filter(double[][][] channels, int colorChannels, IAST ast,
+        EvalEngine engine);
+
+    @Override
+    double[][] filter(double[][] channel, IAST ast, EvalEngine engine) {
+      return null;
+    }
+  }
+
+  /**
+   * <code>BilateralFilter(image, sigma, mu)</code> and <code>MeanShiftFilter(image, r, d)</code>,
+   * see {@link LocalFilterFunctions}. The difference of two pixels is the Euclidean distance of
+   * their colors, and the image keeps its type.
+   */
+  private static class JointFilter extends ChannelsFilter {
+    private final boolean meanShift;
+
+    JointFilter(boolean meanShift) {
+      this.meanShift = meanShift;
+    }
+
+    @Override
+    double[][][] filter(double[][][] channels, int colorChannels, IAST ast, EvalEngine engine) {
+      return meanShift ? LocalFilterFunctions.meanShift(channels, colorChannels, ast, engine)
+          : LocalFilterFunctions.bilateral(channels, colorChannels, ast, engine);
+    }
+
+    @Override
+    boolean keepsType() {
+      return true;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_3_3;
+    }
+  }
+
+  /**
+   * <code>LaplacianGaussianFilter(image, r)</code> and
+   * <code>LaplacianGaussianFilter(image, {r, sigma})</code> of each channel, see
+   * {@link LocalFilterFunctions#laplacianGaussian}.
+   */
+  private static class LaplacianGaussianFilter extends ChannelsFilter {
+
+    @Override
+    double[][][] filter(double[][][] channels, int colorChannels, IAST ast, EvalEngine engine) {
+      double[] spec = LocalFilterFunctions.derivativeRange(ast, engine);
+      if (spec == null) {
+        return null;
+      }
+      for (int c = 0; c < channels.length; c++) {
+        channels[c] = LocalFilterFunctions.laplacianGaussian(channels[c], (int) spec[0], spec[1],
+            false, engine);
+      }
+      return channels;
+    }
+  }
+
+  /**
+   * <code>GradientOrientationFilter(image, r)</code> and
+   * <code>GradientOrientationFilter(image, {r, sigma})</code>: one channel with the angles of
+   * {@link LocalFilterFunctions#gradientOrientation} for the sum of the color channels.
+   */
+  private static class GradientOrientationFilter extends ChannelsFilter {
+
+    @Override
+    double[][][] filter(double[][][] channels, int colorChannels, IAST ast, EvalEngine engine) {
+      double[] spec = LocalFilterFunctions.derivativeRange(ast, engine);
+      return spec == null ? null
+          : new double[][][] {LocalFilterFunctions.gradientOrientation(
+              Arrays.copyOf(channels, colorChannels), (int) spec[0], spec[1], engine)};
+    }
+  }
+
+  /**
    * <code>ImageConvolve(image, kernel)</code> and <code>ImageCorrelate(image, kernel)</code>. The
    * convolution reflects the kernel, the correlation doesn't. The correlation centres a kernel of
    * <code>k</code> elements on its element <code>Floor(k/2)</code> (counted from 0), and the
@@ -1064,6 +1256,7 @@ public class ImageFilterFunctions {
       if (both) {
         result = apply(result, element, !dilateFirst, padding);
       }
+      finish(channel, result);
       boolean exact = array.isList() && array.isFree(x -> x.isNumber() && !x.isInteger(), true)
           && (Double.isNaN(padding) || padding == Math.rint(padding));
       final double[][] values = result;
@@ -1079,12 +1272,30 @@ public class ImageFilterFunctions {
         return null;
       }
       double[][] result = apply(channel, element, dilateFirst, Double.NaN);
-      return both ? apply(result, element, !dilateFirst, Double.NaN) : result;
+      if (both) {
+        result = apply(result, element, !dilateFirst, Double.NaN);
+      }
+      finish(channel, result);
+      return result;
+    }
+
+    /** Change the result of the operations on <code>channel</code> in place. */
+    void finish(double[][] channel, double[][] result) {
+      // the opening, closing, dilation or erosion itself
     }
 
     @Override
     double[][][] filter3D(double[][][] volume, IAST ast, EvalEngine engine) {
-      IExpr spec = ast.arg2();
+      double[][][] result = operate(volume, ast.arg2());
+      if (result != null) {
+        for (int z = 0; z < volume.length; z++) {
+          finish(volume[z], result[z]);
+        }
+      }
+      return result;
+    }
+
+    private double[][][] operate(double[][][] volume, IExpr spec) {
       if (!spec.isList()) {
         // the cube of 2r+1 voxels
         int radius = spec.toIntDefault();
@@ -1212,6 +1423,29 @@ public class ImageFilterFunctions {
     @Override
     public void setUp(final org.matheclipse.core.interfaces.ISymbol newSymbol) {
       setOptions(newSymbol, F.list(F.Rule(S.Padding, S.Automatic)));
+    }
+  }
+
+  /**
+   * <code>TopHatTransform(image, element)</code>, the image less its opening, and
+   * <code>BottomHatTransform(image, element)</code>, the closing of the image less the image: what
+   * is brighter or darker than its surroundings and smaller than the structuring element.
+   */
+  private static class HatTransform extends Morphology {
+    private final boolean top;
+
+    HatTransform(boolean top) {
+      super(!top, true);
+      this.top = top;
+    }
+
+    @Override
+    void finish(double[][] channel, double[][] result) {
+      for (int y = 0; y < result.length; y++) {
+        for (int x = 0; x < result[y].length; x++) {
+          result[y][x] = top ? channel[y][x] - result[y][x] : result[y][x] - channel[y][x];
+        }
+      }
     }
   }
 
@@ -1488,27 +1722,14 @@ public class ImageFilterFunctions {
       if (channels == null) {
         return F.NIL;
       }
-      // the discrete Gaussian of radius r+1, whose central difference is the derivative kernel
-      double[] wide = FilterFunctions.gaussianKernel(radius + 1, radius / 2.0, engine);
-      double[] derivative = new double[2 * radius + 1];
-      double scale = 0.0;
-      for (int k = 1; k <= radius; k++) {
-        double weight = (wide[radius + 1 + k - 1] - wide[radius + 1 + k + 1]) / 2.0;
-        derivative[radius + k] = weight;
-        derivative[radius - k] = -weight;
-        scale += 2.0 * k * weight;
-      }
-      for (int i = 0; i < derivative.length; i++) {
-        // a ramp of slope 1 has the derivative 1
-        derivative[i] /= scale;
-      }
-      double[] smooth = FilterFunctions.gaussianKernel(radius, radius / 2.0, engine);
       final int height = channels[0].length;
       final int width = channels[0][0].length;
       double[][] magnitude = new double[height][width];
       for (double[][] channel : channels) {
-        double[][] dx = correlate(correlate(channel, derivative, false), smooth, true);
-        double[][] dy = correlate(correlate(channel, derivative, true), smooth, false);
+        double[][][] gradient =
+            LocalFilterFunctions.gaussianGradient(channel, radius, radius / 2.0, engine);
+        double[][] dx = gradient[0];
+        double[][] dy = gradient[1];
         for (int y = 0; y < height; y++) {
           for (int x = 0; x < width; x++) {
             magnitude[y][x] += dx[y][x] * dx[y][x] + dy[y][x] * dy[y][x];
@@ -1521,26 +1742,6 @@ public class ImageFilterFunctions {
         }
       }
       return toImage(new double[][][] {magnitude}, ImageOptions.DEFAULT);
-    }
-
-    /** Correlate the rows, or the columns, with the kernel; "Fixed" padding. */
-    private static double[][] correlate(double[][] data, double[] kernel, boolean columns) {
-      final int height = data.length;
-      final int width = data[0].length;
-      final int radius = kernel.length / 2;
-      double[][] result = new double[height][width];
-      for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x++) {
-          double sum = 0.0;
-          for (int k = -radius; k <= radius; k++) {
-            sum += kernel[k + radius] * (columns //
-                ? data[Math.min(height - 1, Math.max(0, y + k))][x]
-                : data[y][Math.min(width - 1, Math.max(0, x + k))]);
-          }
-          result[y][x] = sum;
-        }
-      }
-      return result;
     }
 
     @Override
@@ -1560,7 +1761,7 @@ public class ImageFilterFunctions {
    *
    * @return <code>null</code> if <code>arg</code> is neither an image nor a matrix of numbers
    */
-  private static boolean[][] foreground(IExpr arg, double threshold, EvalEngine engine) {
+  static boolean[][] foreground(IExpr arg, double threshold, EvalEngine engine) {
     double[][][] channels =
         arg instanceof ImageExpr ? channels((ImageExpr) arg, engine) : channels(arg);
     if (channels == null) {
@@ -2168,7 +2369,7 @@ public class ImageFilterFunctions {
    * their faces, and also through their edges and corners if <code>cornerNeighbors</code> is set:
    * 26 neighbours in three and 8 in two dimensions, otherwise 6 and 4.
    */
-  private static int[][][] labels(boolean[][][] foreground, boolean cornerNeighbors) {
+  static int[][][] labels(boolean[][][] foreground, boolean cornerNeighbors) {
     final int depth = foreground.length;
     final int height = foreground[0].length;
     final int width = foreground[0][0].length;
@@ -2218,7 +2419,7 @@ public class ImageFilterFunctions {
    *
    * @return <code>null</code> if <code>arg</code> is neither
    */
-  private static boolean[][][] foreground3D(IExpr arg, double threshold) {
+  static boolean[][][] foreground3D(IExpr arg, double threshold) {
     if (arg instanceof Image3DExpr) {
       double[][][][] samples = ((Image3DExpr) arg).samples();
       if (samples == null || samples.length == 0 || samples[0].length == 0
@@ -2293,103 +2494,6 @@ public class ImageFilterFunctions {
       result.append(F.matrix((i, j) -> F.ZZ(matrix[i][j]), slice.length, slice[0].length));
     }
     return result;
-  }
-
-  /**
-   * <code>DeleteSmallComponents(image)</code> - the image with its small components set to black:
-   * those smaller than the mean size of its components, or
-   * <code>DeleteSmallComponents(image, n)</code> those of at most <code>n</code> pixels.
-   * <code>DeleteSmallComponents(labels, n)</code> sets the small components of a matrix of integer
-   * labels to <code>0</code>; without <code>n</code> it stays as it is.
-   */
-  private static class DeleteSmallComponents extends AbstractEvaluator {
-
-    @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr rasterized = ImagePropertyFunctions.withRasterizedGraphics(ast, 1, engine);
-      if (rasterized.isPresent()) {
-        return rasterized;
-      }
-      int limit = -1;
-      if (ast.argSize() >= 2) {
-        limit = ast.arg2().toIntDefault();
-        if (limit < 0) {
-          return F.NIL;
-        }
-      }
-      if (!(ast.arg1() instanceof ImageExpr)) {
-        return deleteLabels(ast.arg1(), Math.max(limit, 0));
-      }
-      ImageExpr image = (ImageExpr) ast.arg1();
-      Raster raster = image.raster();
-      boolean[][] foreground = foreground(image, 0.0, engine);
-      if (raster == null || foreground == null) {
-        return F.NIL;
-      }
-      int[][] labels = labels(new boolean[][][] {foreground}, true)[0];
-      java.util.Map<Integer, int[]> counts = labelCounts(new int[][][] {labels});
-      if (counts.isEmpty()) {
-        return image;
-      }
-      int pixels = 0;
-      for (int[] count : counts.values()) {
-        pixels += count[0];
-      }
-      double mean = (double) pixels / counts.size();
-      Raster result = raster.copy();
-      for (int y = 0; y < raster.height; y++) {
-        for (int x = 0; x < raster.width; x++) {
-          if (labels[y][x] != 0) {
-            int size = counts.get(labels[y][x])[0];
-            if (limit >= 0 ? size <= limit : size < mean) {
-              for (int c = 0; c < raster.channels; c++) {
-                result.set(x, y, c, 0.0);
-              }
-            }
-          }
-        }
-      }
-      ImageExpr deleted = ImageExpr.fromRaster(result, image.getOptions(), image.sampleType());
-      return deleted == null ? F.NIL : deleted;
-    }
-
-    private static IExpr deleteLabels(IExpr matrix, int limit) {
-      int[][][] labels = ComponentMeasurements.labelArray(matrix);
-      if (labels == null || labels.length != 1 || matrix.isMatrix() == null) {
-        return F.NIL;
-      }
-      final int[][] rows = labels[0];
-      final java.util.Map<Integer, int[]> counts = labelCounts(labels);
-      return F.matrix((i, j) -> {
-        int label = rows[i][j];
-        return F.ZZ(label != 0 && counts.get(label)[0] > limit ? label : 0);
-      }, rows.length, rows[0].length);
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2;
-    }
-  }
-
-  /** The number of elements of each label above 0, ordered by the label. */
-  private static java.util.TreeMap<Integer, int[]> labelCounts(int[][][] labels) {
-    java.util.TreeMap<Integer, int[]> counts = new java.util.TreeMap<Integer, int[]>();
-    for (int[][] slice : labels) {
-      for (int[] row : slice) {
-        for (int label : row) {
-          if (label > 0) {
-            counts.computeIfAbsent(label, k -> new int[1])[0]++;
-          }
-        }
-      }
-    }
-    return counts;
   }
 
   /**
@@ -2470,115 +2574,6 @@ public class ImageFilterFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
-    }
-  }
-
-  /**
-   * <code>ComponentMeasurements(labels, "Count")</code> - the rules <code>k -> n</code> of the
-   * labels <code>k > 0</code> of a label matrix or a label array of rank 3 and the number
-   * <code>n</code> of their elements, ordered by the label; <code>"Area"</code> is that number as a
-   * real and <code>"EquivalentDiskRadius"</code> the radius of the disk of that area. An image (or a
-   * 3D image) is labelled by its components first. A list of properties gives the list of their
-   * values in each rule.
-   */
-  private static class ComponentMeasurements extends AbstractEvaluator {
-
-    @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr arg1 = ast.arg1();
-      int[][][] labels = null;
-      if (arg1 instanceof ImageExpr) {
-        boolean[][] foreground = foreground(arg1, 0.0, engine);
-        if (foreground != null) {
-          labels = labels(new boolean[][][] {foreground}, true);
-        }
-      } else if (arg1 instanceof Image3DExpr) {
-        boolean[][][] foreground = foreground3D(arg1, 0.0);
-        if (foreground != null) {
-          labels = labels(foreground, true);
-        }
-      } else {
-        labels = labelArray(arg1);
-      }
-      if (labels == null) {
-        return F.NIL;
-      }
-      IExpr properties = ast.arg2();
-      IAST propertyList = properties.isList() ? (IAST) properties : F.list(properties);
-      for (IExpr property : propertyList) {
-        if (measurement(property, 1).isNIL()) {
-          return F.NIL;
-        }
-      }
-      java.util.TreeMap<Integer, int[]> counts = labelCounts(labels);
-      IASTAppendable result = F.ListAlloc(counts.size());
-      for (java.util.Map.Entry<Integer, int[]> entry : counts.entrySet()) {
-        int count = entry.getValue()[0];
-        IASTAppendable values = F.ListAlloc(propertyList.argSize());
-        for (IExpr property : propertyList) {
-          values.append(measurement(property, count));
-        }
-        result.append(F.Rule(F.ZZ(entry.getKey()), properties.isList() ? values : values.arg1()));
-      }
-      return result;
-    }
-
-    /** The value of a property for a component of <code>count</code> elements. */
-    private static IExpr measurement(IExpr property, int count) {
-      if (property.isString("Count")) {
-        return F.ZZ(count);
-      }
-      if (property.isString("Area")) {
-        return F.num(count);
-      }
-      if (property.isString("EquivalentDiskRadius")) {
-        return F.num(Math.sqrt(count / Math.PI));
-      }
-      return F.NIL;
-    }
-
-    /**
-     * A label matrix or a label array of rank 3 of integers as
-     * <code>[slice][row][column]</code>.
-     */
-    static int[][][] labelArray(IExpr arg) {
-      if (!arg.isList()) {
-        return null;
-      }
-      IntArrayList dims = LinearAlgebraUtil.dimensions((IAST) arg);
-      if (dims.size() == 2) {
-        arg = F.list(arg);
-      } else if (dims.size() != 3) {
-        return null;
-      }
-      IAST array = (IAST) arg;
-      int[][][] result = new int[array.argSize()][][];
-      for (int z = 0; z < array.argSize(); z++) {
-        IAST slice = (IAST) array.get(z + 1);
-        result[z] = new int[slice.argSize()][];
-        for (int y = 0; y < slice.argSize(); y++) {
-          IAST row = (IAST) slice.get(y + 1);
-          result[z][y] = new int[row.argSize()];
-          for (int x = 0; x < row.argSize(); x++) {
-            int label = row.get(x + 1).toIntDefault();
-            if (label < 0) {
-              return null;
-            }
-            result[z][y][x] = label;
-          }
-        }
-      }
-      return result;
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
     }
   }
 
@@ -2730,6 +2725,14 @@ public class ImageFilterFunctions {
       if (foreground == null) {
         return F.NIL;
       }
+      return toImage(new double[][][] {distances(foreground)}, ImageOptions.DEFAULT);
+    }
+
+    /**
+     * The distance of every pixel of the foreground to the nearest other pixel, or to the outside
+     * of the image if there is none.
+     */
+    static double[][] distances(boolean[][] foreground) {
       final int height = foreground.length;
       final int width = foreground[0].length;
       boolean background = false;
@@ -2745,7 +2748,7 @@ public class ImageFilterFunctions {
             distance[y][x] = Math.min(Math.min(y + 1, height - y), Math.min(x + 1, width - x));
           }
         }
-        return toImage(new double[][][] {distance}, ImageOptions.DEFAULT);
+        return distance;
       }
       // the exact squared distances in two passes: along the columns to the nearest background
       // pixel of the column, then along every row the lower envelope of the parabolas
@@ -2767,7 +2770,7 @@ public class ImageFilterFunctions {
           distance[y][x] = Math.sqrt(d[x]);
         }
       }
-      return toImage(new double[][][] {distance}, ImageOptions.DEFAULT);
+      return distance;
     }
 
     /**
@@ -2809,6 +2812,52 @@ public class ImageFilterFunctions {
         d[q] = (double) (q - v) * (q - v) + f[v];
       }
       return d;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
+    }
+  }
+
+  /**
+   * <code>SkeletonTransform(image)</code>, <code>SkeletonTransform(image, t)</code>: a
+   * <code>"Real32"</code> image in which the pixels of the skeleton have their distance to the
+   * background, see <code>DistanceTransform</code>, and every other pixel has <code>0</code>. The
+   * skeleton is the foreground - the pixels greater than <code>t</code>, <code>0</code> if not
+   * given - thinned to lines one pixel wide.
+   */
+  private static class SkeletonTransform extends AbstractEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr rasterized = ImagePropertyFunctions.withRasterizedGraphics(ast, 1, engine);
+      if (rasterized.isPresent()) {
+        return rasterized;
+      }
+      double threshold = ast.isAST2() ? ast.arg2().evalfNaN() : 0.0;
+      if (!(ast.arg1() instanceof ImageExpr) || Double.isNaN(threshold)) {
+        return F.NIL;
+      }
+      boolean[][] foreground = foreground(ast.arg1(), threshold, engine);
+      if (foreground == null) {
+        return F.NIL;
+      }
+      double[][] distance = DistanceTransform.distances(foreground);
+      boolean[][] lines = org.matheclipse.image.algo.Thinning.thin(foreground, engine);
+      for (int y = 0; y < distance.length; y++) {
+        for (int x = 0; x < distance[y].length; x++) {
+          if (!lines[y][x]) {
+            distance[y][x] = 0.0;
+          }
+        }
+      }
+      return toImage(new double[][][] {distance}, ImageOptions.DEFAULT);
     }
 
     @Override

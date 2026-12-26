@@ -33,6 +33,7 @@ public class ImageInit {
     ImageAdjustFunctions.initialize();
     ImageGeometryFunctions.initialize();
     ImageFilterFunctions.initialize();
+    org.matheclipse.image.builtin.ComponentFunctions.initialize();
     ImageFeatureFunctions.initialize();
     org.matheclipse.image.builtin.PixelFunctions.initialize();
     org.matheclipse.image.builtin.ImageEnhanceFunctions.initialize();

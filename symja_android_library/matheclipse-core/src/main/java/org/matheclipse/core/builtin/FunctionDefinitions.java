@@ -828,6 +828,7 @@ public final class FunctionDefinitions {
     GeodesicFunctions.initialize();
     ManipulateFunction.initialize();
     FilterFunctions.initialize();
+    LocalFilterFunctions.initialize();
     EntityFunctions.initialize();
     TabularFunctions.initialize();
     ClusteringFunctions.initialize();

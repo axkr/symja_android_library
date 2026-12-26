@@ -23,6 +23,7 @@ public class FilterFunctions {
   private static class Initializer {
 
     private static void init() {
+      S.EntropyFilter.setEvaluator(new EntropyFilter());
       S.GaussianFilter.setEvaluator(new GaussianFilter());
       S.GaborMatrix.setEvaluator(new GaborMatrix());
       S.GaussianMatrix.setEvaluator(new GaussianMatrix());
@@ -32,6 +33,7 @@ public class FilterFunctions {
       S.MeanFilter.setEvaluator(new MeanFilter());
       S.MedianFilter.setEvaluator(new MedianFilter());
       S.MinFilter.setEvaluator(new MinFilter());
+      S.RangeFilter.setEvaluator(new RangeFilter());
       S.StandardDeviationFilter.setEvaluator(new StandardDeviationFilter());
       S.TotalVariationFilter.setEvaluator(new TotalVariationFilter());
     }
@@ -463,7 +465,7 @@ public class FilterFunctions {
    * <code>{radius, sigma}</code> of the specifications <code>r</code> (with
    * <code>sigma == r/2</code>) and <code>{r, sigma}</code>, or <code>null</code>.
    */
-  private static double[] radiusAndSigma(IExpr spec) {
+  static double[] radiusAndSigma(IExpr spec) {
     if (spec.isList2()) {
       int radius = kernelRadius(spec.first());
       double sigma = spec.second().evalfNaN();
@@ -889,6 +891,28 @@ public class FilterFunctions {
     @Override
     protected IExpr filterHead() {
       return S.Mean;
+    }
+  }
+
+  /**
+   * <code>RangeFilter(data, r)</code> - the difference of the largest and the smallest of the
+   * elements up to <code>r</code> places away.
+   */
+  private static class RangeFilter extends MinFilter {
+    @Override
+    protected IExpr filterHead() {
+      return F.Function(F.Subtract(F.Max(F.Slot1), F.Min(F.Slot1)));
+    }
+  }
+
+  /**
+   * <code>EntropyFilter(data, r)</code> - the <code>Entropy</code> of the elements up to
+   * <code>r</code> places away.
+   */
+  private static class EntropyFilter extends MinFilter {
+    @Override
+    protected IExpr filterHead() {
+      return S.Entropy;
     }
   }
 
