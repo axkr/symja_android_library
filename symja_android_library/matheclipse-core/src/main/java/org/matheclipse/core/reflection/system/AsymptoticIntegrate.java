@@ -83,6 +83,10 @@ public class AsymptoticIntegrate extends AbstractFunctionOptionEvaluator {
     final IExpr leading = AsymptoticExpansion.integral(integrand, integrateSpec, asympVar,
         asympPoint, order, engine);
     if (leading.isPresent()) {
+      if (leading == S.Undefined) {
+        // the integral doesn't converge
+        return F.NIL;
+      }
       return leading;
     }
     if (!integrateSpec.isList() && !integrateSpec.equals(asympVar)

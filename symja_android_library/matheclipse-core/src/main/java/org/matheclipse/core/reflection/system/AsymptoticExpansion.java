@@ -1,13 +1,16 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeMap;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -45,7 +48,8 @@ final class AsymptoticExpansion {
    * The expansion of <code>Integrate(integrand, {t, a, b})</code> for <code>x->x0</code> with the
    * first <code>order</code> powers of the integration variable at its maximum.
    *
-   * @return {@link F#NIL} if the integral isn't one of the supported ones
+   * @return {@link F#NIL} if the integral isn't one of the supported ones, {@link S#Undefined} if
+   *         it doesn't converge because of a pole
    */
   static @AllowNIL IExpr integral(IExpr integrand, IExpr spec, IExpr x, IExpr x0, int order,
       EvalEngine engine) {
@@ -222,8 +226,9 @@ final class AsymptoticExpansion {
     }
     final IExpr f = engine
         .evaluate(F.Times(parts[0], F.Exp(F.Coefficient(exponent, large, F.C0))));
-    if (!isIntegrable(f, h, a, b)) {
-      return F.NIL;
+    final IExpr integrable = isIntegrable(f, h, a, b);
+    if (!integrable.isTrue()) {
+      return integrable.isFalse() ? S.Undefined : F.NIL;
     }
 
     final List<IExpr> points = maximumPoints(h, a, b);
@@ -253,25 +258,101 @@ final class AsymptoticExpansion {
   }
 
   /**
-   * Test if the integrand has no singularity between the bounds and vanishes at an infinite bound
-   * for a large parameter.
+   * Test if the integrand has no pole on the closed range and vanishes at an infinite bound for a
+   * large parameter.
+   *
+   * @return {@link S#False} if the integral diverges at a pole, {@link F#NIL} if this isn't decided
    */
-  private boolean isIntegrable(IExpr f, IExpr h, IExpr a, IExpr b) {
+  private @AllowNIL IExpr isIntegrable(IExpr f, IExpr h, IExpr a, IExpr b) {
     final IExpr denominator = engine.evaluate(F.Denominator(F.Together(f)));
     if (!denominator.isFree(t)) {
-      final IExpr poles = realSolutions(F.Equal(denominator, F.C0), a, b, S.Less);
-      if (!poles.isEmptyList()) {
-        return false;
+      final IExpr integrable = isIntegrableAt(F.Equal(denominator, F.C0), f, h, a, b, false);
+      if (!integrable.isTrue()) {
+        return integrable;
+      }
+    }
+    for (IExpr condition : functionPoles(f)) {
+      final IExpr integrable = isIntegrableAt(condition, f, h, a, b, true);
+      if (!integrable.isTrue()) {
+        return integrable;
       }
     }
     for (IExpr bound : new IExpr[] {a, b}) {
       if (bound.isDirectedInfinity() && !engine
           .evalQuiet(F.Limit(F.Times(t, t, f, F.Exp(F.Times(F.C10, h))), F.Rule(t, bound)))
           .isZero()) {
-        return false;
+        return F.NIL;
       }
     }
-    return true;
+    return S.True;
+  }
+
+  /**
+   * The conditions for the poles of the functions in <code>f</code>, which
+   * <code>Denominator</code> doesn't show, like <code>Cos(t)==0</code> for <code>Tan(t)</code>, and
+   * for the zeros of the denominators inside of functions.
+   */
+  private Set<IExpr> functionPoles(IExpr f) {
+    final Set<IExpr> conditions = new LinkedHashSet<>();
+    f.has(x -> {
+      if (x.isFree(t) || !x.isAST()) {
+        return false;
+      }
+      final IExpr u = ((IAST) x).last();
+      if (x.isPower() && x.exponent().isNegative()) {
+        conditions.add(F.Equal(x.base(), F.C0));
+      } else if (x.isAST1() && x.isFunctionID(ID.Tan, ID.Sec)) {
+        conditions.add(F.Equal(F.Cos(u), F.C0));
+      } else if (x.isAST1() && x.isFunctionID(ID.Cot, ID.Csc)) {
+        conditions.add(F.Equal(F.Sin(u), F.C0));
+      } else if (x.isAST1() && x.isFunctionID(ID.Coth, ID.Csch)) {
+        conditions.add(F.Equal(u, F.C0));
+      } else if (x.isAST1() && x.isFunctionID(ID.Zeta)) {
+        conditions.add(F.Equal(u, F.C1));
+      } else if (x.isAST1() && x.isFunctionID(ID.Gamma) || x.isAST(S.PolyGamma, 3)) {
+        conditions
+            .add(F.And(F.Equal(F.Sin(F.Times(S.Pi, u)), F.C0), F.LessEqual(u, F.C0)));
+      }
+      return false;
+    }, false);
+    return conditions;
+  }
+
+  /**
+   * Test if <code>f*E^(x*h)</code> is integrable next to the real points of the closed range which
+   * fulfill the <code>condition</code>: a pole of order one at least isn't.
+   *
+   * @param inside if <code>false</code>, a point between the bounds isn't decided even if the
+   *        integrand is integrable there
+   */
+  private @AllowNIL IExpr isIntegrableAt(IExpr condition, IExpr f, IExpr h, IExpr a, IExpr b,
+      boolean inside) {
+    final IExpr points = realSolutions(condition, a, b, S.LessEqual);
+    if (points.isNIL()) {
+      return F.NIL;
+    }
+    for (IExpr p : (IAST) points) {
+      if (!p.isNumericFunction(true)) {
+        return F.NIL;
+      }
+      for (String direction : new String[] {"FromAbove", "FromBelow"}) {
+        if (p.equals(direction.equals("FromAbove") ? b : a)) {
+          // outside of the range
+          continue;
+        }
+        final IExpr limit = engine.evalQuiet(F.Limit(F.Times(F.Subtract(t, p), f), F.Rule(t, p),
+            F.Rule(S.Direction, F.stringx(direction))));
+        if (!limit.isZero()) {
+          final boolean pole = limit.isDirectedInfinity()
+              || limit.isNumericFunction(true) && !limit.isIndeterminate();
+          return pole && Double.isFinite(numeric(valueAt(h, p))) ? S.False : F.NIL;
+        }
+      }
+      if (!inside && !p.equals(a) && !p.equals(b)) {
+        return F.NIL;
+      }
+    }
+    return S.True;
   }
 
   /** The list of the real solutions between the bounds, or {@link F#NIL}. */

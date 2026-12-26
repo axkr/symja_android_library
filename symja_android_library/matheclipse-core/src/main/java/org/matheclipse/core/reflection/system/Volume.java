@@ -46,7 +46,7 @@ public class Volume extends AbstractFunctionEvaluator {
       if (head.isBuiltInSymbol()) {
         switch (((IBuiltInSymbol) head).ordinal()) {
           case ID.BooleanRegion:
-            return BooleanRegions.holeMeasure(reg, engine);
+            return BooleanRegions.holeMeasure(reg, 3, engine);
           case ID.ImplicitRegion:
           case ID.ParametricRegion:
             final int dimension =

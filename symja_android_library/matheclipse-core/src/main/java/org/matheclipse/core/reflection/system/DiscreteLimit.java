@@ -15,6 +15,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -202,33 +203,55 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
       // DiscreteLimit(...) unevaluated instead of adopting a half-answer
       return F.NIL;
     }
+    if (result.isIndeterminate()
+        && sequence.has(x -> trigPeriod(x, variable, engine).isPresent(), false)) {
+      // more residue classes than are tried: the sequence may be constant on the integers
+      return F.NIL;
+    }
     return result;
   }
 
   /**
-   * The limit of a sequence with <code>Mod(a*n+b, m)</code>: on every residue class of
-   * <code>n</code> these are constant. The sequence has a limit if all classes have the same.
+   * The limit of a sequence with <code>Mod(a*n+b, m)</code> or a trigonometric function of
+   * <code>r*Pi*n+g(n)</code> with a rational <code>r</code>: on every residue class of
+   * <code>n</code> the first is constant, and <code>r*Pi*n</code> can be replaced by a constant in
+   * the second. The sequence has a limit if all classes have the same.
    *
-   * @return {@link F#NIL} if there is no such <code>Mod</code> or a limit isn't found
+   * @return {@link F#NIL} if there is no such function or a limit isn't found
    */
   private static @AllowNIL IExpr residueClassLimit(IExpr sequence, ISymbol variable,
       IExpr limitPoint, EvalEngine engine) {
     final IInteger[] period = {F.C1};
+    final boolean[] isTrigonometric = {false};
     sequence.has(x -> {
       if (isModOfLinear(x, variable, engine)) {
         period[0] = period[0].lcm(((IInteger) x.second()).abs());
+      } else {
+        final IExpr trigPeriod = trigPeriod(x, variable, engine);
+        if (trigPeriod.isPresent()) {
+          isTrigonometric[0] = true;
+          period[0] = period[0].lcm((IInteger) trigPeriod);
+        }
       }
       return false;
     }, false);
     final int classes = period[0].toIntDefault();
-    if (classes <= 1 || classes > MAX_RESIDUE_CLASSES) {
+    if (period[0].isOne() && !isTrigonometric[0]) {
       return F.NIL;
     }
+    // two classes with different limits decide, also if there are too many to try all
+    final boolean isAll = classes >= 1 && classes <= MAX_RESIDUE_CLASSES;
     IExpr result = F.NIL;
-    for (int r = 0; r < classes; r++) {
+    for (int r = 0; r < (isAll ? classes : MAX_RESIDUE_CLASSES); r++) {
       final IExpr residue = F.ZZ(r);
-      IExpr onClass = F.subst(sequence,
-          x -> isModOfLinear(x, variable, engine) ? F.subst(x, variable, residue) : F.NIL);
+      IExpr onClass = engine.evaluate(F.subst(sequence, x -> {
+        if (isModOfLinear(x, variable, engine)) {
+          return F.subst(x, variable, residue);
+        }
+        return trigPeriod(x, variable, engine).isPresent()
+            ? ((IAST) x).setAtCopy(1, onResidueClass(x.first(), variable, residue, engine))
+            : F.NIL;
+      }));
       IExpr limit = engine.evaluate(F.Limit(onClass, F.Rule(variable, limitPoint)));
       if (!limit.isFree(S.Limit, true)) {
         return F.NIL;
@@ -239,7 +262,7 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
       }
       result = limit;
     }
-    return result;
+    return isAll ? result : F.NIL;
   }
 
   /** Whether the limit is an infinity with a symbol in its direction, like <code>a*Infinity</code>. */
@@ -249,6 +272,47 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
   }
 
   private static final int MAX_RESIDUE_CLASSES = 60;
+
+  /**
+   * The least <code>p</code> for which the terms <code>r*Pi*n</code> in the argument of the
+   * trigonometric function <code>expr</code>, with a rational <code>r</code>, grow by a multiple of
+   * <code>2*Pi</code> from <code>n</code> to <code>n+p</code>.
+   *
+   * @return {@link F#NIL} if <code>expr</code> has no such term
+   */
+  private static @AllowNIL IExpr trigPeriod(IExpr expr, ISymbol variable, EvalEngine engine) {
+    if (!expr.isAST1() || !expr.isTrigFunction() || expr.first().isFree(variable, true)) {
+      return F.NIL;
+    }
+    IInteger period = F.C1;
+    boolean found = false;
+    for (IExpr term : terms(expr.first(), engine)) {
+      final IExpr slope = piSlope(term, variable, engine);
+      if (slope.isRational() && !slope.isZero()) {
+        found = true;
+        period = period.lcm(((IRational) slope).divideBy(F.C2).denominator());
+      }
+    }
+    return found ? period : F.NIL;
+  }
+
+  /** The <code>argument</code> with <code>r*Pi*residue</code> for its terms <code>r*Pi*n</code>. */
+  private static IExpr onResidueClass(IExpr argument, ISymbol variable, IExpr residue,
+      EvalEngine engine) {
+    return terms(argument, engine).map(S.Plus, term -> {
+      final IExpr slope = piSlope(term, variable, engine);
+      return slope.isRational() && !slope.isZero() ? F.Times(slope, S.Pi, residue) : term;
+    });
+  }
+
+  private static IAST terms(IExpr argument, EvalEngine engine) {
+    final IExpr expanded = engine.evaluate(F.Expand(argument));
+    return expanded.isPlus() ? (IAST) expanded : F.Plus(expanded);
+  }
+
+  private static IExpr piSlope(IExpr term, ISymbol variable, EvalEngine engine) {
+    return engine.evaluate(F.Divide(term, F.Times(S.Pi, variable)));
+  }
 
   /** Whether <code>expr</code> is <code>Mod(a*n+b, m)</code> with integers and a positive m. */
   private static boolean isModOfLinear(IExpr expr, ISymbol variable, EvalEngine engine) {

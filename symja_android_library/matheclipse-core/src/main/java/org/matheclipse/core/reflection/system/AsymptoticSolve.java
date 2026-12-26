@@ -219,6 +219,8 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
     boolean nestedRadicals = false;
     // a branch which diverges and has no series, like Sin(1/x)
     boolean withoutSeries = false;
+    // a branch with a condition for real values which isn't decided at the expansion point
+    boolean undefinedBranch = false;
     IAST exactSols = F.CEmptyList;
     if (solveRes.isList() && !solveRes.isAST(S.Solve)) {
       IASTAppendable finalSols = F.ListAlloc();
@@ -355,7 +357,7 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
               }
 
               if (seriesSol.equals(S.Undefined)) {
-                // a solution over the reals which exists only away from the expansion point
+                undefinedBranch = true;
                 validBranch = false;
               }
               if (!validBranch)
@@ -390,6 +392,13 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
         }
       }
 
+      if (undefinedBranch && domain == S.Reals) {
+        // a real solution may be written with complex radicals under a condition, as for a cubic
+        // equation with three real roots: the caller selects the real ones of all solutions
+        return xSpecs.argSize() == 1
+            ? compute(ast.setAtCopy(4, S.Complexes), argSize, options, engine)
+            : F.NIL;
+      }
       finalSols.appendArgs(divergentSols);
       if (withoutSeries && !polynomial) {
         // the other branches aren't all of the solutions

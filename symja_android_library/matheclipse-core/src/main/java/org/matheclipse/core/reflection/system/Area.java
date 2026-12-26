@@ -186,7 +186,9 @@ public class Area extends AbstractFunctionOptionEvaluator {
         || a1 == S.Undefined || a2 == S.Undefined) {
       return F.NIL;
     }
-    return engine.evaluate(F.Subtract(F.Plus(a1, a2), common));
+    IExpr sum = engine.evaluate(F.Plus(a1, a2));
+    return BooleanRegions.isUndecidedDifference(sum, common) ? F.NIL
+        : engine.evaluate(F.Subtract(sum, common));
   }
 
   /**
@@ -701,7 +703,7 @@ public class Area extends AbstractFunctionOptionEvaluator {
       case ID.ParametricRegion:
         return IntegrateRegions.measure(geoForm, 2, engine);
       case ID.BooleanRegion: {
-        IExpr withHole = BooleanRegions.holeMeasure(geoForm, engine);
+        IExpr withHole = BooleanRegions.holeMeasure(geoForm, 2, engine);
         if (withHole.isPresent()) {
           return withHole;
         }

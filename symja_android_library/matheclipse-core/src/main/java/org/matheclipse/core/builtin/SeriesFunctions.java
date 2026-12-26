@@ -5960,10 +5960,13 @@ public class SeriesFunctions {
       final IAST p = ASTSeriesData.coefficientList(engine.evaluate(F.Expand(numerator)), F.List(x));
       final IAST e =
           ASTSeriesData.coefficientList(engine.evaluate(F.Expand(denominator)), F.List(x));
-      if (!p.isList() || p.argSize() < 1 || p.argSize() > 2 || !e.isList() || e.argSize() != 3
-          || e.arg1().isZero() || !p.forAll(y -> y.isRational())
+      if (!p.isList() || p.argSize() < 1 || !e.isList() || p.argSize() >= e.argSize()
+          || e.argSize() < 3 || e.arg1().isZero() || !p.forAll(y -> y.isRational())
           || !e.forAll(y -> y.isRational())) {
         return F.NIL;
+      }
+      if (e.argSize() != 3) {
+        return quadraticPowerCoefficient(p, e, denominator, x, n, engine);
       }
       // y(n) == a*y(n-1) - b*y(n-2)
       final IRational e0 = (IRational) e.arg1();
@@ -5979,6 +5982,10 @@ public class SeriesFunctions {
       final IExpr value;
       if (a.isOne() && b.isMinusOne()) {
         value = F.Plus(F.Times(p0, F.Fibonacci(F.Plus(n, F.C1))), F.Times(p1, F.Fibonacci(n)));
+      } else if (b.isOne() && p1.isZero()) {
+        value = F.Times(p0, F.ChebyshevU(n, a.multiply(F.C1D2)));
+      } else if (b.isOne() && p0.multiply(a).multiply(F.C1D2).add(p1).isZero()) {
+        value = F.Times(p0, F.ChebyshevT(n, a.multiply(F.C1D2)));
       } else {
         final IExpr scale = engine.evaluate(F.Sqrt(b));
         if (discriminant.isNegative() && scale.isRational()) {
@@ -5999,6 +6006,105 @@ public class SeriesFunctions {
         }
       }
       return F.Piecewise(F.list(F.list(engine.evaluate(value), F.GreaterEqual(n, F.C0))), F.C0);
+    }
+
+    /** The largest exponent of the denominator in {@link #quadraticPowerCoefficient}. */
+    private static final int MAX_QUADRATIC_POWER = 4;
+
+    /**
+     * The coefficient of <code>x^n</code> for a symbolic <code>n</code> in a proper fraction with
+     * the numerator coefficients <code>p</code> and the denominator
+     * <code>c*(q0+q1*x+q2*x^2)^m</code>, <code>m &gt; 1</code>, with the coefficients <code>e</code>.
+     * With the coefficients <code>U(n)</code> of <code>q0/(q0+q1*x+q2*x^2)</code> it is
+     * <code>A(n)*U(n)+B(n)*U(n-1)</code> for polynomials <code>A</code>, <code>B</code> of a degree
+     * less than <code>m</code>, which the first <code>2*m</code> coefficients determine.
+     *
+     * @return {@link F#NIL} if the denominator has another form or rational roots
+     */
+    private static @AllowNIL IExpr quadraticPowerCoefficient(IAST p, IAST e, IExpr denominator,
+        IExpr x, IExpr n, EvalEngine engine) {
+      final IExpr factored = engine.evaluate(F.Factor(denominator));
+      IExpr power = factored;
+      if (factored.isTimes() && factored.argSize() == 2 && factored.first().isRational()) {
+        power = factored.second();
+      }
+      if (!power.isPower() || !power.exponent().isInteger()) {
+        return F.NIL;
+      }
+      final int m = power.exponent().toIntDefault();
+      if (m < 2 || m > MAX_QUADRATIC_POWER || e.argSize() != 2 * m + 1) {
+        return F.NIL;
+      }
+      final IAST q = ASTSeriesData.coefficientList(power.base(), F.List(x));
+      if (!q.isList() || q.argSize() != 3 || !q.forAll(y -> y.isRational())) {
+        return F.NIL;
+      }
+      // U(n) == a*U(n-1) - b*U(n-2)
+      final IRational q0 = (IRational) q.arg1();
+      final IRational a = ((IRational) q.arg2()).divideBy(q0).negate();
+      final IRational b = ((IRational) q.arg3()).divideBy(q0);
+      final IRational discriminant = a.multiply(a).subtract(b.multiply(F.C4));
+      final IExpr root = engine.evaluate(F.Sqrt(discriminant));
+      if (discriminant.isZero() || root.isRational()) {
+        return F.NIL;
+      }
+      final int size = 2 * m;
+      final IRational[] u = new IRational[size + 1]; // u[i] is U(i-1)
+      final IRational[] y = new IRational[size];
+      u[0] = F.C0;
+      u[1] = F.C1;
+      final IASTAppendable matrix = F.ListAlloc(size);
+      final IASTAppendable rhs = F.ListAlloc(size);
+      for (int i = 0; i < size; i++) {
+        if (i > 0) {
+          u[i + 1] = a.multiply(u[i]).subtract(b.multiply(u[i - 1]));
+        }
+        IRational sum = i < p.argSize() ? (IRational) p.get(i + 1) : F.C0;
+        for (int j = 1; j <= i; j++) {
+          sum = sum.subtract(((IRational) e.get(j + 1)).multiply(y[i - j]));
+        }
+        y[i] = sum.divideBy((IRational) e.arg1());
+        final IASTAppendable row = F.ListAlloc(size);
+        IRational indexPower = F.C1;
+        for (int j = 0; j < m; j++) {
+          row.append(indexPower.multiply(u[i + 1]));
+          row.append(indexPower.multiply(u[i]));
+          indexPower = indexPower.multiply(F.ZZ(i));
+        }
+        matrix.append(row);
+        rhs.append(y[i]);
+      }
+      final IExpr solution = engine.evalQuiet(F.LinearSolve(matrix, rhs));
+      if (!solution.isList() || solution.argSize() != size) {
+        return F.NIL;
+      }
+      final IASTAppendable first = F.PlusAlloc(m);
+      final IASTAppendable second = F.PlusAlloc(m);
+      for (int j = 0; j < m; j++) {
+        first.append(F.Times(solution.getAt(2 * j + 1), F.Power(n, F.ZZ(j))));
+        second.append(F.Times(solution.getAt(2 * j + 2), F.Power(n, F.ZZ(j))));
+      }
+      final IExpr scale = engine.evaluate(F.Sqrt(b));
+      final IExpr value;
+      if (a.isOne() && b.isMinusOne()) {
+        value = F.Plus(F.Times(first, F.Fibonacci(F.Plus(n, F.C1))),
+            F.Times(second, F.Fibonacci(n)));
+      } else if (b.isOne() || discriminant.isNegative() && scale.isRational()) {
+        final IExpr t = engine.evaluate(F.Divide(a, F.Times(F.C2, scale)));
+        value = F.Times(F.Power(scale, n),
+            F.Plus(F.Times(first, F.ChebyshevU(n, t)), F.Times(second, F.Power(scale, F.CN1),
+                F.ChebyshevU(F.Subtract(n, F.C1), t))));
+      } else {
+        // U(n) == (r1^(n+1)-r2^(n+1))/(r1-r2)
+        final IExpr r1 = engine.evaluate(F.Expand(F.Times(F.C1D2, F.Plus(a, root))));
+        final IExpr r2 = engine.evaluate(F.Expand(F.Times(F.C1D2, F.Subtract(a, root))));
+        value = F.Times(F.Power(root, F.CN1),
+            F.Subtract(
+                F.Times(F.Expand(F.Plus(F.Times(first, r1), second)), F.Power(r1, n)),
+                F.Times(F.Expand(F.Plus(F.Times(first, r2), second)), F.Power(r2, n))));
+      }
+      return F.Piecewise(
+          F.list(F.list(engine.evaluate(F.Together(value)), F.GreaterEqual(n, F.C0))), F.C0);
     }
 
     private static @AllowNIL IExpr compositeSeriesCoefficient(IExpr function, IExpr x, IExpr x0, IExpr n,

@@ -450,6 +450,210 @@ public class Sum extends ListFunctions.Table implements SumRules {
           F.binaryAST2(head, nu, F.Times(F.C2, s))));
     }
 
+    /**
+     * <code>Sum(term, {var, from, Infinity})</code> for a hypergeometric <code>term</code> as a
+     * hypergeometric function, also if that function has no simpler form. The first terms may be
+     * <code>0</code>, as <code>Binomial(2*k-2,k-1)</code> for <code>k == 0</code>.
+     *
+     * @return {@link F#NIL} if the term isn't hypergeometric or the series isn't known to converge
+     */
+    public static @AllowNIL IExpr hypergeometricFunction(IExpr term, ISymbol var, IExpr from,
+        EvalEngine engine) {
+      int first = from.toIntDefault();
+      if (F.isNotPresent(first) || first < 0) {
+        return F.NIL;
+      }
+      IExpr firstTerm = engine.evalQuiet(F.xreplace(term, var, F.ZZ(first)));
+      for (int i = 0; firstTerm.isZero(); i++) {
+        if (i >= MAX_HEAD_TERMS) {
+          return F.NIL;
+        }
+        first++;
+        firstTerm = engine.evalQuiet(F.xreplace(term, var, F.ZZ(first)));
+      }
+      final IExpr direct = seriesFrom(term, var, F.ZZ(first), firstTerm, engine);
+      if (first == 0 || first > MAX_HEAD_TERMS) {
+        return direct;
+      }
+      // the parameters are the simplest ones for the lower limit 0:
+      // 4*x*HypergeometricPFQ({1,3/2,3/2},{2,2},16*x) is Hypergeometric2F1(1/2,1/2,1,16*x)-1
+      IASTAppendable head = F.PlusAlloc(first);
+      for (int k = 0; k < first; k++) {
+        IExpr value = engine.evalQuiet(F.xreplace(term, var, F.ZZ(k)));
+        if (!value.isSpecialsFree()) {
+          return direct;
+        }
+        head.append(value);
+      }
+      IExpr fromZero =
+          seriesFrom(term, var, F.C0, engine.evalQuiet(F.xreplace(term, var, F.C0)), engine);
+      if (fromZero.isNIL()) {
+        return direct;
+      }
+      fromZero = engine.evaluate(F.Subtract(fromZero, head.oneIdentity0()));
+      if (direct.isNIL()) {
+        return fromZero;
+      }
+      final boolean isGeneral = !direct.isFreeAST(S.HypergeometricPFQ);
+      if (isGeneral != !fromZero.isFreeAST(S.HypergeometricPFQ)) {
+        return isGeneral ? fromZero : direct;
+      }
+      return fromZero.leafCount() < direct.leafCount() ? fromZero : direct;
+    }
+
+    /** {@link #hypergeometricFunction} for a <code>firstTerm</code> which isn't <code>0</code>. */
+    private static @AllowNIL IExpr seriesFrom(IExpr term, ISymbol var, IInteger from,
+        IExpr firstTerm, EvalEngine engine) {
+      if (firstTerm.isZero() || !firstTerm.isSpecialsFree()) {
+        return F.NIL;
+      }
+      try {
+        final IExpr[] parameters = parameters(term, var, from, engine);
+        if (parameters == null) {
+          return F.NIL;
+        }
+        final IAST aList = (IAST) parameters[0];
+        final IAST bList = (IAST) parameters[1];
+        final IExpr z = parameters[2];
+        if (aList.argSize() > bList.argSize() + 1
+            || !aList.isFree(x -> x.isPower() && x.exponent().isFraction(), true)
+            || !bList.isFree(x -> x.isPower() && x.exponent().isFraction(), true)
+            || bList.exists(b -> b.isInteger() && !b.isPositive())) {
+          // no series, or an irreducible polynomial in the term
+          return F.NIL;
+        }
+        final IExpr value = withoutSymbolicFactors(firstTerm, aList, bList, z, engine);
+        if (value.isNIL()) {
+          return F.NIL;
+        }
+        final IExpr result = engine.evaluate(value);
+        if (!result.isSpecialsFree()) {
+          return F.NIL;
+        }
+        if (aList.argSize() == bList.argSize() + 1 && z.isOne()) {
+          return convergesAtOne(term, var, from, firstTerm, aList, bList, engine) ? result : F.NIL;
+        }
+        return numericallyVerify(term, var, from, result,
+            aList.argSize() <= bList.argSize() ? F.NIL : z, aList, bList, engine) ? result : F.NIL;
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return F.NIL;
+      }
+    }
+
+    /** The largest difference of two parameters in {@link #withoutSymbolicFactors}. */
+    private static final int MAX_SYMBOLIC_FACTORS = 8;
+
+    /**
+     * <code>factor</code> times the hypergeometric function of the parameters. The factors
+     * <code>(k+c)*...*(k+c+m-1)</code> of the summand with a symbol in <code>c</code> give an upper
+     * parameter <code>c+m</code> and a lower one <code>c</code>, where the function has a pole for
+     * <code>c == 0</code>. The Pochhammer symbol of <code>c+m</code> is the one of
+     * <code>c+m-1</code> times <code>1+k/(c+m-1)</code>, so the function is split into two with a
+     * difference of <code>m-1</code>, until the parameters cancel, and <code>factor</code> cancels
+     * the <code>c</code> in the denominator.
+     */
+    private static @AllowNIL IExpr withoutSymbolicFactors(IExpr factor, IAST aList, IAST bList,
+        IExpr z, EvalEngine engine) {
+      for (int i = 1; i <= bList.argSize(); i++) {
+        final IExpr c = bList.get(i);
+        if (c.isNumericFunction(true)) {
+          continue;
+        }
+        for (int j = 1; j <= aList.argSize(); j++) {
+          final int m = engine.evaluate(F.Together(F.Subtract(aList.get(j), c))).toIntDefault();
+          if (m < 1 || m > MAX_SYMBOLIC_FACTORS) {
+            continue;
+          }
+          final IAST a = aList.removeAtCopy(j);
+          final IAST b = bList.removeAtCopy(i);
+          final IAST nextA = shifted(a, F.C1, engine);
+          final IAST nextB = shifted(b, F.C1, engine);
+          final IExpr next = engine.evaluate(F.Cancel(F.Together(
+              F.Times(factor, z, product(a), F.Power(F.Times(product(b), c), F.CN1)))));
+          final IExpr first;
+          final IExpr second;
+          if (m == 1) {
+            first = withoutSymbolicFactors(factor, a, b, z, engine);
+            second = withoutSymbolicFactors(next, nextA, nextB, z, engine);
+          } else {
+            first = withoutSymbolicFactors(factor,
+                a.appendClone(engine.evaluate(F.Plus(c, F.ZZ(m - 1)))), bList, z, engine);
+            second = withoutSymbolicFactors(next, nextA.appendClone(aList.get(j)),
+                nextB.appendClone(engine.evaluate(F.Plus(c, F.C1))), z, engine);
+          }
+          return first.isNIL() || second.isNIL() ? F.NIL : F.Plus(first, second);
+        }
+      }
+      final IExpr value = reducedHypergeometric(aList, bList, z, engine);
+      return value.isNIL() ? F.NIL : F.Times(factor, value);
+    }
+
+    /**
+     * The generalized hypergeometric function for the parameters <code>aList</code>,
+     * <code>bList</code>, written with functions of fewer parameters if one of these holds:
+     * <ul>
+     * <li>an upper parameter is <code>1</code> and a lower one <code>2</code>: these are the terms
+     * of a function with all other parameters less <code>1</code>, from the second one on,
+     * <li>an upper parameter is <code>b+1</code> for a lower one <code>b</code>: the quotient of
+     * the Pochhammer symbols is <code>1+k/b</code>,
+     * <li>Clausen's formula for the parameters <code>{1/2,1/2,1/2}, {1,1}</code>.
+     * </ul>
+     */
+    private static @AllowNIL IExpr reducedHypergeometric(IAST aList, IAST bList, IExpr z,
+        EvalEngine engine) {
+      final IExpr direct = buildHypergeometric(aList, bList, z, engine);
+      final int p = aList.argSize();
+      final int q = bList.argSize();
+      if (p > 3 || q > 2 || p < 1 || q < 1 || direct.isNIL() || isClosedForm(direct)) {
+        return direct;
+      }
+      final int one = aList.indexOf(F.C1);
+      final int two = bList.indexOf(F.C2);
+      if (one > 0 && two > 0) {
+        final IAST a = shifted(aList.removeAtCopy(one), F.CN1, engine);
+        final IAST b = shifted(bList.removeAtCopy(two), F.CN1, engine);
+        if (!a.exists(x -> x.isZero()) && !b.exists(x -> x.isInteger() && !x.isPositive())) {
+          final IExpr reduced = reducedHypergeometric(a, b, z, engine);
+          if (reduced.isNIL()) {
+            return direct;
+          }
+          final IExpr factor =
+              F.Times(product(b), F.Power(F.Times(product(a), z), F.CN1));
+          return engine.evaluate(F.Times(factor, F.Plus(F.CN1, reduced)));
+        }
+      }
+      if (p == 3 && q == 2) {
+        for (int i = 1; i <= q; i++) {
+          final IExpr b = bList.get(i);
+          final int j = aList.indexOf(engine.evaluate(F.Plus(F.C1, b)));
+          if (j > 0) {
+            final IAST a = aList.removeAtCopy(j);
+            final IAST c = bList.removeAtCopy(i);
+            final IExpr factor =
+                F.Times(z, product(a), F.Power(F.Times(product(c), b), F.CN1));
+            return engine.evaluate(F.Plus(buildHypergeometric(a, c, z, engine), F.Times(factor,
+                buildHypergeometric(shifted(a, F.C1, engine), shifted(c, F.C1, engine), z,
+                    engine))));
+          }
+        }
+        if (aList.forAll(x -> x.equals(F.C1D2)) && bList.forAll(x -> x.isOne())) {
+          // (2*EllipticK((1-Sqrt(1-z))/2)/Pi)^2
+          return engine.evaluate(F.Times(F.C4, F.Power(S.Pi, F.CN2), F.Sqr(F.EllipticK(
+              F.Times(F.C1D2, F.Subtract(F.C1, F.Sqrt(F.Subtract(F.C1, z))))))));
+        }
+      }
+      return direct;
+    }
+
+    private static IAST shifted(IAST list, IExpr shift, EvalEngine engine) {
+      return list.map(x -> engine.evaluate(F.Plus(x, shift)), 1);
+    }
+
+    private static IExpr product(IAST list) {
+      return list.apply(S.Times).oneIdentity1();
+    }
+
     /** A result counts as a closed form only if free of unevaluated sum/hypergeometric heads. */
     private static boolean isClosedForm(IExpr result) {
       return result.isPresent() //
@@ -3830,6 +4034,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
         || poleOnRange(expr, var, C1, from.minus(F.C1), engine).isNIL())) {
       // a pole before from: both sums of the shifted range would be infinite
       IExpr subSum = engine.evaluateNIL(F.Sum(expr, F.list(var, C1, to)));
+      if (subSum.isPresent() && to.isInfinity() && !from.isNegative()
+          && hasHypergeometricFunction(subSum)) {
+        // the parameters depend on the lower limit
+        IExpr hyper = hypergeometricSeries(expr, var, from, engine);
+        if (hyper.isPresent()) {
+          return hyper;
+        }
+      }
       if (subSum.isPresent()) {
         if (S.Less.ofQ(engine, from, C1)) {
           IExpr subSum2 = engine.evaluateNIL(F.Sum(expr, F.list(var, from, C0)));
@@ -3943,6 +4155,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
         }
       }
     }
+    if (to.isInfinity() && from.isInteger() && !from.isNegative() && !engine.isNumericMode()) {
+      IExpr hyper = SumHypergeometric.hypergeometricFunction(expr, var, from, engine);
+      if (hyper.isPresent()) {
+        return hyper;
+      }
+    }
     // a message nobody hears isn't worth the test: in quiet mode no Check sees it. In numeric mode
     // (NSum, N(Expectation(...))) the symbolic limits of the test changed the precision of the
     // numeric result
@@ -3952,6 +4170,26 @@ public class Sum extends ListFunctions.Table implements SumRules {
       Errors.printMessage(S.Sum, "div", F.List(), engine);
     }
     return F.NIL;
+  }
+
+  /**
+   * <code>Sum(term, {var, from, Infinity})</code> for a hypergeometric <code>term</code>, in
+   * elementary functions if they are known, or as a hypergeometric function.
+   *
+   * @return {@link F#NIL} if the term isn't hypergeometric or the series isn't known to converge
+   */
+  static @AllowNIL IExpr hypergeometricSeries(IExpr term, ISymbol var, IExpr from,
+      EvalEngine engine) {
+    final IExpr closed = SumHypergeometric.sumToInfinity(term, var, from, engine);
+    return closed.isPresent() ? closed
+        : SumHypergeometric.hypergeometricFunction(term, var, from, engine);
+  }
+
+  /** Test for a generalized hypergeometric function in <code>expr</code>. */
+  private static boolean hasHypergeometricFunction(IExpr expr) {
+    return expr.has(
+        x -> x.isFunctionID(ID.HypergeometricPFQ, ID.Hypergeometric1F1, ID.Hypergeometric2F1),
+        true);
   }
 
   /** The largest pole order of a partial fraction in {@link #geometricRationalSeries}. */
@@ -4312,10 +4550,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr rewritten = F.subst(expr, x -> x.equals(var), F.Plus(from, F.Times(step, index)));
     IExpr term = engine.evaluate(F.Refine(rewritten, F.Element(index, S.Integers)));
     IExpr result = engine.evalQuietNIL(F.Sum(term, F.list(index, F.C0, F.CInfinity)));
-    if (isClosedSum(result) && !result.isFreeAST(S.LerchPhi)) {
-      // the filter gives polylogarithms for a small step
+    if (isClosedSum(result)
+        && (!result.isFreeAST(S.LerchPhi) || hasHypergeometricFunction(result))) {
+      // the filter gives polylogarithms or Bessel functions for a small step
       final IExpr filtered = rootOfUnityFilter(expr, var, from, step, engine);
-      if (filtered.isPresent() && filtered.isFreeAST(S.LerchPhi)) {
+      if (filtered.isPresent() && filtered.isFreeAST(S.LerchPhi)
+          && !hasHypergeometricFunction(filtered)) {
         return filtered;
       }
     }
@@ -4952,7 +5192,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
     if (antidiff.isNIL() && (forcedMethod == null || forcedMethod.equals("Geometric"))) {
       antidiff = geometricAntidifference(term, var, engine);
     }
-    if (antidiff.isNIL() && (forcedMethod == null || forcedMethod.equals("Gosper"))) {
+    if (antidiff.isNIL() && (forcedMethod == null || forcedMethod.equals("Gosper"))
+        && !crossesCatalanStart(term, var, from)) {
       // the normal form and the key equation of a term with many free parameters can take very
       // long
       antidiff = TimeLimits.callOrNil(engine, () -> gosperAntidifference(term, var, engine),
@@ -5362,7 +5603,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
       // a parameter of the summand goes into the coefficients of the recurrence, where a
       // replacement doesn't reach it: Sum(Binomial(n,k)^2,{k,0,n}) /. n->3 kept n in its value
       IAST variables = new VariablesSet(term).getVarList();
-      if (variables.argSize() != 1 || !variables.arg1().equals(var)) {
+      if (variables.argSize() != 1 || !variables.arg1().equals(var)
+          || crossesCatalanStart(term, var, from)) {
         return F.NIL;
       }
 
@@ -5756,6 +5998,20 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr g3 = gammaShiftRatio(F.Plus(F.Subtract(n, m), F.C1), sn - sm, engine);
       return engine.evaluate(F.Times(g1, F.Power(g2, F.CN1), F.Power(g3, F.CN1)));
     }
+    if (base.isAST(S.CatalanNumber, 2)) {
+      // CatalanNumber(n) = Binomial(2*n,n)/(n+1)
+      IExpr n = base.first();
+      Integer s = shiftSlope(n, var);
+      if (s == null) {
+        return F.NIL;
+      }
+      final IExpr twice = engine.evaluate(F.Expand(F.Times(F.C2, n)));
+      IExpr binomial = specialHeadRatio(F.Binomial(twice, n), var, engine);
+      return binomial.isPresent()
+          ? engine.evaluate(F.Times(binomial, F.Plus(n, F.C1),
+              F.Power(F.Plus(n, F.ZZ(s + 1)), F.CN1)))
+          : F.NIL;
+    }
     if (base.isAST(S.Pochhammer, 3)) {
       IExpr x = base.first();
       IExpr m = base.second();
@@ -5770,6 +6026,29 @@ public class Sum extends ListFunctions.Table implements SumRules {
       return engine.evaluate(F.Times(g1, F.Power(g2, F.CN1)));
     }
     return F.NIL;
+  }
+
+  /**
+   * Whether the range from the integer <code>from</code> on may hold a negative and a nonnegative
+   * index <code>n</code> of a factor <code>CatalanNumber(n)</code>. The ratio
+   * <code>2*(2*n+1)/(n+2)</code> of consecutive numbers doesn't hold for the step from
+   * <code>CatalanNumber(-1) == -1</code> to <code>CatalanNumber(0) == 1</code>.
+   */
+  private static boolean crossesCatalanStart(IExpr term, ISymbol var, IExpr from) {
+    if (!from.isInteger()) {
+      return false;
+    }
+    return term.has(x -> {
+      if (!x.isAST(S.CatalanNumber, 2)) {
+        return false;
+      }
+      final IExpr[] linear = x.first().linear(var);
+      if (linear == null || !linear[0].isInteger() || !linear[1].isInteger()
+          || linear[1].isZero()) {
+        return false;
+      }
+      return linear[1].isNegative() || linear[0].plus(linear[1].times(from)).isNegative();
+    }, false);
   }
 
   /**

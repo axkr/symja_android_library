@@ -13,7 +13,7 @@ public class Hypergeometric2F1Rules {
    * <li>index 0 - number of equal rules in <code>RULES</code></li>
 	 * </ul>
 	 */
-  final public static int[] SIZES = { 2, 97 };
+  final public static int[] SIZES = { 2, 98 };
 
   final public static IAST RULES = List(
     IInit(Hypergeometric2F1, SIZES),
@@ -47,9 +47,9 @@ public class Hypergeometric2F1Rules {
     // Hypergeometric2F1(-1/2,3/2,1/2,z_):=(1-2*z)/Sqrt(1-z)
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,C1D2,z_),
       Times(Plus(C1,Times(CN2,z)),Power(Subtract(C1,z),CN1D2))),
-    // Hypergeometric2F1(-1/2,3/2,1,z_):=(2*(2*EllipticE(z)-EllipticK(z)))/Pi
+    // Hypergeometric2F1(-1/2,3/2,1,z_):=(2*(2*EllipticE(z)-EllipticK(z)))/Pi/;z=!=1
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,C1,z_),
-      Times(C2,Subtract(Times(C2,EllipticE(z)),EllipticK(z)),C1DPi)),
+      Condition(Times(C2,Subtract(Times(C2,EllipticE(z)),EllipticK(z)),C1DPi),UnsameQ(z,C1))),
     // Hypergeometric2F1(-1/2,3/2,3/2,z_):=Sqrt(1-z)
     ISetDelayed(Hypergeometric2F1(CN1D2,C3D2,C3D2,z_),
       Sqrt(Subtract(C1,z))),
@@ -317,6 +317,9 @@ public class Hypergeometric2F1Rules {
     // Hypergeometric2F1(m_Integer,n_Integer,2,1):=CatalanNumber(-n)/;n<0&&m==n+1
     ISetDelayed(Hypergeometric2F1($p(m, Integer),$p(n, Integer),C2,C1),
       Condition(CatalanNumber(Negate(n)),And(Less(n,C0),Equal(m,Plus(n,C1))))),
+    // Hypergeometric2F1(1,b_,2,1):=1/(1-b)/;!NumericQ(b)
+    ISetDelayed(Hypergeometric2F1(C1,b_,C2,C1),
+      Condition(Power(Subtract(C1,b),CN1),Not(NumericQ(b)))),
     // Hypergeometric2F1(a_,b_,c_,1):=(Gamma(c)*Gamma(c-a-b))/(Gamma(c-a)*Gamma(c-b))/;Re(c-a-b)>0
     ISetDelayed(Hypergeometric2F1(a_,b_,c_,C1),
       Condition(Times(Gamma(c),Gamma(Plus(c,Negate(a),Negate(b))),Power(Times(Gamma(Subtract(c,a)),Gamma(Subtract(c,b))),CN1)),Greater(Re(Plus(c,Negate(a),Negate(b))),C0))),

@@ -1667,6 +1667,70 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testRegionWithinFullAndEmptyRegion() {
+    // the whole space contains every region of its dimension
+    check("Map(RegionWithin(FullRegion(2),#)&,{Disk({1,2},3),Circle(),Line({{0,0},{1,4}}),EmptyRegion(2),FullRegion(2),HalfPlane({{0,0},{1,0}},{0,1})})", //
+        "{True,True,True,True,True,True}");
+    check("{RegionWithin(FullRegion(3),Ball({1,2,3},4)),RegionWithin(FullRegion(1),Interval({1,2})),RegionWithin(FullRegion(2),Point({1,2}))}", //
+        "{True,True,True}");
+    // no bounded region contains the whole space
+    check("{RegionWithin(Disk(),FullRegion(2)),RegionWithin(Cuboid(),FullRegion(3)),RegionWithin(EmptyRegion(2),FullRegion(2))}", //
+        "{False,False,False}");
+    // every region contains the empty region, which contains no other region
+    check("{RegionWithin(Disk(),EmptyRegion(2)),RegionWithin(Line({{0,0},{1,4}}),EmptyRegion(2)),RegionWithin(EmptyRegion(2),Disk()),RegionWithin(EmptyRegion(3),Ball())}", //
+        "{True,True,False,False}");
+    // the dimensions are different
+    check("{RegionWithin(FullRegion(3),Disk()),RegionWithin(Disk(),EmptyRegion(3))}", //
+        "{RegionWithin(FullRegion(3),Disk({0,0})),RegionWithin(Disk({0,0}),EmptyRegion(3))}");
+  }
+
+  @Test
+  public void testRegionWithinUnboundedOrEmpty() {
+    // an unbounded region may be the whole space
+    check("Map(FreeQ(RegionWithin(#,FullRegion(1)),False)&,{Interval({-Infinity,Infinity}),Interval({-Infinity,3},{2,Infinity}),Line({{-Infinity},{Infinity}})})", //
+        "{True,True,True}");
+    check("Map(FreeQ(RegionWithin(#,FullRegion(2)),False)&,{Rectangle({-Infinity,-Infinity},{Infinity,Infinity}),Disk({0,0},Infinity)})", //
+        "{True,True}");
+    check("FreeQ(RegionWithin(Cuboid({-Infinity,-Infinity,-Infinity},{Infinity,Infinity,Infinity}),FullRegion(3)),False)", //
+        "True");
+    // a region without points lies in the empty region
+    check("{FreeQ(RegionWithin(EmptyRegion(1),Interval()),False),FreeQ(RegionWithin(EmptyRegion(2),Disk({0,0},r)),False),FreeQ(RegionWithin(EmptyRegion(2),Rectangle({1,1},{0,0})),False)}", //
+        "{True,True,True}");
+    // bounded regions and regions with a point
+    check("{RegionWithin(Interval({1,2}),FullRegion(1)),RegionWithin(Rectangle({1,2},{3,4}),FullRegion(2)),RegionWithin(Point({a,b}),FullRegion(2))}", //
+        "{False,False,False}");
+    check("{RegionWithin(EmptyRegion(1),Interval({1,2})),RegionWithin(EmptyRegion(2),Disk({0,0},0)),RegionWithin(EmptyRegion(2),Rectangle({1,2},{3,4})),RegionWithin(EmptyRegion(3),Cuboid({1,2,3})),RegionWithin(EmptyRegion(2),Point({a,b}))}", //
+        "{False,False,False,False,False}");
+    // the center of the hole belongs only to the whole space
+    check("RegionWithin(RegionDifference(FullRegion(2),Disk()),FullRegion(2))", //
+        "False");
+  }
+
+  @Test
+  public void testMeasureOfFullRegionWithHole() {
+    check("{RegionMeasure(RegionDifference(FullRegion(2),Disk())),Area(RegionDifference(FullRegion(2),Disk())),Volume(RegionDifference(FullRegion(3),Ball()))}", //
+        "{Infinity,Infinity,Infinity}");
+    // the hole is unbounded too, or a symbol decides
+    check("RegionMeasure(RegionDifference(FullRegion(2),HalfPlane({{0,0},{1,0}},{0,1})))", //
+        "RegionMeasure(BooleanRegion(#1&&!#2&,{FullRegion(2),HalfPlane({{0,0},{1,0}},{0,1})}))");
+    check("Area(RegionDifference(FullRegion(2),HalfPlane({{0,0},{1,0}},{0,1})))", //
+        "Area(BooleanRegion(#1&&!#2&,{FullRegion(2),HalfPlane({{0,0},{1,0}},{0,1})}))");
+    check("Volume(RegionDifference(FullRegion(3),HalfSpace({0,0,1},0)))", //
+        "Volume(BooleanRegion(#1&&!#2&,{FullRegion(3),HalfSpace({0,0,1},0)}))");
+    check("Head(RegionCentroid(RegionDifference(FullRegion(2),HalfPlane({{0,0},{1,0}},{0,1}))))", //
+        "RegionCentroid");
+    check("RegionMeasure(RegionDifference(FullRegion(2),Disk({0,0},r)))", //
+        "RegionMeasure(BooleanRegion(#1&&!#2&,{FullRegion(2),Disk({0,0},r)}))");
+    // the area of a solid and the volume of a plane region
+    check("{Area(RegionDifference(FullRegion(3),Ball())),Volume(RegionDifference(FullRegion(2),Disk())),Area(RegionDifference(FullRegion(1),Interval({0,1})))}", //
+        "{Undefined,Undefined,Undefined}");
+    check("{Volume(RegionDifference(Disk({0,0},3),Disk())),Area(RegionDifference(Ball({0,0,0},3),Ball()))}", //
+        "{Undefined,Undefined}");
+    check("{Area(RegionDifference(Disk({0,0},3),Disk())),Volume(RegionDifference(Ball({0,0,0},3),Ball())),RegionMeasure(RegionDifference(Ball({0,0,0},3),Ball()))}", //
+        "{8*Pi,104/3*Pi,104/3*Pi}");
+  }
+
+  @Test
   public void testBoundaryMeshRegion() {
     // a boundary mesh region stays unevaluated, but an index which doesn't address a coordinate
     // is rejected

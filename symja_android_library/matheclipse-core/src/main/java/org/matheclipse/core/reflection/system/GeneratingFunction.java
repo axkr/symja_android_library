@@ -62,6 +62,10 @@ public class GeneratingFunction extends AbstractFunctionOptionEvaluator {
         return F.NIL;
       }
       IExpr result = generatingFunction(expr, n, x, engine);
+      if (result.isNIL() && n instanceof ISymbol) {
+        result = Sum.hypergeometricSeries(engine.evaluate(F.Times(expr, F.Power(x, n))),
+            (ISymbol) n, F.C0, engine);
+      }
       if (result.isPresent()) {
         return normalize(result, x, engine);
       }

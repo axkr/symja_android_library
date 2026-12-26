@@ -1246,6 +1246,14 @@ public class PolynomialFunctions {
       IExpr expr = arg1.normal(false);
       if (expr.isAST()) {
         expr = withCancelledPowers(expr, list, engine);
+        if (hasPowerInDenominator(expr, list)
+            && hasVariableDenominator(expandInVariables(expr, list, engine), list)) {
+          // (1-x^2)/(1-x) is the polynomial 1+x
+          final IExpr cancelled = engine.evaluate(F.Cancel(F.Together(expr)));
+          if (!hasVariableDenominator(cancelled, list)) {
+            expr = cancelled;
+          }
+        }
         IExpr coefficients =
             coefficientList(arg1, expandInVariables(expr, list, engine), list, engine);
         if (coefficients.isNIL() || !isHiddenZero(coefficients, engine)) {
@@ -1378,6 +1386,12 @@ public class PolynomialFunctions {
         }
       }
       return false;
+    }
+
+    /** Whether <code>expr</code> has a negative power of a base of the variables anywhere. */
+    private static boolean hasPowerInDenominator(IExpr expr, IAST variables) {
+      return expr.has(x -> x.isPower() && x.exponent().isNegativeResult()
+          && !x.base().isFree(v -> variables.indexOf(v) > 0, true), false);
     }
 
     /**

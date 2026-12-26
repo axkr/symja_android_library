@@ -265,11 +265,10 @@ public final class MaximumLikelihood {
       final double squares = squares(data, 0.0) / n;
       return squares > 0.0 ? new double[] {Math.sqrt(Math.PI / (2.0 * squares))} : null;
     }
-    if (dist.isAST(S.RayleighDistribution, 2)) {
-      return new double[] {Math.sqrt(squares(data, 0.0) / (2.0 * n))};
-    }
-    if (dist.isAST(S.MaxwellDistribution, 2)) {
-      return new double[] {Math.sqrt(squares(data, 0.0) / (3.0 * n))};
+    if (dist.isAST(S.RayleighDistribution, 2) || dist.isAST(S.MaxwellDistribution, 2)) {
+      final double squares =
+          squares(data, 0.0) / (dist.isAST(S.RayleighDistribution, 2) ? 2.0 * n : 3.0 * n);
+      return squares > 0.0 ? new double[] {Math.sqrt(squares)} : null;
     }
     if (dist.isAST(S.ChiSquareDistribution, 2) || dist.isAST(S.ChiDistribution, 2)) {
       return chiSquare(data, dist.isAST(S.ChiDistribution, 2));

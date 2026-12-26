@@ -2079,6 +2079,15 @@ public class HypergeometricFunctions {
           return hypergeometric2F1ABHalfZ(b, z);
         }
       }
+      if (c.equals(F.C3D2) && a.isNumber() && b.isNumber() && F.C1.equals(a.plus(b))
+          && !b.equals(F.C1D2) && !b.isInteger()) {
+        // for integers the series ends: a polynomial
+        // https://dlmf.nist.gov/15.4.E16
+        // Hypergeometric2F1(1-b, b, 3/2, z) = Sin((2*b-1)*ArcSin(Sqrt(z)))/((2*b-1)*Sqrt(z))
+        final IExpr m = engine.evaluate(F.Subtract(F.Times(F.C2, b), F.C1));
+        return F.Times(F.Power(F.Times(m, F.Sqrt(z)), F.CN1),
+            F.Sin(F.Times(m, F.ArcSin(F.Sqrt(z)))));
+      }
       if (z.isMinusOne()) {
         if (a.isOne() && c.equals(b.inc())) {
           // Hypergeometric2F1(1,b_,c_,-1) := (1/2)*b*(PolyGamma(0,1/2+b/2)-PolyGamma(0,b/2))
@@ -3244,12 +3253,11 @@ public class HypergeometricFunctions {
         boolean real = c.isReal();
         for (int i = 0; i < upper.length; i++) {
           upper[i] = WorkingPrecision.apcomplex(aList.get(i + 1), digits);
-          real &= aList.get(i + 1).isReal();
         }
         for (int i = 0; i < lower.length; i++) {
           lower[i] = WorkingPrecision.apcomplex(bList.get(i + 1), digits);
-          real &= bList.get(i + 1).isReal();
         }
+        real &= isClosedUnderConjugation(aList) && isClosedUnderConjugation(bList);
         Apcomplex z = WorkingPrecision.apcomplex(c, digits);
         Apcomplex value = ApcomplexHypergeometricMath.hypergeometricPFQ(upper, lower, z);
         // real off the cut from 1 along the real axis
@@ -3260,6 +3268,20 @@ public class HypergeometricFunctions {
         Errors.rethrowsInterruptException(ex);
         return F.NIL;
       }
+    }
+
+    /**
+     * Whether the numbers are real or come in conjugate pairs. The coefficients of the series are
+     * real for such parameters.
+     */
+    private static boolean isClosedUnderConjugation(IAST parameters) {
+      final java.util.List<IExpr> unpaired = new java.util.ArrayList<>();
+      for (IExpr parameter : parameters) {
+        if (!parameter.isReal() && !unpaired.remove(parameter.conjugate())) {
+          unpaired.add(parameter);
+        }
+      }
+      return unpaired.isEmpty();
     }
 
     private static @AllowNIL IExpr numericHypergeometricPFQ(IExpr a, IExpr b, IExpr c, EvalEngine engine) {

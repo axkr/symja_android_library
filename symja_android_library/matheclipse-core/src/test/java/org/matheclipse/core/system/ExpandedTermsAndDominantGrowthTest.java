@@ -85,7 +85,7 @@ public class ExpandedTermsAndDominantGrowthTest extends ExprEvaluatorTestCase {
     check("SeriesCoefficient(x/(1-4*x+x^2),{x,0,n})", //
         "Piecewise({{-(2-Sqrt(3))^n/(2*Sqrt(3))+(2+Sqrt(3))^n/(2*Sqrt(3)),n>=0}},0)");
     check("SeriesCoefficient((2-4*x)/(1-4*x+x^2),{x,0,n})", //
-        "Piecewise({{(2-Sqrt(3))^n+(2+Sqrt(3))^n,n>=0}},0)");
+        "Piecewise({{2*ChebyshevT(n,2),n>=0}},0)");
     check("SeriesCoefficient(x/((1-x)*(1-x-x^2)),{x,0,n})", //
         "Piecewise({{-1+Fibonacci(n)+Fibonacci(1+n),n>=0}},0)");
     check("SeriesCoefficient((1+x)/(1+x+x^2),{x,0,n})", //
@@ -126,6 +126,95 @@ public class ExpandedTermsAndDominantGrowthTest extends ExprEvaluatorTestCase {
     check("Limit((n^2+(-1)^n)/(3*n^2+(-1)^n*n),n->Infinity)", //
         "1/3");
     check("Limit((3^n+(-3)^n)/3^n,n->Infinity)", //
-        "Limit(((-3)^n+3^n)/3^n,n->Infinity)");
+        "Indeterminate");
+  }
+
+  @Test
+  public void testLimitOscillatingSummand() {
+    // one summand has no limit, the others converge
+    check("Limit(1+(-1)^n,n->Infinity)", //
+        "Indeterminate");
+    check("DiscreteLimit((3^n+(-3)^n)/3^n,n->Infinity)", //
+        "Indeterminate");
+    check("Limit((1+(-1)^n)/n,n->Infinity)", //
+        "0");
+    check("Limit(Cos(n)+Cos(n+Pi)+2,n->Infinity)", //
+        "2");
+    // constant on the integers
+    check("DiscreteLimit(1+Cos(2*Pi*n+1),n->Infinity)", //
+        "1+Cos(1)");
+  }
+
+  @Test
+  public void testHypergeometric2F1SymbolicAtOne() {
+    check("Hypergeometric2F1(1,b,2,1)", //
+        "1/(1-b)");
+    check("Hypergeometric2F1(2,b,2,1)", //
+        "0^(-b)");
+    // Gamma(-1/2)*Gamma(3/2) is negative
+    check("Hypergeometric2F1(-1/2,3/2,1,1)", //
+        "-Infinity");
+    check("Hypergeometric2F1(1/5,4/5,3/2,x)", //
+        "5/3*Sin(3/5*ArcSin(Sqrt(x)))/Sqrt(x)");
+  }
+
+  @Test
+  public void testSumHypergeometricFunction() {
+    check("Sum(x^k/(k!)^3,{k,0,Infinity})", //
+        "HypergeometricPFQ({},{1,1},x)");
+    check("Sum((2*k+1)*Binomial(2*k,k)^2*x^k,{k,0,Infinity})", //
+        "(2*EllipticK(16*x))/Pi+8*x*Hypergeometric2F1(3/2,3/2,2,16*x)");
+    // the terms of Hypergeometric2F1(-1/2,-1/2,1,16*x) from the second one on
+    check("Sum(CatalanNumber(k)^2*x^k,{k,0,Infinity})", //
+        "(-1+Hypergeometric2F1(-1/2,-1/2,1,16*x))/(4*x)");
+    check("Sum(CatalanNumber(k)^2/16^k,{k,0,Infinity})", //
+        "4*(-1+4/Pi)");
+    // Clausen's formula
+    check("Sum(Binomial(2*k,k)^3/256^k,{k,0,Infinity})", //
+        "(4*EllipticK(1/2*(1-Sqrt(3)/2))^2)/Pi^2");
+    // the first term is 0
+    check("Sum(Binomial(2*k-2,k-1)^2*x^k,{k,0,Infinity})", //
+        "(2*x*EllipticK(16*x))/Pi");
+    check("Sum(Binomial(3*k,k)/(2*k+1)*x^k,{k,0,Infinity})", //
+        "(2*Sin(ArcSin(3/2*Sqrt(3)*Sqrt(x))/3))/(Sqrt(3)*Sqrt(x))");
+    // the radius of convergence is 0
+    check("Sum(k!*x^k,{k,0,Infinity})", //
+        "Sum(x^k*k!,{k,0,Infinity})");
+  }
+
+  @Test
+  public void testGeneratingFunctionHypergeometric() {
+    check("GeneratingFunction((2*n+1)*Binomial(2*n,n),n,x)", //
+        "1/(1-4*x)^(3/2)");
+    check("GeneratingFunction((2*n-1)*Binomial(2*n-2,n-1),n,x)", //
+        "x/(1-4*x)^(3/2)");
+    check("GeneratingFunction(Binomial(2*n,n)^2,n,x)", //
+        "(2*EllipticK(16*x))/Pi");
+  }
+
+  @Test
+  public void testRepeatedQuadraticDenominator() {
+    check("SeriesCoefficient(1/(1-x-x^2)^2,{x,0,n})", //
+        "Piecewise({{1/5*(Fibonacci(n)+n*Fibonacci(n)+5*Fibonacci(1+n)+3*n*Fibonacci(1+n)),n>=\n" //
+            + "0}},0)");
+    check("Table(SeriesCoefficient(1/(1-x-x^2)^2,{x,0,n})/.n->k,{k,-1,7})", //
+        "{0,1,2,5,10,20,38,71,130}");
+    check("Table(SeriesCoefficient(x/(1-2*x-x^2)^2,{x,0,n})/.n->k,{k,0,5})//Simplify", //
+        "{0,1,4,14,44,131}");
+    check("Table(SeriesCoefficient((3-x)/(2-2*x+8*x^2)^2,{x,0,n})/.n->k,{k,0,4})", //
+        "{3/4,5/4,-17/4,-55/4,35/4}");
+    check("SeriesCoefficient((2-6*x)/(1-6*x+x^2),{x,0,n})", //
+        "Piecewise({{2*ChebyshevT(n,3),n>=0}},0)");
+  }
+
+  @Test
+  public void testCoefficientListCancelledQuotient() {
+    check("CoefficientList((1-x^2)/(1-x),x)", //
+        "{1,1}");
+    check("CoefficientList((x^2+x*y)/(x+y),x)", //
+        "{0,1}");
+    // no polynomial
+    check("CoefficientList(1/(1-x),x)", //
+        "{1/(1-x)}");
   }
 }

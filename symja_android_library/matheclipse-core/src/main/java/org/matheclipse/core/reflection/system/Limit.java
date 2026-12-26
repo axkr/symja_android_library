@@ -8019,6 +8019,39 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return JointLimit.limit(ast.arg1(), variables, points, side, engine);
   }
 
+  /** The most summands tested in {@link #isOscillatingSum}. */
+  private static final int MAX_OSCILLATING_SUMMANDS = 20;
+
+  /**
+   * Whether the expanded <code>expr</code> is a sum of terms which converge and of exactly one
+   * which has no limit, like <code>(3^n+(-3)^n)/3^n</code>: then the sum has none, too. With two
+   * such terms the oscillations may cancel.
+   */
+  private static boolean isOscillatingSum(IExpr expr, IAST rule, EvalEngine engine) {
+    final IExpr x = rule.arg1();
+    if (!expr.isNumericFunction(x) || !expr.has(e -> e.isFunctionID(ID.Sin, ID.Cos)
+        || isNegativeExponential(e, x), false)) {
+      return false;
+    }
+    final IExpr expanded = engine.evalQuiet(F.Expand(expr));
+    if (!expanded.isPlus() || expanded.argSize() > MAX_OSCILLATING_SUMMANDS) {
+      return false;
+    }
+    boolean oscillates = false;
+    for (IExpr term : (IAST) expanded) {
+      final IExpr limit = engine.evalQuiet(F.Limit(term, rule));
+      if (limit.isIndeterminate()) {
+        if (oscillates) {
+          return false;
+        }
+        oscillates = true;
+      } else if (!limit.isNumericFunction(true) || !limit.isSpecialsFree()) {
+        return false;
+      }
+    }
+    return oscillates;
+  }
+
   private @AllowNIL IExpr evaluateLimit(final IAST ast, final IExpr[] option, final EvalEngine engine,
       IAST originalAST) {
 
@@ -8369,6 +8402,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         if (radical.isPresent()) {
           return hit(Strategy.RADICAL_RETRY, radical);
         }
+      }
+      if (builtinDepth == 0 && limitPoint.isDirectedInfinity()
+          && (temp.isNIL() || !temp.isFree(S.Limit, true))
+          && isOscillatingSum(arg1, rule, engine)) {
+        return S.Indeterminate;
       }
       if (temp.isPresent()) {
         // A RESOLVED limit must not surface machinery-internal symbols: series/Taylor

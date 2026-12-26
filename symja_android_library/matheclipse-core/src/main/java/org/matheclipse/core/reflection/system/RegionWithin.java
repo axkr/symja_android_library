@@ -22,6 +22,10 @@ public class RegionWithin extends AbstractFunctionEvaluator {
     if (reg1.equals(reg2))
       return S.True;
 
+    if (isFullOrEmpty(reg1) || isFullOrEmpty(reg2)) {
+      return fullOrEmptyWithin(reg1, reg2, engine);
+    }
+
     if (reg2.isAST()) {
       IAST r2 = (IAST) reg2;
       IExpr head2 = r2.head();
@@ -88,6 +92,64 @@ public class RegionWithin extends AbstractFunctionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  private static boolean isFullOrEmpty(IExpr reg) {
+    return reg.isAST(S.FullRegion, 2) || reg.isAST(S.EmptyRegion, 2);
+  }
+
+  /**
+   * One of the regions is the whole space or the empty region. The whole space contains every
+   * region and every region contains the empty one; the whole space only lies in a region equal to
+   * it, and only a region equal to the empty one lies in the empty region.
+   *
+   * @return {@link F#NIL} for regions of different or unknown embedding dimensions, or if it's
+   *         undecided whether the regions are equal. Two regions written in different ways are only
+   *         known to be different from the whole space if they are bounded, and from the empty
+   *         region if they have a point.
+   */
+  private static @AllowNIL IExpr fullOrEmptyWithin(IExpr reg1, IExpr reg2, EvalEngine engine) {
+    int dimension = RegionEmbeddingDimension.getEmbeddingDimension(reg1);
+    if (dimension < 1 || dimension != RegionEmbeddingDimension.getEmbeddingDimension(reg2)) {
+      return F.NIL;
+    }
+    if (reg1.isAST(S.FullRegion) || reg2.isAST(S.EmptyRegion)) {
+      return S.True;
+    }
+    // a combination of regions is only told apart by a point which belongs to one of the two
+    if (!BooleanRegions.isBooleanRegion(reg1) && !BooleanRegions.isBooleanRegion(reg2)
+        && !(reg2.isAST(S.FullRegion) ? hasFiniteCoordinates(reg1) : hasPoint(reg2, engine))) {
+      return F.NIL;
+    }
+    IExpr equal = engine.evalQuiet(F.binaryAST2(S.RegionEqual, reg1, reg2));
+    return equal.isTrue() || equal.isFalse() ? equal : F.NIL;
+  }
+
+  private static boolean hasFiniteCoordinates(IExpr reg) {
+    return reg.isFree(x -> x.isDirectedInfinity() || x.isIndeterminate(), false);
+  }
+
+  /**
+   * An interval without parts, a ball with a negative radius and a box whose upper corner lies below
+   * the lower one have no points; other regions are given by some of their points.
+   *
+   * @return <code>false</code> if the region is empty or a symbol decides
+   */
+  private static boolean hasPoint(IExpr region, EvalEngine engine) {
+    if (region.isAST(S.Interval)) {
+      return region.argSize() > 0;
+    }
+    if (region.isAST(S.Disk) || region.isAST(S.Ball) || region.isAST(S.Circle)
+        || region.isAST(S.Sphere)) {
+      return region.argSize() < 2
+          || engine.evaluate(F.GreaterEqual(((IAST) region).arg2(), F.C0)).isTrue();
+    }
+    if (isBox(region.head())) {
+      IAST corners = RegionPrimitives.boxCorners((IAST) region);
+      return corners.isPresent() && ((IAST) corners.arg1()).forAll((x, i) -> engine
+          .evaluate(F.LessEqual(x, ((IAST) corners.arg2()).get(i))).isTrue(), 1);
+    }
+    return true;
   }
 
   /** The region in its shortest form, a parallelepiped with axis parallel edges as a box. */

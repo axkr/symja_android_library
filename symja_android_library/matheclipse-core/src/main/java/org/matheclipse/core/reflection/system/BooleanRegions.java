@@ -3,6 +3,7 @@ package org.matheclipse.core.reflection.system;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -131,15 +132,41 @@ public final class BooleanRegions {
     return engine.evaluate(F.unaryAST1(S.RegionMeasure, parts[1]));
   }
 
-  /** The measure of a region with a hole: the measure of the outer region less that of the hole. */
-  static IExpr holeMeasure(IExpr region, EvalEngine engine) {
+  /**
+   * Whether the measure of an unbounded region less that of its hole is undecided: the hole is
+   * unbounded too, or its measure depends on a symbol.
+   */
+  static boolean isUndecidedDifference(IExpr outer, IExpr hole) {
+    return outer.isDirectedInfinity() && (hole.isDirectedInfinity() || !hole.isRealResult());
+  }
+
+  /**
+   * The area or volume of a region with a hole.
+   *
+   * @param dimension <code>2</code> for the area, <code>3</code> for the volume
+   * @return <code>Undefined</code> if the region with a hole has another dimension
+   */
+  static @AllowNIL IExpr holeMeasure(IExpr region, int dimension, EvalEngine engine) {
     IAST[] parts = withHole(region, engine);
     if (parts == null) {
       return F.NIL;
     }
+    return RegionDimension.getRegionDimension(parts[0]) == dimension ? holeMeasure(parts, engine)
+        : S.Undefined;
+  }
+
+  /** The measure of a region with a hole in its own dimension. */
+  static @AllowNIL IExpr holeMeasure(IExpr region, EvalEngine engine) {
+    IAST[] parts = withHole(region, engine);
+    return parts == null ? F.NIL : holeMeasure(parts, engine);
+  }
+
+  /** The measure of the outer region less that of the hole. */
+  private static @AllowNIL IExpr holeMeasure(IAST[] parts, EvalEngine engine) {
     IExpr outer = engine.evaluate(F.unaryAST1(S.RegionMeasure, parts[0]));
     IExpr hole = holeSize(parts, engine);
-    if (outer.has(S.RegionMeasure) || hole.has(S.RegionMeasure)) {
+    if (outer.has(S.RegionMeasure) || hole.has(S.RegionMeasure)
+        || isUndecidedDifference(outer, hole)) {
       return F.NIL;
     }
     return engine.evaluate(F.Subtract(outer, hole));
@@ -156,6 +183,9 @@ public final class BooleanRegions {
     }
     IExpr m1 = engine.evaluate(F.unaryAST1(S.RegionMeasure, parts[0]));
     IExpr m2 = holeSize(parts, engine);
+    if (isUndecidedDifference(m1, m2)) {
+      return F.NIL;
+    }
     IExpr c1 = engine.evaluate(F.unaryAST1(S.RegionCentroid, parts[0]));
     IExpr c2 = engine.evaluate(F.unaryAST1(S.RegionCentroid, parts[1]));
     if (m1.has(S.RegionMeasure) || m2.has(S.RegionMeasure) || !c1.isList() || !c2.isList()
