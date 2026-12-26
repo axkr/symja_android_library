@@ -1745,4 +1745,15 @@ public class BooleanTest extends ExprEvaluatorTestCase {
     check("{Floor(Tanh(400)),Ceiling(Tanh(400)),Sign(Tanh(x)-1)}", //
         "{0,1,-Sign(1-Tanh(x))}");
   }
+
+  @Test
+  public void testBooleanMinimizeNandNor() {
+    // written from the minimal normal forms
+    check("BooleanMinimize(p&&q||r,\"NAND\")", //
+        "(p⊼q)⊼!r");
+    check("BooleanMinimize(p&&q||r&&!p||q&&r,\"NOR\")", //
+        "(!p⊽q)⊽(p⊽r)");
+    check("BooleanMinimize(p||!p,\"NAND\")", //
+        "True");
+  }
 }

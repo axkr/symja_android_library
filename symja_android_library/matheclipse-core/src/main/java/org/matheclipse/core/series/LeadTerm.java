@@ -12,6 +12,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -66,6 +67,12 @@ public class LeadTerm {
    */
   private static final ThreadLocal<Boolean> SERIES_DECLINED = ThreadLocal.withInitial(() -> false);
 
+  /**
+   * Whether the leading term has to be valid for <code>t -&gt; 0</code> from both sides, see
+   * {@link #twoSidedLeadTerm}.
+   */
+  private static final ThreadLocal<Boolean> TWO_SIDED = ThreadLocal.withInitial(() -> false);
+
   private LeadTerm() {}
 
   // ---------------------------------------------------------------- public API
@@ -73,6 +80,21 @@ public class LeadTerm {
   /** Leading term of {@code f} at {@code t -> 0+}, with a freshly minted {@code logx} dummy. */
   public static Lead leadTerm(IExpr f, ISymbol t, EvalEngine engine) {
     return leadTerm(f, t, F.Dummy("logx"), engine);
+  }
+
+  /**
+   * Leading term of {@code f} at {@code t -> 0+}, which doesn't use a value that a function takes
+   * for {@code t > 0} only: <code>ArcTan(1/t)</code> tends to <code>Pi/2</code> from above and to
+   * <code>-Pi/2</code> from below, so it has no such constant.
+   */
+  public static Lead twoSidedLeadTerm(IExpr f, ISymbol t, EvalEngine engine) {
+    final boolean outer = TWO_SIDED.get();
+    TWO_SIDED.set(Boolean.TRUE);
+    try {
+      return leadTerm(f, t, engine);
+    } finally {
+      TWO_SIDED.set(outer);
+    }
   }
 
   /**
@@ -826,7 +848,7 @@ public class LeadTerm {
 
   private static Lead continuousLead(IAST ast, Lead argLead, int sign, ISymbol t, IExpr logx,
       EvalEngine engine, int depth) {
-    if (sign < 0 || argLead.coefficientHasLogx()) {
+    if (argLead.coefficientHasLogx()) {
       return null;
     }
     if (isDiscontinuousHead(ast.head())) {
@@ -834,6 +856,9 @@ public class LeadTerm {
       // approached from either side. Reading Floor(x) at x -> 2 as Floor(2) would answer 2 for a
       // limit that does not exist, the one-sided values being 1 and 2.
       return null;
+    }
+    if (sign < 0) {
+      return leadAtInfinity(ast, argLead, logx, engine);
     }
     IExpr arg0 = sign > 0 ? F.C0 : argLead.coefficient();
     if (!arg0.isFree(t)) {
@@ -846,6 +871,36 @@ public class LeadTerm {
     }
     if (isProvablyZero(value, engine)) {
       return nseriesLead(ast, t, logx, 1, engine);
+    }
+    return new Lead(value, F.C0, logx);
+  }
+
+  /**
+   * <code>f(u)</code> where <code>u</code> tends to <code>Infinity</code> or
+   * <code>-Infinity</code> and <code>f</code> has a finite value other than 0 there, like
+   * <code>ArcTan</code> and <code>Erf</code>: the leading term is that constant.
+   *
+   * @return <code>null</code> if there is no such value, or if it differs for the other side of
+   *         <code>t == 0</code> and both sides are asked for
+   */
+  private static Lead leadAtInfinity(IAST ast, Lead argLead, IExpr logx, EvalEngine engine) {
+    final IExpr c = argLead.coefficient();
+    if (!ast.isAST1() || !(c.isPositiveResult() || c.isNegativeResult())) {
+      return null;
+    }
+    final boolean positive = c.isPositiveResult();
+    final IExpr value =
+        engine.evalQuiet(ast.setAtCopy(1, positive ? F.CInfinity : F.CNInfinity));
+    if (!value.isRealResult() || !value.isSpecialsFree() || isProvablyZero(value, engine)) {
+      return null;
+    }
+    if (TWO_SIDED.get()) {
+      // c*t^e with an even e has the same sign for t < 0
+      final IExpr e = argLead.exponent();
+      if (!e.isInteger() || (!((IInteger) e).isEven() && !value
+          .equals(engine.evalQuiet(ast.setAtCopy(1, positive ? F.CNInfinity : F.CInfinity))))) {
+        return null;
+      }
     }
     return new Lead(value, F.C0, logx);
   }

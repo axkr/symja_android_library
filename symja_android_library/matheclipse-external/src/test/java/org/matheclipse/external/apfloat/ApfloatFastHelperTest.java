@@ -188,4 +188,50 @@ public class ApfloatFastHelperTest {
     assertThrows(ArithmeticException.class, () -> h.pow(new Apfloat(-2), half));
     assertThrows(ArithmeticException.class, () -> h.pow(Apfloat.ZERO, half.negate()));
   }
+
+  /** The principal branch of Lambert's W function on both sides of its cut. */
+  @Test
+  public void testLambertWNextToBranchCut() {
+    for (long p : new long[] {17, 50}) {
+      final ApfloatFastHelper h = new ApfloatFastHelper(p);
+      final Apfloat minusOnePerE = h.exp(new Apfloat(-1)).negate();
+      for (String re : new String[] {"-1.3", "-0.9", "-0.7569", "-0.5169", "-0.4169",
+          "-0.4069463433699792", "-0.37", "-0.368", "-0.36788"}) {
+        for (String im : new String[] {"0", "1e-14", "-1e-14", "1e-9", "-1e-9", "0.001", "-0.001",
+            "0.05", "-0.05"}) {
+          final Apfloat y = new Apfloat(im, p);
+          final Apcomplex z = new Apcomplex(new Apfloat(re, p), y);
+          final Apcomplex w = h.w(z);
+          final double u = w.real().doubleValue();
+          final double v = w.imag().doubleValue();
+          final String message = "w " + z + " p=" + p;
+          // the principal branch is the region between the curves -v*Cot(v)+I*v, |v|<Pi
+          assertTrue(y.signum() < 0 ? v < 0.0 : v > 0.0, message + ": " + w);
+          assertTrue(Math.abs(v) < Math.PI && u > -v / Math.tan(v) - 1.0e-9, message + ": " + w);
+          // digits are lost next to the branch point only
+          final Apcomplex residual = w.multiply(h.exp(w)).subtract(z);
+          assertTrue(residual.scale() <= 2 - p || ApfloatNumbers.isZeroValue(residual),
+              message + ": " + residual);
+          assertEquals(w, h.w(z, 0), message);
+        }
+      }
+      // the library's series next to the branch point
+      assertTrue(
+          Math.abs(h.w((Apcomplex) minusOnePerE).real().doubleValue() + 1.0) < 1.0e-6);
+    }
+  }
+
+  @Test
+  public void testLambertWDigits() {
+    // values of mpmath
+    final ApfloatFastHelper h = new ApfloatFastHelper(50);
+    assertClose("w -0.407",
+        new Apcomplex(new Apfloat("-0.93247628593427873131564085233274678232590634552948", 50),
+            new Apfloat("0.44705321874615707119242474318540629315384465957065", 50)),
+        h.w((Apcomplex) new Apfloat("-0.407", 50)), 50);
+    assertClose("w -0.45-0.00001*I",
+        new Apcomplex(new Apfloat("-0.86503277474354206047999306195119369892792075502146", 50),
+            new Apfloat("-0.62771457752974329869288472592326751478848655624665", 50)),
+        h.w(new Apcomplex(new Apfloat("-0.45", 50), new Apfloat("-0.00001", 50))), 50);
+  }
 }

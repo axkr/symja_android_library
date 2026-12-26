@@ -2465,4 +2465,19 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     check("Reduce(x^2+y^2==4&&x+y>0,{x,y},Reals)", //
         "(x>Sqrt(2)&&x<=2&&y==-Sqrt(4-x^2))||(x>-Sqrt(2)&&x<=2&&y==Sqrt(4-x^2))");
   }
+
+  @Test
+  public void testReduceMixedChainWithProduct() {
+    // a chain with different relations beside a nonlinear condition
+    check("Reduce(0<x<=2&&x*y<=6,{x,y},Reals)", //
+        "x>0&&x<=2&&y<=6/x");
+    check("Reduce(0<x<=2&&y>x^2,{x,y},Reals)", //
+        "x>0&&x<=2&&y>x^2");
+    check("Reduce(0<x<=2&&x*y==6,{x,y},Reals)", //
+        "x>0&&x<=2&&y==6/x");
+    check("CylindricalDecomposition(x*y<=6&&0<x<=2&&y>=3,{x,y})", //
+        "(0<x<2&&3<=y<=6/x)||(x==2&&y==3)");
+    check("Resolve(Exists(y,0<y<=2&&x*y>1),Reals)", //
+        "x>1/2");
+  }
 }

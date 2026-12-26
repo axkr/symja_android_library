@@ -1301,4 +1301,17 @@ public class StatisticsTest extends ExprEvaluatorTestCase {
     check("{Check(DistributionDomain(), failed), Check(DistributionDomain(PoissonDistribution(2), 3), failed)}", //
         "{failed,failed}");
   }
+
+  @Test
+  public void testMannWhitneyTestOrderOfSamples() {
+    // the two-sided test of large samples doesn't depend on the order of the samples
+    check("MannWhitneyTest({Range(30),Range(25)+3})", //
+        "0.825996");
+    check("MannWhitneyTest({Range(25)+3,Range(30)})", //
+        "0.825996");
+    check("MannWhitneyTest({Range(25),Range(30)+4.5})", //
+        "0.00542656");
+    check("MannWhitneyTest({Range(30)+4.5,Range(25)})", //
+        "0.00542656");
+  }
 }

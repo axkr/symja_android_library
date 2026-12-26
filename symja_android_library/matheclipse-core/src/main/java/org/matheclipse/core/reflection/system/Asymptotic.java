@@ -66,7 +66,10 @@ public class Asymptotic extends AbstractFunctionOptionEvaluator {
     if (normalized == null) {
       return F.NIL;
     }
-    Lead lead = LeadTerm.leadTerm(normalized.expr(), normalized.t(), engine);
+    // a finite point is approached from both sides
+    Lead lead = x0.isDirectedInfinity()
+        ? LeadTerm.leadTerm(normalized.expr(), normalized.t(), engine)
+        : LeadTerm.twoSidedLeadTerm(normalized.expr(), normalized.t(), engine);
     if (lead == null) {
       return F.NIL;
     }

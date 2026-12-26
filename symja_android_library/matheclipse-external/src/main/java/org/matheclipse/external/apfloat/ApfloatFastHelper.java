@@ -10,7 +10,8 @@ import org.apfloat.FixedPrecisionApfloatHelper;
 /**
  * The functions with a fixed precision, with the exponential function, the logarithm and the power
  * of {@link ApfloatFastExpLog}: up to 40 times faster than the ones of the library at 20 to 100
- * digits. The digits which an argument doesn't have are zeros, as in the library.
+ * digits. The digits which an argument doesn't have are zeros, as in the library. Lambert's W
+ * function has its own iteration next to the branch cut of the principal branch.
  */
 public class ApfloatFastHelper extends FixedPrecisionApfloatHelper {
 
@@ -30,6 +31,20 @@ public class ApfloatFastHelper extends FixedPrecisionApfloatHelper {
   private static final long GUARD_DIGITS = 3;
 
   private static final Apfloat ONE = new Apfloat(1);
+
+  private static final Apfloat TWO = new Apfloat(2);
+
+  /** The additional digits for the principal branch of Lambert's W function. */
+  private static final long LAMBERT_GUARD_DIGITS = 6;
+
+  /** Next to the branch point <code>-1/E</code> the library has a series. */
+  private static final double MIN_BRANCH_POINT_DISTANCE = 0.9e-4;
+
+  /** The library is right if the distance to the branch point is larger. */
+  private static final double MAX_BRANCH_POINT_DISTANCE = 0.7;
+
+  /** The convergence of the iteration is cubic: it needs a few steps. */
+  private static final int MAX_LAMBERT_ITERATIONS = 100;
 
   public ApfloatFastHelper(long precision) {
     super(precision);
@@ -184,5 +199,65 @@ public class ApfloatFastHelper extends FixedPrecisionApfloatHelper {
     final long digits = powerDigits(x, y);
     final Apfloat product = logarithm(x.precision(digits), digits).multiply(y.precision(digits));
     return isFast(product) ? rounded(exponential(product).real()) : super.pow(x, y);
+  }
+
+  @Override
+  public Apcomplex w(Apcomplex z) throws ArithmeticException, ApfloatRuntimeException {
+    return isLeftOfBranchPoint(z) ? valueOf(principalLambertW(z)) : super.w(z);
+  }
+
+  @Override
+  public Apcomplex w(Apcomplex z, long k) throws ArithmeticException, ApfloatRuntimeException {
+    return k == 0 ? w(z) : super.w(z, k);
+  }
+
+  /**
+   * Whether <code>z</code> is next to the branch cut of the principal branch of Lambert's W
+   * function, not far from the branch point <code>-1/E</code>. The library starts its iteration
+   * with a real number there, and ends at another branch or at a number which isn't a solution.
+   */
+  private static boolean isLeftOfBranchPoint(Apcomplex z) {
+    if (z.radix() != 10 || z.real().signum() >= 0 || z.scale() > 1) {
+      return false;
+    }
+    final double re = z.real().doubleValue() + 1.0 / Math.E;
+    final double distance = Math.hypot(re, z.imag().doubleValue());
+    return re < 0.0 && distance > MIN_BRANCH_POINT_DISTANCE
+        && distance < MAX_BRANCH_POINT_DISTANCE;
+  }
+
+  /**
+   * The principal branch of Lambert's W function by Halley's iteration for
+   * <code>w*E^w == z</code>. The first terms of the series at the branch point
+   * <code>-1/E</code> give a start on the right side of the cut.
+   */
+  private Apcomplex principalLambertW(Apcomplex z) {
+    if (z.imag().signum() < 0) {
+      return principalLambertW(z.conj()).conj();
+    }
+    final long digits = precision() + LAMBERT_GUARD_DIGITS;
+    final Apcomplex argument = ApfloatNumbers.precisionOfParts(z, digits);
+    final Apcomplex p = ApcomplexMath
+        .sqrt(argument.multiply(ApfloatMath.e(digits)).add(ONE).multiply(TWO));
+    // w = -1 + p - p^2/3 + (11*p^3)/72
+    Apcomplex w = p.multiply(new Apfloat(11)).divide(new Apfloat(72, digits))
+        .subtract(ONE.precision(digits).divide(new Apfloat(3))).multiply(p).add(ONE).multiply(p)
+        .subtract(ONE);
+    for (int i = 0; i < MAX_LAMBERT_ITERATIONS; i++) {
+      w = ApfloatNumbers.precisionOfParts(w, digits);
+      final Apcomplex exponential = ApfloatFastExpLog.exp(w, digits);
+      final Apcomplex difference = w.multiply(exponential).subtract(argument);
+      if (ApfloatNumbers.isZeroValue(difference)) {
+        break;
+      }
+      final Apcomplex next = w.add(ONE);
+      final Apcomplex correction = difference.divide(exponential.multiply(next)
+          .subtract(next.add(ONE).multiply(difference).divide(next.multiply(TWO))));
+      w = w.subtract(correction);
+      if (correction.scale() * 3 < -digits) {
+        break;
+      }
+    }
+    return w;
   }
 }

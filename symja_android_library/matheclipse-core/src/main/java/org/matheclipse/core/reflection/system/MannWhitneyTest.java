@@ -23,7 +23,8 @@ import org.matheclipse.core.interfaces.IExpr;
  * <code>P(U &lt;= u - 1)</code> for the alternative <code>"Less"</code>,
  * <code>P(U &gt;= u + 1)</code> for <code>"Greater"</code> and twice the smaller tail for the
  * two-sided test. For larger samples it is the normal approximation with the variance corrected
- * for ties and a shift by one half, capped at 1.
+ * for ties and a shift by one half, capped at 1. The result of the two-sided test doesn't depend on
+ * the order of the samples.
  *
  * <p>
  * The options are <code>AlternativeHypothesis -&gt; "Unequal" | "Less" | "Greater"</code> and
@@ -99,7 +100,7 @@ public class MannWhitneyTest extends AbstractFunctionEvaluator {
         double mean = product / 2.0;
         double sigma = Math.sqrt(product / 12.0 * (n1 + n2 + 1.0 - tieSum(x, y, mu)
             / ((double) (n1 + n2) * (n1 + n2 - 1.0))));
-        double shift = n1 >= n2 ? -0.5 : 0.5;
+        final double shift = n1 >= n2 ? -0.5 : 0.5;
         switch (alternative) {
           case LESS:
             pValue = F.num(normalCDF((u1Twice / 2.0 - mean + shift) / sigma));
@@ -108,7 +109,12 @@ public class MannWhitneyTest extends AbstractFunctionEvaluator {
             pValue = F.num(1.0 - normalCDF((u1Twice / 2.0 - mean + shift) / sigma));
             break;
           default:
-            double p = 2.0 * normalCDF((uMinTwice / 2.0 - mean + shift) / sigma);
+            // the shift depends on the size of the sample with the smaller U, so that the order of
+            // the samples doesn't matter
+            final boolean larger = n1 == n2 || (u1Twice < u2Twice && n1 > n2)
+                || (u2Twice < u1Twice && n2 > n1);
+            double p =
+                2.0 * normalCDF((uMinTwice / 2.0 - mean + (larger ? -0.5 : 0.5)) / sigma);
             pValue = p >= 1.0 ? F.C1 : F.num(p);
         }
       }

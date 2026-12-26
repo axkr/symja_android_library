@@ -1886,7 +1886,7 @@ public class MeshFunctions {
 
   /**
    * The Delaunay triangulation of a list of two dimensional points, computed with the Bowyer-Watson
-   * algorithm. The coordinates of the result are the given points, so they keep their exact values
+   * algorithm. A point which is given several times is one corner. The coordinates of the result are the given points, so they keep their exact values
    * even though the triangulation itself is determined numerically.
    */
   private static class DelaunayMesh extends AbstractEvaluator {
@@ -1903,6 +1903,11 @@ public class MeshFunctions {
       if (xy == null) {
         return F.NIL;
       }
+      final IAST distinct = distinctPoints(points, xy);
+      if (distinct.argSize() < points.argSize()) {
+        points = distinct;
+        xy = xyCoordinates(points);
+      }
 
       List<int[]> triangles = points.argSize() < 3 ? null : triangulate(xy[0], xy[1]);
       if (triangles == null || triangles.isEmpty()) {
@@ -1918,6 +1923,19 @@ public class MeshFunctions {
         return F.ast(
             new IExpr[] {points, F.list(F.Polygon(cells)), F.Rule(S.WorkingPrecision, F.CInfinity)},
             S.MeshRegion);
+      }
+      return result;
+    }
+
+    /** The points without the repeated ones, in their order. */
+    private static IAST distinctPoints(IAST points, double[][] xy) {
+      final java.util.Set<List<Double>> seen = new java.util.HashSet<List<Double>>();
+      final IASTAppendable result = F.ListAlloc(points.argSize());
+      for (int i = 0; i < xy[0].length; i++) {
+        // -0.0 + 0.0 is 0.0
+        if (seen.add(List.of(xy[0][i] + 0.0, xy[1][i] + 0.0))) {
+          result.append(points.get(i + 1));
+        }
       }
       return result;
     }

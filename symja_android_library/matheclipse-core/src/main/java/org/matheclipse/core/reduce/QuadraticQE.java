@@ -483,24 +483,43 @@ public final class QuadraticQE {
         || ast.isAST(S.GreaterEqual) || ast.isAST(S.Equal))) {
       List<Node> args = new ArrayList<Node>(ast.argSize() - 1);
       for (int i = 1; i < ast.argSize(); i++) {
-        IExpr lhs = ast.get(i);
-        IExpr rhs = ast.get(i + 1);
-        if (ast.isAST(S.Less)) {
-          args.add(relation(lhs, rhs, LT));
-        } else if (ast.isAST(S.LessEqual)) {
-          args.add(relation(lhs, rhs, LE));
-        } else if (ast.isAST(S.Greater)) {
-          args.add(relation(rhs, lhs, LT));
-        } else if (ast.isAST(S.GreaterEqual)) {
-          args.add(relation(rhs, lhs, LE));
-        } else {
-          args.add(relation(lhs, rhs, EQ));
-        }
+        args.add(comparison(ast.head(), ast.get(i), ast.get(i + 1)));
+      }
+      return junction(true, args);
+    }
+    if (ast.isAST(S.Inequality) && ast.argSize() >= 3 && (ast.argSize() & 1) != 0) {
+      // a chain with different relations: 0 < x <= 2
+      List<Node> args = new ArrayList<Node>(ast.argSize() / 2);
+      for (int i = 1; i < ast.argSize(); i += 2) {
+        args.add(comparison(ast.get(i + 1), ast.get(i), ast.get(i + 2)));
       }
       return junction(true, args);
     }
     if (ast.isAST(S.Unequal, 3)) {
-      return relation(ast.arg1(), ast.arg2(), NE);
+      return comparison(S.Unequal, ast.arg1(), ast.arg2());
+    }
+    throw new Declined();
+  }
+
+  /** The atoms of <code>head(lhs, rhs)</code> for one of the six relations. */
+  private Node comparison(IExpr head, IExpr lhs, IExpr rhs) {
+    if (head == S.Less) {
+      return relation(lhs, rhs, LT);
+    }
+    if (head == S.LessEqual) {
+      return relation(lhs, rhs, LE);
+    }
+    if (head == S.Greater) {
+      return relation(rhs, lhs, LT);
+    }
+    if (head == S.GreaterEqual) {
+      return relation(rhs, lhs, LE);
+    }
+    if (head == S.Equal) {
+      return relation(lhs, rhs, EQ);
+    }
+    if (head == S.Unequal) {
+      return relation(lhs, rhs, NE);
     }
     throw new Declined();
   }

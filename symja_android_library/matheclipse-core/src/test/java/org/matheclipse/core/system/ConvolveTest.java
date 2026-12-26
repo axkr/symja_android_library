@@ -100,4 +100,26 @@ public class ConvolveTest extends ExprEvaluatorTestCase {
     check("Convolve(Sin(x),Cos(x),x,y)", //
         "Convolve(Sin(x),Cos(x),x,y)");
   }
+
+  @Test
+  public void testConvolveCommutesForGaussianAndRamp() {
+    // the value must not be restricted to y<0
+    check("Convolve(x*UnitStep(x),E^(-3*x^2),x,y)", //
+        "1/6*(E^(-3*y^2)+Sqrt(3*Pi)*y+Sqrt(3*Pi)*y*Erf(Sqrt(3)*y))");
+    check("Convolve(E^(-3*x^2),x*UnitStep(x),x,y)", //
+        "1/6*(E^(-3*y^2)+Sqrt(3*Pi)*y+Sqrt(3*Pi)*y*Erf(Sqrt(3)*y))");
+  }
+
+  @Test
+  public void testDiscreteConvolveOfDeltas() {
+    // a sum of deltas shifts the other sequence
+    check("DiscreteConvolve(KroneckerDelta(n)+2*KroneckerDelta(n-1),5*KroneckerDelta(n+2),n,m)//Expand", //
+        "10*KroneckerDelta(1+m)+5*KroneckerDelta(2+m)");
+    check("DiscreteConvolve(2*KroneckerDelta(n-1)+KroneckerDelta(n),3^(-n)*UnitStep(n),n,m)", //
+        "2*3^(1-m)*UnitStep(-1+m)+UnitStep(m)/3^m");
+    check("DiscreteConvolve(0,n*UnitStep(n),n,m)", //
+        "0");
+    check("{KroneckerDelta(m-3-1),DiscreteDelta(m-3-1),N(KroneckerDelta(10^20,10^20+1))}", //
+        "{KroneckerDelta(-4+m),DiscreteDelta(-4+m),0.0}");
+  }
 }

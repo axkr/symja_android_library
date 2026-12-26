@@ -203,4 +203,37 @@ public class FindInstanceTest extends ExprEvaluatorTestCase {
     check("FindInstance(x>0&&x<1&&x!=1/2,x)", //
         "{{x->1/4}}");
   }
+
+  @Test
+  public void testFindInstanceOfChains() {
+    // chains of inequalities, and conditions which are a cylindrical form already
+    check("FindInstance(1<x<=2&&0<y<x,{x,y})", //
+        "{{x->3/2,y->3/4}}");
+    check("FindInstance((1<x<=2&&0<y<x)||(3<x<4&&y>x),{x,y})", //
+        "{{x->7/2,y->4}}");
+    check("FindInstance(4>x>=2&&x>y>1,{x,y},3)", //
+        "{{x->5/2,y->7/4},{x->3,y->2},{x->7/2,y->9/4}}");
+    check("FindInstance(CylindricalDecomposition(x^2+y^2<1&&x+y>1/2,{x,y}),{x,y})", //
+        "{{x->0,y->3/4}}");
+    check("FindInstance(0<x<=2&&3<=y<=6/x,{x,y},Reals)", //
+        "{{x->1,y->9/2}}");
+  }
+
+  @Test
+  public void testFindInstanceWithComplexVariables() {
+    // only the variables in the inequalities are real numbers
+    check("FindInstance(x^2==-1&&0<y<1,{x,y})", //
+        "{{x->-I,y->1/2}}");
+    check("FindInstance(x^2==-9&&y>2,{y,x})", //
+        "{{y->3,x->-I*3}}");
+    check("FindInstance(x^2==-1&&0<y<1,{x,y},Reals)", //
+        "{}");
+    check("FindInstance(x^2==-1&&0<y<1&&y>2,{x,y})", //
+        "{}");
+    check("FindInstance(0<x<1&&x^2==4,x)", //
+        "{}");
+    // the condition connects a real and a complex variable
+    check("FindInstance(x^2==-y&&1<y<2,{x,y})", //
+        "FindInstance(x^2==-y&&1<y<2,{x,y})");
+  }
 }

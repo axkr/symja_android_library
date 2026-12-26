@@ -1763,6 +1763,12 @@ public final class BooleanFunctions {
     @AllowNIL
     private IExpr minimize(final IAST ast, EvalEngine engine) {
       try {
+        if (ast.isAST2() && (ast.arg2().isString("NAND") || ast.arg2().isString("NOR"))) {
+          // written from the minimal disjunctive or conjunctive normal form
+          final IExpr minimal = engine.evaluate(ast.setAtCopy(2,
+              F.stringx(ast.arg2().isString("NAND") ? "DNF" : "CNF")));
+          return F.BooleanConvert(minimal, ast.arg2());
+        }
         LogicFormula lf = new LogicFormula();
         Formula formula = lf.expr2LogicNGFormula(ast.arg1(), true);
         final AdvancedSimplifier simplifier = new AdvancedSimplifier();

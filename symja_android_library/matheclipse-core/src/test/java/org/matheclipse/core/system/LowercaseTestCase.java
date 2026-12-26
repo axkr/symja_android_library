@@ -37430,6 +37430,19 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testProductLogLeftOfBranchPoint() {
+    check("Table(ProductLog(z),{z,{-0.37,-0.4,-0.4069463433699792,-0.5169}})", //
+        "{-0.996168+I*0.107183,-0.94409+I*0.407268,-0.932565+I*0.446765,-0.77154+I*0.809248}");
+    check("{ProductLog(-0.7569+0.001*I),ProductLog(-0.7569-0.001*I)}", //
+        "{-0.510179+I*1.15284,-0.510179+I*(-1.15284)}");
+    check("N(ProductLog(-37/100),20)", //
+        "-0.99616769271244462674+I*0.1071826188083507915");
+    // the solutions on the branches 0 and -1 are conjugate left of -1/E
+    check("Chop(ProductLog(-0.45)-Conjugate(ProductLog(-1,-0.45)))", //
+        "0");
+  }
+
+  @Test
   public void testProductLog() {
     check("ProductLog(9/2*Sqrt(3)*Log(3))", //
         "3/2*Log(3)");

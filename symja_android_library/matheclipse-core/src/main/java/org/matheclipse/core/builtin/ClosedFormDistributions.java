@@ -1575,16 +1575,17 @@ public final class ClosedFormDistributions {
     private static final long INTEGRATE_MILLIS = 4000;
 
     /**
-     * <code>{dist, n, k}</code>, or {@code null}. Numbers <code>n, k</code> which are not positive
-     * integers with <code>k &lt;= n</code> are rejected.
+     * <code>{dist, n, k}</code>, or {@code null}. A count written as a machine number, like
+     * <code>4.0</code> in <code>N(Mean(...))</code>, is the integer. Numbers <code>n, k</code> which
+     * are not positive integers with <code>k &lt;= n</code> are rejected.
      */
     private static IExpr[] parts(IAST ast) {
       if (ast.argSize() == 2 && ast.arg1().isList2()
           && (ast.arg1().first().isContinuousDistribution()
               || ast.arg1().first().isDiscreteDistribution()
               || ICDF.below(ast.arg1().first(), F.C0, EvalEngine.get()).isPresent())) {
-        IExpr n = ast.arg1().second();
-        IExpr k = ast.arg2();
+        IExpr n = count(ast.arg1().second());
+        IExpr k = count(ast.arg2());
         if (!isCount(n) || !isCount(k)
             || (n.isInteger() && k.isInteger() && ((IInteger) k).compareTo((IInteger) n) > 0)) {
           return null;
@@ -1592,6 +1593,12 @@ public final class ClosedFormDistributions {
         return new IExpr[] {ast.arg1().first(), n, k};
       }
       return null;
+    }
+
+    private static IExpr count(IExpr value) {
+      return value.isInexactNumber() && value.isNumIntValue() && value.toIntDefault() > 0
+          ? F.ZZ(value.toIntDefault())
+          : value;
     }
 
     /** A positive integer or no number at all. */
@@ -1793,7 +1800,78 @@ public final class ClosedFormDistributions {
     @Override
     public @AllowNIL IExpr mean(IAST dist) {
       IExpr normal = normalMean(dist);
-      return normal.isPresent() ? normal : rawMoment(dist, 1, EvalEngine.get());
+      if (normal.isPresent()) {
+        return normal;
+      }
+      final EvalEngine engine = EvalEngine.get();
+      final IExpr numeric = numericMean(dist, engine);
+      return numeric.isPresent() ? numeric : rawMoment(dist, 1, engine);
+    }
+
+    /** The largest error of the numeric integral of the density, which is 1. */
+    private static final double DENSITY_TOLERANCE = 1.0e-6;
+
+    /**
+     * The mean by numeric integration, if the parameters are numbers and one is inexact. It is
+     * finite if the mean of the distribution is. The variable is measured from the median of the
+     * order statistic in units of its interquartile range, so that the integration finds a narrow
+     * density which is far from 0.
+     */
+    private static @AllowNIL IExpr numericMean(IAST dist, EvalEngine engine) {
+      IExpr[] p = parts(dist);
+      if (p == null || !p[0].isContinuousDistribution() || p[0].isFree(IExpr::isInexactNumber, false)
+          || !p[0].isAST() || !((IAST) p[0]).forAll(x -> x.isNumericFunction(true))) {
+        return F.NIL;
+      }
+      if (!engine.evalQuiet(F.Mean(p[0])).isReal()) {
+        return F.NIL;
+      }
+      return TimeLimits.callOrNil(engine, () -> scaledMean(p, engine), INTEGRATE_MILLIS);
+    }
+
+    private static @AllowNIL IExpr scaledMean(IExpr[] p, EvalEngine engine) {
+      final IAST order = F.binaryAST2(S.OrderDistribution, F.list(p[0], p[1]), p[2]);
+      final double center = quantile(order, 0.5, engine);
+      final double scale = quantile(order, 0.75, engine) - quantile(order, 0.25, engine);
+      if (!Double.isFinite(center) || !(scale > 0.0) || Double.isInfinite(scale)) {
+        return F.NIL;
+      }
+      final IExpr domain = engine.evalQuiet(F.unaryAST1(S.DistributionDomain, p[0]));
+      double lower = Double.NEGATIVE_INFINITY;
+      double upper = Double.POSITIVE_INFINITY;
+      if (domain.isAST(S.Interval, 2) && domain.first().isList2()) {
+        lower = (engine.evalQuiet(F.N(domain.first().first())).evalf() - center) / scale;
+        upper = (engine.evalQuiet(F.N(domain.first().second())).evalf() - center) / scale;
+      }
+      final ISymbol z = F.Dummy("z");
+      final IExpr density = engine.evalQuiet(F.Times(F.num(scale),
+          density(p, F.Plus(F.num(center), F.Times(F.num(scale), z)))));
+      final double one = integrate(density, z, lower, upper, engine);
+      if (!(Math.abs(one - 1.0) < DENSITY_TOLERANCE)) {
+        return F.NIL;
+      }
+      final double mean = integrate(F.Times(z, density), z, lower, upper, engine);
+      return Double.isFinite(mean) ? F.num(center + scale * mean) : F.NIL;
+    }
+
+    /** The quantile, or NaN if it isn't a number. */
+    private static double quantile(IAST dist, double q, EvalEngine engine) {
+      final IExpr value = engine.evalQuiet(F.binaryAST2(S.InverseCDF, dist, F.num(q)));
+      return value.isReal() ? value.evalf() : Double.NaN;
+    }
+
+    /** The integral over both sides of <code>z == 0</code>, or NaN if it isn't a number. */
+    private static double integrate(IExpr integrand, ISymbol z, double lower, double upper,
+        EvalEngine engine) {
+      final IExpr left =
+          engine.evalQuiet(F.NIntegrate(integrand, F.list(z, bound(lower), F.C0)));
+      final IExpr right =
+          engine.evalQuiet(F.NIntegrate(integrand, F.list(z, F.C0, bound(upper))));
+      return left.isReal() && right.isReal() ? left.evalf() + right.evalf() : Double.NaN;
+    }
+
+    private static IExpr bound(double value) {
+      return Double.isInfinite(value) ? (value > 0.0 ? F.CInfinity : F.CNInfinity) : F.num(value);
     }
 
     /**

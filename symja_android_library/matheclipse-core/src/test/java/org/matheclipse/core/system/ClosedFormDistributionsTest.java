@@ -735,4 +735,30 @@ public class ClosedFormDistributionsTest extends ExprEvaluatorTestCase {
         + "- InverseCDF(HypoexponentialDistribution({2, 2}), 0.5) // Chop", //
         "0");
   }
+
+  @Test
+  public void testNumericMeanOfOrderDistribution() {
+    // the mean of inexact parameters by numeric integration, if the parent has a finite mean
+    check("Mean(OrderDistribution({GammaDistribution(2.0,1.0),4},3))", //
+        "2.21036");
+    check("Mean(OrderDistribution({LogisticDistribution(0.0,1.0),4},3))", //
+        "0.5");
+    check("Mean(OrderDistribution({UniformDistribution({1.0,3.0}),5},4))", //
+        "2.33333");
+    check("Mean(OrderDistribution({ParetoDistribution(1.0,0.5),4},4))", //
+        "Mean(OrderDistribution({ParetoDistribution(1.0,0.5),4},4))");
+  }
+
+  @Test
+  public void testNumericMeanOfNarrowOrderDistribution() {
+    // a narrow density far from 0
+    check("Mean(OrderDistribution({LogisticDistribution(1000.0,0.01),4},2))", //
+        "999.995");
+    check("Mean(OrderDistribution({LogisticDistribution(100.0,1.0),4},2))", //
+        "99.5");
+    check("Mean(OrderDistribution({GumbelDistribution(1000.0,0.1),4},2))", //
+        "999.9187");
+    check("Mean(OrderDistribution({LogNormalDistribution(0.0,3.0),50},1))", //
+        "0.00254886");
+  }
 }

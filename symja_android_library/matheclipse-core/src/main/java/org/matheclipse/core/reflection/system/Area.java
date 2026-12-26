@@ -143,7 +143,8 @@ public class Area extends AbstractFunctionOptionEvaluator {
 
 
   /**
-   * The area of the union, the difference or the intersection of two regions in the plane: by
+   * The area of the union, the difference, the symmetric difference or the intersection of two
+   * regions in the plane: by
    * inclusion and exclusion from the area of their intersection, and for the intersection of two
    * disks from the lens they have in common.
    *
@@ -162,7 +163,8 @@ public class Area extends AbstractFunctionOptionEvaluator {
     if (body.equals(F.And(F.Slot1, F.Slot2))) {
       return lensArea(r1, r2, engine);
     }
-    if (!union && !difference) {
+    boolean symmetric = body.equals(F.binaryAST2(S.Xor, F.Slot1, F.Slot2));
+    if (!union && !difference && !symmetric) {
       return F.NIL;
     }
     boolean flat1 = r1.isAST() && isFlat((IAST) r1, engine);
@@ -176,7 +178,7 @@ public class Area extends AbstractFunctionOptionEvaluator {
       return area.isFree(S.Area) && area != S.Undefined ? area : F.NIL;
     }
     IExpr a1 = engine.evaluate(F.Area(r1));
-    IExpr a2 = union ? engine.evaluate(F.Area(r2)) : F.C0;
+    IExpr a2 = difference ? F.C0 : engine.evaluate(F.Area(r2));
     IExpr common = engine.evaluate(F.Area(F.binaryAST2(S.RegionIntersection, r1, r2)));
     if (common == S.Undefined) {
       // the regions only touch
@@ -188,7 +190,7 @@ public class Area extends AbstractFunctionOptionEvaluator {
     }
     IExpr sum = engine.evaluate(F.Plus(a1, a2));
     return BooleanRegions.isUndecidedDifference(sum, common) ? F.NIL
-        : engine.evaluate(F.Subtract(sum, common));
+        : engine.evaluate(F.Subtract(sum, symmetric ? F.Times(F.C2, common) : common));
   }
 
   /**

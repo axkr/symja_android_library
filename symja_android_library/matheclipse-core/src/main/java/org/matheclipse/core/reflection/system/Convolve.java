@@ -124,11 +124,11 @@ public class Convolve extends AbstractFunctionEvaluator {
     final IAST realLine = F.list(x, F.CNInfinity, F.CInfinity);
     IExpr integral =
         integrateForReal(F.Times(f, F.subst(g, x, F.Subtract(y, x))), realLine, y, engine);
-    if (!isValue(integral, x) && (fAmplitude.isPresent() || gAmplitude.isPresent())) {
+    if (!isValueForAll(integral, x, y) && (fAmplitude.isPresent() || gAmplitude.isPresent())) {
       // the convolution is commutative
       integral = integrateForReal(F.Times(g, F.subst(f, x, F.Subtract(y, x))), realLine, y, engine);
     }
-    if (isValue(integral, x)) {
+    if (isValueForAll(integral, x, y)) {
       return engine.evaluate(F.Simplify(integral));
     }
     return F.NIL;
@@ -148,6 +148,12 @@ public class Convolve extends AbstractFunctionEvaluator {
 
   private static boolean isStep(IExpr f, IExpr x) {
     return (f.isAST(S.UnitStep, 2) || f.isAST(S.HeavisideTheta, 2)) && f.first().equals(x);
+  }
+
+  /** Whether the integral has a value which isn't restricted to some <code>y</code>. */
+  private static boolean isValueForAll(IExpr integral, IExpr x, IExpr y) {
+    return isValue(integral, x)
+        && (!integral.isConditionalExpression() || integral.second().isFree(y));
   }
 
   private static boolean isValue(IExpr integral, IExpr x) {

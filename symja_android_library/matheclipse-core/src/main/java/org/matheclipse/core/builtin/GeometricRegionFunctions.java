@@ -1823,9 +1823,18 @@ public final class GeometricRegionFunctions {
 
     /**
      * A union is disjoint to a region if all of its parts are, an intersection if one of its parts
-     * is. Otherwise the intersection isn't decided.
+     * is and a difference if its first part is or if the second part contains the region. Otherwise
+     * the intersection isn't decided.
      */
     private static @AllowNIL IExpr partsDisjoint(IExpr region, IExpr other, EvalEngine engine) {
+      if (region.second().argSize() == 2
+          && region.first().first().equals(F.And(F.Slot1, F.Not(F.Slot2)))) {
+        final IAST parts = (IAST) region.second();
+        return parts.arg2().equals(other) || disjoint(parts.arg1(), other, engine).isTrue()
+            || engine.evaluate(F.binaryAST2(S.RegionWithin, parts.arg2(), other)).isTrue()
+                ? S.True
+                : F.NIL;
+      }
       boolean union = BooleanRegions.isJunction(region, S.Or);
       if (!union && !BooleanRegions.isJunction(region, S.And)) {
         return F.NIL;

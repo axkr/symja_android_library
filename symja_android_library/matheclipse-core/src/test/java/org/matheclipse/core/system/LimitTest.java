@@ -2070,4 +2070,72 @@ public class LimitTest extends ExprEvaluatorTestCase {
     check("Limit(Piecewise({{1/x,Sin(x)>0},{-1/x,Sin(x)<1/2}},5),x->Infinity)", //
         "Limit(Piecewise({{1/x,Sin(x)>0},{-1/x,Sin(x)<1/2}},5),x->Infinity)");
   }
+
+  @Test
+  public void testRegularFunctionsAtInfinity() {
+    // all functions have a finite argument at infinity: the series decides if the leading terms cancel
+    check("Limit((7-8*x-2*x^2)/(x^3*(E^(1/x)-1)),x->Infinity)", //
+        "-2");
+    check("Limit(5*x^4/(Sin(1/x)*(5*x^5+9-8*x-8*x^2-6*x^3-6*x^4)),x->Infinity)", //
+        "1");
+    check("Limit(x^3*(Tan(1/x)-Sin(1/x)),x->Infinity)", //
+        "1/2");
+    check("Limit(x^2*(E^(1/x)-1-1/x),x->-Infinity)", //
+        "1/2");
+    check("Limit(x*(ArcTan((x+1)/(x+2))-Pi/4),x->Infinity)", //
+        "-1/2");
+    check("Limit(x^2*Sin(1/x)*Sin(x),x->Infinity)", //
+        "Indeterminate");
+  }
+
+  @Test
+  public void testLeadingTermsWithCommonFactor() {
+    // no 0/0 at a==b
+    check("Limit(ArcTan(x/b)/(b*(a^2-b^2))-ArcTan(x/a)/(a*(a^2-b^2)),x->Infinity,Assumptions->a>0&&b>0)", //
+        "Pi/(2*a*b*(a+b))");
+    check("Limit(ArcTan(x)*a+b,x->Infinity)", //
+        "b+1/2*a*Pi");
+  }
+
+  @Test
+  public void testLeadingTermOfSaturatedFunction() {
+    // ArcTan and Erf tend to a constant at infinity
+    check("Asymptotic(ArcTan(x)*(-3*x^2+4-9*x),x->Infinity)", //
+        "-3/2*Pi*x^2");
+    check("Asymptotic(ArcTan(x)*(2*x+1),x->-Infinity)", //
+        "-Pi*x");
+    check("Asymptotic(Erf(x)*x,x->Infinity)", //
+        "x");
+    check("Asymptotic(ArcTan(x)-Pi/2,x->Infinity)", //
+        "-1/x");
+    check("Limit(ArcTan(1/x),x->0)", //
+        "Indeterminate");
+  }
+
+  @Test
+  public void testArgumentBesideBranchCutAtInfinity() {
+    // the values grow without bound: Log(-1-I/x) is next to -I*Pi, not to I*Pi
+    check("Limit(x*(Log(-1-I/x)-Pi*I),x->Infinity)", //
+        "Limit(x*(-I*Pi+Log(-1-I/x)),x->Infinity)");
+    check("Limit(x*(Log(-1+I/x)-Pi*I),x->-Infinity)", //
+        "Limit(x*(-I*Pi+Log(-1+I/x)),x->-Infinity)");
+    // on the cut and beside the other half of the axis
+    check("Limit(x*(Log(-1+1/x)-Pi*I),x->Infinity)", //
+        "-1");
+    check("Limit(x*Log(1-I/x),x->Infinity)", //
+        "-I");
+  }
+
+  @Test
+  public void testAsymptoticOfSaturatedFunctionAtFinitePoint() {
+    // ArcTan(1/x) has the values Pi/2 and -Pi/2 on the two sides of 0
+    check("Asymptotic(ArcTan(1/x),x->0)", //
+        "1/2*Pi*Sqrt(1/x^2)*x");
+    check("Asymptotic(Erf(1/x),x->0)", //
+        "Erf(1/x)");
+    check("Asymptotic(ArcTan(1/x^2),x->0)", //
+        "Pi/2");
+    check("Limit(ArcTan(1/x),x->0,Direction->\"FromBelow\")", //
+        "-Pi/2");
+  }
 }

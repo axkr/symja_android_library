@@ -517,7 +517,7 @@ public class PiecewiseFunctions {
 
     @Override
     public void setUp(ISymbol newSymbol) {
-      newSymbol.setAttributes(Attribute.HOLDALL, Attribute.ORDERLESS, Attribute.NUMERICFUNCTION);
+      newSymbol.setAttributes(Attribute.ORDERLESS, Attribute.NUMERICFUNCTION);
     }
   }
 
@@ -710,7 +710,7 @@ public class PiecewiseFunctions {
 
     @Override
     public void setUp(ISymbol newSymbol) {
-      newSymbol.setAttributes(Attribute.HOLDALL, Attribute.ORDERLESS, Attribute.NUMERICFUNCTION);
+      newSymbol.setAttributes(Attribute.ORDERLESS, Attribute.NUMERICFUNCTION);
     }
   }
 

@@ -5604,6 +5604,9 @@ public final class StringFunctions {
             form = S.InputForm;
           } else if (arg2 == S.TeXForm) {
             form = S.TeXForm;
+          } else if (arg2 == S.TraditionalForm) {
+            // the text of an input in the traditional form: sin(x) is a call
+            arg1 = F.stringx(BoxNotation.traditionalSource(arg1.toString()));
           } else {
             return F.NIL;
           }
@@ -5669,7 +5672,8 @@ public final class StringFunctions {
         // ToExpression[boxes]: the expression which the boxes are the typeset form of
         try {
           IExpr temp =
-              BoxNotation.toExpression(arg1, source -> new ExprParser(engine, false).parse(source));
+              BoxNotation.toExpression(arg1, ast.argSize() >= 2 && ast.arg2() == S.TraditionalForm,
+                  source -> new ExprParser(engine, false).parse(source));
           if (temp == null) {
             return S.$Failed;
           }

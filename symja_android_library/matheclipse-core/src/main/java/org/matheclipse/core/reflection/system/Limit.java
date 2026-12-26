@@ -642,7 +642,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // is authoritative and the heuristic cascade below can be skipped. Piecewise, step and
     // oscillating shapes are excluded: they are not described by a single asymptotic expression
     // at the limit point, and the rewrites above own those cases.
-    if (!features.piecewise && !features.stepFunction && (!features.oscillator
+    final boolean regularAtInfinity =
+        (limitValue.isInfinity() || limitValue.isNegativeInfinity())
+            && hasFiniteArgumentsAtInfinity(evaledExpr, symbol, limitValue.isNegativeInfinity(),
+                engine);
+    if (!features.piecewise && !features.stepFunction && (!features.oscillator || regularAtInfinity
         || (features.struve && !limitValue.isDirectedInfinity())
         || hasBoundedTrigArguments(evaledExpr, symbol, limitValue, engine))) {
       // the flag belongs to this limit: nested limits save and restore it around their own pass
@@ -657,15 +661,20 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         LeadTerm.restoreSeriesDeclined(outerDeclined);
       }
       if (leadingTermResult.isPresent()) {
-        return hit(Strategy.LEADING_TERM, leadingTermResult);
+        // the coefficients of a sum with parameters may cancel a common factor: a sum of quotients
+        // by a-b can have a value at a==b
+        return hit(Strategy.LEADING_TERM, leadingTermResult.isNumericFunction(true)
+            ? leadingTermResult
+            : togetherIfSmaller(leadingTermResult, engine));
       }
       // The structural leading terms cancelled, as in the remainder f - Normal(Series(f, ...)) of
       // a Taylor polynomial. Only a series expansion finds the leading term then, and the
       // heuristics below - L'Hopital on such a difference - can take seconds before the last
-      // resort series retry gets its turn. Expand at once at a finite limit point.
+      // resort series retry gets its turn. Expand at once at a finite limit point, and at infinity
+      // if all functions are regular there.
       if (seriesDeclined && !SERIES_LIMIT_RETRY.get()
-          && data.direction() != Direction.TWO_SIDED && limitValue.isNumericFunction()
-          && !limitValue.isDirectedInfinity()) {
+          && (regularAtInfinity || (data.direction() != Direction.TWO_SIDED
+              && limitValue.isNumericFunction() && !limitValue.isDirectedInfinity()))) {
         SERIES_LIMIT_RETRY.set(Boolean.TRUE);
         try {
           IExpr seriesResult = seriesLeadingTermLimit(evaledExpr, data, engine);
@@ -2261,6 +2270,117 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     IExpr value = engine.evalQuiet(F.N(F.subst(argument, symbol, limitValue)));
     // a large value can be a pole whose denominator isn't exactly 0 in machine arithmetic
     return value.isNumber() && value.isSpecialsFree() && ((INumber) value).abs().evalf() < 1.0e6;
+  }
+
+  /**
+   * Whether the limit variable appears in elementary functions, and all of their arguments and all
+   * exponents with the variable are rational functions with a finite limit at infinity, as in
+   * <code>x*(E^(1/x)-1)</code>. The expression has a series expansion at infinity then. It isn't
+   * used if an argument approaches a branch cut from the side, because the coefficients are the
+   * values on the cut.
+   */
+  private static boolean hasFiniteArgumentsAtInfinity(IExpr expr, ISymbol symbol,
+      boolean negativeInfinity, EvalEngine engine) {
+    final boolean[] found = {false};
+    final boolean regular = !expr.has(e -> {
+      if (!e.isAST() || e.isFree(symbol, true) || e.isPlus() || e.isTimes()) {
+        return false;
+      }
+      final IExpr argument;
+      if (e.isPower()) {
+        if (e.exponent().isFree(symbol, true)) {
+          return !e.exponent().isRational() || (!e.exponent().isInteger()
+              && isBesideCutAtInfinity(S.Log, e.base(), symbol, negativeInfinity, engine));
+        }
+        if (!e.base().isFree(symbol, true)) {
+          return true;
+        }
+        argument = e.exponent();
+      } else if (e.isAST1() && e.head().isBuiltInSymbol()) {
+        switch (((IBuiltInSymbol) e.head()).ordinal()) {
+          case ID.Sin:
+          case ID.Cos:
+          case ID.Tan:
+          case ID.Cot:
+          case ID.Sec:
+          case ID.Csc:
+          case ID.Sinh:
+          case ID.Cosh:
+          case ID.Tanh:
+          case ID.Coth:
+          case ID.ArcSin:
+          case ID.ArcTan:
+          case ID.ArcSinh:
+          case ID.ArcTanh:
+          case ID.Log:
+            argument = e.first();
+            break;
+          default:
+            return true;
+        }
+      } else {
+        return true;
+      }
+      found[0] = true;
+      return !isFiniteRationalAtInfinity(argument, symbol, engine)
+          || isBesideCutAtInfinity(e.head(), argument, symbol, negativeInfinity, engine);
+    }, true);
+    return regular && found[0];
+  }
+
+  /**
+   * Whether <code>argument</code> tends at infinity to a point on the branch cut of the function
+   * <code>head</code> without staying on the axis of the cut, like <code>-1-I/x</code> for
+   * <code>Log</code>, which stands for the fractional powers too. An argument which isn't a rational
+   * function counts as one if it has complex coefficients.
+   */
+  private static boolean isBesideCutAtInfinity(IExpr head, IExpr argument, ISymbol symbol,
+      boolean negativeInfinity, EvalEngine engine) {
+    // the cuts of Log are the negative numbers, of the others the numbers beyond -1 and 1
+    final boolean isLog = head == S.Log;
+    final boolean isImaginaryCut = head == S.ArcTan || head == S.ArcSinh;
+    if (!isLog && !isImaginaryCut && head != S.ArcSin && head != S.ArcTanh) {
+      return false;
+    }
+    final IExpr fraction = engine.evalQuiet(
+        F.Together(isImaginaryCut ? F.Expand(F.Times(F.CNI, argument)) : argument));
+    if (!fraction.has(e -> (e.isNumber() || e.isNumericFunction(true)) && !e.isRealResult(),
+        true)) {
+      return false;
+    }
+    final IExpr numerator = engine.evalQuiet(F.Expand(F.Numerator(fraction)));
+    final IExpr denominator = engine.evalQuiet(F.Expand(F.Denominator(fraction)));
+    if (!numerator.isPolynomial(symbol) || !denominator.isPolynomial(symbol)) {
+      return true;
+    }
+    final int m = engine.evalQuiet(F.Exponent(numerator, symbol)).toIntDefault();
+    final int n = engine.evalQuiet(F.Exponent(denominator, symbol)).toIntDefault();
+    if (F.isNotPresent(m) || F.isNotPresent(n)) {
+      return true;
+    }
+    if (m < n && !isLog) {
+      // it tends to 0
+      return false;
+    }
+    // the argument tends to c*x^(m-n)
+    final IExpr c = engine.evalQuiet(F.N(F.Divide(F.Coefficient(numerator, symbol, F.ZZ(m)),
+        F.Coefficient(denominator, symbol, F.ZZ(n)))));
+    if (!c.isNumber()) {
+      return false;
+    }
+    final double re = negativeInfinity && ((m - n) & 1) != 0 ? -c.re().evalf() : c.re().evalf();
+    final double im = c.im().evalf();
+    final double epsilon = 1.0e-10 * Math.max(1.0, Math.abs(re));
+    return Math.abs(im) < epsilon && (isLog ? re < 0.0 : Math.abs(re) > 1.0 - epsilon);
+  }
+
+  /** Whether <code>expr</code> is a rational function which is finite at infinity. */
+  private static boolean isFiniteRationalAtInfinity(IExpr expr, ISymbol symbol, EvalEngine engine) {
+    final IExpr fraction = engine.evalQuiet(F.Together(expr));
+    final IExpr numerator = engine.evalQuiet(F.Numerator(fraction));
+    final IExpr denominator = engine.evalQuiet(F.Denominator(fraction));
+    return numerator.isPolynomial(symbol) && denominator.isPolynomial(symbol) && engine
+        .evalTrue(F.LessEqual(F.Exponent(numerator, symbol), F.Exponent(denominator, symbol)));
   }
 
   /** Whether {@code expr} applies a jumping head to the limit variable, and jumps at the point. */

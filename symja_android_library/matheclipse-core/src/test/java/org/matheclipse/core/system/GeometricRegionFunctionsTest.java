@@ -963,4 +963,21 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
     check("Element({q,0}|{p,0},Disk({0,0},1))", //
         "({q,0}|{p,0})∈Disk({0,0},1)");
   }
+
+  @Test
+  public void testSymmetricDifferenceAndDisjointDifference() {
+    // the area by inclusion and exclusion; a difference has no point in the second region
+    check("Area(RegionSymmetricDifference(Rectangle({0,0},{2,2}),Rectangle({1,1},{3,3})))", //
+        "6");
+    check("Area(RegionSymmetricDifference(Disk({0,0},3),Disk({1,0})))", //
+        "8*Pi");
+    check("Area(RegionSymmetricDifference(Disk(),Disk({5,0})))", //
+        "2*Pi");
+    check("RegionDisjoint(RegionDifference(Disk(),Disk({1,0})),Disk({1,0}))", //
+        "True");
+    check("RegionDisjoint(RegionDifference(Disk(),Disk({1,0})),Disk({5,0}))", //
+        "True");
+    check("DelaunayMesh({{0,0},{1,0},{0,1},{0,0}})", //
+        "MeshRegion({{0,0},{1,0},{0,1}},{Polygon({{1,2,3}})},WorkingPrecision->Infinity)");
+  }
 }

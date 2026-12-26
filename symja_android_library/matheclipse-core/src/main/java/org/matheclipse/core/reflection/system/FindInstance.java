@@ -133,7 +133,7 @@ public class FindInstance extends Solve {
       }
       if (domain == S.Reals || domain == S.Complexes) {
         // inequalities in one variable, wherever their solution set lies, or linear systems
-        IExpr instances = inequalityInstances(ast.arg1(), vars, maxChoices, engine);
+        IExpr instances = inequalityInstances(ast.arg1(), vars, maxChoices, domain, engine);
         if (instances.isPresent()) {
           return instances;
         }
@@ -189,10 +189,12 @@ public class FindInstance extends Solve {
    * @param arg1 the condition or the list of conditions
    * @param vars the variables
    * @param maxChoices the number of instances
+   * @param domain the domain of the variables which don't occur in an inequality,
+   *        {@link S#Reals} or {@link S#Complexes}
    * @return the list of instances or {@link F#NIL} if the condition can't be handled this way
    */
-  private static IExpr inequalityInstances(IExpr arg1, IAST vars, int maxChoices,
-      EvalEngine engine) {
+  private static @AllowNIL IExpr inequalityInstances(IExpr arg1, IAST vars, int maxChoices,
+      ISymbol domain, EvalEngine engine) {
     if (engine.getOptimizeExpressionDepth() != 0
         || !vars.forAll(v -> v.isSymbol() && v.isVariable())) {
       return F.NIL;
@@ -222,16 +224,99 @@ public class FindInstance extends Solve {
       return F.NIL;
     }
     if (reduced.isFalse()) {
+      if (domain == S.Complexes) {
+        final java.util.Set<IExpr> reals = realVariables(condition, false);
+        if (reals.size() < vars.argSize()) {
+          return complexInstances(conditions, vars, reals, maxChoices, engine);
+        }
+      }
       return F.CEmptyList;
     }
-    if (reduced.isAST(S.Reduce)) {
-      return F.NIL;
+    final boolean isReduced = !reduced.isAST(S.Reduce);
+    if (!isReduced) {
+      // the condition may be a cylindrical form already: 0 < x < 1 && 0 < y < Sqrt(1-x^2)
+      reduced = reduced.first();
     }
     IASTAppendable instances = F.ListAlloc(maxChoices);
     collectInstances(condition, exactCondition, reduced, vars, 1, F.CEmptyList, maxChoices,
         inexact, instances, engine);
-    if (instances.isEmpty()) {
+    if (instances.isEmpty() || (!isReduced && instances.argSize() < maxChoices)) {
       return F.NIL;
+    }
+    return instances;
+  }
+
+  /**
+   * The variables which are real numbers in every solution of <code>formula</code>, because they
+   * occur in an inequality.
+   *
+   * @param negated whether the formula is negated
+   */
+  private static java.util.Set<IExpr> realVariables(IExpr formula, boolean negated) {
+    if (formula.isNot()) {
+      return realVariables(formula.first(), !negated);
+    }
+    final java.util.Set<IExpr> result = new java.util.HashSet<IExpr>();
+    if (formula.isAnd() || formula.isOr()) {
+      final boolean all = formula.isAnd() != negated;
+      boolean first = true;
+      for (IExpr arg : (IAST) formula) {
+        final java.util.Set<IExpr> variables = realVariables(arg, negated);
+        if (all || first) {
+          result.addAll(variables);
+        } else {
+          result.retainAll(variables);
+        }
+        first = false;
+      }
+    } else if (!formula.isAST(S.Equal) && !formula.isAST(S.Unequal)) {
+      VariablesSet.getVariables(formula).forEach(v -> result.add(v));
+    }
+    return result;
+  }
+
+  /**
+   * Instances of a system without real solutions, in which the variables <code>reals</code> are
+   * real and the others are complex numbers, if no condition connects the two kinds.
+   *
+   * @return {@link F#NIL} if a condition contains variables of both kinds, or if a part can't be
+   *         solved
+   */
+  private static @AllowNIL IExpr complexInstances(IAST conditions, IAST vars,
+      java.util.Set<IExpr> reals, int maxChoices, EvalEngine engine) {
+    final IAST realVars = vars.select(v -> reals.contains(v));
+    final IAST complexVars = vars.select(v -> !reals.contains(v));
+    final IASTAppendable realConditions = F.ListAlloc(conditions.argSize());
+    final IASTAppendable complexConditions = F.ListAlloc(conditions.argSize());
+    for (IExpr condition : conditions) {
+      final IAST variables = VariablesSet.getVariables(condition);
+      if (variables.forAll(v -> reals.contains(v))) {
+        realConditions.append(condition);
+      } else if (variables.exists(v -> reals.contains(v))) {
+        return F.NIL;
+      } else {
+        complexConditions.append(condition);
+      }
+    }
+    final IExpr realInstances = realVars.isEmpty() ? F.list(F.CEmptyList)
+        : inequalityInstances(realConditions, realVars, maxChoices, S.Reals, engine);
+    if (!realInstances.isListOfLists() || realInstances.isEmptyList()) {
+      return realInstances.isEmptyList() ? realInstances : F.NIL;
+    }
+    final IExpr complexInstances = complexConditions.isEmpty() ? F.NIL
+        : engine.evalQuiet(F.quaternary(S.FindInstance, complexConditions,
+            complexVars, S.Complexes, F.ZZ(maxChoices)));
+    if (!complexInstances.isListOfLists() || complexInstances.isEmptyList()) {
+      return complexInstances.isEmptyList() ? complexInstances : F.NIL;
+    }
+    final IASTAppendable instances = F.ListAlloc(maxChoices);
+    for (IExpr complexInstance : (IAST) complexInstances) {
+      for (IExpr realInstance : (IAST) realInstances) {
+        if (instances.argSize() < maxChoices) {
+          instances.append(vars.map(v -> F.Rule(v,
+              F.subst(F.subst(v, (IAST) realInstance), (IAST) complexInstance))));
+        }
+      }
     }
     return instances;
   }
@@ -253,7 +338,8 @@ public class FindInstance extends Solve {
   /**
    * Whether <code>formula</code> combines comparisons of the variables with <code>And</code>,
    * <code>Or</code> and <code>Not</code>; with several variables every compared expression has to
-   * be a polynomial in them.
+   * be built from them with sums, products and rational powers, like the bounds of a cylindrical
+   * decomposition.
    *
    * @param hasInequality set to <code>true</code> if a comparison is an inequality
    */
@@ -267,33 +353,51 @@ public class FindInstance extends Solve {
       }
       return true;
     }
-    if (formula.isAST(S.LessEqual, 3) || formula.isAST(S.Less, 3)
-        || formula.isAST(S.GreaterEqual, 3) || formula.isAST(S.Greater, 3)) {
+    if ((formula.isAST(S.LessEqual) || formula.isAST(S.Less) || formula.isAST(S.GreaterEqual)
+        || formula.isAST(S.Greater)) && formula.argSize() >= 2) {
+      // also a chain a < b < c
       hasInequality[0] = true;
-    } else if (formula.isAST(S.Inequality) && (formula.argSize() & 1) != 0) {
-      hasInequality[0] = true;
-      if (vars.argSize() > 1) {
-        // a chain a < b <= c: every compared expression is a polynomial
-        for (int i = 1; i < formula.size(); i += 2) {
-          if (!engine.evalQuiet(((IAST) formula).get(i)).isPolynomial(vars)) {
-            return false;
-          }
-        }
+      if (vars.argSize() > 1 && !isAlgebraic((IAST) formula, 1, vars, engine)) {
+        return false;
       }
-    } else if (!formula.isAST(S.Equal, 3) && !formula.isAST(S.Unequal, 3)) {
+    } else if (formula.isAST(S.Inequality) && (formula.argSize() & 1) != 0) {
+      // a chain a < b <= c
+      hasInequality[0] = true;
+      if (vars.argSize() > 1 && !isAlgebraic((IAST) formula, 2, vars, engine)) {
+        return false;
+      }
+    } else if (formula.isAST(S.Equal, 3) || formula.isAST(S.Unequal, 3)) {
+      if (vars.argSize() > 1 && !isAlgebraic((IAST) formula, 1, vars, engine)) {
+        return false;
+      }
+    } else {
       return false;
     }
-    if (!VariablesSet.getVariables(formula).forAll(v -> vars.indexOf(v) > 0)) {
-      return false;
-    }
-    return vars.argSize() == 1 || formula.isAST(S.Inequality)
-        || isPolynomial(formula, vars, engine);
+    return VariablesSet.getVariables(formula).forAll(v -> vars.indexOf(v) > 0);
   }
 
-  /** Test if the sides of the comparison are polynomials in the variables. */
-  private static boolean isPolynomial(IExpr comparison, IAST vars, EvalEngine engine) {
-    return engine.evalQuiet(F.Subtract(comparison.first(), comparison.second()))
-        .isPolynomial(vars);
+  /**
+   * Test if the compared expressions, which are every <code>step</code>-th argument of the
+   * comparison, are algebraic functions of the variables.
+   */
+  private static boolean isAlgebraic(IAST comparison, int step, IAST vars, EvalEngine engine) {
+    for (int i = 1; i < comparison.size(); i += step) {
+      if (!isAlgebraic(engine.evalQuiet(comparison.get(i)), vars)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Whether <code>expr</code> is built with sums, products and rational powers of the variables. */
+  private static boolean isAlgebraic(IExpr expr, IAST vars) {
+    if (expr.isPolynomial(vars)) {
+      return true;
+    }
+    if (expr.isPlus() || expr.isTimes()) {
+      return ((IAST) expr).forAll(x -> isAlgebraic(x, vars));
+    }
+    return expr.isPower() && expr.exponent().isRational() && isAlgebraic(expr.base(), vars);
   }
 
   /**
