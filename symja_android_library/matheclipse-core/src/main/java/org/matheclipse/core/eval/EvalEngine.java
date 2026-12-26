@@ -54,6 +54,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.IFastFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.IOperatorEvaluator;
 import org.matheclipse.core.eval.interfaces.ISetValueEvaluator;
 import org.matheclipse.core.eval.steps.StepLevel;
 import org.matheclipse.core.eval.util.AwtSupport;
@@ -2953,6 +2954,13 @@ public class EvalEngine implements Serializable {
         return result;
       }
       // }
+    }
+
+    if (ast.head().isAST() && !symbol.isBuiltInSymbolID() && symbol instanceof IBuiltInSymbol) {
+      final IFunctionEvaluator evaluator = ((IBuiltInSymbol) symbol).getEvaluator();
+      if (evaluator instanceof IOperatorEvaluator) {
+        return evaluator.evaluate(ast, this);
+      }
     }
 
     if (symbol.isBuiltInSymbolID()) {

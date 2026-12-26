@@ -4898,4 +4898,13 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve({x^3-Pi*x+1==0,y==x},{x,y},Integers)", //
         "{}");
   }
+
+  @Test
+  public void testRootsWithNegativeLeadingConstant() {
+    // the roots of Pi*x^4-7, not of 7-Pi*x^4 with roots of -7
+    check("Solve(7/x^4==Pi,x)", //
+        "{{x->-(7/Pi)^(1/4)},{x->-I*(7/Pi)^(1/4)},{x->I*(7/Pi)^(1/4)},{x->(7/Pi)^(1/4)}}");
+    check("Solve(7/x^4==Pi&&x>0,x,Reals)", //
+        "{{x->(7/Pi)^(1/4)}}");
+  }
 }

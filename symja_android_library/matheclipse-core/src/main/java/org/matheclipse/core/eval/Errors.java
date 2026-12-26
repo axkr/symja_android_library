@@ -471,6 +471,14 @@ public class Errors {
       "nvintv", "First argument `1` is not a valid specification of a time interval.", //
       "nfprserr", "The XML text cannot be parsed: `1`", //
       "fmterr", "Cannot import data as `1` format.", //
+      "fmtpars", "Cannot read the data as `1` format: `2`", //
+      "omform", "`1` has no OpenMath form.", //
+      "rdfnode", "`1` is not a valid node of an RDF graph.", //
+      "rdfstore", "`1` is not a valid RDF store.", //
+      "rdfwrite", "The graph cannot be written: `1`", //
+      "sparqlform", "`1` has no SPARQL form.", //
+      "sparqlsyn", "The SPARQL text cannot be parsed: `1`", //
+      "sparqlerr", "The query cannot be evaluated: `1`", //
       "expfmt", "Cannot export data as `1` format.", //
       "fsandbox", "Cannot open `1`: the path is outside this session's directory.", //
       "cdir", "Cannot set current directory to `1`.", //

@@ -108,6 +108,13 @@
 			<artifactId>matheclipse-model</artifactId>
 			<version>${project.version}</version>
 		</dependency>
+		<!-- the RDF and SPARQL functions of the GraphStore` context, the OpenMath format and the
+		formula ontology of FormulaData; registered through IOInit, so a deployment can exclude it -->
+		<dependency>
+			<groupId>${project.groupId}</groupId>
+			<artifactId>matheclipse-semantic</artifactId>
+			<version>${project.version}</version>
+		</dependency>
 		<!-- JSXGraph, ECharts and MathCell renderings, and the sandboxed iframe
 		pages a JSFormData result is shown in; reached only through IOInit and
 		the JSPageProvider interface of matheclipse-core, so a deployment can

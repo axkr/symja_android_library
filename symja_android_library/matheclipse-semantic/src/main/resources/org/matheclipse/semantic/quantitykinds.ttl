@@ -1,0 +1,733 @@
+# The physical quantities of Symja, their dimensions, and the same quantities in QUDT and Wikidata.
+#
+# Written by tools/generate_quantitykinds.py - don't edit.
+#
+# Labels, dimension vectors and links are taken from the QUDT quantity kind vocabulary,
+# (c) QUDT.org, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+# Changes: reduced to the quantities and languages below, without the descriptions.
+#
+# A dimension vector lists the exponents of amount of substance (A), electric current (E), length
+# (L), luminous intensity (I), mass (M), temperature (H) and time (T); D1 marks no dimension.
+
+@prefix pq: <https://matheclipse.org/ontology/quantity/> .
+@prefix qkdv: <http://qudt.org/vocab/dimensionvector/> .
+@prefix quantitykind: <http://qudt.org/vocab/quantitykind/> .
+@prefix qudt: <http://qudt.org/schema/qudt/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix smo: <https://matheclipse.org/ontology#> .
+@prefix wd: <http://www.wikidata.org/entity/> .
+
+pq:Length a smo:PhysicalQuantity ;
+  rdfs:label "Length"@en ;
+  rdfs:label "Länge"@de ;
+  rdfs:label "longueur"@fr ;
+  rdfs:label "longitud"@es ;
+  rdfs:label "lunghezza"@it ;
+  skos:exactMatch quantitykind:Length , wd:Q36253 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M0H0T0D0 ;
+  smo:canonicalUnit "Meters" .
+
+pq:Distance a smo:PhysicalQuantity ;
+  rdfs:label "Distance"@en ;
+  rdfs:label "Entfernung"@de ;
+  rdfs:label "distance"@fr ;
+  rdfs:label "distancia"@es ;
+  rdfs:label "distanza"@it ;
+  skos:exactMatch quantitykind:Distance , wd:Q126017 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M0H0T0D0 ;
+  smo:canonicalUnit "Meters" .
+
+pq:Height a smo:PhysicalQuantity ;
+  rdfs:label "Height"@en ;
+  rdfs:label "Höhe"@de ;
+  rdfs:label "hauteur"@fr ;
+  rdfs:label "altura"@es ;
+  rdfs:label "altezza"@it ;
+  skos:exactMatch quantitykind:Height , wd:Q208826 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M0H0T0D0 ;
+  smo:canonicalUnit "Meters" .
+
+pq:Depth a smo:PhysicalQuantity ;
+  rdfs:label "Depth"@en ;
+  skos:exactMatch quantitykind:Depth , wd:Q930412 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M0H0T0D0 ;
+  smo:canonicalUnit "Meters" .
+
+pq:Width a smo:PhysicalQuantity ;
+  rdfs:label "Width"@en ;
+  skos:exactMatch quantitykind:Width , wd:Q35059 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M0H0T0D0 ;
+  smo:canonicalUnit "Meters" .
+
+pq:Radius a smo:PhysicalQuantity ;
+  rdfs:label "Radius"@en ;
+  skos:exactMatch quantitykind:Radius , wd:Q173817 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M0H0T0D0 ;
+  smo:canonicalUnit "Meters" .
+
+pq:Wavelength a smo:PhysicalQuantity ;
+  rdfs:label "Wavelength"@en ;
+  rdfs:label "Wellenlänge"@de ;
+  rdfs:label "longueur d'onde"@fr ;
+  rdfs:label "longitud de onda"@es ;
+  rdfs:label "lunghezza d'onda"@it ;
+  skos:exactMatch quantitykind:Wavelength , wd:Q41364 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M0H0T0D0 ;
+  smo:canonicalUnit "Meters" .
+
+pq:Area a smo:PhysicalQuantity ;
+  rdfs:label "Area"@en ;
+  rdfs:label "Fläche"@de ;
+  rdfs:label "aire"@fr ;
+  rdfs:label "área"@es ;
+  rdfs:label "area"@it ;
+  skos:exactMatch quantitykind:Area , wd:Q11500 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M0H0T0D0 ;
+  smo:canonicalUnit "Meters^2" .
+
+pq:Volume a smo:PhysicalQuantity ;
+  rdfs:label "Volume"@en ;
+  skos:exactMatch quantitykind:Volume , wd:Q39297 ;
+  qudt:hasDimensionVector qkdv:A0E0L3I0M0H0T0D0 ;
+  smo:canonicalUnit "Meters^3" .
+
+pq:Mass a smo:PhysicalQuantity ;
+  rdfs:label "Mass"@en ;
+  rdfs:label "Masse"@de ;
+  rdfs:label "masse"@fr ;
+  rdfs:label "masa"@es ;
+  rdfs:label "massa"@it ;
+  skos:exactMatch quantitykind:Mass , wd:Q11423 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M1H0T0D0 ;
+  smo:canonicalUnit "Kilograms" .
+
+pq:Time a smo:PhysicalQuantity ;
+  rdfs:label "Time"@en ;
+  rdfs:label "Zeit"@de ;
+  rdfs:label "temps"@fr ;
+  rdfs:label "tiempo"@es ;
+  rdfs:label "tempo"@it ;
+  skos:exactMatch quantitykind:Time , wd:Q2199864 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T1D0 ;
+  smo:canonicalUnit "Seconds" .
+
+pq:Period a smo:PhysicalQuantity ;
+  rdfs:label "Period"@en ;
+  skos:exactMatch quantitykind:Period , wd:Q2642727 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T1D0 ;
+  smo:canonicalUnit "Seconds" .
+
+pq:Duration a smo:PhysicalQuantity ;
+  skos:broadMatch quantitykind:Time ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T1D0 ;
+  smo:canonicalUnit "Seconds" .
+
+pq:Temperature a smo:PhysicalQuantity ;
+  rdfs:label "Temperature"@en ;
+  skos:exactMatch quantitykind:Temperature , wd:Q11466 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H1T0D0 ;
+  smo:canonicalUnit "Kelvins" .
+
+pq:ElectricCurrent a smo:PhysicalQuantity ;
+  rdfs:label "Electric Current"@en ;
+  rdfs:label "elektrische Stromstärke"@de ;
+  rdfs:label "intensité de courant électrique"@fr ;
+  rdfs:label "corriente eléctrica"@es ;
+  rdfs:label "corrente elettrica"@it ;
+  skos:exactMatch quantitykind:ElectricCurrent , wd:Q29996 ;
+  qudt:hasDimensionVector qkdv:A0E1L0I0M0H0T0D0 ;
+  smo:canonicalUnit "Amperes" .
+
+pq:AmountOfSubstance a smo:PhysicalQuantity ;
+  rdfs:label "Amount of Substance"@en ;
+  rdfs:label "Stoffmenge"@de ;
+  rdfs:label "quantité de matière"@fr ;
+  rdfs:label "cantidad de sustancia"@es ;
+  rdfs:label "quantità di sostanza"@it ;
+  skos:exactMatch quantitykind:AmountOfSubstance , wd:Q104946 ;
+  qudt:hasDimensionVector qkdv:A1E0L0I0M0H0T0D0 ;
+  smo:canonicalUnit "Moles" .
+
+pq:LuminousIntensity a smo:PhysicalQuantity ;
+  rdfs:label "Luminous Intensity"@en ;
+  rdfs:label "Lichtstärke"@de ;
+  rdfs:label "intensité lumineuse"@fr ;
+  rdfs:label "intensidad luminosa"@es ;
+  rdfs:label "intensità luminosa"@it ;
+  skos:exactMatch quantitykind:LuminousIntensity , wd:Q104831 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I1M0H0T0D0 ;
+  smo:canonicalUnit "Candelas" .
+
+pq:Angle a smo:PhysicalQuantity ;
+  rdfs:label "Angle"@en ;
+  skos:exactMatch quantitykind:Angle , wd:Q1357788 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T0D1 ;
+  smo:canonicalUnit "Radians" .
+
+pq:SolidAngle a smo:PhysicalQuantity ;
+  rdfs:label "Solid Angle"@en ;
+  rdfs:label "Raumwinkel"@de ;
+  rdfs:label "angle solide"@fr ;
+  rdfs:label "ángulo sólido"@es ;
+  rdfs:label "angolo solido"@it ;
+  skos:exactMatch quantitykind:SolidAngle , wd:Q208476 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T0D1 ;
+  smo:canonicalUnit "Steradians" .
+
+pq:Information a smo:PhysicalQuantity ;
+  smo:canonicalUnit "Bits" .
+
+pq:Money a smo:PhysicalQuantity ;
+  rdfs:label "Currency"@en ;
+  skos:exactMatch quantitykind:Currency ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T0D1 ;
+  smo:canonicalUnit "USDollars" .
+
+pq:Speed a smo:PhysicalQuantity ;
+  rdfs:label "Speed"@en ;
+  skos:exactMatch quantitykind:Speed , wd:Q3711325 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M0H0T-1D0 ;
+  smo:canonicalUnit "Meters/Seconds" .
+
+pq:Velocity a smo:PhysicalQuantity ;
+  rdfs:label "Velocity"@en ;
+  rdfs:label "Geschwindigkeit"@de ;
+  rdfs:label "vitesse"@fr ;
+  rdfs:label "velocidad"@es ;
+  rdfs:label "velocità"@it ;
+  skos:exactMatch quantitykind:Velocity , wd:Q11465 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M0H0T-1D0 ;
+  smo:canonicalUnit "Meters/Seconds" .
+
+pq:Acceleration a smo:PhysicalQuantity ;
+  rdfs:label "Acceleration"@en ;
+  rdfs:label "Beschleunigung"@de ;
+  rdfs:label "accélération"@fr ;
+  rdfs:label "aceleración"@es ;
+  rdfs:label "accelerazione"@it ;
+  skos:exactMatch quantitykind:Acceleration , wd:Q11376 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M0H0T-2D0 ;
+  smo:canonicalUnit "Meters/Seconds^2" .
+
+pq:Jerk a smo:PhysicalQuantity ;
+  smo:canonicalUnit "Meters/Seconds^3" .
+
+pq:AngularVelocity a smo:PhysicalQuantity ;
+  rdfs:label "Angular Velocity"@en ;
+  rdfs:label "Winkelgeschwindigkeit"@de ;
+  rdfs:label "vitesse angulaire"@fr ;
+  rdfs:label "velocidad angular"@es ;
+  rdfs:label "velocità angolare"@it ;
+  skos:exactMatch quantitykind:AngularVelocity , wd:Q161635 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T-1D0 ;
+  smo:canonicalUnit "Radians/Seconds" .
+
+pq:AngularAcceleration a smo:PhysicalQuantity ;
+  rdfs:label "Angular Acceleration"@en ;
+  rdfs:label "Winkelbeschleunigung"@de ;
+  rdfs:label "accélération angulaire"@fr ;
+  rdfs:label "aceleración angular"@es ;
+  rdfs:label "accelerazione angolare"@it ;
+  skos:exactMatch quantitykind:AngularAcceleration , wd:Q186300 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T-2D0 ;
+  smo:canonicalUnit "Radians/Seconds^2" .
+
+pq:Frequency a smo:PhysicalQuantity ;
+  rdfs:label "Frequency"@en ;
+  rdfs:label "Frequenz"@de ;
+  rdfs:label "fréquence"@fr ;
+  rdfs:label "frecuencia"@es ;
+  rdfs:label "frequenza"@it ;
+  skos:exactMatch quantitykind:Frequency , wd:Q11652 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T-1D0 ;
+  smo:canonicalUnit "Hertz" .
+
+pq:Wavenumber a smo:PhysicalQuantity ;
+  rdfs:label "Wavenumber"@en ;
+  rdfs:label "Repetenz"@de ;
+  rdfs:label "nombre d'onde"@fr ;
+  rdfs:label "número de ola"@es ;
+  rdfs:label "numero d'onda"@it ;
+  skos:exactMatch quantitykind:Wavenumber , wd:Q192510 ;
+  qudt:hasDimensionVector qkdv:A0E0L-1I0M0H0T0D0 ;
+  smo:canonicalUnit "Meters^-1" .
+
+pq:Momentum a smo:PhysicalQuantity ;
+  rdfs:label "Momentum"@en ;
+  rdfs:label "Impuls"@de ;
+  rdfs:label "quantité de mouvement"@fr ;
+  rdfs:label "cantidad de movimiento"@es ;
+  rdfs:label "quantità di moto"@it ;
+  skos:exactMatch quantitykind:Momentum , wd:Q41273 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M1H0T-1D0 ;
+  smo:canonicalUnit "Kilograms*Meters/Seconds" .
+
+pq:AngularMomentum a smo:PhysicalQuantity ;
+  rdfs:label "Angular Momentum"@en ;
+  skos:exactMatch quantitykind:AngularMomentum , wd:Q161254 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H0T-1D0 ;
+  smo:canonicalUnit "Kilograms*Meters^2/Seconds" .
+
+pq:Force a smo:PhysicalQuantity ;
+  rdfs:label "Force"@en ;
+  rdfs:label "Kraft"@de ;
+  rdfs:label "force"@fr ;
+  rdfs:label "fuerza"@es ;
+  rdfs:label "forza"@it ;
+  skos:exactMatch quantitykind:Force , wd:Q11402 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M1H0T-2D0 ;
+  smo:canonicalUnit "Newtons" .
+
+pq:Weight a smo:PhysicalQuantity ;
+  rdfs:label "Weight"@en ;
+  rdfs:label "Gewicht"@de ;
+  rdfs:label "poids"@fr ;
+  rdfs:label "peso"@es ;
+  rdfs:label "forza peso"@it ;
+  skos:exactMatch quantitykind:Weight , wd:Q25288 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M1H0T-2D0 ;
+  smo:canonicalUnit "Newtons" .
+
+pq:Pressure a smo:PhysicalQuantity ;
+  rdfs:label "Pressure"@en ;
+  rdfs:label "Druck"@de ;
+  rdfs:label "pression"@fr ;
+  rdfs:label "presión"@es ;
+  rdfs:label "pressione"@it ;
+  skos:exactMatch quantitykind:Pressure , wd:Q39552 ;
+  qudt:hasDimensionVector qkdv:A0E0L-1I0M1H0T-2D0 ;
+  smo:canonicalUnit "Pascals" .
+
+pq:Stress a smo:PhysicalQuantity ;
+  rdfs:label "Stress"@en ;
+  skos:exactMatch quantitykind:Stress , wd:Q206175 ;
+  qudt:hasDimensionVector qkdv:A0E0L-1I0M1H0T-2D0 ;
+  smo:canonicalUnit "Pascals" .
+
+pq:Energy a smo:PhysicalQuantity ;
+  rdfs:label "Energy"@en ;
+  rdfs:label "Energie"@de ;
+  rdfs:label "énergie"@fr ;
+  rdfs:label "energia"@es ;
+  rdfs:label "energia"@it ;
+  skos:exactMatch quantitykind:Energy , wd:Q11379 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H0T-2D0 ;
+  smo:canonicalUnit "Joules" .
+
+pq:Work a smo:PhysicalQuantity ;
+  rdfs:label "Work"@en ;
+  rdfs:label "Arbeit"@de ;
+  rdfs:label "travail"@fr ;
+  rdfs:label "trabajo"@es ;
+  rdfs:label "lavoro"@it ;
+  skos:exactMatch quantitykind:Work , wd:Q42213 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H0T-2D0 ;
+  smo:canonicalUnit "Joules" .
+
+pq:Heat a smo:PhysicalQuantity ;
+  rdfs:label "Heat"@en ;
+  rdfs:label "Wärme"@de ;
+  rdfs:label "quantité de chaleur"@fr ;
+  rdfs:label "calor"@es ;
+  rdfs:label "calore"@it ;
+  skos:exactMatch quantitykind:Heat , wd:Q44432 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H0T-2D0 ;
+  smo:canonicalUnit "Joules" .
+
+pq:SpringConstant a smo:PhysicalQuantity ;
+  skos:broadMatch quantitykind:ForcePerLength ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M1H0T-2D0 ;
+  smo:canonicalUnit "Newtons/Meters" .
+
+pq:Power a smo:PhysicalQuantity ;
+  rdfs:label "Power"@en ;
+  rdfs:label "Leistung"@de ;
+  rdfs:label "puissance"@fr ;
+  rdfs:label "potencia"@es ;
+  rdfs:label "potenza"@it ;
+  skos:exactMatch quantitykind:Power , wd:Q25342 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H0T-3D0 ;
+  smo:canonicalUnit "Watts" .
+
+pq:Action a smo:PhysicalQuantity ;
+  rdfs:label "Action"@en ;
+  skos:exactMatch quantitykind:Action , wd:Q846785 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H0T-1D0 ;
+  smo:canonicalUnit "Joules*Seconds" .
+
+pq:Torque a smo:PhysicalQuantity ;
+  rdfs:label "Torque"@en ;
+  rdfs:label "Torsionmoment"@de ;
+  rdfs:label "couple"@fr ;
+  rdfs:label "par"@es ;
+  rdfs:label "coppia"@it ;
+  skos:exactMatch quantitykind:Torque , wd:Q48103 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H0T-2D0 ;
+  smo:canonicalUnit "Newtons*Meters" .
+
+pq:MassDensity a smo:PhysicalQuantity ;
+  rdfs:label "Mass Density"@en ;
+  rdfs:label "Massendichte"@de ;
+  rdfs:label "densité"@fr ;
+  rdfs:label "densidad"@es ;
+  rdfs:label "densità"@it ;
+  skos:exactMatch quantitykind:MassDensity ;
+  qudt:hasDimensionVector qkdv:A0E0L-3I0M1H0T0D0 ;
+  smo:canonicalUnit "Kilograms/Meters^3" .
+
+pq:Density a smo:PhysicalQuantity ;
+  rdfs:label "Density"@en ;
+  skos:exactMatch quantitykind:Density , wd:Q29539 ;
+  qudt:hasDimensionVector qkdv:A0E0L-3I0M1H0T0D0 ;
+  smo:canonicalUnit "Kilograms/Meters^3" .
+
+pq:SpecificVolume a smo:PhysicalQuantity ;
+  rdfs:label "Specific Volume"@en ;
+  skos:exactMatch quantitykind:SpecificVolume , wd:Q683556 ;
+  qudt:hasDimensionVector qkdv:A0E0L3I0M-1H0T0D0 ;
+  smo:canonicalUnit "Meters^3/Kilograms" .
+
+pq:MassFlowRate a smo:PhysicalQuantity ;
+  rdfs:label "Mass Flow Rate"@en ;
+  skos:exactMatch quantitykind:MassFlowRate , wd:Q1366187 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M1H0T-1D0 ;
+  smo:canonicalUnit "Kilograms/Seconds" .
+
+pq:VolumetricFlowRate a smo:PhysicalQuantity ;
+  rdfs:label "Volume Flow Rate"@en ;
+  skos:exactMatch quantitykind:VolumeFlowRate , wd:Q1134348 ;
+  qudt:hasDimensionVector qkdv:A0E0L3I0M0H0T-1D0 ;
+  smo:canonicalUnit "Meters^3/Seconds" .
+
+pq:SurfaceTension a smo:PhysicalQuantity ;
+  rdfs:label "Surface Tension"@en ;
+  rdfs:label "Oberflächenspannung"@de ;
+  rdfs:label "tension superficielle"@fr ;
+  rdfs:label "tensión superficial"@es ;
+  rdfs:label "tensione superficiale"@it ;
+  skos:exactMatch quantitykind:SurfaceTension , wd:Q170749 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M1H0T-2D0 ;
+  smo:canonicalUnit "Newtons/Meters" .
+
+pq:DynamicViscosity a smo:PhysicalQuantity ;
+  rdfs:label "Dynamic Viscosity"@en ;
+  rdfs:label "dynamische Viskosität"@de ;
+  rdfs:label "viscosité dynamique"@fr ;
+  rdfs:label "viscosidad dinámica"@es ;
+  rdfs:label "viscosità dinamica"@it ;
+  skos:exactMatch quantitykind:DynamicViscosity , wd:Q15152757 ;
+  qudt:hasDimensionVector qkdv:A0E0L-1I0M1H0T-1D0 ;
+  smo:canonicalUnit "Pascals*Seconds" .
+
+pq:KinematicViscosity a smo:PhysicalQuantity ;
+  rdfs:label "Kinematic Viscosity"@en ;
+  rdfs:label "kinematische Viskosität"@de ;
+  rdfs:label "viscosité cinématique"@fr ;
+  rdfs:label "viscosidad cinemática"@es ;
+  rdfs:label "viscosità cinematica"@it ;
+  skos:exactMatch quantitykind:KinematicViscosity , wd:Q12793663 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M0H0T-1D0 ;
+  smo:canonicalUnit "Meters^2/Seconds" .
+
+pq:MomentOfInertia a smo:PhysicalQuantity ;
+  rdfs:label "Moment of Inertia"@en ;
+  rdfs:label "Massenträgheitsmoment"@de ;
+  rdfs:label "moment d'inertie"@fr ;
+  rdfs:label "momento de inercia"@es ;
+  rdfs:label "momento di inerzia"@it ;
+  skos:exactMatch quantitykind:MomentOfInertia , wd:Q165618 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H0T0D0 ;
+  smo:canonicalUnit "Kilograms*Meters^2" .
+
+pq:ElectricCharge a smo:PhysicalQuantity ;
+  rdfs:label "Electric Charge"@en ;
+  rdfs:label "elektrische Ladung"@de ;
+  rdfs:label "Charge électrique"@fr ;
+  rdfs:label "carga eléctrica"@es ;
+  rdfs:label "carica elettrica"@it ;
+  skos:exactMatch quantitykind:ElectricCharge , wd:Q1111 ;
+  qudt:hasDimensionVector qkdv:A0E1L0I0M0H0T1D0 ;
+  smo:canonicalUnit "Coulombs" .
+
+pq:ElectricPotential a smo:PhysicalQuantity ;
+  rdfs:label "Electric Potential"@en ;
+  rdfs:label "elektrisches Potenzial"@de ;
+  rdfs:label "potentiel électrique"@fr ;
+  rdfs:label "potencial eléctrico"@es ;
+  rdfs:label "potenziale elettrico"@it ;
+  skos:exactMatch quantitykind:ElectricPotential , wd:Q55451 ;
+  qudt:hasDimensionVector qkdv:A0E-1L2I0M1H0T-3D0 ;
+  smo:canonicalUnit "Volts" .
+
+pq:Voltage a smo:PhysicalQuantity ;
+  rdfs:label "Voltage"@en ;
+  skos:exactMatch quantitykind:Voltage , wd:Q25428 ;
+  qudt:hasDimensionVector qkdv:A0E-1L2I0M1H0T-3D0 ;
+  smo:canonicalUnit "Volts" .
+
+pq:ElectricResistance a smo:PhysicalQuantity ;
+  rdfs:label "Resistance"@en ;
+  skos:exactMatch quantitykind:Resistance ;
+  qudt:hasDimensionVector qkdv:A0E-2L2I0M1H0T-3D0 ;
+  smo:canonicalUnit "Ohms" .
+
+pq:ElectricConductance a smo:PhysicalQuantity ;
+  rdfs:label "Conductance"@en ;
+  skos:exactMatch quantitykind:Conductance ;
+  qudt:hasDimensionVector qkdv:A0E2L-2I0M-1H0T3D0 ;
+  smo:canonicalUnit "Siemens" .
+
+pq:Capacitance a smo:PhysicalQuantity ;
+  rdfs:label "Capacitance"@en ;
+  skos:exactMatch quantitykind:Capacitance , wd:Q164399 ;
+  qudt:hasDimensionVector qkdv:A0E2L-2I0M-1H0T4D0 ;
+  smo:canonicalUnit "Farads" .
+
+pq:Inductance a smo:PhysicalQuantity ;
+  rdfs:label "Inductance"@en ;
+  rdfs:label "Induktivität"@de ;
+  rdfs:label "Inductance électrique"@fr ;
+  rdfs:label "inductancia"@es ;
+  rdfs:label "induttanza"@it ;
+  skos:exactMatch quantitykind:Inductance , wd:Q177897 ;
+  qudt:hasDimensionVector qkdv:A0E-2L2I0M1H0T-2D0 ;
+  smo:canonicalUnit "Henries" .
+
+pq:MagneticFluxDensity a smo:PhysicalQuantity ;
+  rdfs:label "Magnetic Flux Density"@en ;
+  rdfs:label "magnetische Flussdichte"@de ;
+  rdfs:label "Densité de flux magnétique"@fr ;
+  rdfs:label "Densidad de flujo magnético"@es ;
+  rdfs:label "densità di flusso magnetico"@it ;
+  skos:exactMatch quantitykind:MagneticFluxDensity , wd:Q30204 ;
+  qudt:hasDimensionVector qkdv:A0E-1L0I0M1H0T-2D0 ;
+  smo:canonicalUnit "Teslas" .
+
+pq:MagneticFlux a smo:PhysicalQuantity ;
+  rdfs:label "Magnetic Flux"@en ;
+  rdfs:label "magnetischer Flux"@de ;
+  rdfs:label "Flux d'induction magnétique"@fr ;
+  rdfs:label "flujo magnético"@es ;
+  rdfs:label "flusso magnetico"@it ;
+  skos:exactMatch quantitykind:MagneticFlux , wd:Q177831 ;
+  qudt:hasDimensionVector qkdv:A0E-1L2I0M1H0T-2D0 ;
+  smo:canonicalUnit "Webers" .
+
+pq:ElectricFieldStrength a smo:PhysicalQuantity ;
+  rdfs:label "Electric Field Strength"@en ;
+  rdfs:label "elektrische Feldstärke"@de ;
+  rdfs:label "intensité de champ électrique"@fr ;
+  rdfs:label "intensidad de campo eléctrico"@es ;
+  rdfs:label "intensità di campo elettrico"@it ;
+  skos:exactMatch quantitykind:ElectricFieldStrength , wd:Q20989 ;
+  qudt:hasDimensionVector qkdv:A0E-1L1I0M1H0T-3D0 ;
+  smo:canonicalUnit "Volts/Meters" .
+
+pq:MagneticFieldStrength a smo:PhysicalQuantity ;
+  rdfs:label "Magnetic Field Strength"@en ;
+  rdfs:label "magnetische Feldstärke"@de ;
+  rdfs:label "intensité de champ magnétique"@fr ;
+  rdfs:label "intensidad de campo magnético"@es ;
+  rdfs:label "intensità di campo magnetico"@it ;
+  skos:exactMatch quantitykind:MagneticFieldStrength , wd:Q28123 ;
+  qudt:hasDimensionVector qkdv:A0E1L-1I0M0H0T0D0 ;
+  smo:canonicalUnit "Amperes/Meters" .
+
+pq:ElectricChargeDensity a smo:PhysicalQuantity ;
+  rdfs:label "Electric Charge Density"@en ;
+  skos:exactMatch quantitykind:ElectricChargeDensity , wd:Q69425629 ;
+  qudt:hasDimensionVector qkdv:A0E1L-3I0M0H0T1D0 ;
+  smo:canonicalUnit "Coulombs/Meters^3" .
+
+pq:CurrentDensity a smo:PhysicalQuantity ;
+  rdfs:label "Electric Current Density"@en ;
+  rdfs:label "elektrische Stromdichte"@de ;
+  rdfs:label "densité de courant"@fr ;
+  rdfs:label "densidad de corriente"@es ;
+  rdfs:label "densità di corrente elettrica"@it ;
+  skos:exactMatch quantitykind:ElectricCurrentDensity , wd:Q234072 ;
+  qudt:hasDimensionVector qkdv:A0E1L-2I0M0H0T0D0 ;
+  smo:canonicalUnit "Amperes/Meters^2" .
+
+pq:Permittivity a smo:PhysicalQuantity ;
+  rdfs:label "Permittivity"@en ;
+  skos:exactMatch quantitykind:Permittivity , wd:Q211569 ;
+  qudt:hasDimensionVector qkdv:A0E2L-3I0M-1H0T4D0 ;
+  smo:canonicalUnit "Farads/Meters" .
+
+pq:Permeability a smo:PhysicalQuantity ;
+  rdfs:label "Permeability"@en ;
+  skos:exactMatch quantitykind:Permeability ;
+  qudt:hasDimensionVector qkdv:A0E-2L1I0M1H0T-2D0 ;
+  smo:canonicalUnit "Henries/Meters" .
+
+pq:Resistivity a smo:PhysicalQuantity ;
+  rdfs:label "Resistivity"@en ;
+  skos:exactMatch quantitykind:Resistivity ;
+  qudt:hasDimensionVector qkdv:A0E-2L3I0M1H0T-3D0 ;
+  smo:canonicalUnit "Ohms*Meters" .
+
+pq:Conductivity a smo:PhysicalQuantity ;
+  rdfs:label "Conductivity"@en ;
+  skos:exactMatch quantitykind:Conductivity ;
+  qudt:hasDimensionVector qkdv:A0E2L-3I0M-1H0T3D0 ;
+  smo:canonicalUnit "Siemens/Meters" .
+
+pq:LuminousFlux a smo:PhysicalQuantity ;
+  rdfs:label "Luminous Flux"@en ;
+  rdfs:label "Lichtstrom"@de ;
+  rdfs:label "flux lumineux"@fr ;
+  rdfs:label "flujo luminoso"@es ;
+  rdfs:label "flusso luminoso"@it ;
+  skos:exactMatch quantitykind:LuminousFlux , wd:Q107780 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I1M0H0T0D0 ;
+  smo:canonicalUnit "Lumens" .
+
+pq:Illuminance a smo:PhysicalQuantity ;
+  rdfs:label "Illuminance"@en ;
+  rdfs:label "Beleuchtungsstärke"@de ;
+  rdfs:label "éclairement lumineux"@fr ;
+  rdfs:label "luminosidad"@es ;
+  rdfs:label "illuminamento"@it ;
+  skos:exactMatch quantitykind:Illuminance , wd:Q194411 ;
+  qudt:hasDimensionVector qkdv:A0E0L-2I1M0H0T0D0 ;
+  smo:canonicalUnit "Lux" .
+
+pq:Luminance a smo:PhysicalQuantity ;
+  rdfs:label "Luminance"@en ;
+  skos:exactMatch quantitykind:Luminance , wd:Q355386 ;
+  qudt:hasDimensionVector qkdv:A0E0L-2I1M0H0T0D0 ;
+  smo:canonicalUnit "Candelas/Meters^2" .
+
+pq:RadiantFlux a smo:PhysicalQuantity ;
+  rdfs:label "Radiant Flux"@en ;
+  rdfs:label "Strahlungsfluss"@de ;
+  rdfs:label "flux énergétique"@fr ;
+  rdfs:label "potencia radiante"@es ;
+  rdfs:label "flusso radiante"@it ;
+  skos:exactMatch quantitykind:RadiantFlux , wd:Q1253356 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H0T-3D0 ;
+  smo:canonicalUnit "Watts" .
+
+pq:RadiantFluxDensity a smo:PhysicalQuantity ;
+  skos:broadMatch quantitykind:PowerPerArea ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M1H0T-3D0 ;
+  smo:canonicalUnit "Watts/Meters^2" .
+
+pq:Irradiance a smo:PhysicalQuantity ;
+  rdfs:label "Irradiance"@en ;
+  rdfs:label "Bestrahlungsstärke"@de ;
+  rdfs:label "éclairement énergétique"@fr ;
+  rdfs:label "irradiancia"@es ;
+  rdfs:label "irradianza"@it ;
+  skos:exactMatch quantitykind:Irradiance , wd:Q830654 ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M1H0T-3D0 ;
+  smo:canonicalUnit "Watts/Meters^2" .
+
+pq:Intensity a smo:PhysicalQuantity ;
+  skos:broadMatch quantitykind:PowerPerArea ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M1H0T-3D0 ;
+  smo:canonicalUnit "Watts/Meters^2" .
+
+pq:HeatCapacity a smo:PhysicalQuantity ;
+  rdfs:label "Heat Capacity"@en ;
+  rdfs:label "Wärmekapazität"@de ;
+  rdfs:label "capacité thermique"@fr ;
+  rdfs:label "capacidad calorífica"@es ;
+  rdfs:label "capacità termica"@it ;
+  skos:exactMatch quantitykind:HeatCapacity , wd:Q179388 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H-1T-2D0 ;
+  smo:canonicalUnit "Joules/Kelvins" .
+
+pq:SpecificHeatCapacity a smo:PhysicalQuantity ;
+  rdfs:label "Specific Heat Capacity"@en ;
+  skos:exactMatch quantitykind:SpecificHeatCapacity , wd:Q487756 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M0H-1T-2D0 ;
+  smo:canonicalUnit "Joules*Kilograms^-1*Kelvins^-1" .
+
+pq:Entropy a smo:PhysicalQuantity ;
+  rdfs:label "Entropy"@en ;
+  rdfs:label "Entropie"@de ;
+  rdfs:label "entropie"@fr ;
+  rdfs:label "entropía"@es ;
+  rdfs:label "entropia"@it ;
+  skos:exactMatch quantitykind:Entropy , wd:Q45003 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M1H-1T-2D0 ;
+  smo:canonicalUnit "Joules/Kelvins" .
+
+pq:ThermalConductivity a smo:PhysicalQuantity ;
+  rdfs:label "Thermal Conductivity"@en ;
+  skos:exactMatch quantitykind:ThermalConductivity , wd:Q487005 ;
+  qudt:hasDimensionVector qkdv:A0E0L1I0M1H-1T-3D0 ;
+  smo:canonicalUnit "Watts*Meters^-1*Kelvins^-1" .
+
+pq:MolarMass a smo:PhysicalQuantity ;
+  rdfs:label "Molar Mass"@en ;
+  rdfs:label "Molmasse"@de ;
+  rdfs:label "masse molaire"@fr ;
+  rdfs:label "masa molar"@es ;
+  rdfs:label "massa molare"@it ;
+  skos:exactMatch quantitykind:MolarMass , wd:Q145623 ;
+  qudt:hasDimensionVector qkdv:A-1E0L0I0M1H0T0D0 ;
+  smo:canonicalUnit "Kilograms/Moles" .
+
+pq:MolarEnergy a smo:PhysicalQuantity ;
+  rdfs:label "Molar Energy"@en ;
+  skos:exactMatch quantitykind:MolarEnergy , wd:Q69427512 ;
+  qudt:hasDimensionVector qkdv:A-1E0L2I0M1H0T-2D0 ;
+  smo:canonicalUnit "Joules/Moles" .
+
+pq:MolarEntropy a smo:PhysicalQuantity ;
+  rdfs:label "Molar Entropy"@en ;
+  skos:exactMatch quantitykind:MolarEntropy , wd:Q68972876 ;
+  qudt:hasDimensionVector qkdv:A-1E0L2I0M1H-1T-2D0 ;
+  smo:canonicalUnit "Joules*Moles^-1*Kelvins^-1" .
+
+pq:Concentration a smo:PhysicalQuantity ;
+  rdfs:label "Concentration"@en ;
+  skos:exactMatch quantitykind:Concentration , wd:Q3686031 ;
+  qudt:hasDimensionVector qkdv:A1E0L-3I0M0H0T0D0 ;
+  smo:canonicalUnit "Moles/Meters^3" .
+
+pq:CatalyticActivity a smo:PhysicalQuantity ;
+  rdfs:label "Catalytic Activity"@en ;
+  skos:exactMatch quantitykind:CatalyticActivity , wd:Q1735592 ;
+  qudt:hasDimensionVector qkdv:A1E0L0I0M0H0T-1D0 ;
+  smo:canonicalUnit "Katals" .
+
+pq:Radioactivity a smo:PhysicalQuantity ;
+  rdfs:label "Radioactivity"@en ;
+  skos:exactMatch quantitykind:Radioactivity ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T-1D0 ;
+  smo:canonicalUnit "Becquerels" .
+
+pq:AbsorbedDose a smo:PhysicalQuantity ;
+  rdfs:label "Absorbed Dose"@en ;
+  skos:exactMatch quantitykind:AbsorbedDose , wd:Q215313 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M0H0T-2D0 ;
+  smo:canonicalUnit "Grays" .
+
+pq:DoseEquivalent a smo:PhysicalQuantity ;
+  rdfs:label "Dose Equivalent"@en ;
+  skos:exactMatch quantitykind:DoseEquivalent , wd:Q256106 ;
+  qudt:hasDimensionVector qkdv:A0E0L2I0M0H0T-2D0 ;
+  smo:canonicalUnit "Sieverts" .
+
+pq:DataRate a smo:PhysicalQuantity ;
+  rdfs:label "Data Rate"@en ;
+  skos:exactMatch quantitykind:DataRate ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T-1D0 ;
+  smo:canonicalUnit "Bits/Seconds" .
+
+pq:Unitless a smo:PhysicalQuantity ;
+  rdfs:label "Dimensionless"@en ;
+  skos:exactMatch quantitykind:Dimensionless ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T0D1 ;
+  smo:canonicalUnit "DimensionlessUnit" .
+
+pq:Currency a smo:PhysicalQuantity ;
+  rdfs:label "Currency"@en ;
+  skos:exactMatch quantitykind:Currency ;
+  qudt:hasDimensionVector qkdv:A0E0L0I0M0H0T0D1 ;
+  smo:canonicalUnit "USDollars" .

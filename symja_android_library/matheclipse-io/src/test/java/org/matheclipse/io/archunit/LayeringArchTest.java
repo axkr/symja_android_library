@@ -83,7 +83,8 @@ public class LayeringArchTest {
           "org.matheclipse.jsgraphics..", //
           "org.matheclipse.model..", //
           "org.matheclipse.nlp..", //
-          "org.matheclipse.script..") //
+          "org.matheclipse.script..", //
+          "org.matheclipse.semantic..") //
       .because("the modules after matheclipse-core register their evaluators with it");
 
   @ArchTest

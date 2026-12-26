@@ -22,6 +22,7 @@ import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.Graph6Format;
 import org.matheclipse.core.io.ImageFormatIO;
 import org.matheclipse.core.io.MatrixMarketFormat;
+import org.matheclipse.core.io.SemanticFormat;
 import org.matheclipse.core.io.SystemModelFormat;
 import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.core.io.TextEncoding;
@@ -82,6 +83,9 @@ public class ImportString extends AbstractEvaluator {
   public static IExpr importString(String str1, Extension format, String element,
       EvalEngine engine) {
     try {
+      if (SemanticFormat.isSemanticFormat(format)) {
+        return SemanticFormat.read(S.ImportString, str1, format, engine);
+      }
       switch (format) {
         case M:
           // Convert and evaluate statements one at a time: Begin/BeginPackage can change the

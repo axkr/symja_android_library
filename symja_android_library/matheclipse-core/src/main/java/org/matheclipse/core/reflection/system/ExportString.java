@@ -25,6 +25,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.ImageFormatIO;
+import org.matheclipse.core.io.SemanticFormat;
 import org.matheclipse.core.io.SystemModelFormat;
 import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.core.io.TextEncoding;
@@ -103,6 +104,12 @@ public class ExportString extends AbstractEvaluator {
         return F.stringx(
             org.matheclipse.core.convert.JSONConvert.exportJSON(arg1,
                 format.equals(Extension.RAWJSON)));
+      }
+
+      if (SemanticFormat.isSemanticFormat(format)) {
+        IAST options = F.mapRange(3, ast.size(), i -> ast.get(i));
+        String text = SemanticFormat.write(arg1, format, options, engine);
+        return text == null ? F.NIL : F.stringx(text);
       }
 
       if (format.equals(Extension.MO)) {

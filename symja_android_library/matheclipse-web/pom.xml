@@ -157,8 +157,8 @@
 
 		<!-- Compile classpath only. The io sources name these (the Undertow launcher, and IOInit's
 		optional modules, which it skips at run time when they are missing), but the browser kernel
-		never loads them: Undertow is a server, and astro (Orekit, Java 21), chem, bio, nlp and
-		dataset are large optional modules. provided keeps them out of target/notebook/jars. -->
+		never loads them: Undertow is a server, and astro (Orekit, Java 21), chem, bio, nlp, dataset
+		and semantic are large optional modules. provided keeps them out of target/notebook/jars. -->
 		<dependency>
 			<groupId>io.undertow</groupId>
 			<artifactId>undertow-servlet</artifactId>
@@ -185,6 +185,14 @@
 		<dependency>
 			<groupId>${project.groupId}</groupId>
 			<artifactId>matheclipse-nlp</artifactId>
+			<version>${project.version}</version>
+			<scope>provided</scope>
+		</dependency>
+		<!-- matheclipse-semantic brings 40 jars of RDF4J and Apache HttpClient. Without it FormulaData
+		has the formulas of matheclipse-core, and the RDF and OpenMath formats are missing. -->
+		<dependency>
+			<groupId>${project.groupId}</groupId>
+			<artifactId>matheclipse-semantic</artifactId>
 			<version>${project.version}</version>
 			<scope>provided</scope>
 		</dependency>
@@ -254,7 +262,7 @@
 						</configuration>
 					</execution>
 					<!-- The notebook kernel's jar set: every compile and runtime scoped dependency,
-					flat, under its plain file name. provided (Undertow, astro, chem, bio, nlp) is
+					flat, under its plain file name. provided (Undertow, astro, chem, bio, nlp, semantic) is
 					not part of the runtime scope and so never copied. -->
 					<execution>
 						<id>copy-notebook-jars</id>

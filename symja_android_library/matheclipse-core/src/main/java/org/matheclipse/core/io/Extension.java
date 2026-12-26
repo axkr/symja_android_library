@@ -42,6 +42,8 @@ public enum Extension {
   JPEG, //
   /** JSON */
   JSON, //
+  /** RDF graph as JSON for linked data */
+  JSONLD, //
   /** Mathematica *.m file */
   M, //
   /** MATLAB *.mat file */
@@ -50,6 +52,12 @@ public enum Extension {
   MO, //
   /** Matrix Market exchange format of sparse and dense matrices */
   MTX, //
+  /** RDF dataset, one quad per line */
+  NQUADS, //
+  /** RDF graph, one triple per line */
+  NTRIPLES, //
+  /** OpenMath object in the XML encoding */
+  OPENMATH, //
   /** Portable Any/Bit/Gray/Pixmap image formats */
   PNM, //
   /** compressed image format with alpha channel */
@@ -58,6 +66,10 @@ public enum Extension {
   PSD, //
   /** RawJSON */
   RAWJSON, //
+  /** RDF graph in the XML syntax, also the usual form of an OWL ontology */
+  RDFXML, //
+  /** text of a SPARQL query or update */
+  SPARQLQUERY, //
   /** text format */
   STRING,
   /** structured vector graphics format */
@@ -68,8 +80,12 @@ public enum Extension {
   TGA, //
   /** loss-less image format with several compression schemes */
   TIFF, //
+  /** RDF dataset with named graphs in the Turtle syntax */
+  TRIG, //
   /** Tab-Separated Values */
   TSV, //
+  /** RDF graph in the Turtle syntax */
+  TURTLE, //
   /** plain text format */
   TXT,
   /** compressed image format from Google */
@@ -86,21 +102,20 @@ public enum Extension {
   /** ZIP archive: several files in one, which is how a paclet is shipped */
   ZIP;
 
+  /** Whether a file with this extension, or with an alias such as <code>ttl</code>, can be read. */
   public static boolean isAllowedExtension(String extensionString) {
     try {
-      Extension ext = valueOf(extensionString.toUpperCase(Locale.US));
-      if (ext != null) {
-        return true;
-      }
-    } catch (RuntimeException rex) {
-      Errors.rethrowsInterruptException(rex);
+      importAliasOrValueOf(extensionString.toUpperCase(Locale.US));
+      return true;
+    } catch (IllegalArgumentException unknown) {
+      return false;
     }
-    return false;
   }
 
   /**
-   * The format of an upper case extension: the common aliases <code>JPG, TIF, PBM, PGM, PPM, XLS
-   * </code> map to their format, every other name to the constant of the same name.
+   * The format of an upper case extension: the common aliases <code>JPG, TIF, PBM, PGM, PPM, XLS,
+   * TTL, NT, NQ, RDF, OWL, OM, RQ, RU</code> map to their format, every other name to the constant
+   * of the same name.
    *
    * @param ucExtension the upper case extension
    * @return the format
@@ -120,6 +135,21 @@ public enum Extension {
         return XLSX;
       case "MATRIXMARKET":
         return MTX;
+      case "TTL":
+        return TURTLE;
+      case "NT":
+        return NTRIPLES;
+      case "NQ":
+        return NQUADS;
+      case "RDF":
+      case "OWL":
+        return RDFXML;
+      case "OM":
+        return OPENMATH;
+      case "RQ":
+      case "RU":
+      case "SPARQLUPDATE":
+        return SPARQLQUERY;
       default:
         return valueOf(ucExtension);
     }

@@ -1709,11 +1709,12 @@ public class RootsFunctions {
   }
 
   /**
-   * <code>3*x^4-3*E</code> for <code>3*E-3*x^4</code>, whose roots would be written with roots of
-   * the negative number <code>-E</code>.
+   * <code>3*x^4-3*E</code> for <code>3*E-3*x^4</code> and <code>Pi*x^4-3</code> for
+   * <code>3-Pi*x^4</code>, whose roots would be written with roots of the negative numbers
+   * <code>-E</code> and <code>-3</code>.
    *
-   * @return <code>expr</code> if the leading coefficient isn't a negative rational number, all
-   *         coefficients are rational or one of them isn't an exact number
+   * @return <code>expr</code> if the leading coefficient isn't a negative number, all coefficients
+   *         are rational or one of them isn't an exact number
    */
   private static IExpr withPositiveLeadingCoefficient(IExpr expr, IAST variables,
       EvalEngine engine) {
@@ -1728,7 +1729,7 @@ public class RootsFunctions {
     final IExpr leading = ((IAST) coefficients).last();
     final boolean irrational = ((IAST) coefficients).exists(x -> !x.isRational())
         && ((IAST) coefficients).forAll(x -> x.isNumericFunction(true) && !x.isInexactNumber());
-    return leading.isRational() && leading.isNegative() && irrational
+    return irrational && leading.isNegativeResult() //
         ? engine.evaluate(F.Expand(F.Negate(expr)))
         : expr;
   }

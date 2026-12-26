@@ -38,6 +38,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.ImageFormatIO;
 import org.matheclipse.core.io.ImageFormat;
+import org.matheclipse.core.io.SemanticFormat;
 import org.matheclipse.core.io.SystemModelFormat;
 import org.matheclipse.core.io.TableFormatIO;
 
@@ -106,6 +107,24 @@ public class Export extends AbstractEvaluator {
         String formatName =
             ast.size() == 4 ? ast.arg3().toString() : Extension.ofFilename(arg1.toString());
         return exportWorkbook(arg1, Path.of(filename), arg2, formatName, engine);
+      }
+
+      if (SemanticFormat.isSemanticFormat(format)) {
+        // a string is the text of the graph already
+        String text = arg2.isString() && SemanticFormat.isGraphFormat(format) ? arg2.toString()
+            : SemanticFormat.write(arg2, format, F.CEmptyList, engine);
+        if (text == null) {
+          // Cannot export data as `1` format.
+          Errors.printMessage(S.Export, "expfmt", F.list(F.stringx(SemanticFormat.name(format))),
+              engine);
+          return S.$Failed;
+        }
+        try {
+          Files.writeString(Path.of(filename), text, StandardCharsets.UTF_8);
+          return arg1;
+        } catch (IOException ioe) {
+          return Errors.printMessage(S.Export, ioe, engine);
+        }
       }
 
       if (format.equals(Extension.MO)) {

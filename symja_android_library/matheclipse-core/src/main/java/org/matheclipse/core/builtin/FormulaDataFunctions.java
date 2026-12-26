@@ -1,8 +1,12 @@
 package org.matheclipse.core.builtin;
 
-import org.matheclipse.core.annotation.AllowNIL;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.data.FormulaCatalogue;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -18,7 +22,8 @@ import org.matheclipse.core.interfaces.ISymbol;
  * {@link S#QuantityVariable}.
  *
  * <p>
- * The catalogue here is a curated subset.
+ * The catalogue here is a small set which is always available. A {@link FormulaCatalogue} installed
+ * by a feature module adds its formulas, and answers for the names both have.
  */
 public class FormulaDataFunctions {
 
@@ -39,7 +44,25 @@ public class FormulaDataFunctions {
    */
   private static final class Catalogue {
 
-    static final Map<String, IAST> FORMULAS = build();
+    private static final Map<String, IAST> FORMULAS = build();
+
+    /** The names of all formulas in alphabetical order. */
+    static Set<String> names() {
+      FormulaCatalogue installed = FormulaCatalogue.get();
+      if (installed == null) {
+        return FORMULAS.keySet();
+      }
+      Set<String> names = new TreeSet<>(FORMULAS.keySet());
+      names.addAll(installed.names());
+      return names;
+    }
+
+    /** The equation of a formula, or <code>null</code> if there is none of this name. */
+    static IAST equation(String name) {
+      FormulaCatalogue installed = FormulaCatalogue.get();
+      IAST equation = installed == null ? null : installed.equation(name);
+      return equation == null ? FORMULAS.get(name) : equation;
+    }
 
     private static Map<String, IAST> build() {
       Map<String, IAST> formulas = new TreeMap<>();
@@ -86,24 +109,39 @@ public class FormulaDataFunctions {
    */
   private static final class FormulaData extends AbstractFunctionEvaluator {
 
+    /** The physical quantities whose values are never negative. */
+    private static final Set<String> NON_NEGATIVE = Set.of("Area", "Depth", "Distance", "Duration",
+        "Frequency", "Height", "Length", "Mass", "MassDensity", "Period", "Radius", "Speed",
+        "Temperature", "Time", "Volume", "Wavelength");
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST0()) {
-        IASTAppendable names = F.ListAlloc(Catalogue.FORMULAS.size());
-        for (String name : Catalogue.FORMULAS.keySet()) {
-          names.append(F.stringx(name));
+        Set<String> names = Catalogue.names();
+        IASTAppendable result = F.ListAlloc(names.size());
+        for (String name : names) {
+          result.append(F.stringx(name));
         }
-        return names;
+        return result;
       }
       IExpr arg1 = ast.arg1();
       if (!arg1.isString()) {
         return F.NIL;
       }
       if (arg1.isString("Properties")) {
-        return F.list(F.stringx("Equation"), F.stringx("QuantityVariableNames"),
-            F.stringx("QuantityVariables"));
+        Set<String> properties = new TreeSet<>(
+            List.of("Equation", "QuantityVariableNames", "QuantityVariables"));
+        FormulaCatalogue installed = FormulaCatalogue.get();
+        if (installed != null) {
+          properties.addAll(installed.properties());
+        }
+        IASTAppendable result = F.ListAlloc(properties.size());
+        for (String property : properties) {
+          result.append(F.stringx(property));
+        }
+        return result;
       }
-      IAST equation = Catalogue.FORMULAS.get(arg1.toString());
+      IAST equation = Catalogue.equation(arg1.toString());
       if (equation == null) {
         return F.NIL;
       }
@@ -113,7 +151,7 @@ public class FormulaDataFunctions {
 
       IExpr arg2 = ast.arg2();
       if (arg2.isString()) {
-        return property(equation, arg2.toString());
+        return property(arg1.toString(), equation, arg2.toString());
       }
       IAST rules =
           arg2.isRuleAST() ? F.List(arg2) : (arg2.isListOfRules(false) ? (IAST) arg2 : F.NIL);
@@ -124,7 +162,7 @@ public class FormulaDataFunctions {
     }
 
     /** A named property of a formula. */
-    private static @AllowNIL IExpr property(IAST equation, String name) {
+    private static @AllowNIL IExpr property(String formula, IAST equation, String name) {
       IAST variables = quantityVariables(equation);
       switch (name) {
         case "Equation":
@@ -134,7 +172,8 @@ public class FormulaDataFunctions {
         case "QuantityVariableNames":
           return variables.mapThread(F.unaryAST1(S.QuantityVariableIdentifier, F.Slot1), 1);
         default:
-          return F.NIL;
+          FormulaCatalogue installed = FormulaCatalogue.get();
+          return installed == null ? F.NIL : installed.property(formula, name);
       }
     }
 
@@ -145,7 +184,9 @@ public class FormulaDataFunctions {
      * The solving happens on plain magnitudes, not on quantities: each given value is expressed in
      * its own variable's canonical unit, the equation is solved over ordinary numbers, and the
      * canonical unit of the unknown is attached to the answer. Solving the quantity equation
-     * directly is not an option - <code>Solve</code> cannot do it.
+     * directly is not an option - <code>Solve</code> cannot do it. A constant of the equation, such
+     * as the gravitational constant, is replaced by its magnitude in SI base units, the system the
+     * canonical units belong to.
      *
      * @return the solved equation, or the substituted equation when the unknown is not unique
      */
@@ -178,7 +219,13 @@ public class FormulaDataFunctions {
         substitutions.append(F.Rule(variable, magnitude));
       }
 
-      IExpr substituted = engine.evaluate(F.ReplaceAll(equation, substitutions));
+      // the constants come first: an evaluated equation has them in the units of its quantities
+      IExpr plain = F.subst(equation,
+          x -> x.isAST(S.Quantity) || x.isQuantity()
+              ? engine.evaluate(
+                  F.QuantityMagnitude(F.binaryAST2(S.UnitConvert, x, F.stringx("SIBase"))))
+              : F.NIL);
+      IExpr substituted = engine.evaluate(F.ReplaceAll(plain, substitutions));
       if (unknowns.argSize() != 1) {
         return substituted;
       }
@@ -186,16 +233,47 @@ public class FormulaDataFunctions {
       IExpr unknown = unknowns.arg1();
       ISymbol x = F.Dummy("x");
       IExpr solutions = engine.evaluate(F.SolveDistinct(F.subst(substituted, unknown, x), x));
-      if (!solutions.isListOfLists() || solutions.argSize() != 1) {
+      IExpr value = solution(solutions, isNonNegative(unknown));
+      if (value.isNIL()) {
         return substituted;
       }
-      IAST solution = (IAST) ((IAST) solutions).arg1();
-      if (solution.argSize() != 1 || !solution.arg1().isRuleAST()) {
-        return substituted;
-      }
-      IExpr value = ((IAST) solution.arg1()).arg2();
       IExpr unit = engine.evaluate(F.unaryAST1(S.QuantityVariableCanonicalUnit, unknown));
       return F.Equal(unknown, engine.evaluate(F.Quantity(value, unit)));
+    }
+
+    /**
+     * The value of the only solution, or of the only one which is not negative if the unknown can't
+     * be negative.
+     */
+    private static @AllowNIL IExpr solution(IExpr solutions, boolean isNonNegative) {
+      if (!solutions.isListOfLists()) {
+        return F.NIL;
+      }
+      IExpr value = F.NIL;
+      for (IExpr solution : (IAST) solutions) {
+        if (solution.argSize() != 1 || !solution.first().isRuleAST()) {
+          return F.NIL;
+        }
+        IExpr candidate = solution.first().second();
+        if (solutions.argSize() > 1) {
+          if (!isNonNegative || !candidate.isNumericFunction(true)) {
+            return F.NIL;
+          }
+          if (candidate.isNegativeResult() || !candidate.isRealResult()) {
+            continue;
+          }
+        }
+        if (value.isPresent()) {
+          return F.NIL;
+        }
+        value = candidate;
+      }
+      return value;
+    }
+
+    private static boolean isNonNegative(IExpr variable) {
+      return variable.isAST(S.QuantityVariable, 3)
+          && NON_NEGATIVE.contains(variable.second().toString());
     }
 
     /** The {@link S#QuantityVariable} expressions of a formula, in the order they appear. */
@@ -258,12 +336,14 @@ public class FormulaDataFunctions {
         return F.NIL;
       }
       IASTAppendable names = F.ListAlloc();
-      for (Map.Entry<String, IAST> entry : Catalogue.FORMULAS.entrySet()) {
+      FormulaCatalogue installed = FormulaCatalogue.get();
+      for (String name : Catalogue.names()) {
         if (names.argSize() >= max) {
           break;
         }
-        if (matches(entry.getKey(), entry.getValue(), words)) {
-          names.append(F.stringx(entry.getKey()));
+        String keywords = installed == null ? "" : installed.keywords(name);
+        if (matches(name + ' ' + keywords, Catalogue.equation(name), words)) {
+          names.append(F.stringx(name));
         }
       }
       return names;

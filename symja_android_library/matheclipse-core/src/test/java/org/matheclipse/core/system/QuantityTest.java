@@ -923,6 +923,21 @@ public class QuantityTest extends ExprEvaluatorTestCase {
         "Around(2.28571,1.1127)");
   }
 
+  /** A power in front of a slash in the text of a unit. */
+  @Test
+  public void testCompoundUnitText() {
+    check("Quantity(3, \"Meters^2/Seconds\")", //
+        "Quantity(3,\"Meters\"^2/\"Seconds\")");
+    check("UnitDimensions(\"Meters^(1/2)/Seconds\")", //
+        "{{LengthUnit,1/2},{TimeUnit,-1}}");
+    check(
+        "Map(QuantityVariableCanonicalUnit(QuantityVariable(\"x\", #))&, "
+            + "{\"AngularMomentum\", \"SpecificVolume\", \"VolumetricFlowRate\", "
+            + "\"KinematicViscosity\", \"SpringConstant\", \"Unitless\"})", //
+        "{(Kilograms*Meters^2)/Seconds,Meters^3/Kilograms,Meters^3/Seconds,Meters^2/Seconds,"
+            + "Newtons/Meters,DimensionlessUnit}");
+  }
+
   /**
    * FormulaData - named formulas as equations over QuantityVariable. The two OhmsLaw results were
    * run in Mathematica; the other formula NAMES are this implementation's own and may not match

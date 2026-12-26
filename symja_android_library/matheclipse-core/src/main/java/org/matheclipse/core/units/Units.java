@@ -452,7 +452,8 @@ public final class Units {
           return F.NIL;
         }
         numerator = Long.parseLong(text.substring(digitStart, i));
-        if (i < n && text.charAt(i) == '/') {
+        // in "Meters^2/Seconds" the slash divides by the next unit
+        if (i + 1 < n && text.charAt(i) == '/' && Character.isDigit(text.charAt(i + 1))) {
           i++;
           digitStart = i;
           while (i < n && Character.isDigit(text.charAt(i))) {

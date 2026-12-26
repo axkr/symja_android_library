@@ -36,6 +36,7 @@ import org.matheclipse.core.io.FileSandbox;
 import org.matheclipse.core.io.Graph6Format;
 import org.matheclipse.core.io.ImageFormat;
 import org.matheclipse.core.io.ImageFormatIO;
+import org.matheclipse.core.io.SemanticFormat;
 import org.matheclipse.core.io.SystemModelFormat;
 import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.parser.client.Parser;
@@ -125,6 +126,10 @@ public class Import extends AbstractEvaluator {
         if (file == null) {
           return F.NIL;
         }
+      }
+      if (SemanticFormat.isSemanticFormat(format)) {
+        return SemanticFormat.read(S.Import, java.nio.file.Files.readAllBytes(file.toPath()),
+            format, engine);
       }
       switch (format) {
         case BMP:

@@ -1,0 +1,649 @@
+# The mathematical functions of Symja and their symbols in other vocabularies.
+#
+# skos:exactMatch   the symbol takes the same arguments in the same order, an item is the same notion
+# skos:closeMatch   the arguments differ; OpenMathTerms converts them
+#
+# The first exactMatch in an OpenMath content dictionary is the one a function is written with.
+# The symbols are linked by their address; the dictionaries are published by the OpenMath Society
+# at https://openmath.org/cd. The items are those of Wikidata (CC0), the sections those of the NIST
+# Digital Library of Mathematical Functions.
+
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix smo: <https://matheclipse.org/ontology#> .
+@prefix sym: <https://matheclipse.org/cd/symja#> .
+@prefix wd: <http://www.wikidata.org/entity/> .
+@prefix arith1: <http://www.openmath.org/cd/arith1#> .
+@prefix calculus1: <http://www.openmath.org/cd/calculus1#> .
+@prefix combinat1: <http://www.openmath.org/cd/combinat1#> .
+@prefix complex1: <http://www.openmath.org/cd/complex1#> .
+@prefix fns1: <http://www.openmath.org/cd/fns1#> .
+@prefix fns2: <http://www.openmath.org/cd/fns2#> .
+@prefix integer1: <http://www.openmath.org/cd/integer1#> .
+@prefix integer2: <http://www.openmath.org/cd/integer2#> .
+@prefix interval1: <http://www.openmath.org/cd/interval1#> .
+@prefix limit1: <http://www.openmath.org/cd/limit1#> .
+@prefix linalg1: <http://www.openmath.org/cd/linalg1#> .
+@prefix linalg2: <http://www.openmath.org/cd/linalg2#> .
+@prefix linalg4: <http://www.openmath.org/cd/linalg4#> .
+@prefix linalg5: <http://www.openmath.org/cd/linalg5#> .
+@prefix list1: <http://www.openmath.org/cd/list1#> .
+@prefix logic1: <http://www.openmath.org/cd/logic1#> .
+@prefix minmax1: <http://www.openmath.org/cd/minmax1#> .
+@prefix nums1: <http://www.openmath.org/cd/nums1#> .
+@prefix piece1: <http://www.openmath.org/cd/piece1#> .
+@prefix quant1: <http://www.openmath.org/cd/quant1#> .
+@prefix relation1: <http://www.openmath.org/cd/relation1#> .
+@prefix rounding1: <http://www.openmath.org/cd/rounding1#> .
+@prefix s_data1: <http://www.openmath.org/cd/s_data1#> .
+@prefix set1: <http://www.openmath.org/cd/set1#> .
+@prefix setname1: <http://www.openmath.org/cd/setname1#> .
+@prefix setname2: <http://www.openmath.org/cd/setname2#> .
+@prefix transc1: <http://www.openmath.org/cd/transc1#> .
+@prefix transc2: <http://www.openmath.org/cd/transc2#> .
+
+# arithmetic
+sym:Plus a smo:Function ;
+  rdfs:label "addition"@en ;
+  skos:exactMatch arith1:plus .
+sym:Times a smo:Function ;
+  rdfs:label "multiplication"@en ;
+  skos:exactMatch arith1:times .
+sym:Power a smo:Function ;
+  rdfs:label "exponentiation"@en ;
+  skos:exactMatch arith1:power ;
+  skos:closeMatch arith1:root ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.2> .
+sym:Subtract a smo:Function ;
+  rdfs:label "subtraction"@en ;
+  skos:exactMatch arith1:minus .
+sym:Minus a smo:Function ;
+  rdfs:label "negation"@en ;
+  skos:exactMatch arith1:unary_minus .
+sym:Divide a smo:Function ;
+  rdfs:label "division"@en ;
+  skos:exactMatch arith1:divide .
+sym:Abs a smo:Function ;
+  rdfs:label "absolute value"@en ;
+  skos:exactMatch arith1:abs , wd:Q120812 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.9> .
+sym:Sign a smo:Function ;
+  rdfs:label "sign"@en ;
+  skos:exactMatch wd:Q105356166 .
+sym:GCD a smo:Function ;
+  rdfs:label "greatest common divisor"@en ;
+  skos:exactMatch arith1:gcd , wd:Q131752 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/27.1> .
+sym:LCM a smo:Function ;
+  rdfs:label "least common multiple"@en ;
+  skos:exactMatch arith1:lcm , wd:Q102761 .
+sym:Sum a smo:Function ;
+  rdfs:label "sum"@en ;
+  skos:exactMatch wd:Q218005 ;
+  skos:closeMatch arith1:sum .
+sym:Product a smo:Function ;
+  rdfs:label "product"@en ;
+  skos:closeMatch arith1:product .
+sym:Max a smo:Function ;
+  rdfs:label "maximum"@en ;
+  skos:closeMatch minmax1:max .
+sym:Min a smo:Function ;
+  rdfs:label "minimum"@en ;
+  skos:closeMatch minmax1:min .
+sym:Floor a smo:Function ;
+  rdfs:label "floor function"@en ;
+  skos:exactMatch rounding1:floor , wd:Q56860783 .
+sym:Ceiling a smo:Function ;
+  rdfs:label "ceiling function"@en ;
+  skos:exactMatch rounding1:ceiling , wd:Q12718884 .
+sym:Round a smo:Function ;
+  rdfs:label "rounding to the nearest integer"@en ;
+  skos:exactMatch rounding1:round .
+sym:IntegerPart a smo:Function ;
+  rdfs:label "integer part"@en ;
+  skos:exactMatch rounding1:trunc .
+sym:Quotient a smo:Function ;
+  rdfs:label "integer quotient"@en ;
+  skos:closeMatch integer1:quotient .
+sym:Mod a smo:Function ;
+  rdfs:label "remainder"@en ;
+  skos:closeMatch integer1:remainder .
+sym:Divisible a smo:Function ;
+  rdfs:label "divisibility"@en ;
+  skos:closeMatch integer1:factorof , integer2:divides .
+
+# numbers and constants
+sym:Pi a smo:Function ;
+  rdfs:label "pi"@en ;
+  skos:exactMatch nums1:pi , wd:Q167 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/3.12> .
+sym:E a smo:Function ;
+  rdfs:label "Euler's number"@en ;
+  skos:exactMatch nums1:e , wd:Q82435 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.2> .
+sym:EulerGamma a smo:Function ;
+  rdfs:label "Euler-Mascheroni constant"@en ;
+  skos:exactMatch nums1:gamma , wd:Q273023 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/5.2> .
+sym:Indeterminate a smo:Function ;
+  rdfs:label "not a number"@en ;
+  skos:exactMatch nums1:NaN .
+sym:GoldenRatio a smo:Function ;
+  rdfs:label "golden ratio"@en ;
+  skos:exactMatch wd:Q41690 .
+sym:Catalan a smo:Function ;
+  rdfs:label "Catalan's constant"@en ;
+  skos:exactMatch wd:Q855282 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/25.11> .
+sym:Re a smo:Function ;
+  rdfs:label "real part"@en ;
+  skos:exactMatch complex1:real ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.9> .
+sym:Im a smo:Function ;
+  rdfs:label "imaginary part"@en ;
+  skos:exactMatch complex1:imaginary ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.9> .
+sym:Arg a smo:Function ;
+  rdfs:label "argument of a complex number"@en ;
+  skos:exactMatch complex1:argument ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.9> .
+sym:Conjugate a smo:Function ;
+  rdfs:label "complex conjugate"@en ;
+  skos:exactMatch complex1:conjugate ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.9> .
+
+# elementary functions
+sym:Exp a smo:Function ;
+  rdfs:label "exponential function"@en ;
+  skos:exactMatch transc1:exp , wd:Q168698 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.2> .
+sym:Log a smo:Function ;
+  rdfs:label "logarithm"@en ;
+  skos:exactMatch transc1:ln , transc1:log , wd:Q11197 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.2> .
+sym:Sqrt a smo:Function ;
+  rdfs:label "square root"@en ;
+  skos:exactMatch wd:Q134237 .
+sym:Sin a smo:Function ;
+  rdfs:label "sine"@en ;
+  skos:exactMatch transc1:sin , wd:Q152415 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.14> .
+sym:Cos a smo:Function ;
+  rdfs:label "cosine"@en ;
+  skos:exactMatch transc1:cos , wd:Q1256164 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.14> .
+sym:Tan a smo:Function ;
+  rdfs:label "tangent"@en ;
+  skos:exactMatch transc1:tan , wd:Q131251 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.14> .
+sym:Cot a smo:Function ;
+  rdfs:label "cotangent"@en ;
+  skos:exactMatch transc1:cot , wd:Q1264373 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.14> .
+sym:Sec a smo:Function ;
+  rdfs:label "secant"@en ;
+  skos:exactMatch transc1:sec , wd:Q1467935 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.14> .
+sym:Csc a smo:Function ;
+  rdfs:label "cosecant"@en ;
+  skos:exactMatch transc1:csc , wd:Q2631442 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.14> .
+sym:Sinh a smo:Function ;
+  rdfs:label "hyperbolic sine"@en ;
+  skos:exactMatch transc1:sinh , wd:Q1292101 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.28> .
+sym:Cosh a smo:Function ;
+  rdfs:label "hyperbolic cosine"@en ;
+  skos:exactMatch transc1:cosh , wd:Q1253682 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.28> .
+sym:Tanh a smo:Function ;
+  rdfs:label "hyperbolic tangent"@en ;
+  skos:exactMatch transc1:tanh , wd:Q1274703 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.28> .
+sym:Coth a smo:Function ;
+  rdfs:label "hyperbolic cotangent"@en ;
+  skos:exactMatch transc1:coth ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.28> .
+sym:Sech a smo:Function ;
+  rdfs:label "hyperbolic secant"@en ;
+  skos:exactMatch transc1:sech ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.28> .
+sym:Csch a smo:Function ;
+  rdfs:label "hyperbolic cosecant"@en ;
+  skos:exactMatch transc1:csch ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.28> .
+sym:ArcSin a smo:Function ;
+  rdfs:label "arcsine"@en ;
+  skos:exactMatch transc1:arcsin , wd:Q674517 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.23> .
+sym:ArcCos a smo:Function ;
+  rdfs:label "arccosine"@en ;
+  skos:exactMatch transc1:arccos , wd:Q720341 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.23> .
+sym:ArcTan a smo:Function ;
+  rdfs:label "arctangent"@en ;
+  skos:exactMatch transc1:arctan , transc2:arctan , wd:Q2257242 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.23> .
+sym:ArcCot a smo:Function ;
+  rdfs:label "arccotangent"@en ;
+  skos:exactMatch transc1:arccot ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.23> .
+sym:ArcSec a smo:Function ;
+  rdfs:label "arcsecant"@en ;
+  skos:exactMatch transc1:arcsec ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.23> .
+sym:ArcCsc a smo:Function ;
+  rdfs:label "arccosecant"@en ;
+  skos:exactMatch transc1:arccsc ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.23> .
+sym:ArcSinh a smo:Function ;
+  rdfs:label "inverse hyperbolic sine"@en ;
+  skos:exactMatch transc1:arcsinh ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.37> .
+sym:ArcCosh a smo:Function ;
+  rdfs:label "inverse hyperbolic cosine"@en ;
+  skos:exactMatch transc1:arccosh ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.37> .
+sym:ArcTanh a smo:Function ;
+  rdfs:label "inverse hyperbolic tangent"@en ;
+  skos:exactMatch transc1:arctanh ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.37> .
+sym:ArcCoth a smo:Function ;
+  rdfs:label "inverse hyperbolic cotangent"@en ;
+  skos:exactMatch transc1:arccoth ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.37> .
+sym:ArcSech a smo:Function ;
+  rdfs:label "inverse hyperbolic secant"@en ;
+  skos:exactMatch transc1:arcsech ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.37> .
+sym:ArcCsch a smo:Function ;
+  rdfs:label "inverse hyperbolic cosecant"@en ;
+  skos:exactMatch transc1:arccsch ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.37> .
+
+# special functions
+sym:Gamma a smo:Function ;
+  rdfs:label "gamma function"@en ;
+  skos:exactMatch wd:Q190573 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/5.2> .
+sym:Beta a smo:Function ;
+  rdfs:label "beta function"@en ;
+  skos:exactMatch wd:Q468881 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/5.12> .
+sym:PolyGamma a smo:Function ;
+  rdfs:label "polygamma function"@en ;
+  skos:closeMatch wd:Q905326 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/5.15> .
+sym:Zeta a smo:Function ;
+  rdfs:label "Riemann zeta function"@en ;
+  skos:exactMatch wd:Q187235 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/25.2> .
+sym:PolyLog a smo:Function ;
+  rdfs:label "polylogarithm"@en ;
+  skos:exactMatch wd:Q1238449 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/25.12> .
+sym:Erf a smo:Function ;
+  rdfs:label "error function"@en ;
+  skos:exactMatch wd:Q579262 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/7.2> .
+sym:Erfc a smo:Function ;
+  rdfs:label "complementary error function"@en ;
+  skos:exactMatch wd:Q17628404 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/7.2> .
+sym:ExpIntegralEi a smo:Function ;
+  rdfs:label "exponential integral"@en ;
+  skos:closeMatch wd:Q1419948 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/6.2> .
+sym:SinIntegral a smo:Function ;
+  rdfs:label "sine integral"@en ;
+  skos:exactMatch wd:Q2732008 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/6.2> .
+sym:CosIntegral a smo:Function ;
+  rdfs:label "cosine integral"@en ;
+  skos:exactMatch wd:Q4201938 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/6.2> .
+sym:LogIntegral a smo:Function ;
+  rdfs:label "logarithmic integral"@en ;
+  skos:exactMatch wd:Q1350206 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/6.2> .
+sym:BesselJ a smo:Function ;
+  rdfs:label "Bessel function of the first kind"@en ;
+  skos:exactMatch wd:Q109546200 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/10.2> .
+sym:BesselY a smo:Function ;
+  rdfs:label "Bessel function of the second kind"@en ;
+  skos:exactMatch wd:Q109545924 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/10.2> .
+sym:AiryAi a smo:Function ;
+  rdfs:label "Airy function"@en ;
+  skos:closeMatch wd:Q409415 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/9.2> .
+sym:LegendreP a smo:Function ;
+  rdfs:label "Legendre polynomial"@en ;
+  skos:exactMatch wd:Q215405 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/18.3> .
+sym:HermiteH a smo:Function ;
+  rdfs:label "Hermite polynomial"@en ;
+  skos:exactMatch wd:Q658574 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/18.3> .
+sym:LaguerreL a smo:Function ;
+  rdfs:label "Laguerre polynomial"@en ;
+  skos:exactMatch wd:Q1124546 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/18.3> .
+sym:ChebyshevT a smo:Function ;
+  rdfs:label "Chebyshev polynomial of the first kind"@en ;
+  skos:exactMatch wd:Q98479450 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/18.3> .
+sym:ChebyshevU a smo:Function ;
+  rdfs:label "Chebyshev polynomial of the second kind"@en ;
+  skos:exactMatch wd:Q98479457 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/18.3> .
+sym:Hypergeometric2F1 a smo:Function ;
+  rdfs:label "Gauss hypergeometric function"@en ;
+  skos:exactMatch wd:Q21028472 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/15.2> .
+sym:EllipticF a smo:Function ;
+  rdfs:label "elliptic integral of the first kind"@en ;
+  skos:exactMatch wd:Q109752309 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/19.2> .
+sym:EllipticE a smo:Function ;
+  rdfs:label "elliptic integral of the second kind"@en ;
+  skos:exactMatch wd:Q109752773 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/19.2> .
+sym:ProductLog a smo:Function ;
+  rdfs:label "Lambert W function"@en ;
+  skos:exactMatch wd:Q429331 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/4.13> .
+sym:HeavisideTheta a smo:Function ;
+  rdfs:label "Heaviside step function"@en ;
+  skos:exactMatch wd:Q322339 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.16> .
+sym:DiracDelta a smo:Function ;
+  rdfs:label "Dirac delta function"@en ;
+  skos:exactMatch wd:Q209675 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.17> .
+sym:KroneckerDelta a smo:Function ;
+  rdfs:label "Kronecker delta"@en ;
+  skos:exactMatch wd:Q192826 .
+
+# combinatorics and number theory
+sym:Factorial a smo:Function ;
+  rdfs:label "factorial"@en ;
+  skos:exactMatch integer1:factorial , wd:Q120976 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/5.4> .
+sym:Binomial a smo:Function ;
+  rdfs:label "binomial coefficient"@en ;
+  skos:exactMatch combinat1:binomial , wd:Q209875 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.2> .
+sym:Multinomial a smo:Function ;
+  rdfs:label "multinomial coefficient"@en ;
+  skos:closeMatch combinat1:multinomial ;
+  rdfs:seeAlso <https://dlmf.nist.gov/26.4> .
+sym:StirlingS1 a smo:Function ;
+  rdfs:label "Stirling number of the first kind"@en ;
+  skos:exactMatch combinat1:Stirling1 , wd:Q2657556 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/26.8> .
+sym:StirlingS2 a smo:Function ;
+  rdfs:label "Stirling number of the second kind"@en ;
+  skos:exactMatch combinat1:Stirling2 , wd:Q2601117 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/26.8> .
+sym:Fibonacci a smo:Function ;
+  rdfs:label "Fibonacci number"@en ;
+  skos:exactMatch combinat1:Fibonacci , wd:Q47577 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/26.11> .
+sym:BellB a smo:Function ;
+  rdfs:label "Bell number"@en ;
+  skos:exactMatch combinat1:Bell , wd:Q816063 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/26.7> .
+sym:BernoulliB a smo:Function ;
+  rdfs:label "Bernoulli number"@en ;
+  skos:exactMatch wd:Q694114 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/24.2> .
+sym:CatalanNumber a smo:Function ;
+  rdfs:label "Catalan number"@en ;
+  skos:exactMatch wd:Q270513 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/26.5> .
+sym:LucasL a smo:Function ;
+  rdfs:label "Lucas number"@en ;
+  skos:exactMatch wd:Q2503280 .
+sym:HarmonicNumber a smo:Function ;
+  rdfs:label "harmonic number"@en ;
+  skos:exactMatch wd:Q13407133 .
+sym:PartitionsP a smo:Function ;
+  rdfs:label "partition function"@en ;
+  skos:exactMatch wd:Q15846551 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/26.9> .
+sym:EulerPhi a smo:Function ;
+  rdfs:label "Euler's totient function"@en ;
+  skos:exactMatch integer2:euler , wd:Q190026 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/27.2> .
+sym:MoebiusMu a smo:Function ;
+  rdfs:label "Moebius function"@en ;
+  skos:exactMatch wd:Q205243 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/27.2> .
+sym:DivisorSigma a smo:Function ;
+  rdfs:label "divisor function"@en ;
+  skos:exactMatch wd:Q915474 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/27.2> .
+sym:PrimePi a smo:Function ;
+  rdfs:label "prime-counting function"@en ;
+  skos:exactMatch wd:Q251922 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/27.2> .
+sym:JacobiSymbol a smo:Function ;
+  rdfs:label "Jacobi symbol"@en ;
+  skos:exactMatch wd:Q241015 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/27.9> .
+
+# logic
+sym:And a smo:Function ;
+  rdfs:label "conjunction"@en ;
+  skos:exactMatch logic1:and .
+sym:Or a smo:Function ;
+  rdfs:label "disjunction"@en ;
+  skos:exactMatch logic1:or .
+sym:Not a smo:Function ;
+  rdfs:label "negation"@en ;
+  skos:exactMatch logic1:not .
+sym:Xor a smo:Function ;
+  rdfs:label "exclusive disjunction"@en ;
+  skos:exactMatch logic1:xor .
+sym:Nand a smo:Function ;
+  rdfs:label "negated conjunction"@en ;
+  skos:exactMatch logic1:nand .
+sym:Nor a smo:Function ;
+  rdfs:label "negated disjunction"@en ;
+  skos:exactMatch logic1:nor .
+sym:Xnor a smo:Function ;
+  rdfs:label "negated exclusive disjunction"@en ;
+  skos:exactMatch logic1:xnor .
+sym:Implies a smo:Function ;
+  rdfs:label "implication"@en ;
+  skos:exactMatch logic1:implies .
+sym:Equivalent a smo:Function ;
+  rdfs:label "equivalence"@en ;
+  skos:exactMatch logic1:equivalent .
+sym:ForAll a smo:Function ;
+  rdfs:label "universal quantification"@en ;
+  skos:closeMatch quant1:forall .
+sym:Exists a smo:Function ;
+  rdfs:label "existential quantification"@en ;
+  skos:closeMatch quant1:exists .
+sym:True a smo:Function ;
+  rdfs:label "true"@en ;
+  skos:exactMatch logic1:true .
+sym:False a smo:Function ;
+  rdfs:label "false"@en ;
+  skos:exactMatch logic1:false .
+
+# relations
+sym:Equal a smo:Function ;
+  rdfs:label "equality"@en ;
+  skos:exactMatch relation1:eq .
+sym:Unequal a smo:Function ;
+  rdfs:label "inequality"@en ;
+  skos:exactMatch relation1:neq .
+sym:Less a smo:Function ;
+  rdfs:label "less than"@en ;
+  skos:exactMatch relation1:lt .
+sym:LessEqual a smo:Function ;
+  rdfs:label "less than or equal"@en ;
+  skos:exactMatch relation1:leq .
+sym:Greater a smo:Function ;
+  rdfs:label "greater than"@en ;
+  skos:exactMatch relation1:gt .
+sym:GreaterEqual a smo:Function ;
+  rdfs:label "greater than or equal"@en ;
+  skos:exactMatch relation1:geq .
+
+# sets, lists and functions
+sym:List a smo:Function ;
+  rdfs:label "list"@en ;
+  skos:exactMatch list1:list ;
+  skos:closeMatch set1:set , linalg2:vector , linalg2:matrix .
+sym:Map a smo:Function ;
+  rdfs:label "map"@en ;
+  skos:exactMatch list1:map , set1:map .
+sym:Select a smo:Function ;
+  rdfs:label "selection"@en ;
+  skos:closeMatch list1:suchthat , set1:suchthat .
+sym:Length a smo:Function ;
+  rdfs:label "number of elements"@en ;
+  skos:exactMatch set1:size .
+sym:Union a smo:Function ;
+  rdfs:label "union"@en ;
+  skos:exactMatch set1:union .
+sym:Intersection a smo:Function ;
+  rdfs:label "intersection"@en ;
+  skos:exactMatch set1:intersect .
+sym:Complement a smo:Function ;
+  rdfs:label "set difference"@en ;
+  skos:exactMatch set1:setdiff .
+sym:Element a smo:Function ;
+  rdfs:label "membership"@en ;
+  skos:closeMatch set1:in .
+sym:NotElement a smo:Function ;
+  rdfs:label "no membership"@en ;
+  skos:exactMatch set1:notin .
+sym:MemberQ a smo:Function ;
+  rdfs:label "membership of a list"@en ;
+  skos:closeMatch set1:in .
+sym:SubsetQ a smo:Function ;
+  rdfs:label "subset"@en ;
+  skos:closeMatch set1:subset .
+sym:Integers a smo:Function ;
+  rdfs:label "integers"@en ;
+  skos:exactMatch setname1:Z .
+sym:NonNegativeIntegers a smo:Function ;
+  rdfs:label "natural numbers with zero"@en ;
+  skos:exactMatch setname1:N .
+sym:Rationals a smo:Function ;
+  rdfs:label "rational numbers"@en ;
+  skos:exactMatch setname1:Q .
+sym:Reals a smo:Function ;
+  rdfs:label "real numbers"@en ;
+  skos:exactMatch setname1:R .
+sym:Complexes a smo:Function ;
+  rdfs:label "complex numbers"@en ;
+  skos:exactMatch setname1:C .
+sym:Primes a smo:Function ;
+  rdfs:label "prime numbers"@en ;
+  skos:exactMatch setname1:P .
+sym:Booleans a smo:Function ;
+  rdfs:label "truth values"@en ;
+  skos:exactMatch setname2:Boolean .
+sym:Interval a smo:Function ;
+  rdfs:label "interval"@en ;
+  skos:closeMatch interval1:interval_cc .
+sym:Function a smo:Function ;
+  rdfs:label "function"@en ;
+  skos:closeMatch fns1:lambda .
+sym:Identity a smo:Function ;
+  rdfs:label "identity function"@en ;
+  skos:exactMatch fns1:identity .
+sym:InverseFunction a smo:Function ;
+  rdfs:label "inverse function"@en ;
+  skos:exactMatch fns1:inverse .
+sym:Composition a smo:Function ;
+  rdfs:label "composition of functions"@en ;
+  skos:exactMatch fns1:left_compose .
+sym:RightComposition a smo:Function ;
+  rdfs:label "composition of functions from the left"@en ;
+  skos:exactMatch fns2:right_compose .
+sym:Apply a smo:Function ;
+  rdfs:label "application to a list"@en ;
+  skos:closeMatch fns2:apply_to_list .
+sym:Piecewise a smo:Function ;
+  rdfs:label "piecewise function"@en ;
+  skos:closeMatch piece1:piecewise .
+
+# calculus
+sym:D a smo:Function ;
+  rdfs:label "derivative"@en ;
+  skos:exactMatch wd:Q29175 ;
+  skos:closeMatch calculus1:diff , calculus1:nthdiff ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.4> .
+sym:Derivative a smo:Function ;
+  rdfs:label "derivative of a function"@en ;
+  skos:closeMatch calculus1:diff , calculus1:nthdiff , calculus1:partialdiffdegree .
+sym:Integrate a smo:Function ;
+  rdfs:label "integral"@en ;
+  skos:exactMatch wd:Q80091 ;
+  skos:closeMatch calculus1:int , calculus1:defint ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.4> .
+sym:Limit a smo:Function ;
+  rdfs:label "limit"@en ;
+  skos:exactMatch wd:Q177239 ;
+  skos:closeMatch limit1:limit .
+
+# linear algebra
+sym:Det a smo:Function ;
+  rdfs:label "determinant"@en ;
+  skos:exactMatch linalg1:determinant , wd:Q178546 ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.3> .
+sym:Transpose a smo:Function ;
+  rdfs:label "transpose"@en ;
+  skos:exactMatch linalg1:transpose , wd:Q223683 .
+sym:Cross a smo:Function ;
+  rdfs:label "cross product"@en ;
+  skos:exactMatch linalg1:vectorproduct ;
+  rdfs:seeAlso <https://dlmf.nist.gov/1.6> .
+sym:Dot a smo:Function ;
+  rdfs:label "matrix product"@en ;
+  skos:closeMatch linalg1:scalarproduct .
+sym:Inverse a smo:Function ;
+  rdfs:label "inverse matrix"@en ;
+  skos:exactMatch wd:Q17123743 .
+sym:MatrixRank a smo:Function ;
+  rdfs:label "rank of a matrix"@en ;
+  skos:exactMatch linalg4:rank .
+sym:IdentityMatrix a smo:Function ;
+  rdfs:label "identity matrix"@en ;
+  skos:exactMatch linalg5:identity .
+sym:Part a smo:Function ;
+  rdfs:label "element of a list"@en ;
+  skos:closeMatch linalg1:vector_selector , linalg1:matrix_selector .
+
+# statistics
+sym:Mean a smo:Function ;
+  rdfs:label "mean"@en ;
+  skos:closeMatch s_data1:mean .
+sym:Median a smo:Function ;
+  rdfs:label "median"@en ;
+  skos:closeMatch s_data1:median .
+sym:CentralMoment a smo:Function ;
+  rdfs:label "central moment"@en ;
+  skos:closeMatch s_data1:variance .
+
+# parts of expressions without a mathematical meaning of their own
+sym:Association a smo:Construct .
+sym:Rule a smo:Construct .
+sym:Slot a smo:Construct .
+sym:Quantity a smo:Construct .
+sym:QuantityVariable a smo:Construct .
+sym:DirectedInfinity a smo:Construct .
+sym:ComplexInfinity a smo:Construct .
+sym:Undefined a smo:Construct .
+sym:Rational a smo:Construct .
+sym:Complex a smo:Construct .
+sym:Direction a smo:Construct .
+sym:Alternatives a smo:Construct .

@@ -54,7 +54,22 @@ public final class PackageResolver {
    * {@link #loadBuiltinPackage} is called for them.
    */
   public static boolean isBuiltinPackage(String context) {
-    return "CodeParser`".equals(context);
+    return "CodeParser`".equals(context) || REGISTERED_PACKAGES.contains(context);
+  }
+
+  /** The contexts optional modules provide, see {@link #registerBuiltinPackage(String)}. */
+  private static final java.util.Set<String> REGISTERED_PACKAGES =
+      java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /**
+   * Let <code>Needs</code> accept a context whose functions an optional module registered with
+   * {@link org.matheclipse.core.expression.ContextPath#registerSystemAlias}, for example
+   * <code>"GraphStore`"</code>. There is no file to read for it.
+   *
+   * @param context a context name, ending in a backtick
+   */
+  public static void registerBuiltinPackage(String context) {
+    REGISTERED_PACKAGES.add(context);
   }
 
   /** Make the names of a built-in package exist in this session. */

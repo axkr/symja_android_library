@@ -1,0 +1,526 @@
+# Physical formulas for FormulaData and FormulaLookup.
+#
+# An equation is an OpenMath object in the Popcorn form. A variable $x is described by a
+# smo:variable, which links it to a physical quantity in quantitykinds.ttl. A physical constant is
+# symja.Quantity(1, "name of its unit").
+#
+# skos:exactMatch   the item of Wikidata (CC0) is about this formula or the quantity it defines
+# skos:closeMatch   the item is about something more general or closely related
+
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix formula: <https://matheclipse.org/ontology/formula/> .
+@prefix pq: <https://matheclipse.org/ontology/quantity/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix smo: <https://matheclipse.org/ontology#> .
+@prefix wd: <http://www.wikidata.org/entity/> .
+
+formula:OhmsLaw a smo:Formula ;
+  rdfs:label "Ohm's law"@en ;
+  rdfs:comment "The voltage across a conductor is proportional to the current through it."@en ;
+  dcterms:subject "electricity" ;
+  skos:exactMatch wd:Q41591 ;
+  smo:equation "relation1.eq($V, arith1.times($I, $R))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "V" ; smo:quantity pq:ElectricPotential ; rdfs:label "voltage"@en ] ,
+    [ smo:identifier "I" ; smo:quantity pq:ElectricCurrent ; rdfs:label "current"@en ] ,
+    [ smo:identifier "R" ; smo:quantity pq:ElectricResistance ; rdfs:label "resistance"@en ] .
+
+formula:ElectricPower a smo:Formula ;
+  rdfs:label "electric power"@en ;
+  rdfs:comment "The power which a current transfers at a voltage."@en ;
+  dcterms:subject "electricity" ;
+  skos:exactMatch wd:Q27137 ;
+  smo:equation "relation1.eq($P, arith1.times($V, $I))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "P" ; smo:quantity pq:Power ; rdfs:label "power"@en ] ,
+    [ smo:identifier "V" ; smo:quantity pq:ElectricPotential ; rdfs:label "voltage"@en ] ,
+    [ smo:identifier "I" ; smo:quantity pq:ElectricCurrent ; rdfs:label "current"@en ] .
+
+formula:ElectricCharge a smo:Formula ;
+  rdfs:label "electric charge"@en ;
+  rdfs:comment "The charge which a constant current transports in a time."@en ;
+  dcterms:subject "electricity" ;
+  skos:closeMatch wd:Q1111 ;
+  smo:equation "relation1.eq($Q, arith1.times($I, $t))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "Q" ; smo:quantity pq:ElectricCharge ; rdfs:label "charge"@en ] ,
+    [ smo:identifier "I" ; smo:quantity pq:ElectricCurrent ; rdfs:label "current"@en ] ,
+    [ smo:identifier "t" ; smo:quantity pq:Time ; rdfs:label "time"@en ] .
+
+formula:Capacitance a smo:Formula ;
+  rdfs:label "capacitance"@en ;
+  rdfs:comment "The charge which a capacitor holds per voltage."@en ;
+  dcterms:subject "electricity" ;
+  skos:exactMatch wd:Q164399 ;
+  smo:equation "relation1.eq($C, arith1.divide($Q, $V))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "C" ; smo:quantity pq:Capacitance ; rdfs:label "capacitance"@en ] ,
+    [ smo:identifier "Q" ; smo:quantity pq:ElectricCharge ; rdfs:label "charge"@en ] ,
+    [ smo:identifier "V" ; smo:quantity pq:ElectricPotential ; rdfs:label "voltage"@en ] .
+
+formula:JouleHeating a smo:Formula ;
+  rdfs:label "Joule heating"@en ;
+  rdfs:comment "The heat which a current releases in a resistance per time."@en ;
+  dcterms:subject "electricity" ;
+  skos:exactMatch wd:Q21014200 ;
+  smo:equation "relation1.eq($P, arith1.times(arith1.power($I, 2), $R))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "P" ; smo:quantity pq:Power ; rdfs:label "power"@en ] ,
+    [ smo:identifier "I" ; smo:quantity pq:ElectricCurrent ; rdfs:label "current"@en ] ,
+    [ smo:identifier "R" ; smo:quantity pq:ElectricResistance ; rdfs:label "resistance"@en ] .
+
+formula:WireResistance a smo:Formula ;
+  rdfs:label "resistance of a wire"@en ;
+  rdfs:comment "The resistance of a conductor with a uniform cross section."@en ;
+  dcterms:subject "electricity" ;
+  smo:equation "relation1.eq($R, arith1.divide(arith1.times($rho, $L), $A))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "R" ; smo:quantity pq:ElectricResistance ; rdfs:label "resistance"@en ] ,
+    [ smo:identifier "rho" ; smo:quantity pq:Resistivity ; rdfs:label "resistivity"@en ] ,
+    [ smo:identifier "L" ; smo:quantity pq:Length ; rdfs:label "length"@en ] ,
+    [ smo:identifier "A" ; smo:quantity pq:Area ; rdfs:label "cross section"@en ] .
+
+formula:CoulombsLaw a smo:Formula ;
+  rdfs:label "Coulomb's law"@en ;
+  rdfs:comment "The force between two point charges in the vacuum."@en ;
+  dcterms:subject "electricity" ;
+  skos:exactMatch wd:Q83152 ;
+  smo:equation "relation1.eq($F, arith1.divide(arith1.times($q1, $q2), arith1.times(4, nums1.pi, symja.Quantity(1, \"ElectricConstant\"), arith1.power($r, 2))))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "q1" ; smo:quantity pq:ElectricCharge ; rdfs:label "first charge"@en ] ,
+    [ smo:identifier "q2" ; smo:quantity pq:ElectricCharge ; rdfs:label "second charge"@en ] ,
+    [ smo:identifier "r" ; smo:quantity pq:Length ; rdfs:label "distance"@en ] .
+
+formula:ElectricForce a smo:Formula ;
+  rdfs:label "force of an electric field"@en ;
+  rdfs:comment "The force of an electric field on a charge."@en ;
+  dcterms:subject "electricity" ;
+  skos:closeMatch wd:Q172137 ;
+  smo:equation "relation1.eq($F, arith1.times($q, $E))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "q" ; smo:quantity pq:ElectricCharge ; rdfs:label "charge"@en ] ,
+    [ smo:identifier "E" ; smo:quantity pq:ElectricFieldStrength ; rdfs:label "electric field strength"@en ] .
+
+formula:MagneticForce a smo:Formula ;
+  rdfs:label "force of a magnetic field on a moving charge"@en ;
+  rdfs:comment "The force on a charge which moves perpendicular to a magnetic field."@en ;
+  dcterms:subject "electricity" ;
+  skos:closeMatch wd:Q172137 ;
+  smo:equation "relation1.eq($F, arith1.times($q, $v, $B))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "q" ; smo:quantity pq:ElectricCharge ; rdfs:label "charge"@en ] ,
+    [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "speed"@en ] ,
+    [ smo:identifier "B" ; smo:quantity pq:MagneticFluxDensity ; rdfs:label "magnetic flux density"@en ] .
+
+formula:CapacitorEnergy a smo:Formula ;
+  rdfs:label "energy of a capacitor"@en ;
+  rdfs:comment "The energy in the electric field of a charged capacitor."@en ;
+  dcterms:subject "electricity" ;
+  smo:equation "relation1.eq($E, arith1.times(nums1.rational(1, 2), $C, arith1.power($V, 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "E" ; smo:quantity pq:Energy ; rdfs:label "energy"@en ] ,
+    [ smo:identifier "C" ; smo:quantity pq:Capacitance ; rdfs:label "capacitance"@en ] ,
+    [ smo:identifier "V" ; smo:quantity pq:ElectricPotential ; rdfs:label "voltage"@en ] .
+
+formula:InductorEnergy a smo:Formula ;
+  rdfs:label "energy of an inductor"@en ;
+  rdfs:comment "The energy in the magnetic field of an inductor with a current."@en ;
+  dcterms:subject "electricity" ;
+  smo:equation "relation1.eq($E, arith1.times(nums1.rational(1, 2), $L, arith1.power($I, 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "E" ; smo:quantity pq:Energy ; rdfs:label "energy"@en ] ,
+    [ smo:identifier "L" ; smo:quantity pq:Inductance ; rdfs:label "inductance"@en ] ,
+    [ smo:identifier "I" ; smo:quantity pq:ElectricCurrent ; rdfs:label "current"@en ] .
+
+formula:ParallelPlateCapacitor a smo:Formula ;
+  rdfs:label "capacitance of a parallel plate capacitor"@en ;
+  rdfs:comment "The capacitance of two plates in the vacuum whose distance is small."@en ;
+  dcterms:subject "electricity" ;
+  smo:equation "relation1.eq($C, arith1.divide(arith1.times(symja.Quantity(1, \"ElectricConstant\"), $A), $d))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "C" ; smo:quantity pq:Capacitance ; rdfs:label "capacitance"@en ] ,
+    [ smo:identifier "A" ; smo:quantity pq:Area ; rdfs:label "area of a plate"@en ] ,
+    [ smo:identifier "d" ; smo:quantity pq:Length ; rdfs:label "distance of the plates"@en ] .
+
+formula:NewtonsSecondLaw a smo:Formula ;
+  rdfs:label "Newton's second law"@en ;
+  rdfs:comment "The force which gives a mass an acceleration."@en ;
+  dcterms:subject "mechanics" ;
+  smo:equation "relation1.eq($F, arith1.times($m, $a))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "m" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] ,
+    [ smo:identifier "a" ; smo:quantity pq:Acceleration ; rdfs:label "acceleration"@en ] .
+
+formula:Momentum a smo:Formula ;
+  rdfs:label "momentum"@en ;
+  rdfs:comment "The momentum of a moving mass."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q41273 ;
+  smo:equation "relation1.eq($p, arith1.times($m, $v))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "p" ; smo:quantity pq:Momentum ; rdfs:label "momentum"@en ] ,
+    [ smo:identifier "m" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] ,
+    [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "speed"@en ] .
+
+formula:KineticEnergy a smo:Formula ;
+  rdfs:label "kinetic energy"@en ;
+  rdfs:comment "The energy of a mass because of its motion."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q46276 ;
+  smo:equation "relation1.eq($E, arith1.times(nums1.rational(1, 2), $m, arith1.power($v, 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "E" ; smo:quantity pq:Energy ; rdfs:label "kinetic energy"@en ] ,
+    [ smo:identifier "m" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] ,
+    [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "speed"@en ] .
+
+formula:Work a smo:Formula ;
+  rdfs:label "work"@en ;
+  rdfs:comment "The energy which a constant force transfers along a way."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q42213 ;
+  smo:equation "relation1.eq($W, arith1.times($F, $d))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "W" ; smo:quantity pq:Energy ; rdfs:label "work"@en ] ,
+    [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "d" ; smo:quantity pq:Length ; rdfs:label "way"@en ] .
+
+formula:AverageSpeed a smo:Formula ;
+  rdfs:label "average speed"@en ;
+  rdfs:comment "The way per time."@en ;
+  dcterms:subject "mechanics" ;
+  smo:equation "relation1.eq($v, arith1.divide($d, $t))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "average speed"@en ] ,
+    [ smo:identifier "d" ; smo:quantity pq:Length ; rdfs:label "way"@en ] ,
+    [ smo:identifier "t" ; smo:quantity pq:Time ; rdfs:label "time"@en ] .
+
+formula:Pressure a smo:Formula ;
+  rdfs:label "pressure"@en ;
+  rdfs:comment "The force per area."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q39552 ;
+  smo:equation "relation1.eq($P, arith1.divide($F, $A))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "P" ; smo:quantity pq:Pressure ; rdfs:label "pressure"@en ] ,
+    [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "A" ; smo:quantity pq:Area ; rdfs:label "area"@en ] .
+
+formula:MassDensity a smo:Formula ;
+  rdfs:label "density"@en ;
+  rdfs:comment "The mass per volume."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q29539 ;
+  smo:equation "relation1.eq($rho, arith1.divide($m, $V))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "rho" ; smo:quantity pq:MassDensity ; rdfs:label "density"@en ] ,
+    [ smo:identifier "m" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] ,
+    [ smo:identifier "V" ; smo:quantity pq:Volume ; rdfs:label "volume"@en ] .
+
+formula:FreeFallDistance a smo:Formula ;
+  rdfs:label "distance of a free fall"@en ;
+  rdfs:comment "The way of a body which falls from rest near the surface of the Earth."@en ;
+  dcterms:subject "mechanics" ;
+  skos:closeMatch wd:Q140028 ;
+  smo:equation "relation1.eq($d, arith1.times(nums1.rational(1, 2), symja.Quantity(1, \"StandardAccelerationOfGravity\"), arith1.power($t, 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "d" ; smo:quantity pq:Length ; rdfs:label "distance"@en ] ,
+    [ smo:identifier "t" ; smo:quantity pq:Time ; rdfs:label "time"@en ] .
+
+formula:GravitationalPotentialEnergy a smo:Formula ;
+  rdfs:label "potential energy near the surface of the Earth"@en ;
+  rdfs:comment "The energy which lifts a mass to a height."@en ;
+  dcterms:subject "mechanics" ;
+  skos:closeMatch wd:Q2297853 ;
+  smo:equation "relation1.eq($E, arith1.times($m, symja.Quantity(1, \"StandardAccelerationOfGravity\"), $h))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "E" ; smo:quantity pq:Energy ; rdfs:label "potential energy"@en ] ,
+    [ smo:identifier "m" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] ,
+    [ smo:identifier "h" ; smo:quantity pq:Height ; rdfs:label "height"@en ] .
+
+formula:NewtonsLawOfUniversalGravitation a smo:Formula ;
+  rdfs:label "Newton's law of universal gravitation"@en ;
+  rdfs:comment "The attraction of two masses."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q134465 ;
+  smo:equation "relation1.eq($F, arith1.divide(arith1.times(symja.Quantity(1, \"GravitationalConstant\"), $m1, $m2), arith1.power($r, 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "m1" ; smo:quantity pq:Mass ; rdfs:label "first mass"@en ] ,
+    [ smo:identifier "m2" ; smo:quantity pq:Mass ; rdfs:label "second mass"@en ] ,
+    [ smo:identifier "r" ; smo:quantity pq:Length ; rdfs:label "distance"@en ] .
+
+formula:EscapeVelocity a smo:Formula ;
+  rdfs:label "escape velocity"@en ;
+  rdfs:comment "The least speed with which a body leaves the gravitational field of a mass."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q166530 ;
+  smo:equation "relation1.eq($v, arith1.root(arith1.divide(arith1.times(2, symja.Quantity(1, \"GravitationalConstant\"), $M), $r), 2))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "escape velocity"@en ] ,
+    [ smo:identifier "M" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] ,
+    [ smo:identifier "r" ; smo:quantity pq:Length ; rdfs:label "distance from the center"@en ] .
+
+formula:KeplersThirdLaw a smo:Formula ;
+  rdfs:label "Kepler's third law"@en ;
+  rdfs:comment "The period of an orbit around a mass which is much larger than the other."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q122928319 ;
+  smo:equation "relation1.eq(arith1.power($T, 2), arith1.divide(arith1.times(4, arith1.power(nums1.pi, 2), arith1.power($a, 3)), arith1.times(symja.Quantity(1, \"GravitationalConstant\"), $M)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "T" ; smo:quantity pq:Time ; rdfs:label "period"@en ] ,
+    [ smo:identifier "a" ; smo:quantity pq:Length ; rdfs:label "semi-major axis"@en ] ,
+    [ smo:identifier "M" ; smo:quantity pq:Mass ; rdfs:label "central mass"@en ] .
+
+formula:HookesLaw a smo:Formula ;
+  rdfs:label "Hooke's law"@en ;
+  rdfs:comment "The force which stretches a spring."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q170282 ;
+  smo:equation "relation1.eq($F, arith1.times($k, $x))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "k" ; smo:quantity pq:SpringConstant ; rdfs:label "spring constant"@en ] ,
+    [ smo:identifier "x" ; smo:quantity pq:Length ; rdfs:label "extension"@en ] .
+
+formula:SpringPotentialEnergy a smo:Formula ;
+  rdfs:label "energy of a spring"@en ;
+  rdfs:comment "The energy of a stretched spring."@en ;
+  dcterms:subject "mechanics" ;
+  skos:closeMatch wd:Q891408 ;
+  smo:equation "relation1.eq($E, arith1.times(nums1.rational(1, 2), $k, arith1.power($x, 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "E" ; smo:quantity pq:Energy ; rdfs:label "energy"@en ] ,
+    [ smo:identifier "k" ; smo:quantity pq:SpringConstant ; rdfs:label "spring constant"@en ] ,
+    [ smo:identifier "x" ; smo:quantity pq:Length ; rdfs:label "extension"@en ] .
+
+formula:SpringOscillationPeriod a smo:Formula ;
+  rdfs:label "period of a mass on a spring"@en ;
+  rdfs:comment "The period of a mass which swings on a spring."@en ;
+  dcterms:subject "mechanics" ;
+  smo:equation "relation1.eq($T, arith1.times(2, nums1.pi, arith1.root(arith1.divide($m, $k), 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "T" ; smo:quantity pq:Time ; rdfs:label "period"@en ] ,
+    [ smo:identifier "m" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] ,
+    [ smo:identifier "k" ; smo:quantity pq:SpringConstant ; rdfs:label "spring constant"@en ] .
+
+formula:SimplePendulumPeriod a smo:Formula ;
+  rdfs:label "period of a simple pendulum"@en ;
+  rdfs:comment "The period of a pendulum with a small amplitude."@en ;
+  dcterms:subject "mechanics" ;
+  skos:closeMatch wd:Q829360 ;
+  smo:equation "relation1.eq($T, arith1.times(2, nums1.pi, arith1.root(arith1.divide($L, symja.Quantity(1, \"StandardAccelerationOfGravity\")), 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "T" ; smo:quantity pq:Time ; rdfs:label "period"@en ] ,
+    [ smo:identifier "L" ; smo:quantity pq:Length ; rdfs:label "length"@en ] .
+
+formula:CentripetalForce a smo:Formula ;
+  rdfs:label "centripetal force"@en ;
+  rdfs:comment "The force which keeps a mass on a circle."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q172881 ;
+  smo:equation "relation1.eq($F, arith1.divide(arith1.times($m, arith1.power($v, 2)), $r))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "m" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] ,
+    [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "speed"@en ] ,
+    [ smo:identifier "r" ; smo:quantity pq:Radius ; rdfs:label "radius"@en ] .
+
+formula:AngularMomentum a smo:Formula ;
+  rdfs:label "angular momentum"@en ;
+  rdfs:comment "The angular momentum of a rotating body."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q161254 ;
+  smo:equation "relation1.eq($L, arith1.times($J, $omega))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "L" ; smo:quantity pq:AngularMomentum ; rdfs:label "angular momentum"@en ] ,
+    [ smo:identifier "J" ; smo:quantity pq:MomentOfInertia ; rdfs:label "moment of inertia"@en ] ,
+    [ smo:identifier "omega" ; smo:quantity pq:AngularVelocity ; rdfs:label "angular velocity"@en ] .
+
+formula:RotationalKineticEnergy a smo:Formula ;
+  rdfs:label "rotational energy"@en ;
+  rdfs:comment "The energy of a body because of its rotation."@en ;
+  dcterms:subject "mechanics" ;
+  skos:exactMatch wd:Q2140940 ;
+  smo:equation "relation1.eq($E, arith1.times(nums1.rational(1, 2), $J, arith1.power($omega, 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "E" ; smo:quantity pq:Energy ; rdfs:label "energy"@en ] ,
+    [ smo:identifier "J" ; smo:quantity pq:MomentOfInertia ; rdfs:label "moment of inertia"@en ] ,
+    [ smo:identifier "omega" ; smo:quantity pq:AngularVelocity ; rdfs:label "angular velocity"@en ] .
+
+formula:HydrostaticPressure a smo:Formula ;
+  rdfs:label "hydrostatic pressure"@en ;
+  rdfs:comment "The pressure of a resting fluid at a depth."@en ;
+  dcterms:subject "fluid mechanics" ;
+  skos:exactMatch wd:Q1149672 ;
+  smo:equation "relation1.eq($P, arith1.times($rho, symja.Quantity(1, \"StandardAccelerationOfGravity\"), $h))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "P" ; smo:quantity pq:Pressure ; rdfs:label "pressure"@en ] ,
+    [ smo:identifier "rho" ; smo:quantity pq:MassDensity ; rdfs:label "density"@en ] ,
+    [ smo:identifier "h" ; smo:quantity pq:Depth ; rdfs:label "depth"@en ] .
+
+formula:StokesLaw a smo:Formula ;
+  rdfs:label "Stokes' law"@en ;
+  rdfs:comment "The friction of a small sphere which moves slowly through a fluid."@en ;
+  dcterms:subject "fluid mechanics" ;
+  skos:exactMatch wd:Q824561 ;
+  smo:equation "relation1.eq($F, arith1.times(6, nums1.pi, $eta, $r, $v))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "eta" ; smo:quantity pq:DynamicViscosity ; rdfs:label "dynamic viscosity"@en ] ,
+    [ smo:identifier "r" ; smo:quantity pq:Radius ; rdfs:label "radius"@en ] ,
+    [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "speed"@en ] .
+
+formula:HagenPoiseuilleEquation a smo:Formula ;
+  rdfs:label "Hagen-Poiseuille equation"@en ;
+  rdfs:comment "The pressure drop of a laminar flow in a round pipe."@en ;
+  dcterms:subject "fluid mechanics" ;
+  skos:exactMatch wd:Q869854 ;
+  smo:equation "relation1.eq($P, arith1.divide(arith1.times(8, $eta, $L, $Q), arith1.times(nums1.pi, arith1.power($r, 4))))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "P" ; smo:quantity pq:Pressure ; rdfs:label "pressure drop"@en ] ,
+    [ smo:identifier "eta" ; smo:quantity pq:DynamicViscosity ; rdfs:label "dynamic viscosity"@en ] ,
+    [ smo:identifier "L" ; smo:quantity pq:Length ; rdfs:label "length"@en ] ,
+    [ smo:identifier "Q" ; smo:quantity pq:VolumetricFlowRate ; rdfs:label "flow rate"@en ] ,
+    [ smo:identifier "r" ; smo:quantity pq:Radius ; rdfs:label "radius"@en ] .
+
+formula:ReynoldsNumber a smo:Formula ;
+  rdfs:label "Reynolds number"@en ;
+  rdfs:comment "The ratio of inertia and friction in a flow."@en ;
+  dcterms:subject "fluid mechanics" ;
+  skos:exactMatch wd:Q178932 ;
+  smo:equation "relation1.eq($Re, arith1.divide(arith1.times($rho, $v, $L), $eta))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "Re" ; smo:quantity pq:Unitless ; rdfs:label "Reynolds number"@en ] ,
+    [ smo:identifier "rho" ; smo:quantity pq:MassDensity ; rdfs:label "density"@en ] ,
+    [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "speed"@en ] ,
+    [ smo:identifier "L" ; smo:quantity pq:Length ; rdfs:label "characteristic length"@en ] ,
+    [ smo:identifier "eta" ; smo:quantity pq:DynamicViscosity ; rdfs:label "dynamic viscosity"@en ] .
+
+formula:DragEquation a smo:Formula ;
+  rdfs:label "drag equation"@en ;
+  rdfs:comment "The force of a fluid on a body which moves fast through it."@en ;
+  dcterms:subject "fluid mechanics" ;
+  skos:exactMatch wd:Q9300786 ;
+  smo:equation "relation1.eq($F, arith1.times(nums1.rational(1, 2), $rho, arith1.power($v, 2), $cd, $A))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "F" ; smo:quantity pq:Force ; rdfs:label "force"@en ] ,
+    [ smo:identifier "rho" ; smo:quantity pq:MassDensity ; rdfs:label "density"@en ] ,
+    [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "speed"@en ] ,
+    [ smo:identifier "cd" ; smo:quantity pq:Unitless ; rdfs:label "drag coefficient"@en ] ,
+    [ smo:identifier "A" ; smo:quantity pq:Area ; rdfs:label "reference area"@en ] .
+
+formula:IdealGasLaw a smo:Formula ;
+  rdfs:label "ideal gas law"@en ;
+  rdfs:comment "The state of an ideal gas."@en ;
+  dcterms:subject "thermodynamics" ;
+  skos:exactMatch wd:Q191785 ;
+  smo:equation "relation1.eq(arith1.times($P, $V), arith1.times($n, symja.Quantity(1, \"MolarGasConstant\"), $T))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "P" ; smo:quantity pq:Pressure ; rdfs:label "pressure"@en ] ,
+    [ smo:identifier "V" ; smo:quantity pq:Volume ; rdfs:label "volume"@en ] ,
+    [ smo:identifier "n" ; smo:quantity pq:AmountOfSubstance ; rdfs:label "amount of substance"@en ] ,
+    [ smo:identifier "T" ; smo:quantity pq:Temperature ; rdfs:label "temperature"@en ] .
+
+formula:SpecificHeat a smo:Formula ;
+  rdfs:label "heat of a temperature change"@en ;
+  rdfs:comment "The heat which changes the temperature of a mass."@en ;
+  dcterms:subject "thermodynamics" ;
+  skos:closeMatch wd:Q487756 ;
+  smo:equation "relation1.eq($Q, arith1.times($m, $c, $T))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "Q" ; smo:quantity pq:Heat ; rdfs:label "heat"@en ] ,
+    [ smo:identifier "m" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] ,
+    [ smo:identifier "c" ; smo:quantity pq:SpecificHeatCapacity ; rdfs:label "specific heat capacity"@en ] ,
+    [ smo:identifier "T" ; smo:quantity pq:Temperature ; rdfs:label "change of the temperature"@en ] .
+
+formula:StefanBoltzmannLaw a smo:Formula ;
+  rdfs:label "Stefan-Boltzmann law"@en ;
+  rdfs:comment "The power per area which a black body emits."@en ;
+  dcterms:subject "thermodynamics" ;
+  skos:exactMatch wd:Q704747 ;
+  smo:equation "relation1.eq($M, arith1.times(symja.Quantity(1, \"StefanBoltzmannConstant\"), arith1.power($T, 4)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "M" ; smo:quantity pq:RadiantFluxDensity ; rdfs:label "radiant flux density"@en ] ,
+    [ smo:identifier "T" ; smo:quantity pq:Temperature ; rdfs:label "temperature"@en ] .
+
+formula:FouriersLaw a smo:Formula ;
+  rdfs:label "heat conduction through a wall"@en ;
+  rdfs:comment "The heat per time through a layer whose sides have different temperatures."@en ;
+  dcterms:subject "thermodynamics" ;
+  smo:equation "relation1.eq($P, arith1.divide(arith1.times($k, $A, $T), $d))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "P" ; smo:quantity pq:Power ; rdfs:label "power"@en ] ,
+    [ smo:identifier "k" ; smo:quantity pq:ThermalConductivity ; rdfs:label "thermal conductivity"@en ] ,
+    [ smo:identifier "A" ; smo:quantity pq:Area ; rdfs:label "area"@en ] ,
+    [ smo:identifier "T" ; smo:quantity pq:Temperature ; rdfs:label "difference of the temperatures"@en ] ,
+    [ smo:identifier "d" ; smo:quantity pq:Length ; rdfs:label "thickness"@en ] .
+
+formula:ArrheniusEquation a smo:Formula ;
+  rdfs:label "Arrhenius equation"@en ;
+  rdfs:comment "The rate constant of a first-order reaction at a temperature."@en ;
+  dcterms:subject "chemistry" ;
+  skos:exactMatch wd:Q507505 ;
+  smo:equation "relation1.eq($k, arith1.times($A, transc1.exp(arith1.unary_minus(arith1.divide($E, arith1.times(symja.Quantity(1, \"MolarGasConstant\"), $T))))))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "k" ; smo:quantity pq:Frequency ; rdfs:label "rate constant"@en ] ,
+    [ smo:identifier "A" ; smo:quantity pq:Frequency ; rdfs:label "frequency factor"@en ] ,
+    [ smo:identifier "E" ; smo:quantity pq:MolarEnergy ; rdfs:label "activation energy"@en ] ,
+    [ smo:identifier "T" ; smo:quantity pq:Temperature ; rdfs:label "temperature"@en ] .
+
+formula:WaveSpeed a smo:Formula ;
+  rdfs:label "phase velocity"@en ;
+  rdfs:comment "The speed of a wave."@en ;
+  dcterms:subject "waves" ;
+  skos:exactMatch wd:Q13824 ;
+  smo:equation "relation1.eq($v, arith1.times($f, $lambda))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "speed"@en ] ,
+    [ smo:identifier "f" ; smo:quantity pq:Frequency ; rdfs:label "frequency"@en ] ,
+    [ smo:identifier "lambda" ; smo:quantity pq:Length ; rdfs:label "wavelength"@en ] .
+
+formula:PeriodFrequency a smo:Formula ;
+  rdfs:label "frequency"@en ;
+  rdfs:comment "The number of oscillations per time."@en ;
+  dcterms:subject "waves" ;
+  skos:exactMatch wd:Q11652 ;
+  smo:equation "relation1.eq($f, arith1.divide(1, $T))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "f" ; smo:quantity pq:Frequency ; rdfs:label "frequency"@en ] ,
+    [ smo:identifier "T" ; smo:quantity pq:Time ; rdfs:label "period"@en ] .
+
+formula:SnellsLaw a smo:Formula ;
+  rdfs:label "Snell's law"@en ;
+  rdfs:comment "The refraction of light between two media."@en ;
+  dcterms:subject "optics" ;
+  skos:exactMatch wd:Q208391 ;
+  smo:equation "relation1.eq(arith1.times($n1, transc1.sin($alpha)), arith1.times($n2, transc1.sin($beta)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "n1" ; smo:quantity pq:Unitless ; rdfs:label "first refractive index"@en ] ,
+    [ smo:identifier "alpha" ; smo:quantity pq:Angle ; rdfs:label "angle of incidence"@en ] ,
+    [ smo:identifier "n2" ; smo:quantity pq:Unitless ; rdfs:label "second refractive index"@en ] ,
+    [ smo:identifier "beta" ; smo:quantity pq:Angle ; rdfs:label "angle of refraction"@en ] .
+
+formula:ThinLensEquation a smo:Formula ;
+  rdfs:label "thin lens equation"@en ;
+  rdfs:comment "The distances of an object and its image from a thin lens."@en ;
+  dcterms:subject "optics" ;
+  skos:closeMatch wd:Q283724 ;
+  smo:equation "relation1.eq(arith1.divide(1, $f), arith1.plus(arith1.divide(1, $g), arith1.divide(1, $b)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "f" ; smo:quantity pq:Length ; rdfs:label "focal length"@en ] ,
+    [ smo:identifier "g" ; smo:quantity pq:Length ; rdfs:label "distance of the object"@en ] ,
+    [ smo:identifier "b" ; smo:quantity pq:Length ; rdfs:label "distance of the image"@en ] .
+
+formula:MassEnergyEquivalence a smo:Formula ;
+  rdfs:label "mass-energy equivalence"@en ;
+  rdfs:comment "The energy of a mass at rest."@en ;
+  dcterms:subject "relativity" ;
+  skos:exactMatch wd:Q35875 ;
+  smo:equation "relation1.eq($E, arith1.times($m, arith1.power(symja.Quantity(1, \"SpeedOfLight\"), 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "E" ; smo:quantity pq:Energy ; rdfs:label "energy"@en ] ,
+    [ smo:identifier "m" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] .
+
+formula:LorentzFactor a smo:Formula ;
+  rdfs:label "Lorentz factor"@en ;
+  rdfs:comment "The factor by which a moving clock runs slow."@en ;
+  dcterms:subject "relativity" ;
+  skos:exactMatch wd:Q599404 ;
+  smo:equation "relation1.eq($gamma, arith1.divide(1, arith1.root(arith1.minus(1, arith1.divide(arith1.power($v, 2), arith1.power(symja.Quantity(1, \"SpeedOfLight\"), 2))), 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "gamma" ; smo:quantity pq:Unitless ; rdfs:label "Lorentz factor"@en ] ,
+    [ smo:identifier "v" ; smo:quantity pq:Speed ; rdfs:label "speed"@en ] .
+
+formula:SchwarzschildRadius a smo:Formula ;
+  rdfs:label "Schwarzschild radius"@en ;
+  rdfs:comment "The radius of the horizon of a black hole which does not rotate."@en ;
+  dcterms:subject "relativity" ;
+  skos:exactMatch wd:Q72755 ;
+  smo:equation "relation1.eq($r, arith1.divide(arith1.times(2, symja.Quantity(1, \"GravitationalConstant\"), $M), arith1.power(symja.Quantity(1, \"SpeedOfLight\"), 2)))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "r" ; smo:quantity pq:Radius ; rdfs:label "Schwarzschild radius"@en ] ,
+    [ smo:identifier "M" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] .
+
+formula:PlanckEinsteinRelation a smo:Formula ;
+  rdfs:label "Planck-Einstein relation"@en ;
+  rdfs:comment "The energy of a photon."@en ;
+  dcterms:subject "quantum mechanics" ;
+  skos:exactMatch wd:Q12757333 ;
+  smo:equation "relation1.eq($E, arith1.times(symja.Quantity(1, \"PlanckConstant\"), $f))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "E" ; smo:quantity pq:Energy ; rdfs:label "energy"@en ] ,
+    [ smo:identifier "f" ; smo:quantity pq:Frequency ; rdfs:label "frequency"@en ] .
+
+formula:DeBroglieWavelength a smo:Formula ;
+  rdfs:label "de Broglie wavelength"@en ;
+  rdfs:comment "The wavelength of a particle with a momentum."@en ;
+  dcterms:subject "quantum mechanics" ;
+  skos:exactMatch wd:Q100981463 ;
+  smo:equation "relation1.eq($lambda, arith1.divide(symja.Quantity(1, \"PlanckConstant\"), $p))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "lambda" ; smo:quantity pq:Wavelength ; rdfs:label "wavelength"@en ] ,
+    [ smo:identifier "p" ; smo:quantity pq:Momentum ; rdfs:label "momentum"@en ] .
+
+formula:ComptonWavelength a smo:Formula ;
+  rdfs:label "Compton wavelength"@en ;
+  rdfs:comment "The wavelength of a photon with the rest energy of a particle."@en ;
+  dcterms:subject "quantum mechanics" ;
+  skos:exactMatch wd:Q1145377 ;
+  smo:equation "relation1.eq($lambda, arith1.divide(symja.Quantity(1, \"PlanckConstant\"), arith1.times($m, symja.Quantity(1, \"SpeedOfLight\"))))"^^smo:popcorn ;
+  smo:variable [ smo:identifier "lambda" ; smo:quantity pq:Wavelength ; rdfs:label "Compton wavelength"@en ] ,
+    [ smo:identifier "m" ; smo:quantity pq:Mass ; rdfs:label "mass"@en ] .

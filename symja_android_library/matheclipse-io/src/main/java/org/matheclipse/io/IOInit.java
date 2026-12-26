@@ -76,7 +76,8 @@ public class IOInit {
 
     // initialize the optional modules matheclipse-image, matheclipse-audio, matheclipse-nlp,
     // matheclipse-astro, matheclipse-bio, matheclipse-chem, matheclipse-graphtheory,
-    // matheclipse-compile, matheclipse-internal, matheclipse-model and matheclipse-dataset:
+    // matheclipse-compile, matheclipse-internal, matheclipse-model, matheclipse-semantic and
+    // matheclipse-dataset:
     initOptional("matheclipse-image", () -> org.matheclipse.image.ImageInit.init());
     initOptional("matheclipse-audio", () -> org.matheclipse.audio.AudioInit.init());
     initOptional("matheclipse-nlp", () -> org.matheclipse.nlp.NLPInit.init());
@@ -96,6 +97,9 @@ public class IOInit {
     initOptional("matheclipse-internal", () -> org.matheclipse.internal.InternalInit.init());
     // registers CreateSystemModel, SystemModel, ... and installs the Modelica reader and writer
     initOptional("matheclipse-model", () -> org.matheclipse.model.ModelInit.init());
+    // registers RDFStore, SPARQLSelect, ... of the GraphStore` context, the RDF and OpenMath
+    // formats and the formula ontology of FormulaData
+    initOptional("matheclipse-semantic", () -> org.matheclipse.semantic.SemanticInit.init());
     // registers JSXGraph / ECharts / MathCell and installs the pages a JSFormData result is
     // shown in; without it those stay unevaluated and JSFormData is shown as text
     initOptional("matheclipse-jsgraphics",
