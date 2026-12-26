@@ -21,6 +21,7 @@ import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.Graph6Format;
 import org.matheclipse.core.io.ImageFormatIO;
+import org.matheclipse.core.io.MatrixMarketFormat;
 import org.matheclipse.core.io.SystemModelFormat;
 import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.core.io.TextEncoding;
@@ -88,6 +89,8 @@ public class ImportString extends AbstractEvaluator {
           return PackageUtil.evaluatePackage(PackageUtil.parseReader(str1, engine), engine);
         case GRAPH6:
           return Graph6Format.importString(str1, element.isEmpty() ? "Graph" : element, engine);
+        case MTX:
+          return MatrixMarketFormat.importString(str1, S.ImportString, engine);
         case BASE64:
           return ofBytes(Base64.getDecoder().decode(str1));
         case JSON:

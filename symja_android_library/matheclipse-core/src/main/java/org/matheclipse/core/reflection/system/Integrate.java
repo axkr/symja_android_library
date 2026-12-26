@@ -48,6 +48,7 @@ import org.matheclipse.core.integrate.AntiderivativeCheck;
 import org.matheclipse.core.integrate.BesselAngleIntegration;
 import org.matheclipse.core.integrate.ChebyshevIntegration;
 import org.matheclipse.core.integrate.DerivativeDivides;
+import org.matheclipse.core.integrate.DefiniteIntegralFormulas;
 import org.matheclipse.core.integrate.DiffUnderIntegral;
 import org.matheclipse.core.integrate.ExponentialPolyLogIntegration;
 import org.matheclipse.core.integrate.GlasserIntegration;
@@ -1490,6 +1491,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             // variable, like f(x)
             return F.NIL;
           }
+          if (!(option.length > 2 && option[2].isTrue()) && DefiniteIntegralFormulas
+              .isDivergent(arg1, xList.arg1(), xList.arg2(), xList.arg3(), engine)) {
+            // Integral of `1` does not converge on `2`.
+            return Errors.printMessage(S.Integrate, "idiv", F.List(arg1, xList), engine);
+          }
           // Integrate(c, {x,a,b}) for an infinite constant c is c*(b-a). The generic route cannot
           // do this because the antiderivative c*x is not "specials free". Only a finite width
           // gives a determinate value: a degenerate range is Infinity*0 == Indeterminate, while an
@@ -1598,6 +1604,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
                   engine);
             }
           }
+          if (forcedMethod == null && !(option.length > 2 && option[2].isTrue())) {
+            // Integrate(1/Sqrt(1-x^6), {x,0,1}) - values of the beta function
+            IExpr formula = DefiniteIntegralFormulas.integrate(arg1, xList.arg1(), xList.arg2(),
+                xList.arg3(), engine);
+            if (formula.isPresent()) {
+              return formula;
+            }
+          }
           if (forcedMethod == null) {
             // The residue theorem, for the forms whose antiderivative does not exist in closed
             // form or has no limits which are found: a recognized form is answered at once, and
@@ -1647,6 +1661,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             IExpr reduced = integrateByTrigReduction(arg1, xList, engine);
             if (reduced.isPresent()) {
               return reduced;
+            }
+            // Integrate(1/(1+Tan(x)^Pi), {x,0,Pi/2}) - closed forms without an antiderivative
+            IExpr formula = DefiniteIntegralFormulas.integrateOther(arg1, xList.arg1(),
+                xList.arg2(), xList.arg3(), engine);
+            if (formula.isPresent()) {
+              return formula;
             }
           }
           IExpr sophomore = sophomoresDream(arg1, xList, engine);
@@ -1708,7 +1728,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               // the antiderivative may jump at a zero between the limits, like x==a of
               // Sqrt((x-a)^2*(x-b)^2): its values at the limits don't give the integral then
               if (realParameters.isEmpty()) {
-                return exponentialForm(engine.evaluate(value), arg1, engine);
+                final IExpr alongPath = DefiniteIntegralFormulas.alongComplexPath(value, arg1,
+                    variable, xList.arg2(), xList.arg3(), engine);
+                return alongPath.isPresent()
+                    ? exponentialForm(engine.evaluate(alongPath), arg1, engine)
+                    : F.NIL;
               }
               // checked at real values of the parameters only
               return disagreesWithQuadrature(arg1, variable, xList.arg2(), xList.arg3(), value,
@@ -1727,6 +1751,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
                 DiffUnderIntegral.general(arg1, xList.arg1(), xList.arg2(), xList.arg3(), engine);
             if (byParameter.isPresent()) {
               return byParameter;
+            }
+            IExpr even = DefiniteIntegralFormulas.integrateEven(arg1, xList.arg1(), xList.arg2(),
+                xList.arg3(), engine);
+            if (even.isPresent()) {
+              return even;
             }
           }
           // An antiderivative was found but would not evaluate at the limits. That is not a region
@@ -4687,6 +4716,18 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         || parameters.exists(p -> !xList.arg2().isFree(p, true) || !xList.arg3().isFree(p, true))) {
       return F.NIL;
     }
+    final IExpr convergence = DefiniteIntegralFormulas.convergenceAtZero(integrand, xList.arg1(),
+        xList.arg2(), xList.arg3(), engine);
+    if (convergence.isPresent() && parameters.argSize() == 1) {
+      // x^p*g(x) over {0, b}: a real p isn't enough
+      final IExpr value = IntegrateTimeBudget.runWithin(
+          () -> engine.evalQuiet(
+              F.Integrate(integrand, xList, F.Rule(S.Assumptions, convergence))),
+          MachineProfile.millis(REAL_PARAMETERS_MILLIS));
+      return value.isPresent() && value.isFreeAST(S.Integrate) && value.isSpecialsFree()
+          && !value.isConditionalExpression() ? F.ConditionalExpression(value, convergence)
+              : F.NIL;
+    }
     IExpr condition = realCondition(parameters);
     final IExpr realIntegral = F.Integrate(integrand, xList, F.Rule(S.Assumptions, condition));
     IExpr value = IntegrateTimeBudget.runWithin(() -> engine.evalQuiet(realIntegral),
@@ -4984,7 +5025,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     IExpr upper = xValueList.arg3();
     final IExpr function = continuousRootSums(antiderivative, x, lower, upper, engine);
     if (isNumericOrInfinite(lower) && isNumericOrInfinite(upper)
-        && engine.evalTrue(F.Less(upper, lower))) {
+        && engine.evalQuiet(F.Less(upper, lower)).isTrue()) {
       // the singular points are searched between the limits in increasing order
       IExpr swapped =
           definiteIntegral(function, integrand, F.List(x, upper, lower), originalAST, engine);

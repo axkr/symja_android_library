@@ -2793,7 +2793,8 @@ public class SpecialFunctions {
           || arg1.isDirectedInfinity(F.CNI) || arg1.isComplexInfinity()) {
         return F.CComplexInfinity;
       }
-      if (arg1.isPositive() && ((IReal) arg1).isLT(F.ZZ(MAX_EXACT_LOG_GAMMA))) {
+      if (arg1.isReal() && arg1.isPositive()
+          && ((IReal) arg1).isLT(F.ZZ(MAX_EXACT_LOG_GAMMA))) {
         // the logarithm of an integer or of a closed form, as long as that can be written down
         if (arg1.isInteger()) {
           return F.Log(F.Factorial(arg1.dec()));

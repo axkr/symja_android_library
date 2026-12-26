@@ -181,6 +181,17 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
+    // where the function has no value itself: the cells between such a sample and the others are
+    // cut where the values end
+    final boolean[][] noValue = new boolean[nx][ny];
+    boolean domainEdge = false;
+    for (int i = 0; i < nx; i++) {
+      for (int j = 0; j < ny; j++) {
+        noValue[i][j] = !Double.isFinite(z[i][j]);
+        domainEdge |= noValue[i][j];
+      }
+    }
+
     // an Exclusions curve runs through the surface and takes the samples on it with it, the same
     // way a value that is not a number is left out
     applyExclusions(z, xMinD, xStep, yMinD, yStep, nx, ny, xVar, yVar,
@@ -229,14 +240,31 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
+    final DomainEdge domain = domainEdge
+        ? new DomainEdge(hbn, region, z, inside, noValue, xMinD, xStep, yMinD, yStep, engine)
+        : null;
+
     // a function with a pole would otherwise stretch the box over its whole range and flatten
     // everything else into the floor, so the visible band is narrowed to the body of the data
-    double[] valid = new double[finiteCount];
+    final int edgeCount = domain == null ? 0 : domain.count;
+    double[] valid = new double[finiteCount + edgeCount];
     int v = 0;
     for (int i = 0; i < nx; i++) {
       for (int j = 0; j < ny; j++) {
         if (inside[i][j]) {
           valid[v++] = z[i][j];
+        }
+      }
+    }
+    if (edgeCount > 0) {
+      // the rim of a hemisphere lies lower than each of its samples
+      for (double[][][] lines : domain.points) {
+        for (double[][] row : lines) {
+          for (double[] point : row) {
+            if (point != null) {
+              valid[v++] = point[2];
+            }
+          }
         }
       }
     }
@@ -250,7 +278,7 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     boolean clipToNothing = options[Plot3DTools.X_CLIPPING_STYLE].isNone();
     double[][][] grid = new double[nx][ny][];
     // the same points, region or no region, so that a cell the boundary crosses is still a cell
-    double[][][] unmasked = region == null ? null : new double[nx][ny][];
+    double[][][] unmasked = region == null && edgeCount == 0 ? null : new double[nx][ny][];
     IExpr[][] colors = colorMap == null ? null : new IExpr[nx][ny];
     for (int i = 0; i < nx; i++) {
       double x = xMinD + i * xStep;
@@ -259,6 +287,9 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
         double value = z[i][j];
         if (!Double.isFinite(value)) {
           // leave a hole where the function has no value rather than a wall at the top of the box
+          if (edgeCount > 0 && noValue[i][j]) {
+            unmasked[i][j] = new double[] {x, y, Double.NaN};
+          }
           continue;
         }
         // a sample beyond the visible band is pinned to it, which is what keeps a steep but finite
@@ -293,9 +324,24 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     IExpr meshFunctions = options[Plot3DTools.X_MESH_FUNCTIONS];
     meshFunctions = Plot3DTools.coordinateMeshFunctions(meshFunctions, options[X_MESH]);
     boolean byFunctions = meshFunctions != S.Automatic && !meshFunctions.isNone();
-    Plot3DTools.addSurface(builder, grid, false, false, colors, true,
-        byFunctions ? S.None : options[X_MESH], options[Plot3DTools.X_MESH_STYLE], unmasked,
-        inside, regionEdge(unmasked, region, zMin, zMax));
+    final Plot3DTools.RegionEdge regionEdge = regionEdge(unmasked, region, zMin, zMax);
+    final double low = zMin;
+    final double high = zMax;
+    final double[][][] corners = unmasked;
+    final Plot3DTools.RegionEdge edge = edgeCount == 0 ? regionEdge : (i1, j1, i2, j2) -> {
+      if (!noValue[i2][j2]) {
+        return regionEdge == null || corners[i2][j2] == null ? null
+            : regionEdge.crossing(i1, j1, i2, j2);
+      }
+      final double[] point = domain.crossing(i1, j1, i2, j2);
+      if (point == null || clipToNothing && (point[2] < low || point[2] > high)) {
+        return null;
+      }
+      return new double[] {point[0], point[1], Math.max(low, Math.min(high, point[2]))};
+    };
+    final Plot3DTools.CutCells cutCells = Plot3DTools.addSurface(builder, grid, false, false,
+        colors, true, byFunctions ? S.None : options[X_MESH], options[Plot3DTools.X_MESH_STYLE],
+        unmasked, inside, edge);
     // the lines of the mesh functions, and the rim of the surface, belong to the complex as
     // Mathematica writes them; Automatic draws the rim. The exclusion lines below stay outside
     Plot3DTools.addMeshSegments(builder,
@@ -327,7 +373,7 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     }
     IExpr complex =
         Plot3DTools.withBoundary(builder, outline, options[Plot3DTools.X_BOUNDARY_STYLE], true,
-            outline == grid ? null : jumpU, outline == grid ? null : jumpV);
+            outline == grid ? null : jumpU, outline == grid ? null : jumpV, cutCells);
 
     if (complex.isNIL()) {
       return complex;
@@ -350,6 +396,109 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       }
     }
     return decorated.argSize() == 1 ? complex : decorated;
+  }
+
+  /**
+   * Where the values of the function end on the grid lines between a sample and a neighbour without
+   * a value, like <code>Sqrt(1-x^2-y^2)</code> on the unit circle.
+   */
+  private static final class DomainEdge {
+    private static final int ITERATIONS = 24;
+
+    /** The distance of the points which show how the values approach the edge. */
+    private static final double SETTLING = 1.0 / 512.0;
+
+    /**
+     * The largest ratio of the last two differences at distances halved each time: it is
+     * <code>2^(-p)</code> for <code>c+d*t^p</code>, <code>1</code> for a logarithm and larger for a
+     * pole.
+     */
+    private static final double SETTLING_RATIO = 0.95;
+
+    private final BinaryNumerical function;
+    private final RegionFunctionFilter region;
+
+    /** The points on the lines in the first and in the second direction, or {@code null}. */
+    private final double[][][][] points;
+    private int count = 0;
+
+    DomainEdge(BinaryNumerical function, RegionFunctionFilter region, double[][] z,
+        boolean[][] inside, boolean[][] noValue, double xMin, double xStep, double yMin,
+        double yStep, EvalEngine engine) {
+      this.function = function;
+      this.region = region;
+      final int nx = z.length;
+      final int ny = z[0].length;
+      this.points = new double[2][nx][ny][];
+      for (int i = 0; i < nx; i++) {
+        engine.checkTimeLimit();
+        for (int j = 0; j < ny; j++) {
+          for (int d = 0; d < 2; d++) {
+            final int i2 = i + (1 - d);
+            final int j2 = j + d;
+            if (i2 >= nx || j2 >= ny
+                || !(inside[i][j] && noValue[i2][j2] || inside[i2][j2] && noValue[i][j])) {
+              continue;
+            }
+            final double x1 = xMin + i * xStep;
+            final double y1 = yMin + j * yStep;
+            final double x2 = xMin + i2 * xStep;
+            final double y2 = yMin + j2 * yStep;
+            points[d][i][j] = inside[i][j] ? locate(x1, y1, x2, y2) : locate(x2, y2, x1, y1);
+            if (points[d][i][j] != null) {
+              count++;
+            }
+          }
+        }
+      }
+    }
+
+    double[] crossing(int i1, int j1, int i2, int j2) {
+      return points[i1 == i2 ? 1 : 0][Math.min(i1, i2)][Math.min(j1, j2)];
+    }
+
+    /** The value at a point, {@link Double#NaN} outside the region too. */
+    private double value(double x, double y) {
+      try {
+        final double value = function.value(x, y);
+        return Double.isFinite(value) && (region == null || region.accepts(x, y, value)) ? value
+            : Double.NaN;
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return Double.NaN;
+      }
+    }
+
+    /** The last point with a value, or {@code null} if the values don't tend to a finite one. */
+    private double[] locate(double x1, double y1, double x2, double y2) {
+      final double dx = x2 - x1;
+      final double dy = y2 - y1;
+      double lo = 0.0;
+      double hi = 1.0;
+      double last = value(x1, y1);
+      for (int k = 0; k < ITERATIONS; k++) {
+        final double mid = (lo + hi) / 2.0;
+        final double value = value(x1 + mid * dx, y1 + mid * dy);
+        if (Double.isFinite(value)) {
+          lo = mid;
+          last = value;
+        } else {
+          hi = mid;
+        }
+      }
+      if (lo > 0.0) {
+        final double step = Math.min(SETTLING, lo / 4.0);
+        final double v1 = value(x1 + (lo - step) * dx, y1 + (lo - step) * dy);
+        final double v2 = value(x1 + (lo - 2.0 * step) * dx, y1 + (lo - 2.0 * step) * dy);
+        final double v4 = value(x1 + (lo - 4.0 * step) * dx, y1 + (lo - 4.0 * step) * dy);
+        final double near = Math.abs(v1 - v2);
+        final double far = Math.abs(v2 - v4);
+        if (!(near <= SETTLING_RATIO * far || near <= 1.0e-9 * (1.0 + Math.abs(last)))) {
+          return null;
+        }
+      }
+      return new double[] {x1 + lo * dx, y1 + lo * dy, last};
+    }
   }
 
   /**

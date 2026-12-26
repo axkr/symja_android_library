@@ -187,6 +187,11 @@ public class Import extends AbstractEvaluator {
         case GRAPH6:
           return Graph6Format.importString(ofText(file, engine).toString(),
               element.isEmpty() ? "Graph" : element, engine);
+        case MTX:
+          return org.matheclipse.core.io.MatrixMarketFormat.importString(
+              java.nio.file.Files.readString(file.toPath(),
+                  java.nio.charset.StandardCharsets.ISO_8859_1),
+              S.Import, engine);
         case EXPRESSIONJSON:
           return expressionJSONImport(jsonSource(fileName, file, dataFile, engine));
         case FASTA:

@@ -133,11 +133,23 @@ public class ExportString extends AbstractEvaluator {
           return F.stringx(svgString);
         }
       }
-      if (arg1 instanceof IGraphExpr) {
+      if (arg1 instanceof IGraphExpr && format != Extension.MTX) {
         ((IGraphExpr) arg1).graphExport(writer, format);
         return F.stringx(writer.toString());
       }
 
+      if (format.equals(Extension.MTX)) {
+        final String matrix =
+            org.matheclipse.core.io.MatrixMarketFormat.exportString(arg1 instanceof IGraphExpr
+                ? engine.evaluate(F.unaryAST1(S.AdjacencyMatrix, arg1))
+                : arg1, engine);
+        if (matrix != null) {
+          return F.stringx(matrix);
+        }
+        // Cannot export data as `1` format.
+        Errors.printMessage(S.ExportString, "expfmt", F.list(ast.arg2()), engine);
+        return S.$Failed;
+      }
       if (format.equals(Extension.BASE64)) {
         if (arg1.isString()) {
           String str = ast.arg1().toString();

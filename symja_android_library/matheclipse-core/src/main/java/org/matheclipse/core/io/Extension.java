@@ -48,6 +48,8 @@ public enum Extension {
   MAT, //
   /** Modelica model */
   MO, //
+  /** Matrix Market exchange format of sparse and dense matrices */
+  MTX, //
   /** Portable Any/Bit/Gray/Pixmap image formats */
   PNM, //
   /** compressed image format with alpha channel */
@@ -116,6 +118,8 @@ public enum Extension {
         return PNM;
       case "XLS":
         return XLSX;
+      case "MATRIXMARKET":
+        return MTX;
       default:
         return valueOf(ucExtension);
     }

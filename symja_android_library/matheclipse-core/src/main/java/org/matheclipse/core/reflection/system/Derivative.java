@@ -567,8 +567,12 @@ public class Derivative extends AbstractFunctionEvaluator {
             ? (int) engine.getNumericPrecision()
             : (int) ownDigits;
     try {
-      Apcomplex value = ApcomplexZetaMath.zetaDerivative(n, WorkingPrecision.apcomplex(s,
-          digits + WorkingPrecision.GUARD_DIGITS));
+      // an exact 0 has no precision: a number which changes no digit of the value
+      Apcomplex argument = s.isZero()
+          ? new org.apfloat.Apfloat("1.0e-" + 2 * (digits + WorkingPrecision.GUARD_DIGITS),
+              digits + WorkingPrecision.GUARD_DIGITS)
+          : WorkingPrecision.apcomplex(s, digits + WorkingPrecision.GUARD_DIGITS);
+      Apcomplex value = ApcomplexZetaMath.zetaDerivative(n, argument);
       if (!arbitrary) {
         double re = value.real().doubleValue();
         double im = value.imag().doubleValue();

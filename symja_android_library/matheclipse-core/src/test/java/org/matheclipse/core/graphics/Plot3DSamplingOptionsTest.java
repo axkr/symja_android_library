@@ -198,6 +198,36 @@ public class Plot3DSamplingOptionsTest {
         "the edge of a region is outlined too");
   }
 
+  /** The sum of the areas of all polygons, seen from above. */
+  private static double projectedArea(String plot) {
+    evaluator.eval("cx=First(Cases(" + plot + ", _GraphicsComplex, Infinity))");
+    return evaluator.eval("Module({p=cx[[1]],q=Join@@Cases(cx,Polygon(u_,___):>u,Infinity)}," //
+        + "Total(Map(Function(c,Abs(Total(Map(Det(p[[#,{1,2}]])&,Partition(c,2,1,1))))/2),q)))")
+        .evalf();
+  }
+
+  /**
+   * The surface goes up to the edge where the function stops to be real: the cells there are cut,
+   * and the rim lies at its height, below every sample.
+   */
+  @Test
+  public void aSurfaceEndsWhereTheFunctionStopsToBeReal() {
+    final String dome = "Plot3D[Sqrt[4-x^2-y^2],{x,-2.3,2.3},{y,-2.3,2.3},PlotPoints->24]";
+    assertEquals(4.0 * Math.PI, projectedArea(dome), 0.05);
+    assertEquals(0.0, evaluator.eval("Min(cx[[1,All,3]])").evalf(), 0.01);
+    // the two quadrants, which meet in one point
+    assertEquals(2.0, projectedArea("Plot3D[(x*y)^(1/3)*If[x*y<0,I,1],{x,-1,1},{y,-1,1},PlotPoints->10]"),
+        0.05);
+  }
+
+  /** A logarithm and a pole have no finite height at the edge: the surface stays open there. */
+  @Test
+  public void aSurfaceStaysOpenAtAPole() {
+    assertTrue(
+        projectedArea("Plot3D[Log[4-x^2-y^2],{x,-2.3,2.3},{y,-2.3,2.3},PlotPoints->24]") < 12.0);
+    assertTrue(projectedArea("Plot3D[1/Sqrt[x],{x,-1,1},{y,0,1},PlotPoints->10]") < 0.95);
+  }
+
   /**
    * The monitor runs once per sample, which is what makes it usable for counting.
    *

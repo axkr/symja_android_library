@@ -686,8 +686,25 @@ public final class Plot3DTools {
    */
   public static IExpr withBoundary(GraphicsComplexBuilder builder, double[][][] grid,
       IExpr boundaryStyle, boolean outlinedByDefault, boolean[][] jumpU, boolean[][] jumpV) {
+    return withBoundary(builder, grid, boundaryStyle, outlinedByDefault, jumpU, jumpV, null);
+  }
+
+  /**
+   * As {@link #withBoundary(GraphicsComplexBuilder, double[][][], IExpr, boolean, boolean[][],
+   * boolean[][])}, with the outline running along the cuts of the cells which
+   * {@link #addSurface} cut.
+   *
+   * @param cutCells {@code null} for none
+   */
+  public static IExpr withBoundary(GraphicsComplexBuilder builder, double[][][] grid,
+      IExpr boundaryStyle, boolean outlinedByDefault, boolean[][] jumpU, boolean[][] jumpV,
+      CutCells cutCells) {
     if (grid != null && drawsBoundary(boundaryStyle, outlinedByDefault)) {
-      IAST segments = boundarySegments(builder, grid, jumpU, jumpV);
+      IASTAppendable segments = boundarySegments(builder, grid, jumpU, jumpV,
+          cutCells == null ? null : cutCells.drawn());
+      if (cutCells != null) {
+        segments.appendArgs(cutCells.outline());
+      }
       if (segments.argSize() > 0) {
         builder.addPrimitive(F.List(boundaryDirective(boundaryStyle),
             F.binaryAST2(S.Line, segments, F.Rule(S.VertexColors, S.None))));
@@ -702,7 +719,7 @@ public final class Plot3DTools {
    * builder for it answers the vertex it has and adds nothing.
    */
   private static IASTAppendable boundarySegments(GraphicsComplexBuilder builder,
-      double[][][] grid, boolean[][] jumpU, boolean[][] jumpV) {
+      double[][][] grid, boolean[][] jumpU, boolean[][] jumpV, boolean[][] cutCells) {
     int nx = grid.length;
     int ny = nx > 0 ? grid[0].length : 0;
     IASTAppendable segments = F.ListAlloc(Math.max(4, nx + ny));
@@ -715,11 +732,11 @@ public final class Plot3DTools {
           continue;
         }
         if (i + 1 < nx && grid[i + 1][j] != null && (jumpU == null || !jumpU[i][j]) //
-            && (!cellComplete(grid, i, j - 1) || !cellComplete(grid, i, j))) {
+            && (!isDrawn(grid, cutCells, i, j - 1) || !isDrawn(grid, cutCells, i, j))) {
           segments.append(F.List(vertex(builder, grid[i][j]), vertex(builder, grid[i + 1][j])));
         }
         if (j + 1 < ny && grid[i][j + 1] != null && (jumpV == null || !jumpV[i][j]) //
-            && (!cellComplete(grid, i - 1, j) || !cellComplete(grid, i, j))) {
+            && (!isDrawn(grid, cutCells, i - 1, j) || !isDrawn(grid, cutCells, i, j))) {
           segments.append(F.List(vertex(builder, grid[i][j]), vertex(builder, grid[i][j + 1])));
         }
       }
@@ -1263,13 +1280,14 @@ public final class Plot3DTools {
    *        region; {@code null} to do no clipping
    * @param inside which nodes belong to the region
    * @param edge where the boundary crosses a grid line
+   * @return the cells which were cut, or {@code null} if there was no clipping
    */
-  public static void addSurface(GraphicsComplexBuilder builder, double[][][] grid, boolean wrapU,
-      boolean wrapV, IExpr[][] colors, boolean smooth, IExpr meshOption, IExpr meshStyle,
-      double[][][] unmasked, boolean[][] inside, RegionEdge edge) {
+  public static CutCells addSurface(GraphicsComplexBuilder builder, double[][][] grid,
+      boolean wrapU, boolean wrapV, IExpr[][] colors, boolean smooth, IExpr meshOption,
+      IExpr meshStyle, double[][][] unmasked, boolean[][] inside, RegionEdge edge) {
     int rows = grid.length;
     if (rows == 0) {
-      return;
+      return null;
     }
     int cols = grid[0].length;
     double[][][] normals = smooth ? vertexNormals(grid, wrapU, wrapV) : null;
@@ -1317,13 +1335,23 @@ public final class Plot3DTools {
     int[][][] crossings = unmasked != null && inside != null && edge != null
         ? regionCrossings(builder, unmasked, inside, normals, colors, edge, rows, cols)
         : null;
-    if (crossings != null) {
-      addRegionEdgeCells(builder, unmasked, inside, indices, crossings, rows, cols);
-    }
+    CutCells cutCells = crossings == null ? null
+        : addRegionEdgeCells(builder, grid, unmasked, inside, indices, crossings, rows, cols);
 
     if (showMesh(meshOption)) {
       addMeshLines(builder, indices, crossings, rows, cols, wrapU, wrapV, meshOption, meshStyle);
     }
+    return cutCells;
+  }
+
+  /**
+   * The cells which were cut along the edge of a region, and the outline of the surface in them.
+   *
+   * @param drawn which cells, named by their lower corner, show a part of the surface
+   * @param outline pairs of vertex numbers: the cuts, and the parts of grid lines next to a cell
+   *        which isn't drawn
+   */
+  public record CutCells(boolean[][] drawn, IAST outline) {
   }
 
   /** A surface sampled at arbitrary parameter values, for placing a region boundary on it. */
@@ -1441,12 +1469,15 @@ public final class Plot3DTools {
    * <p>
    * The corners that are inside and the points where the boundary meets the cell's own edges,
    * walked in the order the quads are, so the winding - and with it which face the lights see -
-   * stays the same. A cell whose inside corners are diagonally opposite is crossed twice and no
-   * single polygon describes it, so it is left out the way it was before there was any clipping. At
-   * any density worth plotting at those cells are rare and each is one sample across.
+   * stays the same. A cell whose inside corners are diagonally opposite is crossed twice: it shows
+   * one triangle at each of the two corners.
    */
-  private static void addRegionEdgeCells(GraphicsComplexBuilder builder, double[][][] unmasked,
-      boolean[][] inside, int[][] indices, int[][][] crossings, int rows, int cols) {
+  private static CutCells addRegionEdgeCells(GraphicsComplexBuilder builder, double[][][] grid,
+      double[][][] unmasked, boolean[][] inside, int[][] indices, int[][][] crossings, int rows,
+      int cols) {
+    final boolean[][] drawn = new boolean[rows][cols];
+    // {side of the cell or -1 for the cut, lower corner i, j, first vertex, second vertex}
+    final List<int[]> edges = new java.util.ArrayList<>();
     int[][] alongU = crossings[0];
     int[][] alongV = crossings[1];
     for (int i = 0; i < rows - 1; i++) {
@@ -1465,11 +1496,22 @@ public final class Plot3DTools {
         if (!complete || !mixed) {
           continue;
         }
-        if (inside[i][j] == inside[i + 1][j + 1] && inside[i + 1][j] == inside[i][j + 1]) {
-          continue; // the two inside corners are diagonally opposite
-        }
         // the crossing on each of the four cell edges, in the order they are walked
         int[] onEdge = {alongU[i][j], alongV[i + 1][j], alongU[i][j + 1], alongV[i][j]};
+        if (inside[i][j] == inside[i + 1][j + 1] && inside[i + 1][j] == inside[i][j + 1]) {
+          for (int k = 0; k < 4; k++) {
+            final int before = (k + 3) % 4;
+            final int corner = indices[ci[k]][cj[k]];
+            if (inside[ci[k]][cj[k]] && corner >= 0 && onEdge[k] >= 0 && onEdge[before] >= 0) {
+              builder.addPolygon(new int[] {corner, onEdge[k], onEdge[before]});
+              drawn[i][j] = true;
+              edges.add(new int[] {k, i, j, corner, onEdge[k]});
+              edges.add(new int[] {-1, i, j, onEdge[k], onEdge[before]});
+              edges.add(new int[] {before, i, j, onEdge[before], corner});
+            }
+          }
+          continue;
+        }
         int[] polygon = new int[8];
         int count = 0;
         boolean known = true;
@@ -1490,8 +1532,42 @@ public final class Plot3DTools {
         int[] face = new int[count];
         System.arraycopy(polygon, 0, face, 0, count);
         builder.addPolygon(face);
+        drawn[i][j] = true;
+        int cutStart = -1;
+        int cutEnd = -1;
+        for (int k = 0; k < 4; k++) {
+          int next = (k + 1) % 4;
+          final boolean starts = inside[ci[k]][cj[k]];
+          if (starts == inside[ci[next]][cj[next]]) {
+            continue;
+          }
+          edges.add(new int[] {k, i, j, onEdge[k],
+              starts ? indices[ci[k]][cj[k]] : indices[ci[next]][cj[next]]});
+          if (starts) {
+            cutStart = onEdge[k];
+          } else {
+            cutEnd = onEdge[k];
+          }
+        }
+        edges.add(new int[] {-1, i, j, cutStart, cutEnd});
       }
     }
+    final IASTAppendable outline = F.ListAlloc(edges.size());
+    for (int[] line : edges) {
+      // the cell on the other side of the cell's edge
+      final int i = line[1] + (line[0] == 1 ? 1 : line[0] == 3 ? -1 : 0);
+      final int j = line[2] + (line[0] == 2 ? 1 : line[0] == 0 ? -1 : 0);
+      if (line[3] != line[4] && (line[0] < 0 || !isDrawn(grid, drawn, i, j))) {
+        outline.append(F.List(F.ZZ(line[3]), F.ZZ(line[4])));
+      }
+    }
+    return new CutCells(drawn, outline);
+  }
+
+  /** Whether the cell with the lower corner {@code (i, j)} is drawn, whole or cut. */
+  private static boolean isDrawn(double[][][] grid, boolean[][] cutCells, int i, int j) {
+    return cellComplete(grid, i, j) || cutCells != null && i >= 0 && j >= 0 && i < cutCells.length
+        && j < cutCells[0].length && cutCells[i][j];
   }
 
   /**

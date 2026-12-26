@@ -61,6 +61,32 @@ public class ExportImportFunctionsTest extends AbstractTestCase {
   }
 
   @Test
+  public void testMatrixMarket() throws java.io.IOException {
+    String mtx = file("matrix.mtx");
+    check("Export(\"" + mtx + "\", SparseArray({{1,3}->2.5, {4,2}->-3.0}, {4,5}))", //
+        mtx);
+    check("Import(\"" + mtx + "\") // Normal", //
+        "{{0.0,0.0,2.5,0.0,0.0},{0.0,0.0,0.0,0.0,0.0},{0.0,0.0,0.0,0.0,0.0},{0.0,-3.0,0.0,0.0,0.0}}");
+    check("Export(\"" + mtx + "\", {{1,p}}, \"MTX\")", //
+        "$Failed");
+    // the file is as it was
+    check("Head(Import(\"" + mtx + "\", \"MatrixMarket\"))", //
+        "SparseArray");
+  }
+
+  @Test
+  public void testMatrixMarketOfGraph() throws java.io.IOException {
+    // the adjacency matrix
+    String mtx = file("graph.mtx");
+    check("Export(\"" + mtx + "\", Graph({1->2,2->3,3->1,1->3}))", //
+        mtx);
+    check("Import(\"" + mtx + "\") // Normal", //
+        "{{0,1,1},{0,0,1},{1,0,0}}");
+    check("ExportString(Graph({1<->2}), \"MTX\")", //
+        "%%MatrixMarket matrix coordinate integer general\n2 2 2\n1 2 1\n2 1 1\n");
+  }
+
+  @Test
   public void testImportGraph6() throws java.io.IOException {
     Path g6 = directory.resolve("graphs.g6");
     java.nio.file.Files.writeString(g6, "Cs\nB_\n");

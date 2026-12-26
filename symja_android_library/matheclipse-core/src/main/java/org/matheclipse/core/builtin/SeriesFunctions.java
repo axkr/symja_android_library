@@ -1770,6 +1770,11 @@ public class SeriesFunctions {
             // the argument of an essential factor like Cos(x) at Infinity
             argSeries = engine.evaluate(F.Series(arg, iterator.setAtCopy(3, F.C1)));
           }
+          if (j == 1 && astFunc.isPower() && astFunc.exponent().isNegativeResult()
+              && argSeries instanceof ASTSeriesData && ((ASTSeriesData) argSeries).isOrder()) {
+            // the reciprocal of O(x)^n isn't O(x)^(-n): the pole may have any higher order
+            return F.NIL;
+          }
           if (argSeries.isPresent() && !argSeries.equals(arg)) {
             resultAST.append(argSeries);
             changed = true;
@@ -2285,15 +2290,54 @@ public class SeriesFunctions {
     }
 
     /**
-     * <code>Abs</code> has no expansion in powers at a point where its argument can change sign:
-     * a result which contains derivatives of <code>Abs</code> is replaced by the function itself.
+     * <code>Abs, Re, Im, Arg</code> and <code>Conjugate</code> have no complex derivative: a result
+     * which contains derivatives of them is replaced by the function itself. <code>Sign(u)</code>
+     * and <code>Mod(u,m)</code> become the function of the series of <code>u</code>, and
+     * <code>Clip(u)</code> is <code>u</code> or a constant next to the expansion point.
      */
-    private static IExpr withoutAbsDerivatives(IExpr series, IAST seriesAST) {
-      if (series.isPresent() && series.has(y -> y.isAST() && y.head().isAST1()
-          && y.head().first() == S.Abs && y.head().head().isAST(S.Derivative), true)) {
-        return seriesAST.arg1();
+    private static @AllowNIL IExpr withoutAbsDerivatives(IExpr series, IAST seriesAST) {
+      if (!series.isPresent() || series.isFree(Series::isNonAnalyticDerivative, true)) {
+        return series;
       }
-      return series;
+      final IExpr function = seriesAST.arg1();
+      final EvalEngine engine = EvalEngine.get();
+      if (seriesAST.isAST2() && seriesAST.arg2().isList3()) {
+        final IAST iterator = (IAST) seriesAST.arg2();
+        if (function.isAST(S.Sign, 2) || function.isAST(S.Mod, 3)
+            && function.second().isFree(iterator.arg1())) {
+          final IExpr argument = engine.evaluate(F.Series(function.first(), iterator));
+          return argument instanceof ASTSeriesData ? ((IAST) function).setAtCopy(1, argument)
+              : function;
+        }
+        final IExpr withoutClip = function.replaceAll(
+            y -> y.isAST(S.Clip, 2) ? clipNextTo((IAST) y, iterator, engine) : F.NIL);
+        if (withoutClip.isPresent()) {
+          return engine.evaluate(F.Series(withoutClip, iterator));
+        }
+      }
+      return function;
+    }
+
+    private static boolean isNonAnalyticDerivative(IExpr y) {
+      if (!y.isAST() || !y.head().isAST1() || !y.head().head().isAST(S.Derivative)) {
+        return false;
+      }
+      final IExpr head = y.head().first();
+      return head == S.Abs || head == S.Re || head == S.Im || head == S.Arg
+          || head == S.Conjugate || head == S.Sign || head == S.Mod || head == S.Clip;
+    }
+
+    /** <code>Clip(u)</code> next to a point where <code>u</code> is real and not 1 or -1. */
+    private static @AllowNIL IExpr clipNextTo(IAST clip, IAST iterator, EvalEngine engine) {
+      final IExpr u0 =
+          engine.evalQuiet(F.subst(clip.arg1(), iterator.arg1(), iterator.arg2()));
+      if (!u0.isRealResult()) {
+        return F.NIL;
+      }
+      return engine.evalTrue(F.Greater(u0, F.C1)) ? F.C1
+          : engine.evalTrue(F.Less(u0, F.CN1)) ? F.CN1
+              : engine.evalTrue(F.And(F.Greater(u0, F.CN1), F.Less(u0, F.C1))) ? clip.arg1()
+                  : F.NIL;
     }
 
     /**
@@ -2818,6 +2862,75 @@ public class SeriesFunctions {
       }
     }
 
+    /**
+     * <code>LogGamma(u)</code> for an argument <code>u</code> which is <code>0</code> or a small
+     * negative integer at the expansion point, or a Bessel function of <code>u</code> with a
+     * rational order which is no integer and no half-integer, for an argument which is
+     * <code>0</code> there.
+     */
+    private static boolean isBranchPointFunction(IExpr f, IExpr x, IExpr x0, EvalEngine engine) {
+      final IExpr u;
+      if (f.isAST(S.LogGamma, 2)) {
+        u = f.first();
+      } else if ((f.isAST(S.BesselJ, 3) || f.isAST(S.BesselI, 3) || f.isAST(S.BesselY, 3)
+          || f.isAST(S.BesselK, 3)) && f.first().isFraction()
+          && !f.first().times(F.C2).isInteger()) {
+        u = f.second();
+      } else {
+        return false;
+      }
+      if (u.isFree(x)) {
+        return false;
+      }
+      final IExpr u0 = engine.evalQuiet(F.subst(u, x, x0));
+      return u0.isZero() || f.isAST(S.LogGamma, 2) && u0.isInteger() && u0.isNegative()
+          && u0.toIntDefault() >= -MAX_LOG_GAMMA_POLE;
+    }
+
+    /** The last pole <code>-n</code> of <code>LogGamma</code> with an expansion. */
+    private static final int MAX_LOG_GAMMA_POLE = 50;
+
+    /**
+     * The functions of {@link #isBranchPointFunction(IExpr, IExpr, IExpr, EvalEngine)} as the powers
+     * or the logarithm of their argument and functions with a Taylor series at <code>0</code>:
+     *
+     * <pre>
+     * LogGamma(u) == LogGamma(u+n+1)-Log(u)-Log(u+1)-...-Log(u+n)    for u -> -n
+     * BesselJ(n, u) == (u/2)^n/Gamma(1+n)*Hypergeometric0F1(1+n, -u^2/4)
+     * BesselY(n, u) == Cot(n*Pi)*BesselJ(n, u)-Csc(n*Pi)*BesselJ(-n, u)
+     * BesselK(n, u) == Pi/2*Csc(n*Pi)*(BesselI(-n, u)-BesselI(n, u))
+     * </pre>
+     */
+    private static IExpr withoutBranchPoint(IAST f, IExpr x, IExpr x0, EvalEngine engine) {
+      if (f.isAST(S.LogGamma, 2)) {
+        final int pole = -engine.evalQuiet(F.subst(f.arg1(), x, x0)).toIntDefault();
+        final IASTAppendable sum = F.PlusAlloc(pole + 2);
+        sum.append(F.LogGamma(F.Plus(F.ZZ(pole + 1), f.arg1())));
+        for (int j = 0; j <= pole; j++) {
+          sum.append(F.Negate(F.Log(F.Plus(F.ZZ(j), f.arg1()))));
+        }
+        return sum;
+      }
+      final IExpr n = f.arg1();
+      final IExpr u = f.arg2();
+      final IExpr angle = F.Times(n, S.Pi);
+      if (f.isAST(S.BesselY)) {
+        return F.Subtract(F.Times(F.Cot(angle), besselPowerSeries(n, u, F.CN1D4)),
+            F.Times(F.Csc(angle), besselPowerSeries(F.Negate(n), u, F.CN1D4)));
+      }
+      if (f.isAST(S.BesselK)) {
+        return F.Times(F.C1D2, S.Pi, F.Csc(angle),
+            F.Subtract(besselPowerSeries(F.Negate(n), u, F.C1D4), besselPowerSeries(n, u, F.C1D4)));
+      }
+      return besselPowerSeries(n, u, f.isAST(S.BesselJ) ? F.CN1D4 : F.C1D4);
+    }
+
+    private static IExpr besselPowerSeries(IExpr n, IExpr u, IExpr factor) {
+      return F.Times(F.Power(F.C2, F.Negate(n)), F.Power(u, n),
+          F.Power(F.Gamma(F.Plus(F.C1, n)), F.CN1),
+          F.Hypergeometric0F1(F.Plus(F.C1, n), F.Times(factor, F.Sqr(u))));
+    }
+
     private static @AllowNIL IExpr evaluateSeries(final IAST ast, EvalEngine engine) {
       if (ast.argSize() < 2) {
         return F.NIL;
@@ -2953,6 +3066,25 @@ public class SeriesFunctions {
               : expandSymbolicPowerSum(currentExpr, x));
         }
 
+        if (!leadingTermMode && x0.isZero()
+            && currentExpr.has(y -> ASTSeriesData.isHyperbolicOfLogarithm(y, x), true)) {
+          // Sinh(Log(x)+x) == (x*E^x-E^(-x)/x)/2 has powers of x for the exponential of Log(x)
+          currentExpr = engine.evaluate(currentExpr.replaceAll(
+              y -> ASTSeriesData.isHyperbolicOfLogarithm(y, x) ? F.TrigToExp(y) : F.NIL)
+              .orElse(currentExpr));
+          if (currentExpr.isFree(x)) {
+            continue;
+          }
+        }
+
+        if (!leadingTermMode && !isInfinity
+            && currentExpr.has(y -> isBranchPointFunction(y, x, x0, engine), true)) {
+          currentExpr = engine.evaluate(currentExpr.replaceAll(
+              y -> isBranchPointFunction(y, x, x0, engine) ? withoutBranchPoint((IAST) y, x, x0, engine)
+                  : F.NIL)
+              .orElse(currentExpr));
+        }
+
         if (isInfinity && !leadingTermMode) {
           currentExpr = shiftGammaArguments(currentExpr, x, engine);
           if (currentExpr.isFree(x)) {
@@ -3021,6 +3153,7 @@ public class SeriesFunctions {
           }
         }
         if (!leadingTermMode && x0.isNegativeInfinity() && (currentExpr.hasEvenRootIn(x)
+            || currentExpr.has(y -> y.isAST(S.ArcSinh, 2) && !y.first().isFree(x), true)
             || currentExpr.has(y -> y.isLog() && !y.first().isFree(x), true))) {
           // An even root or a logarithm takes its branch from the sign of x: expand f(-x) at
           // +Infinity, where the positive branch is the right one, and put -x back into the
@@ -4168,6 +4301,28 @@ public class SeriesFunctions {
     }
 
     /**
+     * The coefficient under assumptions, which decide the conditions of a <code>Piecewise</code>
+     * coefficient of a symbolic order.
+     */
+    private static @AllowNIL IExpr withAssumptions(IAST ast, IExpr assumptions,
+        EvalEngine engine) {
+      if (!assumptions.isPresent() || !assumptions.isAST()) {
+        return engine.evaluate(ast);
+      }
+      final IAssumptions oldAssumptions = engine.getAssumptions();
+      try {
+        final IAssumptions extended = IAssumptions.extend(oldAssumptions, assumptions);
+        engine.setAssumptions(extended);
+        final IExpr coefficient = engine.evaluate(ast);
+        return coefficient.isFree(S.SeriesCoefficient, true)
+            ? AssumptionFunctions.refineAssumptions(coefficient, extended, engine)
+            : F.NIL;
+      } finally {
+        engine.setAssumptions(oldAssumptions);
+      }
+    }
+
+    /**
      * The coefficient of an integer order <code>n</code>, which has no other rule: <code>0</code>
      * for a negative <code>n</code> if the function has a value at <code>x0</code>, and the
      * coefficient of order <code>-n</code> of <code>g</code> for an entire function <code>g</code>
@@ -4717,6 +4872,10 @@ public class SeriesFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.argSize() > 2 && ast.last().isRuleAST() && ast.last().first() == S.Assumptions) {
+        return withAssumptions(ast.removeAtCopy(ast.argSize()),
+            OptionArgs.determineAssumptions(ast.last().second()), engine);
+      }
       if (ast.argSize() > 2) {
         // Every specification has to be one before any folding starts. One that is not - an
         // Interval, a Rule, a pattern - does not evaluate, so the fold wraps the whole expression
@@ -4879,9 +5038,32 @@ public class SeriesFunctions {
       return F.NIL;
     }
 
+    /**
+     * The coefficient of <code>(x-x0)^n</code> for a fraction <code>n</code> from the Puiseux
+     * series of the function: <code>1</code> for <code>Sqrt(x)+x</code> and <code>n == 1/2</code>.
+     *
+     * @return {@link F#NIL} if the function has no such series
+     */
+    private static @AllowNIL IExpr fractionalCoefficient(IExpr function, IExpr x, IExpr x0,
+        IFraction n, EvalEngine engine) {
+      if (function.isFree(x) || function.isPolynomial(x)) {
+        return F.C0;
+      }
+      final IExpr series =
+          engine.evaluate(F.Series(function, F.list(x, x0, F.Max(F.C0, n.ceilFraction()))));
+      if (!(series instanceof ASTSeriesData)) {
+        return F.NIL;
+      }
+      final IExpr coefficient = engine.evaluate(F.SeriesCoefficient(series, n));
+      return coefficient.isIndeterminate() ? F.NIL : coefficient;
+    }
+
     private static @AllowNIL IExpr functionCoefficient(final IAST ast, IExpr function, IExpr x, IExpr x0,
         IExpr n, EvalEngine engine) {
 
+      if (n.isFraction() && x0.isDirectedInfinity()) {
+        return fractionalCoefficient(function, x, x0, (IFraction) n, engine);
+      }
       if (x0.isDirectedInfinity()) {
         IExpr subFunc = engine.evaluate(F.Together(F.subst(function, x, F.Power(x, F.CN1))));
         return functionCoefficient(ast, subFunc, x, F.C0, n, engine);
@@ -4889,7 +5071,7 @@ public class SeriesFunctions {
 
       if (n.isReal()) {
         if (n.isFraction() && !((IFraction) n).denominator().isOne()) {
-          return F.C0;
+          return fractionalCoefficient(function, x, x0, (IFraction) n, engine);
         }
         if (!n.isInteger()) {
           return F.NIL;

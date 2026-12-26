@@ -72,9 +72,9 @@ public class ResidueIntegrationTest extends ExprEvaluatorTestCase {
         "2.21586");
     check("Integrate(x^p/(1+x^2), {x,0,Infinity}, Assumptions->-1<p<1)", //
         "1/2*Pi*Sec(1/2*p*Pi)");
-    // no assumptions: the convergence is not proved
+    // no assumptions: the convergence is a condition
     check("Integrate(x^p/(1+x^2), {x,0,Infinity})", //
-        "Integrate(x^p/(1+x^2),{x,0,Infinity})");
+        "ConditionalExpression(1/2*Pi*Sec(1/2*p*Pi),Re(p)>-1&&Re(p)<1)");
   }
 
   @Test
@@ -228,9 +228,9 @@ public class ResidueIntegrationTest extends ExprEvaluatorTestCase {
         "0.141094");
     check("NIntegrate(x^(1/2)/(3+2*x^4)^(3/2), {x,0,Infinity})", //
         "0.141094");
-    // the conditions on the exponents are missing
+    // the conditions on the exponents aren't in the assumptions
     check("Integrate(x^p/(x+d)^q, {x,0,Infinity}, Assumptions->d>0)", //
-        "Integrate(x^p/(d+x)^q,{x,0,Infinity},Assumptions->d>0)");
+        "ConditionalExpression((d^(1+p-q)*Gamma(1+p)*Gamma(-1-p+q))/Gamma(q),Re(p)>-1&&-Re(p)+Re(q)>\n1)");
   }
 
   /**

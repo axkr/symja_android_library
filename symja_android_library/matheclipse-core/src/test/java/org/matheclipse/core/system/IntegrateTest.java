@@ -1903,7 +1903,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
   public void testFrullaniGaussianPrincipalValue() {
     // was 0
     check("Integrate((ArcTan(4*x)-ArcTan(5*x))/x, {x,0,Infinity})", //
-        "1/2*Pi*Log(4)-1/2*Pi*Log(5)");
+        "-1/2*Pi*Log(5/4)");
     check("Integrate((ArcTan(c*x)-ArcTan(d*x))/x, {x,0,Infinity}, Assumptions->c>0&&d>0)", //
         "1/2*Pi*Log(c)-1/2*Pi*Log(d)");
     // was 0

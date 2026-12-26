@@ -198,9 +198,9 @@ public class SeriesTest extends ExprEvaluatorTestCase {
   @Test
   public void testSeriesArc() {
     check("Series(ArcTan(x),  {x, I, 3})  // InputForm", //
-        "Pi*Floor((Pi/2 - Arg(-I + x))/(2*Pi)) + SeriesData(x,I,{1/4*(Pi+I*2*Log(2)+(-2)*I*Log(-I+x)),1/4,I*1/16,-1/48},0,4,1)");
+        "Pi*Floor((Pi/2 - Arg(-I + x))/(2*Pi)) + SeriesData(x,I,{1/4*(Pi+I*2*Log(2)-I*2*Log(-I+x)),1/4,I*1/16,-1/48},0,4,1)");
     check("Series(ArcCot(x),  {x, I, 3})  // InputForm", //
-        "-Pi*Floor((Pi - Arg(-I + x) - Arg(1/x))/(2*Pi)) + SeriesData(x,I,{1/4*(Pi+(-2)*I*Log(2)+I*2*Log(-I+x)),-1/4,-I*1/16,1/48},0,4,1)");
+        "-Pi*Floor((Pi - Arg(-I + x) - Arg(1/x))/(2*Pi)) + SeriesData(x,I,{1/4*(Pi-I*2*Log(2)+I*2*Log(-I+x)),-1/4,-I*1/16,1/48},0,4,1)");
     check("Series(ArcCoth(x), {x, -1, 3}) // InputForm", //
         "(-I)*(-Pi*Floor((Pi - Arg(1/x) - Arg(1 + x))/(2*Pi)) - Pi*Floor(Arg((1 + x)/x)/(2*Pi)) + SeriesData(x,-1,{1/2*(-Pi-I*Log(2)+I*Log(1+x)),I*1/4,I*1/16,I*1/48},0,4,1))");
 

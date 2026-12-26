@@ -84,14 +84,15 @@ public class Export extends AbstractEvaluator {
       if (format.equals(Extension.STRING) || format.equals(Extension.TXT)
           || format.equals(Extension.JSON) || format.equals(Extension.RAWJSON)
           || format.equals(Extension.EXPRESSIONJSON) || format.equals(Extension.CSV)
-          || format.equals(Extension.TSV) || format.equals(Extension.TABLE)) {
+          || format.equals(Extension.TSV) || format.equals(Extension.TABLE)
+          || format.equals(Extension.MTX)) {
         // The text formats go through ExportString, which knows them, and the file is written only
         // once there is something to write: the writer below opens the file first and would leave
         // an empty one behind for a format it then finds no handler for.
         IExpr text = ExportString.exportText(
             F.binaryAST2(S.ExportString, arg2, F.stringx(format.toString())), engine);
         if (!text.isString()) {
-          return F.NIL;
+          return text == S.$Failed ? text : F.NIL;
         }
         try {
           Files.writeString(Path.of(filename), text.toString(), StandardCharsets.UTF_8);

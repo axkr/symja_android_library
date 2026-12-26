@@ -2086,7 +2086,8 @@ public class BesselFunctions {
           if (kind == KEI && n.isZero()) {
             return inexact ? engine.evalN(F.Times(F.CN1D4, S.Pi)) : F.Times(F.CN1D4, S.Pi);
           }
-          return F.NIL;
+          // ker(0, z) == -Log(z/2)-EulerGamma+O(z^2)
+          return kind == KER ? F.CInfinity : F.NIL;
         }
         // ber(0,0)==1, all other ber(n,0), bei(n,0) are zero for integer n
         if (kind == BER && n.isZero()) {

@@ -3675,6 +3675,7 @@ public class FileFunctions {
         case TXT:
         case BASE64:
         case GRAPH6:
+        case MTX:
         case XML:
           return true;
         default:
