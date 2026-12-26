@@ -88,6 +88,7 @@ public class ArchUnitRulesTest {
   public static final ArchRule apfloatRule = noClasses().that() //
       .resideOutsideOfPackages( //
           "org.matheclipse.external.apfloat..", //
+          "org.matheclipse.semantic..", //
           "..core.builtin..", //
           "..core.numerics..", //
           "..core.convert..", //
