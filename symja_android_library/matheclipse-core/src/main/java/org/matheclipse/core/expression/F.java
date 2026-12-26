@@ -3571,6 +3571,12 @@ public class F extends S {
     UNARY_INVERSE_FUNCTIONS.put(ArcCsc, Csc);
     UNARY_INVERSE_FUNCTIONS.put(ArcSec, Sec);
     UNARY_INVERSE_FUNCTIONS.put(ArcSin, Sin);
+    UNARY_INVERSE_FUNCTIONS.put(S.ArcSinDegrees, S.SinDegrees);
+    UNARY_INVERSE_FUNCTIONS.put(S.ArcCosDegrees, S.CosDegrees);
+    UNARY_INVERSE_FUNCTIONS.put(S.ArcTanDegrees, S.TanDegrees);
+    UNARY_INVERSE_FUNCTIONS.put(S.ArcCotDegrees, S.CotDegrees);
+    UNARY_INVERSE_FUNCTIONS.put(S.ArcSecDegrees, S.SecDegrees);
+    UNARY_INVERSE_FUNCTIONS.put(S.ArcCscDegrees, S.CscDegrees);
     UNARY_INVERSE_FUNCTIONS.put(ArcTan, Tan);
     UNARY_INVERSE_FUNCTIONS.put(Cosh, ArcCosh);
     UNARY_INVERSE_FUNCTIONS.put(Coth, ArcCoth);

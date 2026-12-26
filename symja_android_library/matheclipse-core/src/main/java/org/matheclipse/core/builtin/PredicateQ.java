@@ -20,6 +20,7 @@ import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
@@ -2241,13 +2242,64 @@ public class PredicateQ {
       return ARGS_1_1;
     }
 
+    /** A system variable like <code>$Version</code> or an abbreviation like <code>Thick</code>. */
+    private static boolean isSymbolWithBuiltInValue(IExpr symbol) {
+      return symbol.isBuiltInSymbol() && (symbol == S.Thick || symbol == S.Thin
+          || symbol == S.Dashed || symbol == S.Dotted || symbol == S.DotDashed
+          || symbol.toString().startsWith("$"));
+    }
+
+    /**
+     * A head whose expressions stand for themselves: a list, a held expression, a pattern object or
+     * a symbol which is no function, like <code>Automatic(1)</code>.
+     */
+    private static boolean isInertHead(IBuiltInSymbol head) {
+      switch (head.ordinal()) {
+        case ID.List:
+        case ID.Hold:
+        case ID.HoldForm:
+        case ID.HoldComplete:
+        case ID.HoldPattern:
+        case ID.Missing:
+        case ID.Slot:
+        case ID.SlotSequence:
+        case ID.Pattern:
+        case ID.Blank:
+        case ID.BlankSequence:
+        case ID.BlankNullSequence:
+        case ID.PatternTest:
+        case ID.PatternSequence:
+        case ID.Condition:
+        case ID.Alternatives:
+        case ID.Repeated:
+        case ID.RepeatedNull:
+        case ID.Except:
+        case ID.Optional:
+        case ID.OptionsPattern:
+        case ID.Verbatim:
+        case ID.DirectedInfinity:
+        case ID.Automatic:
+        case ID.All:
+        case ID.None:
+        case ID.True:
+        case ID.False:
+        case ID.Null:
+          return true;
+        default:
+          return false;
+      }
+    }
+
     @Override
     public boolean test(final IExpr expr) {
       if (expr.isSymbol()) {
-        return expr.isValue(ISymbol.OWN_VALUES_PRESENT);
+        return expr.isValue(ISymbol.OWN_VALUES_PRESENT) || isSymbolWithBuiltInValue(expr);
       }
-      if (expr.isAST()) {
+      if (expr.isAST() || expr.isAssociation()) {
         IAST arg1AST = (IAST) expr;
+        if (arg1AST.head().isBuiltInSymbol() && !isInertHead((IBuiltInSymbol) arg1AST.head())) {
+          return true;
+        }
         if (!arg1AST.isFree(
             x -> x.isSymbol()
                 && x.isValue(ISymbol.OWN_VALUES_PRESENT | ISymbol.SYMBOL_DEFINITION_PRESENT),

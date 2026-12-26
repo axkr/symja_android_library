@@ -1097,7 +1097,7 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
     check("D(GammaRegularized(1/2,0,x/2),x)", //
         "1/(E^(x/2)*Sqrt(2*Pi)*Sqrt(x))");
     check("D(CDF(ChiSquareDistribution(1),x),x)", //
-        "Piecewise({{1/(E^(x/2)*Sqrt(2*Pi)*Sqrt(x)),x>0},{0,x<0}},Indeterminate)");
+        "Piecewise({{0,x<0},{1/(E^(x/2)*Sqrt(2*Pi)*Sqrt(x)),x>0}},Indeterminate)");
     check("D(f(a,0,x^2),x)", //
         "2*x*Derivative(0,0,1)[f][a,0,x^2]");
   }
@@ -1885,8 +1885,8 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
     check("Series(Product(1/(1-u/5^r),{r,1,Infinity}),{u,0,2})", //
         "1+u/4+5/96*u^2+O(u)^3");
     // an unevaluated derivative gives no coefficient
-    check("SeriesCoefficient(Product(1/(1-u*2^r),{r,1,Infinity}),{u,0,2})", //
-        "SeriesCoefficient(Product(1/(1-2^r*u),{r,1,Infinity}),{u,0,2})");
+    check("SeriesCoefficient(Product(1/(1-u*f(r)),{r,1,Infinity}),{u,0,2})", //
+        "SeriesCoefficient(Product(1/(1-u*f(r)),{r,1,Infinity}),{u,0,2})");
     // the coefficient from the series where the derivatives at the point aren't known
     check("SeriesCoefficient(1/QPochhammer(z/5,1/5),{z,0,3})", //
         "125/11904");

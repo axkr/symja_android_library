@@ -109,6 +109,9 @@ public class VariablesSet {
       case ID.Equal:
       case ID.Unequal:
         return true;
+      case ID.If:
+        // If(c, t, f) is the connective (c&&t)||(!c&&f)
+        return ast.isAST3();
       default:
         return false;
     }

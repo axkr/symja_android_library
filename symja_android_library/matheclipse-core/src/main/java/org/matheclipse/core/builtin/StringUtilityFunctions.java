@@ -119,6 +119,9 @@ public final class StringUtilityFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (ast.isAST2() && !ast.arg2().isString("LongName")) {
+        return F.NIL;
+      }
       if (arg1.isInteger()) {
         int code = arg1.toIntDefault();
         if (code < 0 || !Character.isValidCodePoint(code)) {
@@ -191,7 +194,7 @@ public final class StringUtilityFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_1;
+      return ARGS_1_2;
     }
 
     @Override

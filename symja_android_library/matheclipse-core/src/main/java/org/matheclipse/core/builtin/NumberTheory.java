@@ -3568,8 +3568,9 @@ public final class NumberTheory {
           return v;
         } else {
           if (!engine.isDoubleMode() && v.isNumber() && n.isNumber() && h.isNumber()
-              && (v.isInexactNumber() || n.isInexactNumber() || h.isInexactNumber())) {
-            // arbitrary precision numbers: h^n*Gamma(x/h+1)/Gamma(x/h+1-n)
+              && (!n.isInteger() || v.isInexactNumber() || n.isInexactNumber()
+                  || h.isInexactNumber())) {
+            // a number of factors which is no integer or arbitrary precision numbers: h^n*Gamma(x/h+1)/Gamma(x/h+1-n)
             IExpr ratio = F.Divide(v, h);
             return F.Times(F.Power(h, n), F.Gamma(F.Plus(F.C1, ratio)),
                 F.Power(F.Gamma(F.Plus(F.C1, ratio, F.Negate(n))), F.CN1));
@@ -6141,6 +6142,9 @@ public final class NumberTheory {
             return F.ZZ(Primality.multiplicativeOrder(k.toBigNumerator(), n.toBigNumerator()));
           } else if (ast.isAST3()) {
             IExpr arg3 = ast.arg3();
+            if (arg3.isInteger()) {
+              arg3 = F.list(arg3);
+            }
             if (arg3.isList() && arg3.argSize() > 0 && k.gcd(n).isOne()) {
               return smallestPowerIn(k.toBigNumerator(), n.toBigNumerator(), (IAST) arg3,
                   engine);

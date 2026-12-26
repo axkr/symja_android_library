@@ -376,6 +376,57 @@ public class RecurrenceTable extends AbstractFunctionEvaluator {
   }
 
   /**
+   * Append the values of the only head <code>h</code> from <code>first</code> down to
+   * <code>last</code>: the recurrence is solved for its term with the smallest shift.
+   *
+   * @return <code>false</code> if a value isn't determined
+   */
+  private static boolean stepBack(Recurrence recurrence, int h, int first, int last, IExpr n,
+      List<Map<Integer, IExpr>> values, EvalEngine engine) {
+    if (recurrence == null) {
+      return false;
+    }
+    Term lowest = null;
+    for (Term term : recurrence.terms) {
+      if (!term.relative) {
+        return false;
+      }
+      if (lowest == null || term.k < lowest.k) {
+        lowest = term;
+      }
+    }
+    if (lowest == null) {
+      return false;
+    }
+    Map<Integer, IExpr> headValues = values.get(h);
+    for (int index = first; index >= last; index--) {
+      engine.checkTimeLimit();
+      final int nValue = index - lowest.k;
+      Map<IExpr, IExpr> substitution = new HashMap<IExpr, IExpr>();
+      substitution.put(n, F.ZZ(nValue));
+      for (Term term : recurrence.terms) {
+        int j = term.index(nValue);
+        substitution.put(term.dummy, j == index ? lowest.dummy : headValues.get(j));
+        if (substitution.get(term.dummy) == null) {
+          return false;
+        }
+      }
+      IExpr equation = engine.evaluate(F.subst(recurrence.equation, substitution));
+      IExpr solution = engine.evaluate(F.SolveDistinct(equation, lowest.dummy));
+      if (!solution.isListOfLists() || solution.argSize() != 1
+          || !solution.first().first().isRuleAST()) {
+        return false;
+      }
+      IExpr value = solution.first().first().second();
+      if (!value.isFree(lowest.dummy, true)) {
+        return false;
+      }
+      headValues.put(index, value);
+    }
+    return true;
+  }
+
+  /**
    * A term <code>a(n+dn, k+dk)</code> of a recurrence in two indices, which is replaced by the
    * symbol <code>dummy</code>.
    */
@@ -814,7 +865,14 @@ public class RecurrenceTable extends AbstractFunctionEvaluator {
             }
           }
         }
-        if (nMin < start || (long) nMax - start > MAX_VALUES) {
+        if (nMin < start) {
+          // the values before the initial ones
+          if (headCount > 1 || (long) start - nMin > MAX_VALUES
+              || !stepBack(byHead[h], h, start - 1, nMin, n, values, engine)) {
+            return F.NIL;
+          }
+        }
+        if ((long) nMax - start > MAX_VALUES) {
           return F.NIL;
         }
         next[h] = start + order[h];

@@ -588,6 +588,10 @@ public final class IntegerSequenceFunctions {
         // the limit q -> 1 is the factorial
         return F.Factorial(arg1);
       }
+      if (arg1.isInteger() && arg1.isNegative()) {
+        // the poles of the q-gamma function
+        return F.CComplexInfinity;
+      }
       if (!q.isNumber()) {
         // a symbolic q stays unevaluated
         return F.NIL;
@@ -791,7 +795,7 @@ public final class IntegerSequenceFunctions {
         return F.NIL;
       }
       if (!m.isNumber()) {
-        return divisorSigmaForm(f, g, n, m);
+        return symbolicForm(f, g, n, m, engine);
       }
       if (!m.isInteger()) {
         return F.NIL;
@@ -812,6 +816,113 @@ public final class IntegerSequenceFunctions {
         sum.append(F.Times(F.subst(f, n, d), F.subst(g, n, e)));
       }
       return sum.oneIdentity0();
+    }
+
+    /**
+     * The convolution with a symbolic <code>m</code>: closed forms for powers of <code>n</code>,
+     * <code>EulerPhi(n)</code> and <code>MoebiusMu(n)</code>; the convolution with <code>1</code> is
+     * a sum over the divisors. Constant factors are pulled out and sums are split.
+     */
+    private static @AllowNIL IExpr symbolicForm(IExpr f, IExpr g, IExpr n, IExpr m,
+        EvalEngine engine) {
+      if (f.isFree(n) && !g.isFree(n) && f.isOne()) {
+        return convolveWithOne(g, n, m);
+      }
+      if (g.isOne()) {
+        return convolveWithOne(f, n, m);
+      }
+      IExpr closed = closedForm(f, g, n, m);
+      if (closed.isNIL()) {
+        closed = closedForm(g, f, n, m);
+      }
+      if (closed.isPresent()) {
+        return closed;
+      }
+      if (f.isPlus()) {
+        return ((IAST) f).mapThread(convolve(g, F.Slot1, n, m), 2);
+      }
+      if (g.isPlus()) {
+        return ((IAST) g).mapThread(convolve(f, F.Slot1, n, m), 2);
+      }
+      IExpr[] first = constantFactor(f, n);
+      IExpr[] second = constantFactor(g, n);
+      IExpr constant = engine.evaluate(F.Times(first[0], second[0]));
+      if (constant.isOne()) {
+        return F.NIL;
+      }
+      return F.Times(constant,
+          convolve(first[1], second[1], n, m));
+    }
+
+    private static IAST convolve(IExpr f, IExpr g, IExpr n, IExpr m) {
+      IASTAppendable result = F.ast(S.DirichletConvolve, 4);
+      result.append(f);
+      result.append(g);
+      result.append(n);
+      result.append(m);
+      return result;
+    }
+
+    /** The factor which is free of <code>n</code> and the rest; a constant is its own rest. */
+    private static IExpr[] constantFactor(IExpr expr, IExpr n) {
+      if (!expr.isTimes() || expr.isFree(n)) {
+        return new IExpr[] {F.C1, expr};
+      }
+      IASTAppendable[] filtered = ((IAST) expr).filter(x -> x.isFree(n));
+      return new IExpr[] {filtered[0].oneIdentity1(), filtered[1].oneIdentity1()};
+    }
+
+    /** The convolution with the constant <code>1</code>: the sum over the divisors. */
+    private static IExpr convolveWithOne(IExpr f, IExpr n, IExpr m) {
+      if (f.isPlus()) {
+        IAST sum = (IAST) f;
+        IASTAppendable result = F.PlusAlloc(sum.argSize());
+        for (IExpr term : sum) {
+          IExpr[] factor = constantFactor(term, n);
+          IExpr closed = closedForm(factor[1], F.C1, n, m);
+          if (closed.isNIL()) {
+            return divisorSum(f, n, m);
+          }
+          result.append(F.Times(factor[0], closed));
+        }
+        return result;
+      }
+      IExpr[] factor = constantFactor(f, n);
+      IExpr closed = closedForm(factor[1], F.C1, n, m);
+      return closed.isPresent() ? F.Times(factor[0], closed) : divisorSum(f, n, m);
+    }
+
+    private static IExpr divisorSum(IExpr f, IExpr n, IExpr m) {
+      if (f.isFree(x -> x.isAST(S.Function) || x.isAST(S.Slot), true)) {
+        return F.binaryAST2(S.DivisorSum, m, F.Function(F.subst(f, n, F.Slot1)));
+      }
+      return F.binaryAST2(S.DivisorSum, m, F.Function(n, f));
+    }
+
+    /**
+     * The closed form of the convolution of two powers <code>n^j</code> and <code>n^k</code>, or of
+     * <code>EulerPhi(n)</code> or <code>MoebiusMu(n)</code> with a constant or with <code>n</code>.
+     */
+    private static @AllowNIL IExpr closedForm(IExpr f, IExpr g, IExpr n, IExpr m) {
+      if (f.isAST(S.EulerPhi, 2) && f.first().equals(n) && g.isFree(n)) {
+        return F.Times(g, m);
+      }
+      if (f.isAST(S.MoebiusMu, 2) && f.first().equals(n)) {
+        if (g.isFree(n)) {
+          return F.Times(g, F.KroneckerDelta(F.Subtract(F.C1, m)));
+        }
+        return g.equals(n) ? F.EulerPhi(m) : F.NIL;
+      }
+      IExpr sigma = divisorSigmaForm(f, g, n, m);
+      if (sigma.isPresent()) {
+        return sigma;
+      }
+      IExpr j = powerOfVariable(f, n);
+      IExpr k = powerOfVariable(g, n);
+      if (j.isPresent() && k.isPresent()) {
+        return F.Times(F.Power(m, k), F.DivisorSigma(F.Subtract(j, k), m));
+      }
+      return F.NIL;
     }
 
     /**

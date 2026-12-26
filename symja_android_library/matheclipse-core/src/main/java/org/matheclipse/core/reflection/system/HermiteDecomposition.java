@@ -36,6 +36,15 @@ public class HermiteDecomposition extends AbstractFunctionEvaluator {
 
     try {
       // try to create a BigInteger matrixx
+      IExpr denominator = F.C1;
+      if (arg1.isMatrix(false) != null && ((IAST) arg1).forAll(
+          row -> row.isList() && ((IAST) row).forAll(x -> x.isRational()))) {
+        // a rational matrix is an integer matrix over a common denominator
+        denominator = engine.evaluate(F.Denominator(F.Apply(S.GCD, F.Flatten(arg1))));
+        if (!denominator.isOne()) {
+          arg1 = engine.evaluate(F.Times(denominator, arg1));
+        }
+      }
       BigInteger[][] H = Convert.list2BigIntegerMatrix(arg1);
 
       if (H == null || H.length == 0) {
@@ -51,7 +60,8 @@ public class HermiteDecomposition extends AbstractFunctionEvaluator {
 
       IExpr uExpr = matrix2Expr(U);
       IExpr hExpr = matrix2Expr(H);
-      return F.List(uExpr, hExpr);
+      return F.List(uExpr,
+          denominator.isOne() ? hExpr : F.Times(F.Power(denominator, F.CN1), hExpr));
 
     } catch (RuntimeException rex) {
       return Errors.printMessage(S.HermiteDecomposition, rex);

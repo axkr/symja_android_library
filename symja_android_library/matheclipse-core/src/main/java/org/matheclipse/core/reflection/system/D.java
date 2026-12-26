@@ -1,5 +1,8 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.convert.VariablesSet;
+import java.util.List;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -823,6 +826,42 @@ public class D extends AbstractFunctionOptionEvaluator {
     if (dim != null) {
       return dPiecewise(dim, (IAST) functionOfX, x, ast, engine);
     }
+    if (functionOfX.isAST(S.UnitBox, 2)) {
+      // constant, with a jump at both ends
+      IExpr u = functionOfX.first();
+      IASTMutable innerD = ast.copy();
+      innerD.set(1, u);
+      return F.Times(innerD, F.Piecewise(F.list(F.list(S.Indeterminate,
+          F.Or(F.Equal(u, F.C1D2), F.Equal(u, F.CN1D2)))), F.C0));
+    }
+    if (functionOfX.isAST(S.Ramp, 2) || functionOfX.isAST(S.Clip, 2)
+        || functionOfX.isAST(S.Clip, 3) && functionOfX.second().isList2()
+        || functionOfX.isAST(S.Clip, 4) && functionOfX.second().isList2()
+            && ((IAST) functionOfX).arg3().isList2()) {
+      IExpr u = functionOfX.first();
+      IAST pieces;
+      IExpr defaultValue = u;
+      if (functionOfX.isAST(S.Ramp)) {
+        pieces = F.list(F.list(u, F.GreaterEqual(u, F.C0)));
+        defaultValue = F.C0;
+      } else {
+        IExpr min = functionOfX.isAST1() ? F.CN1 : functionOfX.second().first();
+        IExpr max = functionOfX.isAST1() ? F.C1 : functionOfX.second().second();
+        // Clip(u, {min, max}, {below, above})
+        IExpr limits = functionOfX.argSize() == 3 ? ((IAST) functionOfX).arg3() : F.list(min, max);
+        pieces = F.list(F.list(limits.first(), F.Less(u, min)),
+            F.list(limits.second(), F.Greater(u, max)));
+      }
+      return dPiecewise(null, F.Piecewise(pieces, defaultValue), x, ast, engine);
+    }
+    if ((functionOfX.isAST(S.And) || functionOfX.isAST(S.Or)) && functionOfX.argSize() > 0) {
+      // a logical function is differentiated argument by argument
+      return ((IAST) functionOfX).map(argument -> {
+        IASTMutable argumentD = ast.copy();
+        argumentD.set(1, argument);
+        return argumentD;
+      }, 1);
+    }
     if ((functionOfX.isAST(S.If, 4, 5) && !functionOfX.first().isFree(x))
         || (functionOfX.isAST(S.Which) && functionOfX.argSize() >= 2
             && (functionOfX.argSize() & 1) == 0)) {
@@ -1537,10 +1576,11 @@ public class D extends AbstractFunctionOptionEvaluator {
     IAST variableList = F.list(x);
     for (int i = 1; i < list.size(); i++) {
       if (!list.get(i).isList2() || list.get(i).second().has(S.Unequal)
-          || !engine.evaluate(F.Variables(list.get(i).second())).equals(variableList)) {
+          || !VariablesSet.getAlgebraicVariables(list.get(i).second()).equals(variableList)) {
         return F.NIL;
       }
     }
+    List<PiecewiseRange> ranges = new ArrayList<>();
     IASTAppendable pwResult = F.ListAlloc(list.size() + 1);
     IASTAppendable previous = F.ast(S.Or, list.size());
     for (int i = 0; i < list.size(); i++) {
@@ -1559,14 +1599,259 @@ public class D extends AbstractFunctionOptionEvaluator {
       if (!interval.isFree(S.Reduce, true) || !interval.isFree(S.Not, true)) {
         return F.NIL;
       }
+      if (interval.isFalse()) {
+        continue;
+      }
+      IASTMutable piecewiseD = ast.copy();
+      piecewiseD.set(1, value);
+      IExpr derivative = engine.evaluate(piecewiseD);
+      if (ranges != null && !PiecewiseRange.append(ranges, interval, x, value, derivative)) {
+        ranges = null;
+      }
       IExpr opened = engine.evaluate(openCondition(interval, x));
       if (!opened.isFalse()) {
-        IASTMutable piecewiseD = ast.copy();
-        piecewiseD.set(1, value);
-        pwResult.append(F.list(piecewiseD, opened));
+        pwResult.append(F.list(derivative, opened));
+      }
+    }
+    if (ranges != null) {
+      IExpr joined = PiecewiseRange.join(ranges, x, engine);
+      if (joined.isPresent()) {
+        return joined;
       }
     }
     return F.Piecewise(pwResult, S.Indeterminate);
+  }
+
+  /** A range of <code>x</code> where a piecewise defined function has one of its pieces. */
+  private static final class PiecewiseRange {
+    /** The ends, <code>null</code> for an infinite one; both are the same for a point. */
+    final IExpr lower;
+    final IExpr upper;
+    final double from;
+    final double to;
+    final boolean lowerClosed;
+    final boolean upperClosed;
+    final IExpr value;
+    final IExpr derivative;
+
+    PiecewiseRange(IExpr lower, boolean lowerClosed, IExpr upper, boolean upperClosed, IExpr value,
+        IExpr derivative) {
+      this.lower = lower;
+      this.upper = upper;
+      this.from = lower == null ? Double.NEGATIVE_INFINITY : lower.evalfNaN();
+      this.to = upper == null ? Double.POSITIVE_INFINITY : upper.evalfNaN();
+      this.lowerClosed = lowerClosed;
+      this.upperClosed = upperClosed;
+      this.value = value;
+      this.derivative = derivative;
+    }
+
+    boolean isPoint() {
+      return lower != null && lower.equals(upper);
+    }
+
+    boolean contains(double c) {
+      return c > from && c < to || lowerClosed && c == from || upperClosed && c == to;
+    }
+
+    /**
+     * Append the ranges of a reduced condition.
+     *
+     * @return <code>false</code> if the condition isn't a union of intervals with numeric ends
+     */
+    static boolean append(List<PiecewiseRange> ranges, IExpr condition, IExpr x, IExpr value,
+        IExpr derivative) {
+      if (condition.isOr()) {
+        for (IExpr part : (IAST) condition) {
+          if (!append(ranges, part, x, value, derivative)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      IExpr[] ends = new IExpr[2];
+      boolean[] closed = new boolean[2];
+      if (!condition.isTrue()) {
+        IAST comparisons = condition.isAnd() ? (IAST) condition : F.And(condition);
+        for (IExpr comparison : comparisons) {
+          if (!appendEnds(comparison, x, ends, closed)) {
+            return false;
+          }
+        }
+      }
+      PiecewiseRange range =
+          new PiecewiseRange(ends[0], closed[0], ends[1], closed[1], value, derivative);
+      if (Double.isNaN(range.from) || Double.isNaN(range.to) || range.from > range.to
+          || range.from == range.to && !range.isPoint()) {
+        return false;
+      }
+      ranges.add(range);
+      return true;
+    }
+
+    private static boolean appendEnds(IExpr comparison, IExpr x, IExpr[] ends, boolean[] closed) {
+      if (comparison.isAST(S.Inequality) || comparison.isASTSizeGE(comparison.head(), 4)) {
+        // a < x <= b
+        IAST chain = (IAST) comparison;
+        boolean inequality = chain.isAST(S.Inequality);
+        int step = inequality ? 2 : 1;
+        for (int i = 1; i + step < chain.size(); i += step) {
+          IExpr operator = inequality ? chain.get(i + 1) : chain.head();
+          if (!appendEnds(F.binaryAST2(operator, chain.get(i), chain.get(i + step)), x, ends,
+              closed)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      if (!comparison.isAST2()) {
+        return false;
+      }
+      IExpr head = comparison.head();
+      IExpr end = comparison.second();
+      boolean swapped = false;
+      if (!comparison.first().equals(x)) {
+        if (!end.equals(x)) {
+          return false;
+        }
+        end = comparison.first();
+        swapped = true;
+      }
+      if (!end.isNumericFunction(true) || !end.isRealResult()) {
+        return false;
+      }
+      if (head == S.Equal) {
+        return setEnd(ends, closed, 0, end, true) && setEnd(ends, closed, 1, end, true);
+      }
+      if (head == S.Greater || head == S.GreaterEqual) {
+        return setEnd(ends, closed, swapped ? 1 : 0, end, head == S.GreaterEqual);
+      }
+      if (head == S.Less || head == S.LessEqual) {
+        return setEnd(ends, closed, swapped ? 0 : 1, end, head == S.LessEqual);
+      }
+      return false;
+    }
+
+    private static boolean setEnd(IExpr[] ends, boolean[] closed, int i, IExpr end,
+        boolean isClosed) {
+      if (ends[i] != null) {
+        return false;
+      }
+      ends[i] = end;
+      closed[i] = isClosed;
+      return true;
+    }
+
+    private IExpr condition(IExpr x) {
+      if (lower == null) {
+        return upper == null ? S.True : F.Less(x, upper);
+      }
+      return upper == null ? F.Greater(x, lower) : F.Less(lower, x, upper);
+    }
+
+    /**
+     * The derivative at the point <code>c</code> between the ranges <code>left</code> and
+     * <code>right</code>, where the function has the value <code>center</code>.
+     *
+     * @return {@link F#NIL} if the function isn't continuous there, or if the derivatives of the
+     *         two sides differ
+     */
+    private static @AllowNIL IExpr derivativeAt(PiecewiseRange left, IExpr center,
+        PiecewiseRange right, IExpr c, IExpr x, EvalEngine engine) {
+      IExpr value = at(center, x, c, engine);
+      IExpr derivative = at(left.derivative, x, c, engine);
+      if (isUndefined(value) || isUndefined(derivative)
+          || !isSame(value, at(left.value, x, c, engine), engine)
+          || !isSame(value, at(right.value, x, c, engine), engine)
+          || !isSame(derivative, at(right.derivative, x, c, engine), engine)) {
+        return F.NIL;
+      }
+      return derivative;
+    }
+
+    private static IExpr at(IExpr expr, IExpr x, IExpr c, EvalEngine engine) {
+      return engine.evalQuiet(F.subst(expr, x, c));
+    }
+
+    private static boolean isUndefined(IExpr expr) {
+      return expr.isIndeterminate() || !expr.isFree(e -> e.isDirectedInfinity(), true);
+    }
+
+    private static boolean isSame(IExpr a, IExpr b, EvalEngine engine) {
+      return a.equals(b) || !isUndefined(b) && engine.evaluate(F.Subtract(a, b)).isPossibleZero(true);
+    }
+
+    /**
+     * The derivative on the whole line: the ranges in ascending order, with the points between them
+     * where the derivative exists. Neighbours with the same derivative are joined.
+     *
+     * @return {@link F#NIL} if the ranges don't cover the line
+     */
+    static @AllowNIL IExpr join(List<PiecewiseRange> all, IExpr x, EvalEngine engine) {
+      List<PiecewiseRange> ranges = new ArrayList<>();
+      for (PiecewiseRange range : all) {
+        if (!range.isPoint()) {
+          ranges.add(range);
+        }
+      }
+      ranges.sort((a, b) -> Double.compare(a.from, b.from));
+      int size = ranges.size();
+      if (size == 0 || ranges.get(0).lower != null || ranges.get(size - 1).upper != null) {
+        return F.NIL;
+      }
+      // the derivatives at the points between the ranges
+      IExpr[] atPoints = new IExpr[size - 1];
+      boolean isDifferentiable = true;
+      for (int i = 0; i < size - 1; i++) {
+        PiecewiseRange left = ranges.get(i);
+        PiecewiseRange right = ranges.get(i + 1);
+        if (left.to != right.from) {
+          return F.NIL;
+        }
+        PiecewiseRange center = null;
+        for (PiecewiseRange range : all) {
+          if (range.contains(left.to)) {
+            center = range;
+            break;
+          }
+        }
+        if (center == null) {
+          return F.NIL;
+        }
+        atPoints[i] = derivativeAt(left, center.value, right, left.upper, x, engine);
+        isDifferentiable &= atPoints[i].isPresent();
+      }
+      List<IExpr> values = new ArrayList<>();
+      List<IASTAppendable> conditions = new ArrayList<>();
+      for (int i = 0; i < size; i++) {
+        PiecewiseRange range = ranges.get(i);
+        addTo(values, conditions, range.derivative, range.condition(x));
+        if (i < size - 1 && atPoints[i].isPresent()) {
+          addTo(values, conditions, atPoints[i], F.Equal(x, range.upper));
+        }
+      }
+      int pieces = isDifferentiable ? values.size() - 1 : values.size();
+      IExpr last = isDifferentiable ? values.get(pieces) : S.Indeterminate;
+      if (pieces == 0) {
+        return last;
+      }
+      IASTAppendable result = F.ListAlloc(pieces);
+      for (int i = 0; i < pieces; i++) {
+        result.append(F.list(values.get(i), conditions.get(i).oneIdentity0()));
+      }
+      return F.Piecewise(result, last);
+    }
+
+    private static void addTo(List<IExpr> values, List<IASTAppendable> conditions, IExpr value,
+        IExpr condition) {
+      int last = values.size() - 1;
+      if (last < 0 || !values.get(last).equals(value)) {
+        values.add(value);
+        conditions.add(F.ast(S.Or, 2));
+        last++;
+      }
+      conditions.get(last).append(condition);
+    }
   }
 
   private static IExpr dPiecewise(int[] dim, final IAST piecewiseFunction, final IExpr x,
@@ -1577,44 +1862,93 @@ public class D extends AbstractFunctionOptionEvaluator {
     if (list.size() > 1 && list.forAll(row -> row.second().isFree(x, true))) {
       // the pieces don't change with x: each piece and the default value are differentiated
       // on their own
-      IASTAppendable pwResult = F.ListAlloc(list.size());
-      for (int i = 1; i < list.size(); i++) {
-        IASTMutable piecewiseD = ast.copy();
-        piecewiseD.set(1, list.get(i).first());
-        pwResult.append(F.list(piecewiseD, list.get(i).second()));
-      }
-      IASTMutable defaultD = ast.copy();
-      defaultD.set(1, defaultValue);
-      return F.Piecewise(pwResult, defaultD);
+      return dPieces(list, defaultValue, ast, engine);
     }
     if (list.size() > 1) {
       IExpr reduced = dPiecewiseReduced(list, defaultValue, x, ast, engine);
       if (reduced.isPresent()) {
         return reduced;
       }
-      IASTAppendable pwResult = F.ListAlloc(list.size() + 1);
-      IASTAppendable conditions = F.ast(S.Or, list.size());
-      for (int i = 1; i < list.size(); i++) {
-        IASTMutable piecewiseD = ast.copy();
-        piecewiseD.set(1, list.get(i).first());
-        pwResult.append(F.list(piecewiseD, openCondition(list.get(i).second(), x)));
-        conditions.append(list.get(i).second());
-      }
-      // The default value holds where no condition is true. Where that region has an interior,
-      // the derivative of the default value applies; the transition points which remain
-      // uncovered get the default Indeterminate, because there the derivative doesn't exist.
-      IExpr complement = engine.evaluate(F.Not(conditions));
-      if (!complement.isFalse() && complement.isFree(S.Not, true)) {
-        IExpr openedComplement = engine.evaluate(openCondition(complement, x));
-        if (!openedComplement.isFalse()) {
-          IASTMutable defaultD = ast.copy();
-          defaultD.set(1, defaultValue);
-          pwResult.append(F.list(defaultD, openedComplement));
+      if (list.isList1()) {
+        IExpr punctured = dPunctured((IAST) list.arg1(), defaultValue, x, ast, engine);
+        if (punctured.isPresent()) {
+          return punctured;
         }
       }
-      return F.Piecewise(pwResult, S.Indeterminate);
+      // the conditions can't be written as intervals
+      return dPieces(list, defaultValue, ast, engine);
     }
     return F.NIL;
+  }
+
+  /** Whether a limit is a finite single value. */
+  private static boolean isValue(IExpr limit) {
+    return !PiecewiseRange.isUndefined(limit) && limit.isFree(S.Interval, true);
+  }
+
+  /**
+   * The derivative of <code>Piecewise({{f, x!=c}}, value)</code>. At <code>c</code> it is the limit
+   * of the derivative or of the difference quotient of <code>f</code> if <code>f</code> is
+   * continuous there with the given value.
+   *
+   * @return {@link F#NIL} for other conditions
+   */
+  private static @AllowNIL IExpr dPunctured(IAST row, IExpr value, IExpr x, IAST ast,
+      EvalEngine engine) {
+    IExpr condition = row.second();
+    if (!condition.isAST(S.Unequal, 3)) {
+      return F.NIL;
+    }
+    boolean swapped = condition.second().equals(x);
+    IExpr c = swapped ? condition.first() : condition.second();
+    if (!swapped && !condition.first().equals(x) || !c.isFree(x, true)) {
+      return F.NIL;
+    }
+    IASTMutable pieceD = ast.copy();
+    pieceD.set(1, row.first());
+    IExpr derivative = engine.evaluate(pieceD);
+    IExpr atPoint = S.Indeterminate;
+    // the default value is used at c only
+    IExpr valueAtPoint = engine.evalQuiet(F.subst(value, x, c));
+    if (isValue(valueAtPoint)) {
+      IExpr limit = engine.evalQuiet(F.Limit(row.first(), F.Rule(x, c)));
+      if (limit.isFree(S.Limit, true) && PiecewiseRange.isSame(limit, valueAtPoint, engine)) {
+        IExpr slope = engine.evalQuiet(F.Limit(derivative, F.Rule(x, c)));
+        if (!slope.isFree(S.Limit, true) || !isValue(slope)) {
+          // the derivative may exist where it isn't continuous
+          slope = engine.evalQuiet(F.Limit(
+              F.Divide(F.Subtract(row.first(), valueAtPoint), F.Subtract(x, c)), F.Rule(x, c)));
+        }
+        if (slope.isFree(S.Limit, true) && isValue(slope)) {
+          atPoint = slope;
+        }
+      }
+    }
+    return F.Piecewise(F.list(F.list(derivative, condition)), atPoint);
+  }
+
+  /**
+   * The derivatives of the pieces and of the default value under the same conditions. Neighbours
+   * with the same derivative are joined.
+   */
+  private static IExpr dPieces(IAST list, IExpr defaultValue, IAST ast, EvalEngine engine) {
+    IASTAppendable result = F.ListAlloc(list.size());
+    for (int i = 1; i < list.size(); i++) {
+      IASTMutable piecewiseD = ast.copy();
+      piecewiseD.set(1, list.get(i).first());
+      IExpr derivative = engine.evaluate(piecewiseD);
+      int last = result.argSize();
+      if (last > 0 && result.get(last).first().equals(derivative)) {
+        result.set(last, F.list(derivative,
+            F.Or(result.get(last).second(), list.get(i).second())));
+      } else {
+        result.append(F.list(derivative, list.get(i).second()));
+      }
+    }
+    IASTMutable defaultD = ast.copy();
+    defaultD.set(1, defaultValue);
+    // Piecewise holds its default value
+    return F.Piecewise(result, engine.evaluate(defaultD));
   }
 
   /**

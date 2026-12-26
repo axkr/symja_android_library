@@ -319,14 +319,10 @@ public class SequenceFunctions {
         if (arg1.isAST()) {
           IAST list = (IAST) arg1;
           int size = list.argSize();
-          int limit = Integer.MAX_VALUE;
-          if (ast.isAST3() && ast.arg3() != S.All) {
-            limit = ast.arg3().toIntDefault();
-            if (limit < 0) {
-              // Non-negative machine-sized integer expected at position `2` in `1`.
-              return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 3, engine);
-            }
+          if (ast.isAST3() && ast.arg3() != S.All && ast.arg3().toIntDefault() < 0) {
+            return selected(ast, engine);
           }
+          int limit = ast.isAST3() ? ast.arg3().toIntDefault(Integer.MAX_VALUE) : Integer.MAX_VALUE;
 
           // the lengths from, from+step, ... through; they may be larger than the list
           BigInteger bigSize = BigInteger.valueOf(size);
@@ -381,10 +377,57 @@ public class SequenceFunctions {
               }
             }
           }
+          if (limit < Integer.MAX_VALUE && result.argSize() < limit) {
+            return notAllTaken(ast, F.list(F.C1, F.ZZ(limit), F.C1), result.argSize(), engine);
+          }
           return result;
         }
       }
       return F.NIL;
+    }
+
+    /**
+     * The subsequences which the third argument selects as in <code>Take</code>:
+     * <code>-m</code>, <code>{m}</code>, <code>{m, n}</code> or <code>{m, n, s}</code>.
+     */
+    private static @AllowNIL IExpr selected(IAST ast, EvalEngine engine) {
+      IExpr spec = ast.arg3();
+      if (spec == S.None) {
+        return ((IAST) ast.arg1()).copyHead();
+      }
+      final int argSize = spec.isList() ? spec.argSize() : 0;
+      final boolean integers = spec.isList()
+          ? argSize >= 1 && argSize <= 3 && ((IAST) spec).forAll(x -> F.isPresent(x.toIntDefault()))
+              && (argSize < 3 || !((IAST) spec).arg3().isZero())
+          : F.isPresent(spec.toIntDefault());
+      if (!integers) {
+        // Position `1` of `2` must be All, None, m, {m}, {m, n} or {m, n, s}, ...
+        return Errors.printMessage(S.Subsequences, "seq", F.List(F.C3, ast), engine);
+      }
+      if (argSize == 1 && spec.first().isZero()) {
+        return F.CEmptyList;
+      }
+      IExpr all = engine.evaluate(ast.most());
+      if (!all.isList()) {
+        return F.NIL;
+      }
+      final int size = all.argSize();
+      IExpr from = argSize == 0 ? spec : spec.first();
+      IExpr through = argSize == 0 ? F.CN1 : argSize == 1 ? spec.first() : spec.second();
+      final int m = from.toIntDefault();
+      final int n = through.toIntDefault();
+      if (m == 0 || n == 0 || Math.abs((long) m) > size || Math.abs((long) n) > size) {
+        IExpr step = argSize == 3 ? ((IAST) spec).arg3() : F.C1;
+        return notAllTaken(ast, F.list(from, through, step), size, engine);
+      }
+      return engine.evaluate(F.Take(all, spec));
+    }
+
+    private static IExpr notAllTaken(IAST ast, IAST sequence, int size, EvalEngine engine) {
+      // Not all elements were found when attempting to take the sequence `1` from `2`, which has
+      // length `3`.
+      return Errors.printMessage(S.Subsequences, "seqtake",
+          F.List(sequence, ast.most(), F.ZZ(size)), engine);
     }
 
     private static IExpr invalidLengths(IAST ast, EvalEngine engine) {

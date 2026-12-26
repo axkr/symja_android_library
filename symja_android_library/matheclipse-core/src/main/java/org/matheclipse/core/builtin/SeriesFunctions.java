@@ -110,8 +110,8 @@ public class SeriesFunctions {
         if (F.isNotPresent(m) || F.isNotPresent(n) || m < 0 || n < 0) {
           return F.NIL;
         }
-        if (function.isZero()) {
-          return F.C0;
+        if (function.isFree(x, true)) {
+          return function;
         }
         int zeroOrder = zeroOrder(function, x, x0, m, engine);
         if (zeroOrder > m) {

@@ -280,6 +280,11 @@ public class IntervalSym {
       IAST difference = F.Subtract(max, min);
       if (engine.evalGreaterEqual(difference, S.Pi)) {
         result.append(F.list(F.CNInfinity, F.CInfinity));
+      } else if (min.isZero()) {
+        // decreasing from the pole at 0
+        result.append(F.list(F.Cot(max), F.CInfinity));
+      } else if (max.isZero()) {
+        result.append(F.list(F.CNInfinity, F.Cot(min)));
       } else {
         double dMin = engine.evalDouble(F.Cot(min));
         // CPD-ON
@@ -369,6 +374,18 @@ public class IntervalSym {
 
   public static IAST csc(final IAST ast) {
     IAST interval = sin(ast);
+    if (interval.isAST1() && interval.arg1().isList2()) {
+      final EvalEngine engine = EvalEngine.get();
+      IExpr min = engine.evaluate(interval.arg1().first());
+      IExpr max = engine.evaluate(interval.arg1().second());
+      if (min.isZero() && !max.isZero()) {
+        // positive with a pole at an end
+        return F.Interval(F.list(F.Power(max, F.CN1), F.CInfinity));
+      }
+      if (max.isZero() && !min.isZero()) {
+        return F.Interval(F.list(F.CNInfinity, F.Power(min, F.CN1)));
+      }
+    }
     if (interval.isPresent()) {
       return inverse(interval);
     }

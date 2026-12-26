@@ -54,6 +54,10 @@ public class Likelihood extends AbstractFunctionEvaluator {
       if (density.isAST(S.PDF)) {
         return F.NIL;
       }
+      if (logarithm && density.isZero()) {
+        // a value which the distribution doesn't have
+        return F.CNInfinity;
+      }
       // the parameters of a distribution are positive where they have to be, so the logarithm of
       // a density can be expanded
       terms.append(logarithm ? engine.evaluate(F.PowerExpand(F.Log(density))) : density);

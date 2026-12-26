@@ -587,13 +587,12 @@ public final class BooleanFunctions {
           BDD bdd = ((BDDExpr) ast.head()).toData();
           List<Variable> variableOrder = bdd.getVariableOrder();
 
-          Formula formula = bdd.toFormula();
+          Formula formula = factory.importFormula(bdd.toFormula());
           if (ast.size() > 1) {
-            FormulaFactory factoryBDD = bdd.underlyingKernel().factory();
             HashMap<Variable, Formula> map = new HashMap<Variable, Formula>();
             for (int i = 1; i < ast.size(); i++) {
-              Variable value = factoryBDD.variable(ast.get(i).toString());
-              map.put(variableOrder.get(i - 1), value);
+              map.put(factory.variable(variableOrder.get(i - 1).name()),
+                  expr2LogicNGFormula(ast.get(i), substituteExpressions));
             }
             return formula.substitute(new Substitution(map));
           }
@@ -1101,6 +1100,10 @@ public final class BooleanFunctions {
           return betweenPairs(arg1, intervalOfPairs);
         }
       }
+      if (arg2.isEmptyList()) {
+        // no interval contains the value
+        return S.False;
+      }
 
       if (arg2.isList() || arg2.isInterval()) {
         return Errors.printMessage(S.Between, "pair", F.List(arg2), engine);
@@ -1240,6 +1243,10 @@ public final class BooleanFunctions {
       }
       if (ast.head() == S.BooleanFunction && (ast.isAST1() || ast.isAST2())) {
         IExpr arg1 = ast.arg1();
+        if (ast.isAST2() && ast.arg2().isZero() && arg1.isInteger()) {
+          // a constant: the table has a single value
+          return F.Function(F.booleSymbol(((IInteger) arg1).isOdd()));
+        }
 
         // --- Parse: BooleanFunction("BDD" -> {-3, 0, 1, -2, 1, 3, -1, 2, 1, -1}) ---
         if (arg1.isRule()) {
@@ -1567,7 +1574,21 @@ public final class BooleanFunctions {
         }
       } else if (spec.isList()) {
         IAST list = (IAST) spec;
-        if (list.argSize() == 1) {
+        if (list.argSize() == 1 && list.arg1().isList()) {
+          // {{k1, k2, ...}}: the count is one of the numbers
+          IAST counts = (IAST) list.arg1();
+          if (!counts.forAll(c -> c.isInteger())) {
+            return F.NIL;
+          }
+          kind = SPEC_MULTI;
+          allowedCount = new boolean[n + 1];
+          for (IExpr c : counts) {
+            final int count = c.toIntDefault();
+            if (count >= 0 && count <= n) {
+              allowedCount[count] = true;
+            }
+          }
+        } else if (list.argSize() == 1) {
           kind = SPEC_EXACT;
           kValue = list.arg1().toMachineInt();
         } else if (list.argSize() == 2 || list.argSize() == 3) {
@@ -1895,9 +1916,11 @@ public final class BooleanFunctions {
             long k = 0L;
             for (int j = 1; j <= row.argSize(); j++) {
               k <<= 1;
-              if (row.get(j).isTrue() || row.get(j).equals(F.C1)) {
+              IExpr value = row.get(j);
+              if (value.isTrue() || value.isInteger() && ((IInteger) value).isOdd()) {
+                // a number counts modulo 2
                 k |= 1L;
-              } else if (!row.get(j).isFalse() && !row.get(j).equals(F.C0)) {
+              } else if (!value.isFalse() && !value.isInteger()) {
                 return printInvalidSpecification(ast, engine);
               }
             }
@@ -1909,7 +1932,7 @@ public final class BooleanFunctions {
       } else if (arg1.isInteger()) {
         // Single integer k
         long k = arg1.toLongDefault();
-        if (k < 0L) {
+        if (k == Long.MIN_VALUE || k < 0L && n >= 62) {
           return F.NIL;
         }
         if (n < 62) {
@@ -1924,7 +1947,7 @@ public final class BooleanFunctions {
           IExpr kExpr = kList.get(i);
           if (kExpr.isInteger()) {
             long k = kExpr.toLongDefault();
-            if (k < 0L) {
+            if (k == Long.MIN_VALUE || k < 0L && n >= 62) {
               return F.NIL;
             }
             if (n < 62) {
@@ -3886,12 +3909,20 @@ public final class BooleanFunctions {
           return F.binaryAST2(comparatorHead, ast.arg1(), head.first());
         }
       }
+      if ((comparatorHead == S.Equal || comparatorHead == S.Unequal)
+          && ast.head().isAST(operatorHead, 2)) {
+        // all of the arguments and the value
+        IASTAppendable comparison = F.ast(comparatorHead, ast.argSize() + 1);
+        comparison.appendArgs(ast);
+        comparison.append(ast.head().first());
+        return comparison;
+      }
       return F.NIL;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_0_1_0;
+      return comparatorHead == S.Equal || comparatorHead == S.Unequal ? null : ARGS_0_1_0;
     }
 
     @Override

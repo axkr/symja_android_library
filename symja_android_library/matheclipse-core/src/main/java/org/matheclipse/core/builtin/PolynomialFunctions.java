@@ -574,6 +574,10 @@ public class PolynomialFunctions {
 
       IExpr arg2 = ast.arg2();
       if (arg2.isNumber()) {
+        if (ast.isAST3() && !ast.arg3().isRuleAST() && !ast.arg3().isNumber()) {
+          // a power with a symbolic exponent isn't in the expression
+          return F.C0;
+        }
         // x^0 evaluates to 1, which is no variable, and I is a number too
         return Errors.printMessage(S.Coefficient, "ivar", F.list(arg2), engine);
       }
@@ -855,11 +859,9 @@ public class PolynomialFunctions {
       } else if (argSize >= 2) {
         varList = F.list(ast.arg2());
       } else {
-        // CoefficientArrays[polys] => use Variables[polys]
-        varList = (IAST) engine.evaluate(F.Variables(arg1));
-        if (!varList.isList()) {
-          varList = F.List();
-        }
+        // the variables of the polynomials lhs-rhs: an equation has none
+        final IExpr variables = engine.evaluate(F.Variables(polyList));
+        varList = variables.isList() ? (IAST) variables : F.List();
       }
 
       if (argSize >= 2) {
@@ -2233,7 +2235,10 @@ public class PolynomialFunctions {
 
         long n = poly.degree();
         IExpr result = F.NIL;
-        if (n >= 2L && n <= 5L) {
+        if (n == 0L && !poly.isZERO()) {
+          // c^(2*n-2) with n == 0
+          result = F.Power(expr, F.CN2);
+        } else if (n >= 2L && n <= 5L) {
           IAST coefficientList = poly.coefficientList();
           IASTAppendable rules = F.mapList(coefficientList, (arg, i) -> F.Rule(vars[i - 1], arg));
           switch ((int) n) {

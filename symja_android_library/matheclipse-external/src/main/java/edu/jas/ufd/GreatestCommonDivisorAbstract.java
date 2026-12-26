@@ -6,6 +6,7 @@ package edu.jas.ufd;
 
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -994,12 +995,20 @@ public abstract class GreatestCommonDivisorAbstract<C extends GcdRingElem<C>>
       return pf;
     }
     GenPolynomial<C> a = A;
+    // collected from the highest power down to the polynomial part and turned around at the end:
+    // inserting at the front is quadratic in e
     for (int j = e; j > 0; j--) {
+      checkInterrupted("partial fraction decomposition interrupted");
+      if (a.isZERO()) {
+        pf.add(a);
+        continue;
+      }
       GenPolynomial<C>[] qr = PolyUtil.<C>basePseudoQuotientRemainder(a, P);
       a = qr[0];
-      pf.add(0, qr[1]);
+      pf.add(qr[1]);
     }
-    pf.add(0, a);
+    pf.add(a);
+    Collections.reverse(pf);
     return pf;
   }
 

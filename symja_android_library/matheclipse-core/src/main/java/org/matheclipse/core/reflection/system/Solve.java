@@ -5449,7 +5449,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   private static boolean isInverseFunctionWithRange(IExpr expr) {
     return expr.isAST1() && expr.isFunctionID(ID.ArcSin, ID.ArcCos, ID.ArcTan, ID.ArcCot,
         ID.ArcSec, ID.ArcCsc, ID.ArcSinh, ID.ArcCosh, ID.ArcTanh, ID.ArcCoth, ID.ArcSech,
-        ID.ArcCsch, ID.Log);
+        ID.ArcCsch, ID.ArcSinDegrees, ID.ArcCosDegrees, ID.ArcTanDegrees, ID.ArcCotDegrees,
+        ID.ArcSecDegrees, ID.ArcCscDegrees, ID.Log);
   }
 
   /** Test if the numeric <code>value</code> leaves a residual clearly not 0 in the equation. */
@@ -8075,6 +8076,23 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     if (ast.argSize() < 2 || argSize == 1) {
       return evaluateSolve(ast, argSize, options, engine, originalAST);
     }
+    if (argSize >= 3 && (ast.arg2().isVariable() || ast.arg2().isNonEmptyList()
+        && ((IAST) ast.arg2()).forAll(v -> v.isVariable()))) {
+      final IExpr sign = signOfDomain(ast.arg3(), ast.arg2());
+      if (sign.isPresent()) {
+        // the integers of one sign
+        final IExpr system =
+            ast.arg1().isList() ? ((IAST) ast.arg1()).apply(S.And) : ast.arg1();
+        return engine.evaluate(
+            originalAST.setAtCopy(1, F.And(system, sign)).setAtCopy(3, S.Integers));
+      }
+    }
+    if (argSize == 2 || argSize == 3 && ast.arg3() == S.Reals) {
+      final IExpr absolute = solveInAbs(ast, options, originalAST, engine);
+      if (absolute.isPresent()) {
+        return absolute;
+      }
+    }
     if (!ast.arg1().isFree(Solve::isSeriesEquation, true)) {
       // two power series are equal if their coefficients are
       final IExpr coefficients = engine.evaluate(F.unaryAST1(S.LogicalExpand,
@@ -8092,6 +8110,86 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
     return DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
         () -> evaluateSolve(ast, argSize, options, engine, originalAST));
+  }
+
+  /** The condition which <code>domain</code> adds to an integer <code>x</code>. */
+  private static @AllowNIL IExpr signOfDomain(IExpr domain, IExpr x) {
+    if (x.isList()) {
+      return signOfDomain(domain, x.first()).isNIL() ? F.NIL
+          : ((IAST) x).map(variable -> signOfDomain(domain, variable)).apply(S.And);
+    }
+    if (domain == S.PositiveIntegers) {
+      return F.Greater(x, F.C0);
+    }
+    if (domain == S.NonNegativeIntegers) {
+      return F.GreaterEqual(x, F.C0);
+    }
+    if (domain == S.NegativeIntegers) {
+      return F.Less(x, F.C0);
+    }
+    return F.NIL;
+  }
+
+  /**
+   * Solve a polynomial equation of degree 2 or more in <code>Abs(u)</code> for the absolute value
+   * first: only its real roots which aren't negative are values of <code>Abs(u)</code>.
+   */
+  private static @AllowNIL IExpr solveInAbs(IAST ast, IExpr[] options, IAST originalAST,
+      EvalEngine engine) {
+    final IExpr x = ast.arg2();
+    IExpr equation = ast.arg1();
+    if (equation.isList1()) {
+      equation = equation.first();
+    }
+    if (!x.isSymbol() || !equation.isAST(S.Equal, 3)) {
+      return F.NIL;
+    }
+    final IExpr[] absolute = new IExpr[1];
+    final ISymbol t = F.Dummy("t");
+    final IExpr inAbs = F.subst(equation, e -> {
+      if (e.isAST(S.Abs, 2) && !e.isFree(x, true)
+          && (absolute[0] == null || absolute[0].equals(e))) {
+        absolute[0] = e;
+        return t;
+      }
+      return F.NIL;
+    });
+    if (absolute[0] == null || !inAbs.isFree(x, true)) {
+      return F.NIL;
+    }
+    final IExpr polynomial = engine.evaluate(F.Subtract(inAbs.first(), inAbs.second()));
+    if (!polynomial.isPolynomial(t) || !polynomial.isFree(IExpr::isInexactNumber, true)
+        || !VariablesSet.getAlgebraicVariables(polynomial).equals(F.list(t))
+        || engine.evaluate(F.Exponent(polynomial, t)).toIntDefault() < 2) {
+      return F.NIL;
+    }
+    final IExpr roots = engine.evaluate(F.Solve(F.Equal(polynomial, F.C0), t, S.Reals));
+    if (!roots.isList()) {
+      return F.NIL;
+    }
+    final TreeSet<IExpr> solutions = new TreeSet<IExpr>();
+    for (IExpr root : (IAST) roots) {
+      if (!root.isList1() || !root.first().isRuleAST()) {
+        return F.NIL;
+      }
+      final IExpr value = root.first().second();
+      if (engine.evalTrue(F.Less(value, F.C0))) {
+        continue;
+      }
+      final IExpr solution =
+          engine.evaluate(originalAST.setAtCopy(1, F.Equal(absolute[0], value)));
+      if (!solution.isListOfLists() && !solution.isEmptyList()) {
+        return F.NIL;
+      }
+      for (IExpr rules : (IAST) solution) {
+        solutions.add(rules);
+      }
+    }
+    final IAST result = F.List(solutions.toArray(new IExpr[0]));
+    // every root has up to maxRoots solutions of its own
+    final int maxRoots =
+        SolveOptions.of(SolveOptions.SOLVE_KEYS, options).maxRoots().toIntDefault();
+    return maxRoots >= 1 && maxRoots < result.argSize() ? result.subList(1, maxRoots + 1) : result;
   }
 
   private static boolean isSeriesEquation(IExpr x) {

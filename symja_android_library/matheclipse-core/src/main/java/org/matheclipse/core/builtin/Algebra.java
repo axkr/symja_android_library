@@ -8069,6 +8069,11 @@ public class Algebra {
           return F.NIL;
         }
         if (!modulus.isZero()) {
+          if (arg1.isPower() && arg1.base().isPlus() && arg1.exponent().isInteger()
+              && arg1.exponent().isPositive()) {
+            // the power of a sum isn't expanded
+            return F.Power(ast.setAtCopy(1, arg1.base()), arg1.exponent());
+          }
           return arg1.isRational() ? residue((IRational) arg1, modulus, S.Together, engine)
               : togetherModulus(S.Together, arg1, modulus, engine);
         }
@@ -8579,6 +8584,38 @@ public class Algebra {
       return expr;
     }
 
+    /** A relation or a logical function: it has no variables of a polynomial. */
+    private static boolean isStatement(IExpr expr) {
+      return expr.isAST() && (expr.isRelationalBinary() || expr.isAnd() || expr.isOr()
+          || expr.isNot() || expr.isAST(S.Unequal) || expr.isAST(S.Inequality));
+    }
+
+    /**
+     * Collect the elements of the nested lists of <code>expr</code> which are no polynomials: a
+     * string or an association stands for itself, a statement has no variables.
+     *
+     * @return <code>true</code> if there is no such element
+     */
+    private static boolean collectAtoms(IExpr expr, java.util.Set<IExpr> set,
+        IASTAppendable polynomials) {
+      if (expr.isList()) {
+        boolean onlyPolynomials = true;
+        for (IExpr element : (IAST) expr) {
+          onlyPolynomials &= collectAtoms(element, set, polynomials);
+        }
+        return onlyPolynomials;
+      }
+      if (expr.isString() || expr.isAssociation()) {
+        set.add(expr);
+        return false;
+      }
+      if (isStatement(expr)) {
+        return false;
+      }
+      polynomials.append(expr);
+      return true;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
@@ -8592,6 +8629,16 @@ public class Algebra {
           arg1 = reduced(arg1, (IInteger) modulus, engine);
         } else if (!modulus.isZero()) {
           return F.NIL;
+        }
+      }
+      if (arg1.isList() || arg1.isString() || arg1.isAssociation() || isStatement(arg1)) {
+        final java.util.TreeSet<IExpr> set = new java.util.TreeSet<IExpr>();
+        IASTAppendable polynomials = F.ListAlloc();
+        if (!collectAtoms(arg1, set, polynomials)) {
+          for (IExpr variable : (IAST) engine.evaluate(F.Variables(polynomials))) {
+            set.add(variable);
+          }
+          return F.List(set.toArray(new IExpr[0]));
         }
       }
       IAST variables = VariablesSet.getAlgebraicVariables(arg1);

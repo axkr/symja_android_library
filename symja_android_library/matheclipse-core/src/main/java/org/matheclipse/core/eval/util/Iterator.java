@@ -1213,6 +1213,12 @@ public class Iterator {
           upperLimit = evalEngine.evalWithoutNumericReset(list.arg3());
           step = evalEngine.evalWithoutNumericReset(list.arg4());
           step = nonZeroStep(list, lowerLimit, upperLimit, step);
+          if ((step.isInfinity() || step.isNegativeInfinity()) && lowerLimit.isReal()
+              && upperLimit.isReal()) {
+            // there are Floor((upperLimit-lowerLimit)/step)+1 values: only the first one
+            upperLimit = lowerLimit;
+            step = F.C1;
+          }
           variable = iteratorSymbol(list.arg1());
           break;
         default:

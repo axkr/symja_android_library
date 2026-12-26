@@ -54,9 +54,9 @@ public class NNumberConversionTest extends ExprEvaluatorTestCase {
         "x+w(v(0.25),3.0)");
     check("N({w(v(5/8))}, 20)", //
         "{w(v(0.625))}");
-    // held arguments stay
+    // the numbers of a held expression are converted, its calls stay
     check("N(Hold(1/4), 20)", //
-        "Hold(1/4)");
+        "Hold(0.25*1)");
     // the calls of unknowns in a solution keep their arguments
     check("Solve(z == 0.25*w(1/3) + v(k + 1), z)", //
         "{{z->v(1+k)+0.25*w(1/3)}}");

@@ -160,8 +160,57 @@ public class Product extends ListFunctions.Table implements ProductRules {
       return preevaledProduct;
     }
     arg1 = preevaledProduct.arg1();
-    return evaluateProduct(preevaledProduct, arg1, false, engine);
+    final IExpr result = evaluateProduct(preevaledProduct, arg1, false, engine);
+    if (result.isNIL() && isVanishing(preevaledProduct, engine)) {
+      return F.C0;
+    }
+    return result;
   }
+
+  /** Whether <code>factor</code> has a limit of absolute value less than <code>1</code>. */
+  private static boolean isLimitBelowOne(IExpr factor, IExpr k, EvalEngine engine) {
+    final IExpr limit = factor.isFree(k, true) ? factor
+        : engine.evalQuiet(F.Limit(factor, F.Rule(k, F.CInfinity)));
+    return limit.isNumericFunction(true) && engine.evalTrue(F.Less(F.Abs(limit), F.C1));
+  }
+
+  /**
+   * Whether the factors of an infinite product <code>Product(f, {k, a, Infinity})</code> have a
+   * limit of absolute value less than <code>1</code>: then the partial products tend to
+   * <code>0</code>. The value is the one for general values of the parameters of <code>f</code>.
+   */
+  private static boolean isVanishing(IAST ast, EvalEngine engine) {
+    if (!ast.isAST2() || !ast.arg2().isAST(S.List, 4) || !ast.arg2().first().isSymbol()
+        || !ast.arg2().second().isInteger() || !ast.arg2().last().isInfinity()) {
+      return false;
+    }
+    final IExpr k = ast.arg2().first();
+    final IExpr factor = ast.arg1();
+    if (!isLimitBelowOne(factor, k, engine)) {
+      return false;
+    }
+    // a factor with a pole on the range has no product
+    final IInteger from = (IInteger) ast.arg2().second();
+    final IExpr denominator = engine.evalQuiet(F.Denominator(F.Together(factor)));
+    for (IInteger zero : Sum.integerZeros(denominator, k, engine)) {
+      if (!zero.isLT(from)) {
+        return false;
+      }
+    }
+    // the poles of a factor which is no rational function, like 1/(2^k-8), are near the start
+    final int indices = denominator.isPolynomial(F.list(k)) ? 1 : POLE_TEST_INDICES;
+    for (int i = 0; i < indices; i++) {
+      engine.checkTimeLimit();
+      final IExpr value = engine.evalQuiet(F.subst(factor, k, from.add(F.ZZ(i))));
+      if (!value.isIndeterminateFree() || value.isDirectedInfinity()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The number of indices at which a factor which is no rational function is tested for a pole. */
+  private static final int POLE_TEST_INDICES = 32;
 
   /**
    * Evaluate the arguments of the product with dummies for the symbols of the factor. If the values

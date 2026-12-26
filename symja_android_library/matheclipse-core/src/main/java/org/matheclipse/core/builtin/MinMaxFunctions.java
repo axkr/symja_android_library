@@ -241,6 +241,11 @@ public class MinMaxFunctions {
 
       IAST variables = arg2.isList() ? (IAST) arg2 : F.List(arg2);
 
+      if (isNowhereFinite(function)
+          || function.isList() && ((IAST) function).exists(x -> isNowhereFinite(x))) {
+        return S.False;
+      }
+
       // 1. Calculate the set of discontinuities for the function(s)
       // We delegate this to the registered FunctionDiscontinuities evaluator
       IAST discontQuery = F.ternaryAST3(S.FunctionDiscontinuities, function, variables, domain);
@@ -281,6 +286,14 @@ public class MinMaxFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_3;
+    }
+
+    /** Whether the function has no finite value; one which only has an infinite bound may have. */
+    private static boolean isNowhereFinite(IExpr function) {
+      return function.isDirectedInfinity() || function.isIndeterminate()
+          // t+Infinity
+          || (function.isPlus() || function.isTimes())
+              && ((IAST) function).exists(x -> isNowhereFinite(x));
     }
 
     /**

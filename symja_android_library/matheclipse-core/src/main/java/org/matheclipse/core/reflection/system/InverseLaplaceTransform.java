@@ -148,6 +148,10 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
       return result;
     }
 
+    if (s.isNumber() && f.isFree(IExpr::isInexactNumber, true) && t.isVariable()) {
+      // there is no transform variable: a constant
+      return F.Times(f, F.DiracDelta(t));
+    }
     if (!s.isSymbol()) {
       return F.NIL;
     }

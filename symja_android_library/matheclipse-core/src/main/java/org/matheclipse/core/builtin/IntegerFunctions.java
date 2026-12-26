@@ -1956,6 +1956,9 @@ public class IntegerFunctions {
     }
 
     private static IExpr mod(IExpr m, IExpr n, EvalEngine engine) {
+      if (n.isInfinity() && m.isNumericFunction(true) && m.isRealResult()) {
+        return m;
+      }
       if (m.isInteger() && n.isInteger()) {
         final IInteger i0 = (IInteger) m;
         final IInteger i1 = (IInteger) n;
@@ -2812,6 +2815,9 @@ public class IntegerFunctions {
       }
       if (m.isRealResult() && n.isRealResult() && d.isRealResult() && m.isNumericFunction(true)
           && n.isNumericFunction(true) && d.isNumericFunction(true)) {
+        return quotient(engine.evaluate(F.Subtract(m, d)), n);
+      }
+      if (m.isNumericFunction(true) && n.isNumericFunction(true) && d.isNumericFunction(true)) {
         return quotient(engine.evaluate(F.Subtract(m, d)), n);
       }
       return F.NIL;

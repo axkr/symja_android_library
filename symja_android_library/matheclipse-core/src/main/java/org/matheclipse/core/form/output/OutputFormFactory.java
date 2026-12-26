@@ -2271,6 +2271,18 @@ public class OutputFormFactory {
       } else if (o.isAST(S.Association, 1)) {
         buf.append("<||>");
         return;
+      } else if (o.isAST(S.Association) && ((IAST) o).forAll(x -> x.isRuleAST())) {
+        // an association whose rules aren't evaluated
+        append(buf, "<|");
+        final IAST rules = (IAST) o;
+        for (int i = 1; i < rules.size(); i++) {
+          if (i > 1) {
+            append(buf, ",");
+          }
+          convert(buf, rules.get(i), Integer.MIN_VALUE, false);
+        }
+        append(buf, "|>");
+        return;
       }
 
       IExpr header = list.head();

@@ -9,6 +9,8 @@ import static org.matheclipse.core.expression.F.Times;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Predicate;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.ListFunctions;
@@ -1062,6 +1064,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (enumerated.isPresent()) {
         return enumerated;
       }
+      IExpr delta = deltaSeries(ast, engine);
+      if (delta.isPresent()) {
+        return delta;
+      }
     }
     // the summand of a sum with numeric bounds is evaluated term by term - a Throw or Sow in it
     // happens for each term - a symbolic sum evaluates it once with symbolic iterator variables
@@ -1143,8 +1149,110 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (byTerms.isPresent()) {
         return byTerms;
       }
+      final IExpr shifted = shiftedSeries(preevaledSum, engine);
+      if (shifted.isPresent()) {
+        return shifted;
+      }
     }
     return result;
+  }
+
+  /**
+   * An infinite sum over <code>KroneckerDelta(a*k+b)</code>, <code>KroneckerDelta(k,j)</code> or
+   * <code>DiscreteDelta(a*k+b)</code> with numbers <code>a, b, j</code>, or with another polynomial in
+   * <code>k</code>: the sum of the values of the other factors at the integers where the argument of
+   * the delta is <code>0</code>.
+   *
+   * @return {@link F#NIL} for other sums
+   */
+  private static @AllowNIL IExpr deltaSeries(IAST ast, EvalEngine engine) {
+    if (!ast.isAST2() || !ast.arg2().isAST(S.List, 4) || !ast.arg2().first().isSymbol()) {
+      return F.NIL;
+    }
+    final IExpr k = ast.arg2().first();
+    final IExpr from = ast.arg2().second();
+    final IExpr to = ast.arg2().last();
+    if (!to.isInfinity() || !(from.isInteger() || from.isNegativeInfinity())) {
+      return F.NIL;
+    }
+    final IAST factors = ast.arg1().isTimes() ? (IAST) ast.arg1() : F.Times(ast.arg1());
+    final int position = factors.indexOf(x -> isPolynomialDelta(x, k));
+    if (position <= 0) {
+      return F.NIL;
+    }
+    final IAST delta = (IAST) factors.get(position);
+    final IExpr argument =
+        engine.evaluate(delta.isAST1() ? delta.arg1() : F.Subtract(delta.arg1(), delta.arg2()));
+    final IExpr coefficients = engine.evaluate(F.CoefficientList(argument, k));
+    if (!coefficients.isList() || coefficients.argSize() < 2
+        || !((IAST) coefficients).forAll(x -> x.isRational())) {
+      return F.NIL;
+    }
+    final IExpr others = factors.removeAtCopy(position).oneIdentity1();
+    final IASTAppendable result = F.PlusAlloc(4);
+    for (IInteger zero : integerZeros(argument, k, engine)) {
+      if (!from.isInteger() || !zero.isLT((IInteger) from)) {
+        result.append(F.subst(others, k, zero));
+      }
+    }
+    return result.oneIdentity0();
+  }
+
+  /**
+   * The different integers <code>k</code> at which <code>polynomial</code> is <code>0</code> for all
+   * values of its other variables: the zeros of its linear factors.
+   */
+  static Set<IInteger> integerZeros(IExpr polynomial, IExpr k, EvalEngine engine) {
+    final Set<IInteger> zeros = new TreeSet<IInteger>();
+    final IExpr factors = engine.evaluate(F.FactorList(polynomial));
+    if (factors.isList()) {
+      for (IExpr pair : (IAST) factors) {
+        final IExpr factor = pair.first();
+        if (factor.isFree(k, true) || !factor.isPolynomial(F.list(k))) {
+          continue;
+        }
+        final IExpr coefficients = engine.evaluate(F.CoefficientList(factor, k));
+        if (coefficients.isList2()) {
+          final IExpr zero = engine
+              .evaluate(F.Negate(F.Divide(coefficients.first(), coefficients.second())));
+          if (zero.isInteger()) {
+            zeros.add((IInteger) zero);
+          }
+        }
+      }
+    }
+    return zeros;
+  }
+
+  private static boolean isPolynomialDelta(IExpr factor, IExpr k) {
+    return (factor.isAST(S.KroneckerDelta) || factor.isAST(S.DiscreteDelta, 2))
+        && (factor.argSize() == 1 || factor.argSize() == 2) && !factor.isFree(k, true)
+        && ((IAST) factor).forAll(x -> x.isPolynomial(F.list(k)));
+  }
+
+  /**
+   * The series <code>Sum(f(k), {k, a, Infinity})</code> with a lower bound <code>a</code> which is
+   * no integer or a symbol, as <code>Sum(f(k+a), {k, 0, Infinity})</code>.
+   *
+   * @return {@link F#NIL} if this series has no closed form
+   */
+  private static @AllowNIL IExpr shiftedSeries(IAST ast, EvalEngine engine) {
+    if (!ast.isAST2() || !ast.arg2().isAST(S.List, 4) || !ast.arg2().first().isSymbol()
+        || !ast.arg2().last().isInfinity()) {
+      return F.NIL;
+    }
+    final IExpr k = ast.arg2().first();
+    final IExpr from = ast.arg2().second();
+    if (from.isInteger() || from.isDirectedInfinity() || from.isInexactNumber()
+        || !from.isFree(k, true)) {
+      return F.NIL;
+    }
+    final IExpr summand = engine.evaluate(F.ExpandAll(F.subst(ast.arg1(), k, F.Plus(k, from))));
+    final IExpr sum =
+        engine.evalQuiet(F.Sum(summand, F.List(k, F.C0, F.CInfinity)));
+    return sum.isFree(S.Sum, true) && sum.isIndeterminateFree() && !sum.isDirectedInfinity()
+        ? engine.evaluate(F.Simplify(sum))
+        : F.NIL;
   }
 
   /**

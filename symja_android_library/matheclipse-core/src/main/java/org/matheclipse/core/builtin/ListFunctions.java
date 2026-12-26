@@ -10908,10 +10908,26 @@ public final class ListFunctions {
         // the summation method doesn't change the exact or machine sums
         return engine.evaluate(ast.most());
       }
+      if (ast.argSize() >= 2 && isEmptyOptions(ast.last())) {
+        return engine.evaluate(ast.most());
+      }
       if (ast.argSize() == 3) {
         // only a Method option may follow the level specification
         // `1` called with `2` arguments; `3` or `4` arguments are expected.
         return Errors.printMessage(S.Total, "argt", F.List(S.Total, F.C3, F.C1, F.C2), engine);
+      }
+
+      if (ast.isAST2() && ast.arg1().isList() && ast.arg2().isList1()
+          && ast.arg2().first().isInteger()) {
+        // {n}, a single level
+        if (ast.arg1().argSize() == 0) {
+          return F.C0;
+        }
+        final int single = ast.arg2().first().toIntDefault();
+        if (F.isPresent(single) && Math.abs(single) > listDepth(ast.arg1())) {
+          // there is no such level
+          return ast.arg1();
+        }
       }
 
       VisitorLevelSpecification level = null;
@@ -11008,6 +11024,23 @@ public final class ListFunctions {
       }
 
       return F.NIL;
+    }
+
+    /** Whether <code>options</code> is a list of options without an option. */
+    private static boolean isEmptyOptions(IExpr options) {
+      return options.isList() && ((IAST) options).forAll(x -> isEmptyOptions(x));
+    }
+
+    /** The largest number of nested lists. */
+    private static int listDepth(IExpr expr) {
+      int depth = 0;
+      if (expr.isList()) {
+        for (IExpr element : (IAST) expr) {
+          depth = Math.max(depth, listDepth(element));
+        }
+        depth++;
+      }
+      return depth;
     }
 
     /**

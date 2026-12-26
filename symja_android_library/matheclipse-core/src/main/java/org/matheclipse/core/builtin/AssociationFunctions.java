@@ -600,7 +600,8 @@ public class AssociationFunctions {
         boolean matched = false;
         for (int j = 1; j < b.size(); j++) {
           IAssociation assocB = (IAssociation) b.get(j);
-          if (valuesA.equals(joinValues(assocB, keysB))) {
+          if (hasKeys(assocA, keysA) && hasKeys(assocB, keysB)
+              && valuesA.equals(joinValues(assocB, keysB))) {
             matched = true;
             matchedB[j] = true;
             result.append(merge(assocA, assocB, keysA, keysB, collision, engine));
@@ -654,6 +655,11 @@ public class AssociationFunctions {
     private static IAST unwrapKeys(IExpr spec) {
       IAST list = spec.isList() ? (IAST) spec : F.list(spec);
       return list.map(k -> k.isAST(S.Key, 2) ? k.first() : k, 1);
+    }
+
+    /** A row without one of the join keys matches no other row. */
+    private static boolean hasKeys(IAssociation assoc, IAST keys) {
+      return keys.forAll(k -> assoc.isKey(k));
     }
 
     private static IAST joinValues(IAssociation assoc, IAST keys) {

@@ -241,7 +241,7 @@ public class DTest extends ExprEvaluatorTestCase {
     check("D(Piecewise({{x^2, x < 0}, {x, x > 0}}),x)", //
         "Piecewise({{2*x,x<0},{1,x>0}},Indeterminate)");
     check("D(Piecewise({{(x^2 - 1)/(x - 1), x != 1}},2),x)", //
-        "Piecewise({{(2*x)/(-1+x)+(1-x^2)/(1-x)^2,x!=1}},Indeterminate)");
+        "Piecewise({{(2*x)/(-1+x)+(1-x^2)/(1-x)^2,x!=1}},1)");
 
     // TODO simplify result to 1
     check("D(Piecewise({{(x^2 - 1)/(x - 1), x < 1 || x > 1}},2),x)", //
@@ -756,7 +756,7 @@ public class DTest extends ExprEvaluatorTestCase {
             + "4+x)*(5+x)+(2+x)*(3+x)*(4+x)*(5+x)");
     // the default value holds for x<0
     check("D(Piecewise({{x^2,x>0}},x),x)", //
-        "Piecewise({{2*x,x>0},{1,x<0}},Indeterminate)");
+        "Piecewise({{1,x<0},{2*x,x>0}},Indeterminate)");
   }
 
   @Test

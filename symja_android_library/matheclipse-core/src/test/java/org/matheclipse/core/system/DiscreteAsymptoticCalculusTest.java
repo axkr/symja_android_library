@@ -108,13 +108,13 @@ public class DiscreteAsymptoticCalculusTest extends ExprEvaluatorTestCase {
   @Test
   public void testDerivativePiecewise() {
     check("D(Piecewise({{x^3, -1 <= x <= 2}}, 5*x), x)", //
-        "Piecewise({{3*x^2,x>-1&&x<2},{5,x<-1||x>2}},Indeterminate)");
+        "Piecewise({{5,x<-1},{3*x^2,-1<x<2},{5,x>2}},Indeterminate)");
     check("D(Piecewise({{x, x > 3}, {x^2, x > 1}}, 2), x)", //
-        "Piecewise({{1,x>3},{2*x,x>1&&x<3},{0,x<1}},Indeterminate)");
+        "Piecewise({{0,x<1},{2*x,1<x<3},{1,x>3}},Indeterminate)");
     check("D(Max(2*x, 3 - x), x)", //
         "Piecewise({{-1,x<1},{2,x>1}},Indeterminate)");
     check("D(Min(x^2, 4), x)", //
-        "Piecewise({{0,x<-2||x>2},{2*x,x>-2&&x<2}},Indeterminate)");
+        "Piecewise({{0,x<-2},{2*x,-2<x<2},{0,x>2}},Indeterminate)");
     check("D(If(s > 2, 4, 7), y)", //
         "0");
   }

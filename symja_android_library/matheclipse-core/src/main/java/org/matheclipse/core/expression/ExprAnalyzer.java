@@ -538,7 +538,10 @@ public class ExprAnalyzer implements Comparable<ExprAnalyzer> {
     IASTAppendable inverseFunction =
         InverseFunction.getUnaryInverseFunction(functionToInvert, true);
     if (inverseFunction.isPresent()) {
-      if (!Errors.allowInverseFunctions(S.InverseFunction, fEngine)) {
+      // the inverse of an inverse function has no other values which may be lost
+      if (!functionToInvert.isFunctionID(ID.ArcSinDegrees, ID.ArcCosDegrees, ID.ArcTanDegrees,
+          ID.ArcCotDegrees, ID.ArcSecDegrees, ID.ArcCscDegrees)
+          && !Errors.allowInverseFunctions(S.InverseFunction, fEngine)) {
         return F.NIL;
       }
       // rewrite fNumer

@@ -1,5 +1,6 @@
 package org.matheclipse.graphtheory.reflection;
 
+import org.matheclipse.core.basic.Config;
 import org.jgrapht.Graph;
 import org.jgrapht.graph.DefaultDirectedGraph;
 import org.jgrapht.graph.DefaultUndirectedGraph;
@@ -41,6 +42,9 @@ public class AdjacencyGraph extends AbstractFunctionEvaluator {
       if (!ast.get(i).isRuleAST()) {
         return F.NIL;
       }
+    }
+    if (positional == 1 && arg1.isEmptyList()) {
+      return F.Graph(F.CEmptyList, F.CEmptyList);
     }
     int[] dimension = positional == 2 ? ast.arg2().isMatrix() : arg1.isMatrix();
     if (dimension == null || dimension[0] != dimension[1]) {
@@ -124,6 +128,24 @@ public class AdjacencyGraph extends AbstractFunctionEvaluator {
       directed = !isSymmetric;
     }
 
+    if (hasParallelEdges(matrix, rows)) {
+      IASTAppendable edges = F.ListAlloc(rows);
+      for (int i = 1; i <= rows; i++) {
+        for (int j = directed ? 1 : i; j <= rows; j++) {
+          int count = matrix.getIndex(i, j).toIntDefault();
+          if (count < 0 || edges.argSize() + (long) count > Config.MAX_AST_SIZE) {
+            return F.NIL;
+          }
+          IExpr edge = directed ? F.DirectedEdge(vertices.get(i), vertices.get(j))
+              : F.UndirectedEdge(vertices.get(i), vertices.get(j));
+          for (int k = 0; k < count; k++) {
+            edges.append(edge);
+          }
+        }
+      }
+      return F.Graph(vertices, edges);
+    }
+
     // Use JGraphT directly to construct the graph data
     Graph<IExpr, IExprEdge> graph;
     if (directed) {
@@ -169,6 +191,21 @@ public class AdjacencyGraph extends AbstractFunctionEvaluator {
     }
 
     return GraphExpr.newInstance(graph, true);
+  }
+
+  /** Whether an entry of the matrix is an integer greater than 1, the number of edges. */
+  private static boolean hasParallelEdges(ITensorAccess matrix, int rows) {
+    boolean parallel = false;
+    for (int i = 1; i <= rows; i++) {
+      for (int j = 1; j <= rows; j++) {
+        int count = matrix.getIndex(i, j).toIntDefault();
+        if (count < 0) {
+          return false;
+        }
+        parallel |= count > 1;
+      }
+    }
+    return parallel;
   }
 
   @Override

@@ -722,7 +722,7 @@ public class CombinatoricTestCase extends ExprEvaluatorTestCase {
     check("FiniteGroupCount(2048)", "FiniteGroupCount(2048)");
     check("FiniteGroupCount(5000)", "FiniteGroupCount(5000)");
 
-    check("FiniteGroupCount(0)", "FiniteGroupCount(0)");
+    check("FiniteGroupCount(0)", "0");
     check("FiniteGroupCount(-5)", "FiniteGroupCount(-5)");
     check("FiniteGroupCount(x)", "FiniteGroupCount(x)");
     check("FiniteGroupCount(8.0)", "FiniteGroupCount(8.0)");

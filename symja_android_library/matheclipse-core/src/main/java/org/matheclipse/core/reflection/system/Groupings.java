@@ -1,10 +1,17 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -23,42 +30,200 @@ public class Groupings extends AbstractFunctionEvaluator {
 
   public Groupings() {}
 
-  @Override
-  public IExpr evaluate(IAST ast, EvalEngine engine) {
-    IExpr arg1 = ast.arg1();
-    IExpr arg2 = ast.arg2();
-    int k = arg2.toMachineInt();
-    IExpr head = (ast.size() > 3) ? ast.arg3() : F.List;
+  /** A head with its number of arguments. */
+  private static final class Arity {
+    final IExpr head;
+    final int k;
 
-    if (k < 2) {
-      return F.NIL;
+    Arity(IExpr head, int k) {
+      this.head = head;
+      this.k = k;
+    }
+  }
+
+  /**
+   * The trees over the leaves with the inner nodes of several arities, or with nodes of a single
+   * argument. A node with a single argument is put around every tree once.
+   */
+  private static final class MixedGroupings {
+    final IAST leaves;
+    final List<Arity> unary = new ArrayList<>();
+    final List<Arity> branching = new ArrayList<>();
+    final Map<Long, List<IExpr>> trees = new HashMap<>();
+    final EvalEngine engine;
+
+    MixedGroupings(IAST leaves, List<Arity> arities, EvalEngine engine) {
+      this.leaves = leaves;
+      this.engine = engine;
+      for (Arity arity : arities) {
+        (arity.k == 1 ? unary : branching).add(arity);
+      }
+      // the nodes with the most arguments first
+      branching.sort((x, y) -> Integer.compare(y.k, x.k));
     }
 
-    IASTAppendable leafList;
+    /** The trees over the <code>length</code> leaves from the position <code>start</code>. */
+    List<IExpr> trees(int start, int length) {
+      final long key = ((long) start << 32) | length;
+      List<IExpr> result = trees.get(key);
+      if (result != null) {
+        return result;
+      }
+      result = new ArrayList<>();
+      if (length == 1) {
+        appendWithUnary(result, leaves.get(start));
+      } else {
+        for (Arity arity : branching) {
+          if (arity.k <= length) {
+            for (IAST arguments : forests(start, length, arity.k)) {
+              appendWithUnary(result, arguments.setAtCopy(0, arity.head));
+            }
+          }
+        }
+      }
+      trees.put(key, result);
+      return result;
+    }
+
+    private void appendWithUnary(List<IExpr> result, IExpr tree) {
+      result.add(tree);
+      for (Arity arity : unary) {
+        result.add(F.unaryAST1(arity.head, tree));
+      }
+      checkSize(result.size());
+    }
+
+    private void checkSize(long size) {
+      engine.checkTimeLimit();
+      if (size > Config.MAX_AST_SIZE) {
+        throw new ASTElementLimitExceeded(size);
+      }
+    }
+
+    /** The lists of <code>count</code> trees over the leaves from <code>start</code>. */
+    private List<IAST> forests(int start, int length, int count) {
+      List<IAST> result = new ArrayList<>();
+      if (count == 1) {
+        for (IExpr tree : trees(start, length)) {
+          result.add(F.list(tree));
+        }
+        return result;
+      }
+      int small = 1;
+      int big = length - (count - 1);
+      while (small <= big) {
+        List<IAST> first = split(start, length, count, big);
+        List<IAST> second = small == big ? List.of() : split(start, length, count, small);
+        for (int i = 0; i < Math.max(first.size(), second.size()); i++) {
+          if (i < first.size()) {
+            result.add(first.get(i));
+          }
+          if (i < second.size()) {
+            result.add(second.get(i));
+          }
+        }
+        checkSize(result.size());
+        small++;
+        big--;
+      }
+      return result;
+    }
+
+    /** The forests whose first tree has <code>size</code> leaves, the simplest ones first. */
+    private List<IAST> split(int start, int length, int count, int size) {
+      List<IExpr> first = trees(start, size);
+      List<IAST> rest = forests(start + size, length - size, count - 1);
+      checkSize((long) first.size() * rest.size());
+      List<IAST> result = new ArrayList<>();
+      for (int sum = 0; sum <= first.size() + rest.size() - 2; sum++) {
+        for (int i = 0; 2 * i <= sum; i++) {
+          append(result, first, rest, i, sum - i);
+          if (2 * i != sum) {
+            append(result, first, rest, sum - i, i);
+          }
+        }
+      }
+      return result;
+    }
+
+    private static void append(List<IAST> result, List<IExpr> first, List<IAST> rest, int i,
+        int j) {
+      if (i < first.size() && j < rest.size()) {
+        IASTAppendable forest = F.ListAlloc(rest.get(j).argSize() + 1);
+        forest.append(first.get(i));
+        forest.appendArgs(rest.get(j));
+        result.add(forest);
+      }
+    }
+  }
+
+  /**
+   * Append the arity <code>k</code> or <code>head -&gt; k</code>.
+   *
+   * @return <code>false</code> if <code>spec</code> has another form
+   */
+  private static boolean addArity(IExpr spec, IExpr defaultHead, List<Arity> arities) {
+    IExpr head = spec.isRuleAST() ? spec.first() : defaultHead;
+    int k = (spec.isRuleAST() ? spec.second() : spec).toIntDefault();
+    if (k < 1) {
+      return false;
+    }
+    arities.add(new Arity(head, k));
+    return true;
+  }
+
+  @Override
+  public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+    IExpr arg1 = ast.arg1();
+    IExpr arg2 = ast.arg2();
+    IExpr defaultHead = ast.isAST3() ? ast.arg3() : S.List;
+    List<Arity> arities = new ArrayList<>();
+    if (arg2.isList()) {
+      for (IExpr spec : (IAST) arg2) {
+        if (!addArity(spec, defaultHead, arities)) {
+          // Invalid list of arity specifications `1`.
+          return Errors.printMessage(S.Groupings, "arities", F.List(arg2), engine);
+        }
+      }
+    } else if (!addArity(arg2, defaultHead, arities)) {
+      if (!arg2.isNumber() && !arg2.isRuleAST()) {
+        return F.NIL;
+      }
+      // Invalid arity specification `1`.
+      return Errors.printMessage(S.Groupings, "arity", F.List(arg2), engine);
+    }
+
+    IAST leafList;
     if (arg1.isInteger()) {
       int n = arg1.toIntDefault(-1);
-      if (n < 0)
+      if (n < 0) {
         return F.NIL;
-      if (n == 0)
-        return F.CEmptyList;
-      leafList = F.ListAlloc(n);
-      for (int i = 1; i <= n; i++) {
-        leafList.append(F.ZZ(i));
       }
+      leafList = F.mapRange(1, n + 1, i -> F.ZZ(i));
     } else if (arg1.isList()) {
-      leafList = ((IAST) arg1).copyAppendable();
+      leafList = (IAST) arg1;
     } else {
       return F.NIL;
     }
-
     int n = leafList.argSize();
+    if (n == 0) {
+      return F.CEmptyList;
+    }
+    if (arities.size() != 1 || arities.get(0).k == 1) {
+      List<IExpr> trees = new MixedGroupings(leafList, arities, engine).trees(1, n);
+      IASTAppendable result = F.ListAlloc(trees.size());
+      for (IExpr tree : trees) {
+        result.append(tree);
+      }
+      return result;
+    }
 
+    final int k = arities.get(0).k;
     // Condition: (n - 1) must be divisible by (k - 1)
     if (n > 1 && (n - 1) % (k - 1) != 0) {
       return F.CEmptyList;
     }
-
-    return generateGroupings(leafList, k, head);
+    return generateGroupings(leafList, k, arities.get(0).head);
   }
 
   private IAST generateGroupings(IAST elements, int k, IExpr head) {

@@ -54,6 +54,14 @@ public class AroundFunctions {
           // the mean of the distribution, with the standard deviation as its uncertainty
           return F.binaryAST2(S.Around, F.Mean(arg1), F.StandardDeviation(arg1));
         }
+        if (arg1.isNumber() || (!arg1.isList() && arg1.isNumericFunction(true)
+            && !arg1.isDirectedInfinity())) {
+          // a value without an uncertainty
+          return arg1;
+        }
+        if (arg1.isList1() && arg1.first().isNumber()) {
+          return arg1.first();
+        }
         if (isFlatVector(arg1)) {
           return F.binaryAST2(S.Around, F.Mean(arg1), F.StandardDeviation(arg1));
         }
@@ -65,6 +73,14 @@ public class AroundFunctions {
         if (ast.arg1().isDirectedInfinity() || ast.arg1().isIndeterminate()) {
           // an uncertainty doesn't change an infinite or indeterminate value
           return ast.arg1();
+        }
+        if (ast.arg2().isAST(S.Scaled, 2)) {
+          // an uncertainty relative to the value
+          IExpr scale = ast.arg2().first();
+          IExpr size = ast.arg1().isRealResult() ? F.Abs(ast.arg1()) : ast.arg1();
+          return F.binaryAST2(S.Around, ast.arg1(),
+              scale.isList() ? ((IAST) scale).map(x -> F.Times(size, x), 1)
+                  : F.Times(size, scale));
         }
         IExpr value = numeric(ast.arg1(), engine);
         IExpr uncertainty = numeric(ast.arg2(), engine);

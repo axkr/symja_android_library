@@ -1157,6 +1157,14 @@ public final class Arithmetic {
     }
 
     @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (AroundFunctions.isAround(ast.arg1()) && ast.arg1().first().isReal()) {
+        return ast.arg1();
+      }
+      return super.evaluate(ast, engine);
+    }
+
+    @Override
     public double evalReal(final double[] stack, final int top, final int size) {
       if (size != 1) {
         throw new UnsupportedOperationException();
@@ -2332,6 +2340,12 @@ public final class Arithmetic {
 
   }
 
+  /** The least common multiple of the denominators of the parts of two complex numbers. */
+  private static IInteger commonDenominator(IComplex c0, IComplex c1) {
+    return c0.getRealPart().denominator().lcm(c0.getImaginaryPart().denominator())
+        .lcm(c1.getRealPart().denominator()).lcm(c1.getImaginaryPart().denominator());
+  }
+
   /**
    *
    *
@@ -2369,6 +2383,12 @@ public final class Arithmetic {
     public @AllowNIL IExpr e2ComArg(final IComplex c0, final IComplex c1) {
       Optional<GaussianInteger> gi0 = c0.gaussianInteger();
       Optional<GaussianInteger> gi1 = c1.gaussianInteger();
+      if (!gi0.isPresent() || !gi1.isPresent()) {
+        // Gaussian rationals are Gaussian integers over a common denominator
+        IInteger denominator = commonDenominator(c0, c1);
+        IExpr result = F.eval(F.GCD(F.Times(denominator, c0), F.Times(denominator, c1)));
+        return result.isNumber() ? F.Divide(result, denominator) : F.NIL;
+      }
 
       if (gi0.isPresent() && gi1.isPresent()) {
         GaussianInteger result = gi0.get().gcd(gi1.get());
@@ -2981,6 +3001,10 @@ public final class Arithmetic {
         return F.C0;
       }
       IExpr expr = ast.arg1();
+      if (AroundFunctions.isAround(expr) && expr.first().isNumber()) {
+        // the uncertainty is the one of the real part
+        return expr.first().isReal() ? F.C0 : expr.first().im();
+      }
       if (expr.isDirectedInfinity()) {
         IAST directedInfininty = (IAST) expr;
         if (directedInfininty.isComplexInfinity()) {
@@ -3259,6 +3283,12 @@ public final class Arithmetic {
     public @AllowNIL IExpr e2ComArg(final IComplex c0, final IComplex c1) {
       Optional<GaussianInteger> gi0 = c0.gaussianInteger();
       Optional<GaussianInteger> gi1 = c1.gaussianInteger();
+      if (!gi0.isPresent() || !gi1.isPresent()) {
+        // Gaussian rationals are Gaussian integers over a common denominator
+        IInteger denominator = commonDenominator(c0, c1);
+        IExpr result = F.eval(F.LCM(F.Times(denominator, c0), F.Times(denominator, c1)));
+        return result.isNumber() ? F.Divide(result, denominator) : F.NIL;
+      }
 
       if (gi0.isPresent() && gi1.isPresent()) {
         GaussianInteger result = gi0.get().lcm(gi1.get());
@@ -7267,6 +7297,9 @@ public final class Arithmetic {
       }
       if (expr.isNumber()) {
         return expr.re();
+      }
+      if (AroundFunctions.isAround(expr) && expr.first().isNumber()) {
+        return ((IAST) expr).setAtCopy(1, expr.first().re());
       }
       if (expr.isQuantity()) {
         return QuantityOps.mapMagnitude((IAST) expr, S.Re, EvalEngine.get());

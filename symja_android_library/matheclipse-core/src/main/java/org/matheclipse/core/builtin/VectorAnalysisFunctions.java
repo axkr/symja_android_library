@@ -161,6 +161,10 @@ public class VectorAnalysisFunctions {
           }
         }
 
+        if (ast.isAST2() && !normal.isList() && variables.argSize() == 2) {
+          // the gradient of a scalar in the plane, turned by a right angle
+          return F.list(F.Negate(F.D(normal, variables.arg2())), F.D(normal, variables.arg1()));
+        }
         if (ast.isAST3()) {
           final String metricStr = chartName(ast.arg3(), variables.argSize());
           final int numberOfVars = variables.argSize();

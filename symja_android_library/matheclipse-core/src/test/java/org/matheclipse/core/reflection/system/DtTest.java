@@ -178,7 +178,7 @@ public class DtTest {
     check("Dt(x^2+y^2==1,x)", //
         "2*x+2*y*Dt(y,x)==0");
     check("Dt(Piecewise({{x^2,x>0}},0),x)", //
-        "Piecewise({{2*x,x>0},{0,x<0}},Indeterminate)");
+        "Piecewise({{0,x<0||x==0}},2*x)");
     check("Dt(Integrate(f(t),{t,a,x}),x)", //
         "-Dt(a,x)*f(a)+f(x)");
     check("Dt(f'(x),x)", //

@@ -397,6 +397,10 @@ public final class ListOperatorFunctions {
       if (!blocks.isAST() || blocks.isAST(S.Partition)) {
         return F.NIL;
       }
+      if (level == 1 && !blocks.isList() && !blocks.isAssociation()) {
+        // the blocks keep the head of the expression, their values are in a list
+        blocks = ((IAST) blocks).setAtCopy(0, S.List);
+      }
       return F.Map(ast.arg1(), blocks, F.list(F.ZZ(level)));
     }
 

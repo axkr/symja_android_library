@@ -419,13 +419,19 @@ public final class AlgebraLogicFunctions {
           }
           IASTAppendable product = F.TimesAlloc(exponents.argSize());
           for (int i = 1; i <= exponents.argSize(); i++) {
-            product.append(F.Power(((IAST) row).get(i), exponents.get(i)));
+            if (!exponents.get(i).isZero()) {
+              // a power with the exponent 0 is the factor 1, also for a variable 0
+              product.append(F.Power(((IAST) row).get(i), exponents.get(i)));
+            }
           }
           sum.append(product.oneIdentity1());
         }
       } else {
         if (r.isNumber() && r.isNegative()) {
           return F.NIL;
+        }
+        if (r.isZero()) {
+          return F.ZZ(data.argSize());
         }
         for (IExpr x : data) {
           sum.append(F.Power(x, r));

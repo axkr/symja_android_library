@@ -123,41 +123,29 @@ public class MapPositions extends PositionsVisitor {
   }
 
   protected IAST mapAtRecursiveSpan(IAST ast, IAST span) {
-    int startPosition = Validate.checkIntType(span, 1, Integer.MIN_VALUE);
-    if (startPosition < 0) {
-      startPosition = ast.size() + startPosition;
-      if (startPosition < 0) {
-        // Cannot take positions `1` through `2` in `3`.
-        throw new ArgumentTypeException("take", F.list(span.arg1(), span.arg2(), ast));
-      }
-    } else if (startPosition > ast.size()) {
+    final int size = ast.argSize();
+    final int step = span.isAST3() && span.arg3() != S.All ? Validate.checkIntType(span, 3, Integer.MIN_VALUE) : 1;
+    final int start = span.arg1() == S.All ? 1 : Validate.checkIntType(span, 1, Integer.MIN_VALUE);
+    final int end = span.arg2() == S.All ? size : Validate.checkIntType(span, 2, Integer.MIN_VALUE);
+    final int startPosition = start < 0 ? size + 1 + start : start;
+    final int endPosition = end < 0 ? size + 1 + end : end;
+    // a span may end right before its start: 4;;3 selects no element of three
+    final boolean empty = step > 0 && endPosition == startPosition - 1;
+    if (step == 0 || (step > 0 && endPosition < startPosition - 1)
+        || (step < 0 && endPosition > startPosition + 1) || startPosition < 1 || startPosition > (empty ? size + 1 : size)
+        || endPosition < (empty ? 0 : 1) || endPosition > size) {
       // Cannot take positions `1` through `2` in `3`.
       throw new ArgumentTypeException("take", F.list(span.arg1(), span.arg2(), ast));
     }
-    int endPosition = Validate.checkIntType(span, 2, Integer.MIN_VALUE) + 1;
-    if (endPosition < 0) {
-      endPosition = ast.size() + endPosition;
-      if (endPosition < 0) {
-        // Cannot take positions `1` through `2` in `3`.
-        throw new ArgumentTypeException("take", F.list(span.arg1(), span.arg2(), ast));
-      }
-    } else if (endPosition > ast.size()) {
-      // Cannot take positions `1` through `2` in `3`.
-      throw new ArgumentTypeException("take", F.list(span.arg1(), span.arg2(), ast));
-    }
-    int step = 1;
-    if (span.isAST3()) {
-      step = Validate.checkIntType(span, 3, 0);
-    }
-
-    return mapAtRecursiveSpan(ast, startPosition, endPosition, step);
+    return mapAtRecursiveSpan(ast, startPosition, step > 0 ? endPosition + 1 : endPosition - 1,
+        step);
   }
 
 
   protected IAST mapAtRecursiveSpan(IAST ast, int startPosition, int endPosition, int step) {
     IASTMutable result = getAppendableAST(ast);
     if (level == positions.argSize()) {
-      for (int i = startPosition; i < endPosition; i += step) {
+      for (int i = startPosition; step > 0 ? i < endPosition : i > endPosition; i += step) {
         IExpr temp = f.apply(ast.get(i));
         if (temp.isPresent()) {
           result.set(i, temp);
@@ -165,7 +153,7 @@ public class MapPositions extends PositionsVisitor {
       }
     } else {
       level++;
-      for (int i = startPosition; i < endPosition; i += step) {
+      for (int i = startPosition; step > 0 ? i < endPosition : i > endPosition; i += step) {
         IExpr temp = mapAtRecursive(result.getAST(i));
         if (temp.isPresent()) {
           result.set(i, temp);

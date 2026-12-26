@@ -225,7 +225,9 @@ public class Parser extends Scanner {
       }
 
       getNextToken();
-      if (fToken == TT_PRECEDENCE_CLOSE || fToken == TT_ARGUMENTS_CLOSE) {
+      if (fToken == TT_PRECEDENCE_CLOSE || fToken == TT_ARGUMENTS_CLOSE
+          || fToken == TT_LIST_CLOSE || fToken == TT_ASSOCIATION_CLOSE) {
+        // nothing between the last comma and the closing bracket is Null
         function.add(fFactory.createSymbol(IConstantOperators.Null));
         break;
       }
@@ -412,15 +414,7 @@ public class Parser extends Scanner {
         try {
           getNextToken();
           if (fToken != TT_ASSOCIATION_CLOSE) {
-            do {
-              function.add(parseExpression());
-              if (fToken != TT_COMMA) {
-                break;
-              }
-
-              getNextToken();
-            } while (true);
-
+            getArguments(function);
             if (fToken != TT_ASSOCIATION_CLOSE) {
               throwSyntaxError("\'|>\' expected.");
             }

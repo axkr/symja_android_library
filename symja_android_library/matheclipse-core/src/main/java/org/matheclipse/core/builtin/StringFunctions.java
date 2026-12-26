@@ -48,6 +48,7 @@ import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IDataExpr;
@@ -4499,7 +4500,28 @@ public final class StringFunctions {
           return F.binaryAST2(S.Missing, F.stringx("PartAbsent"), position);
         }
       }
-      return engine.evaluate(F.Part(parts, position));
+      return engine.evaluate(F.Part(parts, clampSpan(position, parts.argSize())));
+    }
+
+    /**
+     * The limits of a span which are beyond the pieces are the first or the last piece. A span which
+     * starts right after the last piece is empty.
+     */
+    private static IExpr clampSpan(IExpr position, int size) {
+      if (!position.isAST(S.Span) || position.argSize() < 2 || size == 0) {
+        return position;
+      }
+      if (position.argSize() == 2 && position.first().toIntDefault() == size + 1) {
+        return position;
+      }
+      IASTMutable span = ((IAST) position).copy();
+      for (int i = 1; i <= 2; i++) {
+        if (span.get(i).isInteger() && !span.get(i).isZero()) {
+          final int n = span.get(i).toIntDefault(span.get(i).isNegative() ? -size : size);
+          span.set(i, F.ZZ(Math.max(-size, Math.min(size, n))));
+        }
+      }
+      return span;
     }
 
     @Override

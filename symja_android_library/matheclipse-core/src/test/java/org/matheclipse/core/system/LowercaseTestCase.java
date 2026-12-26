@@ -14183,9 +14183,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // the padding list is repeated cyclically from the first position of the list
     check("ListConvolve({1, 2}, {1, 2, 3}, 1, {10, 20})", //
         "{41,4,7}");
-    // the alignment is an index of the kernel
+    // an index beyond the kernel moves the first window further
     check("ListConvolve({x, y}, {a, b, c}, 3)", //
-        "ListConvolve({x,y},{a,b,c},3)");
+        "{c*x+b*y,a*x+c*y,b*x+a*y}");
   }
 
   @Test
@@ -22250,13 +22250,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Subsequences({1, 2, 3}, {0, 1}, 3)", //
         "{{},{1},{2}}");
     check("Subsequences({1, 2}, {1}, 5)", //
-        "{{1},{2}}");
+        "Subsequences({1,2},{1},5)");
     check("Subsequences({1, 2}, {1}, All)", //
         "{{1},{2}}");
     check("Subsequences({1, 2}, {1}, 0)", //
         "{}");
     check("Subsequences({1, 2}, {1}, -1)", //
-        "Subsequences({1,2},{1},-1)");
+        "{{2}}");
   }
 
   @Test
@@ -30297,10 +30297,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{a,xx,xx,xx,a}");
     check("ReplaceAt({a, a, a, a, a}, a -> xx, 2 ;; 4 ;; 3)", //
         "{a,xx,a,a,a}");
+    // Cannot take positions -2 through -4 in {a,a,a,a,a}.
     check("ReplaceAt({a, a, a, a, a}, a -> xx, -2 ;; -4)", //
-        "{a,a,a,a,a}");
+        "ReplaceAt({a,a,a,a,a},a->xx,-2;;-4)");
     check("ReplaceAt({a, a, a, a, a}, a -> xx, -4 ;; -1)", //
-        "{a,a,a,a,a}");
+        "{a,xx,xx,xx,xx}");
     // operator form
     check("ReplaceAt(x -> y, 2)[{a, x, y, z}]", //
         "{a,y,y,z}");
@@ -34013,7 +34014,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("PadRight({a,b,c}, -10)", //
         "{0,0,0,0,0,0,0,a,b,c}");
     check("PadRight(Slot(<|s1-><|a->0,b:>1|>,s2:><|a->0,b:>1|>|>),{1},{1,2,3,a}+1)", //
-        "Slot(Association(s1->Association(a->0,b:>1),s2:>Association(a->0,b:>1)))");
+        "Slot(<|s1-><|a->0,b:>1|>,s2:><|a->0,b:>1|>|>)");
     // check("PadRight(Slot(<|s1-><|a->0,b:>1|>,s2:><|a->0,b:>1|>|>),{1,11,1},{1,2,3,a}+1)", //
     // "Slot(Association(Rule(s1),RuleDelayed(s2),Slot({2,3,4,1+a}),Slot({2,3,4,1+a}),Slot({\n"
     // +
@@ -47295,7 +47296,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("BooleanMinterms(9,{p,q,r})", //
         "!p&&!q&&r");
     check("BooleanMinterms({-1},{p,q})", //
-        "BooleanMinterms({-1},{p,q})");
+        "p&&q");
   }
 
 }

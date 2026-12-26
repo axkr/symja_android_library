@@ -786,6 +786,9 @@ public class StatisticsFunctions {
               IExpr xArg = F.NIL;
               if (ast.isAST2()) {
                 xArg = ast.arg2();
+                if (xArg.isString()) {
+                  return F.NIL;
+                }
                 if ((xArg.isInfinity() || xArg.isNegativeInfinity())
                     && isValidUnivariate(evaluator, dist, engine)) {
                   return xArg.isInfinity() ? F.C1 : F.C0;
@@ -820,7 +823,7 @@ public class StatisticsFunctions {
     }
 
     /** Whether <code>expr</code> is or contains a distribution of several variables with a CDF. */
-    private static boolean isMultivariate(IExpr expr) {
+    static boolean isMultivariate(IExpr expr) {
       return expr.has(x -> x.isAST(S.MultinomialDistribution)
           || x.isAST(S.NegativeMultinomialDistribution) || x.isAST(S.MultivariatePoissonDistribution)
           || x.isAST(S.MultivariateHypergeometricDistribution) || x.isAST(S.DirichletDistribution)
@@ -1634,6 +1637,9 @@ public class StatisticsFunctions {
             PearsonsCorrelation pc =
                 new PearsonsCorrelation(((ASTRealMatrix) ast.arg1()).getRealMatrix());
             return new ASTRealMatrix(pc.getCorrelationMatrix(), false);
+          }
+          if (ast.arg1().isVector() >= 2 && ((IAST) ast.arg1().normal(false)).forAll(x -> x.isReal())) {
+            return DescriptiveStatisticsFunctions.unitDependence((IAST) ast.arg1().normal(false));
           }
           int[] dim = ast.arg1().isMatrix();
           if (dim != null && ast.arg1().isSparseArray()) {
@@ -3393,7 +3399,13 @@ public class StatisticsFunctions {
                   if (result.isPresent()) {
                     return result;
                   }
+                  return StandardizedMoments.kurtosis(dist);
                 }
+                return F.NIL;
+              }
+              if (evaluator instanceof IDistribution) {
+                dist = ((IDistribution) evaluator).checkParameters(dist);
+                return dist.isPresent() ? StandardizedMoments.kurtosis(dist) : F.NIL;
               }
             }
           }
@@ -3772,9 +3784,7 @@ public class StatisticsFunctions {
       }
       IAST dist = (IAST) ast.arg1();
       if (!dist.isContinuousDistribution() && !IDistribution.isMixed(dist)) {
-        // the hazard function of a discrete distribution has another definition, which isn't
-        // supported
-        return F.NIL;
+        return ast.isAST2() ? discreteHazard(ast, dist, ast.arg2(), engine) : F.NIL;
       }
       if (ast.isAST1()) {
         return IPDF.operatorForm(F.HazardFunction(dist, F.Slot1));
@@ -3815,6 +3825,67 @@ public class StatisticsFunctions {
         }
       }
       return F.Divide(pdf, survival);
+    }
+
+    /**
+     * The hazard of a discrete distribution, the probability of <code>x</code> among the values
+     * which are not less than <code>x</code>: <code>PDF(x)/(PDF(x)+SurvivalFunction(x))</code>.
+     *
+     * @return {@link F#NIL} if a symbolic density isn't given by single points
+     */
+    private static @AllowNIL IExpr discreteHazard(IAST ast, IAST dist, IExpr x,
+        EvalEngine engine) {
+      if (x.isString() || x.isDirectedInfinity()) {
+        return F.NIL;
+      }
+      if (x.isList() && !CDF.isMultivariate(dist)) {
+        return ((IAST) x).mapThread(ast, 2);
+      }
+      IExpr pdf = engine.evaluate(F.PDF(dist, x));
+      if (!pdf.isFree(S.PDF)) {
+        return F.NIL;
+      }
+      if (pdf.isZero()) {
+        return pdf;
+      }
+      if (dist.isAST(S.DiscreteUniformDistribution, 2) && dist.arg1().isList2()
+          && !x.isNumber()) {
+        IExpr a = dist.arg1().first();
+        IExpr b = dist.arg1().second();
+        return F.Piecewise(F.list(F.list(F.Power(F.Plus(F.C1, b, F.Negate(x)), F.CN1),
+            F.And(F.LessEqual(a, x), F.LessEqual(x, b)))), F.C0);
+      }
+      if (x.isNumber()) {
+        return hazardAt(pdf, dist, x, engine);
+      }
+      if (!pdf.isAST(S.Piecewise) || !pdf.first().isList()
+          || pdf.argSize() == 2 && !pdf.second().isZero()) {
+        return F.NIL;
+      }
+      IAST branches = (IAST) pdf.first();
+      IASTAppendable result = F.ListAlloc(branches.argSize());
+      for (IExpr branch : branches) {
+        if (!branch.isList2() || !branch.second().isAST(S.Equal, 3)
+            || !branch.second().first().equals(x) || !branch.second().second().isNumber()) {
+          return F.NIL;
+        }
+        IExpr hazard = hazardAt(branch.first(), dist, branch.second().second(), engine);
+        if (hazard.isNIL()) {
+          return F.NIL;
+        }
+        result.append(F.list(hazard, branch.second()));
+      }
+      return F.Piecewise(result, F.C0);
+    }
+
+    private static @AllowNIL IExpr hazardAt(IExpr pdf, IAST dist, IExpr x, EvalEngine engine) {
+      if (CDF.isMultivariate(dist)) {
+        return F.NIL;
+      }
+      IExpr survival = engine.evaluate(F.SurvivalFunction(dist, F.Subtract(x, F.C1)));
+      return survival.isFree(S.SurvivalFunction) && x.isNumIntValue()
+          ? F.Simplify(F.Divide(pdf, survival))
+          : F.NIL;
     }
 
     /**
@@ -4806,6 +4877,18 @@ public class StatisticsFunctions {
       return x.isList() ? ((IAST) x).map(v -> F.PDF(dist, v), 1) : F.C0;
     }
 
+    /** A number, also a symbolic one like <code>Pi</code>, which is no integer. */
+    private static boolean isNoInteger(IExpr x) {
+      if (x.isNumber()) {
+        return !x.isNumIntValue();
+      }
+      if (!x.isNumericFunction(true) || !x.isRealResult()) {
+        return false;
+      }
+      double value = x.evalfNaN();
+      return Math.abs(value) < 1.0e12 && Math.abs(value - Math.rint(value)) > 1.0e-9;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST1() || ast.isAST2()) {
@@ -4824,9 +4907,17 @@ public class StatisticsFunctions {
             if (pdf != null) {
               dist = pdf.checkParameters(dist);
               if (dist.isPresent()) {
+                if (xArg.isString()) {
+                  return F.NIL;
+                }
                 if (pdf instanceof IIntegerDistribution && xArg.isPresent()
-                    && (xArg.isList() || (xArg.isNumber() && !xArg.isNumIntValue()))) {
+                    && (xArg.isList() || isNoInteger(xArg))) {
                   return offIntegers(pdf, dist, xArg, engine);
+                }
+                if ((xArg.isComplex() || xArg.isComplexNumeric()) && dist.isContinuousDistribution()
+                    && !CDF.isMultivariate(dist) && pdf.pdf(dist, F.Dummy("x"), engine).isPresent()) {
+                  // the density of real numbers
+                  return F.C0;
                 }
                 return pdf.pdf(dist, xArg, engine);
               }
@@ -4994,6 +5085,9 @@ public class StatisticsFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST1()) {
+        if (ast.arg1().isVector() >= 2 && KendallCounts.of(ast.arg1(), ast.arg1()) != null) {
+          return DescriptiveStatisticsFunctions.unitDependence((IAST) ast.arg1().normal(false));
+        }
         int[] dim = ast.arg1().isMatrix(false);
         if (dim == null || dim[0] < 2) {
           return F.NIL;
@@ -6277,7 +6371,14 @@ public class StatisticsFunctions {
         }
         IStatistics distribution = dist.headInstanceOf(IStatistics.class);
         if (distribution != null) {
-          return distribution.skewness(dist);
+          final IExpr skewness = distribution.skewness(dist);
+          if (skewness.isPresent()) {
+            return skewness;
+          }
+          final IAST checked = distribution instanceof IDistribution
+              ? ((IDistribution) distribution).checkParameters(dist)
+              : dist;
+          return checked.isPresent() ? StandardizedMoments.skewness(checked) : F.NIL;
         }
       }
       return F.NIL;
@@ -6563,6 +6664,15 @@ public class StatisticsFunctions {
         if (dist.isDistribution()) {
           if (ast.arg2().isList()) {
             return ast.arg2().mapThread(ast, 2);
+          }
+          if (ast.arg2().isString()) {
+            return F.NIL;
+          }
+          if (ast.arg2().isInfinity() || ast.arg2().isNegativeInfinity()) {
+            final ICDF evaluator = dist.headInstanceOf(ICDF.class);
+            if (evaluator != null && CDF.isValidUnivariate(evaluator, dist, engine)) {
+              return ast.arg2().isInfinity() ? F.C0 : F.C1;
+            }
           }
           IExpr closedForm = closedForm(dist, ast.arg2(), engine);
           if (closedForm.isPresent()) {

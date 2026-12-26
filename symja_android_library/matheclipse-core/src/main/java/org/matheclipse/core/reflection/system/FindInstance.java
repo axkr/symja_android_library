@@ -113,11 +113,25 @@ public class FindInstance extends Solve {
             return BooleanFunctions.solveInstances(ast.arg1(), vars, maxChoices);
           } else if (ast.arg3() == S.Integers || ast.arg3() == S.Primes) {
             domain = (ISymbol) ast.arg3();
+            if (ast.arg1().has(IExpr::isInexactNumber, false)) {
+              // the bounds of the integers as exact numbers
+              ast = ast.setAtCopy(1, engine.evalQuiet(F.Rationalize(ast.arg1(), F.C0)));
+            }
             // options[1] is the Method option
-            return Solve.solveIntegers(ast, vars, vars, maxChoices, domain, false,
+            final IExpr instances = Solve.solveIntegers(ast, vars, vars, maxChoices, domain, false,
                 options.length > 1 && options[1] != null ? options[1] : S.Automatic, engine);
+            return instances.isNIL() && engine
+                .evalQuiet(F.Reduce(ast.arg1().isList() ? ((IAST) ast.arg1()).apply(S.And)
+                    : ast.arg1(), vars, domain))
+                .isFalse() ? F.CEmptyList : instances;
           }
           domain = (ISymbol) ast.arg3();
+          if (domain == S.Rationals) {
+            return rationalInstances(ast.arg1(), vars, maxChoices, engine);
+          }
+          if (domain == S.Algebraics || domain == S.Automatic) {
+            domain = S.Complexes;
+          }
           if (domain != S.Reals && domain != S.Complexes) {
             // Warning: `1` is not a valid domain specification.
             Errors.printMessage(ast.topHead(), "bdomv", F.List(ast.arg3()), engine);
@@ -168,6 +182,88 @@ public class FindInstance extends Solve {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return IFunctionEvaluator.ARGS_2_4;
+  }
+
+  /**
+   * Instances with rational values. The real instances of a system with inequalities are tried
+   * first, then the rational ones among the finitely many real solutions of equations.
+   *
+   * @return {@link F#NIL} if it is undecided whether there are rational values
+   */
+  private static @AllowNIL IExpr rationalInstances(IExpr condition, IAST vars, int maxChoices,
+      EvalEngine engine) {
+    final IExpr instances = inequalityInstances(condition, vars, maxChoices, S.Reals, engine);
+    if (instances.isEmptyList() || (instances.isPresent() && hasRationalValues(instances))) {
+      return instances;
+    }
+    if (instances.isListOfLists() && vars.isList1()) {
+      // irrational values: a rational number next to each one, the simplest ones first
+      final IASTAppendable rationals = F.ListAlloc(instances.argSize());
+      for (IExpr instance : (IAST) instances) {
+        final IExpr rational = instance.isList1() && instance.first().isRuleAST()
+            ? rationalNextTo(instance.first().second(), condition, vars.arg1(), rationals, engine)
+            : F.NIL;
+        if (rational.isPresent()) {
+          rationals.append(F.list(F.Rule(vars.arg1(), rational)));
+        }
+      }
+      if (rationals.argSize() == instances.argSize()) {
+        return rationals;
+      }
+    }
+    final IExpr solutions = engine.evalQuiet(F.Solve(condition, vars, S.Reals));
+    if (!solutions.isList()) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.ListAlloc();
+    for (IExpr solution : (IAST) solutions) {
+      if (!solution.isList() || solution.argSize() != vars.argSize()
+          || !((IAST) solution).forAll(r -> r.isRuleAST() && r.second().isNumericFunction())) {
+        // a solution with parameters
+        return F.NIL;
+      }
+      if (((IAST) solution).forAll(r -> r.second().isRational())) {
+        result.append(solution);
+      }
+    }
+    // positive values first
+    final IASTAppendable sorted = F.ListAlloc(result.argSize());
+    result.forEach(x -> {
+      if (((IAST) x).forAll(r -> !r.second().isNegative())) {
+        sorted.append(x);
+      }
+    });
+    result.forEach(x -> {
+      if (((IAST) x).exists(r -> r.second().isNegative())) {
+        sorted.append(x);
+      }
+    });
+    return sorted.argSize() > maxChoices ? sorted.copyUntil(maxChoices + 1) : sorted;
+  }
+
+  /**
+   * A rational number close to <code>value</code> which fulfills the condition for <code>x</code>
+   * and isn't one of the <code>known</code> instances.
+   */
+  private static @AllowNIL IExpr rationalNextTo(IExpr value, IExpr condition, IExpr x, IAST known,
+      EvalEngine engine) {
+    final double number = value.evalfNaN();
+    if (Double.isNaN(number) || Double.isInfinite(number)) {
+      return F.NIL;
+    }
+    for (double tolerance = 1.0; tolerance > 1.0e-9; tolerance /= 8.0) {
+      final IExpr candidate = engine.evaluate(F.Rationalize(F.num(number), F.num(tolerance)));
+      if (candidate.isRational() && !known.contains(F.list(F.Rule(x, candidate)))
+          && engine.evalTrue(F.subst(condition, x, candidate))) {
+        return candidate;
+      }
+    }
+    return F.NIL;
+  }
+
+  private static boolean hasRationalValues(IExpr instances) {
+    return instances.isList() && ((IAST) instances).forAll(instance -> instance.isList()
+        && ((IAST) instance).forAll(r -> r.isRuleAST() && r.second().isRational()));
   }
 
   private static boolean isInstanceDomain(IExpr domain) {

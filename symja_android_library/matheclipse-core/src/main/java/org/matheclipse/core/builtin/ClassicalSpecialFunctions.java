@@ -103,6 +103,10 @@ public final class ClassicalSpecialFunctions {
       if (z.isZero()) {
         return F.Power(F.Gamma(b), F.CN1);
       }
+      if (a.isZero()) {
+        // the geometric series over Gamma(b)
+        return F.Power(F.Times(F.Gamma(b), F.Subtract(F.C1, z)), F.CN1);
+      }
       if (b.isOne()) {
         if (a.isZero()) {
           return F.Power(F.Subtract(F.C1, z), F.CN1);

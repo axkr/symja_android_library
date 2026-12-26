@@ -164,6 +164,14 @@ public final class DescriptiveStatisticsFunctions {
    * A measure of the dependence of two vectors of real numbers. A matrix gives the matrix of the
    * measures of its columns, two matrices those of the columns of the first and of the second.
    */
+  /**
+   * The dependence of a vector of real numbers on itself: <code>1</code>, a machine number if the
+   * vector has one.
+   */
+  public static IExpr unitDependence(IAST vector) {
+    return vector.exists(x -> x.isInexactNumber()) ? F.CD1 : F.C1;
+  }
+
   private abstract static class Dependence extends AbstractFunctionEvaluator {
 
     /** The smallest number of values. */
@@ -222,6 +230,9 @@ public final class DescriptiveStatisticsFunctions {
         return first.argSize() == second.argSize() && first.argSize() >= minimumLength()
             ? value((IAST) first, (IAST) second, engine)
             : invalid(ast, engine);
+      }
+      if (ast.isAST1() && isRealVector(first) && first.argSize() >= minimumLength()) {
+        return unitDependence((IAST) first);
       }
       IAST x = columns(first, engine);
       IAST y = x == null ? null : columns(second, engine);

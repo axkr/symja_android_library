@@ -47,6 +47,9 @@ public final class Emitter {
       case AND:
       case OR: {
         List<Formula> children = new ArrayList<Formula>(formula.children());
+        if (formula.kind() == Formula.Kind.AND) {
+          joinEqualBounds(children);
+        }
         if (formula.kind() == Formula.Kind.AND && !targets.isEmpty()) {
           // a condition on the parameters is a premise of the solution set, so it reads first
           Collections.sort(children,
@@ -69,6 +72,29 @@ public final class Emitter {
             specification, formula(formula.body(), targets));
       }
     }
+  }
+
+  /** Replace <code>t &lt;= 0</code> and <code>-t &lt;= 0</code> by <code>t == 0</code>. */
+  private static void joinEqualBounds(List<Formula> children) {
+    for (int i = 0; i < children.size(); i++) {
+      if (!isUpperBound(children.get(i))) {
+        continue;
+      }
+      AffineTerm term = children.get(i).atom().term();
+      for (int j = children.size() - 1; j > i; j--) {
+        if (isUpperBound(children.get(j))
+            && children.get(j).atom().term().equals(term.negate())) {
+          children.set(i, Formula.atom(Atom.relation(Relation.EQUAL, term)));
+          children.remove(j);
+          break;
+        }
+      }
+    }
+  }
+
+  private static boolean isUpperBound(Formula formula) {
+    return formula.kind() == Formula.Kind.ATOM && formula.atom().isRelation()
+        && formula.atom().relation() == Relation.LESS_EQUAL;
   }
 
   private static boolean mentions(Formula formula, List<Variable> targets) {

@@ -165,7 +165,7 @@ public class PatternMatchingBugsTest extends ExprEvaluatorTestCase {
   public void testAssociationRuleIsReplaced() {
     check("asr(<|a->x_|>) := 1", "");
     check("asr(<|a->y_|>) := 2", "");
-    check("DownValues(asr)", "{HoldPattern(asr(Association(a->y_))):>2}");
+    check("DownValues(asr)", "{HoldPattern(asr(<|a->y_|>)):>2}");
     check("asr(<|a->5|>)", "2");
   }
 

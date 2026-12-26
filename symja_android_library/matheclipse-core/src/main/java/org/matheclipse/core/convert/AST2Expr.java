@@ -1,7 +1,9 @@
 package org.matheclipse.core.convert;
 
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import javax.annotation.concurrent.NotThreadSafe;
 import org.apfloat.Apfloat;
@@ -1261,14 +1263,19 @@ public class AST2Expr {
       switch (functionID) {
         case ID.Association:
           if (ast.isAST1() && ast.arg1().isList()) {
+            // the rules stay unevaluated here: the evaluation of the keys may give other keys
             IExpr arg1 = ast.arg1();
-            if (arg1.isListOfRules(true)) {
-              return F.assoc((IAST) arg1);
-            } else if (arg1.isList1()) {
+            if (arg1.isList1() && !arg1.isListOfRules(true)) {
               arg1 = arg1.first();
-              if (arg1.isListOfRules(true)) {
+            }
+            if (arg1.isListOfRules(true)) {
+              final Set<IExpr> keys = new HashSet<IExpr>();
+              if (((IAST) arg1).forAll(x -> x.isRuleAST()
+                  && (x.first().isString() || x.first().isNumber()) && keys.add(x.first()))) {
+                // different literal keys stay as they are
                 return F.assoc((IAST) arg1);
               }
+              return ((IAST) arg1).setAtCopy(0, S.Association);
             }
           }
           break;

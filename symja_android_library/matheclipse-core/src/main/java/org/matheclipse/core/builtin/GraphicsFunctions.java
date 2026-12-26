@@ -1321,9 +1321,18 @@ public class GraphicsFunctions {
       if (!arg1.isList() || arg1.argSize() == 0) {
         return F.NIL;
       }
+      ISymbol target = null;
+      if (ast.isAST3()) {
+        IExpr arg3 = ast.arg3();
+        if (arg3 != S.RGBColor && arg3 != S.Hue && arg3 != S.CMYKColor && arg3 != S.GrayLevel) {
+          // `1` should be one of RGBColor, Hue, CMYKColor or GrayLevel.
+          return Errors.printMessage(S.Blend, "colconv", F.list(arg3), engine);
+        }
+        target = (ISymbol) arg3;
+      }
       IAST list = (IAST) arg1;
       int n = list.argSize();
-      boolean positioned = ast.isAST2() && ast.arg2().isReal()
+      boolean positioned = ast.argSize() >= 2 && ast.arg2().isReal()
           && list.forAll(x -> x.isList2() && x.first().isReal());
       if (positioned) {
         // the colors in the order of their positions
@@ -1353,6 +1362,14 @@ public class GraphicsFunctions {
         }
         space = (space == null || space == values[i].space) ? values[i].space : S.RGBColor;
         opaque &= values[i].opacity == null;
+      }
+      if (target != null) {
+        // the colors are converted before they are mixed
+        space = target;
+        for (int i = 0; i < n; i++) {
+          values[i] = values[i].convert(space, engine);
+          colors[i] = values[i].toDirective();
+        }
       }
       for (int i = 0; i < n; i++) {
         ColorValue value = values[i].convert(space, engine);
@@ -1407,7 +1424,10 @@ public class GraphicsFunctions {
     private static ColorValue colorWithOpacity(IExpr color, EvalEngine engine) {
       if (color.isAST(S.Opacity, 3) && color.first().isReal()) {
         ColorValue value = ColorValue.of(color.second(), engine);
-        return value == null ? null : value.withOpacity(color.first());
+        // an opacity is between 0 and 1
+        IExpr opacity = color.first().isNegative() ? F.C0
+            : color.first().evalf() > 1.0 ? F.C1 : color.first();
+        return value == null ? null : value.withOpacity(opacity);
       }
       return ColorValue.of(color, engine);
     }
@@ -1456,7 +1476,7 @@ public class GraphicsFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2;
+      return ARGS_1_3;
     }
   }
 

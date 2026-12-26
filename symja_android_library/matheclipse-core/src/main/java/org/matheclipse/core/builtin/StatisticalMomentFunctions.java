@@ -256,7 +256,7 @@ public class StatisticalMomentFunctions {
                 }
                 IExpr result = centralMoment.centralMoment(dist, arg2, engine);
                 if (result.isPresent()) {
-                  return result;
+                  return StandardizedMoments.mergePieces(result);
                 }
               }
             }
@@ -300,6 +300,27 @@ public class StatisticalMomentFunctions {
       IExpr mean = engine.evaluate(F.Mean(dist));
       if (!mean.isFree(S.Mean)) {
         return F.NIL;
+      }
+      if (r.equals(F.C2) && mean.isDirectedInfinity()) {
+        // no difference to the mean
+        final IExpr variance = engine.evaluate(F.Variance(dist));
+        return variance.isFree(S.Variance) ? variance : F.NIL;
+      }
+      if (r.equals(F.C4) || r.equals(F.C3)) {
+        // from the closed form of the kurtosis or the skewness
+        final IBuiltInSymbol head = r.equals(F.C4) ? S.Kurtosis : S.Skewness;
+        final IExpr variance = engine.evaluate(F.Variance(dist));
+        if (variance.isZero() && variance.isExactNumber()) {
+          // a distribution with a single value has no such ratio
+          return F.C0;
+        }
+        final IExpr ratio = engine.evaluate(F.unaryAST1(head, dist));
+        if (ratio.isFree(head) && variance.isFree(S.Variance) && ratio.isFree(S.CentralMoment)
+            && !variance.isDirectedInfinity() && !variance.isIndeterminate()
+            && !ratio.isIndeterminate() && !ratio.isComplexInfinity()) {
+          return engine.evaluate(F.Together(
+              StandardizedMoments.scaled(ratio, variance, r.equals(F.C4) ? F.C2 : F.C3D2)));
+        }
       }
       // from the moments: Sum(Binomial(r,k)*Moment(dist,k)*(-mean)^(r-k), {k,0,r})
       int order = r.toIntDefault();

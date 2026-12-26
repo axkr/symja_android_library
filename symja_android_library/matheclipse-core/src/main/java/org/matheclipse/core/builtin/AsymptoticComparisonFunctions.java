@@ -210,6 +210,9 @@ public final class AsymptoticComparisonFunctions {
       if (!n.isSymbol()) {
         return F.NIL;
       }
+      if (f.isZero()) {
+        return S.True;
+      }
       IExpr decided = SeriesTermGrowth.convergence(f, (ISymbol) n, engine);
       if (decided.isPresent()) {
         return decided;

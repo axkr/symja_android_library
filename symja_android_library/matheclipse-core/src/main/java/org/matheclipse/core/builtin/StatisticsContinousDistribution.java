@@ -9639,7 +9639,25 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST3()) {
+        // Piecewise({{b*((1-#)^(-1/q)-1)^(1/a), 0<#<1}, {0, #<=0}}, Infinity) &
+        return callFunction(F.Function(F.ConditionalExpression(
+            F.Piecewise(
+                F.list(F.list(quantile(dist, F.Slot1), F.Less(F.C0, F.Slot1, F.C1)),
+                    F.list(F.C0, F.LessEqual(F.Slot1, F.C0))),
+                F.CInfinity),
+            F.LessEqual(F.C0, F.Slot1, F.C1))), k);
+      }
       return F.NIL;
+    }
+
+    /** <code>b*((1-p)^(-1/q)-1)^(1/a)</code> */
+    private static IExpr quantile(IAST dist, IExpr p) {
+      return F.Times(dist.arg3(),
+          F.Power(
+              F.Plus(F.CN1,
+                  F.Power(F.Subtract(F.C1, p), F.Negate(F.Power(dist.arg1(), F.CN1)))),
+              F.Power(dist.arg2(), F.CN1)));
     }
 
     @Override
@@ -9662,7 +9680,7 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr median(IAST dist) {
-      return F.NIL;
+      return dist.isAST3() ? quantile(dist, F.C1D2) : F.NIL;
     }
 
     @Override
@@ -10028,6 +10046,21 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr median(IAST dist) {
+      if (checkParameters(dist).isPresent()) {
+        IExpr a = dist.arg1();
+        IExpr b = dist.arg2();
+        IExpr exponential = F.Plus(F.C1, F.Divide(F.Log(F.C2), a));
+        if (b.isOne()) {
+          return exponential;
+        }
+        IExpr c = F.Power(F.Subtract(F.C1, b), F.CN1);
+        // ((1-b)/a*ProductLog(2^(b/(1-b))*a*E^(a/(1-b))/(1-b)))^(1/b)
+        IExpr general = F.Power(F.Times(F.Subtract(F.C1, b), F.Power(a, F.CN1),
+            F.ProductLog(F.Times(F.Power(F.C2, F.Times(b, c)), a, F.Exp(F.Times(a, c)), c))),
+            F.Power(b, F.CN1));
+        return b.isNumericFunction(true) ? general
+            : F.Piecewise(F.list(F.list(exponential, F.Equal(b, F.C1))), general);
+      }
       return F.NIL;
     }
 

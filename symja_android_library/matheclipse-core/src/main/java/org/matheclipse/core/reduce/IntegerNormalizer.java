@@ -1,5 +1,7 @@
 package org.matheclipse.core.reduce;
 
+import java.util.TreeMap;
+import java.util.Map;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
@@ -50,7 +52,10 @@ public final class IntegerNormalizer {
           }
           children.add(rewritten);
         }
-        return formula.kind() == Formula.Kind.AND ? Formula.and(children) : Formula.or(children);
+        if (formula.kind() == Formula.Kind.AND) {
+          return hasOppositeBounds(children) ? Formula.FALSE : Formula.and(children);
+        }
+        return Formula.or(children);
       }
       case EXISTS:
       case FORALL: {
@@ -62,6 +67,33 @@ public final class IntegerNormalizer {
         // the input is in negation normal form, so no Not can sit above a compound formula
         return null;
     }
+  }
+
+  /**
+   * Whether two inequalities <code>t+c &lt;= 0</code> and <code>-t+d &lt;= 0</code> contradict each
+   * other because <code>c+d</code> is positive: no integer is between <code>1/3</code> and
+   * <code>2/3</code>.
+   */
+  private static boolean hasOppositeBounds(List<Formula> children) {
+    Map<AffineTerm, IRational> bounds = new TreeMap<AffineTerm, IRational>();
+    for (Formula child : children) {
+      if (child.kind() != Formula.Kind.ATOM || child.atom().isDivides()
+          || child.atom().relation() != Relation.LESS_EQUAL) {
+        continue;
+      }
+      AffineTerm term = child.atom().term();
+      IRational constant = term.constant();
+      AffineTerm linear = term.subtract(AffineTerm.constant(constant));
+      IRational opposite = bounds.get(linear.negate());
+      if (opposite != null && opposite.add(constant).isPositive()) {
+        return true;
+      }
+      IRational same = bounds.get(linear);
+      if (same == null || same.isLT(constant)) {
+        bounds.put(linear, constant);
+      }
+    }
+    return false;
   }
 
   private static Formula rewriteAtom(Atom atom, boolean keepEqualities) {

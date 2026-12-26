@@ -4305,6 +4305,26 @@ public class AlgebraUtil {
     result.append(term);
   }
 
+  /** The largest exponent of a denominator factor which is decomposed into partial fractions. */
+  private static final int MAX_APART_EXPONENT = 100_000;
+
+  /**
+   * Test if the denominator has a factor in the variable whose exponent is above
+   * {@link #MAX_APART_EXPONENT}. The decomposition runs through one numerator for each power
+   * <code>1,2,...,n</code> of a factor <code>p^n</code>.
+   */
+  private static boolean hasHugePower(IExpr denominator, IExpr variable) {
+    if (denominator.isTimes()) {
+      return ((IAST) denominator).exists(x -> hasHugePower(x, variable));
+    }
+    if (denominator.isPower() && denominator.exponent().isInteger()
+        && !denominator.base().isFree(variable)) {
+      int exponent = denominator.exponent().toIntDefault();
+      return F.isNotPresent(exponent) || Math.abs(exponent) > MAX_APART_EXPONENT;
+    }
+    return false;
+  }
+
   /**
    * If possible returns an AST with head Plus, which contains the partial fraction decomposition of
    * the numerator and denominator parts.
@@ -4315,7 +4335,10 @@ public class AlgebraUtil {
    * @return an AST with head Plus, which contains the partial fraction decomposition of the
    *         numerator and denominator parts. Otherwise return F.NIL
    */
-  public static IExpr partsApart(IExpr[] parts, IExpr variable, EvalEngine engine) {
+  public static @AllowNIL IExpr partsApart(IExpr[] parts, IExpr variable, EvalEngine engine) {
+    if (hasHugePower(parts[1], variable)) {
+      return F.NIL;
+    }
     IExpr temp = AlgebraUtil.partialFractionDecompositionRational(new PartialFractionGenerator(),
         parts, variable);
     if (temp.isPresent()) {

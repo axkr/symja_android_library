@@ -99,7 +99,10 @@ public class FiniteGroupCount extends AbstractEvaluator {
       IInteger nExpr = (IInteger) ast.arg1();
       int n = nExpr.toIntDefault();
       if (F.isPresent(n)) {
-        if (n <= 0) {
+        if (n == 0) {
+          return F.C0;
+        }
+        if (n < 0) {
           // Positive integer expected at position `2` in `1`.
           return Errors.printPositionMessage(S.FiniteGroupCount, "intp", ast, 1, engine);
         }

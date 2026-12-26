@@ -354,7 +354,13 @@ public class ToRadicals extends AbstractFunctionEvaluator {
           }
           final IAST variables = F.list(F.Slot1);
           ExprPolynomialRing ring = new ExprPolynomialRing(ExprRingFactory.CONST, variables);
-          ExprPolynomial polynomial = ring.create(expr, false, true, false);
+          final ExprPolynomial polynomial;
+          try {
+            polynomial = ring.create(expr, false, true, false);
+          } catch (ArithmeticException aex) {
+            // an exponent which is no integer: Sqrt(#)-2 is no polynomial
+            return F.NIL;
+          }
 
           final long varDegree = polynomial.degree(0);
           if (polynomial.isConstant()) {

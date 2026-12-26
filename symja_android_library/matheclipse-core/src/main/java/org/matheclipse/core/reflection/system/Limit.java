@@ -548,6 +548,10 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       count(Strategy.OSCILLATING_SPECIAL);
       return S.Indeterminate;
     }
+    if (features.stepFunction && limitValue.isDirectedInfinity()
+        && hasOscillatingJump(evaledExpr, data, engine)) {
+      return F.NIL;
+    }
 
     if (features.absOrSign && limitValue.isInfinity()) {
       evaledExpr = F.subst(evaledExpr, x -> {
@@ -915,6 +919,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           case ID.Ceiling:
           case ID.Round:
           case ID.UnitStep:
+          case ID.HeavisideTheta:
           case ID.IntegerPart:
           case ID.FractionalPart:
           case ID.Mod:
@@ -1632,7 +1637,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
 
   private static boolean hasStepFunction(IExpr expr, ISymbol x) {
     return expr.has(y -> y.isFunctionID(ID.Floor, ID.Ceiling, ID.Round, ID.Sign, ID.UnitStep,
-        ID.IntegerPart, ID.FractionalPart, ID.Mod, ID.Quotient) && !y.isFree(x, true), true);
+        ID.HeavisideTheta, ID.IntegerPart, ID.FractionalPart, ID.Mod, ID.Quotient) && !y.isFree(x, true), true);
   }
 
   /**
@@ -1647,11 +1652,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    * @return {@link F#NIL} if nothing was rewritten
    */
   private static IExpr stepFunctionRewrite(IExpr expr, LimitData data, EvalEngine engine) {
-    if (STEP_FUNCTION_REWRITE.get() || !data.limitValue().isReal()) {
+    if (STEP_FUNCTION_REWRITE.get() || !(data.limitValue().isReal()
+        || data.limitValue().isNumericFunction(true) && data.limitValue().isRealResult()
+        || data.limitValue().isInfinity() || data.limitValue().isNegativeInfinity())) {
       return F.NIL;
     }
     if (!expr.has(y -> y.isFunctionID(ID.Floor, ID.Ceiling, ID.Round, ID.Sign, ID.UnitStep,
-        ID.IntegerPart, ID.FractionalPart, ID.Mod, ID.Quotient), true)) {
+        ID.HeavisideTheta, ID.IntegerPart, ID.FractionalPart, ID.Mod, ID.Quotient), true)) {
       return F.NIL;
     }
     STEP_FUNCTION_REWRITE.set(Boolean.TRUE);
@@ -1859,6 +1866,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       case ID.Round:
       case ID.Sign:
       case ID.UnitStep:
+      case ID.HeavisideTheta:
         if (step.isAST1()) {
           return stepFunctionValue(symbol, step.arg1(), data, engine);
         }
@@ -1870,9 +1878,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         }
         IExpr arg = step.arg1();
         IExpr argLimit = stepArgumentLimit(arg, data, engine);
-        if (argLimit.isNIL() || !argLimit.isReal() || argLimit.isZero()) {
-          // at 0 the integer part flips between Floor and Ceiling - leave it alone
+        if (argLimit.isNIL() || !argLimit.isReal()) {
           return F.NIL;
+        }
+        if (argLimit.isZero()) {
+          // the integer part is 0 on both sides of 0
+          return symbol == S.IntegerPart ? F.C0 : arg;
         }
         // IntegerPart truncates towards zero
         IExpr integerPart =
@@ -1924,21 +1935,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (argLimit.isNIL() || !argLimit.isReal()) {
       return F.NIL;
     }
-    boolean atJump;
-    switch (head.ordinal()) {
-      case ID.Floor:
-      case ID.Ceiling:
-        atJump = argLimit.isInteger();
-        break;
-      case ID.Round:
-        // Round jumps at the half-integers
-        atJump = !argLimit.isInteger() && engine.evaluate(F.Times(F.C2, argLimit)).isInteger();
-        break;
-      default: // Sign, UnitStep
-        atJump = argLimit.isZero();
-        break;
-    }
-    if (!atJump) {
+    if (!isJumpOf(head, argLimit, engine)) {
       return engine.evaluate(F.unaryAST1(head, argLimit));
     }
     int side = approachSide(arg, argLimit, data, engine);
@@ -1957,6 +1954,57 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       default: // UnitStep
         return side > 0 ? F.C1 : F.C0;
     }
+  }
+
+  /** Whether the step function <code>head</code> jumps at the real number <code>value</code>. */
+  private static boolean isJumpOf(IBuiltInSymbol head, IExpr value, EvalEngine engine) {
+    switch (head.ordinal()) {
+      case ID.Floor:
+      case ID.Ceiling:
+        return value.isInteger();
+      case ID.IntegerPart:
+      case ID.FractionalPart:
+        return value.isInteger() && !value.isZero();
+      case ID.Round:
+        // Round jumps at the half-integers
+        return !value.isInteger() && engine.evaluate(F.Times(F.C2, value)).isInteger();
+      default: // Sign, UnitStep
+        return value.isZero();
+    }
+  }
+
+  /**
+   * Whether the expression has a step function whose argument tends to a jump for <code>x</code> to
+   * infinity, but may change its side again and again, like <code>Floor(Sin(x)/x)</code>. The value
+   * at the jump is no limit then.
+   */
+  private static boolean hasOscillatingJump(IExpr expr, LimitData data, EvalEngine engine) {
+    final ISymbol x = data.variable();
+    return expr.has(step -> {
+      if (step.isFree(x, true) || !step.isFunctionID(ID.Floor, ID.Ceiling, ID.Round, ID.Sign,
+          ID.UnitStep, ID.HeavisideTheta, ID.IntegerPart, ID.FractionalPart, ID.Mod,
+          ID.Quotient)) {
+        return false;
+      }
+      IBuiltInSymbol head = (IBuiltInSymbol) step.head();
+      IExpr arg = step.first();
+      if (head == S.Mod || head == S.Quotient) {
+        if (!step.isAST2() || !step.second().isReal() || !step.second().isPositive()) {
+          return false;
+        }
+        head = S.Floor;
+        arg = engine.evaluate(F.Divide(arg, step.second()));
+      } else if (!step.isAST1()) {
+        return false;
+      }
+      if (arg.isFree(e -> e.isAST() && !e.isPlusTimesPower() && !e.isFree(x, true), false)
+          || isNotOscillating(arg, x, engine)) {
+        return false;
+      }
+      final IExpr argLimit = stepArgumentLimit(arg, data, engine);
+      return argLimit.isPresent() && argLimit.isReal() && isJumpOf(head, argLimit, engine)
+          && approachSide(arg, argLimit, data, engine) == 0;
+    }, true);
   }
 
   /**
@@ -1992,6 +2040,16 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (arg.equals(x)) {
       return data.direction() == Direction.FROM_ABOVE ? 1 : -1;
     }
+    if (data.limitValue().isInfinity() || data.limitValue().isNegativeInfinity()) {
+      // the sign of arg-argLimit near the infinity: Floor(1/x) is -1 for x -> -Infinity
+      final ISymbol w = F.Dummy("w");
+      final IExpr difference = engine.evalQuiet(F.subst(F.Subtract(arg, argLimit), x,
+          data.limitValue().isInfinity() ? w : F.Negate(w)));
+      if (difference.isZero()) {
+        return 0;
+      }
+      return signNearInfinity(difference, w, engine);
+    }
     int sign =
         signViaApproach(F.Subtract(arg, argLimit), x, data.limitValue(), data.direction(), engine);
     if (sign != 0) {
@@ -2018,6 +2076,138 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
     }
     return 0;
+  }
+
+  /**
+   * The sign which an expression keeps for all large <code>w</code>. A sign which only sample points
+   * show is none for an expression like <code>Sin(w)/w</code>, which changes its sign again and
+   * again.
+   *
+   * @return <code>0</code> if there is no such sign or it can't be determined
+   */
+  private static int signNearInfinity(IExpr expr, ISymbol w, EvalEngine engine) {
+    if (isNotOscillating(expr, w, engine)) {
+      return decidedSign(LimitGruntz.signInf(expr, w, engine));
+    }
+    if (expr.isPlus()) {
+      final IExpr factored = engine.evalQuiet(F.Together(expr));
+      if (factored.isTimes()) {
+        return signNearInfinity(factored, w, engine);
+      }
+    }
+    if (expr.isTimes()) {
+      int product = 1;
+      for (IExpr factor : (IAST) expr) {
+        product *= signNearInfinity(factor, w, engine);
+        if (product == 0) {
+          return 0;
+        }
+      }
+      return product;
+    }
+    if (expr.isPower() && expr.exponent().isInteger()) {
+      final int sign = signNearInfinity(expr.base(), w, engine);
+      return expr.exponent().isEven() ? sign * sign : sign;
+    }
+    // 2+Sin(w) is between 1 and 3
+    final IExpr range = engine.evalQuiet(F.subst(expr,
+        x -> (x.isSin() || x.isCos()) && !x.isFree(w, true) ? F.Interval(F.list(F.CN1, F.C1))
+            : F.NIL));
+    if (range.isInterval() && range.isFree(w, true)) {
+      return decidedSign(IntervalSym.sign((IAST) range, engine));
+    }
+    final IExpr limit = evalLimitQuiet(expr,
+        new LimitData(w, F.CInfinity, F.Rule(w, F.CInfinity), Direction.FROM_BELOW));
+    if (limit.isInfinity()) {
+      return 1;
+    }
+    if (limit.isNegativeInfinity()) {
+      return -1;
+    }
+    return limit.isPresent() && limit.isRealResult() && !limit.isPossibleZero(true)
+        ? (limit.isNegativeResult() ? -1 : limit.isPositiveResult() ? 1 : 0)
+        : 0;
+  }
+
+  /**
+   * Whether the expression is composed of functions which don't oscillate for <code>w</code> to
+   * infinity, so that its sign doesn't change for large <code>w</code>.
+   */
+  private static boolean isNotOscillating(IExpr expr, ISymbol w, EvalEngine engine) {
+    if (expr.isFree(w, true) || expr.equals(w)) {
+      return true;
+    }
+    if (!expr.isAST() || !expr.head().isBuiltInSymbol()) {
+      return false;
+    }
+    if (!((IAST) expr).forAll(x -> isNotOscillating(x, w, engine))) {
+      return false;
+    }
+    final IBuiltInSymbol head = (IBuiltInSymbol) expr.head();
+    switch (head.ordinal()) {
+      case ID.Power:
+        // not (-1)^w or E^(I*w)
+        return expr.exponent().isFree(w, true)
+            || expr.isFree(x -> x.isComplex() || x.isComplexNumeric(), true)
+                && (!expr.base().isFree(w, true) || expr.base().isPositiveResult());
+      case ID.Plus:
+      case ID.Times:
+      case ID.Log:
+      case ID.Abs:
+      case ID.Max:
+      case ID.Min:
+      case ID.ArcSin:
+      case ID.ArcCos:
+      case ID.ArcTan:
+      case ID.ArcCot:
+      case ID.ArcSec:
+      case ID.ArcCsc:
+      case ID.ArcSinh:
+      case ID.ArcCosh:
+      case ID.ArcTanh:
+      case ID.ArcCoth:
+      case ID.ArcSech:
+      case ID.ArcCsch:
+      case ID.Erf:
+      case ID.Erfc:
+      case ID.ProductLog:
+      case ID.ExpIntegralEi:
+      case ID.LogIntegral:
+        return true;
+      case ID.Sinh:
+      case ID.Cosh:
+      case ID.Tanh:
+      case ID.Coth:
+      case ID.Sech:
+      case ID.Csch:
+      case ID.Erfi:
+        // Sinh(I*w) is I*Sin(w)
+        return expr.isFree(x -> x.isComplex() || x.isComplexNumeric(), true);
+      default:
+        break;
+    }
+    final LimitData data =
+        new LimitData(w, F.CInfinity, F.Rule(w, F.CInfinity), Direction.FROM_BELOW);
+    switch (head.ordinal()) {
+      case ID.Gamma:
+      case ID.LogGamma:
+      case ID.PolyGamma:
+      case ID.Factorial:
+      case ID.HarmonicNumber:
+      case ID.Zeta:
+        // poles and zeros again and again only on the negative axis
+        return ((IAST) expr).forAll(x -> {
+          final IExpr limit = x.isFree(w, true) ? x : evalLimitQuiet(x, data);
+          return limit.isInfinity() || limit.isRealResult();
+        });
+      default:
+        // Sin(1/w) and BesselJ(0,1/w) are regular
+        return head.hasNumericFunctionAttribute() && !LeadTerm.isDiscontinuousHead(head)
+            && ((IAST) expr).forAll(x -> {
+              final IExpr limit = x.isFree(w, true) ? x : evalLimitQuiet(x, data);
+              return limit.isPresent() && limit.isNumericFunction(true) && !limit.isInterval();
+            });
+    }
   }
 
   /**
@@ -3936,6 +4126,413 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   private static boolean isOrderRelation(IExpr condition) {
     return condition.isAST(S.Greater) || condition.isAST(S.GreaterEqual) || condition.isAST(S.Less)
         || condition.isAST(S.LessEqual);
+  }
+
+  /** A comparison or a combination of comparisons with <code>And, Or, Not</code>. */
+  private static boolean isCondition(IExpr expr) {
+    if (expr.isAnd() || expr.isOr() || expr.isNot()) {
+      return ((IAST) expr).forAll(x -> x.isTrue() || x.isFalse() || isCondition(x));
+    }
+    return expr.isAST(S.Inequality) && expr.size() >= 4 && expr.argSize() % 2 == 1
+        || expr.argSize() >= 2
+            && (isOrderRelation(expr) || expr.isAST(S.Equal) || expr.isAST(S.Unequal));
+  }
+
+  /**
+   * The limit of a condition: its truth value next to the limit point, <code>Indeterminate</code>
+   * if it has different values on both sides.
+   *
+   * @return {@link F#NIL} if the condition can't be decided
+   */
+  private static @AllowNIL IExpr conditionLimit(IExpr condition, LimitData data,
+      EvalEngine engine) {
+    final IExpr limit = data.limitValue();
+    if (data.direction() != Direction.TWO_SIDED || limit.isDirectedInfinity()) {
+      final IExpr value = conditionNear(condition, data, engine);
+      return value.isTrue() || value.isFalse() ? value : F.NIL;
+    }
+    final IExpr below = conditionNear(condition,
+        new LimitData(data.variable(), limit, data.rule(), Direction.FROM_BELOW), engine);
+    final IExpr above = conditionNear(condition,
+        new LimitData(data.variable(), limit, data.rule(), Direction.FROM_ABOVE), engine);
+    if (!(below.isTrue() || below.isFalse()) || !(above.isTrue() || above.isFalse())) {
+      return F.NIL;
+    }
+    return below.equals(above) ? below : S.Indeterminate;
+  }
+
+  /**
+   * The truth value of a condition next to the limit point, on the side of <code>data</code>.
+   *
+   * @return an expression which is neither {@link S#True} nor {@link S#False} if the condition can't
+   *         be decided
+   */
+  private static IExpr conditionNear(IExpr condition, LimitData data, EvalEngine engine) {
+    if (condition.isTrue() || condition.isFalse()) {
+      return condition;
+    }
+    if (condition.isAnd() || condition.isOr() || condition.isNot()) {
+      return engine.evaluate(((IAST) condition).map(x -> conditionNear(x, data, engine), 1));
+    }
+    final IAST relation = (IAST) condition;
+    if (relation.isAST(S.Inequality)) {
+      return conditionNear(F.mapRange(S.And, 0, relation.argSize() / 2,
+          i -> F.binaryAST2(relation.get(2 * i + 2), relation.get(2 * i + 1),
+              relation.get(2 * i + 3))),
+          data, engine);
+    }
+    if (relation.argSize() > 2 && relation.isAST(S.Unequal)) {
+      // all arguments are different from each other
+      final IASTAppendable pairs = F.ast(S.And);
+      for (int i = 1; i < relation.argSize(); i++) {
+        for (int j = i + 1; j <= relation.argSize(); j++) {
+          pairs.append(F.Unequal(relation.get(i), relation.get(j)));
+        }
+      }
+      return conditionNear(pairs, data, engine);
+    }
+    if (relation.argSize() > 2) {
+      return conditionNear(F.mapRange(S.And, 1, relation.argSize(),
+          i -> F.binaryAST2(relation.head(), relation.get(i), relation.get(i + 1))), data, engine);
+    }
+    final IExpr difference = engine.evalQuiet(F.Subtract(relation.arg1(), relation.arg2()));
+    if (difference.isFree(data.variable(), true)) {
+      return engine.evalQuiet(F.binaryAST2(relation.head(), difference, F.C0));
+    }
+    final IExpr value = evalLimitQuiet(difference, data);
+    if (value.isPresent() && value.isFree(S.Limit, true) && value.isIndeterminateFree()) {
+      if (value.isInfinity() || value.isNegativeInfinity()
+          || value.isNumericFunction(true) && !value.isZero() && !value.isPossibleZero(true)) {
+        return engine.evalQuiet(F.binaryAST2(relation.head(), value, F.C0));
+      }
+      if (value.isZero()) {
+        final int side = approachSide(difference, F.C0, data, engine);
+        if (side != 0) {
+          return engine.evalQuiet(F.binaryAST2(relation.head(), F.ZZ(side), F.C0));
+        }
+        if (vanishesNear(difference, data, engine)) {
+          return engine.evalQuiet(F.binaryAST2(relation.head(), F.C0, F.C0));
+        }
+      }
+    }
+    if (data.limitValue().isInfinity() || data.limitValue().isNegativeInfinity()) {
+      // the range of an oscillating function: Sin(x)<2
+      final IExpr range = engine.evalQuiet(F.subst(difference, data.variable(),
+          F.Interval(F.list(F.CNInfinity, F.CInfinity))));
+      if (range.isInterval() && range.argSize() == 1 && range.first().isList2()) {
+        final IExpr low = engine.evalQuiet(
+            F.binaryAST2(relation.head(), range.first().first(), F.C0));
+        final IExpr high = engine.evalQuiet(
+            F.binaryAST2(relation.head(), range.first().second(), F.C0));
+        if (isOrderRelation(relation) && low.equals(high) && (low.isTrue() || low.isFalse())) {
+          return low;
+        }
+      }
+    }
+    // a bound which holds everywhere
+    return engine.evalQuiet(F.Refine(relation, F.Element(data.variable(), S.Reals)));
+  }
+
+  /**
+   * Whether the expression is <code>0</code> for all real values of the variable next to the limit
+   * point, like <code>x-Sqrt(x^2)</code> next to <code>1</code>.
+   */
+  private static boolean vanishesNear(IExpr expr, LimitData data, EvalEngine engine) {
+    final IExpr limit = data.limitValue();
+    final boolean isPositive = limit.isInfinity() || limit.isPositiveResult()
+        || limit.isZero() && data.direction() == Direction.FROM_ABOVE;
+    final boolean isNegative = limit.isNegativeInfinity() || limit.isNegativeResult()
+        || limit.isZero() && data.direction() == Direction.FROM_BELOW;
+    if (!isPositive && !isNegative) {
+      return false;
+    }
+    final IExpr sign = isPositive ? F.Greater(data.variable(), F.C0) : F.Less(data.variable(), F.C0);
+    return engine.evalQuiet(F.Simplify(expr, sign)).isZero();
+  }
+
+  /**
+   * The limit along the direction <code>d</code> of the complex plane, which is the limit of
+   * <code>f(x0-d*t)</code> for <code>t -> 0</code> from above. The direction <code>0</code> and
+   * <code>Complexes</code> stand for all directions.
+   *
+   * @return {@link F#NIL} if the limit isn't found
+   */
+  private static @AllowNIL IExpr complexDirectionLimit(IExpr function, IAST rule, IExpr direction,
+      EvalEngine engine) {
+    final IExpr point = rule.arg2();
+    if (point.isDirectedInfinity()) {
+      return F.NIL;
+    }
+    if (direction == S.Complexes || direction.isZero()) {
+      return allDirectionsLimit(function, rule, engine);
+    }
+    final ISymbol t = F.Dummy("t");
+    final IExpr along = withRealVariable(engine.evalQuiet(
+        F.subst(function, rule.arg1(), F.Subtract(point, F.Times(direction, t)))),
+        F.Greater(t, F.C0), engine);
+    final IExpr result =
+        engine.evalQuiet(F.Limit(along, F.Rule(t, F.C0), F.Rule(S.Direction, F.CN1)));
+    return result.isFree(S.Limit, true) && result.isFree(t, true) ? result : F.NIL;
+  }
+
+  /**
+   * The function with <code>Re, Im, Conjugate</code> evaluated for a real variable: they have no
+   * derivative which a limit could use.
+   */
+  private static IExpr withRealVariable(IExpr function, IExpr assumption, EvalEngine engine) {
+    return function.isFree(
+        x -> x.isAST(S.Re, 2) || x.isAST(S.Im, 2) || x.isAST(S.Conjugate, 2), true) ? function
+            : engine.evalQuiet(F.Refine(function, assumption));
+  }
+
+  /**
+   * The limit for all directions of the complex plane. The limits from both real sides are the
+   * complex limit only if the function is meromorphic or continuous there; the limits along the
+   * imaginary axis and a diagonal can show that there is none, as for <code>E^(-1/x^2)</code> at <code>0</code>.
+   *
+   * @return {@link F#NIL} if the limit isn't found
+   */
+  private static @AllowNIL IExpr allDirectionsLimit(IExpr function, IAST rule, EvalEngine engine) {
+    final IExpr onRealAxis = rule.arg2().isRealResult()
+        ? withRealVariable(function, F.Element(rule.arg1(), S.Reals), engine)
+        : function;
+    final IExpr below = engine.evalQuiet(F.Limit(onRealAxis, rule, F.Rule(S.Direction, F.C1)));
+    final IExpr above = engine.evalQuiet(F.Limit(onRealAxis, rule, F.Rule(S.Direction, F.CN1)));
+    if (!below.isFree(S.Limit, true) || !above.isFree(S.Limit, true)) {
+      return F.NIL;
+    }
+    if (isDifferentLimit(below, above, engine)) {
+      return S.Indeterminate;
+    }
+    if (below.isDirectedInfinity()) {
+      if (hasInfiniteModulus(function, rule, engine)) {
+        return F.CComplexInfinity;
+      }
+    } else if (isMeromorphicNear(function, rule, engine)
+        || isContinuousNear(function, rule, engine)) {
+      return below;
+    }
+    for (IExpr direction : new IExpr[] {F.CI, F.CNI, F.CC(1, 1)}) {
+      final IExpr imaginary = complexDirectionLimit(function, rule, direction, engine);
+      if (imaginary.isPresent() && isDifferentLimit(below, imaginary, engine)) {
+        return S.Indeterminate;
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * Whether two directional limits exclude a common limit in the complex plane, where all infinities
+   * are the same.
+   */
+  private static boolean isDifferentLimit(IExpr limit1, IExpr limit2, EvalEngine engine) {
+    if (!limit1.isIndeterminateFree() || !limit2.isIndeterminateFree() || limit1.isInterval()
+        || limit2.isInterval()) {
+      return true;
+    }
+    if (limit1.isDirectedInfinity() || limit2.isDirectedInfinity()) {
+      return !(limit1.isDirectedInfinity() && limit2.isDirectedInfinity());
+    }
+    return !limit1.equals(limit2)
+        && !engine.evalQuiet(F.PossibleZeroQ(F.Subtract(limit1, limit2))).isTrue();
+  }
+
+  /**
+   * The finite limit of a part of a function from both real sides.
+   *
+   * @return {@link F#NIL} if there is none
+   */
+  private static @AllowNIL IExpr finiteLimit(IExpr function, IAST rule, EvalEngine engine) {
+    if (function.isFree(rule.arg1(), true)) {
+      return function;
+    }
+    if (function.equals(rule.arg1())) {
+      return rule.arg2();
+    }
+    final IExpr value = engine.evalQuiet(F.Limit(function, rule));
+    return value.isFree(S.Limit, true) && value.isFree(rule.arg1(), true)
+        && value.isIndeterminateFree() && value.isFree(S.DirectedInfinity, true)
+        && !value.isInterval() ? value : F.NIL;
+  }
+
+  /**
+   * Whether the function is meromorphic at the limit point, which may be a pole or a removable
+   * singularity. Decided from the parts of the function.
+   */
+  private static boolean isMeromorphicNear(IExpr function, IAST rule, EvalEngine engine) {
+    final IExpr x = rule.arg1();
+    if (function.isFree(x, true) || function.equals(x)) {
+      return true;
+    }
+    if (function.isPlus() || function.isTimes()) {
+      return ((IAST) function).forAll(part -> isMeromorphicNear(part, rule, engine));
+    }
+    if (function.isPower()) {
+      final IExpr base = function.base();
+      final IExpr exponent = function.exponent();
+      if (exponent.isInteger()) {
+        return isMeromorphicNear(base, rule, engine);
+      }
+      return isAnalyticNear(exponent, rule, engine) && (base.isFree(x, true)
+          || isAnalyticNear(base, rule, engine) && !isOnBranchCut(S.Log, base, rule, engine));
+    }
+    if (!function.isAST1() || !function.head().isBuiltInSymbol()) {
+      return false;
+    }
+    final IBuiltInSymbol head = (IBuiltInSymbol) function.head();
+    switch (head.ordinal()) {
+      case ID.Gamma:
+        // a pole at 0, -1, -2, ...
+      case ID.Tan:
+      case ID.Cot:
+      case ID.Sec:
+      case ID.Csc:
+      case ID.Tanh:
+      case ID.Coth:
+      case ID.Sech:
+      case ID.Csch:
+        return isAnalyticNear(function.first(), rule, engine);
+      case ID.Log:
+      case ID.ArcSin:
+      case ID.ArcCos:
+      case ID.ArcTan:
+      case ID.ArcSinh:
+      case ID.ArcTanh:
+        return isAnalyticNear(function.first(), rule, engine)
+            && !isOnBranchCut(head, function.first(), rule, engine);
+      default:
+        return isEntire(head) && isAnalyticNear(function.first(), rule, engine);
+    }
+  }
+
+  /** Whether the function is meromorphic with a finite value at the limit point. */
+  private static boolean isAnalyticNear(IExpr function, IAST rule, EvalEngine engine) {
+    return isMeromorphicNear(function, rule, engine)
+        && finiteLimit(function, rule, engine).isPresent();
+  }
+
+  private static boolean isEntire(IBuiltInSymbol head) {
+    switch (head.ordinal()) {
+      case ID.Sin:
+      case ID.Cos:
+      case ID.Sinc:
+      case ID.Sinh:
+      case ID.Cosh:
+      case ID.Erf:
+      case ID.Erfc:
+      case ID.Erfi:
+      case ID.AiryAi:
+      case ID.AiryBi:
+      case ID.FresnelC:
+      case ID.FresnelS:
+      case ID.SinIntegral:
+      case ID.SinhIntegral:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Whether the limit of the argument is a number on the branch cut of the function, its end
+   * included. The limit isn't known to be there if it has a parameter.
+   */
+  private static boolean isOnBranchCut(IBuiltInSymbol head, IExpr argument, IAST rule,
+      EvalEngine engine) {
+    final IExpr value = finiteLimit(argument, rule, engine);
+    if (value.isNIL()) {
+      return true;
+    }
+    if (!value.isNumericFunction(true)) {
+      return value.isZero();
+    }
+    // the variable on the real axis for a cut on the real axis
+    IExpr real = value;
+    switch (head.ordinal()) {
+      case ID.ArcTan:
+      case ID.ArcSinh:
+        real = engine.evalQuiet(F.Times(F.CNI, value));
+        break;
+      default:
+        break;
+    }
+    if (!engine.evalQuiet(F.PossibleZeroQ(F.Im(real))).isTrue()) {
+      return false;
+    }
+    final IExpr offCut = head.ordinal() == ID.Log ? F.Greater(F.Re(real), F.C0)
+        : F.Less(F.Abs(F.Re(real)), F.C1);
+    return !engine.evalQuiet(offCut).isTrue();
+  }
+
+  /**
+   * Whether a function which needn't be analytic, like <code>Abs(x)</code> or <code>Sqrt(x)</code>
+   * at <code>0</code>, is composed of parts with finite limits in the complex plane and of functions
+   * which are continuous at these limits.
+   */
+  private static boolean isContinuousNear(IExpr function, IAST rule, EvalEngine engine) {
+    final IExpr x = rule.arg1();
+    if (function.isFree(x, true) || function.equals(x)) {
+      return true;
+    }
+    if (!function.isAST() || !function.head().isBuiltInSymbol()) {
+      return false;
+    }
+    if (function.isPlus() || function.isTimes()) {
+      return isMeromorphicNear(function, rule, engine)
+          && finiteLimit(function, rule, engine).isPresent()
+          || ((IAST) function).forAll(part -> isContinuousNear(part, rule, engine));
+    }
+    if (function.isPower()) {
+      final IExpr base = function.base();
+      final IExpr exponent = function.exponent();
+      if (!isContinuousNear(base, rule, engine) || !isContinuousNear(exponent, rule, engine)) {
+        return false;
+      }
+      final IExpr value = finiteLimit(base, rule, engine);
+      if (value.isNIL()) {
+        return false;
+      }
+      if (value.isPossibleZero(true)) {
+        return exponent.isPositive();
+      }
+      return exponent.isInteger() || base.isFree(x, true)
+          || !isOnBranchCut(S.Log, base, rule, engine);
+    }
+    if (!function.isAST1()) {
+      return false;
+    }
+    final IBuiltInSymbol head = (IBuiltInSymbol) function.head();
+    switch (head.ordinal()) {
+      case ID.Abs:
+      case ID.Re:
+      case ID.Im:
+      case ID.Conjugate:
+        return isContinuousNear(function.first(), rule, engine);
+      case ID.Log:
+        return isContinuousNear(function.first(), rule, engine)
+            && !isOnBranchCut(head, function.first(), rule, engine);
+      default:
+        return isEntire(head) && isContinuousNear(function.first(), rule, engine)
+            || isAnalyticNear(function, rule, engine);
+    }
+  }
+
+  /**
+   * Whether the infinite limits of the function from both real sides are infinite for all complex
+   * directions: at a pole, and for real powers and logarithms of a meromorphic function.
+   */
+  private static boolean hasInfiniteModulus(IExpr function, IAST rule, EvalEngine engine) {
+    if (isMeromorphicNear(function, rule, engine)) {
+      return true;
+    }
+    if (function.isTimes()) {
+      // with constant factors
+      final IAST factors = ((IAST) function).removeIf(part -> part.isFree(rule.arg1(), true));
+      return factors.argSize() == 1 && hasInfiniteModulus(factors.arg1(), rule, engine);
+    }
+    return function.isPower() && function.exponent().isReal()
+        && isMeromorphicNear(function.base(), rule, engine)
+        || function.isLog() && isMeromorphicNear(function.first(), rule, engine);
   }
 
   /** The largest order of a zero whose sign is determined. */
@@ -8238,6 +8835,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         } else if (directionOption == S.Automatic || directionOption == S.Reals
             || directionOption.isString("TwoSided")) {
           direction = Direction.TWO_SIDED;
+        } else if (directionOption.isReal() && !directionOption.isZero()) {
+          // only the sign of the number counts
+          direction = directionOption.isPositive() ? Direction.FROM_BELOW : Direction.FROM_ABOVE;
+        } else if (directionOption.isNumber() || directionOption == S.Complexes) {
+          return complexDirectionLimit(arg1, rule, directionOption, engine);
         } else {
           // Value of `1` should be a number, Reals, Complexes, FromAbove, FromBelow, TwoSided
           // or a list of these.
@@ -8263,6 +8865,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         return value.isFree(dummy) ? value : F.NIL;
       }
       engine.setAssumptions(IAssumptions.extend(oldAssumptions, assumptionExpr));
+
+      if (isCondition(arg1) && !arg1.isFree(rule.arg1(), true)) {
+        return conditionLimit(arg1,
+            new LimitData((ISymbol) rule.arg1(), rule.arg2(), rule, direction), engine);
+      }
 
       IExpr withoutZeros = withoutHiddenZeros(arg1, engine);
       if (withoutZeros != arg1) {

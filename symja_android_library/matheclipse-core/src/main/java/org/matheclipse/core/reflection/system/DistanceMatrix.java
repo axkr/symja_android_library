@@ -65,6 +65,15 @@ public class DistanceMatrix extends AbstractFunctionOptionEvaluator {
           case SEQUENCES:
             distance = F.ZZ(editDistance((IAST) a, (IAST) b));
             break;
+          case MIXED:
+            distance = mixedDistance((IAST) a, (IAST) b, engine);
+            break;
+          case BOOLEANS:
+            distance = F.QQ(disagreements((IAST) a, (IAST) b), a.argSize());
+            break;
+          case VALUES:
+            distance = a.equals(b) ? F.C0 : F.C1;
+            break;
           default:
             distance = engine.evaluate(F.binaryAST2(distanceFunction, a, b));
             break;
@@ -81,6 +90,27 @@ public class DistanceMatrix extends AbstractFunctionOptionEvaluator {
   private static final int WARPING = 2;
   private static final int STRINGS = 3;
   private static final int SEQUENCES = 4;
+  private static final int MIXED = 5;
+  private static final int BOOLEANS = 6;
+  private static final int VALUES = 7;
+
+  /**
+   * The Euclidean distance of two rows of the same length whose entries aren't all numbers: two
+   * different entries which aren't both numbers have the distance 1.
+   */
+  private static IExpr mixedDistance(IAST a, IAST b, EvalEngine engine) {
+    IASTAppendable squares = F.PlusAlloc(a.argSize());
+    for (int i = 1; i < a.size(); i++) {
+      IExpr x = a.get(i);
+      IExpr y = b.get(i);
+      if (x.isNumericFunction() && y.isNumericFunction()) {
+        squares.append(F.Sqr(F.Abs(F.Subtract(x, y))));
+      } else if (!x.equals(y)) {
+        squares.append(F.C1);
+      }
+    }
+    return engine.evaluate(F.Sqrt(squares.oneIdentity0()));
+  }
 
   /** The default distance for the elements of both lists, <code>-1</code> if there is none. */
   private static int distanceKind(IAST list1, IAST list2) {
@@ -98,9 +128,41 @@ public class DistanceMatrix extends AbstractFunctionOptionEvaluator {
         final int length = all.arg1().argSize();
         return all.forAll(x -> x.argSize() == length) ? VECTORS : WARPING;
       }
+      final int columns = all.arg1().argSize();
+      if (columns > 0 && all.forAll(x -> x.argSize() == columns)) {
+        if (all.forAll(x -> ((IAST) x).forAll(y -> isBoolean(y)))) {
+          return BOOLEANS;
+        }
+        for (int i = 1; i <= columns; i++) {
+          final int column = i;
+          if (all.forAll(x -> !((IAST) x).get(column).isList()
+              && ((IAST) x).get(column).isNumericFunction())) {
+            // there is a numeric column
+            return all.forAll(x -> ((IAST) x).forAll(y -> !y.isList())) ? MIXED : SEQUENCES;
+          }
+        }
+      }
       return SEQUENCES;
     }
+    if (all.argSize() > 0
+        && all.forAll(x -> x.isString() || isBoolean(x) || !x.isList() && x.isNumericFunction())) {
+      return VALUES;
+    }
     return -1;
+  }
+
+  private static int disagreements(IAST a, IAST b) {
+    int count = 0;
+    for (int i = 1; i < a.size(); i++) {
+      if (!a.get(i).equals(b.get(i))) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private static boolean isBoolean(IExpr x) {
+    return x.isTrue() || x.isFalse();
   }
 
   /** The number of insertions, deletions and substitutions which turn <code>a</code> into b. */

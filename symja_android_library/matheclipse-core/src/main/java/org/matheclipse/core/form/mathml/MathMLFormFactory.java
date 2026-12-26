@@ -2520,6 +2520,11 @@ public class MathMLFormFactory extends AbstractMathMLFormFactory {
       convertAssociation(buf, (IAssociation) list);
       return;
     }
+    if (list.isAST(S.Association) && list.forAll(x -> x.isRuleAST())) {
+      // an association whose rules aren't evaluated
+      convertAssociationRules(buf, list);
+      return;
+    }
     // CPD-OFF the same dispatch emitted as TeX and as MathML
     int functionID = ((ISymbol) list.head()).ordinal();
     if (functionID > ID.UNKNOWN) {
@@ -3118,7 +3123,10 @@ public class MathMLFormFactory extends AbstractMathMLFormFactory {
   }
 
   public void convertAssociation(final StringBuilder buf, final IAssociation association) {
-    IAST list = association.normal(false);
+    convertAssociationRules(buf, association.normal(false));
+  }
+
+  private void convertAssociationRules(final StringBuilder buf, final IAST list) {
     tagStart(buf, "mrow");
     tag(buf, "mo", "&lt;|");
     if (list.size() > 1) {

@@ -51,6 +51,10 @@ public final class LFunctions {
       if (x.isOne()) {
         return F.C1;
       }
+      if (x.isComplexNumeric()) {
+        org.hipparchus.complex.Complex z = x.evalfc();
+        return z.isNaN() || z.isInfinite() || z.isZero() ? F.NIL : F.complexNum(riemannR(z, engine));
+      }
       if (!x.isInexactNumber() || !x.isReal()) {
         return F.NIL;
       }
@@ -59,6 +63,27 @@ public final class LFunctions {
         return F.NIL;
       }
       return F.num(riemannR(value, engine));
+    }
+
+    /** The Gram series <code>1 + Sum(Log(z)^k/(k*k!*Zeta(k+1)), {k, 1, Infinity})</code>. */
+    private static org.hipparchus.complex.Complex riemannR(org.hipparchus.complex.Complex z,
+        EvalEngine engine) {
+      final org.hipparchus.complex.Complex log = z.log();
+      final double size = log.norm();
+      org.hipparchus.complex.Complex sum = org.hipparchus.complex.Complex.ONE;
+      org.hipparchus.complex.Complex power = org.hipparchus.complex.Complex.ONE;
+      for (int k = 1; k < 100_000; k++) {
+        if ((k & 0xFF) == 0) {
+          engine.checkTimeLimit();
+        }
+        power = power.multiply(log).divide(k);
+        org.hipparchus.complex.Complex term = power.divide(k * zeta(k + 1));
+        sum = sum.add(term);
+        if (k > size && term.norm() < 1.0e-17 * sum.norm()) {
+          break;
+        }
+      }
+      return sum;
     }
 
     private static double riemannR(double x, EvalEngine engine) {

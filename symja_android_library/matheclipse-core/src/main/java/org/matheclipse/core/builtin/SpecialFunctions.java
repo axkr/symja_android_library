@@ -358,6 +358,20 @@ public class SpecialFunctions {
           }
         }
 
+        if (F.isExactZero(a) || (a.isReal() && a.isZero())) {
+          // the integral of (1-t)^(b-1)/t from 0
+          return F.CComplexInfinity;
+        }
+        if (F.isExactZero(b) && a.toIntDefault() > 0 && a.toIntDefault() < 10) {
+          // the integral of t^(a-1)/(1-t) from 0
+          final int n = a.toIntDefault();
+          IASTAppendable sum = F.PlusAlloc(n);
+          sum.append(F.Negate(F.Log(F.Subtract(F.C1, z))));
+          for (int k = 1; k < n; k++) {
+            sum.append(F.Times(F.QQ(-1, k), F.Power(z, F.ZZ(k))));
+          }
+          return sum.oneIdentity0();
+        }
         int bInt = b.toIntDefault();
         if (bInt > 0) {
           IInteger n = F.ZZ(bInt);

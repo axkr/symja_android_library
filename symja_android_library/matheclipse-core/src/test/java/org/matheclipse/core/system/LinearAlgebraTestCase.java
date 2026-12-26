@@ -805,7 +805,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
     // Edge cases and error handling validation
     check("CrossMatrix(-1)", // Negative radius
-        "CrossMatrix(-1)");
+        "{{1}}");
 
     check("CrossMatrix(1, -5)", // Negative width
         "CrossMatrix(1,-5)");
@@ -1000,7 +1000,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
     // Edge cases and error handling
     check("DiamondMatrix(-1)", // Negative radius
-        "DiamondMatrix(-1)");
+        "{{1}}");
 
     check("DiamondMatrix(1, -5)", // Negative width
         "DiamondMatrix(1,-5)");
@@ -1076,7 +1076,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
     // Edge cases and error handling validation
     check("DiskMatrix(-1)", // Negative radius
-        "DiskMatrix(-1)");
+        "{{1}}");
 
     check("DiskMatrix(1, -5)", // Negative width
         "DiskMatrix(1,-5)");
@@ -1536,8 +1536,8 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     }
 
     check("Eigenvectors({{Pi, 1/3}, {I, 5}})", //
-        "{{I*1/2*(5-Pi-Sqrt(25+I*4/3-10*Pi+Pi^2)),1},{I*1/2*(5-Pi+Sqrt(25+I*4/3-10*Pi+Pi^\n" //
-            + "2)),1}}");
+        "{{-I*1/6*(-15+3*Pi+Sqrt(225+I*12-90*Pi+9*Pi^2)),1},{-2/(-15+3*Pi+Sqrt(225+I*12-\n" //
+            + "90*Pi+9*Pi^2)),1}}");
 
     check("Eigenvectors(SparseArray({{1.0, 2.0, 3}, {4, 5, 6}, {7, 8, 9}}))", //
         "{{0.231971,0.525322,0.818673},{0.78583,0.0867513,-0.612328},{-0.408248,0.816497,-0.408248}}");

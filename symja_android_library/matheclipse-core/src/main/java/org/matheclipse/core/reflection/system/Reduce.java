@@ -908,6 +908,39 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Append <code>ck==0 &amp;&amp; lowerCase</code> without the conditions of <code>lowerCase</code>
+   * which <code>ck==0</code> decides.
+   */
+  private static void appendWhereZero(IASTAppendable result, IExpr zeroCondition,
+      IExpr lowerCase) {
+    final IExpr ck = zeroCondition.first();
+    final IASTAppendable conditions = F.ast(S.And, 4);
+    conditions.append(zeroCondition);
+    for (IExpr condition : lowerCase.isAnd() ? (IAST) lowerCase : F.list(lowerCase)) {
+      if ((condition.isEqual() || condition.isAST(S.Unequal, 3)) && condition.second().isZero()
+          && isMultipleOf(condition.first(), ck)) {
+        if (condition.isEqual()) {
+          continue;
+        }
+        return;
+      }
+      conditions.append(condition);
+    }
+    result.append(conditions.oneIdentity0());
+  }
+
+  /** Whether the polynomial <code>factor</code> divides <code>poly</code>. */
+  private static boolean isMultipleOf(IExpr poly, IExpr factor) {
+    final EvalEngine engine = EvalEngine.get();
+    final IAST variables = new VariablesSet(F.list(poly, factor)).getVarList();
+    if (!poly.isPolynomial(variables) || !factor.isPolynomial(variables)) {
+      return false;
+    }
+    final IExpr quotient = engine.evalQuiet(F.Together(F.Divide(poly, factor)));
+    return engine.evalQuiet(F.Denominator(quotient)).isNumericFunction(true);
+  }
+
+  /**
    * <code>(ck!=0 &amp;&amp; branch) || (ck==0 &amp;&amp; lowerCase1) || (ck==0 &amp;&amp;
    * lowerCase2) || ...</code>, where the first case is left out if <code>branch</code> is
    * {@link S#False}.
@@ -925,12 +958,11 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     IExpr zeroCondition = F.Equal(ck, F.C0);
     if (lowerCases.isOr()) {
       // distribute the zero condition over the lower degree cases
-      IAST orCases = (IAST) lowerCases;
-      for (int j = 1; j < orCases.size(); j++) {
-        result.append(F.And(zeroCondition, orCases.get(j)));
+      for (IExpr lowerCase : (IAST) lowerCases) {
+        appendWhereZero(result, zeroCondition, lowerCase);
       }
     } else {
-      result.append(F.And(zeroCondition, lowerCases));
+      appendWhereZero(result, zeroCondition, lowerCases);
     }
     return result;
   }

@@ -4,6 +4,7 @@ import java.util.Arrays;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.stat.correlation.SpearmansCorrelation;
+import org.matheclipse.core.builtin.DescriptiveStatisticsFunctions;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -143,6 +144,9 @@ public class SpearmanRho extends AbstractFunctionEvaluator {
           return new ASTRealMatrix(sc.getCorrelationMatrix(), false);
         }
 
+        if (arg1.isVector() >= 2 && ((IAST) arg1.normal(false)).forAll(x -> x.isReal())) {
+          return DescriptiveStatisticsFunctions.unitDependence((IAST) arg1.normal(false));
+        }
         int[] dim = arg1.isMatrix(false);
         if (dim != null && dim[0] > 1 && dim[1] > 1) {
           IExpr exact = exactRankMatrix(arg1, engine);

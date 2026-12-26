@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.matheclipse.core.convert.JASConvert;
+import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.util.KernelVariables;
@@ -46,7 +47,16 @@ public class Decompose extends AbstractFunctionOptionEvaluator {
   public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
     IExpr poly = ast.arg1();
-    IExpr x = ast.arg2();
+    if (argSize == 1) {
+      VariablesSet variables = new VariablesSet(poly);
+      if (variables.size() == 0) {
+        return F.list(poly);
+      }
+      if (variables.size() > 1) {
+        return F.NIL;
+      }
+    }
+    IExpr x = argSize == 1 ? new VariablesSet(poly).firstVariable() : ast.arg2();
 
     if (poly.equals(x)) {
       IASTAppendable list = F.ListAlloc(1);
@@ -226,7 +236,7 @@ public class Decompose extends AbstractFunctionOptionEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return ARGS_2_2;
+    return ARGS_1_2;
   }
 
   @Override

@@ -231,6 +231,17 @@ public final class N extends AbstractCoreFunctionEvaluator {
         x -> x.isNumber() ? !x.isInexactNumber() : x.isConstantAttribute(), numeric);
   }
 
+  /** An exact number which isn't the imaginary unit, a constant, or a power of such ones. */
+  private static boolean isHeldNumber(IExpr x) {
+    if (x.isNumber()) {
+      return !x.isInexactNumber() && !x.isImaginaryUnit();
+    }
+    if (x.isPower()) {
+      return x.isNumericFunction(true) && x.isFree(y -> y.isInexactNumber() || y == S.I, true);
+    }
+    return x.isConstantAttribute() && x != S.I;
+  }
+
   private static IExpr heldNumbers(IExpr expr, Predicate<IExpr> test,
       UnaryOperator<IExpr> numeric) {
     if (test.test(expr)) {
@@ -362,6 +373,14 @@ public final class N extends AbstractCoreFunctionEvaluator {
       final int body = function.isAST1() ? 1 : 2;
       final UnaryOperator<IExpr> numeric = x -> engine.evaluate(ast.setAtCopy(1, x));
       return function.setAtCopy(body, heldNumbers(function.get(body), numeric));
+    }
+    if (arg1.isAST(S.Hold) || arg1.isAST(S.HoldForm) || arg1.isAST(S.HoldComplete)
+        || arg1.isAST(S.HoldPattern)) {
+      // the numbers, the constants and the numeric powers of a held expression, the other
+      // functions of numbers stay: N(Hold(1+2^3)) is Hold(1.0+8.0)
+      final UnaryOperator<IExpr> numeric = x -> engine.evaluate(ast.setAtCopy(1, x));
+      final IAST held = (IAST) arg1;
+      return held.map(x -> heldNumbers(x, N::isHeldNumber, numeric), 1);
     }
     final boolean machinePrecision = ast.isAST2() && ast.arg2() == S.MachinePrecision;
     if (ast.isAST1() || machinePrecision) {

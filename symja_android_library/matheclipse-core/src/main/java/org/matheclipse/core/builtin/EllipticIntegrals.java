@@ -94,7 +94,7 @@ public class EllipticIntegrals {
 
       S.KleinInvariantJ.setEvaluator(new KleinInvariantJ());
       S.DedekindEta.setEvaluator(new NumericFunction1(ApcomplexThetaMath::dedekindEta, false));
-      S.EllipticNomeQ.setEvaluator(new NumericFunction1(ApcomplexThetaMath::ellipticNomeQ, true));
+      S.EllipticNomeQ.setEvaluator(new EllipticNomeQ());
       S.ModularLambda.setEvaluator(new NumericFunction1(ApcomplexThetaMath::modularLambda, false));
       S.RiemannSiegelZ.setEvaluator(new RiemannSiegelZ());
 
@@ -2311,6 +2311,23 @@ public class EllipticIntegrals {
    * A function of one number which has no symbolic evaluation: its value at machine precision or
    * at the precision of the engine by one routine.
    */
+  private static final class EllipticNomeQ extends NumericFunction1 {
+    EllipticNomeQ() {
+      super(ApcomplexThetaMath::ellipticNomeQ, true);
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      final IExpr m = ast.arg1();
+      if (m.isRational() && F.C1.lessThan(m).isTrue() && !engine.isNumericMode()) {
+        // E^(-Pi*EllipticK(1-m)/EllipticK(m))
+        return F.Exp(F.Times(F.CN1, F.Pi, F.EllipticK(F.Subtract(F.C1, m)),
+            F.Power(F.EllipticK(m), F.CN1)));
+      }
+      return super.evaluate(ast, engine);
+    }
+  }
+
   private static class NumericFunction1 extends AbstractFunctionEvaluator {
     private final java.util.function.BiFunction<Apcomplex, Integer, Apcomplex> function;
     private final boolean realResult;

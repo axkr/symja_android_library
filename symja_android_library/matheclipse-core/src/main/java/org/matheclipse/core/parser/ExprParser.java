@@ -536,11 +536,17 @@ public class ExprParser extends Scanner {
       }
 
       getNextToken();
-      if (fToken == TT_PRECEDENCE_CLOSE || fToken == TT_ARGUMENTS_CLOSE) {
+      if (isArgumentsEnd()) {
         function.append(S.Null);
         break;
       }
     } while (true);
+  }
+
+  /** Whether the current token closes a list of arguments, so that nothing follows a comma. */
+  private boolean isArgumentsEnd() {
+    return fToken == TT_PRECEDENCE_CLOSE || fToken == TT_ARGUMENTS_CLOSE
+        || fToken == TT_LIST_CLOSE || fToken == TT_ASSOCIATION_CLOSE;
   }
 
   /**
@@ -576,7 +582,7 @@ public class ExprParser extends Scanner {
 
   /** The argument after a comma: nothing between the comma and the next one or the end is Null. */
   private IExpr getNextArgument() throws SyntaxError {
-    if (fToken == TT_COMMA || fToken == TT_PRECEDENCE_CLOSE || fToken == TT_ARGUMENTS_CLOSE) {
+    if (fToken == TT_COMMA || isArgumentsEnd()) {
       return S.Null;
     }
     return parseExpression();
@@ -753,15 +759,7 @@ public class ExprParser extends Scanner {
         try {
           getNextToken();
           if (fToken != TT_ASSOCIATION_CLOSE) {
-            do {
-              function.append(parseExpression());
-              if (fToken != TT_COMMA) {
-                break;
-              }
-
-              getNextToken();
-            } while (true);
-
+            getArguments(function);
             if (fToken != TT_ASSOCIATION_CLOSE) {
               throwSyntaxError("\'|>\' expected.");
             }

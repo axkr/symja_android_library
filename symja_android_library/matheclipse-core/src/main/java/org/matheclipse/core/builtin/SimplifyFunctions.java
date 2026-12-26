@@ -700,7 +700,12 @@ public class SimplifyFunctions {
       }
       IExpr cancelled = cancelConstantContent(relation, engine);
       if (cancelled.isPresent()) {
-        return engine.evaluate(ast.setAtCopy(1, cancelled));
+        cancelled = engine.evaluate(cancelled);
+        // 3*x>2 evaluates to x>2/3 again, and 3*x==2 is tidied to x==2/3 at the next call
+        if (!cancelled.equals(relation)
+            && !SolveUtils.tidyRelations(cancelled).orElse(cancelled).equals(relation)) {
+          return engine.evaluate(ast.setAtCopy(1, cancelled));
+        }
       }
       if (relation.arg2().isZero()) {
         return F.NIL;

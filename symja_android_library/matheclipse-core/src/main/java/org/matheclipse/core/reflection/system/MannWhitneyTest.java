@@ -87,14 +87,14 @@ public class MannWhitneyTest extends AbstractFunctionEvaluator {
         }
         switch (alternative) {
           case LESS:
-            pValue = F.num(atMost(counts, u1Twice - 2) / total);
+            pValue = F.num(atMost(counts, below(u1Twice)) / total);
             break;
           case GREATER:
             // P(U >= u + 1) is P(U <= n1*n2 - u - 1) by symmetry
-            pValue = F.num(atMost(counts, u2Twice - 2) / total);
+            pValue = F.num(atMost(counts, below(u2Twice)) / total);
             break;
           default:
-            pValue = F.num(2.0 * atMost(counts, uMinTwice - 2) / total);
+            pValue = F.num(2.0 * atMost(counts, below(uMinTwice)) / total);
         }
       } else {
         double mean = product / 2.0;
@@ -118,6 +118,14 @@ public class MannWhitneyTest extends AbstractFunctionEvaluator {
             pValue = p >= 1.0 ? F.C1 : F.num(p);
         }
       }
+    }
+
+    /**
+     * Twice the largest value of the untied statistic below <code>u</code>, where a half is rounded
+     * to the even neighbour first.
+     */
+    private static long below(long uTwice) {
+      return 2 * (long) Math.rint(uTwice / 2.0) - 2;
     }
 
     boolean rejected() {

@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
 import org.apache.commons.io.output.StringBuilderWriter;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -859,18 +860,23 @@ public final class OutputFunctions {
       }
       if (arg1.isInteger()) {
         try {
-          int value = arg1.toIntDefault();
-          if (value < RomanArabicConverter.MIN_VALUE || value > RomanArabicConverter.MAX_VALUE) {
+          // the sign isn't written
+          int value = arg1.abs().toIntDefault();
+          if (value < 0 || value / 1000 > Config.MAX_AST_SIZE) {
             // Integer expected in range `1` to `2`.
             return Errors.printMessage( //
                 ast.topHead(), //
                 "intrange", //
-                F.List(F.ZZ(RomanArabicConverter.MIN_VALUE), //
-                    F.ZZ(RomanArabicConverter.MAX_VALUE)), //
+                F.List(F.C0, F.ZZ(1000L * Config.MAX_AST_SIZE)), //
                 engine);
           }
-          String result = RomanArabicConverter.arabicToRoman(value);
-          return F.stringx(result);
+          if (value == 0) {
+            // nulla
+            return F.stringx("N");
+          }
+          String thousands = "M".repeat(value / 1000);
+          return F.stringx(value % 1000 == 0 ? thousands
+              : thousands + RomanArabicConverter.arabicToRoman(value % 1000));
         } catch (RuntimeException rex) {
           Errors.rethrowsInterruptException(rex);
           return Errors.printMessage(S.RomanNumeral, rex, engine);

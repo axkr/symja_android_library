@@ -624,9 +624,62 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
           // a non constant polynomial has a complex root and isn't identically zero
           return S.True;
         }
+        if (headID == ID.Equal && vars.isList1()) {
+          return existsRationalValue(comparator, vars.arg1(), engine);
+        }
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The values <code>c</code> of a rational function <code>n(x)/d(x)</code> with numeric
+   * coefficients over the {@link S#Complexes}: <code>n(x)-c*d(x)</code> has a root unless it is a
+   * constant other than 0. The root isn't one of <code>d(x)</code>, because <code>n</code> and
+   * <code>d</code> have no common root.
+   *
+   * @param equation <code>n(x)/d(x)==c</code>
+   * @return {@link F#NIL} if the equation has another form
+   */
+  private static @AllowNIL IExpr existsRationalValue(IAST equation, IExpr x, EvalEngine engine) {
+    IExpr function = equation.arg1();
+    IExpr c = equation.arg2();
+    if (function.isFree(x, true)) {
+      function = equation.arg2();
+      c = equation.arg1();
+    }
+    if (!c.isFree(x, true)) {
+      return F.NIL;
+    }
+    final IExpr together = engine.evaluate(F.Together(function));
+    final IExpr numerator = engine.evaluate(F.Numerator(together));
+    final IExpr denominator = engine.evaluate(F.Denominator(together));
+    final IAST variables = F.list(x);
+    if (denominator.isFree(x, true) || !numerator.isPolynomial(variables)
+        || !denominator.isPolynomial(variables) || !together
+            .isFree(y -> y.isVariable() && !y.equals(x) && !y.isNumericFunction(true), true)) {
+      return F.NIL;
+    }
+    final IExpr coefficients = engine.evaluate(F.CoefficientList(
+        F.Expand(F.Subtract(numerator, F.Times(c, denominator))), x));
+    if (!coefficients.isList() || coefficients.argSize() < 2) {
+      return F.NIL;
+    }
+    // some coefficient of a power of x isn't 0, or all coefficients are 0
+    final IASTAppendable nonConstant = F.ast(S.Or, coefficients.argSize() + 1);
+    final IASTAppendable zero = F.ast(S.And, coefficients.argSize());
+    for (int i = 1; i <= coefficients.argSize(); i++) {
+      if (i > 1) {
+        nonConstant.append(F.Unequal(coefficients.getAt(i), F.C0));
+      }
+      zero.append(F.Equal(coefficients.getAt(i), F.C0));
+    }
+    nonConstant.append(zero);
+    if (!c.isVariable()) {
+      return engine.evaluate(F.Simplify(nonConstant));
+    }
+    final IExpr reduced = engine.evalQuiet(F.Reduce(nonConstant, c));
+    return reduced.isFree(S.Reduce, true) ? reduced : F.NIL;
   }
 
   /**

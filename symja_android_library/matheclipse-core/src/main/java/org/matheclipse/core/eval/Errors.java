@@ -167,6 +167,12 @@ public class Errors {
       "agpginf",
       "Both Accuracy and Precision goals are sufficiently large to allow effectively zero tolerance. The numerical algorithm cannot solve the problem exactly.", //
       "aggspec", "`1` is not a known aggregator.", //
+      "arity", "Invalid arity specification `1`.", //
+      "arities", "Invalid list of arity specifications `1`.", //
+      "ohp",
+      "Overhang parameters in `1` must be nonzero machine-sized integers or lists of nonzero machine-sized integers.", //
+      "seqtake",
+      "Not all elements were found when attempting to take the sequence `1` from `2`, which has length `3`.", //
       "argillegal", "Illegal arguments: \"`1`\" in `2`", //
       "argl",
       "`1` should be a real number or a list of non-negative numbers that has the same length as `2`.", //

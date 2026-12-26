@@ -103,7 +103,8 @@ public abstract class AbstractShapeMatrix extends AbstractFunctionEvaluator {
           return F.NIL;
         }
         if (rArr[i] < 0) {
-          return F.NIL; // Negative radius is invalid
+          // the shape of the radius r has the width |2*r+1|
+          rArr[i] = Math.abs(rArr[i] + 0.5) - 0.5;
         }
       }
 

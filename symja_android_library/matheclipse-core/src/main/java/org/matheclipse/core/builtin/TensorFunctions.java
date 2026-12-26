@@ -1664,6 +1664,11 @@ public class TensorFunctions {
       int[] left = new int[rank];
       int[] right = new int[rank];
       IExpr alignment = ast.arg3();
+      if (alignment.has(x -> x.isZero(), false)) {
+        // Overhang parameters in `1` must be nonzero machine-sized integers or lists of nonzero
+        // machine-sized integers.
+        return Errors.printMessage(ast.topHead(), "ohp", F.list(alignment), EvalEngine.get());
+      }
       if (alignment.isList2()) {
         if (!alignmentIndices(alignment.first(), kernelDim, left)
             || !alignmentIndices(alignment.second(), kernelDim, right)) {
@@ -1702,11 +1707,19 @@ public class TensorFunctions {
       }
       int[] outputDim = new int[rank];
       int windowSize = 1;
+      long outputSize = 1L;
       for (int d = 0; d < rank; d++) {
-        outputDim[d] = tensorDim[d] - right[d] + left[d];
-        if (outputDim[d] <= 0) {
-          return F.NIL;
+        final long dimension = (long) tensorDim[d] - right[d] + left[d];
+        if (dimension <= 0) {
+          // The end conditions cannot be satisfied. A zero-length list will be returned.
+          Errors.printMessage(ast.topHead(), "nlen", F.CEmptyList, EvalEngine.get());
+          return F.CEmptyList;
         }
+        if (dimension > Config.MAX_AST_SIZE || outputSize * dimension > Config.MAX_AST_SIZE) {
+          throw new ASTElementLimitExceeded(outputSize * dimension);
+        }
+        outputDim[d] = (int) dimension;
+        outputSize *= dimension;
         windowSize *= kernelDim[d];
       }
       if (rank == tensorDims.size() && !unpadded && timesFunction == S.Times
@@ -1723,7 +1736,8 @@ public class TensorFunctions {
 
     /**
      * Stores the alignment index <code>spec</code> for every axis in <code>result</code>, a
-     * negative index counted from the end of the kernel.
+     * negative index counted from the end of the kernel. An index beyond the kernel moves the first
+     * or the last window further into the padding.
      */
     private static boolean alignmentIndices(IExpr spec, int[] kernelDim, int[] result) {
       for (int d = 0; d < kernelDim.length; d++) {
@@ -1735,11 +1749,11 @@ public class TensorFunctions {
           value = ((IAST) spec).get(d + 1);
         }
         int index = value.toIntDefault();
+        if (index == 0 || Math.abs((long) index) > Integer.MAX_VALUE / 4) {
+          return false;
+        }
         if (index < 0) {
           index += kernelDim[d] + 1;
-        }
-        if (index < 1 || index > kernelDim[d]) {
-          return false;
         }
         result[d] = index;
       }

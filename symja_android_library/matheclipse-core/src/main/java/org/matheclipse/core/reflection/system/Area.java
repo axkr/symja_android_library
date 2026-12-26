@@ -902,6 +902,10 @@ public class Area extends AbstractFunctionOptionEvaluator {
     if (spec == null) {
       return F.NIL;
     }
+    if (spec.n.isOne() || spec.n.equals(F.C2)) {
+      // no polygon
+      return S.Undefined;
+    }
     return engine.evaluate(F.Times(F.C1D2, spec.n, //
         F.Sin(F.Times(F.C2Pi, F.Power(spec.n, F.CN1))), F.Sqr(spec.radius)));
   }

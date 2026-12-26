@@ -3,6 +3,7 @@ package org.matheclipse.core.builtin;
 import java.math.BigInteger;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -395,6 +396,24 @@ public final class NumberSequenceFunctions {
    */
   private static final class ContinuedFractionK extends AbstractCoreFunctionEvaluator {
 
+    /**
+     * Whether <code>f/(g + f/(g + ...))</code> has the value <code>2*f/(g + Sqrt(g^2 + 4*f))</code>:
+     * generically for symbolic terms, for exact real numbers if <code>g</code> isn't zero and the
+     * discriminant isn't negative. For a negative <code>g</code> the root has the other sign.
+     */
+    private static boolean isConvergent(IExpr f, IExpr g, EvalEngine engine) {
+      if (!f.isFree(x -> x.isInexactNumber() || x.isIndeterminate() || x.isDirectedInfinity(), false)
+          || !g.isFree(x -> x.isInexactNumber() || x.isIndeterminate() || x.isDirectedInfinity(),
+              false)) {
+        return false;
+      }
+      if (f.isNumericFunction(true) && g.isNumericFunction(true)) {
+        return f.isRealResult() && (g.isPositiveResult() || g.isNegativeResult()) && engine
+            .evaluate(F.GreaterEqual(F.Plus(F.Sqr(g), F.Times(F.C4, f)), F.C0)).isTrue();
+      }
+      return !g.isZero();
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.argSize() < 2 || ast.argSize() > 3) {
@@ -420,6 +439,23 @@ public final class NumberSequenceFunctions {
             // x = f/(g + x), the positive root of x^2 + g x - f = 0
             return F.Times(F.C1D2,
                 F.Plus(F.Negate(g), F.Sqrt(F.Plus(F.Sqr(g), F.Times(F.C4, f)))));
+          }
+          if (f.isZero() && !g.isZero()) {
+            return F.C0;
+          }
+          if (isConvergent(f, g, engine)) {
+            // the same root as 2*f/(g + Sqrt(g^2 + 4*f)), which holds also for f = 0. It is the
+            // fixed point of f/(g + x) with the smaller absolute value
+            IExpr discriminant = engine.evaluate(F.Expand(F.Plus(F.Sqr(g), F.Times(F.C4, f))));
+            return F.Simplify(
+                F.Divide(F.Times(F.C2, f), F.Plus(g, g.isNegativeResult() ? F.Negate(F.Sqrt(discriminant))
+                    : F.Sqrt(discriminant))));
+          }
+          if (f.isRealResult() && g.isRealResult()
+              && engine.evalTrue(F.Less(F.Plus(F.Sqr(g), F.Times(F.C4, f)), F.C0))) {
+            // the recurrence f/(g+x) has no real fixed point
+            // The continued fraction `1` does not converge.
+            return Errors.printMessage(S.ContinuedFractionK, "div", F.List(ast), engine);
           }
         }
         return F.NIL;
@@ -447,6 +483,8 @@ public final class NumberSequenceFunctions {
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.HOLDALL);
+      newSymbol.putMessage(IPatternMatcher.SET, "div",
+          F.stringx("The continued fraction `1` does not converge."));
     }
   }
 

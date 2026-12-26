@@ -1273,32 +1273,23 @@ public abstract class AbstractFractionSym implements IFraction {
     }
     BigIntegerLimitExceeded.checkPower(
         Math.max(toBigNumerator().bitLength(), toBigDenominator().bitLength()), exp);
-    int b2pow = 0;
-
-    while ((exp & 1) == 0) {
-      b2pow++;
-      exp >>= 1;
+    if (exp > Integer.MAX_VALUE) {
+      // only 0, 1 and -1 get here, checkPower() refuses every other base
+      IFraction result = this;
+      return isZero() ? result : (isNegative() && (exp & 1L) != 0L ? result : FractionSym.ONE);
     }
-
-    IFraction result = this;
-    IFraction x = result;
-
-    while ((exp >>= 1) > 0) {
-      x = x.mul(x);
-      if ((exp & 1) != 0) {
-        result.checkBitLength();
-        result = result.mul(x);
-      }
-    }
-
-    while (b2pow-- > 0) {
-      result.checkBitLength();
-      result = result.mul(result);
-    }
+    // powers of coprime numbers are coprime: no greatest common divisor is needed
+    BigInteger numerator = toBigNumerator().pow((int) exp);
+    BigInteger denominator = toBigDenominator().pow((int) exp);
     if (n < 0) {
-      return result.inverseFraction();
+      if (numerator.signum() == 0) {
+        return FractionSym.ZERO.inverseFraction();
+      }
+      return numerator.signum() < 0
+          ? BigFractionSym.ofReduced(denominator.negate(), numerator.negate())
+          : BigFractionSym.ofReduced(denominator, numerator);
     }
-    return result;
+    return BigFractionSym.ofReduced(numerator, denominator);
   }
 
   @Override

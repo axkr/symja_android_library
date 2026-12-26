@@ -1483,16 +1483,17 @@ public final class LinearAlgebra {
           diff = 0;
         }
         if (arg1.isList()) {
-          return F.mapList((IAST) arg1, (arg, i) -> {
-            if (arg.isList()) {
-              IAST subList = (IAST) arg;
-              final int indx = i + diff;
-              if (indx > 0 && indx <= subList.argSize()) {
-                return subList.get(indx);
-              }
+          final IAST rows = (IAST) arg1;
+          final IASTAppendable diagonal = F.ListAlloc(rows.argSize());
+          // the diagonal ends at the first row without an element on it
+          for (long i = Math.max(1L, 1L - diff); i < rows.size(); i++) {
+            final IExpr row = rows.get((int) i);
+            if (!row.isList() || i + diff > row.argSize()) {
+              break;
             }
-            return F.NIL;
-          });
+            diagonal.append(((IAST) row).get((int) (i + diff)));
+          }
+          return diagonal;
         } else if (arg1.isSparseArray()) {
           final SparseArrayExpr sparseArray = (SparseArrayExpr) arg1;
           return sparseArray.getDimension().length == 1 ? F.CEmptyList : sparseArray.diagonal(diff);

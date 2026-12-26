@@ -2349,6 +2349,11 @@ public class TeXFormFactory {
       convertAssociation(buf, (IAssociation) list, 0);
       return;
     }
+    if (list.isAST(S.Association) && list.forAll(x -> x.isRuleAST())) {
+      // an association whose rules aren't evaluated
+      convertAssociationRules(buf, list);
+      return;
+    }
     convertHead(buf, header);
     buf.append("(");
     for (int i = 1; i < list.size(); i++) {
@@ -2402,7 +2407,11 @@ public class TeXFormFactory {
    */
   public boolean convertAssociation(final StringBuilder buf, final IAssociation assoc,
       final int precedence) {
-    IAST ast = assoc.normal(false);
+    convertAssociationRules(buf, assoc.normal(false));
+    return true;
+  }
+
+  private void convertAssociationRules(final StringBuilder buf, final IAST ast) {
     buf.append("\\langle|");
     if (ast.size() > 1) {
       convertInternal(buf, ast.arg1(), Precedence.NO_PRECEDENCE, NO_PLUS_CALL);
@@ -2412,8 +2421,6 @@ public class TeXFormFactory {
       }
     }
     buf.append("|\\rangle");
-
-    return true;
   }
 
   private boolean convertInequality(final StringBuilder buf, final IAST inequality,

@@ -49,6 +49,9 @@ public class Dt extends AbstractFunctionOptionEvaluator {
     }
     IAST constantsList = option[0].makeList();
     IExpr f = ast.arg1();
+    if (f.isIndeterminate()) {
+      return f;
+    }
 
     // Dt(f) -> total differential
     if (argSize == 1) {

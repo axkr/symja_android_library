@@ -906,7 +906,7 @@ public class StatisticsTest extends ExprEvaluatorTestCase {
 
     // 1D list input should remain unevaluated (requires matrix or two vectors)
     check("SpearmanRho({1, 2, 3})", //
-        "SpearmanRho({1,2,3})");
+        "1");
   }
 
   @Test

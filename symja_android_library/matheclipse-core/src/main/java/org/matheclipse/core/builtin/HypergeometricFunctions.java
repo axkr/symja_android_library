@@ -3012,6 +3012,11 @@ public class HypergeometricFunctions {
           return hyperGeometric0F1Symbolic(b.first(), z, engine);
         }
       }
+      if (divergent && z.isReal() && z.isPositive() && aVector.forAll(x -> x.isPositive())
+          && bVector.forAll(x -> x.isPositive())) {
+        // a divergent series of positive terms
+        return F.CComplexInfinity;
+      }
       if (divergent && z.isNumber() && aVector.forAll(x -> x.isNumber())
           && bVector.forAll(x -> x.isNumber()) && (z.isInexactNumber() || a.isInexactVector() > 0
               || b.isInexactVector() > 0 || engine.isNumericMode())) {
