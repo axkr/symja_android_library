@@ -105,7 +105,7 @@ final class DesignFunctions {
       SystemModel model = SimulationFunctions.model(plant, engine);
       String name = hasName ? SystemModelBuilder.checkModelName(ast.arg1().toString())
           : registry.generateName();
-      boolean isNew = plant.isAST(S.StateSpaceModel) || plant.isAST(S.TransferFunctionModel);
+      boolean isNew = SystemModelFactory.isControlSystem(plant);
       if (isNew) {
         SystemModel.Parts parts = new SystemModel.Parts(model);
         parts.name = name + "_plant";

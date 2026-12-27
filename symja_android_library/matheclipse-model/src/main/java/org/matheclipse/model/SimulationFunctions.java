@@ -25,15 +25,15 @@ final class SimulationFunctions {
 
   /** The model of <code>SystemModel("name"), "name"</code>, or of a control system. */
   static SystemModel model(IExpr expr, EvalEngine engine) {
-    if (expr.isAST(S.StateSpaceModel) || expr.isAST(S.TransferFunctionModel)) {
+    if (SystemModelFactory.isControlSystem(expr)) {
       return SystemModelFactory.fromControlSystem("ControlSystem", expr, engine).build();
     }
     return SystemModelFunctions.get(expr, engine);
   }
 
   static boolean isModel(IExpr expr) {
-    return expr.isString() || expr.isAST(S.SystemModel, 2) || expr.isAST(S.StateSpaceModel)
-        || expr.isAST(S.TransferFunctionModel);
+    return expr.isString() || expr.isAST(S.SystemModel, 2)
+        || SystemModelFactory.isControlSystem(expr);
   }
 
   /** Whether an expression can be simulated: a model or a surrogate of one. */

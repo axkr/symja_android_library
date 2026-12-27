@@ -476,6 +476,7 @@ public class SystemModelDesignTest {
     // 2/(1/2+1) - 1/(1+1)
     check("Mean(SystemModelReliability(\"Station\"))", "5/6");
     check("SystemModelReliability(\"Station\", \"Components\")", "{p1,p2,v}");
+    check("StructuralImportance(SystemModelReliability(\"Station\"))", "{1/4,1/4,3/4}");
     check("Last(SystemModelReliability(\"Station\", \"ComponentRules\"))",
         "v->ExponentialDistribution(1)");
     // the source code keeps the distributions
@@ -541,5 +542,51 @@ public class SystemModelDesignTest {
     evaluator.eval("SystemModelSimulate(\"ExampleModels.Pendulum\", 1)");
     check("SystemModel(\"Pendulum\")", "SystemModel(Lib.Pendulum)");
     checkNear("SystemModelSimulate(\"Pendulum\", 1)[\"q\", 1.0]", "Exp(-1.0)", 1.0e-6);
+  }
+
+  // --------------------------------------------------------------- nonlinear systems and PID
+
+  /** The operating value of an input is its start value. */
+  @Test
+  public void testOperatingValueOfInput() {
+    evaluator.eval("CreateSystemModel(\"Flow\", "
+        + "NonlinearStateSpaceModel({{-v+u^2}, {v}}, {{v,9}}, {{u,3}}))");
+    check("FindSystemModelEquilibrium(\"Flow\")", //
+        "{{{x_1,9}},{{u,3}},{{y,9}}}");
+    check("SystemModelLinearize(\"Flow\")", //
+        "StateSpaceModel({{{-1}},{{6}},{{1}},{{0}}},{{x_1,9}},{{u,3}},{{y,9}})");
+  }
+
+  @Test
+  public void testNonlinearSystem() {
+    evaluator.eval("CreateSystemModel(\"Pendulum\", NonlinearStateSpaceModel("
+        + "{{w, -k*Sin(a)-w+u}, {a}}, {{a,1},w}, {u}), <|\"ParameterValues\"->{k->2}|>)");
+    checkNear("SystemModelSimulate(\"Pendulum\", {\"y\"}, 3)[\"y\"][2.0]",
+        "OutputResponse(NonlinearStateSpaceModel({{w, -2*Sin(a)-w+u}, {a}}, {{a,1},w}, {u}), 0, "
+            + "{t,0,3}) /. t->2.0", 1.0e-5);
+    // the inputs keep their name although the system has a variable of this name
+    check("SystemModel(\"Pendulum\")[\"InputVariables\"]", "{u}");
+    check("TransferFunctionModel(SystemModelLinearize(NonlinearStateSpaceModel("
+        + "{{w, -Sin(a)-w+u}, {a}}, {a,w}, {u})), s)", "TransferFunctionModel({{{1}},1+s+s^2},s)");
+    check("CreateSystemModel(\"Rate\", AffineStateSpaceModel({{-p}, {{1,p}}, {2*p}}, {p}))",
+        "SystemModel(Rate)");
+    check("SystemModel(\"Rate\")[\"InputVariables\"]", "{u_1,u_2}");
+  }
+
+  @Test
+  public void testTunedController() {
+    evaluator.eval("g = TransferFunctionModel(1/(s+1)^3, s)");
+    evaluator.eval("loop1 = ConnectSystemModelController(g, PIDTune(g, \"PI\", \"PIDData\"))");
+    // the integral part removes the error
+    checkNear("SystemModelSimulate(loop1, {\"out\"}, 60, "
+        + "<|\"Inputs\"->{\"ref\"->(1&)}|>)[\"out\"][60]", "1", 1.0e-3);
+    checkNear("SystemModelSimulate(loop1, {\"out\"}, 5, "
+        + "<|\"Inputs\"->{\"ref\"->(1&)}|>)[\"out\"][2.0]",
+        "OutputResponse(PIDTune(g, \"PI\", \"ReferenceOutput\"), 1, {t,0,5}) /. t->2.0", 1.0e-4);
+    // the derivative of a controller needs a filter
+    check("Head(Quiet(ConnectSystemModelController(g, PIDTune(g, \"PID\"))))",
+        "ConnectSystemModelController");
+    checkNear("SystemModelSimulate(ConnectSystemModelController(g, PIDTune(g, \"PIDF\")), "
+        + "{\"out\"}, 30, <|\"Inputs\"->{\"ref\"->1}|>)[\"out\"][30]", "1", 1.0e-3);
   }
 }

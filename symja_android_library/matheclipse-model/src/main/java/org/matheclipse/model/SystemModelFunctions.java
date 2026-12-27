@@ -134,8 +134,7 @@ final class SystemModelFunctions {
       noAssets(arguments);
       IAST args = arguments.rest;
       IExpr system = args.arg1();
-      boolean isControlSystem =
-          system.isAST(S.StateSpaceModel) || system.isAST(S.TransferFunctionModel);
+      boolean isControlSystem = SystemModelFactory.isControlSystem(system);
       if (!isControlSystem && (args.argSize() < 2 || !isEquations(system))) {
         return F.NIL;
       }

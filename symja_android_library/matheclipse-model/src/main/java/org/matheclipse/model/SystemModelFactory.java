@@ -37,11 +37,19 @@ public final class SystemModelFactory {
 
   private SystemModelFactory() {}
 
+  /** Whether an expression is a system which {@link #fromControlSystem} accepts. */
+  static boolean isControlSystem(IExpr expr) {
+    return expr.isAST(S.StateSpaceModel) || expr.isAST(S.TransferFunctionModel)
+        || expr.isAST(S.AffineStateSpaceModel) || expr.isAST(S.NonlinearStateSpaceModel);
+  }
+
   /**
-   * The model of a continuous-time <code>StateSpaceModel</code> or
-   * <code>TransferFunctionModel</code>. Its inputs and outputs are the connectors
+   * The model of a continuous-time <code>StateSpaceModel</code>,
+   * <code>TransferFunctionModel</code>, <code>AffineStateSpaceModel</code> or
+   * <code>NonlinearStateSpaceModel</code>. Its inputs and outputs are the connectors
    * <code>u</code> and <code>y</code>, or <code>u_1, u_2, ...</code> if there are several, and
-   * its states <code>x_1, x_2, ...</code> start at <code>0</code>. In a descriptor system
+   * its states <code>x_1, x_2, ...</code> start at <code>0</code> or at the operating values of a
+   * nonlinear model, whose inputs have their operating values as start values. In a descriptor system
    * <code>{a, b, c, d, e}</code> that is only a guess.
    *
    * @return the builder, for the values and types of the symbols in the system
@@ -53,6 +61,9 @@ public final class SystemModelFactory {
           && !option.second().equals(S.None)) {
         throw new ArgumentTypeException("not a continuous-time system: " + system);
       }
+    }
+    if (system.isAST(S.AffineStateSpaceModel) || system.isAST(S.NonlinearStateSpaceModel)) {
+      return fromNonlinearSystem(name, system, engine);
     }
     IExpr stateSpace = system.isAST(S.TransferFunctionModel)
         ? engine.evaluate(F.unaryAST1(S.StateSpaceModel, system))
@@ -107,10 +118,77 @@ public final class SystemModelFactory {
         initialValues.append(F.Rule(state, F.C0));
       }
     }
+    return new SystemModelBuilder(name, equations, t).types(connectors(u, y))
+        .initialValues(initialValues);
+  }
+
+  private static IAST connectors(IAST u, IAST y) {
     IASTAppendable types = F.ListAlloc();
     u.forEach(v -> types.append(F.Element(v, F.stringx(REAL_INPUT))));
     y.forEach(v -> types.append(F.Element(v, F.stringx(REAL_OUTPUT))));
-    return new SystemModelBuilder(name, equations, t).types(types)
+    return types;
+  }
+
+  /** The model of <code>x' = f(x, u), y = g(x, u)</code>. */
+  private static SystemModelBuilder fromNonlinearSystem(String name, IExpr system,
+      EvalEngine engine) {
+    IExpr model = system.isAST(S.NonlinearStateSpaceModel) ? system
+        : engine.evaluate(F.unaryAST1(S.NonlinearStateSpaceModel, system));
+    if (!model.isAST(S.NonlinearStateSpaceModel) || model.argSize() < 3
+        || !model.first().isList2()) {
+      throw invalid(system);
+    }
+    IExpr f = model.first().first();
+    IExpr g = model.first().second();
+    IAST states = model.second().makeList();
+    IAST inputs = ((IAST) model).arg3().makeList();
+    if (!f.isList() || !g.isList() || f.argSize() != states.argSize()) {
+      throw invalid(system);
+    }
+    // the names of the variables of the system are free, because they are replaced
+    IASTAppendable rest = F.ListAlloc();
+    Map<IExpr, IExpr> removed = new LinkedHashMap<>();
+    for (IAST list : new IAST[] {states, inputs}) {
+      for (IExpr variable : list) {
+        removed.put(variable.isList2() ? variable.first() : variable, F.C0);
+        rest.append(variable.isList2() ? variable.second() : F.C0);
+      }
+    }
+    rest.append(F.subst(model.first(), removed));
+    int outputs = g.argSize();
+    IExpr t = freshSymbol("t", rest);
+    IAST x = variables("x", states.argSize(), true, rest);
+    IAST u = variables("u", inputs.argSize(), inputs.argSize() > 1, rest);
+    IAST y = variables("y", outputs, outputs > 1, rest);
+    Map<IExpr, IExpr> variables = new LinkedHashMap<>();
+    IASTAppendable equations = F.ListAlloc();
+    for (int i = 1; i <= x.argSize(); i++) {
+      IExpr state = states.get(i);
+      variables.put(state.isList2() ? state.first() : state, F.unaryAST1(x.get(i), t));
+    }
+    IASTAppendable initialValues = F.ListAlloc();
+    for (int i = 1; i <= u.argSize(); i++) {
+      IExpr input = inputs.get(i);
+      if (input.isList2()) {
+        initialValues.append(F.Rule(u.get(i), input.second()));
+      }
+      variables.put(input.isList2() ? input.first() : input, F.unaryAST1(u.get(i), t));
+    }
+    if (variables.size() != x.argSize() + u.argSize()) {
+      throw invalid(system);
+    }
+    IAST rates = (IAST) F.subst(f, variables);
+    IAST values = (IAST) F.subst(g, variables);
+    for (int i = 1; i <= x.argSize(); i++) {
+      IExpr state = states.get(i);
+      equations.append(F.Equal(derivative(x.get(i), t), rates.get(i)));
+      equations.append(
+          F.Equal(F.unaryAST1(x.get(i), F.C0), state.isList2() ? state.second() : F.C0));
+    }
+    for (int i = 1; i <= outputs; i++) {
+      equations.append(F.Equal(F.unaryAST1(y.get(i), t), values.get(i)));
+    }
+    return new SystemModelBuilder(name, equations, t).types(connectors(u, y))
         .initialValues(initialValues);
   }
 

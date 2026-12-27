@@ -124,7 +124,7 @@ final class Measurements {
     }
     SystemModel source = SimulationFunctions.model(model[0], engine);
     boolean isControlSystem =
-        model[0].isAST(S.StateSpaceModel) || model[0].isAST(S.TransferFunctionModel);
+        SystemModelFactory.isControlSystem(model[0]);
     FlatModel flat = AnalysisFunctions.flat(source, engine).get();
     List<String> steps = steps(flat, inputs[0]);
     IAST range = range(source, interval[0], isControlSystem);

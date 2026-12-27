@@ -8,6 +8,7 @@ import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.model.SystemModel.Declaration;
 import org.matheclipse.model.SystemModel.Equation;
@@ -74,6 +75,8 @@ final class Controller {
       });
     } else if (controller.isList()) {
       gains = controller;
+    } else if (controller.isAST(S.PIDData, 2) && controller.first().isAssociation()) {
+      feedback = ((IAssociation) controller.first()).getValue(F.stringx("Feedback"));
     } else {
       feedback = controller;
     }
@@ -215,7 +218,15 @@ final class Controller {
       gain.equations.add(new Equation("y", "(" + system.evalf() + ") * u"));
       part = gain.build();
     } else {
-      part = SystemModelFactory.fromControlSystem(type, proper(system), engine).build();
+      IExpr controller = proper(system);
+      if (controller.isAST(S.TransferFunctionModel)) {
+        controller = engine.evaluate(F.unaryAST1(S.StateSpaceModel, controller));
+        if (controller.isAST(S.StateSpaceModel) && controller.first().argSize() == 5) {
+          throw new ArgumentTypeException("the " + id + " contains the derivative of its input;"
+              + " a filter is needed, as in PIDTune(system, \"PIDF\")");
+        }
+      }
+      part = SystemModelFactory.fromControlSystem(type, controller, engine).build();
     }
     long partInputs = part.variables().stream().filter(Declaration::isInput).count();
     long partOutputs = part.variables().stream().filter(Declaration::isOutput).count();

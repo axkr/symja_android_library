@@ -8,7 +8,7 @@ on `matheclipse-core` and has no third-party dependency. `ModelInit.init()` regi
 
 | Function | Purpose |
 | --- | --- |
-| `CreateSystemModel` | model from differential and algebraic equations with `WhenEvent`, or from a continuous-time `StateSpaceModel` or `TransferFunctionModel` |
+| `CreateSystemModel` | model from differential and algebraic equations with `WhenEvent`, or from a continuous-time `StateSpaceModel`, `TransferFunctionModel`, `NonlinearStateSpaceModel` or `AffineStateSpaceModel` |
 | `CreateDataSystemModel` | signal model from samples, a time series or a function |
 | `ConnectSystemModelComponents` | model from connected components |
 | `SystemModel` | the model object, its properties, a changed copy |
@@ -32,6 +32,15 @@ on `matheclipse-core` and has no third-party dependency. `ModelInit.init()` regi
 | `SystemModelExamples` | small example models |
 | `SystemModelProgressReporting` | accepted as an option, without an effect |
 | `Import`, `Export`, `ImportString`, `ExportString` | the format `"MO"` |
+
+Functions of `matheclipse-core` which work together with the ones above:
+
+| Function | Purpose |
+| --- | --- |
+| `NonlinearStateSpaceModel`, `AffineStateSpaceModel` | systems with nonlinear equations; `StateSpaceModel(...)` is the linear approximation, `OutputResponse` the response |
+| `PIDTune`, `PIDData` | a P, PI, PD or PID controller by a tuning rule, for `ConnectSystemModelController` |
+| `SystemsModelControllerData` | the parts of a controller |
+| `BirnbaumImportance`, `StructuralImportance` | the influence of each component on a lifetime such as the one of `SystemModelReliability` |
 
 The classes in `org.matheclipse.model`:
 
@@ -135,11 +144,9 @@ Standard Library: load its `Complex.mo`, `ModelicaServices/package.mo` and `Mode
 
 `SystemModeler` starts an external program and has no evaluator.
 
-Symbols which the functions of this module accept or return, and which have no evaluator yet:
-
-```
-AffineStateSpaceModel, BirnbaumImportance, DiscreteInputOutputModel, NetChain, NonlinearStateSpaceModel, PIDData, PIDTune, $ProgressReporting, StructuralImportance, SystemsModelControllerData, SystemsModelLabels
-```
+Two symbols of related functions have no evaluator: `DiscreteInputOutputModel`, which only a model predictive
+controller needs, and `NetChain`, because Symja has no neural networks. `SystemsModelLabels` is the name of an
+option.
 
 Names without a built-in symbol. As options they are recognized by their name:
 
