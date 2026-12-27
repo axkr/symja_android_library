@@ -4866,6 +4866,35 @@ public class AlgebraUtil {
     return true;
   }
 
+  /**
+   * The greatest common divisor of complex numbers is only determined up to a factor <code>1</code>,
+   * <code>-1</code>, <code>I</code> or <code>-I</code>. This is the one which divides the most
+   * coefficients with a real, if possible positive, quotient: <code>c*x-c*y</code> is
+   * <code>c*(x-y)</code> and not <code>(I*c)*(-I*x+I*y)</code>, where terms which cancel wouldn't be
+   * recognized.
+   */
+  private static INumber associateWithRealQuotients(IComplex gcd, IAST coefficients) {
+    INumber best = gcd;
+    int bestScore = -1;
+    IExpr associate = gcd;
+    for (int k = 0; k < 4; k++) {
+      int score = 0;
+      for (int i = 1; i < coefficients.size(); i++) {
+        final IExpr quotient = coefficients.get(i).divide(associate);
+        if (quotient.isReal()) {
+          score += quotient.isPositive() ? 2 : 1;
+        }
+      }
+      if (score > bestScore
+          || (score == bestScore && best.re().isNegative() && !associate.re().isNegative())) {
+        best = (INumber) associate;
+        bestScore = score;
+      }
+      associate = associate.times(F.CI);
+    }
+    return best;
+  }
+
   public static IExpr reduceFactorConstant(IExpr p, EvalEngine engine) {
 
     if (!engine.isNumericMode() && p.isPlus() && !engine.isTogetherMode()) {
@@ -4902,6 +4931,9 @@ public class AlgebraUtil {
             // the GCD of rationalized inexact coefficients can collapse, to zero or to a rounding
             // error: dividing by it gave Indeterminate for Together(q^2-0.9978377499999949)
             return p;
+          }
+          if (gcd.isComplex()) {
+            gcd = associateWithRealQuotients((IComplex) gcd, (IAST) cTerms);
           }
           return F.Times(gcd, S.Distribute.of(engine, F.Divide(plusAST, gcd)));
         }

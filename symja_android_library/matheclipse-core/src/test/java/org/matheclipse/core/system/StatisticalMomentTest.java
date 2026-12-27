@@ -535,6 +535,29 @@ public class StatisticalMomentTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testMomentClosedForms() {
+    check("Moment(LogNormalDistribution(m,s),3)", //
+        "E^(3*m+9/2*s^2)");
+    check("Moment(LogNormalDistribution(1,1/4),{0,1,4}[[3]])", //
+        "E^(9/2)");
+    check("Moment(RayleighDistribution(s),4)", //
+        "8*s^4");
+    check("Moment(NakagamiDistribution(2,3),4)", //
+        "27/2");
+  }
+
+  @Test
+  public void testThirdCentralMomentFromMoments() {
+    check("CentralMoment(LogNormalDistribution(1,1/4),3)", //
+        "2*E^(99/32)-3*E^(101/32)+E^(105/32)");
+    // the central moment and the moments have forms which cancel
+    check("Map(Function(d,Simplify(CentralMoment(d,3)-(Moment(d,3)-3*Mean(d)*Moment(d,2)+2*Mean(d)^3))),"
+        + "{LogNormalDistribution(3/4,1/4),RayleighDistribution(2),NakagamiDistribution(2,3),"
+        + "WeibullDistribution(2,3),GumbelDistribution(1,2)})", //
+        "{0,0,0,0,0}");
+  }
+
+  @Test
   public void testCentralMomentOwnFormulas() {
     // invalid parameters stay unevaluated
     check("CentralMoment(NormalDistribution(0,-1),2)", //

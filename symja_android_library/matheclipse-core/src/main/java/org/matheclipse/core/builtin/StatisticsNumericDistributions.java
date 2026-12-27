@@ -1003,6 +1003,16 @@ public class StatisticsNumericDistributions {
     }
 
     @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr n) {
+      if (dist.isAST1() && n.isInteger() && !n.isNegative()) {
+        // 2^(n/2)*s^n*Gamma(1+n/2)
+        IExpr half = F.Times(F.C1D2, n);
+        return F.Times(F.Power(F.C2, half), F.Power(dist.arg1(), n), F.Gamma(F.Plus(F.C1, half)));
+      }
+      return F.NIL;
+    }
+
+    @Override
     public @AllowNIL IExpr skewness(IAST dist) {
       // (2*(-3 + Pi)*Sqrt(Pi))/(4 - Pi)^(3/2)
       return dist.isAST1() ? F.Times(F.C2, F.Plus(F.CN3, S.Pi), F.Sqrt(S.Pi),

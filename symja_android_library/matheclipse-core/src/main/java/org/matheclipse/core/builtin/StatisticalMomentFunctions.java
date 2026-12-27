@@ -306,8 +306,9 @@ public class StatisticalMomentFunctions {
         final IExpr variance = engine.evaluate(F.Variance(dist));
         return variance.isFree(S.Variance) ? variance : F.NIL;
       }
-      if (r.equals(F.C4) || r.equals(F.C3)) {
-        // from the closed form of the kurtosis or the skewness
+      if (r.equals(F.C4)
+          || (r.equals(F.C3) && !engine.evaluate(F.Moment(dist, F.C3)).isFree(S.Moment))) {
+        // from the closed form of the kurtosis or, if the moments aren't known, of the skewness
         final IBuiltInSymbol head = r.equals(F.C4) ? S.Kurtosis : S.Skewness;
         final IExpr variance = engine.evaluate(F.Variance(dist));
         if (variance.isZero() && variance.isExactNumber()) {

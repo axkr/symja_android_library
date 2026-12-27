@@ -4169,6 +4169,16 @@ public class StatisticsContinousDistribution {
     }
 
     @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr n) {
+      if (dist.isAST2() && n.isInteger() && !n.isNegative()) {
+        // E^(n*m+n^2*s^2/2)
+        return F.Exp(F.Plus(F.Times(n, dist.arg1()),
+            F.Times(F.C1D2, F.Sqr(n), F.Sqr(dist.arg2()))));
+      }
+      return F.NIL;
+    }
+
+    @Override
     public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
       if (dist.isAST2()) {
         IExpr n = dist.arg1();
@@ -4560,6 +4570,17 @@ public class StatisticsContinousDistribution {
         // (n,m) -> Sqrt((m*InverseGammaRegularized(n, 0, 1/2))/n)
         // CPD-OFF generated distribution formulas with matching boilerplate
         return F.Sqrt(F.Times(m, F.Power(n, -1), F.InverseGammaRegularized(n, F.C0, F.C1D2)));
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr n) {
+      if (dist.isAST2() && n.isInteger() && !n.isNegative()) {
+        // (w/m)^(n/2)*Gamma(m+n/2)/Gamma(m)
+        IExpr half = F.Times(F.C1D2, n);
+        return F.Times(F.Power(F.Divide(dist.arg2(), dist.arg1()), half),
+            F.Gamma(F.Plus(dist.arg1(), half)), F.Power(F.Gamma(dist.arg1()), F.CN1));
       }
       return F.NIL;
     }

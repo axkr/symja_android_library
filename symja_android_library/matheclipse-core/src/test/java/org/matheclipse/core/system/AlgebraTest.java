@@ -684,6 +684,23 @@ public class AlgebraTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testTogetherComplexContent() {
+    // the common factor is c and not I*c, so that the terms which cancel are found
+    check("Together((1/2-8*I)*(1+n)-(1/2-8*I)*n)", //
+        "1/2-I*8");
+    check("Together((3-8*I)*x+(3-8*I)*y)", //
+        "(3-I*8)*(x+y)");
+    check("Together((3-8*I)*x-(3-8*I)*y)", //
+        "(3-I*8)*(x-y)");
+    check("Together((-3+8*I)*x+(-3+8*I)*y)", //
+        "(-3+I*8)*(x+y)");
+    check("Together(x/2+I/3*y)", //
+        "1/6*(3*x+I*2*y)");
+    check("DifferenceDelta((1/2-7*I)*n,n)", //
+        "1/2-I*7");
+  }
+
+  @Test
   public void testTogether() {
     // products in the terms of a sum are multiplied out, so that terms cancel
     check("Together(a-(b+c)*d+b*d+c*d)", //
