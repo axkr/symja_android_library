@@ -6364,7 +6364,10 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
         return explicitArray;
       }
     }
-    IExpr temp = map(x -> x.normal(nilIfUnevaluated));
+    // the polynomial of a series is evaluated here: a head like Piecewise holds its arguments
+    IExpr temp = map(x -> x instanceof ASTSeriesData //
+        ? EvalEngine.get().evaluate(x.normal(false))
+        : x.normal(nilIfUnevaluated));
     if (temp.isPresent() && temp != this) {
       return temp;
     }

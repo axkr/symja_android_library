@@ -56,7 +56,7 @@ public class BranchSwitchCalculusTest extends ExprEvaluatorTestCase {
   @Test
   public void testSeriesAtBranchSwitch() {
     check("Series(If(x>0,Cos(x),1),{x,0,3})", //
-        "Series(If(x>0,Cos(x),1),{x,0,3})");
+        "Piecewise({{1,x<=0}},1-x^2/2+O(x)^4)");
     check("Series(If(x>2,Cos(x),1),{x,0,2})", //
         "1");
     // Sign jumps at 0: it stays a function of the series of its argument
@@ -81,11 +81,9 @@ public class BranchSwitchCalculusTest extends ExprEvaluatorTestCase {
         "x-x^3/6+O(x)^4");
     check("Series(If(x>4,Sin(x),6)*Exp(x),{x,0,1})", //
         "6+6*x+O(x)^2");
-    // the condition switches at the point
+    // the value at the point belongs to neither side
     check("Series(If(x==0,5,6),{x,0,2})", //
         "Series(If(x==0,5,6),{x,0,2})");
-    check("Series(If(x>=3,5,6),{x,3,2})", //
-        "Series(If(x>=3,5,6),{x,3,2})");
   }
 
   @Test
@@ -105,11 +103,38 @@ public class BranchSwitchCalculusTest extends ExprEvaluatorTestCase {
     // the first condition isn't known
     check("Series(Which(x>a,x,True,8),{x,0,1})", //
         "Which(0>a,0,True,8)+Which(0>a,1,True,0)*x+O(x)^2");
-    // the condition switches at the point
+  }
+
+  @Test
+  public void testSeriesOfBothSides() {
+    // the condition tells which side has the value at the point
+    check("Series(If(3<x<8,4,9),{x,3,2})", //
+        "Piecewise({{9,x<=3}},4)");
+    check("Series(If(3<=x<8,4,9),{x,3,2})", //
+        "Piecewise({{9,x<3}},4)");
+    check("Series(If(3<x<8,4,9),{x,8,2})", //
+        "Piecewise({{4,x<8}},9)");
     check("Series(Which(x>3,5,True,6),{x,3,2})", //
-        "Series(Which(x>3,5,True,6),{x,3,2})");
-    check("Series(Piecewise({{5,x>3}},6),{x,3,2})", //
-        "Series(Piecewise({{5,x>3}},6),{x,3,2})");
+        "Piecewise({{6,x<=3}},5)");
+    check("Series(Piecewise({{Sin(x),x<0}},x^2),{x,0,3})", //
+        "Piecewise({{x-x^3/6+O(x)^4,x<0}},x^2+O(x)^4)");
+    // the sign of a function next to its zero
+    check("Series(If(x^3-x^2<0,4,9),{x,1,2})", //
+        "Piecewise({{4,x<1}},9)");
+    check("Series(If(Sin(x)>0,4,9),{x,Pi,2})", //
+        "Piecewise({{4,x<Pi}},9)");
+    // a symbolic point
+    check("Series(If(x>a,x^2,7),{x,a,1})", //
+        "Piecewise({{7,x<=a}},a^2+2*a*(-a+x)+O(-a+x)^2)");
+    check("Series({If(x>0,4,9),Sin(x)},{x,0,1})", //
+        "{Piecewise({{9,x<=0}},4),x+O(x)^2}");
+    check("Normal(Series(If(x>0,Cos(x),9),{x,0,3}))", //
+        "Piecewise({{9,x<=0}},1-x^2/2)");
+    // no switch: the function is the same on both sides, or it is part of a sum
+    check("Series(If(x^2>0,4,9),{x,0,2})", //
+        "Series(If(x^2>0,4,9),{x,0,2})");
+    check("Series(x+If(3<x<8,4,9),{x,3,2})", //
+        "Series(x+If(3<x<8,4,9),{x,3,2})");
   }
 
   @Test
