@@ -44,14 +44,16 @@ final class Popcorn {
   }
 
   private OpenMathObject object() throws IOException {
-    if (++depth > OpenMathXml.MAX_DEPTH) {
-      throw new IOException("the object is nested too deeply");
-    }
+    checkDepth(++depth);
     OpenMathObject object = atom();
+    // in f(x)(y)(z) every further part puts the object before it one level deeper
+    int level = depth;
     while (true) {
       if (accept('(')) {
+        checkDepth(++level);
         object = new Application(object, List.copyOf(arguments()));
       } else if (accept('[')) {
+        checkDepth(++level);
         List<String> variables = new ArrayList<>();
         do {
           expect('$');
@@ -66,6 +68,12 @@ final class Popcorn {
         depth--;
         return object;
       }
+    }
+  }
+
+  private static void checkDepth(int depth) throws IOException {
+    if (depth > OpenMathXml.maxDepth()) {
+      throw new IOException("the object is nested too deeply");
     }
   }
 

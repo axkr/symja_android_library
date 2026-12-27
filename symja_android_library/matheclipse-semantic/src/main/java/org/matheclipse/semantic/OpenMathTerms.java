@@ -83,7 +83,7 @@ final class OpenMathTerms {
         throw new SemanticException("fmtpars", "the object is too large");
       }
       // an object which is used inside of others adds its depth to theirs
-      if (++depth > OpenMathXml.MAX_DEPTH) {
+      if (++depth > OpenMathXml.maxDepth()) {
         throw new SemanticException("fmtpars", "the object is nested too deeply");
       }
       IExpr result = convert(object);

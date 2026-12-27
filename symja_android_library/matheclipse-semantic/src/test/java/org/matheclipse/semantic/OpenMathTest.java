@@ -1,6 +1,8 @@
 package org.matheclipse.semantic;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import java.io.IOException;
 import org.junit.jupiter.api.Test;
 
 /** The format <code>"OpenMath"</code> in both of its forms. */
@@ -137,6 +139,18 @@ public class OpenMathTest extends AbstractSemanticTest {
         + "===Nest(Sin, x, 300)", "True");
     check("ImportString(\"arith1.plus($x)\"<>StringRepeat(\"(1)\", 20000), \"OpenMath\")",
         "$Failed");
+  }
+
+  /** A chain f(x)(y)(z) is refused while it is read, whatever the size of the stack is. */
+  @Test
+  public void testDeepChains() throws IOException {
+    int max = OpenMathXml.maxDepth();
+    Popcorn.read("$f" + "(1)".repeat(max - 1));
+    assertThrows(IOException.class, () -> Popcorn.read("$f" + "(1)".repeat(max)));
+    assertThrows(IOException.class, () -> Popcorn.read("$f" + "[$x -> 1]".repeat(max)));
+    read("$f" + "[$x -> 1]".repeat(20000), "$Failed");
+    read("<OMOBJ>" + "<OMA><OMV name='f'/>".repeat(max) + "<OMI>1</OMI>" + "</OMA>".repeat(max)
+        + "</OMOBJ>", "$Failed");
   }
 
   @Test

@@ -11,6 +11,7 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.semantic.OpenMathObject.Application;
 import org.matheclipse.semantic.OpenMathObject.Binding;
 import org.matheclipse.semantic.OpenMathObject.Int;
@@ -24,8 +25,13 @@ final class OpenMathXml {
 
   private static final String NAMESPACE = "http://www.openmath.org/OpenMath";
 
-  /** The deepest nesting of a text; the evaluation of a deeper expression is stopped anyway. */
-  static final int MAX_DEPTH = 1000;
+  /**
+   * The deepest nesting of a text. The evaluation of a deeper expression is stopped anyway, and
+   * reading it could overflow a small thread stack.
+   */
+  static int maxDepth() {
+    return Config.DEFAULT_RECURSION_LIMIT;
+  }
 
   /** The property of the parser with the limit of its own for the depth of the elements. */
   private static final String ELEMENT_DEPTH = "jdk.xml.maxElementDepth";
@@ -51,7 +57,7 @@ final class OpenMathXml {
     factory.setProperty(XMLInputFactory.IS_COALESCING, true);
     if (factory.isPropertySupported(ELEMENT_DEPTH)) {
       // some versions of Java stop at 100 elements
-      factory.setProperty(ELEMENT_DEPTH, 2 * MAX_DEPTH);
+      factory.setProperty(ELEMENT_DEPTH, 2 * maxDepth());
     }
     try {
       XMLStreamReader in = factory.createXMLStreamReader(new StringReader(text));
@@ -91,7 +97,7 @@ final class OpenMathXml {
 
   /** The object of the current start element, which is read up to its end. */
   private OpenMathObject object(String inheritedCdBase) throws XMLStreamException, IOException {
-    if (++depth > MAX_DEPTH) {
+    if (++depth > maxDepth()) {
       throw new IOException("the object is nested too deeply");
     }
     String id = in.getAttributeValue(null, "id");
