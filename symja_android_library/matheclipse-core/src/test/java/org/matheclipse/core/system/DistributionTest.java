@@ -1890,6 +1890,15 @@ public class DistributionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testMarginalDistributionOfDependentRanges() {
+    check("MarginalDistribution(ProbabilityDistribution(3*x,{x,0,1},{y,0,x}), 1)", //
+        "ProbabilityDistribution(3*x^2,{x,0,1})");
+    // the range of y depends on the variable which is integrated out
+    check("MarginalDistribution(ProbabilityDistribution(3*x,{x,0,1},{y,0,x}), 2)", //
+        "MarginalDistribution(ProbabilityDistribution(3*x,{x,0,1},{y,0,x}),2)");
+  }
+
+  @Test
   public void testMarginalDistributionOfDensity() {
     // the other variables of a joint density are integrated out
     check("MarginalDistribution(ProbabilityDistribution(x+y,{x,0,1},{y,0,1}), 1)", //

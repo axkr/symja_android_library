@@ -1247,6 +1247,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         IExpr arg2 = engine.evaluate(holdallAST.arg2());
         if (arg2.isList3()) {
           IAST xList = (IAST) arg2;
+          if (argSize == 2 && engine.isArbitraryMode()
+              && N.isDefiniteSum(holdallAST.setAtCopy(2, xList))) {
+            // N(Integrate(f(x), {x, a, b}), 30): a machine number has no such digits. N() calls
+            // NIntegrate() once with the working precision for the integral which stays here
+            return F.NIL;
+          }
           IASTAppendable copy = holdallAST.apply(S.NIntegrate);
           copy.set(2, xList);
           IExpr temp = engine.evaluate(copy);

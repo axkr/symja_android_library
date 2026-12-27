@@ -1787,6 +1787,10 @@ public class SpecialFunctions {
      * function of <code>z</code>.
      */
     private static IExpr negativeOrder(IExpr z, int m, IExpr a) {
+      if (a.isZero()) {
+        // Sum(z^k*k^m, {k, 0, Infinity}), without the powers 0^(m-j)
+        return F.Together(F.PolyLog(F.ZZ(-m), z));
+      }
       IASTAppendable sum = F.PlusAlloc(m + 1);
       sum.append(F.Times(F.Power(a, F.ZZ(m)), F.Power(F.Subtract(F.C1, z), F.CN1)));
       for (int j = 1; j <= m; j++) {

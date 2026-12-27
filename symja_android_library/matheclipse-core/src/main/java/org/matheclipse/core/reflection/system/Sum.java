@@ -26,6 +26,7 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.util.Iterator;
 import org.matheclipse.core.eval.util.OptionArgs;
+import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -303,7 +304,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
           return fromZero(term, var, from, engine);
         }
         IExpr firstTerm = engine.evaluate(F.xreplace(term, var, from));
-        IExpr result = engine.evaluate(F.Times(firstTerm, hyper));
+        // the first term 0 with a pole of the series isn't the result
+        IExpr result = engine.evalQuiet(F.Times(firstTerm, hyper));
         if (!isClosedForm(result)) {
           // a lower limit past 0 adds parameters: y^k/k!^2 from 2 is 1F2(1; 3, 3; y)
           return fromZero(term, var, from, engine);
@@ -1046,6 +1048,90 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return symbolicSum(ast, forcedMethod, engine);
   }
 
+  /** The highest degree <code>m</code> of <code>Binomial(p(k), m)</code> as a polynomial. */
+  private static final int MAX_BINOMIAL_POLYNOMIAL = 32;
+
+  /**
+   * The sum with each <code>Binomial(p(k), m)</code> of a polynomial <code>p(k)</code>, which isn't
+   * linear in the summation variable, written as a polynomial in <code>k</code>.
+   *
+   * @param ast <code>Sum(f(k), {k, a, b})</code>
+   * @return {@link F#NIL} if there is no such binomial or the sum has no closed form
+   */
+  private static @AllowNIL IExpr sumOfBinomialPolynomials(IAST ast, EvalEngine engine) {
+    if (!ast.arg2().isList() || ast.arg1().isFree(S.Binomial, true)) {
+      return F.NIL;
+    }
+    final IExpr k = ast.arg2().first();
+    final IExpr summand = ast.arg1().replaceAll(x -> {
+      if (!x.isAST(S.Binomial, 3) || x.first().isFree(k)) {
+        return F.NIL;
+      }
+      final int m = x.second().toIntDefault();
+      return m > 0 && m <= MAX_BINOMIAL_POLYNOMIAL && x.first().linear(k) == null
+          && x.first().isPolynomial(F.list(k))
+              ? ASTSeriesData.factorialPowerProduct((IAST) x, engine)
+              : F.NIL;
+    });
+    if (summand.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr parametric = parametricBinomialSum(ast, k, engine);
+    if (parametric.isPresent()) {
+      return parametric;
+    }
+    return TimeLimits.callOrNil(engine, () -> {
+      final IExpr result = engine.evaluateNIL(ast.setAtCopy(1, summand));
+      return result.isFree(S.Sum, true) ? result : F.NIL;
+    }, MachineProfile.millis(SYMBOLIC_BOUND_MILLIS));
+  }
+
+  /**
+   * <code>Sum(Binomial(p(k), m)*g(k), {k, a, b})</code> of a polynomial <code>p(k)</code> with
+   * other variables: the sums of <code>k^j*g(k)</code> times the coefficients of <code>k^j</code>,
+   * which can be large polynomials of these variables. The highest power decides the convergence.
+   *
+   * @return {@link F#NIL} for other summands or if one of the sums has no closed form
+   */
+  private static @AllowNIL IExpr parametricBinomialSum(IAST ast, IExpr k, EvalEngine engine) {
+    final IAST factors = ast.arg1().makeAST(S.Times);
+    final int position = factors.indexOf(x -> x.isAST(S.Binomial, 3) && !x.first().isFree(k)
+        && !x.first().isFree(y -> y.isVariable() && !y.equals(k), true));
+    if (position <= 0) {
+      return F.NIL;
+    }
+    final IAST binomial = (IAST) factors.get(position);
+    final IExpr rest = factors.removeAtCopy(position).oneIdentity1();
+    if (!rest.isFree(S.Binomial, true)) {
+      return F.NIL;
+    }
+    return TimeLimits.callOrNil(engine, () -> {
+      final IExpr polynomial = ASTSeriesData.factorialPowerProduct(binomial, engine);
+      if (polynomial.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr coefficients = engine.evaluate(F.CoefficientList(polynomial, k));
+      if (!coefficients.isList()) {
+        return F.NIL;
+      }
+      final IASTAppendable result = F.PlusAlloc(coefficients.argSize());
+      for (int j = coefficients.argSize(); j >= 1; j--) {
+        engine.checkTimeLimit();
+        final IExpr coefficient = ((IAST) coefficients).get(j);
+        if (coefficient.isZero()) {
+          continue;
+        }
+        final IExpr sum =
+            engine.evalQuiet(ast.setAtCopy(1, F.Times(F.Power(k, F.ZZ(j - 1)), rest)));
+        if (!sum.isFree(S.Sum, true) || !sum.isSpecialsFree()) {
+          return F.NIL;
+        }
+        result.append(F.Times(coefficient, sum));
+      }
+      return engine.evaluate(result);
+    }, MachineProfile.millis(SYMBOLIC_BOUND_MILLIS));
+  }
+
   /**
    * The sum with evaluated bounds, whose iterator variables have no outer values.
    *
@@ -1079,6 +1165,16 @@ public class Sum extends ListFunctions.Table implements SumRules {
       // split into its terms only after it is evaluated, Sum(a(k)+a(k),{k,1,n}) is
       // Sum(2*a(k),{k,1,n})
       return preevaledSum;
+    }
+    if (forcedMethod == null && ast.isAST2() && ast.arg2().isList3()
+        && ast.arg2().first().isSymbol() && ast.arg2().second().isInteger()
+        && ((IAST) ast.arg2()).arg3().isInfinity()) {
+      // before Zeta(k)-1 is split into its terms: their sums diverge
+      final IExpr zetaMinusOne = zetaMinusOneSeries(arg1, (ISymbol) ast.arg2().first(),
+          (IInteger) ast.arg2().second(), engine);
+      if (zetaMinusOne.isPresent()) {
+        return zetaMinusOne;
+      }
     }
     // the expansion evaluates the summand with symbolic iterator variables; a sum over numbers
     // evaluates it for each value: a function of j whose definition has a sum over j of its own
@@ -1140,6 +1236,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr byFactorial = sumGammaAsFactorial(preevaledSum, engine);
       if (byFactorial.isPresent()) {
         return byFactorial;
+      }
+      IExpr byPolynomial = sumOfBinomialPolynomials(preevaledSum, engine);
+      if (byPolynomial.isPresent()) {
+        return byPolynomial;
       }
     }
     final IExpr result = evaluateSum(preevaledSum, forcedMethod, engine);
@@ -4539,12 +4639,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * <code>Zeta(s)*Zeta(s-k)</code>, <code>EulerPhi(n)</code> <code>Zeta(s-1)/Zeta(s)</code>,
    * <code>MoebiusMu(n)</code> <code>1/Zeta(s)</code>, <code>LiouvilleLambda(n)</code>
    * <code>Zeta(2*s)/Zeta(s)</code>, <code>MoebiusMu(n)^2</code> and <code>Abs(MoebiusMu(n))</code>
-   * <code>Zeta(s)/Zeta(2*s)</code> and <code>DivisorSigma(0, n)^2</code>
-   * <code>Zeta(s)^4/Zeta(2*s)</code>, <code>MangoldtLambda(n)</code> <code>-Zeta'(s)/Zeta(s)</code>
-   * and <code>PrimeNu(n)</code> <code>Zeta(s)*PrimeZetaP(s)</code>. For a number <code>s</code> whose real part is beyond the
+   * <code>Zeta(s)/Zeta(2*s)</code>, <code>2^PrimeNu(n)</code> <code>Zeta(s)^2/Zeta(2*s)</code>,
+   * <code>DivisorSigma(a, n)*DivisorSigma(b, n)</code>
+   * <code>Zeta(s)*Zeta(s-a)*Zeta(s-b)*Zeta(s-a-b)/Zeta(2*s-a-b)</code>,
+   * <code>MangoldtLambda(n)</code> <code>-Zeta'(s)/Zeta(s)</code> and <code>PrimeNu(n)</code>
+   * <code>Zeta(s)*PrimeZetaP(s)</code>. For a number <code>s</code> whose real part is beyond the
    * abscissa of absolute convergence, a symbolic <code>s</code>, and the conditionally convergent
-   * <code>s == 1</code> of
-   * <code>MoebiusMu</code> and <code>LiouvilleLambda</code> (the sums are <code>0</code>).
+   * <code>s == 1</code> of <code>MoebiusMu</code> and <code>LiouvilleLambda</code> (the sums are
+   * <code>0</code>).
    *
    * @return {@link F#NIL} if the summand doesn't have this form or the series doesn't converge
    */
@@ -4553,6 +4655,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IASTAppendable constant = F.TimesAlloc(factors.argSize());
     IExpr s = F.C0;
     IExpr arithmetic = F.NIL;
+    IExpr secondDivisorSigma = F.NIL;
     for (IExpr factor : factors) {
       if (factor.isFree(n, true)) {
         constant.append(factor);
@@ -4562,9 +4665,17 @@ public class Sum extends ListFunctions.Table implements SumRules {
         s = engine.evaluate(F.Subtract(s, factor.exponent()));
       } else if (arithmetic.isNIL()) {
         arithmetic = factor;
+      } else if (secondDivisorSigma.isNIL() && isDivisorSigma(arithmetic, n)
+          && isDivisorSigma(factor, n)) {
+        secondDivisorSigma = factor;
       } else {
         return F.NIL;
       }
+    }
+    if (arithmetic.isPower() && arithmetic.exponent().isNumEqualInteger(F.C2)
+        && isDivisorSigma(arithmetic.base(), n)) {
+      arithmetic = arithmetic.base();
+      secondDivisorSigma = arithmetic;
     }
     if (arithmetic.isNIL() || s.isZero() || s.isDirectedInfinity()) {
       return F.NIL;
@@ -4572,8 +4683,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr generating;
     IExpr abscissa = F.C1;
     boolean conditionalAtOne = false;
-    if (arithmetic.isAST(S.DivisorSigma, 3) && arithmetic.second().equals(n)
-        && arithmetic.first().isFree(n, true)) {
+    if (secondDivisorSigma.isPresent()) {
+      // Ramanujan's formula
+      final IExpr a = arithmetic.first();
+      final IExpr b = secondDivisorSigma.first();
+      final IExpr shifted = engine.evaluate(F.Subtract(s, F.Plus(a, b)));
+      generating = F.Times(F.Zeta(s), F.Zeta(F.Subtract(s, a)), F.Zeta(F.Subtract(s, b)),
+          F.Zeta(shifted), F.Power(F.Zeta(F.Plus(s, shifted)), F.CN1));
+      abscissa = F.Plus(F.C1, F.Max(F.C0, F.Re(a)), F.Max(F.C0, F.Re(b)));
+    } else if (isDivisorSigma(arithmetic, n)) {
       IExpr k = arithmetic.first();
       generating = F.Times(F.Zeta(s), F.Zeta(F.Subtract(s, k)));
       abscissa = F.Plus(F.C1, F.Max(F.C0, F.Re(k)));
@@ -4598,10 +4716,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
         || (arithmetic.isEvenIntegerPower() && arithmetic.exponent().isPositive()
             && arithmetic.base().isAST(S.MoebiusMu, 2) && arithmetic.base().first().equals(n))) {
       generating = F.Divide(F.Zeta(s), F.Zeta(F.Times(F.C2, s)));
-    } else if (arithmetic.isPower() && arithmetic.exponent().isNumEqualInteger(F.C2)
-        && arithmetic.base().isAST(S.DivisorSigma, 3) && arithmetic.base().first().isZero()
-        && arithmetic.base().second().equals(n)) {
-      generating = F.Divide(F.Power(F.Zeta(s), F.C4), F.Zeta(F.Times(F.C2, s)));
+    } else if (arithmetic.isPower() && arithmetic.base().equals(F.C2)
+        && arithmetic.exponent().isAST(S.PrimeNu, 2) && arithmetic.exponent().first().equals(n)) {
+      // the number of the squarefree divisors
+      generating = F.Divide(F.Sqr(F.Zeta(s)), F.Zeta(F.Times(F.C2, s)));
     } else {
       return F.NIL;
     }
@@ -4615,6 +4733,70 @@ public class Sum extends ListFunctions.Table implements SumRules {
       return F.NIL;
     }
     return engine.evaluate(F.Times(constant.oneIdentity1(), generating));
+  }
+
+  /** Test for <code>DivisorSigma(k, n)</code> with a <code>k</code> free of <code>n</code>. */
+  private static boolean isDivisorSigma(IExpr expr, IExpr n) {
+    return expr.isAST(S.DivisorSigma, 3) && expr.second().equals(n)
+        && expr.first().isFree(n, true);
+  }
+
+  /**
+   * <code>Sum(g(k)*(Zeta(a*k+b)-1), {k, from, Infinity})</code> with integers <code>a &gt; 0</code>
+   * and <code>a*from+b &gt; 1</code>: it is the double sum of <code>g(k)/m^(a*k+b)</code> over
+   * <code>m &gt;= 2</code> and <code>k</code>, and the sum over <code>k</code> is done first. For a
+   * polynomial or a number to the power of <code>k</code> as <code>g(k)</code> it is a rational
+   * function of <code>m</code>.
+   *
+   * @return {@link F#NIL} if the summand doesn't have this form, the sum diverges or it has no
+   *         closed form
+   */
+  private static @AllowNIL IExpr zetaMinusOneSeries(IExpr expr, ISymbol k, IInteger from,
+      EvalEngine engine) {
+    final IExpr[] zeta = new IExpr[] {F.NIL};
+    final boolean single = expr.isFree(x -> {
+      if (!x.isAST(S.Zeta, 2) || x.isFree(k)) {
+        return false;
+      }
+      final boolean first = zeta[0].isNIL();
+      zeta[0] = first ? x : zeta[0];
+      return !first && !zeta[0].equals(x);
+    }, true);
+    if (!single || zeta[0].isNIL()) {
+      return F.NIL;
+    }
+    final IExpr u = zeta[0].first();
+    final IExpr[] linear = u.linear(k);
+    if (linear == null || !linear[0].isInteger() || !linear[1].isInteger()
+        || !linear[1].isPositive()
+        || !engine.evalTrue(F.Greater(F.subst(u, k, from), F.C1))) {
+      return F.NIL;
+    }
+    // the summand vanishes for 1 in the place of the zeta function
+    final ISymbol z = F.Dummy("z");
+    final IExpr inZ = F.subst(expr, zeta[0], z);
+    final IExpr g = engine.evaluate(F.D(inZ, z));
+    if (g.isZero() || !g.isFree(z) || !g.isFree(S.Zeta, true)
+        || !engine.evaluate(F.Together(F.subst(inZ, z, F.C1))).isZero()) {
+      return F.NIL;
+    }
+    // the terms with m == 2 are the largest: g(k)/2^(a*k) has to fall like a geometric sequence
+    final IExpr ratio = engine.evalQuiet(F.Limit(
+        F.Together(F.Divide(F.subst(g, k, F.Plus(k, F.C1)), g)), F.Rule(k, F.CInfinity)));
+    if (!ratio.isNumericFunction(true)
+        || !engine.evalTrue(F.Less(F.Abs(ratio), F.Power(F.C2, linear[1])))) {
+      return F.NIL;
+    }
+    final ISymbol m = F.Dummy("m");
+    final IExpr inner = engine.evalQuiet(F.Sum(F.Times(g, F.Power(m, F.Negate(u))),
+        F.list(k, from, F.CInfinity)));
+    if (!inner.isFree(x -> x == S.Sum || x == k, true) || !inner.isSpecialsFree()
+        || !inner.isRationalFunctionShape(x -> x == m || x.isNumber())) {
+      return F.NIL;
+    }
+    final IExpr result = engine.evaluate(F.Sum(inner, F.list(m, F.C2, F.CInfinity)));
+    return result.isFree(x -> x == S.Sum || x == m, true) && result.isSpecialsFree() ? result
+        : F.NIL;
   }
 
   /**

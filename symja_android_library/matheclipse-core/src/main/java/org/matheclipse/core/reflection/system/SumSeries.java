@@ -4,6 +4,7 @@ import org.hipparchus.complex.Complex;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.MachineUnderflow;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -627,18 +628,21 @@ final class SumSeries {
     double last = 0.0;
     // polynomials of a higher degree aren't evaluated
     final int terms = Math.min(CHECK_TERMS, Config.MAX_POLYNOMIAL_DEGREE - from);
-    for (int i = from; i < from + terms; i++) {
-      final IExpr number = engine.evalN(F.xreplace(term, k, F.ZZ(i)));
-      if (!number.isNumber()) {
-        return i > from + terms / 4;
+    // the late terms are often too small for machine numbers
+    try (MachineUnderflow.Quiet quiet = engine.machineUnderflow().quiet()) {
+      for (int i = from; i < from + terms; i++) {
+        final IExpr number = engine.evalN(F.xreplace(term, k, F.ZZ(i)));
+        if (!number.isNumber()) {
+          return i > from + terms / 4;
+        }
+        final Complex next = number.evalfc();
+        if (!Double.isFinite(next.norm())) {
+          // the numbers of the sequence leave the range of machine numbers
+          return i > from + terms / 4;
+        }
+        sum = sum.add(next);
+        last = Math.max(next.norm(), last * 0.9);
       }
-      final Complex next = number.evalfc();
-      if (!Double.isFinite(next.norm())) {
-        // the numbers of the sequence leave the range of machine numbers
-        return i > from + terms / 4;
-      }
-      sum = sum.add(next);
-      last = Math.max(next.norm(), last * 0.9);
     }
     final double error = sum.subtract(value).norm();
     return error <= CHECK_ERROR * (1.0 + value.norm()) + terms * last;

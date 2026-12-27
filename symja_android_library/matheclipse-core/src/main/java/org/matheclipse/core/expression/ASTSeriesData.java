@@ -1668,7 +1668,14 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       ASTSeriesData ps = new ASTSeriesData(x, x0, startN, maxProbe + denominator, denominator);
 
       for (int i = startN; i <= Math.max(targetN, maxProbe); i++) {
-        IExpr coeff = engine.evalQuiet(F.subst(temp, power, F.ZZ(i)));
+        final IInteger index = F.ZZ(i);
+        // a polynomial in y for the coefficient Binomial(y, i) of (1+x)^y
+        IExpr coeff = engine.evalQuiet(F.subst(temp,
+            y -> y == power ? index
+                : y.isAST(S.Binomial, 3) && y.second() == power && !index.isNegative()
+                    && !y.first().isNumber() && y.first().isFree(power, true)
+                        ? factorialPowerProduct(F.Binomial(y.first(), index), engine)
+                        : F.NIL));
         ps.setCoeff(i, coeff);
         if (!coeff.isZero()) {
           foundNonZero = true;
@@ -6038,7 +6045,85 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     return normal(false);
   }
 
-  public IExpr reversion(IExpr variable, EvalEngine engine) {
+  /**
+   * The series <code>x = g(q)</code> of the inverse function of this series <code>q = f(x)</code>.
+   * If <code>f</code> has a pole at the expansion point, <code>g</code> is a series at
+   * <code>q = Infinity</code>: the inverse of <code>1/x+x</code> at <code>0</code> starts with
+   * <code>1/q</code>.
+   *
+   * @param variable the variable <code>q</code> of the inverse series
+   * @return {@link F#NIL} if the series has no term which determines an inverse, or a coefficient
+   *         which depends on the expansion variable, like <code>Log(x)</code>
+   */
+  public @AllowNIL IExpr reversion(IExpr variable, EvalEngine engine) {
+    for (int i = minExponent; i < truncateOrder; i++) {
+      if (!coefficient(i).isFree(expansionVariable, true)) {
+        return F.NIL;
+      }
+    }
+    int lead = minExponent;
+    while (lead < truncateOrder && coefficient(lead).isZero()) {
+      lead++;
+    }
+    final boolean pole = lead < 0;
+    final boolean atInfinity = expansionPoint.isDirectedInfinity();
+    if (!pole && !atInfinity) {
+      return regularReversion(variable, engine);
+    }
+    if (atInfinity && !expansionPoint.isInfinity() && !expansionPoint.isNegativeInfinity()) {
+      return F.NIL;
+    }
+    final boolean negative = expansionPoint.isNegativeInfinity();
+    if (negative && puiseuxDenominator != 1) {
+      return F.NIL;
+    }
+    // t = x-x0, or the positive t = 1/x or t = -1/x at infinity, as a series in q, or in 1/q at a
+    // pole of f
+    ASTSeriesData local =
+        new ASTSeriesData(expansionVariable, F.C0, lead, truncateOrder, puiseuxDenominator);
+    for (int i = lead; i < truncateOrder; i++) {
+      final IExpr c = getCoeffSafe(i);
+      local.setCoeff(i, negative && i % 2 != 0 ? engine.evaluate(F.Negate(c)) : c);
+    }
+    final IExpr reversed =
+        (pole ? local.inverse() : local).regularReversion(variable, engine);
+    if (!(reversed instanceof ASTSeriesData)) {
+      return F.NIL;
+    }
+    ASTSeriesData inverse = (ASTSeriesData) reversed;
+    if (atInfinity && inverse.puiseuxDenominator > 1
+        && engine.evalTrue(F.Less(local.leadingVariableCoefficient(), F.C0))) {
+      // q is negative, where the roots of q and 1/q have different branches
+      return F.NIL;
+    }
+    if (atInfinity) {
+      inverse = inverse.inverse();
+    }
+    final ASTSeriesData result = new ASTSeriesData(variable,
+        pole ? F.CInfinity : inverse.expansionPoint, inverse.minExponent, inverse.truncateOrder,
+        inverse.puiseuxDenominator);
+    for (int i = inverse.minExponent; i < inverse.truncateOrder; i++) {
+      final IExpr c = inverse.getCoeffSafe(i);
+      result.setCoeff(i, negative ? engine.evaluate(F.Negate(c)) : c);
+    }
+    if (!atInfinity && !expansionPoint.isZero()) {
+      result.setCoeff(0, expansionPoint);
+    }
+    return result;
+  }
+
+  /** The first coefficient, except the constant one, which isn't zero. */
+  private IExpr leadingVariableCoefficient() {
+    for (int i = minExponent; i < truncateOrder; i++) {
+      if (i != 0 && !coefficient(i).isZero()) {
+        return coefficient(i);
+      }
+    }
+    return F.C0;
+  }
+
+  /** The inverse of a series without a pole at a finite expansion point. */
+  private @AllowNIL IExpr regularReversion(IExpr variable, EvalEngine engine) {
     IExpr constantTerm = getCoeffSafe(0);
 
     int k = 1;

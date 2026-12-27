@@ -572,6 +572,10 @@ public class PolynomialFunctions {
         return modulusResult;
       }
 
+      if (ast.arg1() instanceof ASTSeriesData) {
+        // the powers of the variable are in the exponents of the series, not in its arguments
+        return ast.setAtCopy(1, ((ASTSeriesData) ast.arg1()).normal(false));
+      }
       IExpr arg2 = ast.arg2();
       if (arg2.isNumber()) {
         if (ast.isAST3() && !ast.arg3().isRuleAST() && !ast.arg3().isNumber()) {

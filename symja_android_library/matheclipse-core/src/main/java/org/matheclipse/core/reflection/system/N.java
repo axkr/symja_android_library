@@ -101,18 +101,17 @@ public final class N extends AbstractCoreFunctionEvaluator {
         }
       }
     }
-    IExpr result = numericEval(ast, engine);
+    final IExpr[] exact = new IExpr[] {F.NIL};
+    IExpr result = numericEval(ast, exact, engine);
     if (result.isSequence() && !arg1.isSequence()) {
       // the argument stands for several ones: N(x) for x = Sequence(1, 2) is N(1, 2). The result
       // is the exact value, see evalN1() and evalN2(); the argument isn't evaluated once more
       return ast.setAtCopy(1, result);
     }
-    if (result.isPresent()
-        && (!arg1.isFree(N::isDefiniteSum, true) || result.isAST(S.Integrate))
+    if (result.isPresent() && exact[0].isPresent()
         && !result.isFree(N::isNumericalSumHead, true)) {
-      // the definite sums, products and integrals which stayed unevaluated are numerical ones;
-      // the rest of the result is numeric already and isn't evaluated again
-      IExpr numerical = numericalSums(ast, result, engine);
+      // the definite sums, products and integrals which stayed unevaluated are numerical ones
+      IExpr numerical = numericalSums(ast, exact[0], result, engine);
       if (numerical.isPresent()) {
         return numerical;
       }
@@ -146,7 +145,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
    * numeric limits, or <code>Integrate(...)</code> with numeric limits and an integrand which is a
    * numeric function of the integration variables.
    */
-  private static boolean isDefiniteSum(IExpr x) {
+  static boolean isDefiniteSum(IExpr x) {
     if (!(x.isAST(S.Sum) || x.isAST(S.Product) || x.isAST(S.Integrate)) || x.argSize() < 2) {
       return false;
     }
@@ -174,14 +173,42 @@ public final class N extends AbstractCoreFunctionEvaluator {
   }
 
   /**
-   * The numeric value <code>result</code> of <code>N(expr)</code> with its unevaluated definite
-   * sums, products and integrals replaced by <code>NSum, NProduct, NIntegrate</code>, with the
-   * working precision of <code>N(expr, p)</code>. A numerical sum or product without a value stays
-   * as it is.
+   * The precision of the inexact number with the fewest digits in <code>expr</code>,
+   * <code>Infinity</code> for an exact expression.
+   */
+  private static double lowestPrecision(IExpr expr) {
+    final double[] lowest = new double[] {Double.POSITIVE_INFINITY};
+    expr.isFree(x -> {
+      if (x.isInexactNumber()) {
+        final double digits = x instanceof ApfloatNum ? ((ApfloatNum) x).precision10()
+            : x instanceof ApcomplexNum ? ((ApcomplexNum) x).precision10()
+                : ParserConfig.MACHINE_PRECISION;
+        lowest[0] = Math.min(lowest[0], digits);
+      }
+      return false;
+    }, true);
+    return lowest[0];
+  }
+
+  /**
+   * The value of <code>N(expr)</code> with the definite sums, products and integrals which have no
+   * closed form replaced by <code>NSum, NProduct, NIntegrate</code>, with the working precision of
+   * <code>N(expr, p)</code>, but not more digits than the numbers in them have. A numerical sum or
+   * product without a value stays as it is.
    *
+   * @param exactValue the value of <code>expr</code> before its numbers became numeric; the
+   *        argument of <code>ast</code> isn't evaluated once more
+   * @param numericResult the numeric value of <code>exactValue</code>
    * @return {@link F#NIL} if the result isn't numeric or a numerical sum or product
    */
-  private IExpr numericalSums(final IAST ast, final IExpr numericResult, EvalEngine engine) {
+  private IExpr numericalSums(final IAST ast, final IExpr exactValue, final IExpr numericResult,
+      EvalEngine engine) {
+    // the numbers of the numeric value are inexact, but the numerical sum or product starts from the
+    // exact summand: the coefficients of a rational function of the primes, the zeros of its terms
+    final IExpr source = !exactValue.isFree(N::isDefiniteSum, true) ? exactValue : numericResult;
+    if (source.isFree(N::isDefiniteSum, true)) {
+      return F.NIL;
+    }
     IExpr spec = ast.isAST2() ? engine.evaluate(ast.arg2()) : F.ZZ(ParserConfig.MACHINE_PRECISION);
     if (spec.isList() && spec.argSize() == 2) {
       // N(expr, {precision, accuracy})
@@ -190,7 +217,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
     final IExpr precision = spec;
     final boolean machine = !ast.isAST2() || !precision.isReal()
         || precision.evalf() <= ParserConfig.MACHINE_PRECISION;
-    IExpr replaced = numericResult.replaceAll(x -> {
+    IExpr replaced = source.replaceAll(x -> {
       if (!isDefiniteSum(x)) {
         return F.NIL;
       }
@@ -199,7 +226,12 @@ public final class N extends AbstractCoreFunctionEvaluator {
           : sum.isAST(S.Product) ? S.NProduct : S.NIntegrate, sum.size() + 1);
       numerical.appendArgs(sum);
       if (!machine) {
-        numerical.append(F.Rule(S.WorkingPrecision, precision));
+        final double digits = lowestPrecision(sum);
+        if (digits >= precision.evalf()) {
+          numerical.append(F.Rule(S.WorkingPrecision, precision));
+        } else if (digits > ParserConfig.MACHINE_PRECISION) {
+          numerical.append(F.Rule(S.WorkingPrecision, F.ZZ((long) digits)));
+        }
       }
       return numerical;
     });
@@ -363,6 +395,17 @@ public final class N extends AbstractCoreFunctionEvaluator {
 
   @Override
   public IExpr numericEval(final IAST ast, EvalEngine engine) {
+    return numericEval(ast, new IExpr[1], engine);
+  }
+
+  /**
+   * The numeric value of <code>N(expr)</code> or <code>N(expr, p)</code>.
+   *
+   * @param exact gets the value of <code>expr</code> before its numbers become numeric; it isn't
+   *        changed for a list, a function or a held expression, whose parts are numericized one by
+   *        one
+   */
+  private IExpr numericEval(final IAST ast, IExpr[] exact, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
     if (arg1.isListOrAssociation() || arg1.isRuleAST()) {
       return ((IAST) arg1).mapThread(ast, 1);
@@ -392,20 +435,22 @@ public final class N extends AbstractCoreFunctionEvaluator {
         final long oldRequested = engine.setRequestedPrecision(0);
         engine.setNumericPrecision(machine);
         try {
-          return machineNumbers(ast, evalN1(arg1, engine), engine);
+          return machineNumbers(ast,
+              evalN1(arg1, Config.USE_EXTENDED_PRECISION_IN_N, exact, engine), engine);
         } finally {
           engine.setNumericPrecision(oldPrecision);
           engine.setRequestedPrecision(oldRequested);
         }
       }
-      return machineNumbers(ast, evalN1(arg1, engine), engine);
+      return machineNumbers(ast,
+          evalN1(arg1, Config.USE_EXTENDED_PRECISION_IN_N, exact, engine), engine);
     }
     IExpr arg2 = ast.arg2();
     final boolean oldNumericMode = engine.isNumericMode();
     final long oldDigitPrecision = engine.getNumericPrecision();
     try {
       if (arg2.isList() && arg2.argSize() == 2) {
-        return evalPrecisionAccuracy(arg1, (IAST) arg2, engine);
+        return evalPrecisionAccuracy(arg1, (IAST) arg2, exact, engine);
       }
       long nDigitPrecision = oldDigitPrecision;
       // the precision asked for, a real number: N(Pi, 20.3) has the precision 20.3
@@ -462,7 +507,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
         engine.suspendSignificance();
         try {
           value = org.matheclipse.core.reflection.system.N.evalN2(arg1,
-              FRACTIONAL_PRECISION_DIGITS, engine);
+              FRACTIONAL_PRECISION_DIGITS, exact, engine);
         } finally {
           engine.resumeSignificance();
         }
@@ -484,12 +529,14 @@ public final class N extends AbstractCoreFunctionEvaluator {
       if (exactInput) {
         engine.suspendSignificance();
         try {
-          result = org.matheclipse.core.reflection.system.N.evalN2(arg1, nDigitPrecision, engine);
+          result = org.matheclipse.core.reflection.system.N.evalN2(arg1, nDigitPrecision, exact,
+              engine);
         } finally {
           engine.resumeSignificance();
         }
       } else {
-        result = org.matheclipse.core.reflection.system.N.evalN2(arg1, nDigitPrecision, engine);
+        result = org.matheclipse.core.reflection.system.N.evalN2(arg1, nDigitPrecision, exact,
+            engine);
       }
       if (!Double.isNaN(requestedPrecision) && (nDigitPrecision > ParserConfig.MACHINE_PRECISION
           || (exactInput
@@ -518,7 +565,8 @@ public final class N extends AbstractCoreFunctionEvaluator {
    *
    * @param spec the list <code>{precision, accuracy}</code>
    */
-  private static IExpr evalPrecisionAccuracy(IExpr expr, IAST spec, EvalEngine engine) {
+  private static IExpr evalPrecisionAccuracy(IExpr expr, IAST spec, IExpr[] exact,
+      EvalEngine engine) {
     final boolean machine = spec.arg1() == S.MachinePrecision;
     final double precision = machine ? Double.NaN : bound(spec.arg1());
     // {MachinePrecision, MachinePrecision} is machine precision
@@ -530,17 +578,17 @@ public final class N extends AbstractCoreFunctionEvaluator {
     }
     if (Double.isInfinite(accuracy)) {
       if (machine) {
-        return evalN1(expr, engine);
+        return evalN1(expr, Config.USE_EXTENDED_PRECISION_IN_N, exact, engine);
       }
       if (Double.isInfinite(precision)) {
         return engine.evaluate(expr);
       }
-      return evalN2(expr, digits(precision), engine);
+      return evalN2(expr, digits(precision), exact, engine);
     }
     if (machine) {
       // machine numbers; those below the accuracy become zeros
       final double smallest = Math.pow(10.0, -accuracy);
-      IExpr result = evalN1(expr, engine);
+      IExpr result = evalN1(expr, Config.USE_EXTENDED_PRECISION_IN_N, exact, engine);
       if (result.isNumber()) {
         return belowAccuracy(result, smallest) ? F.CD0 : result;
       }
@@ -556,7 +604,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
     } else {
       workingPrecision = digits(precision);
     }
-    IExpr result = evalN2(expr, workingPrecision, engine);
+    IExpr result = evalN2(expr, workingPrecision, exact, engine);
     // a value <= 0 leaves no digit; SetPrecision.convert() reserves negative values
     return SetPrecision.convert(result, workingPrecision,
         scale -> Math.max(0L, (long) Math.floor(Math.min(precision, accuracy + scale - 1))),
@@ -610,6 +658,11 @@ public final class N extends AbstractCoreFunctionEvaluator {
   }
 
   public static IExpr evalN1(IExpr expr, boolean useExtendedPrecision, EvalEngine engine) {
+    return evalN1(expr, useExtendedPrecision, new IExpr[1], engine);
+  }
+
+  private static IExpr evalN1(IExpr expr, boolean useExtendedPrecision, IExpr[] exact,
+      EvalEngine engine) {
     final boolean oldNumericMode = engine.isNumericMode();
     final long oldDigitPrecision = engine.getNumericPrecision();
     final int oldSignificantFigures = engine.getSignificantFigures();
@@ -624,6 +677,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
       // return temp;
       // }
       expr = evaluateExact(expr, engine);
+      exact[0] = expr;
       if (expr.isInexactNumber() || expr.isSequence()) {
         // a Sequence(...) stands for several arguments, none of which is numericized here
         return expr;
@@ -910,10 +964,15 @@ public final class N extends AbstractCoreFunctionEvaluator {
    * @param engine the evaluation engine used for processing the expression
    */
   public static IExpr evalN2(IExpr expr, final long nDigitPrecision, EvalEngine engine) {
+    return evalN2(expr, nDigitPrecision, new IExpr[1], engine);
+  }
+
+  private static IExpr evalN2(IExpr expr, final long nDigitPrecision, IExpr[] exact,
+      EvalEngine engine) {
     // the numbers of a higher precision of their own are lowered to the precision asked for
     final long oldRequested = engine.setRequestedPrecision(nDigitPrecision);
     try {
-      return convertedNumbers(evalN2Requested(expr, nDigitPrecision, engine));
+      return convertedNumbers(evalN2Requested(expr, nDigitPrecision, exact, engine));
     } finally {
       engine.setRequestedPrecision(oldRequested);
     }
@@ -964,7 +1023,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
   }
 
   private static IExpr evalN2Requested(IExpr expr, final long nDigitPrecision,
-      EvalEngine engine) {
+      IExpr[] exactValue, EvalEngine engine) {
     // first try symbolic evaluation
     final IExpr original = expr;
     // the digits which numbers lose in it, see below
@@ -972,6 +1031,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
     final long tracked = PrecisionLoss.start(engine);
     try {
       expr = evaluateExact(expr, engine);
+      exactValue[0] = expr;
       lostExactly = PrecisionLoss.lost(engine);
     } finally {
       PrecisionLoss.stop(engine, tracked);

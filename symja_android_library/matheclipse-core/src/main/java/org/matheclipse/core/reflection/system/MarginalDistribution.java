@@ -172,6 +172,10 @@ public class MarginalDistribution extends AbstractFunctionEvaluator implements I
   /**
    * The marginal of a joint density <code>ProbabilityDistribution(f, {x, xmin, xmax}, ...)</code>:
    * the density integrated over all variables which don't stay.
+   *
+   * @return {@link F#NIL} if the density has no closed form or if the range of a variable which
+   *         stays depends on one which doesn't stay before it, as for <code>y</code> alone in
+   *         <code>{x, 0, 1}, {y, 0, x}</code>
    */
   private static @AllowNIL IExpr densityMarginal(IAST distribution, int[] indices,
       EvalEngine engine) {
@@ -191,6 +195,14 @@ public class MarginalDistribution extends AbstractFunctionEvaluator implements I
       }
       stays[index] = true;
       final IAST range = (IAST) distribution.get(index + 1);
+      for (int i = 1; i <= n; i++) {
+        if (!stays[i] || i == index) {
+          final IExpr variable = distribution.get(i + 1).first();
+          if (!range.arg2().isFree(variable, true) || !range.arg3().isFree(variable, true)) {
+            return F.NIL;
+          }
+        }
+      }
       result.append(range);
       assumptions.append(F.LessEqual(range.arg2(), range.arg1()));
       assumptions.append(F.LessEqual(range.arg1(), range.arg3()));

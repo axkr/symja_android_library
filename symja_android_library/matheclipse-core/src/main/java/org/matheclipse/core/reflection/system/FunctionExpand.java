@@ -14,6 +14,10 @@ import static org.matheclipse.core.expression.S.m;
 import static org.matheclipse.core.expression.S.n;
 import static org.matheclipse.core.expression.S.x;
 import static org.matheclipse.core.expression.S.y;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeMap;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.Programming;
 import org.matheclipse.core.builtin.WindowFunctions;
 import org.matheclipse.core.eval.CompareUtil;
@@ -28,6 +32,7 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IEvaluator;
@@ -313,7 +318,83 @@ public class FunctionExpand extends AbstractEvaluator {
     return 0;
   }
 
+  /** The largest integer difference of the arguments in {@link #gammaQuotient(IAST, EvalEngine)}. */
+  private static final int MAX_GAMMA_SHIFT = 1000;
+
+  /**
+   * The product <code>times</code> with the powers <code>Gamma(z+n1)^e1*Gamma(z+n2)^e2*...</code>,
+   * whose integer exponents have the sum <code>0</code>, written as a rational function of
+   * <code>z</code>: <code>Gamma(z+1)^2/(Gamma(z)*Gamma(z+2))</code> is <code>z/(1+z)</code>.
+   *
+   * @return {@link F#NIL} if there are no such factors
+   */
+  private static @AllowNIL IExpr gammaQuotient(IAST times, EvalEngine engine) {
+    final int size = times.size();
+    final int[] exponents = new int[size];
+    for (int i = 1; i < size; i++) {
+      final IExpr factor = times.get(i);
+      final IExpr gamma = factor.isPower() ? factor.base() : factor;
+      if (gamma.isAST(S.Gamma, 2) && !gamma.first().isNumber()) {
+        exponents[i] = factor.isPower() ? factor.exponent().toIntDefault(0) : 1;
+      }
+    }
+    final IASTAppendable result = F.TimesAlloc(size);
+    final boolean[] done = new boolean[size];
+    boolean found = false;
+    for (int i = 1; i < size; i++) {
+      if (done[i]) {
+        continue;
+      }
+      if (exponents[i] == 0) {
+        result.append(times.get(i));
+        continue;
+      }
+      // the factors with an argument z+n for the argument z of this one
+      final IExpr z = gammaArgument(times.get(i));
+      final TreeMap<Integer, Integer> shifts = new TreeMap<>();
+      final List<Integer> group = new ArrayList<>();
+      long sum = 0;
+      for (int j = i; j < size; j++) {
+        if (exponents[j] != 0 && !done[j]) {
+          final IExpr shift =
+              engine.evaluate(F.Expand(F.Subtract(gammaArgument(times.get(j)), z)));
+          final int n = shift.isInteger() ? shift.toIntDefault() : Integer.MIN_VALUE;
+          if (Math.abs((long) n) <= MAX_GAMMA_SHIFT) {
+            shifts.merge(n, exponents[j], Integer::sum);
+            group.add(j);
+            done[j] = true;
+            sum += exponents[j];
+          }
+        }
+      }
+      if (sum != 0 || shifts.size() < 2) {
+        group.forEach(j -> result.append(times.get(j)));
+        continue;
+      }
+      found = true;
+      // Gamma(z+n) == (z+m)*...*(z+n-1)*Gamma(z+m) for the smallest m
+      long power = 0;
+      for (int k = shifts.lastKey() - 1; k >= shifts.firstKey(); k--) {
+        power += shifts.getOrDefault(k + 1, 0);
+        if (power != 0) {
+          result.append(F.Power(F.Plus(z, F.ZZ(k)), F.ZZ(power)));
+        }
+      }
+    }
+    return found ? engine.evaluate(result) : F.NIL;
+  }
+
+  private static IExpr gammaArgument(IExpr factor) {
+    return factor.isPower() ? factor.base().first() : factor.first();
+  }
+
   private static IExpr beforeRules(IAST ast) {
+    if (ast.isTimes()) {
+      final IExpr quotient = gammaQuotient(ast, EvalEngine.get());
+      if (quotient.isPresent()) {
+        return quotient;
+      }
+    }
     if (ast.isAST1() && ast.first().isTimes2()) {
       IAST times = (IAST) ast.first();
       IAST trivial = trigTrivial(times, ast);

@@ -8322,7 +8322,10 @@ public final class ListFunctions {
         return result.replacePart(lhs, rhs, heads).orElse(result);
       }
 
-      final IExpr arg2 = ast.arg2();
+      // the keys of an association are the positions
+      final IExpr arg2 = ast.arg2().isAssociation() //
+          ? ((IAssociation) ast.arg2()).normal(false)
+          : ast.arg2();
       if (arg2.isRuleAST()) {
         IAST ruleAST = (IAST) arg2;
         IExpr literal = replaceLiteralParts(ast.arg1(), F.list(ruleAST));
@@ -8334,7 +8337,7 @@ public final class ListFunctions {
 
       if (arg2.isList()) {
         IAST listAST = (IAST) arg2;
-        if (ast.arg2().isListOfRules()) {
+        if (arg2.isListOfRules()) {
           IExpr literal = replaceLiteralParts(result, listAST);
           if (literal.isPresent()) {
             return literal;

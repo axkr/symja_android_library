@@ -20,9 +20,11 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.IntervalDataSym;
+import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.InterpolatingFunctionExpr;
 import org.matheclipse.core.generic.UnaryNumerical;
@@ -244,6 +246,11 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     }
     if (result.isNIL()) {
       return result;
+    }
+    if (!result.isFree(x -> x instanceof Num || x instanceof ComplexNum, true)
+        && ast.argSize() >= 2 && ast.arg1().isFree(IExpr::isInexactNumber, true)) {
+      // a root which only a search with machine numbers has found
+      result = DataPrecision.refineSolutions(ast.arg1(), ast.arg2(), result, precision, engine);
     }
     return Solve.sortNumericSolutions(Solve.withNumericValues(result,
         value -> engine.evaluate(F.N(value, precision))));

@@ -9318,7 +9318,8 @@ public class Algebra {
   }
 
   /**
-   * For a variable <code>x^k</code> with a symbol <code>x</code> and an integer <code>k &gt; 1</code>
+   * For a variable <code>x^k</code> with a symbol <code>x</code> and an integer <code>k</code>, not
+   * <code>0</code> or <code>1</code>,
    * replace every power <code>x^(j*k)</code> in <code>polyExpr</code> by <code>dummy^j</code>, so
    * that <code>a+b*x^2+c*x^4</code> is the polynomial <code>a+b*dummy+c*dummy^2</code> in
    * <code>x^2</code>.
@@ -9340,7 +9341,7 @@ public class Algebra {
     }
     final IExpr base = variable.base();
     final int k = variable.exponent().toIntDefault();
-    if (k <= 1 || polyExpr.isFree(base, true)
+    if (F.isNotPresent(k) || k == 0 || k == 1 || polyExpr.isFree(base, true)
         || variablesList.exists(v -> v != variable && !v.isFree(base, true))) {
       return F.NIL;
     }
@@ -9361,7 +9362,7 @@ public class Algebra {
   private static @AllowNIL IExpr substitutePowers(IExpr expr, IExpr base, int k, ISymbol dummy) {
     if (expr.isPower() && expr.base().equals(base)) {
       int j = expr.exponent().toIntDefault();
-      if (j > 0 && j % k == 0) {
+      if (F.isPresent(j) && j % k == 0 && j / k > 0) {
         return j == k ? dummy : F.Power(dummy, F.ZZ(j / k));
       }
       return F.NIL;

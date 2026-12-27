@@ -347,6 +347,18 @@ public final class DataPrecision {
     if (precision == NONE || precision == ParserConfig.MACHINE_PRECISION) {
       return solutions;
     }
+    return refineSolutions(equations, variables, solutions, precision, engine);
+  }
+
+  /**
+   * The numeric solutions of equations with the digits <code>precision</code>, see
+   * {@link #refineSolutions(IExpr, IExpr, IExpr, EvalEngine)}.
+   */
+  public static IExpr refineSolutions(IExpr equations, IExpr variables, IExpr solutions,
+      long precision, EvalEngine engine) {
+    if (!solutions.isListOfLists() || solutions.argSize() == 0) {
+      return solutions;
+    }
     // a literal as a number of its digits, which the arithmetic would round to a machine number
     final IAST relations = relations(F.subst(equations,
         x -> x.isNumber() && isLongLiteral((INumber) x) ? ((NumStr) x).numericValue() : F.NIL));

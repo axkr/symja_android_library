@@ -203,12 +203,13 @@ public class Derivative extends AbstractFunctionEvaluator {
     if (composed.isPresent()) {
       return composed;
     }
-    if (derivativeAST[2] != null && functions.arg1() == S.Zeta && derivativeHead.isAST1()
+    if (derivativeAST[2] != null && (functions.arg1() == S.Zeta || functions.arg1() == S.PrimeZetaP)
+        && derivativeHead.isAST1()
         && derivativeHead.arg1().isInteger() && derivativeHead.arg1().isPositive()
         && derivativeAST[2].isAST1()) {
       int order = derivativeHead.arg1().toIntDefault();
       IExpr value = order > 0 && order <= MAX_ZETA_DERIVATIVE_ORDER
-          ? zetaDerivative(order, derivativeAST[2].arg1(), engine)
+          ? zetaDerivative(functions.arg1() == S.PrimeZetaP, order, derivativeAST[2].arg1(), engine)
           : F.NIL;
       if (value.isPresent()) {
         return value;
@@ -538,14 +539,15 @@ public class Derivative extends AbstractFunctionEvaluator {
     return n;
   }
 
-  /** The highest order of a numeric derivative of <code>Zeta</code>. */
+  /** The highest order of a numeric derivative of <code>Zeta</code> or <code>PrimeZetaP</code>. */
   private static final int MAX_ZETA_DERIVATIVE_ORDER = 64;
 
   /**
-   * The derivative of order <code>n</code> of <code>Zeta(s)</code> for a number: there is no other
-   * function which it could be written in.
+   * The derivative of order <code>n</code> of <code>Zeta(s)</code>, or of <code>PrimeZetaP(s)</code>
+   * for a real part of <code>s</code> above <code>1</code>, for a number: there is no other function
+   * which it could be written in.
    */
-  private static IExpr zetaDerivative(int n, IExpr s, EvalEngine engine) {
+  private static @AllowNIL IExpr zetaDerivative(boolean primes, int n, IExpr s, EvalEngine engine) {
     if (!s.isNumber() && engine.isNumericMode() && s.isNumericFunction()) {
       s = engine.evalN(s);
     }
@@ -572,7 +574,8 @@ public class Derivative extends AbstractFunctionEvaluator {
           ? new org.apfloat.Apfloat("1.0e-" + 2 * (digits + WorkingPrecision.GUARD_DIGITS),
               digits + WorkingPrecision.GUARD_DIGITS)
           : WorkingPrecision.apcomplex(s, digits + WorkingPrecision.GUARD_DIGITS);
-      Apcomplex value = ApcomplexZetaMath.zetaDerivative(n, argument);
+      Apcomplex value = primes ? ApcomplexZetaMath.primeZetaDerivative(n, argument)
+          : ApcomplexZetaMath.zetaDerivative(n, argument);
       if (!arbitrary) {
         double re = value.real().doubleValue();
         double im = value.imag().doubleValue();

@@ -1882,6 +1882,16 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testBoundedRegionProduct() {
+    check("BoundedRegionQ(RegionProduct(Interval({-1,4}),Disk({2,0},3)))", //
+        "True");
+    check("BoundedRegionQ(RegionProduct(Interval({-Infinity,4}),Disk({2,0},3)))", //
+        "False");
+    check("BoundedRegionQ(RegionProduct(Interval({0,1},{2,Infinity}),Disk({2,0},3)))", //
+        "False");
+  }
+
+  @Test
   public void testRegionProductProperties() {
     check("RegionMeasure(RegionProduct(Disk({1,2},3), Disk()))", //
         "9*Pi^2");

@@ -916,6 +916,31 @@ public class HypergeometricFunctions {
         // GegenbauerC(n, l, z)
         IExpr l = ast.arg2();
         IExpr z = ast.arg3();
+        if (n.isInteger() && n.isNegative() && l.isFraction() && l.isNegative()) {
+          final IExpr l2 = engine.evaluate(F.Times(F.C2, l));
+          if (l2.isInteger()) {
+            // l = -1/2, -3/2, ...: the poles of Gamma(2*l), n! and the hypergeometric function
+            // cancel; the limit for the degree n is the polynomial of the degree -n-2*l
+            return F.GegenbauerC(F.Negate(F.Plus(n, l2)), l, z);
+          }
+        }
+        if (l.isNumber() && n.isInteger() && n.isPositive()) {
+          // the values of the polynomial, without the poles of the Gamma functions below
+          if (z.isZero()) {
+            if (((IInteger) n).isOdd()) {
+              return F.C0;
+            }
+            // (-1)^(n/2)*Pochhammer(l,n/2)/(n/2)!
+            final IExpr half = F.Times(F.C1D2, n);
+            return F.Times(F.Power(F.CN1, half), F.Pochhammer(l, half),
+                F.Power(F.Factorial(half), F.CN1));
+          }
+          if (z.isOne() || z.isMinusOne()) {
+            // z^n*Pochhammer(2*l,n)/n!
+            return F.Times(F.Power(z, n), F.Pochhammer(F.Times(F.C2, l), n),
+                F.Power(F.Factorial(n), F.CN1));
+          }
+        }
         if (l.isNumber() && n.isNumber()) {
           if (z.isZero()) {
             // https://functions.wolfram.com/Polynomials/GegenbauerC3/03/01/01/0001/
@@ -947,6 +972,21 @@ public class HypergeometricFunctions {
           }
         }
 
+        if (l.isInteger() && l.isNegative() && n.isNumber() && !((INumber) n).isNumIntValue()) {
+          // Gamma(2*l+n)/(Gamma(2*l)*n!) with the pole of Gamma(2*l) only
+          return n.isInexactNumber() || z.isInexactNumber() ? F.CD0 : F.C0;
+        }
+        if (n.isInteger() && n.isNegative() && l.isNumber() && !l.isZero()) {
+          // Gamma(2*l+n)/(Gamma(2*l)*n!) with the pole of n!: it stays finite only if 2*l+n is
+          // another pole and 2*l isn't. For l = -1/2, -3/2, ... the hypergeometric function has a
+          // pole too, and the value isn't 0
+          final IExpr l2 = engine.evaluate(F.Times(F.C2, l));
+          final IExpr lower = engine.evaluate(F.Plus(l, F.C1D2));
+          if (!(lower.isNumIntValue() && !lower.isPositive()) && !(l2.isNumIntValue() && l2.isPositive()
+              && !engine.evaluate(F.Plus(l2, n)).isPositive())) {
+            return l.isInexactNumber() ? F.CD0 : F.C0;
+          }
+        }
         if (l.isInexactNumber() && !z.isNumber() && n.toIntDefault() > 0
             && (l.isNumEqualRational(F.C1D2) || l.toIntDefault() > 0)) {
           // the inexact parameter makes the coefficients of the polynomial inexact

@@ -157,17 +157,17 @@ public class NProduct extends AbstractFunctionEvaluator {
 
     if (!finite && step == 1L && F.isPresent(start) && upperLimit.isInfinity()
         && variable.isSymbol()) {
-      if (NSum.hasArithmeticFunction(function)
-          || NSum.hasArithmeticFunction(engine.evalQuiet(function))) {
+      final IExpr exact = NSum.exactValue(function, engine);
+      if (NSum.hasArithmeticFunction(function) || NSum.hasArithmeticFunction(exact)) {
         // an arithmetic function isn't smooth in the index: no extrapolation of the partial
         // products is reliable
-        org.apfloat.Apfloat euler = EulerProduct.product(function, (ISymbol) variable, start,
+        org.apfloat.Apfloat euler = EulerProduct.product(exact, (ISymbol) variable, start,
             ParserConfig.MACHINE_PRECISION + 4, engine);
         if (euler != null) {
           return F.num(euler.doubleValue());
         }
         IExpr divergent =
-            EulerProduct.divergentProduct(function, (ISymbol) variable, start, engine);
+            EulerProduct.divergentProduct(exact, (ISymbol) variable, start, engine);
         if (divergent.isPresent()) {
           return divergent;
         }
@@ -607,13 +607,14 @@ public class NProduct extends AbstractFunctionEvaluator {
     if (step != 1L || !F.isPresent(start) || !limits.arg3().isInfinity()) {
       return F.NIL;
     }
+    final IExpr exact = NSum.exactValue(function, engine);
     org.apfloat.Apfloat euler =
-        EulerProduct.product(function, (ISymbol) limits.arg1(), start, precision, engine);
+        EulerProduct.product(exact, (ISymbol) limits.arg1(), start, precision, engine);
     if (euler != null) {
       return F.num(euler);
     }
     IExpr divergent =
-        EulerProduct.divergentProduct(function, (ISymbol) limits.arg1(), start, engine);
+        EulerProduct.divergentProduct(exact, (ISymbol) limits.arg1(), start, engine);
     if (divergent.isPresent()) {
       return divergent;
     }

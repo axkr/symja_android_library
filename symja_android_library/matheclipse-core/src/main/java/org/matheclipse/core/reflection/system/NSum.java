@@ -380,23 +380,27 @@ public class NSum extends Sum {
 
     if (arg1.isPlus()) {
       IASTMutable sums = ((IAST) arg1).apply(S.Plus);
-      boolean finite = true;
+      int divergent = 0;
       for (int i = 1; i < sums.size(); i++) {
         IAST part = ast.setAtCopy(1, sums.get(i));
         IExpr value = engine.evalQuiet(part);
-        finite &= !value.isDirectedInfinity() && !value.isIndeterminate();
+        if (value.isDirectedInfinity() || value.isIndeterminate()) {
+          divergent++;
+        }
         sums.set(i, value.isNumber() ? value : part);
       }
-      if (finite) {
+      if (divergent == 0) {
         return sums;
       }
       // 1/k-1/(k+1): a sum may converge where the sums of its parts diverge
       IExpr together = TimeLimits.evaluateOrNil(F.Together(arg1),
           org.matheclipse.core.basic.MachineProfile.millis(SYMBOLIC_SUMMAND_MILLIS));
-      if (together.isNIL() || together.isPlus()) {
+      if (together.isPresent() && !together.isPlus()) {
+        arg1 = together;
+      } else if (divergent == 1) {
         return sums;
       }
-      arg1 = together;
+      // else the terms are summed as they are: Zeta(k)-1 has no common factor
     }
 
     IExpr limitList = engine.evaluate(ast.arg2());
@@ -451,7 +455,7 @@ public class NSum extends Sum {
         if (hasArithmeticFunction(arg1)) {
           arithmeticSummand = true;
         } else {
-          IExpr evaluated = engine.evalQuiet(arg1);
+          IExpr evaluated = exactValue(arg1, engine);
           if (hasArithmeticFunction(evaluated)) {
             arithmeticSummand = true;
             summand = evaluated;
@@ -485,7 +489,7 @@ public class NSum extends Sum {
       if (arithmeticSummand) {
         // no closed form: any extrapolation would only give a wrong number. Terms bounded by a
         // geometrically decreasing majorant are added one by one
-        IExpr summandValue = engine.evalQuiet(summand);
+        IExpr summandValue = exactValue(summand, engine);
         if (variable.isSymbol() && F.isPresent(start)) {
           // a rational function of Prime(k): a sum of logarithms of zeta functions
           org.apfloat.Apfloat primeSum = EulerProduct.sum(summandValue, (ISymbol) variable,
@@ -580,6 +584,14 @@ public class NSum extends Sum {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The value of a held summand or factor with its exact numbers, also inside of <code>N(...)</code>:
+   * the numerical value of a rational function of the primes starts from its coefficients.
+   */
+  static IExpr exactValue(IExpr function, EvalEngine engine) {
+    return engine.withQuietMode(() -> engine.evaluateNonNumeric(function));
   }
 
   /**

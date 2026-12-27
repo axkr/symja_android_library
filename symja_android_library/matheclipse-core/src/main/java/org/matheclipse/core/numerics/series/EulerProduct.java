@@ -15,6 +15,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.apfloat.ApcomplexZetaMath;
+import org.matheclipse.external.apfloat.PrimeLogarithmSum;
 
 /**
  * The values of an Euler product <code>Product(R(Prime(k)), {k, a, Infinity})</code> and of a sum
@@ -40,6 +41,11 @@ import org.matheclipse.external.apfloat.ApcomplexZetaMath;
  * <code>p^(1/m)</code>. With <code>x = p^(-1/m)</code> all of the above holds for the zeta
  * functions of the orders <code>n/m</code>, and the product or sum converges if the coefficients of
  * <code>x, ..., x^m</code> vanish.
+ * <p>
+ * The terms <code>R(p)*Log(p)</code> of a sum have the factor <code>Log(p)</code> of
+ * <code>-Zeta'(n)/Zeta(n) == Sum(Log(p)/(p^n-1))</code>: their sum is
+ * <code>Sum(v(m)*L(m), {m, 2, ...})</code> with <code>v(m) == Sum(MoebiusMu(k)*c(m/k))</code> and
+ * this logarithmic derivative without the primes below <code>Q</code> as <code>L(m)</code>.
  * <p>
  * The bound <code>Q</code> is beyond the roots of the polynomials, so that the terms decrease
  * geometrically; the factors or terms of the primes below it are multiplied or added as they are.
@@ -182,6 +188,11 @@ public final class EulerProduct {
 
   private EulerProduct() {}
 
+  /** The value with exact numbers, also inside of <code>N(...)</code>. */
+  private static IExpr exact(EvalEngine engine, IExpr x) {
+    return engine.withQuietMode(() -> engine.evaluateNonNumeric(x));
+  }
+
   /**
    * The product of <code>function</code> over <code>Prime(k)</code> for
    * <code>k = start, start+1, ...</code>.
@@ -214,7 +225,7 @@ public final class EulerProduct {
     if (!f.setPrimes()) {
       return null;
     }
-    Apfloat logSum = zetaSum(f, precision, n -> exponents(a, b, n), engine);
+    Apfloat logSum = zetaSum(f, precision, n -> exponents(a, b, n), false, engine);
     if (logSum == null) {
       return null;
     }
@@ -332,7 +343,7 @@ public final class EulerProduct {
     for (long p : primesBelow(f.firstPrime)) {
       result.append(F.Power(F.subst(f.function, f.p, F.ZZ(p)), F.CN1));
     }
-    return engine.evaluate(result.oneIdentity1());
+    return exact(engine, result.oneIdentity1());
   }
 
   /** <code>(1-x^n)*poly(x)</code> */
@@ -432,18 +443,50 @@ public final class EulerProduct {
    * The sum of <code>function</code> over <code>Prime(k)</code> for
    * <code>k = start, start+1, ...</code>.
    *
-   * @param function the term, a rational function of <code>Prime(k)</code> and its roots only
+   * @param function the term, a rational function of <code>Prime(k)</code> and its roots only, or
+   *        <code>A + B*Log(Prime(k))</code> with such a function <code>A</code> and a rational
+   *        function <code>B</code> of <code>Prime(k)</code>
    * @param k the index
    * @param start the first index, at least 1
    * @param precision the number of digits of the result
-   * @return <code>null</code> if the term isn't such a rational function, isn't
+   * @return <code>null</code> if the term isn't such a function, isn't
    *         <code>O(1/p^s)</code> with <code>s &gt; 1</code>, has a pole at one of the primes or its
    *         roots are too large
    */
   public static Apfloat sum(IExpr function, ISymbol k, long start, long precision,
       EvalEngine engine) {
+    final IExpr log = F.Log(F.Prime(k));
+    if (function.isFree(log, true)) {
+      return sum(function, k, start, precision, false, engine);
+    }
+    final ISymbol l = F.Dummy("l");
+    final IExpr linear = exact(engine, F.ExpandAll(F.subst(function, log, l)));
+    if (!linear.isPolynomial(l)) {
+      return null;
+    }
+    final IExpr list = exact(engine, F.CoefficientList(linear, l));
+    if (!list.isList2()) {
+      return null;
+    }
+    // more digits for the case that the two parts cancel
+    final long digits = precision + 5L;
+    final Apfloat logPart = sum(list.second(), k, start, digits, true, engine);
+    if (logPart == null || list.first().isZero()) {
+      return logPart == null ? null : logPart.precision(precision);
+    }
+    final Apfloat rationalPart = sum(list.first(), k, start, digits, false, engine);
+    return rationalPart == null ? null : logPart.add(rationalPart).precision(precision);
+  }
+
+  /**
+   * The sum of the rational function <code>function</code> over the primes.
+   *
+   * @param timesLog multiply each term by the logarithm of its prime
+   */
+  private static Apfloat sum(IExpr function, ISymbol k, long start, long precision,
+      boolean timesLog, EvalEngine engine) {
     PrimeFunction f = primeFunction(function, k, start, engine);
-    if (f == null) {
+    if (f == null || (timesLog && f.root > 1)) {
       return null;
     }
     final IRational[] num = f.num;
@@ -473,7 +516,8 @@ public final class EulerProduct {
     }
     final int shift = degreeDen - degreeNum;
     Apfloat value = zetaSum(f, precision,
-        n -> weights(powerSeries(numerator, denominator, shift, n), n), engine);
+        n -> weights(powerSeries(numerator, denominator, shift, n), n, timesLog), timesLog,
+        engine);
     if (value == null) {
       return null;
     }
@@ -486,6 +530,9 @@ public final class EulerProduct {
         Apfloat term = f.value(p, workingPrecision);
         if (term == null) {
           return null;
+        }
+        if (timesLog) {
+          term = term.multiply(ApfloatMath.log(new Apfloat(p, workingPrecision)));
         }
         value = value.add(term);
       }
@@ -519,7 +566,7 @@ public final class EulerProduct {
     if (!r.isFree(x -> isRootOf(x, p), false)) {
       // the primes are positive: Sqrt(p^3) == p^(3/2)
       boolean[] otherRoot = new boolean[1];
-      rational = engine.evalQuiet(F.subst(r, x -> {
+      rational = exact(engine, F.subst(r, x -> {
         if (!isRootOf(x, p)) {
           return F.NIL;
         }
@@ -552,13 +599,13 @@ public final class EulerProduct {
               : x.equals(p) ? F.Power(s, m) : F.NIL);
       rational = F.subst(rational, s, p);
     }
-    IExpr together = engine.evalQuiet(F.Together(rational));
-    IRational[] num = coefficients(engine.evalQuiet(F.Numerator(together)), p, engine);
-    IRational[] den = coefficients(engine.evalQuiet(F.Denominator(together)), p, engine);
+    IExpr together = exact(engine, F.Together(rational));
+    IRational[] num = coefficients(exact(engine, F.Numerator(together)), p, engine);
+    IRational[] den = coefficients(exact(engine, F.Denominator(together)), p, engine);
     if (num == null || den == null) {
       return null;
     }
-    long firstPrime = engine.evaluate(F.Prime(F.ZZ(start))).toLongDefault();
+    long firstPrime = exact(engine, F.Prime(F.ZZ(start))).toLongDefault();
     if (!F.isPresent(firstPrime)) {
       return null;
     }
@@ -602,7 +649,7 @@ public final class EulerProduct {
         }
       }
     }
-    return engine.evalQuiet(F.Times(F.Power(coefficient, root.exponent()),
+    return exact(engine, F.Times(F.Power(coefficient, root.exponent()),
         F.Power(p, exponent.multiply((IRational) root.exponent()))));
   }
 
@@ -618,10 +665,13 @@ public final class EulerProduct {
    * error of <code>Log(zetaQ(n))</code> is multiplied by <code>w(n)</code>, which sets the working
    * precision.
    *
+   * @param timesLog the sum of <code>w(n)</code> times the logarithmic derivative of
+   *        <code>zetaQ(n)</code> with the opposite sign, which is about as large as the logarithm
    * @return <code>null</code> if the terms don't decrease within the largest number of terms
    */
   private static Apfloat zetaSum(PrimeFunction f, long precision,
-      java.util.function.IntFunction<IRational[]> weightsUpTo, EvalEngine engine) {
+      java.util.function.IntFunction<IRational[]> weightsUpTo, boolean timesLog,
+      EvalEngine engine) {
     final long q = f.q;
     final double logQ = Math.log10(q) / f.root;
     final double ratio = logQ - Math.log10(f.bound);
@@ -647,6 +697,10 @@ public final class EulerProduct {
           if (!w[n].isZero()) {
             weights[n] = apfloat(w[n], workingPrecision);
           }
+        }
+        if (timesLog) {
+          return PrimeLogarithmSum.sum(weights, f.primes, workingPrecision,
+              engine::checkTimeLimit);
         }
         if (f.root > 1) {
           return ApcomplexZetaMath.zetaRootLogSum(weights, f.root, f.primes, workingPrecision,
@@ -679,7 +733,7 @@ public final class EulerProduct {
     if (!poly.isPolynomial(p)) {
       return null;
     }
-    IExpr list = engine.evalQuiet(F.CoefficientList(poly, p));
+    IExpr list = exact(engine, F.CoefficientList(poly, p));
     if (!list.isList() || list.argSize() < 1) {
       return null;
     }
@@ -756,8 +810,11 @@ public final class EulerProduct {
     return c;
   }
 
-  /** The weights <code>w(m) == Sum(MoebiusMu(k)/k*c(m/k), {k divides m})</code>. */
-  private static IRational[] weights(IRational[] c, int terms) {
+  /**
+   * The weights <code>w(m) == Sum(MoebiusMu(k)/k*c(m/k), {k divides m})</code>, for terms with the
+   * factor <code>Log(p)</code> without the denominators <code>k</code>.
+   */
+  private static IRational[] weights(IRational[] c, int terms, boolean timesLog) {
     IRational[] w = new IRational[terms + 1];
     for (int m = 0; m <= terms; m++) {
       w[m] = F.C0;
@@ -769,7 +826,7 @@ public final class EulerProduct {
       }
       for (int n = 1; n * k <= terms; n++) {
         if (!c[n].isZero()) {
-          w[n * k] = w[n * k].add(c[n].multiply(F.QQ(mu, k)));
+          w[n * k] = w[n * k].add(c[n].multiply(F.QQ(mu, timesLog ? 1 : k)));
         }
       }
     }

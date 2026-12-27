@@ -12,6 +12,7 @@ import org.apfloat.Apint;
 import org.apfloat.ApintMath;
 import org.apfloat.InfiniteExpansionException;
 import java.math.BigInteger;
+import java.util.Arrays;
 
 /**
  * Functions around the Riemann zeta function for {@link Apcomplex} arguments, which
@@ -1702,6 +1703,149 @@ public class ApcomplexZetaMath
                 }
             }
             Apcomplex term = h.divide(ApfloatFastExpLog.log(rest, workingPrecision), new Apint(k, radix));
+            sum = (mu > 0 ? h.add(sum, term) : h.subtract(sum, term));
+        }
+        return ApfloatHelperShim.limitPrecision(sum, precision);
+    }
+
+    /**
+     * The derivative <i>P</i><sup>(<i>n</i>)</sup>(<i>s</i>) of the prime zeta function, the sum
+     * of (-log <i>p</i>)<sup><i>n</i></sup> <i>p</i><sup>-<i>s</i></sup> over the primes
+     * <i>p</i>, for Re(<i>s</i>) &gt; 1.<p>
+     *
+     * The terms of the series for <i>P</i>(<i>s</i>) are expanded as power series in <i>h</i> at
+     * <i>s</i> + <i>h</i>. As there, the primes below 20 are summed as they are.
+     *
+     * @param n The order.
+     * @param s The argument.
+     *
+     * @return <i>P</i><sup>(<i>n</i>)</sup>(<i>s</i>), to the precision of the argument.
+     *
+     * @throws ArithmeticException If the real part of the argument is not above 1 or <i>n</i> is not positive.
+     */
+
+    public static Apcomplex primeZetaDerivative(int n, Apcomplex s)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        if (n < 1)
+        {
+            throw new ArithmeticException("Prime zeta derivative of order " + n);
+        }
+        long precision = s.precision();
+        if (precision == Apfloat.INFINITE)
+        {
+            throw new InfiniteExpansionException("Cannot calculate prime zeta derivative to infinite precision", "primeZeta.infinitePrecision");
+        }
+        int radix = s.radix();
+        if (s.real().compareTo(ApfloatHelperShim.ONES[radix]) <= 0)
+        {
+            throw new ArithmeticException("Prime zeta series needs a real part above 1");
+        }
+        double real = s.real().doubleValue(),
+               logRadix = Math.log(radix);
+        // The primes from 23 on, with their logarithms, are nothing against the power of 2 for a large real part
+        double resultDigits = ApfloatHelperShim.extendPrecision(precision) * logRadix;
+        boolean small = (real * Math.log(23.0 / 2.0) - n * Math.log(Math.log(23.0) / Math.log(2.0)) <= resultDigits + 10.0);
+        // The terms with k are derivatives in k s, with a factor k^n
+        long workingPrecision = ApfloatHelperShim.extendPrecision(precision)
+                + (small ? (long) Math.ceil((real * Math.log(2.0) + n * Math.log(resultDigits + real + n)) / logRadix) : 0);
+        double digits = workingPrecision * logRadix;
+        int bases = (small ? (int) Math.min(MAX_ROUGH_BASE, Math.exp(Math.min(digits / real, 100.0))) + 1 : 0);
+        bases = Math.max(bases, 19);
+        FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
+        Apfloat one = new Apfloat(1, workingPrecision, radix);
+        Apcomplex sw = ApfloatHelperShim.ensurePrecision(s, workingPrecision),
+                  sum = Apcomplex.ZERO;
+        Apcomplex[] base = powers(bases, sw, workingPrecision);
+        Apfloat[] log = new Apfloat[bases + 1];
+        for (long p : SMALL_PRIMES)
+        {
+            log[(int) p] = h.log(new Apfloat(p, workingPrecision, radix));
+            sum = h.add(sum, h.multiply(base[(int) p], ApfloatMath.pow(log[(int) p].negate(), n)));
+        }
+        Apfloat factorial = one;
+        for (int j = 2; j <= n; j++)
+        {
+            factorial = h.multiply(factorial, new Apint(j, radix));
+        }
+        // m^(-k s) falls below the last digit later with its factor (k log(m))^n
+        long terms = (small ? (long) Math.ceil((digits + n * Math.log(digits + n)) / (real * Math.log(23.0))) + 1 : 0);
+        for (long k = 1; k <= terms; k++)
+        {
+            int mu = moebius(k);
+            if (mu == 0)
+            {
+                continue;
+            }
+            ApfloatHelperShim.checkInterrupted();
+            Apint factor = new Apint(k, radix);
+            double last = Math.exp(Math.min((digits + n * Math.log(digits + n)) / (k * real), 100.0));
+            // The coefficients of h^0, ..., h^n of the rough part of zeta(k (s + h))
+            Apcomplex[] rest = new Apcomplex[n + 1];
+            if (last < bases)
+            {
+                Arrays.fill(rest, Apcomplex.ZERO);
+                rest[0] = one;
+                for (int m = 23; m <= last; m += 2)
+                {
+                    if (isRough(m, SMALL_PRIMES))
+                    {
+                        if (log[m] == null)
+                        {
+                            log[m] = h.log(new Apfloat(m, workingPrecision, radix));
+                        }
+                        Apcomplex term = h.pow(base[m], k);
+                        Apfloat x = h.multiply(log[m], factor).negate();
+                        for (int j = 0; j <= n; j++)
+                        {
+                            rest[j] = h.add(rest[j], term);
+                            term = h.divide(h.multiply(term, x), new Apint(j + 1, radix));
+                        }
+                    }
+                }
+            }
+            else
+            {
+                rest = ZetaWorkaround.alternatingDerivatives(h.multiply(sw, factor), n);
+                Apfloat scale = one;
+                for (int j = 1; j <= n; j++)
+                {
+                    scale = h.divide(h.multiply(scale, factor), new Apint(j, radix));
+                    rest[j] = h.multiply(rest[j], scale);
+                }
+                for (long p : SMALL_PRIMES)
+                {
+                    // times 1 - p^(-k (s + h))
+                    Apcomplex[] power = new Apcomplex[n + 1];
+                    power[0] = h.pow(base[(int) p], k);
+                    Apfloat x = h.multiply(log[(int) p], factor).negate();
+                    for (int j = 1; j <= n; j++)
+                    {
+                        power[j] = h.divide(h.multiply(power[j - 1], x), new Apint(j, radix));
+                    }
+                    for (int j = n; j >= 0; j--)
+                    {
+                        Apcomplex product = Apcomplex.ZERO;
+                        for (int i = 0; i <= j; i++)
+                        {
+                            product = h.add(product, h.multiply(rest[j - i], power[i]));
+                        }
+                        rest[j] = h.subtract(rest[j], product);
+                    }
+                }
+            }
+            // j l(j) r(0) = j r(j) - sum(i l(i) r(j - i)) for the logarithm l of r
+            Apcomplex[] derivative = new Apcomplex[n + 1];
+            for (int j = 1; j <= n; j++)
+            {
+                Apcomplex value = h.multiply(rest[j], new Apint(j, radix));
+                for (int i = 1; i < j; i++)
+                {
+                    value = h.subtract(value, h.multiply(derivative[i], rest[j - i]));
+                }
+                derivative[j] = h.divide(value, rest[0]);
+            }
+            Apcomplex term = h.divide(h.multiply(derivative[n], factorial), new Apint(k * n, radix));
             sum = (mu > 0 ? h.add(sum, term) : h.subtract(sum, term));
         }
         return ApfloatHelperShim.limitPrecision(sum, precision);

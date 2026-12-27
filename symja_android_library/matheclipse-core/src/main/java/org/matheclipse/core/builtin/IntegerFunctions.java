@@ -3535,7 +3535,8 @@ public class IntegerFunctions {
    *         cannot be told from <code>0</code>
    */
   private static @AllowNIL IExpr truncatedDigits(IExpr x, int radix, long length, long startDigit) {
-    final double digitsPerPlace = Math.max(1.0, Math.log10(radix));
+    // decimal digits for one place: 0.30103 for a binary one
+    final double digitsPerPlace = Math.log10(radix);
     long needed = (long) Math
         .ceil((length + (F.isPresent(startDigit) ? Math.abs(startDigit) : 0)) * digitsPerPlace);
     // digits beyond the last one asked for: N rounds its last digit, and a run of 9s or 0s which
