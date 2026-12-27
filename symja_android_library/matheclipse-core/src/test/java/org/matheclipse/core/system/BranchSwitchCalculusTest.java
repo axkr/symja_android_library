@@ -58,12 +58,34 @@ public class BranchSwitchCalculusTest extends ExprEvaluatorTestCase {
     check("Series(If(x>0,Cos(x),1),{x,0,3})", //
         "Series(If(x>0,Cos(x),1),{x,0,3})");
     check("Series(If(x>2,Cos(x),1),{x,0,2})", //
-        "1+O(x)^3");
+        "1");
     // Sign jumps at 0: it stays a function of the series of its argument
     check("Series(x*Sign(x),{x,0,2})", //
         "(x+O(x)^3)*Sign(x+O(x)^3)");
     check("Series(Sin(x)*UnitStep(x),{x,0,3})", //
         "(x-x^3/6+O(x)^4)*UnitStep(x+O(x)^4)");
+  }
+
+  @Test
+  public void testSeriesOfIfBranch() {
+    // a constant branch has no order term
+    check("Series(If(x^2<6,3,x),{x,1,2})", //
+        "3");
+    check("Series(If(x>1&&x<7,4,x),{x,3,2})", //
+        "4");
+    check("Series(If(x>2,If(x>5,8,9),1),{x,3,2})", //
+        "9");
+    check("Series(If(x>a,Sin(x),6),{x,0,2},Assumptions->a>1)", //
+        "6");
+    check("Series(If(x<4,Sin(x),6),{x,0,3})", //
+        "x-x^3/6+O(x)^4");
+    check("Series(If(x>4,Sin(x),6)*Exp(x),{x,0,1})", //
+        "6+6*x+O(x)^2");
+    // the condition switches at the point
+    check("Series(If(x==0,5,6),{x,0,2})", //
+        "Series(If(x==0,5,6),{x,0,2})");
+    check("Series(If(x>=3,5,6),{x,3,2})", //
+        "Series(If(x>=3,5,6),{x,3,2})");
   }
 
   @Test

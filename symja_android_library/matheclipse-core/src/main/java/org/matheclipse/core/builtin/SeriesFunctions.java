@@ -2323,6 +2323,58 @@ public class SeriesFunctions {
     }
 
     /**
+     * The expression with every <code>Clip</code> and <code>If</code> replaced by the piece which it
+     * has next to the point <code>x0</code>.
+     *
+     * @return {@link F#NIL} if there is none whose piece is known
+     */
+    private static @AllowNIL IExpr pieceNextTo(IExpr expr, IExpr x, IExpr x0, EvalEngine engine) {
+      return expr.replaceAll(y -> {
+        if (y.isAST(S.Clip)) {
+          return clipNextTo((IAST) y, x, x0, engine);
+        }
+        if (y.isAST(S.If, 3, 5) && isDecidedNextTo(y.first(), x, x0, engine)) {
+          final IExpr condition = engine.evalQuiet(F.subst(y.first(), x, x0));
+          final IExpr branch = condition.isTrue() ? y.second()
+              : condition.isFalse() && y.argSize() >= 3 ? ((IAST) y).arg3() : F.NIL;
+          // the branch may have pieces of its own
+          return branch.isPresent() ? pieceNextTo(branch, x, x0, engine).orElse(branch) : F.NIL;
+        }
+        return F.NIL;
+      });
+    }
+
+    /**
+     * Whether a condition keeps the value which it has at <code>x0</code> next to that point: it is
+     * made of comparisons of continuous functions, and the two sides of each of them have different
+     * real values at <code>x0</code>.
+     */
+    private static boolean isDecidedNextTo(IExpr condition, IExpr x, IExpr x0, EvalEngine engine) {
+      if (condition.isFree(x)) {
+        return true;
+      }
+      if (condition.isAnd() || condition.isOr() || condition.isNot()) {
+        return ((IAST) condition).forAll(c -> isDecidedNextTo(c, x, x0, engine));
+      }
+      if (!condition.isAST(S.Less, 3) && !condition.isAST(S.LessEqual, 3)
+          && !condition.isAST(S.Greater, 3) && !condition.isAST(S.GreaterEqual, 3)
+          && !condition.isAST(S.Equal, 3) && !condition.isAST(S.Unequal, 3)
+          || mayJump(condition)) {
+        return false;
+      }
+      final IExpr left = engine.evalQuiet(F.subst(condition.first(), x, x0));
+      final IExpr right = engine.evalQuiet(F.subst(condition.second(), x, x0));
+      return left.isSpecialsFree() && right.isSpecialsFree()
+          && (engine.evalTrue(F.Less(left, right)) || engine.evalTrue(F.Greater(left, right)));
+    }
+
+    /** Whether the value of <code>u</code> at a point may differ from its values next to it. */
+    private static boolean mayJump(IExpr u) {
+      return u.has(y -> y instanceof ASTSeriesData || y.isAST(S.Sign) || y.isAST(S.If)
+          || y.isAST(S.Which) || LeadTerm.isDiscontinuousHead(y.head()), true);
+    }
+
+    /**
      * <code>Clip(u)</code>, <code>Clip(u,{min,max})</code> or
      * <code>Clip(u,{min,max},{below,above})</code> next to the point <code>x0</code>: <code>u</code>
      * or one of the constants.
@@ -2339,8 +2391,7 @@ public class SeriesFunctions {
       final IExpr u = clip.arg1();
       final IExpr min = argSize == 1 ? F.CN1 : clip.arg2().first();
       final IExpr max = argSize == 1 ? F.C1 : clip.arg2().second();
-      if (!min.isFree(x) || !max.isFree(x) || u.has(y -> y instanceof ASTSeriesData
-          || y.isAST(S.Sign) || LeadTerm.isDiscontinuousHead(y.head()), true)) {
+      if (!min.isFree(x) || !max.isFree(x) || mayJump(u)) {
         return F.NIL;
       }
       final IExpr u0 = engine.evalQuiet(F.subst(u, x, x0));
@@ -3038,10 +3089,9 @@ public class SeriesFunctions {
         }
 
         if (!leadingTermMode && !x0.isDirectedInfinity()) {
-          final IExpr withoutClip = currentExpr
-              .replaceAll(y -> y.isAST(S.Clip) ? clipNextTo((IAST) y, x, x0, engine) : F.NIL);
-          if (withoutClip.isPresent()) {
-            currentExpr = engine.evaluate(withoutClip);
+          final IExpr piece = pieceNextTo(currentExpr, x, x0, engine);
+          if (piece.isPresent()) {
+            currentExpr = engine.evaluate(piece);
             if (currentExpr.isFree(x)) {
               // a constant piece is its own series
               continue;
