@@ -1,5 +1,6 @@
 package org.matheclipse.core.series;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.LimitException;
@@ -153,6 +154,50 @@ public class LeadTerm {
     ALLOW_SERIES.set(Boolean.FALSE);
     try {
       return leadTerm(f, t, engine);
+    } finally {
+      ALLOW_SERIES.set(allowed);
+    }
+  }
+
+  /**
+   * The limit of {@code f} for {@code t -> 0+} using the structural rules only, see
+   * {@link #structuralLeadTerm}. Unlike the leading term it is also known if the leading terms of a
+   * sum cancel at the order <code>t^0</code>: every other part of the sum tends to <code>0</code>.
+   * <code>Sqrt(5)*Log(1+x+x^2)-Sqrt(5)*Log(3-x+x^2)</code> tends to <code>0</code> for
+   * <code>x -&gt; Infinity</code>, whatever its leading term is.
+   *
+   * @return {@link F#NIL} if the structural rules don't find the limit
+   */
+  public static @AllowNIL IExpr structuralLimit(IExpr f, ISymbol t, EvalEngine engine) {
+    final boolean allowed = ALLOW_SERIES.get();
+    ALLOW_SERIES.set(Boolean.FALSE);
+    try {
+      IExpr sum = f;
+      IExpr factor = F.C1;
+      if (f.isTimes()) {
+        sum = ((IAST) f).removeIf(x -> x.isFree(t)).oneIdentity1();
+        factor = ((IAST) f).removeIf(x -> !x.isFree(t)).oneIdentity1();
+      }
+      if (!sum.isPlus() || !factor.isSpecialsFree()) {
+        return limitFromLead(leadTerm(f, t, engine), engine);
+      }
+      Lead lead = plusLead((IAST) sum, t, F.Dummy("logx"), engine, 0, true);
+      if (lead == null) {
+        return F.NIL;
+      }
+      if (lead.coefficientHasLogx()) {
+        // (1-Sqrt(5))*Log(t)+(1+Sqrt(5))*Log(t)-2*Log(t) cancels when it is expanded
+        lead = new Lead(engine.evalQuiet(F.Expand(lead.coefficient())), lead.exponent(),
+            lead.logx());
+        if (lead.coefficient().isZero()) {
+          final int sign = lead.exponentSign(engine);
+          return sign == 0 || sign == 1 ? F.C0 : F.NIL;
+        }
+      }
+      return limitFromLead(factor.isOne() ? lead : scale(lead, factor, engine), engine);
+    } catch (LimitException lex) {
+      // too big for the structural rules, see leadTerm()
+      return F.NIL;
     } finally {
       ALLOW_SERIES.set(allowed);
     }
@@ -318,7 +363,7 @@ public class LeadTerm {
     }
     IAST ast = (IAST) f;
     if (f.isPlus()) {
-      return plusLead(ast, t, logx, engine, depth);
+      return plusLead(ast, t, logx, engine, depth, false);
     }
     if (f.isTimes()) {
       return timesLead(ast, t, logx, engine, depth);
@@ -340,8 +385,13 @@ public class LeadTerm {
    * SymPy <code>Add._eval_as_leading_term</code>: take the leading term of every summand, keep the
    * ones of minimal exponent and add them. If those cancel, the true leading term is deeper than
    * this analysis can see and only a series expansion will find it.
+   *
+   * @param onlyLimit if <code>true</code> only the limit of the sum is asked for: terms which cancel
+   *        at an order <code>t^e</code> with <code>e &gt;= 0</code> leave a sum which tends to
+   *        <code>0</code>, and the result is some term which tends to <code>0</code>
    */
-  private static Lead plusLead(IAST plus, ISymbol t, IExpr logx, EvalEngine engine, int depth) {
+  private static Lead plusLead(IAST plus, ISymbol t, IExpr logx, EvalEngine engine, int depth,
+      boolean onlyLimit) {
     IExpr expanded = plus;
     if (plus.leafCount() < Config.MAX_SIMPLIFY_TOGETHER_LEAFCOUNT) {
       IExpr e;
@@ -401,6 +451,12 @@ public class LeadTerm {
       return null;
     }
     if (isProvablyZero(coefficient, engine)) {
+      if (onlyLimit) {
+        final int sign = compareExponents(minExponent, F.C0, engine);
+        if (sign == 0 || sign == 1) {
+          return new Lead(F.C1, F.C1, logx);
+        }
+      }
       // The minimal-order parts cancelled exactly. The surviving leading term sits at a higher
       // order that only a series expansion reveals (SymPy does the same, add.py 1072-1086).
       if (!ALLOW_SERIES.get()) {
@@ -858,7 +914,7 @@ public class LeadTerm {
       return null;
     }
     if (sign < 0) {
-      return leadAtInfinity(ast, argLead, logx, engine);
+      return leadAtInfinity(ast, argLead, t, logx, engine);
     }
     IExpr arg0 = sign > 0 ? F.C0 : argLead.coefficient();
     if (!arg0.isFree(t)) {
@@ -883,7 +939,8 @@ public class LeadTerm {
    * @return <code>null</code> if there is no such value, or if it differs for the other side of
    *         <code>t == 0</code> and both sides are asked for
    */
-  private static Lead leadAtInfinity(IAST ast, Lead argLead, IExpr logx, EvalEngine engine) {
+  private static Lead leadAtInfinity(IAST ast, Lead argLead, ISymbol t, IExpr logx,
+      EvalEngine engine) {
     final IExpr c = argLead.coefficient();
     if (!ast.isAST1() || !(c.isPositiveResult() || c.isNegativeResult())) {
       return null;
@@ -891,7 +948,9 @@ public class LeadTerm {
     final boolean positive = c.isPositiveResult();
     final IExpr value =
         engine.evalQuiet(ast.setAtCopy(1, positive ? F.CInfinity : F.CNInfinity));
-    if (!value.isRealResult() || !value.isSpecialsFree() || isProvablyZero(value, engine)) {
+    // ArcTanh(u) has a branch cut along the real axis: only for a real u it is the value on the cut
+    if (!(value.isRealResult() || ast.isAST(S.ArcTanh, 2) && isRealFunction(ast.arg1(), t))
+        || !value.isSpecialsFree() || isProvablyZero(value, engine)) {
       return null;
     }
     if (TWO_SIDED.get()) {
@@ -903,6 +962,36 @@ public class LeadTerm {
       }
     }
     return new Lead(value, F.C0, logx);
+  }
+
+  /**
+   * Whether <code>u</code> is seen to be real for every <code>t &gt; 0</code>: a sum, a product or
+   * an integer power of real functions, or a real power of a positive one.
+   */
+  private static boolean isRealFunction(IExpr u, ISymbol t) {
+    if (u.equals(t) || u.isFree(t)) {
+      return u.equals(t) || u.isRealResult();
+    }
+    if (u.isPlus() || u.isTimes()) {
+      return ((IAST) u).forAll(x -> isRealFunction(x, t));
+    }
+    return u.isPower() && (u.exponent().isInteger() && isRealFunction(u.base(), t)
+        || isPositiveFunction(u, t));
+  }
+
+  /**
+   * Whether <code>u</code> is seen to be positive for every <code>t &gt; 0</code>: a sum, a product
+   * or a real power of positive functions.
+   */
+  private static boolean isPositiveFunction(IExpr u, ISymbol t) {
+    if (u.equals(t) || u.isFree(t)) {
+      return u.equals(t) || u.isPositiveResult();
+    }
+    if (u.isPlus() || u.isTimes()) {
+      return ((IAST) u).forAll(x -> isPositiveFunction(x, t));
+    }
+    return u.isPower() && u.exponent().isFree(t) && u.exponent().isRealResult()
+        && isPositiveFunction(u.base(), t);
   }
 
   // ------------------------------------------------------------------ helpers

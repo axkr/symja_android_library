@@ -57,6 +57,41 @@ public class PolynomialRadicalSubstitutionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testLimitOfLogarithmsOfRoots() {
+    // the leading terms cancel: the limit is 0 without a series expansion
+    check("Limit(Log(4+(3+x)^(1/6)+(3+x)^(1/3))-Log(7-(3+x)^(1/6)+(3+x)^(1/3)), x->Infinity)", //
+        "0");
+    check("Limit(Sqrt(3)*Log(5+Sqrt(2)*(x+1)^(1/10)+(x+1)^(1/5))"
+        + "-Sqrt(3)*Log(2-Sqrt(2)*(x+1)^(1/10)+(x+1)^(1/5)), x->Infinity)", //
+        "0");
+    // the coefficients of the logarithms add up to 0 when they are expanded
+    check("Limit((1+Sqrt(7))*Log(3+x)+(1-Sqrt(7))*Log(4*x+1)-2*Log(x+9), x->Infinity)", //
+        "Log(4)-Sqrt(7)*Log(4)");
+    // the value on the branch cut of ArcTanh
+    check("Limit(ArcTanh(Sqrt(3)*(x+4)^(1/3)), x->Infinity)", //
+        "-I*1/2*Pi");
+    check("Limit(2*x+ArcTanh(3*x)-Sqrt(4*x^2+x), x->Infinity)", //
+        "-1/4-I*1/2*Pi");
+    // a leading term of the order x^2 which cancels says nothing about the limit
+    check("Limit(x^2*(Log(1+1/x)-1/x), x->Infinity)", //
+        "-1/2");
+  }
+
+  @Test
+  public void testRealRootsInOneRadical() {
+    // quadratic in one radical, with irrational coefficients
+    check("Solve((x-1)^(1/3)+Sqrt(5)*(x-1)^(1/6)+Pi==0, x, Reals)", //
+        "{}");
+    check("Solve((x-1)^(1/3)-Sqrt(2)*(x-1)^(1/6)+Pi==0, x, Reals)", //
+        "{}");
+    check("Solve((x-1)^(1/3)-Pi*(x-1)^(1/6)+2==0, x, Reals)", //
+        "{{x->1+(Pi/2-Sqrt(-8+Pi^2)/2)^6},{x->1+(Pi/2+Sqrt(-8+Pi^2)/2)^6}}");
+    // only one of the two roots isn't negative
+    check("Solve((x-1)^(1/3)-Pi*(x-1)^(1/6)-2==0, x, Reals)", //
+        "{{x->1+(Pi/2+Sqrt(8+Pi^2)/2)^6}}");
+  }
+
+  @Test
   @Tag(TestTags.SLOW)
   public void testRootOfLinearFunctionDerivative() {
     checkIntegral("(x+3)^(1/60)/x");

@@ -1185,11 +1185,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (normalized == null) {
       return F.NIL;
     }
-    Lead lead = LeadTerm.structuralLeadTerm(normalized.expr(), normalized.t(), engine);
-    if (lead == null) {
-      return F.NIL;
-    }
-    IExpr result = LeadTerm.limitFromLead(lead, engine);
+    IExpr result = LeadTerm.structuralLimit(normalized.expr(), normalized.t(), engine);
     return isCleanLimit(result, normalized.t()) ? result : F.NIL;
   }
 

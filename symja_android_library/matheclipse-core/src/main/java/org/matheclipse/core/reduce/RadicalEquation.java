@@ -12,6 +12,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -23,6 +24,11 @@ import org.matheclipse.core.interfaces.ISymbol;
  * unknowns are eliminated by resultants, which gives a polynomial whose roots contain those of the
  * equation. Each root is then tested in the equation itself with the principal values of the
  * radicals.
+ *
+ * <p>
+ * Over the reals the coefficients may be any real constants if the variable occurs in one radical
+ * only and the equation is linear or quadratic in it, like
+ * <code>(x+2)^(1/5)+Sqrt(5)*(x+2)^(1/10)+2^(1/5) == 0</code>.
  */
 public final class RadicalEquation {
 
@@ -32,6 +38,9 @@ public final class RadicalEquation {
   private static final int MAX_DEGREE = 24;
 
   private static final long ELIMINATION_MILLIS = 3000L;
+
+  /** The result of {@link #sign} if the sign isn't known. */
+  private static final int UNKNOWN = Integer.MIN_VALUE;
 
   /** The number of digits with which a root is tested, and the bound for a value which is zero. */
   private static final int DIGITS = 50;
@@ -76,11 +85,131 @@ public final class RadicalEquation {
       UnaryOperator<IExpr> polynomialRoots, EvalEngine engine) {
     final RadicalEquation equation = new RadicalEquation(x, reals, engine);
     final IExpr rational = equation.withoutRadicals(engine.evaluate(f));
+    if (rational.isNIL() && reals) {
+      return equation.realRootsOfQuadratic(engine.evaluate(F.Expand(f)));
+    }
     if (rational.isNIL() || equation.radicals.isEmpty()
         || equation.radicals.stream().allMatch(r -> r.radicand.isNumericFunction(true))) {
       return F.NIL;
     }
     return equation.testedRoots(rational, polynomialRoots);
+  }
+
+  /**
+   * The real roots of a sum <code>c2*t^2+c1*t+c0</code> with <code>t == (a*x+b)^r</code>, a positive
+   * fraction <code>r</code> and real constants. There <code>t</code> is real for
+   * <code>a*x+b &gt;= 0</code> only, and not negative.
+   *
+   * @return {@link F#NIL} if <code>f</code> has another form or the sign of a constant isn't known
+   */
+  private @AllowNIL IAST realRootsOfQuadratic(IExpr f) {
+    if (!f.isPlus()) {
+      return F.NIL;
+    }
+    IExpr radicand = F.NIL;
+    IRational low = F.C0;
+    IRational high = F.C0;
+    final IASTAppendable[] parts = {F.PlusAlloc(2), F.PlusAlloc(2), F.PlusAlloc(2)};
+    for (IExpr term : (IAST) f) {
+      if (term.isFree(x, true)) {
+        parts[0].append(term);
+        continue;
+      }
+      final IAST[] factors =
+          (term.isTimes() ? (IAST) term : F.Times(term)).filter(y -> y.isFree(x, true));
+      final IExpr power = factors[1].oneIdentity1();
+      if (!power.isPower() || !power.exponent().isFraction() || !power.exponent().isPositive()
+          || radicand.isPresent() && !radicand.equals(power.base())) {
+        return F.NIL;
+      }
+      radicand = power.base();
+      final IRational exponent = (IRational) power.exponent();
+      if (low.isZero() || exponent.equals(low)) {
+        low = exponent;
+        parts[1].append(factors[0].oneIdentity1());
+      } else if (high.isZero() || exponent.equals(high)) {
+        high = exponent;
+        parts[2].append(factors[0].oneIdentity1());
+      } else {
+        return F.NIL;
+      }
+    }
+    if (radicand.isNIL()) {
+      return F.NIL;
+    }
+    if (!high.isZero() && high.isLT(low)) {
+      final IRational exponent = low;
+      low = high;
+      high = exponent;
+      final IASTAppendable part = parts[1];
+      parts[1] = parts[2];
+      parts[2] = part;
+    }
+    if (!high.isZero() && !high.equals(low.multiply(F.C2))) {
+      return F.NIL;
+    }
+    final IExpr[] line = radicand.isPolynomial(x) ? radicand.linear(x) : null;
+    if (line == null || sign(line[1]) == UNKNOWN || line[1].isZero()) {
+      return F.NIL;
+    }
+    final IExpr c0 = engine.evaluate(parts[0].oneIdentity0());
+    final IExpr c1 = engine.evaluate(parts[1].oneIdentity0());
+    final IExpr c2 = engine.evaluate(parts[2].oneIdentity0());
+    final IAST values = high.isZero() || c2.isZero() //
+        ? c1.isZero() ? F.NIL : F.List(engine.evaluate(F.Divide(F.Negate(c0), c1)))
+        : quadraticRoots(c0, c1, c2);
+    if (values.isNIL()) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.ListAlloc(values.argSize());
+    for (IExpr value : values) {
+      final int sign = sign(value);
+      if (sign == UNKNOWN) {
+        return F.NIL;
+      }
+      if (sign >= 0) {
+        result.append(engine.evaluate(
+            F.Divide(F.Subtract(F.Power(value, low.inverse()), line[0]), line[1])));
+      }
+    }
+    return result;
+  }
+
+  /** The real roots of <code>c2*t^2+c1*t+c0</code> or {@link F#NIL} if a sign isn't known. */
+  private @AllowNIL IAST quadraticRoots(IExpr c0, IExpr c1, IExpr c2) {
+    final IExpr discriminant =
+        engine.evaluate(F.Expand(F.Subtract(F.Sqr(c1), F.Times(F.C4, c0, c2))));
+    final int sign = sign(discriminant);
+    if (sign == UNKNOWN || sign(c1) == UNKNOWN || sign(c2) == UNKNOWN) {
+      return F.NIL;
+    }
+    if (sign < 0) {
+      return F.CEmptyList;
+    }
+    final IExpr center = F.Divide(F.Negate(c1), F.Times(F.C2, c2));
+    if (sign == 0) {
+      return F.List(engine.evaluate(center));
+    }
+    final IExpr distance = F.Divide(F.Sqrt(discriminant), F.Times(F.C2, c2));
+    return F.List(engine.evaluate(F.Subtract(center, distance)),
+        engine.evaluate(F.Plus(center, distance)));
+  }
+
+  /** The sign of an exact real constant, or {@link #UNKNOWN}. */
+  private int sign(IExpr constant) {
+    if (!constant.isNumericFunction(true) || !constant.isFree(y -> y.isInexactNumber(), true)) {
+      return UNKNOWN;
+    }
+    if (constant.isZero()) {
+      return 0;
+    }
+    if (constant.isPositiveResult()) {
+      return 1;
+    }
+    if (constant.isNegativeResult()) {
+      return -1;
+    }
+    return engine.evalTrue(F.PossibleZeroQ(constant)) ? 0 : UNKNOWN;
   }
 
   private @AllowNIL IAST testedRoots(IExpr rational,
