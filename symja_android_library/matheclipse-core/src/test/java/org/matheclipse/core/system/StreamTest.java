@@ -99,6 +99,39 @@ public class StreamTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testUncompressHeldAtoms() {
+    check("Uncompress(Compress({1/2,2+3*I,1.5-2.0*I,<|1->2,a->1/2|>,SparseArray({{1,3}->x},{3,4})}),"
+        + "Hold)===Hold@@{{1/2,2+3*I,1.5-2.0*I,<|1->2,a->1/2|>,SparseArray({{1,3}->x},{3,4})}}", //
+        "True");
+    check("Uncompress(Compress(SparseArray({},{3,4})))===SparseArray({},{3,4})", //
+        "True");
+    // the empty rows at the end have a row pointer
+    check("FullForm(SparseArray({{2,3}->7},{4,4}))", //
+        "SparseArray(Automatic, List(4, 4), 0, List(1, List(List(0, 0, 1, 1, 1), List(List(3))), List(7)))");
+  }
+
+  @Test
+  public void testUncompressWithHoldEvaluatesNothing() {
+    check("s=Compress(Hold(SparseArray(Automatic,{2},0,{1,{{0,1},{{1}}},{n++;1+1}}),Blank(n++),"
+        + "Repeated(n++),RepeatedNull(_,{1,n++}),Optional(n++),PatternTest(_,n++),<|a->n++|>));"
+        + "n=0;Uncompress(s,Hold);n", //
+        "0");
+    check("Uncompress(Compress(Hold(SparseArray(Automatic,{2},0,{1,{{0,1},{{1}}},{1+1}}))),Hold)"
+        + "[[1,1]][[1]]", //
+        "2");
+    // more elements than the row pointers announce
+    check("Uncompress(Compress(Hold(SparseArray(Automatic,{2,2},0,{1,{{0,1},{{1},{1}}},{1,2}}))),"
+        + "Hold)", //
+        "Hold(Hold(SparseArray(Automatic,{2,2},0,{1,{{0,1},{{1},{1}}},{1,2}})))");
+    // without a head the elements are evaluated
+    check("s=Compress(SparseArray({1->u},{2}));u=7;Normal(Uncompress(s))", //
+        "{7,0}");
+    check("With({p={x_Integer?EvenQ,x_:3,x__,y___,x_.,(a|b)..,Repeated(_,{1,4}),p:{_,_},"
+        + "OptionsPattern(f)}},Uncompress(Compress(p))===p)", //
+        "True");
+  }
+
+  @Test
   public void testCompressUncompress() {
     check("str = Compress(Expand((a+b)^3))", //
         "1:eJxTTMoPSmNhYGAoBhEFOaXFaUwgHiuIl1+eWlTMCGQlZjIDyTRmmExJZm5qMUQMq2qwIIiZhE0PRBE2nUlgndhlQDoBeBkdqw==");

@@ -25062,6 +25062,18 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testFromContinuedFractionOfLongPeriod() {
+    check("With({x=-61/7-7/3*Sqrt(7)},With({cf=ContinuedFraction(x)},{Length(Last(cf)),"
+        + "FromContinuedFraction(cf)}))", //
+        "{804,-61/7-7/3*Sqrt(7)}");
+    check("{FromContinuedFraction({{1}}),FromContinuedFraction({3,{-1}}),"
+        + "FromContinuedFraction({3,{1,-1}})}", //
+        "{1/2*(1+Sqrt(5)),1/2*(7-Sqrt(5)),7/2+I*1/2*Sqrt(3)}");
+    check("FromContinuedFraction({{0,0}})", //
+        "FromContinuedFraction({{0,0}})");
+  }
+
+  @Test
   public void testFromContinuedFraction() {
     // check(
     // "Sqrt(63)/3", //
@@ -37347,6 +37359,12 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testPrimitiveRootFromStart() {
+    check("{PrimitiveRoot(2,1),PrimitiveRoot(5,2),PrimitiveRoot(5,3),PrimitiveRoot(10,7)}", //
+        "{1,2,3,7}");
+  }
+
+  @Test
   public void testPrimitiveRootList() {
     // 1 generates the group of units modulo 2; modulo 1 there is none
     check("{PrimitiveRootList(1), PrimitiveRootList(2), PrimitiveRootList(-2)}", //
@@ -37930,6 +37948,26 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // Element(_, Algebraics) uses the same structural test
     check("Element(Sqrt(2)+2^(1/3), Algebraics)", //
         "True");
+  }
+
+  @Test
+  public void testQuadraticIrrationalQForms() {
+    check("QuadraticIrrationalQ({1/3+2*Sqrt(8),2/3*Sqrt(2)-4,GoldenRatio,1/Sqrt(2),1/(1+Sqrt(2)),"
+        + "(3-Sqrt(7))^3/5,Sqrt(6)+Sqrt(24),Sqrt(3+2*Sqrt(2)),Root(#^2-3&,2)})", //
+        "{True,True,True,True,True,True,True,True,True}");
+    check("QuadraticIrrationalQ({2/3,Sqrt(9/4),2^(1/3),Sqrt(-2),I,1.5,Pi,Sqrt(Pi),Sqrt(2)+Sqrt(3),"
+        + "Sqrt(2)*GoldenRatio,Sqrt(x),1+0.5*Sqrt(2),3^(1/3)*Sqrt(2)+Pi})", //
+        "{False,False,False,False,False,False,False,False,False,False,False,False,False}");
+  }
+
+  @Test
+  public void testQuadraticIrrationalQOfRadicals() {
+    check("QuadraticIrrationalQ({2^(1/3)+3^(1/5)+5^(1/7)+11^(1/11),Sqrt(2)+3^(1/5)+7^(1/7),"
+        + "(2+Sqrt(5))^(1/3)-(Sqrt(5)-2)^(1/3),Root(#^3-#-1&,1),(-1)^(1/3)})", //
+        "{False,False,False,False,False}");
+    check("QuadraticIrrationalQ({(7+5*Sqrt(2))^(1/3),Sqrt(5+2*Sqrt(6))-Sqrt(2),(Sqrt(2)+Sqrt(3))^2,"
+        + "(-1)^(1/6)+(-1)^(-1/6),(1+Sqrt(5))^(-100)+Sqrt(5),2^(1/3)*4^(1/3)*Sqrt(2)})", //
+        "{True,True,True,True,True,True}");
   }
 
   @Test

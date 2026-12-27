@@ -241,7 +241,9 @@ public class SparseArrayFunctions {
                 IAST second = (IAST) list.arg2();
                 int[] columnIndicesDimension = second.arg2().isMatrix(false);
 
-                if (second.arg1().isList() && columnIndicesDimension != null) {
+                // an array which stores no element has no column index
+                boolean noElement = second.arg2().isEmptyList() && list.arg3().isEmptyList();
+                if (second.arg1().isList() && (columnIndicesDimension != null || noElement)) {
                   int[] rowPointers =
                       Validate.checkListOfInts(ast, second.arg1(), 0, Integer.MAX_VALUE, engine);
                   if (rowPointers == null) {

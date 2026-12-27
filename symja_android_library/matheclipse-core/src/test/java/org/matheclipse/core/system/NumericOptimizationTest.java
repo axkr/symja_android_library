@@ -97,6 +97,21 @@ public class NumericOptimizationTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testFindMinimumOfCoupledVariables() {
+    // the point belongs to the minimal value
+    check("FindMinimum(x^2-x*y+3/2*y^2-2*x-2*y,{{x,1},{y,1}})", //
+        "{-2.8,{x->1.6,y->1.2}}");
+    check("FindMaximum(-x^2+x*y-3/2*y^2+2*x+2*y,{{x,1},{y,1}})", //
+        "{2.8,{x->1.6,y->1.2}}");
+    // the start value 2 is the minimum in the direction of x
+    check("FindMinimum(x^2-x*y+3/2*y^2-2*x-2*y,{x,y})", //
+        "{-2.8,{x->1.6,y->1.2}}");
+    // the directions of the search become linearly dependent
+    check("FindMinimum((x-2)^2+3*(y+x)^2+Cos(y)/4,{{x,-1.366765071951685},{y,-1.665018794198331}})", //
+        "{-0.12004,{x->2.10527,y->-2.14036}}");
+  }
+
+  @Test
   public void testFindMinimumMaxIterations() {
     // FindMinimum::cvmit and the point reached, not the call unevaluated
     check("Head(FindMaximum(-(1-x)^2-100*(y-x^2)^2, {{x,-1.2},{y,1}}, MaxIterations->2))", //

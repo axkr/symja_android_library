@@ -2392,19 +2392,32 @@ public final class PatternMatching {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.head() == S.Repeated && ast.argSize() >= 1) {
+      if (ast.head() == S.Repeated && (ast.isAST1() || ast.isAST2())) {
         // what is repeated is worked out first: `Repeated[newLine[1]]` is a repetition of
         // whatever newLine[1] came to, not of the call itself
-        IExpr arg1 = engine.evaluate(ast.arg1());
-        if (ast.isAST1()) {
-          return F.$Repeated(arg1, 1, Integer.MAX_VALUE, engine);
-        }
-        if (ast.isAST2()) {
-          IExpr arg2 = engine.evaluate(ast.arg2());
-          return repeatedLimit(arg1, arg2, 1, engine);
-        }
+        return ofArguments(evaluateArguments(ast, engine), engine);
       }
       return F.NIL;
+    }
+
+    protected static IAST evaluateArguments(final IAST ast, EvalEngine engine) {
+      final IASTAppendable result = F.ast(ast.head(), ast.argSize());
+      for (IExpr arg : ast) {
+        result.append(engine.evaluate(arg));
+      }
+      return result;
+    }
+
+    /**
+     * The pattern object of <code>Repeated(...)</code> or <code>RepeatedNull(...)</code> with one or
+     * two arguments, which are taken as they are and not evaluated.
+     */
+    public static @AllowNIL IExpr ofArguments(final IAST ast, EvalEngine engine) {
+      final int min = ast.head() == S.RepeatedNull ? 0 : 1;
+      if (ast.isAST1()) {
+        return F.$Repeated(ast.arg1(), min, Integer.MAX_VALUE, engine);
+      }
+      return ast.isAST2() ? repeatedLimit(ast.arg1(), ast.arg2(), min, engine) : F.NIL;
     }
 
     protected static @AllowNIL IExpr repeatedLimit(IExpr arg1, IExpr arg2, int defaultMin,
@@ -2476,15 +2489,8 @@ public final class PatternMatching {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.head() == S.RepeatedNull && ast.argSize() >= 1) {
-        IExpr arg1 = engine.evaluate(ast.arg1());
-        if (ast.isAST1()) {
-          return F.$Repeated(arg1, 0, Integer.MAX_VALUE, engine);
-        }
-        if (ast.isAST2()) {
-          IExpr arg2 = engine.evaluate(ast.arg2());
-          return repeatedLimit(arg1, arg2, 0, engine);
-        }
+      if (ast.head() == S.RepeatedNull && (ast.isAST1() || ast.isAST2())) {
+        return ofArguments(evaluateArguments(ast, engine), engine);
       }
       return F.NIL;
     }

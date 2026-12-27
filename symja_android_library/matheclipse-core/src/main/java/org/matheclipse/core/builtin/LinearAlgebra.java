@@ -4481,6 +4481,12 @@ public final class LinearAlgebra {
           if (i != row) {
             final RowColIndex other = new RowColIndex(i, col);
             multiplyAdd(other, top, getCoordinate(other).negate().divide(getCoordinate(top)));
+            // a rounding error left here would grow with the scale factor of a small pivot, and
+            // look like the first entry of the row
+            final IExpr eliminated = getCoordinate(other);
+            if (eliminated.isInexactNumber() && !eliminated.isZero()) {
+              rowReducedMatrix.setEntry(i, col, F.CD0);
+            }
           }
         }
         row++;
@@ -5717,13 +5723,18 @@ public final class LinearAlgebra {
             ? F.binaryAST2(S.LeastSquares, ast.arg1(), ast.arg2())
             : F.NIL;
       }
-      if (ast.arg1().isMatrix() != null && ast.arg2().isVector() >= 0) {
+      final boolean columns = ast.arg2().isMatrix() != null;
+      if (ast.arg1().isMatrix() != null && (columns || ast.arg2().isVector() >= 0)) {
         final IAST matrix = (IAST) ast.arg1().normal(false);
         final IAST vector = (IAST) ast.arg2().normal(false);
         if (matrix.isList() && vector.isList()) {
+          if (matrix.argSize() != vector.argSize()) {
+            // Coefficient matrix and target vector or matrix do not have the same dimensions.
+            return Errors.printMessage(ast.topHead(), "lslc", F.CEmptyList, engine);
+          }
           try {
             if (matrix.isNumericMode() || vector.isNumericMode()) {
-              RealMatrix realMatrix = ast.arg1().toRealMatrix();
+              RealMatrix realMatrix = columns ? null : ast.arg1().toRealMatrix();
               if (realMatrix != null) {
                 RealVector realVector = ast.arg2().toRealVector();
                 if (realVector != null) {
@@ -5734,7 +5745,13 @@ public final class LinearAlgebra {
                   }
                 }
               }
-              return F.NIL;
+              if (!hasNumericEntries(matrix) || !hasNumericEntries(vector)) {
+                return F.NIL;
+              }
+              // several right hand sides as the columns of a matrix, or complex numbers
+              IExpr solution = engine.evaluate(F.Dot(
+                  F.PseudoInverse(matrix.isNumericMode() ? matrix : engine.evalN(matrix)), vector));
+              return solution.isFree(S.PseudoInverse) && solution.isFree(S.Dot) ? solution : F.NIL;
             }
           } catch (MathIllegalArgumentException miae) {
             // `1`.
@@ -5749,8 +5766,15 @@ public final class LinearAlgebra {
           }
           try {
             IAST matrixTransposed = (IAST) S.ConjugateTranspose.of(engine, matrix);
-            return F.Expand.of(F.LinearSolve(F.ConjugateTranspose(F.Dot(matrixTransposed, matrix)),
-                F.Dot(matrixTransposed, vector)));
+            IExpr normalMatrix =
+                engine.evaluate(F.ConjugateTranspose(F.Dot(matrixTransposed, matrix)));
+            IExpr right = engine.evaluate(F.Dot(matrixTransposed, vector));
+            IExpr solution = engine.evaluate(F.Expand(F.LinearSolve(normalMatrix, right)));
+            if (columns && !solution.isFree(S.LinearSolve)) {
+              // a singular matrix has solutions for each single column
+              solution = solveColumns(normalMatrix, right, engine);
+            }
+            return solution.isFree(S.LinearSolve) ? solution : F.NIL;
           } catch (final ClassCastException | IndexOutOfBoundsException e) {
             return Errors.printMessage(ast.topHead(), e, engine);
           }
@@ -5758,6 +5782,29 @@ public final class LinearAlgebra {
       }
 
       return F.NIL;
+    }
+
+    /** The matrix whose columns solve the equations for the single columns of the right side. */
+    private static @AllowNIL IExpr solveColumns(IExpr matrix, IExpr right, EvalEngine engine) {
+      final IExpr rows = engine.evaluate(F.Transpose(right));
+      if (!rows.isListOfLists()) {
+        return F.NIL;
+      }
+      final IASTAppendable solutions = F.ListAlloc(rows.argSize());
+      for (IExpr row : (IAST) rows) {
+        engine.checkTimeLimit();
+        final IExpr solution = engine.evaluate(F.Expand(F.LinearSolve(matrix, row)));
+        if (!solution.isList()) {
+          return F.NIL;
+        }
+        solutions.append(solution);
+      }
+      return engine.evaluate(F.Transpose(solutions));
+    }
+
+    /** Whether the elements of a vector, or of the rows of a matrix, are numeric values. */
+    private static boolean hasNumericEntries(IAST list) {
+      return list.forAll(x -> x.isList() ? hasNumericEntries((IAST) x) : x.isNumericFunction(true));
     }
 
     @Override
@@ -8092,10 +8139,16 @@ public final class LinearAlgebra {
       }
       IExpr tolerance = options[2];
       IExpr zeroTest = options[3];
-      // without either option the pivots are tested as they always were
-      Predicate<IExpr> zeroChecker = zeroTest == S.Automatic && tolerance == S.Automatic
-          ? AbstractMatrix1Expr.POSSIBLE_ZEROQ_TEST
-          : AbstractMatrix1Expr.optionZeroTest(ast, engine, zeroTest, tolerance);
+      final Predicate<IExpr> zeroChecker;
+      if (zeroTest == S.Automatic && tolerance == S.Automatic) {
+        // the tolerance fits only to the scaled columns of a matrix of machine numbers
+        final Predicate<IExpr> machineTest = ast.arg1().isMatrix() != null
+            ? AbstractMatrix1Expr.machinePivotTest((IAST) ast.arg1().normal(false))
+            : null;
+        zeroChecker = machineTest != null ? machineTest : AbstractMatrix1Expr.POSSIBLE_ZEROQ_TEST;
+      } else {
+        zeroChecker = AbstractMatrix1Expr.optionZeroTest(ast, engine, zeroTest, tolerance);
+      }
       boolean togetherMode = engine.isTogetherMode();
       try {
         engine.setTogetherMode(true);

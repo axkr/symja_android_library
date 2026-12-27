@@ -79,6 +79,8 @@ public class RegionBounds extends AbstractFunctionEvaluator {
             return ballBounds(reg, engine);
           case ID.Ellipsoid:
             return ellipsoidBounds(reg, engine);
+          case ID.BooleanRegion:
+            return unionBounds(reg, ast, engine);
           case ID.ImplicitRegion:
             return IntegrateRegions.bounds(reg, engine);
           case ID.Annulus: {
@@ -101,12 +103,46 @@ public class RegionBounds extends AbstractFunctionEvaluator {
     return F.NIL;
   }
 
+  /**
+   * The bounds of a union reach from the least lower to the largest upper bound of its parts.
+   *
+   * @return {@link F#NIL} for another combination of regions, or if a part has no bounds
+   */
+  private static @AllowNIL IExpr unionBounds(IAST reg, IAST ast, EvalEngine engine) {
+    if (!BooleanRegions.isJunction(reg, S.Or)) {
+      return F.NIL;
+    }
+    IAST result = F.NIL;
+    for (IExpr part : (IAST) reg.arg2()) {
+      IExpr bounds = engine.evaluate(ast.setAtCopy(1, part));
+      if (!bounds.isList() || !((IAST) bounds).forAll(IExpr::isList2)
+          || result.isPresent() && result.argSize() != bounds.argSize()) {
+        return F.NIL;
+      }
+      if (result.isNIL()) {
+        result = (IAST) bounds;
+      } else {
+        final IAST previous = result;
+        final IAST next = (IAST) bounds;
+        result = F.mapRange(1, next.size(),
+            i -> F.list(F.Min(previous.get(i).first(), next.get(i).first()),
+                F.Max(previous.get(i).second(), next.get(i).second())));
+      }
+    }
+    return result.isPresent() ? engine.evaluate(result) : F.NIL;
+  }
+
   private IExpr pointBounds(IAST reg, EvalEngine engine) {
     if (reg.argSize() == 0) {
       if (reg.head() == S.Triangle || reg.head() == S.Simplex) {
         return F.List(F.List(F.C0, F.C1), F.List(F.C0, F.C1));
       }
       return F.NIL;
+    }
+    if (reg.isAST(S.Point, 2) && reg.arg1().isNonEmptyList()
+        && ((IAST) reg.arg1()).forAll(x -> !x.isList())) {
+      // one point
+      return ((IAST) reg.arg1()).map(x -> F.list(x, x));
     }
     if (reg.argSize() >= 1 && reg.arg1().isList()) {
       return engine.evaluate(F.CoordinateBounds(reg.arg1()));

@@ -78,9 +78,8 @@ import org.hipparchus.optim.nonlinear.scalar.GoalType;
  * </ul>
  * <h4>&quot;Powell&quot;</h4>
  * <p>
- * Implements the <a href=
- * "https://github.com/Hipparchus-Math/hipparchus/blob/master/hipparchus-optim/src/main/java/org/hipparchus/optim/nonlinear/scalar/noderiv/PowellOptimizer.java">Powell</a>
- * optimizer.
+ * Implements <a href="https://en.wikipedia.org/wiki/Powell%27s_method">Powell's method</a>: line
+ * searches along a set of directions, without derivatives.
  * </p>
  * <p>
  * This is the default method, if no <code>Method</code> is set.

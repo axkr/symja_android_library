@@ -34,7 +34,6 @@ import org.hipparchus.optim.nonlinear.scalar.noderiv.BOBYQAOptimizer;
 import org.hipparchus.optim.nonlinear.scalar.noderiv.CMAESOptimizer;
 import org.hipparchus.optim.nonlinear.scalar.noderiv.CMAESOptimizer.PopulationSize;
 import org.hipparchus.optim.nonlinear.scalar.noderiv.CMAESOptimizer.Sigma;
-import org.hipparchus.optim.nonlinear.scalar.noderiv.PowellOptimizer;
 import org.hipparchus.optim.nonlinear.vector.constrained.ConstraintOptimizer;
 import org.hipparchus.optim.nonlinear.vector.constrained.EqualityConstraint;
 import org.hipparchus.optim.nonlinear.vector.constrained.InequalityConstraint;
@@ -73,6 +72,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.numerics.optim.PowellSearch;
 import org.matheclipse.core.numerics.optim.LocalConstrainedMinimizer;
 import org.matheclipse.core.optimization.ProblemPrecision;
 
@@ -175,9 +175,8 @@ import org.matheclipse.core.optimization.ProblemPrecision;
  * </ul>
  * <h4>&quot;Powell&quot;</h4>
  * <p>
- * Implements the <a href=
- * "https://github.com/Hipparchus-Math/hipparchus/blob/master/hipparchus-optim/src/main/java/org/hipparchus/optim/nonlinear/scalar/noderiv/PowellOptimizer.java">Powell</a>
- * optimizer.
+ * Implements <a href="https://en.wikipedia.org/wiki/Powell%27s_method">Powell's method</a>: line
+ * searches along a set of directions, without derivatives.
  * </p>
  * <p>
  * This is the default method, if no <code>Method</code> is set.
@@ -2712,24 +2711,18 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
             initialGuess, //
             simpleBounds == null ? SimpleBounds.unbounded(initialValues.length) : simpleBounds);
       } else if (method.equals(POWELL_METHOD)) {
-        // The default convergence check of the PowellOptimizer, 2*(fX-fVal) <= threshold, is true
-        // after the first sweep of every maximization, so the negated function is minimized.
         final boolean maximize = goalType == GoalType.MAXIMIZE;
-        final PowellOptimizer optim = stepMonitor == S.None
-            ? new PowellOptimizer(1e-10, Math.ulp(1d), 1e-10, Math.ulp(1d))
-            : new PowellOptimizer(1e-10, Math.ulp(1d), 1e-10, Math.ulp(1d), stepChecker(null));
+        final PowellSearch optim = stepMonitor == S.None
+            ? new PowellSearch(1e-10, Math.ulp(1d), 1e-10, Math.ulp(1d))
+            : new PowellSearch(1e-10, Math.ulp(1d), 1e-10, Math.ulp(1d), stepChecker(null));
         MathIllegalStateException unbounded = null;
         try {
           optimum = optim.optimize( //
               maxEval, //
               maxIter, //
-              new ObjectiveFunction(
-                  maximize ? point -> -multiVariateNumerical.value(point) : multiVariateNumerical), //
-              GoalType.MINIMIZE, //
+              new ObjectiveFunction(multiVariateNumerical), //
+              goalType, //
               initialGuess);
-          if (maximize) {
-            optimum = new PointValuePair(optimum.getPointRef(), -optimum.getValue(), false);
-          }
         } catch (MathIllegalStateException mise) {
           if (initialValues.length != 1) {
             throw mise;

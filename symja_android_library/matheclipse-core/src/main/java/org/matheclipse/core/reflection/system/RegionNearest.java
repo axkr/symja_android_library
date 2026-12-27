@@ -62,6 +62,8 @@ public class RegionNearest extends AbstractFunctionEvaluator {
           case ID.Disk:
           case ID.Ball:
             return ballNearest(reg, p, engine, false);
+          case ID.Ellipsoid:
+            return ellipsoidNearest(reg, p, engine);
           case ID.Rectangle:
           case ID.Cuboid:
             return boxNearest(reg, p, engine);
@@ -348,6 +350,31 @@ public class RegionNearest extends AbstractFunctionEvaluator {
       }
     }
     return best;
+  }
+
+  /**
+   * The nearest point of <code>Ellipsoid(c, {r1, ..., rn})</code>: the ellipse in the plane, the
+   * ball for equal semi-axes, and in higher dimensions for machine numbers.
+   */
+  private @AllowNIL IExpr ellipsoidNearest(IAST reg, IExpr p, EvalEngine engine) {
+    if (reg.argSize() != 2 || !reg.arg1().isList() || !reg.arg2().isList()
+        || reg.arg2().isListOfLists() || reg.arg1().argSize() != reg.arg2().argSize()
+        || p.argSize() != reg.arg1().argSize()) {
+      return F.NIL;
+    }
+    IAST axes = (IAST) reg.arg2();
+    if (axes.argSize() == 2) {
+      return ballNearest(F.Disk((IAST) reg.arg1(), axes), p, engine, false);
+    }
+    if (axes.argSize() > 0 && axes.forAll(r -> r.equals(axes.arg1()))) {
+      return ballNearest(F.binaryAST2(S.Ball, reg.arg1(), axes.arg1()), p, engine, false);
+    }
+    IExpr inside = engine.evaluate(F.RegionMember(reg, p));
+    if (inside.isTrue()) {
+      return p;
+    }
+    return inside.isFalse() ? EllipseBoundary.nearestFromOutside((IAST) reg.arg1(), axes, (IAST) p)
+        : F.NIL;
   }
 
   private IExpr ballNearest(IAST reg, IExpr p, EvalEngine engine, boolean isBoundaryOnly) {

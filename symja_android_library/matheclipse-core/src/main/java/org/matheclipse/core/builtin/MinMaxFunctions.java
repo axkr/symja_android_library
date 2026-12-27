@@ -24,7 +24,6 @@ import org.hipparchus.optim.nonlinear.scalar.GoalType;
 import org.hipparchus.optim.nonlinear.scalar.MultivariateOptimizer;
 import org.hipparchus.optim.nonlinear.scalar.ObjectiveFunction;
 import org.hipparchus.optim.nonlinear.scalar.noderiv.BOBYQAOptimizer;
-import org.hipparchus.optim.nonlinear.scalar.noderiv.PowellOptimizer;
 import org.hipparchus.optim.univariate.BrentOptimizer;
 import org.hipparchus.optim.univariate.SearchInterval;
 import org.hipparchus.optim.univariate.UnivariateObjectiveFunction;
@@ -53,6 +52,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.generic.MultiVariateNumerical;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.numerics.optim.DifferentialEvolution;
+import org.matheclipse.core.numerics.optim.PowellSearch;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.reflection.system.FindMinimum;
@@ -2101,7 +2101,7 @@ public class MinMaxFunctions {
         double lineTolerance, //
         double pointTolerance) { //
       final MultivariateOptimizer optim =
-          new PowellOptimizer(tolerance, Math.ulp(1d), lineTolerance, Math.ulp(1d));
+          new PowellSearch(tolerance, Math.ulp(1d), lineTolerance, Math.ulp(1d));
 
       final PointValuePair solution = optim.optimize(//
           new MaxEval(100000), //
@@ -3127,7 +3127,7 @@ public class MinMaxFunctions {
         return sign * Double.MAX_VALUE;
       };
       final MultivariateOptimizer optim =
-          new PowellOptimizer(1e-9, Math.ulp(1d), 1e-9, Math.ulp(1d));
+          new PowellSearch(1e-9, Math.ulp(1d), 1e-9, Math.ulp(1d));
       try {
         return optim.optimize(new MaxEval(100000), new ObjectiveFunction(finite), getGoalType(),
             new InitialGuess(init)).getPoint();

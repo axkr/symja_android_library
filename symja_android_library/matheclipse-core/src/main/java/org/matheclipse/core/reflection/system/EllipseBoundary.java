@@ -164,6 +164,61 @@ final class EllipseBoundary {
     return left;
   }
 
+  /**
+   * The point of the ellipsoid with the semi-axes <code>axes</code> which is nearest to a point
+   * <code>p</code> outside, in machine numbers. With <code>v = p - center</code> it is
+   * <code>center + a_i^2*v_i/(a_i^2+t)</code> for the only positive root <code>t</code> of
+   * <code>Sum((a_i*v_i/(a_i^2+t))^2) == 1</code>, whose left side decreases.
+   *
+   * @return {@link F#NIL} if there is no machine number in the arguments, or an argument isn't a
+   *         real number
+   */
+  static @AllowNIL IExpr nearestFromOutside(IAST center, IAST axes, IAST p) {
+    final int n = axes.argSize();
+    if (!(center.has(IExpr::isMachineNumber, false) || axes.has(IExpr::isMachineNumber, false)
+        || p.has(IExpr::isMachineNumber, false))) {
+      return F.NIL;
+    }
+    final double[] a = new double[n];
+    final double[] v = new double[n];
+    double unit = 0.0;
+    for (int i = 0; i < n; i++) {
+      a[i] = axes.get(i + 1).evalfNaN();
+      v[i] = p.get(i + 1).evalfNaN() - center.get(i + 1).evalfNaN();
+      if (!(a[i] > 0.0) || !Double.isFinite(a[i]) || !Double.isFinite(v[i])) {
+        return F.NIL;
+      }
+      unit = Math.max(unit, a[i]);
+    }
+    double right = 0.0;
+    for (int i = 0; i < n; i++) {
+      a[i] /= unit;
+      v[i] /= unit;
+      right = Math.hypot(right, a[i] * v[i]);
+    }
+    double left = 0.0;
+    while (true) {
+      final double middle = left + (right - left) / 2.0;
+      if (middle <= left || middle >= right) {
+        break;
+      }
+      double sum = 0.0;
+      for (int i = 0; i < n; i++) {
+        final double term = a[i] * v[i] / (a[i] * a[i] + middle);
+        sum += term * term;
+      }
+      if (sum > 1.0) {
+        left = middle;
+      } else {
+        right = middle;
+      }
+    }
+    final double root = left;
+    final double scale = unit;
+    return F.mapRange(1, n + 1, i -> F.num(center.get(i).evalf()
+        + scale * (a[i - 1] * a[i - 1] * v[i - 1] / (a[i - 1] * a[i - 1] + root))));
+  }
+
   /** The point of the boundary nearest to <code>p</code>. */
   static @AllowNIL IExpr nearest(IAST reg, IExpr p, EvalEngine engine) {
     IExpr offset = offset(reg, p, engine);

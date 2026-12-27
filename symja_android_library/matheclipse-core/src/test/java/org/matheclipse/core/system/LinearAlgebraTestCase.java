@@ -4717,6 +4717,68 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testNullSpaceOfInexactMatrixOfRankTwo() {
+    // the tolerance is relative to the size of the matrix
+    check("NullSpace(10.0^-6*{{1.0,2.0,3.0},{4.0,5.0,6.0},{7.0,8.0,9.0}})", //
+        "{{1.0,-2.0,1}}");
+    check("Map(Length(NullSpace(#*{{-2.59,-3.37},{3.21,-4.01},{-1.49,-0.24},{-3.22,4.02}}."
+        + "{{4.87,-3.40,0.24},{-4.73,-3.18,1.65}}))&,{10.0^-20,10.0^-6,1,10.0^6})", //
+        "{1,1,1,1}");
+    // a difference above the rounding errors is a pivot
+    check("NullSpace({{1.0, 2.0}, {2.0, 4.0000000001}})", //
+        "{}");
+    check("With({m={{3.6,2.7},{0.7,-3.0},{-3.4,-0.1}}.{{4.5,2.5,2.0},{-1.6,-1.3,-3.1}}},"
+        + "Norm(Flatten(m.Transpose(NullSpace(m))))<10^-12)", //
+        "True");
+  }
+
+  @Test
+  public void testLeastSquaresOfSeveralColumns() {
+    check("LeastSquares({{1,2},{3,4},{5,6}},{{1,0},{0,1},{0,0}})", //
+        "{{-4/3,-1/3},{13/12,1/3}}");
+    check("Norm(Flatten(LeastSquares(N({{1,2},{3,4},{5,6}}),{{1,0},{0,1},{0,0}})"
+        + "-{{-4/3,-1/3},{13/12,1/3}}))<10^-12", //
+        "True");
+    // complex numbers: the residual is orthogonal to the columns
+    check("With({a=N({{1+I,2},{3,4-I},{5,6}}),b={1.0,2.0,3.0}},"
+        + "Norm(ConjugateTranspose(a).(a.LeastSquares(a,b)-b))<10^-12)", //
+        "True");
+    check("LeastSquares({{1,2},{3,4},{5,6}},{{1,0},{0,1}})", //
+        "LeastSquares(\n{{1,2},\n {3,4},\n {5,6}},\n{{1,0},\n {0,1}})");
+    check("LeastSquares({{1,2},{3,4},{5,6}},{1,0})", //
+        "LeastSquares(\n{{1,2},\n {3,4},\n {5,6}},{1,0})");
+  }
+
+  @Test
+  public void testLeastSquaresOfSingularMatrix() {
+    // each column is the solution for the single right hand side
+    check("LeastSquares({{1,2,3},{4,5,6}},{{1,0},{0,1}})", //
+        "{{-5/3,2/3},{4/3,-1/3},{0,0}}");
+    check("With({m={{1,2},{2,4},{3,6}},b={{1,0},{0,1},{2,5}}},"
+        + "LeastSquares(m,b)==Transpose({LeastSquares(m,b[[All,1]]),LeastSquares(m,b[[All,2]])}))", //
+        "True");
+  }
+
+  @Test
+  public void testNullSpaceOfLargeAndMixedNumbers() {
+    check("NullSpace(10^40*N({{1,2},{2,5}},30))", //
+        "{}");
+    check("NullSpace(10^40*N({{1,2,3},{4,5,6},{7,8,9}},30))", //
+        "{{1,-2,1}}");
+    check("NullSpace({{1.0*10^-12,Pi*10^-12}})", //
+        "{{-3.14159,1}}");
+  }
+
+  @Test
+  public void testNullSpaceOfIllConditionedMatrix() {
+    // a very small pivot
+    check("Table(With({m=Table(1.0/(i+j-1),{i,n},{j,n})},With({v=NullSpace(m)},"
+        + "ListQ(v)&&(v=={}||Norm(Flatten(m.Transpose(v)))<10^-10))),"
+        + "{n,{9,14,18}})", //
+        "{True,True,True}");
+  }
+
+  @Test
   public void testNullSpaceZeroTestMachineMatrix() {
     // a number which no pivot can be is zero
     check("NullSpace({{-4.0*10^-8, 2.0}, {0.0, 0.0}}, ZeroTest->(Abs(#)<10^-6&))", //

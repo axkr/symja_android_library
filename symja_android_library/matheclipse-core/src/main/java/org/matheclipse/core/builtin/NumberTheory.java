@@ -46,6 +46,7 @@ import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.BigIntegerLimitExceeded;
@@ -95,6 +96,7 @@ import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISeqBase;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.numbertheory.LLL;
 import org.matheclipse.core.numbertheory.GaussianInteger;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.numbertheory.PartitionNumbers;
@@ -4533,24 +4535,14 @@ public final class NumberTheory {
                 // Unable to determine the appropriate root for the periodic continued fraction.
                 return Errors.printMessage(S.FromContinuedFraction, "root", F.CEmptyList, engine);
               }
-              boolean nonNegative = ((IAST) period).forAll(x -> x.isNonNegativeResult());
-
-              ISymbol y = F.Dummy();
-              IASTAppendable periodicPart = ((IAST) period).copyAppendable(1);
-              periodicPart.append(y);
-
-              IExpr periodReduced = continuedFractionReduce(periodicPart, engine);
-              if (periodReduced.isPresent()) {
-                IExpr[] solutions = F.solve(F.Equal(F.Subtract(periodReduced, y), F.C0), y);
-                if (solutions.length > 0) {
-                  IExpr solution = nonNegative ? solutions[solutions.length - 1] : solutions[0];
-                  ISymbol x = F.Dummy();
-                  IASTMutable nonPeriodicPart = list.setAtCopy(list.argSize(), x);
-                  IExpr nonPeriodReduced = continuedFractionReduce(nonPeriodicPart, engine);
-                  if (nonPeriodReduced.isPresent()) {
-                    return radSimplify(F.subst(nonPeriodReduced, arg -> arg.equals(x), solution),
-                        engine);
-                  }
+              IExpr solution = periodicRoot((IAST) period, engine);
+              if (solution.isPresent()) {
+                ISymbol x = F.Dummy();
+                IASTMutable nonPeriodicPart = list.setAtCopy(list.argSize(), x);
+                IExpr nonPeriodReduced = continuedFractionReduce(nonPeriodicPart, engine);
+                if (nonPeriodReduced.isPresent()) {
+                  return radSimplify(F.subst(nonPeriodReduced, arg -> arg.equals(x), solution),
+                      engine);
                 }
               }
               // Unable to determine the appropriate root for the periodic continued fraction.
@@ -4566,6 +4558,51 @@ public final class NumberTheory {
         }
       }
       return F.NIL;
+    }
+
+    /**
+     * The value <code>y</code> of a purely periodic continued fraction. The period
+     * <code>n1, n2, ...</code> gives <code>y == n1+1/(n2+1/(...+1/y)) == (a*y+b)/(c*y+d)</code>, a
+     * quadratic equation with the exact coefficients of the product of the matrices
+     * <code>{{n, 1}, {1, 0}}</code>.
+     *
+     * @param period a list of integers
+     * @return the root with the positive square root if no integer is negative, and the one with the
+     *         negative square root otherwise, or {@link F#NIL} if every number is a solution
+     */
+    private static @AllowNIL IExpr periodicRoot(IAST period, EvalEngine engine) {
+      BigInteger a = BigInteger.ONE;
+      BigInteger b = BigInteger.ZERO;
+      BigInteger c = BigInteger.ZERO;
+      BigInteger d = BigInteger.ONE;
+      boolean nonNegative = true;
+      for (IExpr element : period) {
+        final BigInteger n = ((IInteger) element).toBigNumerator();
+        nonNegative &= n.signum() >= 0;
+        final BigInteger a1 = a.multiply(n).add(b);
+        final BigInteger c1 = c.multiply(n).add(d);
+        b = a;
+        d = c;
+        a = a1;
+        c = c1;
+      }
+      // c*y^2 - p*y - b == 0
+      BigInteger p = a.subtract(d);
+      if (c.signum() == 0) {
+        return p.signum() == 0 ? F.NIL : F.QQ(b.negate(), p);
+      }
+      // without the common factor the discriminant is the one of the value, and not of the period
+      BigInteger gcd = c.gcd(p).gcd(b);
+      if (c.signum() < 0) {
+        gcd = gcd.negate();
+      }
+      c = c.divide(gcd);
+      p = p.divide(gcd);
+      b = b.divide(gcd);
+      final BigInteger discriminant = p.multiply(p).add(c.multiply(b).shiftLeft(2));
+      final IExpr sqrt = F.Sqrt(F.ZZ(discriminant));
+      return engine.evaluate(F.Times(F.QQ(BigInteger.ONE, c.shiftLeft(1)),
+          F.Plus(F.ZZ(p), nonNegative ? sqrt : F.Negate(sqrt))));
     }
 
     /**
@@ -6997,7 +7034,8 @@ public final class NumberTheory {
             if (!arg2.isInteger() || ((IInteger) arg2).isNegative()) {
               return F.NIL;
             }
-            startValue = ((IInteger) arg2).add(F.C1);
+            // the search starts with the second argument itself
+            startValue = arg2.isZero() ? F.C1 : (IInteger) arg2;
           }
           BigInteger nBig = n.toBigNumerator();
           BigInteger phiBig = Primality.eulerPhi(nBig);
@@ -7170,11 +7208,175 @@ public final class NumberTheory {
    * </p>
    */
   private static class QuadraticIrrationalQ extends AbstractFunctionEvaluator {
+    /** The time for the minimal polynomial of a number whose height isn't known or is too large. */
+    private static final long MINIMAL_POLYNOMIAL_MILLIS = 1000L;
+
+    /** The digits which are computed beyond the ones which determine the polynomial. */
+    private static final int GUARD_DIGITS = 30;
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IAST result = quadraticIrrational(ast.arg1());
-      return F.booleSymbol(result.isPresent());
+      IExpr x = ast.arg1();
+      return F.booleSymbol(quadraticIrrational(x).isPresent() || isRootOfQuadratic(x, engine));
+    }
+
+    /**
+     * Whether a real exact number, which isn't written with rational numbers and one square root, is
+     * the root of an irreducible quadratic polynomial: <code>Sqrt(3+2*Sqrt(2))</code> is
+     * <code>1+Sqrt(2)</code>.
+     *
+     * <p>
+     * The coefficients of such a polynomial are bounded by <code>2*H^2</code> for the height
+     * <code>H</code> of the number. So they are an integer relation between <code>x^2, x, 1</code>
+     * with a known bound, which the reduction of a lattice finds from the digits of the number; if
+     * the lattice has no vector so short, there is none.
+     */
+    private static boolean isRootOfQuadratic(IExpr x, EvalEngine engine) {
+      if (x.isNumber()) {
+        return false;
+      }
+      final double height = logHeight(x, engine);
+      if (Double.isNaN(height)) {
+        return false;
+      }
+      final double bits = Math.ceil(1.0 + 2.0 * height);
+      // a root of the polynomial is not larger than 1+2*H^2
+      final double maxDigits = (5.0 * bits + 104.0) * Math.log10(2.0) + GUARD_DIGITS;
+      if (maxDigits > Config.MAX_PRECISION_APFLOAT) {
+        return isQuadraticMinimalPolynomial(x, engine);
+      }
+      final int digits = (int) Math.ceil(maxDigits);
+      final int coefficientBits = (int) bits;
+      final int scaleBits = 3 * coefficientBits + 100;
+      final Apfloat value = realValue(x, digits, engine);
+      if (value == null || value.scale() > coefficientBits * Math.log10(2.0) + 2) {
+        return false;
+      }
+      final Apfloat scale =
+          new Apfloat(BigInteger.ONE.shiftLeft(scaleBits), Apfloat.INFINITE);
+      final BigInteger[][] lattice = LLL.reduce(new BigInteger[][] { //
+          {BigInteger.ONE, BigInteger.ZERO, BigInteger.ZERO,
+              value.multiply(value).multiply(scale).truncate().toBigInteger()}, //
+          {BigInteger.ZERO, BigInteger.ONE, BigInteger.ZERO,
+              value.multiply(scale).truncate().toBigInteger()}, //
+          {BigInteger.ZERO, BigInteger.ZERO, BigInteger.ONE, BigInteger.ONE.shiftLeft(scaleBits)}});
+      // the first vector is at most twice as long as the shortest one, which is shorter than 3 times
+      // the bound of the coefficients
+      final BigInteger bound = BigInteger.valueOf(6).shiftLeft(coefficientBits);
+      for (BigInteger coefficient : lattice[0]) {
+        if (coefficient.abs().compareTo(bound) > 0) {
+          return false;
+        }
+      }
+      final BigInteger a = lattice[0][0];
+      final BigInteger b = lattice[0][1];
+      final BigInteger discriminant =
+          b.multiply(b).subtract(a.multiply(lattice[0][2]).shiftLeft(2));
+      // a square is the discriminant of a rational number
+      return a.signum() != 0 && discriminant.signum() > 0
+          && discriminant.sqrtAndRemainder()[1].signum() != 0;
+    }
+
+    /**
+     * An upper bound of the base 2 logarithm of the height of an algebraic number, which is written
+     * with rational numbers, radicals, <code>Root</code> and <code>AlgebraicNumber</code>.
+     *
+     * @return {@link Double#NaN} if it isn't written so, infinity if there is no bound
+     */
+    private static double logHeight(IExpr x, EvalEngine engine) {
+      if (x.isRational()) {
+        final IRational q = (IRational) x;
+        final BigInteger max =
+            q.numerator().toBigNumerator().abs().max(q.denominator().toBigNumerator());
+        final int shift = Math.max(0, max.bitLength() - 62);
+        return shift + Math.log(max.shiftRight(shift).doubleValue() + (shift > 0 ? 1.0 : 0.0))
+            / Math.log(2.0);
+      }
+      if (x instanceof IComplex) {
+        final IComplex z = (IComplex) x;
+        return 1.0 + logHeight(z.re(), engine) + logHeight(z.im(), engine);
+      }
+      if (x == S.GoldenRatio) {
+        return 1.0;
+      }
+      if (x.isPlus() || x.isTimes()) {
+        double sum = x.isPlus() ? log2(x.argSize()) : 0.0;
+        for (IExpr arg : (IAST) x) {
+          sum += logHeight(arg, engine);
+        }
+        return sum;
+      }
+      if (x.isPower() && x.exponent().isRational()) {
+        return logHeight(x.base(), engine) * Math.abs(x.exponent().evalf());
+      }
+      if (x.isAST(S.Root) && x.isNumericFunction(true)) {
+        return x.first().isFunction() ? logHeightOfRoot(x.first(), engine)
+            : Double.POSITIVE_INFINITY;
+      }
+      if (x.isAST(S.AlgebraicNumber, 3) && x.second().isList()) {
+        final IAST coefficients = (IAST) x.second();
+        final double generator = logHeight(x.first(), engine);
+        double sum = log2(coefficients.argSize());
+        for (int i = 1; i < coefficients.size(); i++) {
+          sum += logHeight(coefficients.get(i), engine) + (i - 1) * generator;
+        }
+        return sum;
+      }
+      return Double.NaN;
+    }
+
+    /** The height of a root is not larger than the Euclidean norm of the integer coefficients. */
+    private static double logHeightOfRoot(IExpr function, EvalEngine engine) {
+      final ISymbol t = F.Dummy("t");
+      final IExpr coefficients =
+          engine.evalQuiet(F.CoefficientList(F.unaryAST1(function, t), t));
+      if (!coefficients.isList() || !((IAST) coefficients).forAll(IExpr::isInteger)) {
+        return Double.POSITIVE_INFINITY;
+      }
+      int max = 0;
+      for (IExpr coefficient : (IAST) coefficients) {
+        max = Math.max(max, ((IInteger) coefficient).toBigNumerator().bitLength());
+      }
+      return max + log2(coefficients.argSize());
+    }
+
+    private static double log2(int n) {
+      return Math.log(n) / Math.log(2.0);
+    }
+
+    /** @return <code>null</code> if the number isn't real, or its digits can't be computed */
+    private static Apfloat realValue(IExpr x, int digits, EvalEngine engine) {
+      final long maxPrecision = Math.min(4L * digits, Config.MAX_PRECISION_APFLOAT);
+      long precision = digits;
+      while (true) {
+        final IExpr number = engine.evalQuiet(F.N(x, F.ZZ(precision)));
+        if (!number.isNumber()) {
+          return null;
+        }
+        final Apcomplex value = ((INumber) number).apcomplexValue();
+        // the rounding errors of a real number, which is written with complex ones
+        if (value.imag().signum() != 0 && value.imag().scale() > -digits / 2) {
+          return null;
+        }
+        if (value.real().precision() - value.real().scale() >= digits - GUARD_DIGITS / 2) {
+          return value.real();
+        }
+        if (precision >= maxPrecision) {
+          return null;
+        }
+        precision = Math.min(2 * precision, maxPrecision);
+      }
+    }
+
+    private static boolean isQuadraticMinimalPolynomial(IExpr x, EvalEngine engine) {
+      if (!engine.evaluate(F.Im(x)).isPossibleZero(false)) {
+        return false;
+      }
+      final ISymbol t = F.Dummy("t");
+      final IExpr polynomial = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.binaryAST2(S.MinimalPolynomial, x, t)), MINIMAL_POLYNOMIAL_MILLIS);
+      return polynomial.isPresent() && polynomial.isFree(S.MinimalPolynomial)
+          && engine.evaluate(F.Exponent(polynomial, t)).equals(F.C2);
     }
 
     @Override
@@ -9065,67 +9267,147 @@ public final class NumberTheory {
 
   /**
    * Return a list <code>{p,q,d,s}</code>, with <code>p,q,d,s</code> integers, if the expression is
-   * of the form <code>(p + s * Sqrt(d)) / q</code>.
+   * a sum, product or power of rational numbers and square roots which has the value
+   * <code>(p + s * Sqrt(d)) / q</code> for a positive integer <code>d</code>, which isn't the square
+   * of an integer.
    *
    * @param expr
    * @return {@link F#NIL} if <code>expr</code> is not quadratic irrational.
    */
-  public static IAST quadraticIrrational(final IExpr expr) {
-    if (expr.isAST()) {
-      IASTMutable resultList = F.List(0, 1, 0, 1);
-      if (expr.isSqrt() && expr.first().isInteger() && expr.first().isNonNegativeResult()) {
-        resultList.set(3, expr.first());
-        return resultList;
-      }
-      if (expr.isPlus2()) {
-        return quadraticIrrationalPlus((IAST) expr, resultList);
-      } else if (expr.isTimes2() && expr.first().isInteger() && expr.second().isSqrt()) {
-        resultList.set(4, expr.first());
-        IAST sqrt = (IAST) expr.second();
-        if (sqrt.arg1().isInteger() && sqrt.arg1().isPositive()) {
-          resultList.set(3, sqrt.first());
-          return resultList;
-        }
-      } else if (expr.isTimes2() && expr.first().isFraction()) {
-        IFraction frac = (IFraction) expr.first();
-        if (frac.numerator().isOne() || frac.numerator().isMinusOne()) {
-          if (frac.numerator().isOne()) {
-            resultList.set(2, frac.denominator());
-          } else {
-            resultList.set(2, frac.denominator().negate());
-          }
-
-          IExpr arg2 = expr.second();
-          if (arg2.isSqrt() && arg2.first().isInteger() && arg2.first().isPositive()) {
-            resultList.set(3, arg2.first());
-            return resultList;
-          }
-          if (arg2.isPlus2()) {
-            return quadraticIrrationalPlus((IAST) arg2, resultList);
-          }
-        }
-      }
+  public static @AllowNIL IAST quadraticIrrational(final IExpr expr) {
+    QuadraticNumber x = QuadraticNumber.of(expr);
+    if (x == null || x.root.isZero()) {
+      return F.NIL;
     }
-    return F.NIL;
+    IInteger q = (IInteger) x.rational.denominator().lcm(x.root.denominator());
+    return F.List(x.rational.multiply(q), q, x.radicand, x.root.multiply(q));
   }
 
-  private static IAST quadraticIrrationalPlus(IAST plusAST, IASTMutable resultList) {
-    if (plusAST.arg1().isInteger()) {
-      resultList.set(1, plusAST.arg1());
-      IExpr arg2 = plusAST.arg2();
-      if (arg2.isSqrt() && arg2.first().isInteger()) {
-        resultList.set(3, arg2.first());
-        return resultList;
-      } else if (arg2.isTimes2() && arg2.first().isInteger() && arg2.second().isSqrt()) {
-        resultList.set(4, arg2.first());
-        IAST sqrt = (IAST) arg2.second();
-        if (sqrt.arg1().isInteger() && sqrt.arg1().isPositive()) {
-          resultList.set(3, sqrt.first());
-          return resultList;
+  /**
+   * A number <code>rational + root * Sqrt(radicand)</code>. The <code>radicand</code> is a positive
+   * integer without square factors, or <code>1</code> for a rational number.
+   */
+  private static final class QuadraticNumber {
+    /** The largest exponent of a power which is multiplied out. */
+    private static final int MAX_EXPONENT = 64;
+
+    private static final QuadraticNumber GOLDEN_RATIO =
+        new QuadraticNumber(F.QQ(1, 2), F.QQ(1, 2), F.C5);
+
+    final IRational rational;
+    final IRational root;
+    final IInteger radicand;
+
+    private QuadraticNumber(IRational rational, IRational root, IInteger radicand) {
+      this.rational = rational;
+      this.root = root;
+      this.radicand = root.isZero() ? F.C1 : radicand;
+    }
+
+    private static QuadraticNumber of(IRational x) {
+      return new QuadraticNumber(x, F.C0, F.C1);
+    }
+
+    /** @return <code>null</code> if the expression isn't written as a number of a quadratic field */
+    static QuadraticNumber of(IExpr expr) {
+      if (expr.isRational()) {
+        return of((IRational) expr);
+      }
+      if (expr == S.GoldenRatio) {
+        return GOLDEN_RATIO;
+      }
+      if (expr.isPlus() || expr.isTimes()) {
+        QuadraticNumber result = null;
+        for (IExpr arg : (IAST) expr) {
+          QuadraticNumber x = of(arg);
+          if (x != null && result != null) {
+            x = expr.isPlus() ? result.add(x) : result.multiply(x);
+          }
+          if (x == null) {
+            return null;
+          }
+          result = x;
+        }
+        return result;
+      }
+      if (expr.isPower() && expr.exponent().isRational()) {
+        IRational exponent = (IRational) expr.exponent();
+        int numerator = exponent.numerator().toIntDefault();
+        if (Math.abs((long) numerator) <= MAX_EXPONENT) {
+          if (exponent.isInteger()) {
+            QuadraticNumber base = of(expr.base());
+            return base == null ? null : base.power(numerator);
+          }
+          if (exponent.denominator().isNumEqualInteger(F.C2) && expr.base().isRational()) {
+            QuadraticNumber sqrt = sqrt((IRational) expr.base());
+            return sqrt == null ? null : sqrt.power(numerator);
+          }
         }
       }
+      return null;
     }
-    return F.NIL;
+
+    /** <code>Sqrt(n/d) == Sqrt(n*d)/d</code> for a positive rational number. */
+    private static QuadraticNumber sqrt(IRational x) {
+      if (!x.isPositive()) {
+        return null;
+      }
+      IExpr sqrt = EvalEngine.get().evaluate(F.Sqrt(x.numerator().multiply(x.denominator())));
+      IRational factor = x.denominator().inverse();
+      if (sqrt.isTimes2() && sqrt.first().isInteger()) {
+        factor = factor.multiply((IInteger) sqrt.first());
+        sqrt = sqrt.second();
+      }
+      if (sqrt.isInteger()) {
+        return of(factor.multiply((IInteger) sqrt));
+      }
+      return sqrt.isSqrt() && sqrt.first().isInteger()
+          ? new QuadraticNumber(F.C0, factor, (IInteger) sqrt.first())
+          : null;
+    }
+
+    /** The field of both numbers, or <code>null</code> if they lie in different ones. */
+    private IInteger commonRadicand(QuadraticNumber y) {
+      return radicand.equals(y.radicand) || y.radicand.isOne() ? radicand
+          : radicand.isOne() ? y.radicand : null;
+    }
+
+    private QuadraticNumber add(QuadraticNumber y) {
+      IInteger d = commonRadicand(y);
+      return d == null ? null
+          : new QuadraticNumber(rational.add(y.rational), root.add(y.root), d);
+    }
+
+    private QuadraticNumber multiply(QuadraticNumber y) {
+      IInteger d = commonRadicand(y);
+      if (d == null) {
+        if (!rational.isZero() || !y.rational.isZero()) {
+          return null;
+        }
+        // a*Sqrt(m) * b*Sqrt(n)
+        QuadraticNumber sqrt = sqrt(radicand.multiply(y.radicand));
+        return sqrt == null ? null : sqrt.multiply(of(root.multiply(y.root)));
+      }
+      return new QuadraticNumber(rational.multiply(y.rational).add(root.multiply(y.root).multiply(d)),
+          rational.multiply(y.root).add(root.multiply(y.rational)), d);
+    }
+
+    private QuadraticNumber power(int n) {
+      QuadraticNumber x = this;
+      if (n < 0) {
+        IRational norm = rational.multiply(rational)
+            .subtract(root.multiply(root).multiply(radicand));
+        if (norm.isZero()) {
+          return null;
+        }
+        x = new QuadraticNumber(rational.divideBy(norm), root.divideBy(norm).negate(), radicand);
+      }
+      QuadraticNumber result = of(F.C1);
+      for (int i = Math.abs(n); i > 0; i--) {
+        result = result.multiply(x);
+      }
+      return result;
+    }
   }
 
   public static IAST diophantinePolynomial(final IExpr expr, IAST varList,

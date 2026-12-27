@@ -123,9 +123,7 @@ public class VectorAnalysisFunctions {
               }
               return F.NIL;
             }
-
-
-            return F.NIL;
+            return dimensions.size() == 1 ? curlInSpace(metricStr, list, variables, engine) : F.NIL;
           }
 
           if (metric == Metric.CARTESIAN) {
@@ -229,6 +227,46 @@ public class VectorAnalysisFunctions {
         }
       }
       return F.NIL;
+    }
+
+    /**
+     * The curl of a vector field in cylindrical coordinates <code>{r, theta, z}</code> or spherical
+     * coordinates <code>{r, theta, phi}</code>, for components in the orthonormal basis.
+     */
+    private static @AllowNIL IExpr curlInSpace(String metricStr, IAST list, IAST variables,
+        EvalEngine engine) {
+      final boolean spherical = metricStr.equalsIgnoreCase("spherical");
+      if (!spherical && !metricStr.equalsIgnoreCase("cylindrical")) {
+        return F.NIL;
+      }
+      if (variables.argSize() != 3) {
+        // `1` does not define a metric in `2` dimensions.
+        return Errors.printMessage(S.Curl, "bdmtrc",
+            F.List(F.stringx(spherical ? "Spherical" : "Cylindrical"), F.ZZ(variables.argSize())),
+            engine);
+      }
+      IExpr f = list.arg1();
+      IExpr g = list.arg2();
+      IExpr h = list.arg3();
+      IExpr r = variables.arg1();
+      IExpr theta = variables.arg2();
+      IExpr z = variables.arg3();
+      IExpr inverse = F.Power(r, F.CN1);
+      // (g-D(f,theta))/r+D(g,r)
+      IExpr last = F.Plus(F.Times(inverse, F.Subtract(g, F.D(f, theta))), F.D(g, r));
+      if (spherical) {
+        return F.list(
+            // (Csc(theta)*(Cos(theta)*h+Sin(theta)*D(h,theta)-D(g,phi)))/r
+            F.Times(inverse, F.Csc(theta),
+                F.Plus(F.Times(F.Cos(theta), h), F.Times(F.Sin(theta), F.D(h, theta)),
+                    F.Negate(F.D(g, z)))),
+            // (Csc(theta)*D(f,phi)-h)/r-D(h,r)
+            F.Subtract(F.Times(inverse, F.Subtract(F.Times(F.Csc(theta), F.D(f, z)), h)),
+                F.D(h, r)),
+            last);
+      }
+      return F.list(F.Subtract(F.Times(inverse, F.D(h, theta)), F.D(g, z)),
+          F.Subtract(F.D(f, z), F.D(h, r)), last);
     }
 
     @Override
@@ -943,7 +981,10 @@ public class VectorAnalysisFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      final IExpr arg1 = ast.arg1();
+      // the components of a vector field, also if it is stored as an array object
+      final IExpr arg1 = ast.arg1().isSparseArray() || ast.arg1().isNumericArray() //
+          ? ast.arg1().normal(false)
+          : ast.arg1();
       final IExpr arg2 = ast.arg2();
 
       if (arg2.isList()) {
@@ -959,7 +1000,7 @@ public class VectorAnalysisFunctions {
           }
         }
 
-        if (metric == Metric.CARTESIAN) {
+        if (metric == Metric.CARTESIAN && !arg1.isList()) {
           VariablesSet variablesSet = new VariablesSet(arg1);
           IASTAppendable newVariableList = F.ListAlloc(variables.size());
           for (int i = 1; i < variables.size(); i++) {
@@ -973,27 +1014,20 @@ public class VectorAnalysisFunctions {
           }
         }
 
-        if (arg1.isAST()) {
-          final IAST fun = (IAST) arg1;
-          IExpr laplacian = laplacian(ast, engine, arg1, variables, metric, fun);
-          if (laplacian.isPresent()) {
-            return laplacian;
-          }
-
-        }
+        return laplacian(ast, engine, arg1, variables, metric);
       }
       return F.NIL;
     }
 
     private @AllowNIL IExpr laplacian(final IAST ast, EvalEngine engine, final IExpr arg1,
-        final IAST variables, Metric metric, final IAST fun) {
+        final IAST variables, Metric metric) {
       final int numberOfVars = variables.argSize();
       switch (metric) {
         case CARTESIAN:
           if (arg1.isList()) {
             return arg1.mapThread(ast, 1);
           }
-          return laplacianCartesian(fun, variables);
+          return laplacianCartesian(arg1, variables);
         case POLAR:
           if (arg1.isList()) {
             if (arg1.argSize() != 2) {
@@ -1002,12 +1036,12 @@ public class VectorAnalysisFunctions {
             if (!fitsMetric(S.Laplacian, "Polar", 2, numberOfVars, null, engine)) {
               return F.NIL;
             }
-            return laplacianPolarVector(fun, variables, engine);
+            return laplacianPolarVector((IAST) arg1, variables, engine);
           }
           if (!fitsMetric(S.Laplacian, "Polar", 2, numberOfVars, null, engine)) {
             return F.NIL;
           }
-          return laplacianPolar(fun, variables);
+          return laplacianPolar(arg1, variables);
         case CYLINDRICAL:
           if (arg1.isList()) {
             if (arg1.argSize() != 3) {
@@ -1016,12 +1050,12 @@ public class VectorAnalysisFunctions {
             if (!fitsMetric(S.Laplacian, "Cylindrical", 3, numberOfVars, null, engine)) {
               return F.NIL;
             }
-            return laplacianCylindricalVector(fun, variables, engine);
+            return laplacianCylindricalVector((IAST) arg1, variables, engine);
           }
           if (!fitsMetric(S.Laplacian, "Cylindrical", 3, numberOfVars, null, engine)) {
             return F.NIL;
           }
-          return laplacianCylindrical(fun, variables);
+          return laplacianCylindrical(arg1, variables);
         case SPHERICAL:
           if (arg1.isList()) {
             if (arg1.argSize() != 3) {
@@ -1030,12 +1064,12 @@ public class VectorAnalysisFunctions {
             if (!fitsMetric(S.Laplacian, "Spherical", 3, numberOfVars, null, engine)) {
               return F.NIL;
             }
-            return laplacianSphericalVector(fun, variables, engine);
+            return laplacianSphericalVector((IAST) arg1, variables, engine);
           }
           if (!fitsMetric(S.Laplacian, "Spherical", 3, numberOfVars, null, engine)) {
             return F.NIL;
           }
-          return laplacianSpherical(fun, variables);
+          return laplacianSpherical(arg1, variables);
         default:
           break;
       }
@@ -1183,7 +1217,7 @@ public class VectorAnalysisFunctions {
      * @param variables the list of variables which is assumed to have 2 variables
      * @return
      */
-    private static IExpr laplacianPolar(IAST f, IAST variables) {
+    private static IExpr laplacianPolar(IExpr f, IAST variables) {
       IExpr r = variables.arg1();
       IExpr t = variables.arg2();
 
@@ -1199,7 +1233,7 @@ public class VectorAnalysisFunctions {
      * @param variables the list of variables which is assumed to have 3 variables
      * @return
      */
-    private static IExpr laplacianSpherical(IAST f, IAST variables) {
+    private static IExpr laplacianSpherical(IExpr f, IAST variables) {
       IExpr x = variables.arg1();
       IExpr y = variables.arg2();
       IExpr z = variables.arg3();
@@ -1221,7 +1255,7 @@ public class VectorAnalysisFunctions {
      * @param variables the list of variables which is assumed to have 3 variables
      * @return
      */
-    private static IExpr laplacianCylindrical(IAST f, IAST variables) {
+    private static IExpr laplacianCylindrical(IExpr f, IAST variables) {
       IExpr r = variables.arg1();
       IExpr t = variables.arg2();
       IExpr z = variables.arg3();
@@ -1242,7 +1276,7 @@ public class VectorAnalysisFunctions {
      * @param variables the list of variables
      * @return
      */
-    private static @AllowNIL IExpr laplacianCartesian(IAST f, IAST variables) {
+    private static @AllowNIL IExpr laplacianCartesian(IExpr f, IAST variables) {
       VariablesSet variablesSet = new VariablesSet(f);
       IASTAppendable newVariableList = F.ListAlloc(variables.size());
       for (int i = 1; i < variables.size(); i++) {

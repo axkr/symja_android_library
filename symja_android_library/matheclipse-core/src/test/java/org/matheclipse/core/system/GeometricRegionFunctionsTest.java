@@ -705,6 +705,40 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testRegionBoundsOfUnion() {
+    check("RegionBounds(RegionUnion(Disk({0,0},1),Rectangle({2,2},{3,4})))", //
+        "{{-1,3},{-1,4}}");
+    check("RegionBounds(RegionUnion(Ball({0,0,0},1),Cuboid({2,2,2}),Point({-3,0,0})))", //
+        "{{-3,3},{-1,3},{-1,3}}");
+    check("RegionBounds(RegionIntersection(Disk({0,0},1),Disk({1,0},1)))", //
+        "RegionBounds(BooleanRegion(#1&&#2&,{Disk({0,0},1),Disk({1,0},1)}))");
+  }
+
+  @Test
+  public void testRegionNearestOfEllipsoid() {
+    check("RegionNearest(Ellipsoid({-3,3},{4,2}),{9,3})", //
+        "{1,3}");
+    check("RegionDistance(Ellipsoid({-3,3},{4,2}),{9,3})", //
+        "8");
+    check("RegionNearest(Ellipsoid({-3,3},{4,2}),{9.0,7.0})-RegionNearest(Disk({-3,3},{4,2}),"
+        + "{9.0,7.0})", //
+        "{0.0,0.0}");
+    check("RegionNearest(Ellipsoid({1,2,3},{2,2,2}),{9,2,3})", //
+        "{3,2,3}");
+    check("RegionNearest(Ellipsoid({1,2,3},{4,2,1}),{2,2,3})", //
+        "{2,2,3}");
+    check("RegionNearest(Ellipsoid({1,2,3},{4,2,1}),{9.0,2.0,3.0})", //
+        "{5.0,2.0,3.0}");
+    // the point lies on the surface, and the way to it is orthogonal to the surface
+    check("With({q=RegionNearest(Ellipsoid({1,2,3},{4,2,1}),{9.0,7.0,2.0})},"
+        + "With({v=(q-{1,2,3})/{16,4,1}},{Abs(v.(q-{1,2,3})-1)<10^-12,"
+        + "Norm(Cross(v,{9.0,7.0,2.0}-q))<10^-12}))", //
+        "{True,True}");
+    check("RegionNearest(Ellipsoid({1,2,3},{4,2,1}),{9,2,3})", //
+        "RegionNearest(Ellipsoid({1,2,3},{4,2,1}),{9,2,3})");
+  }
+
+  @Test
   public void testRegionNearestSymbolicRadius() {
     check("RegionNearest(Disk({0,0},a),{0,0})", //
         "{0,0}");

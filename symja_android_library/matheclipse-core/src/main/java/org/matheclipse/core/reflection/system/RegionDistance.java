@@ -77,6 +77,7 @@ public class RegionDistance extends AbstractFunctionEvaluator {
             }
             return nearestDistance(reg, p, engine);
           }
+          case ID.Ellipsoid:
           case ID.Polygon:
           case ID.Simplex:
           case ID.Tetrahedron:

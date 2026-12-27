@@ -239,6 +239,28 @@ public class VectorAnalysisTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testLaplacianOfConstantsAndVariables() {
+    check("{Laplacian(7,{r,s,t},\"Spherical\"),Laplacian(0,{r,s},\"Polar\"),"
+        + "Laplacian(z,{r,s,z},\"Cylindrical\"),Laplacian(x,{x,y})}", //
+        "{0,0,0,0}");
+    check("{Laplacian(r,{r,s},\"Polar\"),Laplacian(r,{r,s,z},\"Cylindrical\"),"
+        + "Laplacian(r,{r,s,t},\"Spherical\")}", //
+        "{1/r,1/r,2/r}");
+    check("Laplacian({0,0,0},{x,y,z})", //
+        "{0,0,0}");
+  }
+
+  @Test
+  public void testLaplacianOfArrayObjects() {
+    check("{Laplacian(SparseArray({r^2,0}),{r,t},\"Polar\"),Laplacian({r^2,0},{r,t},\"Polar\")}", //
+        "{{3,0},{3,0}}");
+    check("Laplacian(SparseArray({x^2,0,y^3}),{x,y})", //
+        "{2,0,6*y}");
+    check("Laplacian(NumericArray({1.0,2.0},\"Real64\"),{r,t},\"Polar\")", //
+        "{-1.0/r^2,-2.0/r^2}");
+  }
+
+  @Test
   public void testLaplacian() {
     // https://mathematica.stackexchange.com/a/196958/21734
     check("Laplacian(Sin(x^2 + y^2), {x, y}) // Simplify", //
@@ -329,6 +351,24 @@ public class VectorAnalysisTest extends ExprEvaluatorTestCase {
     // without breaking the summation
     check("Laplacian(x^2 + 5, {x, y, z})", //
         "2");
+  }
+
+  @Test
+  public void testCurlOfVectorFieldInSpace() {
+    check("Curl({f(r,t,z),g(r,t,z),h(r,t,z)},{r,t,z},\"Cylindrical\")", //
+        "{-Derivative(0,0,1)[g][r,t,z]+Derivative(0,1,0)[h][r,t,z]/r,Derivative(0,0,1)[f][r,t,z]-Derivative(\n"
+            + "1,0,0)[h][r,t,z],(g(r,t,z)-Derivative(0,1,0)[f][r,t,z])/r+Derivative(1,0,0)[g][r,t,z]}");
+    // the rotation around the axis with the angular velocity 1
+    check("Curl({0,r,0},{r,t,z},\"Cylindrical\")", //
+        "{0,0,2}");
+    check("Simplify(Curl({0,0,r*Sin(t)},{r,t,p},\"Spherical\")-{2*Cos(t),-2*Sin(t),0})", //
+        "{0,0,0}");
+    // a gradient has no curl, and a curl no divergence
+    check("Simplify(Curl(Grad(r^2*Sin(t)*Cos(p)*r,{r,t,p},\"Spherical\"),{r,t,p},\"Spherical\"))", //
+        "{0,0,0}");
+    check("Simplify(Div(Curl({r*z,t^2*r,Sin(t)*z*r^2},{r,t,z},\"Cylindrical\"),{r,t,z},"
+        + "\"Cylindrical\"))", //
+        "0");
   }
 
   @Test

@@ -102,6 +102,27 @@ public abstract class AbstractMatrix1Expr extends AbstractFunctionEvaluator {
     return Math.max(scale[0] * Math.pow(10.0, 3 - precision[0]), Double.MIN_NORMAL);
   }
 
+  /**
+   * The zero test of the pivots of a matrix with machine numbers, whose columns are scaled to a
+   * largest absolute entry of about <code>1</code>: the rounding errors of the elimination are some
+   * units in the last place.
+   *
+   * @return <code>null</code> if the matrix has no machine number, or an entry isn't a number
+   */
+  public static ToleranceTest machinePivotTest(IAST matrix) {
+    if (!matrix.has(IExpr::isMachineNumber, false)) {
+      return null;
+    }
+    int size = matrix.argSize();
+    for (IExpr row : matrix) {
+      if (!row.isList() || !((IAST) row).forAll(x -> x.isNumber())) {
+        return null;
+      }
+      size = Math.max(size, row.argSize());
+    }
+    return new ToleranceTest(size * 8.0 * Math.ulp(1.0), false);
+  }
+
   public AbstractMatrix1Expr() {}
 
   /**

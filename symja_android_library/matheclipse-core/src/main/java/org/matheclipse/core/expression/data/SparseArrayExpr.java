@@ -2350,6 +2350,12 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
   }
 
   /**
+   * The largest number of rows for which {@link #toCSRAST()} writes row pointers for the empty rows
+   * behind the last stored element. The reader accepts an array without them.
+   */
+  private static final int MAX_ROW_POINTERS = 1_000_000;
+
+  /**
    * Converts the internal Trie representation to Compressed Sparse Row (CSR) AST format.
    */
   public IASTAppendable toCSRAST() {
@@ -2390,6 +2396,13 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
         IAST indice = F.ast(S.List, newKey);
         columnIndiceMatrix.append(indice);
         nonZeroValues.append(entry.getValue());
+      }
+      if (fDimension[0] < Math.min(MAX_ROW_POINTERS, Config.MAX_AST_SIZE)) {
+        // the empty rows at the end have a row pointer, too
+        while (rowCounter < fDimension[0]) {
+          rowPointers.append(columnIndex);
+          rowCounter++;
+        }
       }
     } else {
       // vector case

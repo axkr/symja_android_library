@@ -4,19 +4,27 @@ import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.regex.Pattern;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 import org.apfloat.Apfloat;
 import org.matheclipse.external.apfloat.ApfloatRounding;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.builtin.PatternMatching;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.exception.LimitException;
+import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.data.ByteArrayExpr;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IAssociation;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IComplex;
+import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
@@ -99,6 +107,10 @@ public class WMACompress {
 
   /** What every compressed string begins with once it is unzipped. */
   private static final byte[] MAGIC = {'!', 'b', 'o', 'R'};
+
+  /** The text of a number with more digits than a machine number, and nothing else. */
+  private static final Pattern REAL_NUMBER = Pattern.compile("[-+]?[0-9]*\\.?[0-9]*"
+      + "([eE][-+]?[0-9]+)?(`{1,2}[-+]?[0-9]*\\.?[0-9]*)?(\\*\\^[-+]?[0-9]+)?");
 
   /** The prefix in front of the Base64 text; the number is the format's version. */
   private static final String PREFIX = "1:";
@@ -212,6 +224,10 @@ public class WMACompress {
       IComplex complex = (IComplex) expr;
       return writeAST(F.binaryAST2(S.Complex, complex.re(), complex.im()), out);
     }
+    if (expr instanceof IComplexNum) {
+      IComplexNum complex = (IComplexNum) expr;
+      return writeAST(F.binaryAST2(S.Complex, complex.re(), complex.im()), out);
+    }
     if (expr instanceof ByteArrayExpr) {
       byte[] bytes = ((ByteArrayExpr) expr).toData();
       out.write('b');
@@ -219,6 +235,9 @@ public class WMACompress {
       writeInt(bytes.length, out);
       out.write(bytes, 0, bytes.length);
       return true;
+    }
+    if (expr instanceof SparseArrayExpr) {
+      return writeAST(((SparseArrayExpr) expr).toCSRAST(), out);
     }
     if (expr instanceof IPatternObject) {
       // a pattern is an atom here and an expression in the format: `_` travels as Blank[] and
@@ -455,7 +474,7 @@ public class WMACompress {
           return F.num(Double.longBitsToDouble(readLong()));
         case 'R': {
           String text = readText();
-          if (text == null) {
+          if (text == null || !REAL_NUMBER.matcher(text).matches()) {
             return fail();
           }
           IExpr number = engine.evaluate(F.ToExpression(F.stringx(text)));
@@ -516,7 +535,10 @@ public class WMACompress {
             // what the pixels of an image in a notebook still are written as
             return F.binaryAST2(S.NumericArray, ast.arg2(), ast.arg1());
           }
-          return isPatternConstruct(ast) ? engine.evaluate(ast) : ast;
+          if (isPatternConstruct(ast)) {
+            return create(ast);
+          }
+          return ast.head().isBuiltInSymbol() ? atom(ast) : ast;
         }
         case 'e':
           return readArray(ARRAY_REAL);
@@ -656,6 +678,81 @@ public class WMACompress {
           return true;
         default:
           return false;
+      }
+    }
+
+    /**
+     * A number, association or sparse array, which is written as the expression
+     * <code>Rational[1, 2]</code>, <code>Association[...]</code>, ... that creates it. It is an atom
+     * again also when the head of <code>Uncompress</code> holds the expression.
+     *
+     * @return the expression itself, if it creates no atom
+     */
+    private IExpr atom(IAST ast) {
+      if (ast.isAST(S.Rational, 3) && ast.arg1().isInteger() && ast.arg2().isInteger()
+          && !ast.arg2().isZero()) {
+        return F.QQ((IInteger) ast.arg1(), (IInteger) ast.arg2());
+      }
+      if (ast.isAST(S.Complex, 3) && ast.arg1().isReal() && ast.arg2().isReal()) {
+        return engine.evaluate(ast);
+      }
+      if (ast.isAST(S.Association) && ast.forAll(x -> x.isRuleAST())) {
+        return F.assoc(ast.setAtCopy(0, S.List));
+      }
+      if (ast.isAST(S.SparseArray, 5)) {
+        IExpr array = create(ast);
+        return array.isSparseArray() ? array : ast;
+      }
+      return ast;
+    }
+
+    /** Whether nothing but its arguments can be evaluated in a part of a pattern. */
+    private static boolean isPatternData(IAST ast) {
+      return ast.isList() || ast.isAlternatives() || isPatternConstruct(ast);
+    }
+
+    /** Whether <code>n</code>, <code>{n}</code> or <code>{min, max}</code> are numbers. */
+    private static boolean isRepeatedLimit(IExpr limit) {
+      return limit.isList() ? ((IAST) limit).forAll(x -> x.isInteger() || x.isInfinity())
+          : limit.isInteger() || limit.isInfinity();
+    }
+
+    /**
+     * Create the object an expression stands for, without evaluating its arguments: they are data
+     * of the string, and only the caller of <code>Uncompress</code> decides whether they are
+     * evaluated.
+     *
+     * @return the expression itself, if it creates no object
+     */
+    private IExpr create(IAST ast) {
+      final IFunctionEvaluator evaluator = ((IBuiltInSymbol) ast.head()).getEvaluator();
+      if (evaluator == null) {
+        return ast;
+      }
+      final boolean quietMode = engine.isQuietMode();
+      try {
+        engine.setQuietMode(true);
+        if ((ast.isAST(S.Repeated) || ast.isAST(S.RepeatedNull)) && !ast.isEmpty()) {
+          // the evaluator of Repeated evaluates its arguments itself, and so does the matcher of the
+          // pattern object
+          return ast.arg1().isFree(x -> x.isAST() && !isPatternData((IAST) x), false)
+              && (ast.isAST1() || isRepeatedLimit(ast.arg2()))
+                  ? PatternMatching.Repeated.ofArguments(ast, engine).orElse(ast)
+                  : ast;
+        }
+        if (ast.isAST(S.Optional, 2) && !(ast.arg1() instanceof IPatternObject)) {
+          // this evaluator would evaluate the argument, too
+          return ast;
+        }
+        return evaluator.evaluate(ast, engine).orElse(ast);
+      } catch (LimitException le) {
+        throw le;
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        // the arguments don't fit to the head
+        return ast;
+      } finally {
+        engine.setQuietMode(quietMode);
       }
     }
 

@@ -431,7 +431,7 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
     // "{0.24740395925452294,{x->0.5}}");
 
     checkNumeric("NMaximize(-x^4 - 3* x^2 + x, x)", //
-        "{0.08258881886826407,{x->0.16373996720676331}}");
+        "{0.0825888188682677,{x->0.163740000931838}}");
 
     check("NMaximize({-2*x+y-5, x+2*y<=6 && 3*x + 2*y <= 12 && x>=0 && y>=0}, {x, y})", //
         "{-2.0,{x->0.0,y->3.0}}");
