@@ -43,6 +43,7 @@ import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 import org.matheclipse.core.reflection.system.rulesets.SeriesCoefficientRules;
 import org.matheclipse.core.series.BesselSeriesAtInfinity;
 import org.matheclipse.core.series.IndexedSumSeries;
+import org.matheclipse.core.series.LeadTerm;
 import com.google.common.base.Suppliers;
 import com.google.common.math.LongMath;
 import edu.jas.arith.BigRational;
@@ -2292,8 +2293,7 @@ public class SeriesFunctions {
     /**
      * <code>Abs, Re, Im, Arg</code> and <code>Conjugate</code> have no complex derivative: a result
      * which contains derivatives of them is replaced by the function itself. <code>Sign(u)</code>
-     * and <code>Mod(u,m)</code> become the function of the series of <code>u</code>, and
-     * <code>Clip(u)</code> is <code>u</code> or a constant next to the expansion point.
+     * and <code>Mod(u,m)</code> become the function of the series of <code>u</code>.
      */
     private static @AllowNIL IExpr withoutAbsDerivatives(IExpr series, IAST seriesAST) {
       if (!series.isPresent() || series.isFree(Series::isNonAnalyticDerivative, true)) {
@@ -2309,11 +2309,6 @@ public class SeriesFunctions {
           return argument instanceof ASTSeriesData ? ((IAST) function).setAtCopy(1, argument)
               : function;
         }
-        final IExpr withoutClip = function.replaceAll(
-            y -> y.isAST(S.Clip, 2) ? clipNextTo((IAST) y, iterator, engine) : F.NIL);
-        if (withoutClip.isPresent()) {
-          return engine.evaluate(F.Series(withoutClip, iterator));
-        }
       }
       return function;
     }
@@ -2327,17 +2322,48 @@ public class SeriesFunctions {
           || head == S.Conjugate || head == S.Sign || head == S.Mod || head == S.Clip;
     }
 
-    /** <code>Clip(u)</code> next to a point where <code>u</code> is real and not 1 or -1. */
-    private static @AllowNIL IExpr clipNextTo(IAST clip, IAST iterator, EvalEngine engine) {
-      final IExpr u0 =
-          engine.evalQuiet(F.subst(clip.arg1(), iterator.arg1(), iterator.arg2()));
-      if (!u0.isRealResult()) {
+    /**
+     * <code>Clip(u)</code>, <code>Clip(u,{min,max})</code> or
+     * <code>Clip(u,{min,max},{below,above})</code> next to the point <code>x0</code>: <code>u</code>
+     * or one of the constants.
+     *
+     * @return {@link F#NIL} if <code>u</code> may jump at <code>x0</code>, or if its value there
+     *         isn't known to be real and different from both limits
+     */
+    private static @AllowNIL IExpr clipNextTo(IAST clip, IExpr x, IExpr x0, EvalEngine engine) {
+      final int argSize = clip.argSize();
+      if (argSize < 1 || argSize > 3 || clip.arg1().isFree(x)
+          || argSize >= 2 && !clip.arg2().isList2() || argSize == 3 && !clip.arg3().isList2()) {
         return F.NIL;
       }
-      return engine.evalTrue(F.Greater(u0, F.C1)) ? F.C1
-          : engine.evalTrue(F.Less(u0, F.CN1)) ? F.CN1
-              : engine.evalTrue(F.And(F.Greater(u0, F.CN1), F.Less(u0, F.C1))) ? clip.arg1()
-                  : F.NIL;
+      final IExpr u = clip.arg1();
+      final IExpr min = argSize == 1 ? F.CN1 : clip.arg2().first();
+      final IExpr max = argSize == 1 ? F.C1 : clip.arg2().second();
+      if (!min.isFree(x) || !max.isFree(x) || u.has(y -> y instanceof ASTSeriesData
+          || y.isAST(S.Sign) || LeadTerm.isDiscontinuousHead(y.head()), true)) {
+        return F.NIL;
+      }
+      final IExpr u0 = engine.evalQuiet(F.subst(u, x, x0));
+      if (!u0.isRealResult() || !u0.isSpecialsFree()) {
+        return F.NIL;
+      }
+      if (engine.evalTrue(F.Greater(u0, max))) {
+        return argSize == 3 ? clip.arg3().second() : max;
+      }
+      if (engine.evalTrue(F.Less(u0, min))) {
+        return argSize == 3 ? clip.arg3().first() : min;
+      }
+      return engine.evalTrue(F.And(F.Greater(u0, min), F.Less(u0, max))) ? u : F.NIL;
+    }
+
+    /** <code>Clip(u)</code> whose <code>u</code> has a symbolic value at <code>x0</code>. */
+    private static boolean isClipAtSymbolicPoint(IExpr y, IExpr x, IExpr x0, EvalEngine engine) {
+      if (!y.isAST(S.Clip, 2) || y.first().isFree(x)
+          || y.first().has(e -> e instanceof ASTSeriesData, true)) {
+        return false;
+      }
+      final IExpr u0 = engine.evalQuiet(F.subst(y.first(), x, x0));
+      return u0.isSpecialsFree() && !u0.isNumericFunction(true);
     }
 
     /**
@@ -3009,6 +3035,22 @@ public class SeriesFunctions {
           }
           // a different expansion point (or leading-term mode): flatten and start over
           currentExpr = outerSeries.normal(false);
+        }
+
+        if (!leadingTermMode && !x0.isDirectedInfinity()) {
+          final IExpr withoutClip = currentExpr
+              .replaceAll(y -> y.isAST(S.Clip) ? clipNextTo((IAST) y, x, x0, engine) : F.NIL);
+          if (withoutClip.isPresent()) {
+            currentExpr = engine.evaluate(withoutClip);
+            if (currentExpr.isFree(x)) {
+              // a constant piece is its own series
+              continue;
+            }
+          }
+          if (currentExpr.has(y -> isClipAtSymbolicPoint(y, x, x0, engine), true)) {
+            // the piece isn't known: no series describes the function next to the point
+            continue;
+          }
         }
 
         final boolean isInfinity = leadingTermMode //
@@ -4159,7 +4201,7 @@ public class SeriesFunctions {
      *
      * <p>
      * This deliberately does NOT delegate to the shared
-     * {@link org.matheclipse.core.series.LeadTerm} primitive, although every other leading-term
+     * {@link LeadTerm} primitive, although every other leading-term
      * site in the code base now does. What is wanted here is a truncated <em>series</em>, and the
      * <code>O(...)</code> boundary it carries is the index of the next non-vanishing term - series
      * information that a leading term does not have. Measured: substituting the primitive here

@@ -127,6 +127,35 @@ public class SeriesDataCalculusTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testClipNextToPoint() {
+    // a constant piece has no order term
+    check("Series(Clip(x^2-3), {x,3,4})", //
+        "1");
+    check("Series(Clip(x,{-5,6}), {x,9,2})", //
+        "6");
+    check("Series(Clip(x,{-5,6},{u,v}), {x,-8,2})", //
+        "u");
+    check("Series(Clip(x)*Exp(x), {x,4,1})", //
+        "E^4+E^4*(-4+x)+O(-4+x)^2");
+    check("Series(Clip(x,{-5,6}), {x,2,2})", //
+        "2+(-2+x)+O(-2+x)^3");
+    // the piece isn't known
+    check("Series(Clip(x+y), {x,0,1})", //
+        "Clip(x+y)");
+    check("Series(Clip(x), {x,a,2}, Assumptions->a>1)", //
+        "1");
+  }
+
+  @Test
+  public void testComposedSeriesEndsWithOuterSeries() {
+    // the first derivative of Ramp at y isn't known: the term with x must not be dropped
+    check("Series(Ramp(x+y), {x,0,2})", //
+        "Ramp(y)+O(x)^1");
+    check("Series(Ramp(x^2+y), {x,0,3})", //
+        "Ramp(y)+O(x)^2");
+  }
+
+  @Test
   public void testArcSinhAtNegativeInfinity() {
     check("Series(ArcSinh(x), {x,-Infinity,2})", //
         "-Log(-2*x)-1/(4*x^2)+O(1/x)^3");

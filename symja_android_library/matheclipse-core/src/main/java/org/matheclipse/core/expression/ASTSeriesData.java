@@ -408,7 +408,17 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
                     innerSeries = longer;
                   }
                 }
-                return outerSeries.compose(innerSeries);
+                final ASTSeriesData composed = outerSeries.compose(innerSeries);
+                final int outerDen = outerSeries.puiseuxDenominator();
+                if (composed == null || outerSeries.truncateOrder() > (long) outerN * outerDen) {
+                  return composed;
+                }
+                // the outer series ends early: its O(y-u0)^(t/outerDen) is an
+                // O(x-x0)^(k*t/(den*outerDen))
+                final long end = Math.floorDiv(
+                    (long) k * outerSeries.truncateOrder() * composed.puiseuxDenominator(),
+                    (long) den * outerDen);
+                return composed.truncatedAt((int) Math.min(end, composed.truncateOrder()));
               }
               if (hasSquareRootBranchPoints(function.head())) {
                 // the first term of the argument is enough if f(u)-f(u0) is beyond the order n
@@ -425,6 +435,20 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
     }
     return null;
+  }
+
+  /** This series without the terms of the index <code>end</code> and above. */
+  private ASTSeriesData truncatedAt(int end) {
+    if (end >= truncateOrder()) {
+      return this;
+    }
+    final int start = Math.min(minExponent(), end);
+    final IASTAppendable coefficients = F.ListAlloc(end - start);
+    for (int i = start; i < end; i++) {
+      coefficients.append(coefficient(i));
+    }
+    return new ASTSeriesData(expansionVariable, expansionPoint, coefficients, start, end,
+        puiseuxDenominator);
   }
 
   /** Test if all coefficients are free of <code>y</code>, also as the head of an expression. */
