@@ -85,6 +85,7 @@ public class ConstantDefinitions {
       S.$MessageList.setEvaluator(new $MessageList());
       S.$Messages.setEvaluator(new $Messages());
       S.$Output.setEvaluator(new $Output());
+      S.$ProgressReporting.setEvaluator(new $ProgressReporting());
       S.$BaseDirectory.setEvaluator(new $BaseDirectory());
       S.$Context.setEvaluator(new $Context());
       S.$ContextPath.setEvaluator(new $ContextPath());
@@ -378,6 +379,26 @@ public class ConstantDefinitions {
     @Override
     public IExpr evaluateSet(IExpr rightHandSide, boolean setDelayed, final EvalEngine engine) {
       S.$Messages.assignValue(rightHandSide, setDelayed);
+      return rightHandSide;
+    }
+  }
+
+  /**
+   * <code>$ProgressReporting</code> - the default of the option <code>ProgressReporting</code>. No
+   * function of Symja shows its progress.
+   */
+  private static class $ProgressReporting extends AbstractSymbolEvaluator
+      implements ISetValueEvaluator {
+
+    @Override
+    public IExpr evaluate(final ISymbol symbol, EvalEngine engine) {
+      IExpr value = symbol.assignedValue();
+      return value == null ? S.True : value;
+    }
+
+    @Override
+    public IExpr evaluateSet(IExpr rightHandSide, boolean setDelayed, final EvalEngine engine) {
+      S.$ProgressReporting.assignValue(rightHandSide, setDelayed);
       return rightHandSide;
     }
   }

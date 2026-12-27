@@ -883,6 +883,9 @@ public class BoxesFunctions {
     /** The names of the item size and frame options of a <code>GridBox</code>, no functions. */
     private static final ISymbol GRID_BOX_ITEM_SIZE = S.initFinalHiddenSymbol("GridBoxItemSize");
 
+    private static final ISymbol GRID_BOX_ITEM_STYLE =
+        S.initFinalHiddenSymbol("GridBoxItemStyle");
+
     private static final ISymbol GRID_BOX_FRAME = S.initFinalHiddenSymbol("GridBoxFrame");
 
     private static final ISymbol GRID_BOX_ALIGNMENT = S.initFinalHiddenSymbol("GridBoxAlignment");
@@ -919,6 +922,28 @@ public class BoxesFunctions {
       } else {
         gridBox.append(option);
       }
+    }
+
+    /**
+     * The styles of the cells of a grid box for the <code>ItemStyle</code> of a <code>Grid</code>
+     * or <code>Column</code>: one style is the style of all columns and rows, a list of styles
+     * belongs to the rows of a column.
+     *
+     * @return {@link F#NIL} if the option is another one or stays an option of the grid
+     */
+    private static @AllowNIL IExpr itemStyle(IExpr option, boolean column) {
+      if (!isOptionName(option.first(), S.ItemStyle)) {
+        return F.NIL;
+      }
+      final IExpr style = option.second();
+      if (!style.isList()) {
+        return F.Rule(GRID_BOX_ITEM_STYLE, columnsAndRows(style));
+      }
+      return column && ((IAST) style).forAll(x -> !x.isList())
+          ? F.Rule(GRID_BOX_ITEM_STYLE,
+              F.list(F.Rule(F.$str("Columns"), F.list(F.list(S.Automatic))),
+                  F.Rule(F.$str("Rows"), style)))
+          : F.NIL;
     }
 
     /** The elementary functions <code>TraditionalForm</code> writes in lower case. */
@@ -1857,10 +1882,19 @@ public class BoxesFunctions {
             IASTAppendable gridBox = F.ast(S.GridBox, ast.argSize() + 3);
             gridBox.append(gridRows);
             gridBox.append(F.Rule(S.AutoDelete, S.False));
+            IExpr itemStyle = F.NIL;
             for (int i = 2; i < ast.size(); i++) {
-              appendGridOption(gridBox, ast.get(i));
+              final IExpr styles = itemStyle(ast.get(i), false);
+              if (styles.isPresent()) {
+                itemStyle = styles;
+              } else {
+                appendGridOption(gridBox, ast.get(i));
+              }
             }
             gridBox.append(F.Rule(GRID_BOX_ITEM_SIZE, columnsAndRows(S.Automatic)));
+            if (itemStyle.isPresent()) {
+              gridBox.append(itemStyle);
+            }
             return F.binaryAST2(S.TagBox, gridBox, F.$str("Grid"));
           }
           return F.unaryAST1(S.GridBox, gridRows);
@@ -1912,14 +1946,21 @@ public class BoxesFunctions {
         // the style of a column, unless the column names its own
         grid.append(F.Rule(S.DefaultBaseStyle, F.$str("Column")));
       }
+      IExpr itemStyle = F.NIL;
       for (int i = optionStart; i < ast.size(); i++) {
         IExpr option = ast.get(i);
-        if (!isOptionName(option.first(), S.Alignment)
+        final IExpr styles = itemStyle(option, true);
+        if (styles.isPresent()) {
+          itemStyle = styles;
+        } else if (!isOptionName(option.first(), S.Alignment)
             && !isOptionName(option.first(), S.Spacings)) {
           appendGridOption(grid, option);
         }
       }
       grid.append(F.Rule(GRID_BOX_ITEM_SIZE, columnsAndRows(S.Automatic)));
+      if (itemStyle.isPresent()) {
+        grid.append(itemStyle);
+      }
       if (spacing != S.Automatic) {
         grid.append(F.Rule(GRID_BOX_SPACINGS,
             F.list(F.Rule(F.$str("Columns"), F.list(F.list(S.Automatic))),

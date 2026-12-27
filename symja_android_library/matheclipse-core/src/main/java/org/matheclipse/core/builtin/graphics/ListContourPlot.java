@@ -255,6 +255,20 @@ public class ListContourPlot extends ContourPlot {
         }
       }
     }
+    final double[] range = automaticRange(values);
+    gd.minZ = Double.isNaN(range[0]) ? gd.minZ : range[0];
+    gd.maxZ = Double.isNaN(range[1]) ? gd.maxZ : range[1];
+  }
+
+  /**
+   * The ends of the automatic range of the values, see {@link #clipOutlierValues}, with
+   * <code>NaN</code> for an end without an outlier.
+   *
+   * @param values at least one value; the array is sorted
+   */
+  static double[] automaticRange(double[] values) {
+    final int n = values.length;
+    final double[] range = {Double.NaN, Double.NaN};
     java.util.Arrays.sort(values);
     double min = values[0];
     double max = values[n - 1];
@@ -266,11 +280,12 @@ public class ListContourPlot extends ContourPlot {
     }
     double span = hi - lo;
     if (min < lo - 2.5 * span && min != 0.0) {
-      gd.minZ = lo - 1.5 * span;
+      range[0] = lo - 1.5 * span;
     }
     if (max > hi + 2.5 * span && max != 0.0) {
-      gd.maxZ = hi + 1.5 * span;
+      range[1] = hi + 1.5 * span;
     }
+    return range;
   }
 
   /**

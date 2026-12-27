@@ -270,7 +270,8 @@ public class F extends S {
    * Built-in function IDs those arguments should be evaluated numerically in numeric mode:
    */
   public static final int[] SORTED_NUMERIC_ARGS_IDS = new int[] {//
-      ID.Equal, ID.Greater, ID.GreaterEqual, ID.Labeled, ID.Less, ID.LessEqual, ID.Unequal //
+      ID.Equal, ID.Greater, ID.GreaterEqual, ID.Inequality, ID.Labeled, ID.Less, ID.LessEqual, //
+      ID.Unequal //
   };
 
   /**

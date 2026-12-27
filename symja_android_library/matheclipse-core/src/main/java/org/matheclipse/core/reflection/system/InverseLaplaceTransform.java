@@ -1,6 +1,12 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import org.hipparchus.complex.Complex;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -193,6 +199,11 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
       if (periodic.isPresent()) {
         return periodic;
       }
+    }
+
+    IExpr byResidues = inexactRational(f, s, t, engine);
+    if (byResidues.isPresent()) {
+      return byResidues;
     }
 
     // ---- Algebraic normalization pipeline (BEFORE time shift) ----
@@ -624,6 +635,330 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
     }
     // Single term after Apart
     return transformRationalTerm(apart, s, t, engine);
+  }
+
+  /** The coefficients of a denominator are known up to this relative error. */
+  private static final double COEFFICIENT_ERROR = 1.0e-12;
+
+  /** Residues which cancel each other in more digits than this are of no use. */
+  private static final double MAX_CANCELLATION = 1.0e8;
+
+  /** A pole with its multiplicity. */
+  private record Pole(Complex value, int multiplicity) {
+    boolean isReal() {
+      return value.getImaginary() == 0.0;
+    }
+  }
+
+  /**
+   * The transform of a rational function with machine numbers as coefficients and a denominator of
+   * degree 3 or higher, by the residues at its poles. <code>Apart</code> converts such coefficients
+   * to fractions, which leaves factors of very different sizes.
+   *
+   * @return {@link F#NIL} if <code>f</code> isn't such a function or has different poles which are
+   *         too close to each other
+   */
+  private static @AllowNIL IExpr inexactRational(IExpr f, IExpr s, IExpr t, EvalEngine engine) {
+    if (f.isFree(IExpr::isMachineNumber, false)
+        || !f.isFree(x -> x.isInexactNumber() && !x.isMachineNumber(), false)
+        || !isRationalFunction(f, s, engine)) {
+      return F.NIL;
+    }
+    double[] num = coefficients(engine.evaluate(F.Numerator(f)), s, engine);
+    double[] den = coefficients(engine.evaluate(F.Denominator(f)), s, engine);
+    if (num == null || den == null || den.length < 4) {
+      return F.NIL;
+    }
+    int n = den.length - 1;
+    IASTAppendable result = F.PlusAlloc(n + 1);
+    if (num.length > n) {
+      // the quotient of an improper fraction
+      IASTAppendable quotient = F.PlusAlloc(num.length - n);
+      for (int k = num.length - 1; k >= n; k--) {
+        double q = num[k] / den[n];
+        quotient.append(F.Times(F.num(q), F.Power(s, F.ZZ(k - n))));
+        for (int j = 0; j <= n; j++) {
+          num[k - n + j] -= q * den[j];
+        }
+      }
+      num = Arrays.copyOf(num, n);
+      result.append(F.InverseLaplaceTransform(engine.evaluate(quotient), s, t));
+    }
+    int zeros = 0;
+    while (den[zeros] == 0.0) {
+      zeros++;
+    }
+    double[] rest = Arrays.copyOfRange(den, zeros, n + 1);
+    // num/rest = c[0] + c[1]*s + ..., where c[k]*s^(k-zeros) gives t^(zeros-k-1)/(zeros-k-1)!
+    double[] c = new double[zeros];
+    for (int k = 0; k < zeros; k++) {
+      c[k] = k < num.length ? num[k] : 0.0;
+      for (int j = 1; j <= k && j < rest.length; j++) {
+        c[k] -= rest[j] * c[k - j];
+      }
+      c[k] /= rest[0];
+      if (c[k] != 0.0) {
+        int power = zeros - k - 1;
+        result.append(F.Times(F.num(c[k] / DoubleMath.factorial(power)),
+            F.Power(t, F.ZZ(power))));
+      }
+    }
+    List<Pole> poles = poles(rest);
+    if (poles == null) {
+      return F.NIL;
+    }
+    for (Pole pole : poles) {
+      if (pole.value.getImaginary() >= 0) {
+        if (cancellation(pole, poles) > MAX_CANCELLATION) {
+          return F.NIL;
+        }
+        appendResidue(result, residue(num, den[n], zeros, pole, poles), pole, t);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The roots of a polynomial with their multiplicities. Rounding errors spread the
+   * <code>m</code> computed values of a root with the multiplicity <code>m</code> by about their
+   * <code>m</code>-th root. Such values are one root, if this gives the same polynomial.
+   *
+   * @param p ascending coefficients; the first and the last one aren't 0
+   * @return the roots with conjugate pairs, or <code>null</code> if they aren't found
+   */
+  private static List<Pole> poles(double[] p) {
+    if (p.length == 1) {
+      return List.of();
+    }
+    Complex[] roots = RootsFunctions.allComplexRootsLaguerre(p);
+    if (roots == null) {
+      return null;
+    }
+    for (double distance = 0.3; distance > 1.0e-9; distance *= 0.5) {
+      List<List<Complex>> clusters = clusters(roots, distance);
+      if (clusters.size() == roots.length) {
+        break;
+      }
+      List<Pole> poles = new ArrayList<>();
+      for (List<Complex> cluster : clusters) {
+        poles.add(multipleRoot(p, cluster, distance));
+      }
+      if (isConjugate(poles) && isProduct(p, poles)) {
+        return poles;
+      }
+    }
+    List<Pole> poles = new ArrayList<>();
+    for (Complex root : roots) {
+      poles.add(multipleRoot(p, List.of(root), 1.0e-12));
+    }
+    return isConjugate(poles) ? poles : null;
+  }
+
+  /** Each value is closer than <code>distance</code> to another one of its cluster. */
+  private static List<List<Complex>> clusters(Complex[] roots, double distance) {
+    List<List<Complex>> clusters = new ArrayList<>();
+    for (Complex root : roots) {
+      List<Complex> merged = new ArrayList<>(List.of(root));
+      clusters.removeIf(cluster -> {
+        boolean isNear = cluster.stream().anyMatch(
+            x -> x.subtract(root).norm() <= distance * Math.max(x.norm(), root.norm()));
+        if (isNear) {
+          merged.addAll(cluster);
+        }
+        return isNear;
+      });
+      clusters.add(merged);
+    }
+    return clusters;
+  }
+
+  /**
+   * The root which a cluster of <code>m</code> values stands for. It is a simple root of the
+   * derivative of the order <code>m-1</code>.
+   *
+   * @param axisDistance relative to the root: a smaller imaginary part is a rounding error
+   */
+  private static Pole multipleRoot(double[] p, List<Complex> cluster, double axisDistance) {
+    int m = cluster.size();
+    Complex root = Complex.ZERO;
+    for (Complex x : cluster) {
+      root = root.add(x);
+    }
+    root = root.divide(m);
+    if (m > 1) {
+      double[] derivative = p;
+      for (int k = 1; k < m; k++) {
+        derivative = derivative(derivative);
+      }
+      double[] slope = derivative(derivative);
+      for (int i = 0; i < 20; i++) {
+        Complex step = value(derivative, root).divide(value(slope, root));
+        if (step.isNaN() || step.isInfinite()) {
+          break;
+        }
+        root = root.subtract(step);
+        if (step.norm() <= 1.0e-16 * root.norm()) {
+          break;
+        }
+      }
+    }
+    boolean isReal = Math.abs(root.getImaginary()) <= axisDistance * root.norm();
+    return new Pole(isReal ? new Complex(root.getReal()) : root, m);
+  }
+
+  private static double[] derivative(double[] p) {
+    double[] result = new double[p.length - 1];
+    Arrays.setAll(result, k -> (k + 1) * p[k + 1]);
+    return result;
+  }
+
+  private static Complex value(double[] p, Complex x) {
+    Complex value = Complex.ZERO;
+    for (int k = p.length - 1; k >= 0; k--) {
+      value = value.multiply(x).add(p[k]);
+    }
+    return value;
+  }
+
+  /** Whether each pole which isn't real has a partner with the same multiplicity. */
+  private static boolean isConjugate(List<Pole> poles) {
+    return poles.stream().allMatch(p -> p.isReal() || poles.stream().anyMatch(q -> //
+    q.multiplicity == p.multiplicity && q.value.getImaginary() * p.value.getImaginary() < 0
+        && q.value.subtract(p.value.conjugate()).norm() <= 1.0e-6 * p.value.norm()));
+  }
+
+  /** Whether a polynomial has the given roots, up to the errors of its coefficients. */
+  private static boolean isProduct(double[] p, List<Pole> poles) {
+    Complex[] product = new Complex[p.length];
+    // the same product without cancellation
+    double[] sizes = new double[p.length];
+    Arrays.fill(product, Complex.ZERO);
+    product[0] = new Complex(p[p.length - 1]);
+    sizes[0] = Math.abs(p[p.length - 1]);
+    for (Pole pole : poles) {
+      double size = pole.value.norm();
+      for (int i = 0; i < pole.multiplicity; i++) {
+        for (int k = p.length - 1; k >= 0; k--) {
+          product[k] = product[k].multiply(pole.value.negate());
+          sizes[k] *= size;
+          if (k > 0) {
+            product[k] = product[k].add(product[k - 1]);
+            sizes[k] += sizes[k - 1];
+          }
+        }
+      }
+    }
+    for (int k = 0; k < p.length; k++) {
+      if (!(product[k].subtract(p[k]).norm() <= COEFFICIENT_ERROR * sizes[k])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** How much larger the residues are than the function, because of the poles near a pole. */
+  private static double cancellation(Pole pole, List<Pole> poles) {
+    double size = pole.value.norm();
+    double result = 1.0;
+    for (Pole other : poles) {
+      if (other != pole) {
+        double ratio = size / other.value.subtract(pole.value).norm();
+        result *= Math.pow(Math.max(1.0, ratio), other.multiplicity + pole.multiplicity - 1);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The coefficients <code>r[0]/(s-p)^m + r[1]/(s-p)^(m-1) + ...</code> of the principal part at a
+   * pole <code>p</code> with the multiplicity <code>m</code>.
+   *
+   * @param zeros the multiplicity of the pole at 0, which isn't one of the <code>poles</code>
+   */
+  private static Complex[] residue(double[] num, double lead, int zeros, Pole pole,
+      List<Pole> poles) {
+    int m = pole.multiplicity;
+    // the denominator without this pole, by the powers of s-p
+    Complex[] slope = new Complex[m];
+    Arrays.fill(slope, Complex.ZERO);
+    slope[0] = new Complex(lead);
+    multiply(slope, pole.value, zeros);
+    for (Pole other : poles) {
+      if (other != pole) {
+        multiply(slope, pole.value.subtract(other.value), other.multiplicity);
+      }
+    }
+    Complex[] result = new Complex[m];
+    double[] derivative = num;
+    double factorial = 1.0;
+    for (int k = 0; k < m; k++) {
+      Complex r = value(derivative, pole.value).divide(factorial);
+      for (int j = 1; j <= k; j++) {
+        r = r.subtract(slope[j].multiply(result[k - j]));
+      }
+      result[k] = r.divide(slope[0]);
+      derivative = derivative.length == 0 ? derivative : derivative(derivative);
+      factorial *= k + 1;
+    }
+    return result;
+  }
+
+  /** Multiply a truncated power series in <code>x</code> by <code>(a + x)^count</code>. */
+  private static void multiply(Complex[] series, Complex a, int count) {
+    for (int i = 0; i < count; i++) {
+      for (int k = series.length - 1; k >= 0; k--) {
+        series[k] = series[k].multiply(a);
+        if (k > 0) {
+          series[k] = series[k].add(series[k - 1]);
+        }
+      }
+    }
+  }
+
+  /** Append the transform of the principal part at a real pole or at a pair of conjugate poles. */
+  private static void appendResidue(IASTAppendable result, Complex[] residue, Pole pole, IExpr t) {
+    Complex p = pole.value;
+    double rate = Math.abs(p.getReal()) <= 1.0e-14 * p.norm() ? 0.0 : p.getReal();
+    IExpr exponential = rate == 0.0 ? F.C1 : F.Exp(F.Times(F.num(rate), t));
+    IExpr angle = F.Times(F.num(p.getImaginary()), t);
+    for (int k = 0; k < residue.length; k++) {
+      int power = residue.length - 1 - k;
+      Complex r = residue[k].divide(DoubleMath.factorial(power));
+      if (r.isZero()) {
+        continue;
+      }
+      IExpr factor = F.num(r.getReal());
+      if (!pole.isReal()) {
+        // a part which is only a rounding error of the other one is left out
+        double error = 4.0e-16 * r.norm();
+        IASTAppendable sum = F.PlusAlloc(2);
+        if (Math.abs(r.getReal()) > error) {
+          sum.append(F.Times(F.num(2 * r.getReal()), F.Cos(angle)));
+        }
+        if (Math.abs(r.getImaginary()) > error) {
+          sum.append(F.Times(F.num(-2 * r.getImaginary()), F.Sin(angle)));
+        }
+        factor = sum;
+      }
+      result.append(power == 0 ? F.Times(exponential, factor)
+          : F.Times(factor, F.Power(t, F.ZZ(power)), exponential));
+    }
+  }
+
+  /** Ascending machine-number coefficients, or <code>null</code> if there are other ones. */
+  private static double[] coefficients(IExpr polynomial, IExpr s, EvalEngine engine) {
+    IExpr[] descending = polynomialCoeffsDescending(polynomial, s, engine);
+    if (descending == null) {
+      return null;
+    }
+    double[] result = new double[descending.length];
+    for (int k = 0; k < result.length; k++) {
+      result[k] = descending[result.length - 1 - k].evalfNaN();
+      if (!Double.isFinite(result[k])) {
+        return null;
+      }
+    }
+    return result[result.length - 1] == 0.0 ? null : result;
   }
 
   /**

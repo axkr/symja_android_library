@@ -13,15 +13,12 @@ public class StandardDeviationRules {
    * <li>index 0 - number of equal rules in <code>RULES</code></li>
 	 * </ul>
 	 */
-  final public static int[] SIZES = { 1, 1 };
+  final public static int[] SIZES = { 1, 0 };
 
   final public static IAST RULES = List(
     IInit(StandardDeviation, SIZES),
     // StandardDeviation(NormalDistribution(0,1))=1
     ISet(StandardDeviation(NormalDistribution(C0,C1)),
-      C1, true),
-    // StandardDeviation(NormalDistribution(m_,s_)):=s
-    ISetDelayed(StandardDeviation(NormalDistribution(m_,s_)),
-      s)
+      C1, true)
   );
 }

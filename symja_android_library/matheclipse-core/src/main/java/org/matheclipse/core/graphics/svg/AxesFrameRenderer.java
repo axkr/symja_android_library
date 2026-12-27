@@ -38,7 +38,8 @@ public final class AxesFrameRenderer {
       xSpec = ((IAST) spec).arg1();
       ySpec = ((IAST) spec).arg2();
     }
-    String style = gridCss();
+    String style = gridCss(options.gridLinesStyle);
+    String styleY = gridCss(options.gridLinesStyleY);
     for (double v : gridPositions(xSpec, true)) {
       double x = viewport.mapX(v);
       if (Double.isFinite(x) && x >= viewport.plotX1 - 0.5 && x <= viewport.plotX2 + 0.5) {
@@ -52,7 +53,7 @@ public final class AxesFrameRenderer {
       if (Double.isFinite(y) && y >= viewport.plotY1 - 0.5 && y <= viewport.plotY2 + 0.5) {
         parent.with(tag("line").attr("x1", SvgRenderer2D.fmt(viewport.plotX1))
             .attr("y1", SvgRenderer2D.fmt(y)).attr("x2", SvgRenderer2D.fmt(viewport.plotX2))
-            .attr("y2", SvgRenderer2D.fmt(y)).attr("style", style));
+            .attr("y2", SvgRenderer2D.fmt(y)).attr("style", styleY));
       }
     }
   }
@@ -102,8 +103,7 @@ public final class AxesFrameRenderer {
     return out;
   }
 
-  private String gridCss() {
-    Style2D s = options.gridLinesStyle;
+  private static String gridCss(Style2D s) {
     StringBuilder sb = new StringBuilder();
     sb.append("stroke:").append(ColorUtil.css(s.strokeColor)).append(";stroke-width:")
         .append(SvgRenderer2D.fmt(s.strokeWidth)).append("px");

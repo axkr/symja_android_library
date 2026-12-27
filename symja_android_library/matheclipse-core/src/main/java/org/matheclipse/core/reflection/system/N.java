@@ -883,9 +883,11 @@ public final class N extends AbstractCoreFunctionEvaluator {
     }
     final IAST ast = (IAST) expr;
     // the attributes of a symbol head; a call like Derivative(2)[f][x] has none, its
-    // arguments become numbers even if Derivative holds its own ones
-    final int attributes =
-        ast.head().isSymbol() ? ((ISymbol) ast.head()).getAttributes() : ISymbol.NOATTRIBUTE;
+    // arguments become numbers even if Derivative holds its own ones. And, Or hold their arguments
+    // only to stop at the first one which decides the value: they are evaluated already
+    final int attributes = ast.head().isSymbol() && !ast.isAnd() && !ast.isOr()
+        ? ((ISymbol) ast.head()).getAttributes()
+        : ISymbol.NOATTRIBUTE;
     IASTMutable inner = null;
     if (ast.head().isAST()) {
       // the head of a curried call: g(1/2)[1/3] is g(0.5)[0.333...]; the head keeps its own

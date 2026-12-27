@@ -268,8 +268,9 @@ public class DistributionTest extends ExprEvaluatorTestCase {
             + "2/(n+k^2),1/2,n/2)))");
     check("CDF(WeibullDistribution(n, m),k)", //
         "Piecewise({{1-1/E^(k/m)^n,k>0}},0)");
+    // 4 is no probability
     check("CDF(BernoulliDistribution(4),k)", //
-        "Piecewise({{0,k<0},{-3,0<=k&&k<1}},1)");
+        "CDF(BernoulliDistribution(4),k)");
 
     check("CDF(DiscreteUniformDistribution({1, 5}), 3)", //
         "3/5");
@@ -942,7 +943,7 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     // no value for a negative number of trials
     check("{PDF(BinomialDistribution(-2,1),-2),PDF(BinomialDistribution(-2,0),0),"
         + "PDF(BinomialDistribution(0,1),0),PDF(BinomialDistribution(0,0),0)}", //
-        "{0,0,1,1}");
+        "{PDF(BinomialDistribution(-2,1),-2),PDF(BinomialDistribution(-2,0),0),1,1}");
     check("PDF(BinomialDistribution(2,1/2),1)", //
         "1/2");
   }
@@ -1644,8 +1645,8 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("Skewness(MultivariateTDistribution({1,2},{{2,1},{1,3}},nu))", //
         "Piecewise({{{0,0},nu>3}},Indeterminate)");
     // the location is no vector
-    check("Kurtosis(MultivariateTDistribution(m,{{2,1},{1,3}},nu))", //
-        "Kurtosis(MultivariateTDistribution(m,{{2,1},{1,3}},nu))");
+    check("Kurtosis(MultivariateTDistribution(m,{{2,1},{1,3}},nu)) // InputForm", //
+        "Kurtosis(MultivariateTDistribution(m,{{2,1}, {1,3}},nu))");
   }
 
   @Test

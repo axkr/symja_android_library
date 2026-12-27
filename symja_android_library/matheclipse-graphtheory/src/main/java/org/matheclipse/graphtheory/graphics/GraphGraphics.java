@@ -1133,6 +1133,23 @@ final public class GraphGraphics {
     nodes.addAll(path);
   }
 
+  /** A (nested) list of styles as one directive: a list would keep its styles to itself. */
+  private static IExpr asDirective(IExpr style) {
+    if (!style.isList()) {
+      return style;
+    }
+    final IASTAppendable directive = F.ast(S.Directive, style.argSize());
+    for (IExpr part : (IAST) style) {
+      final IExpr inner = asDirective(part);
+      if (inner.isAST(S.Directive)) {
+        directive.appendArgs((IAST) inner);
+      } else {
+        directive.append(inner);
+      }
+    }
+    return directive;
+  }
+
   private void parseOptions() {
     // a named style first, so the graph's own options can still change a part of it
     applyGraphStyle(getOption(S.GraphStyle));
@@ -1146,7 +1163,7 @@ final public class GraphGraphics {
           this.vertexStyle = common;
         }
       } else {
-        this.vertexStyle = vs;
+        this.vertexStyle = asDirective(vs);
       }
     }
 
@@ -1159,7 +1176,7 @@ final public class GraphGraphics {
           this.edgeStyle = common;
         }
       } else {
-        this.edgeStyle = es;
+        this.edgeStyle = asDirective(es);
       }
     }
 

@@ -174,6 +174,8 @@ public class ContourPlot extends ListPlot {
         DensityPlot.valueRange(GraphicsOptions.optionValue(originalAST, S.PlotRange, S.Automatic));
     RegionFunctionFilter valueRegion = clipRange == null ? region
         : RegionFunctionFilter.withValueWindow(region, 2, clipRange[0], clipRange[1], engine);
+    final boolean automaticRange =
+        GraphicsOptions.optionValue(originalAST, S.PlotRange, S.Automatic) == S.Automatic;
     IExpr boundaryStyle = GraphicsOptions.optionValue(originalAST, S.BoundaryStyle, S.Automatic);
 
     // f(x, y) with a value of {u v, u + v} is two functions, which only its value can say. A single
@@ -223,7 +225,7 @@ public class ContourPlot extends ListPlot {
             numberOfContours, explicitLevels,
             style, listShading, colorFunctionScaling, colorFunctionOpt, engine, true, labelled,
             contourLines, contourLabels, func.isAST(S.Equal, 3) ? region : valueRegion,
-            boundaryStyle, valueRange);
+            boundaryStyle, valueRange, automaticRange);
         count++;
       }
     } else {
@@ -232,7 +234,8 @@ public class ContourPlot extends ListPlot {
       generateContours(primitives, functionArg, xRange, yRange, xVar, yVar, cells, middle,
           numberOfContours, explicitLevels, contourStyle, contourShading, colorFunctionScaling, colorFunctionOpt,
           engine, false, labelled, contourLines, contourLabels,
-          functionArg.isAST(S.Equal, 3) ? region : valueRegion, boundaryStyle, valueRange);
+          functionArg.isAST(S.Equal, 3) ? region : valueRegion, boundaryStyle, valueRange,
+          automaticRange);
     }
 
     // the contours share one table of points; the mesh, which is not traced from the data, is
@@ -569,7 +572,7 @@ public class ContourPlot extends ListPlot {
       IExpr contourStyle, IExpr contourShading, boolean colorFunctionScaling,
       IExpr colorFunctionOpt, EvalEngine engine, boolean isMulti, boolean labelled,
       boolean contourLines, boolean contourLabels, RegionFunctionFilter region, IExpr boundaryStyle,
-      double[] valueRange) {
+      double[] valueRange, boolean automaticRange) {
     // an equation is not shaded unless the shading is specified
     final boolean shaded = isShaded(function, contourShading);
     boolean isEquation = false;
@@ -634,6 +637,21 @@ public class ContourPlot extends ListPlot {
 
     if (minZ == Double.MAX_VALUE)
       return;
+    if (automaticRange && !isEquation && explicitLevels == null) {
+      // a steep part of the function neither stretches the levels nor gets contours of its own
+      final double[] values = new double[gridX * gridY];
+      int n = 0;
+      for (int i = 0; i < gridX; i++) {
+        for (int j = 0; j < gridY; j++) {
+          if (inside[i][j]) {
+            values[n++] = zGrid[i][j];
+          }
+        }
+      }
+      final double[] range = ListContourPlot.automaticRange(java.util.Arrays.copyOf(values, n));
+      minZ = Double.isNaN(range[0]) ? minZ : range[0];
+      maxZ = Double.isNaN(range[1]) ? maxZ : range[1];
+    }
     if (shaded && !isEquation) {
       valueRange[0] = Math.min(valueRange[0], minZ);
       valueRange[1] = Math.max(valueRange[1], maxZ);

@@ -841,6 +841,8 @@ public class Errors {
       "nmtx", "The first two levels of `1` cannot be transposed.", //
       "newdims", "Level rearrangement `1` does not specify destination for level `2`.", //
       "njnum", "The Jacobian is not a matrix of numbers at `1` = `2`.", //
+      "nnegprm", "Parameter `1` at position `2` in `3` is expected to be non-negative.", //
+      "intprm", "Parameter `1` at position `2` in `3` is expected to be an integer.", //
       "nnintprm",
       "Parameter `1` at position `2` in `3` is expected to be a non-negative integer.", //
       "nnum", "The function value `1` is not a number at `2` = `3`.", //
@@ -1083,7 +1085,7 @@ public class Errors {
       "invrt", "`1` is not equal to a root of `2`.", //
       "trsp", "Nonpolynomial root specification `1` is not a list with two elements.", //
       "ratnz",
-      "Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.", //
+      "`1` was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.", //
       "rbase", "Base `1` is not a real number greater than 1.", //
       "rank", "The rank `1` is not an integer between `2` and  `3`.", //
       "rankl", "The list `1` of dimensions `3` must have length `2`.", //

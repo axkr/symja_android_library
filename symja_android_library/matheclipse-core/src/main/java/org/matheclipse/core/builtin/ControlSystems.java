@@ -69,6 +69,8 @@ public class ControlSystems {
       S.SystemsModelParallelConnect.setEvaluator(new Connect(PARALLEL));
       S.SystemsModelFeedbackConnect.setEvaluator(new Connect(FEEDBACK));
       S.SystemsModelSimplify.setEvaluator(new SystemsModelSimplify());
+      NonlinearStateSpace.initialize();
+      PIDTuning.initialize();
     }
   }
 
@@ -367,6 +369,12 @@ public class ControlSystems {
         Model model = Model.of(ast.head(), engine);
         return model == null || !ast.isAST1() ? F.NIL : model.valueAt(ast.arg1(), engine);
       }
+      if (NonlinearStateSpace.isModel(ast.arg1())) {
+        IExpr linear = engine.evaluate(F.unaryAST1(S.StateSpaceModel, ast.arg1()));
+        return linear.isAST(S.StateSpaceModel) && !NonlinearStateSpace.isModel(linear.first())
+            ? ast.setAtCopy(1, linear)
+            : F.NIL;
+      }
       StateSpace ss = StateSpace.of(ast.arg1());
       if (ss != null) {
         IExpr var = ast.argSize() >= 2 && !ast.arg2().isRuleAST() ? ast.arg2()
@@ -472,6 +480,33 @@ public class ControlSystems {
     }
   }
 
+  /**
+   * The matrices <code>{a, b, c, d, e}</code> of a <code>StateSpaceModel</code>, with
+   * <code>null</code> for <code>e</code> if it is the identity.
+   *
+   * @return <code>null</code> if <code>expr</code> isn't such a model
+   */
+  static IAST[] matrices(IExpr expr) {
+    final StateSpace ss = StateSpace.of(expr);
+    return ss == null ? null : new IAST[] {ss.a, ss.b, ss.c, ss.d, ss.e};
+  }
+
+  /**
+   * The ascending coefficients of the numerator and the denominator and the delay
+   * <code>{tau}</code> of a model with one input and one output.
+   *
+   * @return <code>null</code> if <code>expr</code> isn't such a model or has other values than
+   *         numbers
+   */
+  static double[][] numericElement(IExpr expr, EvalEngine engine) {
+    java.util.List<NumericElement> elements = new java.util.ArrayList<>();
+    if (!addElements(expr, elements, engine) || elements.size() != 1) {
+      return null;
+    }
+    NumericElement element = elements.get(0);
+    return new double[][] {element.num, element.den, {element.tau}};
+  }
+
   /** Whether a model has a <code>SamplingPeriod</code> other than <code>None</code>. */
   static boolean isDiscrete(IAST model) {
     for (int i = 2; i < model.size(); i++) {
@@ -548,7 +583,8 @@ public class ControlSystems {
     IASTAppendable template = F.ast(S.TransferFunctionModel);
     template.append(F.CEmptyList);
     template.append(var);
-    template.appendArgs(2, ssm.size(), i -> ssm.get(i));
+    // the variables with their operating values, which may stand before the options, are dropped
+    template.appendArgs(ssm.rest().select(IExpr::isRuleAST));
     IAST nums = ((IAST) g).map(row -> ((IAST) row)
         .map(e -> engine.evaluate(F.Expand(F.Cancel(F.Together(F.Times(e, det)))))));
     if (nums.forAll(row -> ((IAST) row).forAll(e -> e.isPolynomial(var)))) {
@@ -597,7 +633,7 @@ public class ControlSystems {
     IASTAppendable result = F.ast(S.TransferFunctionModel);
     result.append(F.list(nums, denominator));
     result.append(var);
-    result.appendArgs(2, ssm.size(), i -> ssm.get(i));
+    result.appendArgs(ssm.rest().select(IExpr::isRuleAST));
     return result;
   }
 
@@ -752,7 +788,10 @@ public class ControlSystems {
    * <code>StateSpaceModel({a, b, c, d})</code> - the model <code>x' = a.x + b.u</code>,
    * <code>y = c.x + d.u</code>; <code>StateSpaceModel({a, b, c, d, e})</code> - the descriptor
    * model <code>e.x' = a.x + b.u</code>; <code>StateSpaceModel(tfm)</code> - the realization of a
-   * transfer-function model. A model applied to an argument is <code>Missing()</code>.
+   * transfer-function model; <code>StateSpaceModel(model)</code> - the linear approximation of a
+   * <code>NonlinearStateSpaceModel</code> or an <code>AffineStateSpaceModel</code> at the operating
+   * values of its variables; <code>StateSpaceModel(equations, states, inputs, outputs, t)</code> -
+   * the one of differential equations. A model applied to an argument is <code>Missing()</code>.
    */
   private static final class StateSpaceModel extends AbstractFunctionEvaluator {
     @Override
@@ -764,6 +803,9 @@ public class ControlSystems {
       if (arg1.isAST(S.TransferFunctionModel)) {
         Model model = Model.of(arg1, engine);
         return model == null ? F.NIL : realization(model, engine);
+      }
+      if (ast.isAST1() && NonlinearStateSpace.isModel(arg1) || NonlinearStateSpace.isEquations(ast)) {
+        return NonlinearStateSpace.linearized(ast, engine);
       }
       return F.NIL;
     }
@@ -935,12 +977,18 @@ public class ControlSystems {
    * <code>{InterpolatingFunction(...)(t), ...}</code> where no closed form is found. <code>u</code>
    * is one input or a list with one per model input; the system starts at rest.
    * <code>OutputResponse(model, {u0, u1, ...})</code> is the list of the outputs of a sampled model
-   * for the samples of its input, with several inputs for a list of their samples.
+   * for the samples of its input, with several inputs for a list of their samples. The equations of
+   * a <code>NonlinearStateSpaceModel</code> and an <code>AffineStateSpaceModel</code> are solved
+   * numerically. <code>{model, x0}</code> is a state-space model with the states <code>x0</code> at
+   * the start.
    */
   private static final class OutputResponse extends AbstractFunctionEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr system = ast.arg1();
+      if (NonlinearStateSpace.isModel(system) || system.isList2()) {
+        return NonlinearStateSpace.outputResponse(ast, engine);
+      }
       if (ast.isAST2() && ast.arg2().isList()) {
         final IAST inputs = sampledInputs(ast.arg2());
         final IExpr outputs = inputs.isPresent() ? stateOutputs(system, inputs, engine) : F.NIL;

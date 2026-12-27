@@ -467,11 +467,19 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
         drawn[1] = uncut[1].clone();
       }
     }
+    final IExpr axesOrigin = GraphicsOptions.optionValue(originalAST, S.AxesOrigin, F.NIL);
+    // with a number for the AxesOrigin the range is the one of the data and the origin
+    final double originX = axesOrigin.isList2() ? axesOrigin.first().evalfNaN() : Double.NaN;
+    final double originY = axesOrigin.isList2() ? axesOrigin.second().evalfNaN() : Double.NaN;
+    final boolean withX = !log[0] && Double.isFinite(originX);
+    final boolean withY = !log[1] && Double.isFinite(originY);
     // a logarithmic axis keeps the drawn range, which never reaches 0
-    IAST xAutomatic = log[0] ? F.list(F.num(drawn[0][0]), F.num(drawn[0][1]))
+    IAST xAutomatic = withX || log[0]
+        ? F.list(F.num(withX ? Math.min(originX, drawn[0][0]) : drawn[0][0]), F.num(drawn[0][1]))
         : valueData ? F.list(F.num(Math.min(0.0, drawn[0][0])), F.num(drawn[0][1]))
             : listAxisRange(drawn[0][0], drawn[0][1], 1.0 / 6.0, 1.0 / 48.0);
-    IAST yAutomatic = log[1] ? F.list(F.num(drawn[1][0]), F.num(drawn[1][1]))
+    IAST yAutomatic = withY || log[1]
+        ? F.list(F.num(withY ? Math.min(originY, drawn[1][0]) : drawn[1][0]), F.num(drawn[1][1]))
         : listAxisRange(drawn[1][0], drawn[1][1], 0.5, 1.0 / 18.0);
     IExpr xRange = xSpec;
     if (xSpec == S.All) {
@@ -496,13 +504,12 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
       }
     }
     // an automatic range reaches to an AxesOrigin outside it, so that the axes cross in the picture
-    IExpr axesOrigin = GraphicsOptions.optionValue(originalAST, S.AxesOrigin, F.NIL);
     if (axesOrigin.isList2()) {
       if (xSpec == S.Automatic || full) {
-        xRange = reaching(xRange, axesOrigin.first().evalfNaN());
+        xRange = reaching(xRange, originX);
       }
       if (ySpec == S.Automatic || full) {
-        yRange = reaching(yRange, axesOrigin.second().evalfNaN());
+        yRange = reaching(yRange, originY);
       }
     }
     return withPlotRange(graphics, originalAST, xRange,
@@ -625,7 +632,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
   }
 
   /** Whether an axis scaling leaves the coordinates as they are. */
-  private static boolean isLinearScale(String scale) {
+  protected static boolean isLinearScale(String scale) {
     return scale == null || scale.isEmpty() || scale.equals("Linear") || scale.equals("None")
         || scale.equals("Automatic") || scale.equals("Identity");
   }
@@ -1232,6 +1239,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
           }
         }
         final int styleEnd = graphicsPrimitives.size();
+        setMeshRange(graphicsOptions, pointList);
 
         // a line of a single point has the point twice
         IASTAppendable pointPrimitives = F.ListAlloc(F.allocAtMost(pointList.size() - start + 1L));
@@ -1301,6 +1309,24 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     }
   }
 
+  /** The range of x of all points of a curve, which <code>Mesh -&gt; n</code> divides evenly. */
+  private static void setMeshRange(GraphicsOptions graphicsOptions, IAST pointList) {
+    double min = Double.POSITIVE_INFINITY;
+    double max = Double.NEGATIVE_INFINITY;
+    if (graphicsOptions.hasEvenMesh() && isLinearScale(graphicsOptions.xScale())
+        && isLinearScale(graphicsOptions.yScale())) {
+      for (IExpr arg : pointList) {
+        final IAST point = getPoint2D(arg);
+        if (point.isPresent() && !isNonReal(point.arg1(), point.arg2())) {
+          final double x = point.arg1().evalfNaN();
+          min = Math.min(min, x);
+          max = Math.max(max, x);
+        }
+      }
+    }
+    graphicsOptions.setMeshRange(min, max);
+  }
+
   /**
    * Append the points as one primitive; a point of joined data next to a gap, with no neighbour to
    * be joined to, isn't drawn.
@@ -1359,6 +1385,9 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
 
     double startX = useDataRange ? drMin : 1.0;
     double endX = useDataRange ? drMax : (double) pointList.argSize();
+    final boolean linear =
+        isLinearScale(graphicsOptions.xScale()) && isLinearScale(graphicsOptions.yScale());
+    graphicsOptions.setMeshRange(linear ? startX : Double.NaN, endX);
 
     xBoundingBox(boundingbox, xFunction.apply(F.num(startX)), engine);
     xBoundingBox(boundingbox, xFunction.apply(F.num(endX)), engine);

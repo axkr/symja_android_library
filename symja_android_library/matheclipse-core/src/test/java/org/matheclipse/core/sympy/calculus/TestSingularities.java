@@ -69,8 +69,7 @@ public class TestSingularities extends ExprEvaluatorTestCase {
     // assert is_increasing(x**2 + y, Interval(1, oo), x)
     assertEquals("True", increasing("x^2 + y", "x>=1"));
     // assert is_increasing(-x**2*a, Interval(1, oo), x)
-    // TODO Reduce(x>=1 && a<0 && a*x>0, x, Reals) isn't solved for x, therefore undecided
-    assertEquals("NIL", increasing("-x^2*a", "x>=1 && a<0"));
+    assertEquals("True", increasing("-x^2*a", "x>=1 && a<0"));
     // assert is_increasing(1)
     assertEquals("True", increasing("1", "True"));
     assertEquals("True", increasing("E^x", "True"));

@@ -43,6 +43,7 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.polynomials.PolynomialHomogenization;
@@ -5743,16 +5744,214 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (result.isPresent()) {
       return result;
     }
+    if (ast.isAST1() && !ast.arg1().isList() && hasInexactBounds(ast.arg1())) {
+      // without variables: the statement is reduced for its symbols
+      final IAST symbols = new VariablesSet(ast.arg1()).getVarList();
+      if (symbols.argSize() > 1) {
+        final IAST call = F.binaryAST2(S.Reduce, ast.arg1(), symbols);
+        return evaluate(call, 2, options, engine, call);
+      }
+    }
+    final boolean exactFirst = ast.argSize() >= 2 && ast.arg2().isList()
+        && ast.arg2().argSize() >= 2 && !ast.arg1().isFree(x -> isOrderRelation(x), true);
+    if (exactFirst) {
+      // the bounds of several variables depend on each other: exact ones don't differ by rounding
+      // errors
+      result = reduceRationalized(ast, argSize, options, engine);
+      if (result.isPresent()) {
+        return result;
+      }
+    }
     result = evaluateReduce(ast, argSize, options, engine, originalAST);
+    if (!exactFirst && ast.argSize() >= 2
+        && (result.isNIL() || (hasInexactBounds(ast.arg1())
+            && !isSolvedFor(result, ast.arg2().makeList())))) {
+      result = reduceRationalized(ast, argSize, options, engine).orElse(result);
+    }
+    if (result.isNIL() && argSize >= 3 && ast.arg3() == S.Reals) {
+      result = isolateLastVariable(ast, engine);
+    }
     if (result.isPresent() && !result.isFree(S.NotElement, true)) {
       result = decideMemberships(result, ast, engine);
     }
     if (tidy && result.isPresent()) {
       // the families of the factors of a periodic equation as one family
-      return withoutImpliedBounds(mergePeriodicFamilies(SolveUtils.tidyRelations(result), engine),
+      return withoutImpliedBounds(
+          pointCells(mergePeriodicFamilies(SolveUtils.tidyRelations(result), engine), engine),
           engine);
     }
     return result;
+  }
+
+  /** The time for the exact statement of one with machine numbers, which has another way on. */
+  private static final long MAX_RATIONALIZED_MILLIS = 5000L;
+
+  /**
+   * Reduce a statement of polynomial relations with machine numbers for the fractions they stand
+   * for: <code>0.5&gt;x&gt;0&amp;&amp;y&gt;x</code> is <code>0&lt;x&lt;0.5&amp;&amp;y&gt;x</code>.
+   * Over the integers the result stays exact.
+   *
+   * @return {@link F#NIL} if the statement has no machine numbers or the exact one isn't reduced
+   */
+  private @AllowNIL IExpr reduceRationalized(IAST ast, final int argSize, final IExpr[] options,
+      final EvalEngine engine) {
+    if (!hasInexactBounds(ast.arg1())) {
+      return F.NIL;
+    }
+    final IExpr exact = Solve.rationalizeMachineNumbers(ast.arg1(), engine);
+    if (!exact.isFree(x -> x.isInexactNumber(), true)) {
+      return F.NIL;
+    }
+    final IAST call = ast.setAtCopy(1, exact);
+    final IExpr reduced = TimeLimits.callOrNil(engine,
+        () -> engine.withQuietMode(() -> evaluate(call, argSize, options, engine, call)),
+        MachineProfile.millis(MAX_RATIONALIZED_MILLIS));
+    if (reduced.isNIL() || !reduced.isFree(S.Reduce, true)
+        || (ast.arg2().isList() && !isSolvedFor(reduced, (IAST) ast.arg2()))) {
+      return F.NIL;
+    }
+    if (argSize >= 3 && (ast.arg3() == S.Integers || ast.arg3() == S.Primes)) {
+      return reduced;
+    }
+    // the bound 0 stays exact
+    final long precision = inexactPrecision(ast.arg1());
+    final IExpr inexact =
+        precision > 0 ? engine.evaluate(F.N(reduced, F.ZZ(precision))) : engine.evalN(reduced);
+    final IExpr numeric = engine.evaluate(
+        F.subst(inexact, x -> x.isInexactNumber() && x.isZero() ? F.C0 : F.NIL));
+    if (!numeric.equals(reduced)) {
+      // `1` was unable to solve the system with inexact coefficients. The answer was obtained by
+      // solving a corresponding exact system and numericizing the result.
+      Errors.printMessage(S.Reduce, "ratnz", F.list(S.Reduce), engine);
+    }
+    return numeric;
+  }
+
+  /** Whether the expression consists of polynomial relations with inexact real numbers. */
+  private static boolean hasInexactBounds(IExpr expr) {
+    return !expr.isFree(x -> x.isInexactNumber(), true)
+        && expr.isFree(x -> x.isInexactNumber() && !x.isReal(), true)
+        && isPolynomialStatement(expr);
+  }
+
+  /** The least precision of the inexact numbers, or <code>0</code> if one is a machine number. */
+  private static long inexactPrecision(IExpr expr) {
+    final long[] precision = {Long.MAX_VALUE};
+    expr.has(x -> {
+      if (x.isInexactNumber()) {
+        precision[0] = Math.min(precision[0],
+            x.isMachineNumber() ? 0L : ((INum) x).precision());
+      }
+      return false;
+    }, true);
+    return precision[0] == Long.MAX_VALUE ? 0L : precision[0];
+  }
+
+  /**
+   * An inequality which is linear in the last variable with a number as the coefficient, solved
+   * for that variable: <code>Sin(u)&gt;v/2</code> is <code>v&lt;2*Sin(u)</code>. The rest has to
+   * be real for all real values of the other variables.
+   */
+  private static @AllowNIL IExpr isolateLastVariable(IAST ast, EvalEngine engine) {
+    final IExpr relation = ast.arg1();
+    if (!relation.isAST2() || !isOrderRelation(relation.head()) || !ast.arg2().isList()
+        || ast.arg2().argSize() < 2 || !((IAST) ast.arg2()).forAll(IExpr::isSymbol)) {
+      return F.NIL;
+    }
+    final IAST variables = (IAST) ast.arg2();
+    final IExpr v = variables.last();
+    final IExpr difference =
+        engine.evaluate(F.Expand(F.Subtract(relation.first(), relation.second())));
+    final IExpr coefficient = engine.evaluate(F.Coefficient(difference, v));
+    final IExpr rest = engine.evaluate(F.Expand(F.Subtract(difference, F.Times(coefficient, v))));
+    if (!coefficient.isReal() || coefficient.isZero() || !rest.isFree(v)
+        || !isRealOnReals(rest, variables)) {
+      return F.NIL;
+    }
+    final IExpr bound = engine.evaluate(F.Divide(F.Negate(rest), coefficient));
+    IExpr head = relation.head();
+    if (coefficient.isNegative()) {
+      head = head == S.Less ? S.Greater
+          : head == S.LessEqual ? S.GreaterEqual : head == S.Greater ? S.Less : S.LessEqual;
+    }
+    return F.binaryAST2(head, v, bound);
+  }
+
+  /** Whether the expression is built from functions with real values at all real arguments. */
+  private static boolean isRealOnReals(IExpr expr, IAST variables) {
+    if (expr.isReal() || variables.contains(expr) || expr.isRealConstant()) {
+      return true;
+    }
+    if (expr.isPlus() || expr.isTimes() || expr.isAST(S.Sin, 2) || expr.isAST(S.Cos, 2)
+        || expr.isAST(S.Sinh, 2) || expr.isAST(S.Cosh, 2) || expr.isAST(S.Tanh, 2)
+        || expr.isAST(S.ArcTan, 2) || expr.isAST(S.Abs, 2)) {
+      return ((IAST) expr).forAll(x -> isRealOnReals(x, variables));
+    }
+    return expr.isPower() && (expr.base() == S.E && isRealOnReals(expr.exponent(), variables)
+        || expr.exponent().isInteger() && expr.exponent().isPositive()
+            && isRealOnReals(expr.base(), variables));
+  }
+
+  /**
+   * The result without conjunctions whose numeric bounds of a variable contradict each other, and
+   * with <code>y==a</code> for <code>y&gt;=a&amp;&amp;y&lt;=a</code>.
+   */
+  private static IExpr pointCells(IExpr result, EvalEngine engine) {
+    if (result.isOr()) {
+      final IExpr cells = ((IAST) result).map(x -> pointCells(x, engine), 1);
+      return cells.equals(result) ? result : engine.evaluate(cells);
+    }
+    if (!result.isAnd()) {
+      return result;
+    }
+    IAST conjunction = ((IAST) result).map(x -> pointCells(x, engine), 1);
+    if (conjunction.exists(IExpr::isFalse)) {
+      return S.False;
+    }
+    for (int i = 1; i <= conjunction.argSize(); i++) {
+      final IExpr lower = conjunction.get(i);
+      if (!isNumericBound(lower)
+          || !(lower.head() == S.Greater || lower.head() == S.GreaterEqual)) {
+        continue;
+      }
+      for (int j = 1; j <= conjunction.argSize(); j++) {
+        final IExpr upper = conjunction.get(j);
+        if (!isNumericBound(upper) || !upper.first().equals(lower.first())
+            || !(upper.head() == S.Less || upper.head() == S.LessEqual)) {
+          continue;
+        }
+        if (engine.evaluate(F.Expand(F.Subtract(lower.second(), upper.second()))).isZero()) {
+          if (lower.head() == S.Greater || upper.head() == S.Less) {
+            return S.False;
+          }
+          final IExpr value = lower.second().leafCount() <= upper.second().leafCount()
+              ? lower.second()
+              : upper.second();
+          conjunction = conjunction.setAtCopy(i, F.Equal(lower.first(), value)).removeAtCopy(j);
+          return pointCells(conjunction.oneIdentity1(), engine);
+        }
+        if (engine.evalTrue(F.Greater(lower.second(), upper.second()))) {
+          return S.False;
+        }
+      }
+    }
+    return conjunction.oneIdentity1();
+  }
+
+  private static boolean isPolynomialStatement(IExpr expr) {
+    if (expr.isTrue() || expr.isFalse()) {
+      return true;
+    }
+    if (expr.isAnd() || expr.isOr() || expr.isNot() || expr.isList()) {
+      return ((IAST) expr).forAll(Reduce::isPolynomialStatement);
+    }
+    if (!expr.isAST() || expr.argSize() < 2 || !(isOrderRelation(expr.head())
+        || expr.head() == S.Equal || expr.head() == S.Unequal || expr.head() == S.Inequality)) {
+      return false;
+    }
+    final IAST symbols = new VariablesSet(expr).getVarList();
+    return ((IAST) expr)
+        .forAll(x -> isOrderRelation(x) || x == S.Equal || x.isPolynomial(symbols));
   }
 
   /**
@@ -6138,7 +6337,7 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       }
     }
     boolean decomposed = false;
-    if (result.isNIL() && ast.arg2().isList() && (twoRealVariables
+    if (result.isNIL() && ast.argSize() >= 2 && ast.arg2().isList() && (twoRealVariables
         || (ast.isAST3() && ast.arg3() == S.Reals))) {
       // any number of real variables, of any degree
       result = CylindricalAlgebraicDecomposition.reduce(ast.arg1(), (IAST) ast.arg2(), engine);

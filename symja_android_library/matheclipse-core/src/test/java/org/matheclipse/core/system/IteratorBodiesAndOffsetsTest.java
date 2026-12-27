@@ -140,7 +140,7 @@ public class IteratorBodiesAndOffsetsTest extends ExprEvaluatorTestCase {
     check("Cancel((1+1/x)*x*(x+2)/(x+1))", //
         "2+x");
     check("Cancel((1+1/x)*(1+x))", //
-        "(1+1/x)*(1+x)");
+        "(1+x)^2/x");
   }
 
   @Test

@@ -151,6 +151,7 @@ public class Plot extends ListPlot {
             graphicsOptions.setPlotLegends(GraphicsOptions.groupedLegend(
                 graphicsOptions.plotLegends(), graphicsOptions.curveGroups()));
 
+            graphicsOptions.setEvenMesh(true);
             // simulate ListPlot data
             GraphicsOptions listPlotOptions = graphicsOptions.copy();
             // a function's curve is drawn fully opaque unless its style says otherwise

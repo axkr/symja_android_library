@@ -863,7 +863,7 @@ public final class ClosedFormDistributions {
   static Formulas extremeValue() {
     return new Formulas(0, 2).parameters(withDefaults(F.C0, F.C1)).fullForm(ast -> ast.isAST0()
         ? F.binaryAST2(S.ExtremeValueDistribution, F.C0, F.C1)
-        : F.NIL).assumptions("#2>0")
+        : F.NIL).assumptions("Element(#1,Reals)&&#2>0")
         .pdf("E^(-(x-#1)/#2-E^(-(x-#1)/#2))/#2").cdf("E^(-E^(-(x-#1)/#2))")
         .quantile(quantile("#1-#2*Log(-Log(x))", "-Infinity", "Infinity"))
         .mean("#1+#2*EulerGamma").median("#1-#2*Log(Log(2))").variance("Pi^2*#2^2/6")
@@ -1004,7 +1004,8 @@ public final class ClosedFormDistributions {
     String g = "Sqrt(#1^2-#2^2)";
     String z = "(#3*" + g + ")";
     String k = "BesselK(2," + z + ")/BesselK(1," + z + ")";
-    return new Formulas(4, 4).assumptions("#1>Abs(#2)&&#3>0")
+    return new Formulas(4, 4)
+        .assumptions("#1>0&&Element(#2,Reals)&&-#1<#2<#1&&#3>0&&Element(#4,Reals)")
         .pdf(g + "*E^(#2*(x-#4)-#1*Sqrt(#3^2+(x-#4)^2))/(2*#1*#3*BesselK(1," + z + "))")
         .mean("#4+#3*#2*" + k + "/" + g)
         .variance("#3*" + k + "/" + g + "+#2^2*#3^2/(" + g + ")^2*(BesselK(3," + z

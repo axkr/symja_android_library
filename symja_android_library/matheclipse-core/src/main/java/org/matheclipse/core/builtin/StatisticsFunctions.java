@@ -580,6 +580,9 @@ public class StatisticsFunctions {
             IAST dist = (IAST) ast.arg1();
             ICDF evaluator = dist.headInstanceOf(ICDF.class);
             if (evaluator != null) {
+              if (hasInvalidParameters(dist, engine)) {
+                return F.NIL;
+              }
               IExpr xArg = F.NIL;
               if (ast.isAST2()) {
                 xArg = ast.arg2();
@@ -783,6 +786,9 @@ public class StatisticsFunctions {
             }
             ICDF evaluator = dist.headInstanceOf(ICDF.class);
             if (evaluator != null) {
+              if (hasInvalidParameters(dist, engine)) {
+                return F.NIL;
+              }
               IExpr xArg = F.NIL;
               if (ast.isAST2()) {
                 xArg = ast.arg2();
@@ -2235,6 +2241,9 @@ public class StatisticsFunctions {
             // Expectation(Boole(pred), x \[Distributed] dist) == Probability(pred, ...)
             return F.Probability(xExpr.first(), arg2);
           }
+          if (distribution.isDistribution() && hasInvalidParameters(distribution, engine)) {
+            return F.NIL;
+          }
           if (distribution.isAST(S.ProbabilityDistribution)) {
             IExpr result = StatisticsDerivedDistributions.ProbabilityDistribution
                 .expectation((IAST) distribution, xExpr, x, engine);
@@ -3393,6 +3402,9 @@ public class StatisticsFunctions {
         if (TransformedDistributionMoments.isTransformed(dist)) {
           return standardizedMoment(dist, 4, engine);
         }
+        if (hasInvalidParameters(dist, engine)) {
+          return F.NIL;
+        }
         if (dist.head().isSymbol()) {
           ISymbol head = (ISymbol) dist.head();
           if (dist.head().isSymbol()) {
@@ -3601,6 +3613,9 @@ public class StatisticsFunctions {
         }
 
         if (arg1.isDistribution()) {
+          if (hasInvalidParameters(arg1, engine)) {
+            return F.NIL;
+          }
           return getDistribution(arg1).mean((IAST) arg1);
         }
         if (arg1.isAST(S.TransformedDistribution, 3)) {
@@ -3659,6 +3674,86 @@ public class StatisticsFunctions {
   }
 
   /**
+   * Whether the parameters of the distribution <code>dist</code> are known to be invalid, like
+   * the scale <code>-1</code> of <code>GumbelDistribution(0,-1)</code>; then a message is printed.
+   * The formulas of a distribution have values for such parameters, too.
+   */
+  private static boolean hasInvalidParameters(IExpr dist, EvalEngine engine) {
+    final IDistribution distribution = distributionEvaluator(dist);
+    if (distribution == null || dist.argSize() < 1 || !dist.has(x -> x.isNumber(), false)) {
+      return false;
+    }
+    final IExpr assumptions = distribution.parameterAssumptions((IAST) dist);
+    if (assumptions.isNIL() || !engine.evaluate(assumptions).isFalse()) {
+      return false;
+    }
+    parameterMessage(distribution, (IAST) dist, assumptions, engine);
+    return true;
+  }
+
+  /** The position of the covariance matrix in <code>dist</code>, or <code>-1</code>. */
+  private static int covariancePosition(IAST dist) {
+    if (dist.isAST(S.MultinormalDistribution)) {
+      return dist.argSize();
+    }
+    if (dist.isAST(S.MultivariateTDistribution)) {
+      return dist.argSize() - 1;
+    }
+    return dist.isAST(S.WishartMatrixDistribution, 3) ? 2 : -1;
+  }
+
+  /** Print which of the parameters of <code>dist</code> doesn't fulfill the assumptions. */
+  private static void parameterMessage(IDistribution distribution, IAST dist, IExpr assumptions,
+      EvalEngine engine) {
+    final IAST conditions =
+        assumptions.isAnd() ? (IAST) assumptions : F.unaryAST1(S.And, assumptions);
+    for (IExpr condition : conditions) {
+      final int position = condition.isAST2() ? dist.indexOf(condition.first()) : -1;
+      if (position <= 0 || !engine.evaluate(condition).isFalse()) {
+        continue;
+      }
+      String message = null;
+      if (condition.isAST(S.Greater) && condition.second().isZero()) {
+        // Parameter `1` at position `2` in `3` is expected to be positive.
+        message = "posprm";
+      } else if (condition.isAST(S.GreaterEqual) && condition.second().isZero()) {
+        // Parameter `1` at position `2` in `3` is expected to be non-negative.
+        message = "nnegprm";
+      } else if (condition.isAST(S.Element) && condition.second() == S.Integers) {
+        // Parameter `1` at position `2` in `3` is expected to be an integer.
+        message = "intprm";
+      } else if (condition.isAST(S.Element) && condition.second() == S.Reals) {
+        // Parameter `1` at position `2` in `3` is expected to be real.
+        message = "realprm";
+      }
+      if (message != null) {
+        Errors.printMessage(dist.topHead(), message,
+            F.list(condition.first(), F.ZZ(position), dist), engine);
+        return;
+      }
+    }
+    final int covariance = covariancePosition(dist);
+    if (covariance > 0) {
+      final IExpr matrix = dist.get(covariance);
+      if (matrix.isMatrix() == null
+          || engine.evalTrue(F.binaryAST2(S.MatrixQ, matrix, S.NumericQ))
+              && !engine.evalTrue(F.And(F.SymmetricMatrixQ(matrix),
+                  F.unaryAST1(S.PositiveDefiniteMatrixQ, matrix)))) {
+        // The value `1` at position `2` in `3` is expected to be a symmetric positive definite
+        // matrix
+        Errors.printMessage(dist.topHead(), "posdefprm",
+            F.list(matrix, F.ZZ(covariance), dist), engine);
+        return;
+      }
+    }
+    if (distribution.checkParameters(dist).isPresent()) {
+      // The parameters of distribution `1` are not valid. Use DistributionParameterAssumptions to
+      // obtain the parameter assumptions.
+      Errors.printMessage(dist.topHead(), "bprm", F.list(dist), engine);
+    }
+  }
+
+  /**
    * <code>DistributionParameterAssumptions(dist)</code> - the conditions the parameters of
    * <code>dist</code> have to fulfill, as <code>m \u2208 Reals &amp;&amp; s &gt; 0</code> for
    * <code>NormalDistribution(m, s)</code>.
@@ -3713,8 +3808,7 @@ public class StatisticsFunctions {
       }
       IExpr condition = engine.evaluate(assumptions);
       if (condition.isFalse()) {
-        // prints the message of the distribution about the invalid parameter, if it has one
-        distribution.checkParameters(dist);
+        parameterMessage(distribution, dist, assumptions, engine);
         return S.False;
       }
       return S.True;
@@ -4301,6 +4395,9 @@ public class StatisticsFunctions {
       }
 
       if (arg1.isDistribution()) {
+        if (hasInvalidParameters(arg1, engine)) {
+          return F.NIL;
+        }
         IExpr median = getDistribution(arg1).median((IAST) arg1);
         if (median.isNIL()) {
           // a distribution without a closed form, like the discrete ones with given parameters
@@ -4912,6 +5009,9 @@ public class StatisticsFunctions {
             }
             IPDF pdf = dist.headInstanceOf(IPDF.class);
             if (pdf != null) {
+              if (hasInvalidParameters(dist, engine)) {
+                return F.NIL;
+              }
               dist = pdf.checkParameters(dist);
               if (dist.isPresent()) {
                 if (xArg.isString()) {
@@ -5483,6 +5583,9 @@ public class StatisticsFunctions {
       }
 
       if (arg1.isDistribution()) {
+        if (hasInvalidParameters(arg1, engine)) {
+          return F.NIL;
+        }
         if (ast.argSize() == 1) {
           return F.Function(F.InverseCDF(arg1, F.Slot1));
         }
@@ -6376,6 +6479,9 @@ public class StatisticsFunctions {
         if (TransformedDistributionMoments.isTransformed(dist)) {
           return standardizedMoment(dist, 3, engine);
         }
+        if (hasInvalidParameters(dist, engine)) {
+          return F.NIL;
+        }
         IStatistics distribution = dist.headInstanceOf(IStatistics.class);
         if (distribution != null) {
           final IExpr skewness = distribution.skewness(dist);
@@ -6536,6 +6642,9 @@ public class StatisticsFunctions {
         return arg1.mapMatrixColumns(dim, x -> F.StandardDeviation(x));
       } else if (arg1.isDistribution()) {
         IAST dist = (IAST) arg1;
+        if (hasInvalidParameters(dist, engine)) {
+          return F.NIL;
+        }
         IStatistics stat = dist.headInstanceOf(IStatistics.class);
         if (stat != null) {
           IExpr result = stat.standardDeviation(dist);
@@ -6658,6 +6767,9 @@ public class StatisticsFunctions {
       if (ast.isAST1() && ast.first().isAST()) {
         IAST dist = (IAST) ast.arg1();
         if (dist.isDistribution()) {
+          if (hasInvalidParameters(dist, engine)) {
+            return F.NIL;
+          }
           IExpr closedForm = closedForm(dist, F.Slot1, engine);
           if (closedForm.isPresent()) {
             return IPDF.operatorForm(closedForm);
@@ -6669,6 +6781,9 @@ public class StatisticsFunctions {
       if (ast.isAST2() && ast.first().isAST()) {
         IAST dist = (IAST) ast.arg1();
         if (dist.isDistribution()) {
+          if (hasInvalidParameters(dist, engine)) {
+            return F.NIL;
+          }
           if (ast.arg2().isList()) {
             return ast.arg2().mapThread(ast, 2);
           }
@@ -7022,6 +7137,9 @@ public class StatisticsFunctions {
           return RandomVariables.mixtureVariance(arg1, engine);
         } else if (arg1.isAST()) {
           IAST dist = (IAST) arg1;
+          if (hasInvalidParameters(dist, engine)) {
+            return F.NIL;
+          }
           IStatistics distribution = dist.headInstanceOf(IStatistics.class);
           if (distribution != null) {
             IExpr variance = distribution.variance(dist);

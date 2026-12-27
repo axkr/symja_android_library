@@ -925,11 +925,39 @@ public final class BoxNotation {
         if (option.second().has(x -> x.isTrue() || isSymbol(x, "True"), false)) {
           buf.append(", Frame -> All");
         }
+      } else if (isSymbol(option.first(), "GridBoxItemStyle")) {
+        final IExpr style = itemStyle(option.second());
+        if (style != null) {
+          buf.append(", ItemStyle -> ").append(slot(style));
+        }
       } else if (!generated.test(option)) {
         buf.append(", ").append(slot(option));
       }
     }
     return buf.toString();
+  }
+
+  /**
+   * The <code>ItemStyle</code> of the grid for the styles of its columns and rows: one style of
+   * all cells, or the list of the styles of the rows. <code>null</code> if there is none.
+   */
+  private static IExpr itemStyle(IExpr spec) {
+    final IExpr columns = columnAxisValue(spec, "Columns");
+    if (columns != null && !isSymbol(columns, "Automatic")) {
+      return columns;
+    }
+    final IExpr rows = columnAxisValue(spec, "Rows");
+    if (rows != null) {
+      return isSymbol(rows, "Automatic") ? null : rows;
+    }
+    if (spec.isList()) {
+      for (IExpr rule : (IAST) spec) {
+        if (rule.isRuleAST() && rule.first().isString("Rows") && rule.second().isList()) {
+          return rule.second();
+        }
+      }
+    }
+    return null;
   }
 
   /** The options a <code>Grid</code> writes into its grid box by itself. */
@@ -1430,6 +1458,10 @@ public final class BoxNotation {
     return buf.append('}').toString();
   }
 
+  /** The domains a <code>TemplateBox[{}, name]</code> stands for. */
+  private static final java.util.Set<String> DOMAINS = java.util.Set.of("Algebraics", "Booleans",
+      "Complexes", "Integers", "Primes", "Rationals", "Reals");
+
   /**
    * A <code>TemplateBox[{slots...}, tag]</code>: the quantity, the row and the spacer templates
    * are written as what they are the box of, any other template as its first slot.
@@ -1442,6 +1474,10 @@ public final class BoxNotation {
     List<IExpr> parts = ((IAST) args.get(0)).copyTo();
     IExpr tagExpr = args.get(args.size() - 1);
     String tag = tagExpr.toString();
+    if (parts.isEmpty() && DOMAINS.contains(tag)) {
+      // the domain is drawn as a double-struck letter
+      return tag;
+    }
     if ((tag.equals("Quantity") || tag.equals("QuantityPrefix")) && parts.size() >= 4) {
       String number = source(parts.get(0));
       IExpr unit = parts.get(3);

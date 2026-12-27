@@ -112,7 +112,7 @@ public class StatisticsEdgeCasesTest extends ExprEvaluatorTestCase {
   public void testSurvivalFunctionAtInfinity() {
     // an invalid parameter prints a message
     check("SurvivalFunction(NormalDistribution(0,-2),Infinity)", //
-        "1");
+        "SurvivalFunction(NormalDistribution(0,-2),Infinity)");
     check("SurvivalFunction(BinormalDistribution({0,0},{1,1},1/3),Infinity)", //
         "1-CDF(BinormalDistribution({0,0},{1,1},1/3),Infinity)");
     check("SurvivalFunction(NormalDistribution(m,s),Infinity)", //

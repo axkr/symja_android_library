@@ -37,6 +37,8 @@ final class StreamLines {
   static final class Line {
     final List<double[]> points;
     final double seedSpeed;
+    /** The style given with the seed as <code>{point, style}</code>, or {@link F#NIL}. */
+    IExpr style = F.NIL;
 
     Line(List<double[]> points, double seedSpeed) {
       this.points = points;
@@ -120,6 +122,18 @@ final class StreamLines {
     if (points != null) {
       return fromPoints(points, limit, engine);
     }
+    if (isStyledPoints(spec)) {
+      final List<Line> result = new ArrayList<>();
+      for (IExpr seed : (IAST) spec) {
+        final boolean styled = seed.first().isList();
+        final IExpr point = styled ? seed.first() : seed;
+        for (Line line : fromPoints(points(F.list(point)), limit, engine)) {
+          line.style = styled ? seed.second() : F.NIL;
+          result.add(line);
+        }
+      }
+      return result;
+    }
     if (spec.isList() && spec.argSize() >= 1 && spec.argSize() <= 3) {
       return fromSpec(spec.first(), automatic, limit, engine);
     }
@@ -155,6 +169,24 @@ final class StreamLines {
   private static final double COARSE = 0.6;
 
   private static final double FINE = 1.6;
+
+  /**
+   * Whether the seeds are points and <code>{point, style}</code> pairs. A pair of two points is a
+   * list of seeds and no point with a style.
+   */
+  private static boolean isStyledPoints(IExpr spec) {
+    return spec.isListOfLists() && ((IAST) spec).forAll(seed -> {
+      if (!seed.isList2()) {
+        return false;
+      }
+      if (!seed.first().isList()) {
+        return points(F.list(seed)) != null;
+      }
+      final IExpr style = seed.second();
+      return points(F.list(seed.first())) != null && !style.isNumber()
+          && points(F.list(style)) == null;
+    });
+  }
 
   /** The points of a list of real pairs, or <code>null</code>. */
   private static double[][] points(IExpr spec) {

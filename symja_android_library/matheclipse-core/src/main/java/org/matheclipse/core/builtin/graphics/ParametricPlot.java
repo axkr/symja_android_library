@@ -105,6 +105,7 @@ public class ParametricPlot extends Plot {
           return createGraphicsFunction(F.CEmptyList, graphicsOptions.copy(), ast);
         }
 
+        graphicsOptions.setEvenMesh(true);
         GraphicsOptions listPlotOptions = graphicsOptions.copy();
         // opaque curves; the face opacity is the one a filled parametric region would get
         listPlotOptions.setCurveStyleLead(

@@ -39,6 +39,7 @@ public class ListLinePlot extends ListPlot {
     graphicsOptions
         .setPlotMarkers(GraphicsOptions.optionValue(originalAST, S.PlotMarkers, S.None));
     graphicsOptions.setMesh(GraphicsOptions.optionValue(originalAST, S.Mesh, S.None));
+    graphicsOptions.setEvenMesh(true);
     graphicsOptions.readColorFunction(originalAST);
     graphicsOptions.applyPlotTheme(originalAST);
     graphicsOptions.readPassThroughOptions(originalAST);

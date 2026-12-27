@@ -80,7 +80,7 @@ public interface IDistribution {
    * @return {@link F#NIL} if no assumptions are known for this distribution
    */
   default IExpr parameterAssumptions(IAST distribution) {
-    return F.NIL;
+    return ParameterConditions.of(distribution);
   }
 
   IExpr mean(IAST distribution);

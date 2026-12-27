@@ -564,4 +564,43 @@ public class LaplaceTransformTest extends ExprEvaluatorTestCase {
     check("Simplify(InverseLaplaceTransform(LaplaceTransform(5*t^2*Exp(-3*t)*Cos(t),t,s),s,t))", //
         "(5*t^2*Cos(t))/E^(3*t)");
   }
+
+  /** Machine numbers as coefficients: the poles with their residues. */
+  @Test
+  public void testInverseOfInexactRationalFunction() {
+    // two real poles and a pair of complex ones; the value at 0 is the limit of s*f
+    check("f = (3.7*s+1.2)/(s^4+3*s^3+3*s^2+4.7*s+1.2); g = InverseLaplaceTransform(f, s, t); "
+        + "{Abs(g/.t->0.0)<10^-9, Abs(NIntegrate(g*Exp(-2*t), {t,0,40})-(f/.s->2.0))<10^-6}", //
+        "{True,True}");
+    check("Chop(InverseLaplaceTransform(6.0/((s+1)*(s+2)*(s+4)), s, t) - "
+        + "InverseLaplaceTransform(6/((s+1)*(s+2)*(s+4)), s, t) /. t->1/2)", //
+        "0");
+    // poles of very different sizes
+    check("Chop(InverseLaplaceTransform(6.0*10^6/((s+1)*(s+2)*(s+10^6)), s, t) - "
+        + "InverseLaplaceTransform(6*10^6/((s+1)*(s+2)*(s+10^6)), s, t) /. t->1/2)", //
+        "0");
+    // a double pole at 0 and an improper fraction
+    check("Chop(InverseLaplaceTransform(2.0/(s^2*(s+1)*(s+3)), s, t) - "
+        + "InverseLaplaceTransform(2/(s^2*(s+1)*(s+3)), s, t) /. t->3/2)", //
+        "0");
+    check("Chop(InverseLaplaceTransform((2.0*s^3+5)/((s+1)*(s+2)*(s+4)), s, t) - "
+        + "InverseLaplaceTransform((2*s^3+5)/((s+1)*(s+2)*(s+4)), s, t) /. t->3/2)", //
+        "0");
+  }
+
+  /** The computed values of a multiple pole are different, the more so the higher it is. */
+  @Test
+  public void testInverseWithInexactMultiplePoles() {
+    check("Max(Table(Abs(InverseLaplaceTransform(1.0/((s+1.2)^k*(s+3)), s, 1.0) / "
+        + "N(InverseLaplaceTransform(1/((s+6/5)^k*(s+3)), s, 1)) - 1), {k,2,9})) < 10^-6", //
+        "True");
+    check("Max(Table(Abs(OutputResponse(TransferFunctionModel(1/(s+1.2)^k, s), 1, t)[[1]] / "
+        + "OutputResponse(TransferFunctionModel(1/(s+6/5)^k, s), 1, t)[[1]] - 1 /. t->1.0), "
+        + "{k,{5,7,8}})) < 10^-6", //
+        "True");
+    // the integral of the transform with E^(-2*t) is the function at 2
+    check("g = InverseLaplaceTransform(1.0/((s^2+1.1*s+2.3)^3*(s+3)), s, t); "
+        + "Abs(NIntegrate(g*Exp(-2*t), {t,0,30})*(4+2.2+2.3)^3*5 - 1) < 10^-6", //
+        "True");
+  }
 }

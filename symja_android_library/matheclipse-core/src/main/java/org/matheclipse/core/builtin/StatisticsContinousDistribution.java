@@ -48,6 +48,7 @@ import org.matheclipse.core.interfaces.statistics.IGeneratingFunction;
 import org.matheclipse.core.interfaces.statistics.IPDF;
 import org.matheclipse.core.interfaces.statistics.IRandomVariate;
 import org.matheclipse.core.interfaces.statistics.IStatistics;
+import org.matheclipse.core.interfaces.statistics.ParameterConditions;
 
 public class StatisticsContinousDistribution {
 
@@ -2445,7 +2446,7 @@ public class StatisticsContinousDistribution {
       if (dist.isAST2()) {
         return F.And(F.Greater(dist.arg1(), F.C0), F.Greater(dist.arg2(), F.C0));
       }
-      return F.NIL;
+      return ParameterConditions.of(dist);
     }
 
     @Override
@@ -3931,7 +3932,7 @@ public class StatisticsContinousDistribution {
       if (dist.isAST2()) {
         return F.And(F.Greater(dist.arg1(), F.C0), F.Greater(dist.arg2(), F.C0));
       }
-      return F.NIL;
+      return ParameterConditions.of(dist);
     }
 
     @Override
@@ -5965,7 +5966,7 @@ public class StatisticsContinousDistribution {
         return F.And(F.Element(minMax[0], S.Reals), F.Element(minMax[1], S.Reals),
             F.Less(minMax[0], minMax[1]));
       }
-      return F.NIL;
+      return ParameterConditions.of(dist);
     }
 
     @Override
@@ -6350,7 +6351,7 @@ public class StatisticsContinousDistribution {
 
     /**
      * @return the three parameters as doubles or <code>null</code> if any of them isn't a real
-     *         number or the concentration isn't positive
+     *         number or the concentration is negative
      */
     private static double[] doubleParameters(IAST dist, IExpr k) {
       if (!dist.isAST2()) {
@@ -6360,7 +6361,7 @@ public class StatisticsContinousDistribution {
       double concentration = dist.arg2().evalfNaN();
       double x = k.evalfNaN();
       if (Double.isNaN(m) || Double.isNaN(concentration) || Double.isNaN(x)
-          || concentration <= 0.0) {
+          || concentration < 0.0) {
         return null;
       }
       return new double[] {m, concentration, x};
@@ -6444,8 +6445,16 @@ public class StatisticsContinousDistribution {
         // see exception handling in RandomVariate() function
         double m = dist.arg1().evalfNaN();
         double n = dist.arg2().evalfNaN();
-        if (Double.isNaN(m) || Double.isNaN(n) || n <= 0.0) {
+        if (Double.isNaN(m) || Double.isNaN(n) || n < 0.0) {
           return F.NIL;
+        }
+        if (n < 1.0e-8) {
+          // the density is flat, and the rejection sampling divides by the concentration
+          final double[] uniform = new double[size];
+          for (int i = 0; i < size; i++) {
+            uniform[i] = m + Math.PI * (2.0 * random.nextDouble() - 1.0);
+          }
+          return new ASTRealVector(uniform, false);
         }
         // rejection sampling after Best and Fisher
         final double a = 1.0 + Math.sqrt(1.0 + 4.0 * n * n);
@@ -7662,7 +7671,9 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr parameterAssumptions(IAST dist) {
-      return dist.isAST2() ? F.Greater(dist.arg2(), F.C0) : F.NIL;
+      return dist.isAST2()
+          ? F.And(F.Element(dist.arg1(), S.Reals), F.Greater(dist.arg2(), F.C0))
+          : F.NIL;
     }
 
     @Override
@@ -7721,6 +7732,16 @@ public class StatisticsContinousDistribution {
                 F.Sqr(F.Subtract(F.Exp(F.Times(F.C1D2, a, t)), F.Exp(F.Times(F.C1D2, b, t))))),
             F.Times(F.Sqr(F.Subtract(b, a)), F.Sqr(t)));
       }
+      if (c.equals(a) || c.equals(b)) {
+        // the limits of the formula below for a mode at an end, with the other end d:
+        // 2*(E^(d*t)-E^(c*t)*(1+(d-c)*t))/((d-c)^2*t^2)
+        final IExpr width = F.Subtract(c.equals(a) ? b : a, c);
+        return F.Divide(
+            F.Times(F.C2,
+                F.Subtract(F.Exp(F.Times(c.equals(a) ? b : a, t)),
+                    F.Times(F.Exp(F.Times(c, t)), F.Plus(F.C1, F.Times(width, t))))),
+            F.Times(F.Sqr(width), F.Sqr(t)));
+      }
       // 2*((b-c)*E^(a*t)-(b-a)*E^(c*t)+(c-a)*E^(b*t))/((b-a)*(c-a)*(b-c)*t^2)
       return F.Divide(
           F.Times(F.C2,
@@ -7760,6 +7781,16 @@ public class StatisticsContinousDistribution {
         IExpr a = p[0];
         IExpr b = p[1];
         IExpr c = p[2];
+        if (c.equals(a) || c.equals(b)) {
+          // one of the pieces is empty, and its formula divides by 0
+          final IExpr piece = c.equals(b)
+              ? F.Divide(F.Sqr(F.Subtract(F.Slot1, a)), F.Sqr(F.Subtract(b, a)))
+              : F.Subtract(F.C1,
+                  F.Divide(F.Sqr(F.Subtract(b, F.Slot1)), F.Sqr(F.Subtract(b, a))));
+          return callFunction(F.Function(F.Piecewise(F.list(//
+              F.list(piece, F.LessEqual(a, F.Slot1, b)), //
+              F.list(F.C1, F.Greater(F.Slot1, b))), F.C0)), k);
+        }
         // Piecewise({{(# - a)^2/((b - a)*(c - a)), a <= # <= c},
         // {1 - (b - #)^2/((b - a)*(b - c)), c < # <= b}, {1, # > b}}, 0) &
         return callFunction(F.Function(F.Piecewise(F.list(//
@@ -7837,9 +7868,10 @@ public class StatisticsContinousDistribution {
       IExpr[] p = parameters(dist);
       if (p != null) {
         if (isSymmetric(dist)) {
-          return F.Less(p[0], p[1]);
+          return F.And(F.Element(p[0], S.Reals), F.Element(p[1], S.Reals), F.Greater(p[1], p[0]));
         }
-        return F.And(F.Less(p[0], p[2]), F.Less(p[2], p[1]));
+        return F.And(F.Element(p[0], S.Reals), F.Element(p[1], S.Reals),
+            F.GreaterEqual(p[1], p[2]), F.LessEqual(p[0], p[2]), F.Greater(p[1], p[0]));
       }
       return F.NIL;
     }
@@ -7852,6 +7884,14 @@ public class StatisticsContinousDistribution {
         IExpr a = p[0];
         IExpr b = p[1];
         IExpr c = p[2];
+        if (c.equals(a) || c.equals(b)) {
+          // one of the pieces is empty, and its formula divides by 0
+          final IExpr height = c.equals(b) ? F.Subtract(F.Slot1, a) : F.Subtract(b, F.Slot1);
+          return callFunction(F.Function(F.Piecewise(
+              F.list(F.list(F.Divide(F.Times(F.C2, height), F.Sqr(F.Subtract(b, a))),
+                  F.LessEqual(a, F.Slot1, b))),
+              F.C0)), k);
+        }
         // Piecewise({{(2*(# - a))/((b - a)*(c - a)), a <= # <= c},
         // {(2*(b - #))/((b - a)*(b - c)), c < # <= b}}, 0) &
         return callFunction(F.Function(F.Piecewise(F.list(//
@@ -9098,7 +9138,7 @@ public class StatisticsContinousDistribution {
     @Override
     public @AllowNIL IExpr parameterAssumptions(IAST dist) {
       if (dist.isAST2()) {
-        return F.Greater(dist.arg2(), F.C0);
+        return F.And(F.Element(dist.arg1(), S.Reals), F.Greater(dist.arg2(), F.C0));
       }
       return F.NIL;
     }

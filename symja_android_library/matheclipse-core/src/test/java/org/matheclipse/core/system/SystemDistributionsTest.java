@@ -150,4 +150,34 @@ public class SystemDistributionsTest extends ExprEvaluatorTestCase {
     check("ClearAll(r)", //
         "");
   }
+
+  @Test
+  public void testBirnbaumImportance() {
+    check("BirnbaumImportance(ReliabilityDistribution(u && v, {{u, ExponentialDistribution(1)}, {v, ExponentialDistribution(2)}}), t)", //
+        "{Piecewise({{E^(-2*t),t>=0}},1),Piecewise({{E^(-t),t>=0}},1)}");
+    check("BirnbaumImportance(ReliabilityDistribution(u || v, {{u, ExponentialDistribution(1)}, {v, ExponentialDistribution(2)}}), 1)", //
+        "{1-1/E^2,1-1/E}");
+    // the system fails with its first component, as the one before the last
+    check("BirnbaumImportance(FailureDistribution(u || v, {{u, ExponentialDistribution(1)}, {v, ExponentialDistribution(2)}}), t)", //
+        "{Piecewise({{E^(-2*t),t>=0}},1),Piecewise({{E^(-t),t>=0}},1)}");
+    // the derivative of the reliability with respect to the one of the component
+    check("r = ReliabilityDistribution(u && (v || w), {{u, ExponentialDistribution(1)}, {v, WeibullDistribution(2, 1)}, {w, ExponentialDistribution(3)}});"
+        + "p = Map(SurvivalFunction(#, 0.5)&, {ExponentialDistribution(1), WeibullDistribution(2, 1), ExponentialDistribution(3)});"
+        + "Max(Abs(BirnbaumImportance(r, 0.5) - {p[[2]]+p[[3]]-p[[2]]*p[[3]], p[[1]]*(1-p[[3]]), p[[1]]*(1-p[[2]])})) < 10^-12", //
+        "True");
+  }
+
+  @Test
+  public void testStructuralImportance() {
+    check("StructuralImportance(ReliabilityDistribution(u && (v || w), {{u, ExponentialDistribution(1)}, {v, ExponentialDistribution(2)}, {w, ExponentialDistribution(3)}}))", //
+        "{3/4,1/4,1/4}");
+    // two of three
+    check("StructuralImportance(FailureDistribution(BooleanCountingFunction({2, 3}, {u, v, w}), {{u, ExponentialDistribution(1)}, {v, ExponentialDistribution(2)}, {w, ExponentialDistribution(3)}}))", //
+        "{1/2,1/2,1/2}");
+    // a component without influence
+    check("StructuralImportance(ReliabilityDistribution(u, {{u, ExponentialDistribution(1)}, {v, ExponentialDistribution(2)}}))", //
+        "{1,0}");
+    check("Quiet(StructuralImportance(ReliabilityDistribution(u && !v, {{u, ExponentialDistribution(1)}, {v, ExponentialDistribution(2)}})))", //
+        "StructuralImportance(ReliabilityDistribution(u&&!v,{{u,ExponentialDistribution(1)},{v,ExponentialDistribution(\n2)}}))");
+  }
 }

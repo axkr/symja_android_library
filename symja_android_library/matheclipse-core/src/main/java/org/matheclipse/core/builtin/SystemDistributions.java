@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import java.util.Arrays;
 import java.util.Random;
 import java.util.function.Function;
 import org.matheclipse.core.annotation.AllowNIL;
@@ -7,7 +8,9 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
+import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -854,8 +857,91 @@ public final class SystemDistributions {
     public void setUp(final ISymbol newSymbol) {}
   }
 
+  /**
+   * <code>BirnbaumImportance(dist, t)</code> and <code>StructuralImportance(dist)</code> of a
+   * <code>ReliabilityDistribution</code> or <code>FailureDistribution</code>: a list with the
+   * probability for each component that the system works if and only if this component works. The
+   * other components work with their probability at the time <code>t</code>, or with the probability
+   * <code>1/2</code>.
+   */
+  private static final class Importance extends AbstractFunctionEvaluator {
+    /** Whether the time is given. */
+    private final boolean atTime;
+
+    Importance(boolean atTime) {
+      this.atTime = atTime;
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      IExpr system = ast.arg1();
+      boolean isFailure = system.isAST(S.FailureDistribution);
+      Structure s = isFailure || system.isAST(S.ReliabilityDistribution)
+          ? structure((IAST) system)
+          : null;
+      if (s == null) {
+        return F.NIL;
+      }
+      IAST dist = (IAST) system;
+      IExpr[] values = new IExpr[s.distributions.length];
+      if (!atTime) {
+        Arrays.fill(values, F.C1D2);
+        return importances(dist, s, values, engine);
+      }
+      if (!SystemLifetime.nonNegative(dist, s, engine)) {
+        return F.NIL;
+      }
+      IExpr t = ast.arg2();
+      SystemLifetime lifetime = new SystemLifetime(isFailure);
+      IExpr[][] merged = SystemLifetime.merged(s, t, engine);
+      IExpr result = importances(dist, s, lifetime.values(merged, s, t, engine), engine);
+      if (result.isNIL() || merged == null) {
+        return result.isNIL() ? F.NIL
+            : ((IAST) result).map(x -> SystemLifetime.expanded(x, engine));
+      }
+      // before the first failure is possible
+      Arrays.fill(values, isFailure ? F.C0 : F.C1);
+      IAST before = (IAST) importances(dist, s, values, engine);
+      return F.mapList((IAST) result, (x, i) -> engine.evaluate(
+          F.Piecewise(F.list(F.list(x, merged[0][0])), before.get(i))));
+    }
+
+    private static @AllowNIL IExpr importances(IAST dist, Structure s, IExpr[] values,
+        EvalEngine engine) {
+      IASTAppendable result = F.ListAlloc(values.length);
+      for (IExpr variable : s.variables) {
+        IExpr high = probability(F.subst(s.expression, variable, S.True), s, values, engine);
+        IExpr low = probability(F.subst(s.expression, variable, S.False), s, values, engine);
+        if (high.isNIL() || low.isNIL()) {
+          // The Boolean expression `1` is not positive unate.
+          return Errors.printMessage(dist.topHead(), "nonunate", F.list(s.expression), engine);
+        }
+        result.append(engine.evaluate(F.Subtract(high, low)));
+      }
+      return result;
+    }
+
+    private static @AllowNIL IExpr probability(IExpr expression, Structure s, IExpr[] values,
+        EvalEngine engine) {
+      return SystemDistributions.probability(engine.evaluate(expression), s, values, false,
+          engine);
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return atTime ? ARGS_2_2 : ARGS_1_1;
+    }
+  }
+
   private static class Initializer {
     private static void init() {
+      S.BirnbaumImportance.setEvaluator(new Importance(true));
+      S.StructuralImportance.setEvaluator(new Importance(false));
       S.ReliabilityDistribution.setEvaluator(new SystemLifetime(false));
       S.FailureDistribution.setEvaluator(new SystemLifetime(true));
       S.StandbyDistribution.setEvaluator(new Standby());

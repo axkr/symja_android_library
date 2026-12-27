@@ -345,6 +345,12 @@ public class FilterFunctions {
   }
 
   /**
+   * The variance <code>t</code> above which <code>Exp(-t)</code> and <code>BesselI(k, t)</code> are
+   * not computed separately: they leave the range of the machine numbers.
+   */
+  private static final double LARGE_VARIANCE = 600.0;
+
+  /**
    * Fill <code>kernel</code> with the weights <code>BesselI(k, t)</code>, <code>-radius &lt;= k
    * &lt;= radius</code>, scaled to the sum <code>1</code>. The values come from the recurrence
    * <code>I(k-1) == I(k+1) + (2*k/t)*I(k)</code> run downwards from far above <code>radius</code>
@@ -352,6 +358,18 @@ public class FilterFunctions {
    * <code>BesselI(0, t)</code>; downwards the recurrence is stable, and only the ratios are needed.
    */
   private static void besselRatios(double[] kernel, int radius, double t, EvalEngine engine) {
+    if (isFlat(radius, t)) {
+      final double[] variation = flatVariation(radius, t);
+      double total = 0.0;
+      for (int k = -radius; k <= radius; k++) {
+        kernel[radius + k] = 1.0 + variation[Math.abs(k)];
+        total += kernel[radius + k];
+      }
+      for (int i = 0; i < kernel.length; i++) {
+        kernel[i] /= total;
+      }
+      return;
+    }
     // BesselI(k, t)/BesselI(0, t) is about Exp(-k^2/(2*t)): 12 standard deviations are far enough
     final int top = radius + 20 + (int) Math.ceil(12.0 * Math.sqrt(t));
     double above = 0.0;
@@ -386,6 +404,41 @@ public class FilterFunctions {
     }
   }
 
+  /** Whether the radius is small against the standard deviation: the weights hardly vary. */
+  private static boolean isFlat(int radius, double t) {
+    return t > LARGE_VARIANCE && 4.0 * radius * radius <= t;
+  }
+
+  /**
+   * <code>BesselI(k, t)/BesselI(0, t) - 1</code> for <code>0 &lt;= k &lt;= radius</code>, without
+   * the cancellation of the subtraction. The values come from the expansion for large
+   * <code>t</code>, <code>Sum((-1)^m*Product(4*k^2-(2*j-1)^2,{j,1,m})/(m!*(8*t)^m))</code>.
+   */
+  private static double[] flatVariation(int radius, double t) {
+    final double[] result = new double[radius + 1];
+    for (int k = 1; k <= radius; k++) {
+      final double mu = 4.0 * k * k;
+      // the terms for 0, and what the terms for k differ from them
+      double central = 1.0;
+      double difference = 0.0;
+      double sum = 0.0;
+      double norm = 1.0;
+      for (int m = 1; m <= 40; m++) {
+        final double odd = (2.0 * m - 1.0) * (2.0 * m - 1.0);
+        final double scale = 8.0 * m * t;
+        difference = (difference * (odd - mu) - central * mu) / scale;
+        central *= odd / scale;
+        sum += difference;
+        norm += central;
+        if (Math.abs(difference) <= 1.0e-18 * Math.abs(sum)) {
+          break;
+        }
+      }
+      result[k] = sum / norm;
+    }
+    return result;
+  }
+
   /**
    * The weights <code>w(-r), ..., w(r)</code> of the discrete Gaussian kernel of radius
    * <code>r</code> and standard deviation <code>sigma</code>:
@@ -400,7 +453,7 @@ public class FilterFunctions {
       return kernel;
     }
     final double t = sigma * sigma;
-    if (t > 600.0) {
+    if (t > LARGE_VARIANCE) {
       // Exp(-t) underflows and BesselI(k, t) overflows: the ratios to BesselI(0, t)
       besselRatios(kernel, radius, t, engine);
       return kernel;
@@ -576,8 +629,16 @@ public class FilterFunctions {
       }
       final double t = sigma * sigma;
       final double[] discrete = new double[radius + n + 1];
-      for (int k = 0; k < discrete.length; k++) {
-        discrete[k] = engine.evalN(F.BesselI(F.ZZ(k), F.num(t))).evalf() * Math.exp(-t);
+      if (t > LARGE_VARIANCE) {
+        // the ratios to the weight at the centre; the caller scales the matrix
+        final double[] kernel = gaussianKernel(radius + n, sigma, engine);
+        for (int k = 0; k < discrete.length; k++) {
+          discrete[k] = kernel[radius + n + k] / kernel[radius + n];
+        }
+      } else {
+        for (int k = 0; k < discrete.length; k++) {
+          discrete[k] = engine.evalN(F.BesselI(F.ZZ(k), F.num(t))).evalf() * Math.exp(-t);
+        }
       }
       final double scale = Math.pow(2.0, n);
       final double mirror = n % 2 == 0 ? 1.0 : -1.0;
@@ -598,6 +659,43 @@ public class FilterFunctions {
     }
 
     /**
+     * The factor of the derivative order <code>n</code> for a radius which is small against
+     * <code>sigma</code>, as a constant (the result) and what the entries differ from it
+     * (<code>variation</code>), up to a common scale. The weights <code>T(k)</code> are nearly
+     * equal there, so that their differences lose all digits. For the central difference
+     * <code>D</code> and the mean <code>A</code> of the two neighbours
+     * <code>D(T)(k) == -k/t*T(k)</code> gives
+     * <code>D^n(T)(k) == -(k*D^(n-1)(T)(k)+(n-1)*A(D^(n-2)(T))(k))/t</code>.
+     */
+    private static double flatDerivativeFactor(int radius, double t, int n, double[] variation) {
+      final int wide = radius + n;
+      final double[] weights = flatVariation(wide, t);
+      // the orders m-2 and m-1, times t^Ceiling(m/2)
+      double[] before = new double[2 * wide + 1];
+      double[] last = new double[2 * wide + 1];
+      double constantBefore = 0.0;
+      double constant = 1.0;
+      for (int k = -wide; k <= wide; k++) {
+        last[wide + k] = weights[Math.abs(k)];
+      }
+      for (int m = 1; m <= n; m++) {
+        final double[] next = new double[2 * wide + 1];
+        final double shrink = m % 2 == 0 ? 1.0 / t : 1.0;
+        for (int k = m - wide; k <= wide - m; k++) {
+          final double mean = (before[wide + k - 1] + before[wide + k + 1]) / 2.0;
+          next[wide + k] = -(k * (constant + last[wide + k]) * shrink + (m - 1) * mean);
+        }
+        final double nextConstant = -(m - 1) * constantBefore;
+        before = last;
+        constantBefore = constant;
+        last = next;
+        constant = nextConstant;
+      }
+      System.arraycopy(last, n, variation, 0, variation.length);
+      return constant;
+    }
+
+    /**
      * The derivative matrix of the orders <code>n1, n2</code>: the outer product of the factors,
      * less its mean if both orders are even, scaled so that
      * <code>Sum(m[i,j]*i^n1*j^n2) == (-1)^(n1+n2)*n1!*n2!</code> over the offsets from the centre.
@@ -605,14 +703,26 @@ public class FilterFunctions {
      */
     private static IExpr derivativeMatrix(int radius, double sigma, int n1, int n2,
         EvalEngine engine) {
-      final double[] rows = derivativeFactor(radius, sigma, n1, engine);
-      final double[] columns = derivativeFactor(radius, sigma, n2, engine);
       final int size = 2 * radius + 1;
+      double[] rows;
+      double[] columns;
+      double rowConstant = 0.0;
+      double columnConstant = 0.0;
+      if (isFlat(radius + Math.max(n1, n2), sigma * sigma)) {
+        rows = new double[size];
+        columns = new double[size];
+        rowConstant = flatDerivativeFactor(radius, sigma * sigma, n1, rows);
+        columnConstant = flatDerivativeFactor(radius, sigma * sigma, n2, columns);
+      } else {
+        rows = derivativeFactor(radius, sigma, n1, engine);
+        columns = derivativeFactor(radius, sigma, n2, engine);
+      }
       final double[][] m = new double[size][size];
       double sum = 0.0;
       for (int i = 0; i < size; i++) {
         for (int j = 0; j < size; j++) {
-          m[i][j] = rows[i] * columns[j];
+          // without the product of the constants: the mean is subtracted if there is one
+          m[i][j] = rows[i] * columns[j] + rowConstant * columns[j] + rows[i] * columnConstant;
           sum += m[i][j];
         }
       }

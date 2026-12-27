@@ -22,6 +22,14 @@ public class GraphOptionsTest extends AbstractTestCase {
   }
 
   @Test
+  public void testListOfStylesIsOneDirective() {
+    // a list in the list of the primitives would keep its styles to itself
+    check("Cases(GraphPlot(Graph({p -> q}, VertexStyle -> {{Green}}, "
+        + "EdgeStyle -> {{Red, Thickness(0.02)}})), _Directive, Infinity)", //
+        "{Directive(RGBColor(1,0,0),Thickness(0.02)),Directive(RGBColor(0,1,0))}");
+  }
+
+  @Test
   public void testWeightsFollowTheOtherOptions() {
     check("Options(WeightedAdjacencyGraph({{Infinity, 3, 4}, {3, Infinity, Infinity}, "
         + "{4, Infinity, Infinity}}, VertexStyle -> Red, EdgeLabels -> \"EdgeWeight\"))", //

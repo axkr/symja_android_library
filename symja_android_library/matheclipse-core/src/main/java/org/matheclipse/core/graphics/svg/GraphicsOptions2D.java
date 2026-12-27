@@ -27,7 +27,10 @@ public final class GraphicsOptions2D {
   public Style2D globalStyle = new Style2D();
 
   public IExpr gridLines = null;
+  /** The style of the vertical grid lines, at values of x. */
   public Style2D gridLinesStyle = new Style2D();
+  /** The style of the horizontal grid lines, at values of y. */
+  public Style2D gridLinesStyleY = new Style2D();
 
   public Color background = null;
   public double aspectRatio = Double.NaN;
@@ -158,6 +161,8 @@ public final class GraphicsOptions2D {
   public GraphicsOptions2D() {
     gridLinesStyle.strokeColor = new Color(200, 200, 200);
     gridLinesStyle.strokeWidth = 0.5;
+    gridLinesStyleY.strokeColor = new Color(200, 200, 200);
+    gridLinesStyleY.strokeWidth = 0.5;
   }
 
   /** True when any frame edge is drawn. */
@@ -299,7 +304,9 @@ public final class GraphicsOptions2D {
         gridLines = value;
         break;
       case ID.GridLinesStyle:
-        applyStyle(value, gridLinesStyle, collector);
+        // {xstyle, ystyle} styles the lines of each direction
+        applyStyle(value.isList2() ? value.first() : value, gridLinesStyle, collector);
+        applyStyle(value.isList2() ? value.second() : value, gridLinesStyleY, collector);
         break;
       case ID.ImageSize:
         applyImageSize(value);

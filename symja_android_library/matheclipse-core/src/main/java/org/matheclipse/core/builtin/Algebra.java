@@ -1063,24 +1063,123 @@ public class Algebra {
     }
 
     /**
-     * A fraction with a sum of fractions as a factor of the numerator, like
-     * <code>q*(1-1/q)/(q-1)</code>, whose common factors only show over one denominator.
+     * A product or fraction with a sum of fractions as a factor of the numerator, like
+     * <code>q*(1-1/q)/(q-1)</code> or <code>x*(1+1/x)</code>, whose common factors only show over
+     * one denominator. Factors without a common divisor stay as they are:
+     * <code>(a+b)^6*(1+1/x)*x</code> is <code>(a+b)^6*(1+x)</code>.
      *
-     * @return {@link F#NIL} if the fraction isn't simpler over one denominator
+     * @return {@link F#NIL} if there is no such factor
      */
     private static @AllowNIL IExpr cancelNestedFractions(IExpr arg1, EvalEngine engine) {
       if (!arg1.isTimes()) {
         return F.NIL;
       }
       final Optional<IExpr[]> parts = AlgebraUtil.fractionalParts(arg1, false);
-      if (!parts.isPresent() || !AlgebraUtil.isPolynomial(parts.get()[1])
-          || parts.get()[0].isFree(x -> x.isPlus() && ((IAST) x).exists(
-              t -> t.isPowerReciprocal() || t.isTimes() && ((IAST) t).exists(IExpr::isPowerReciprocal)),
-              false)) {
+      final IExpr numerator = parts.isPresent() ? parts.get()[0] : arg1;
+      final IExpr denominator = parts.isPresent() ? parts.get()[1] : F.C1;
+      if (!AlgebraUtil.isPolynomial(denominator)) {
         return F.NIL;
       }
-      final IExpr together = engine.evaluate(F.Together(arg1));
-      return together.leafCount() < arg1.leafCount() ? together : F.NIL;
+      final IAST factors = numerator.isTimes() ? (IAST) numerator : F.unaryAST1(S.Times, numerator);
+      final List<FactorPower> numerators = new ArrayList<>();
+      final List<FactorPower> denominators = new ArrayList<>();
+      boolean nested = false;
+      for (IExpr factor : factors) {
+        final int exponent = factor.isPowerInteger() ? factor.exponent().toIntDefault() : 1;
+        final IExpr base = factor.isPowerInteger() ? factor.base() : factor;
+        if (exponent > 0 && base.isPlus() && ((IAST) base).exists(Cancel::isFractionTerm)) {
+          nested = true;
+          final IExpr together = engine.evaluate(F.Together(base));
+          FactorPower.addAll(numerators, engine.evaluate(F.Numerator(together)), exponent);
+          FactorPower.addAll(denominators, engine.evaluate(F.Denominator(together)), exponent);
+        } else {
+          FactorPower.addAll(numerators, factor, 1);
+        }
+      }
+      if (!nested) {
+        // 2*(1/2+x/3) over the denominator of its coefficients
+        return arg1.isAST2() && arg1.first().isRational() && arg1.second().isPlus()
+            && ((IAST) arg1.second()).exists(x -> x.isFraction()
+                || x.isTimes() && x.first().isFraction()) ? engine.evaluate(F.Together(arg1))
+                    : F.NIL;
+      }
+      FactorPower.addAll(denominators, denominator, 1);
+      // the quotients which are left of a pair of factors are looked at again
+      for (int i = 0; i < numerators.size(); i++) {
+        for (int j = 0; j < denominators.size(); j++) {
+          cancelPair(numerators, i, denominators, j, engine);
+        }
+      }
+      final IASTAppendable result = F.TimesAlloc(numerators.size() + denominators.size());
+      numerators.forEach(f -> result.append(F.Power(f.base, F.ZZ(f.exponent))));
+      denominators.forEach(f -> result.append(F.Power(f.base, F.ZZ(-f.exponent))));
+      return engine.evaluate(result);
+    }
+
+    /** A factor <code>base^exponent</code> of a product. */
+    private static final class FactorPower {
+      private IExpr base;
+      private int exponent;
+
+      private FactorPower(IExpr base, int exponent) {
+        this.base = base;
+        this.exponent = exponent;
+      }
+
+      /** Add the factors of <code>expr^exponent</code> to <code>list</code>. */
+      private static void addAll(List<FactorPower> list, IExpr expr, int exponent) {
+        if (expr.isTimes()) {
+          ((IAST) expr).forEach(x -> addAll(list, x, exponent));
+          return;
+        }
+        final int n = expr.isPowerInteger() ? expr.exponent().toIntDefault() : 0;
+        if (n > 0 && (long) n * exponent <= Integer.MAX_VALUE) {
+          list.add(new FactorPower(expr.base(), n * exponent));
+        } else if (!expr.isOne()) {
+          list.add(new FactorPower(expr, exponent));
+        }
+      }
+    }
+
+    /**
+     * Divide the factor <code>i</code> of the numerator and the factor <code>j</code> of the
+     * denominator by their common divisor, if they have one other than numbers. What is left of
+     * them is added to the lists.
+     */
+    private static void cancelPair(List<FactorPower> numerators, int i,
+        List<FactorPower> denominators, int j, EvalEngine engine) {
+      final FactorPower p = numerators.get(i);
+      final FactorPower q = denominators.get(j);
+      if (p.exponent == 0 || q.exponent == 0 || p.base.isNumber() || q.base.isNumber()) {
+        return;
+      }
+      final IAST variables = new VariablesSet(q.base).getVarList();
+      if (!variables.exists(x -> !p.base.isFree(x, false))) {
+        return;
+      }
+      final IExpr quotient = engine.evaluate(F.Cancel(F.Divide(p.base, q.base)));
+      final IExpr top = engine.evaluate(F.Numerator(quotient));
+      final IExpr bottom = engine.evaluate(F.Denominator(quotient));
+      if (engine.evaluate(F.Cancel(F.Divide(q.base, bottom))).isNumericFunction(true)) {
+        return;
+      }
+      final int common = Math.min(p.exponent, q.exponent);
+      p.exponent -= common;
+      q.exponent -= common;
+      FactorPower.addAll(numerators, top, common);
+      FactorPower.addAll(denominators, bottom, common);
+    }
+
+    /**
+     * Whether <code>term</code> is a reciprocal, also of a root, or a product with a reciprocal.
+     */
+    private static boolean isFractionTerm(IExpr term) {
+      return isReciprocal(term) || term.isTimes() && ((IAST) term).exists(Cancel::isReciprocal);
+    }
+
+    private static boolean isReciprocal(IExpr x) {
+      return x.isPowerReciprocal()
+          || x.isPower() && x.exponent().isFraction() && x.exponent().isNegative();
     }
 
     @Override

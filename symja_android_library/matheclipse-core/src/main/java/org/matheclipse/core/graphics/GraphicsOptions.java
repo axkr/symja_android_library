@@ -1917,6 +1917,70 @@ public class GraphicsOptions {
     this.mesh = mesh == null ? S.None : mesh;
   }
 
+  /** Whether <code>Mesh -> n</code> divides the range of a curve evenly. */
+  private boolean evenMesh = false;
+
+  /** The range <code>{min, max}</code> of x of the curve, or <code>null</code>. */
+  private double[] meshRange = null;
+
+  public void setEvenMesh(boolean evenMesh) {
+    this.evenMesh = evenMesh;
+  }
+
+  /** Whether <code>Mesh</code> is a number of points which divide the range of a curve evenly. */
+  public boolean hasEvenMesh() {
+    return evenMesh && hasMesh() && meshCount() > 0;
+  }
+
+  public void setMeshRange(double min, double max) {
+    this.meshRange =
+        Double.isFinite(min) && Double.isFinite(max) && min < max ? new double[] {min, max} : null;
+  }
+
+  /**
+   * The points of a sampled curve at the <code>n</code> interior values which divide the range of
+   * its parameter - of x for a curve without one - evenly, or <code>null</code> if
+   * <code>Mesh</code> is no number.
+   */
+  private IAST evenMesh(IAST points) {
+    if (!hasEvenMesh() || points.argSize() < 2) {
+      return null;
+    }
+    final boolean parametric =
+        pointParameters != null && pointParameters.containsKey(points.arg1());
+    final double[] range = parametric ? colorRange[2] : meshRange;
+    if (range == null) {
+      return null;
+    }
+    final int n = meshCount();
+    final double[] at = new double[points.size()];
+    for (int i = 1; i < points.size(); i++) {
+      final double[] parameters = parametric ? pointParameters.get(points.get(i)) : null;
+      at[i] = parametric ? (parameters == null ? Double.NaN : parameters[0])
+          : points.get(i).first().evalfNaN();
+    }
+    final IASTAppendable result = F.ListAlloc(n);
+    for (int k = 1; k <= n; k++) {
+      final double level = range[0] + (range[1] - range[0]) * k / (n + 1.0);
+      for (int i = 1; i < at.length; i++) {
+        if (at[i] == level) {
+          final IExpr p = points.get(i);
+          result.append(F.list(F.num(p.first().evalfNaN()), F.num(p.second().evalfNaN())));
+        } else if (i > 1 && (at[i - 1] < level && level < at[i]
+            || at[i - 1] > level && level > at[i])) {
+          final double t = (level - at[i - 1]) / (at[i] - at[i - 1]);
+          final IExpr p = points.get(i - 1);
+          final IExpr q = points.get(i);
+          final double x = p.first().evalfNaN();
+          final double y = p.second().evalfNaN();
+          result.append(F.list(F.num(x + t * (q.first().evalfNaN() - x)),
+              F.num(y + t * (q.second().evalfNaN() - y))));
+        }
+      }
+    }
+    return result;
+  }
+
   public IExpr mesh() {
     return mesh;
   }
@@ -1980,7 +2044,12 @@ public class GraphicsOptions {
       }
     } else if (joined) {
       // Mesh on a joined curve: mark where the samples actually are
-      out.append(F.Point(meshSubset(pointPrimitives, meshCount())));
+      final IAST even = evenMesh(pointPrimitives);
+      if (even == null) {
+        out.append(F.Point(meshSubset(pointPrimitives, meshCount())));
+      } else if (even.argSize() > 0) {
+        out.append(F.Point(even));
+      }
     } else {
       out.append(body);
     }
@@ -2996,6 +3065,8 @@ public class GraphicsOptions {
     graphicsOptions.plotMarkers = this.plotMarkers;
     graphicsOptions.sampledCurve = this.sampledCurve;
     graphicsOptions.mesh = this.mesh;
+    graphicsOptions.evenMesh = this.evenMesh;
+    graphicsOptions.meshRange = this.meshRange;
     graphicsOptions.colorFunction = this.colorFunction;
     graphicsOptions.colorFunctionScaling = this.colorFunctionScaling;
     graphicsOptions.colorFamily = this.colorFamily;

@@ -137,7 +137,8 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
           builder.setStyle(each.style);
         }
         createCurveGeometry(each.datum, range, samples[0], engine, builder,
-            options[Plot3DTools.X_EVALUATION_MONITOR], region, curveColors);
+            options[Plot3DTools.X_EVALUATION_MONITOR], region, curveColors,
+            CurveMesh.of(options));
         IExpr complex = builder.build();
         if (complex.isPresent()) {
           graphicsList.append(each.wrapTooltip(complex));
@@ -176,7 +177,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
    */
   private void createCurveGeometry(IExpr func, IAST range, int pointsCount, EvalEngine engine,
       GraphicsComplexBuilder builder, IExpr monitor, RegionFunctionFilter region,
-      PlotColorFunction.Builder colorBuilder) {
+      PlotColorFunction.Builder colorBuilder, CurveMesh mesh) {
     ISymbol uVar = (ISymbol) range.arg1();
     double[] bounds = increasing(range.arg2().evalfNaN(), range.arg3().evalfNaN());
     if (bounds == null) {
@@ -204,6 +205,12 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
           colorBuilder.ranges(box[0], box[1], box[2], box[3], box[4], box[5], uMin, uMax).build();
     }
 
+    double[][] marks = mesh == null ? null : mesh.marks(points, uMin, step, engine);
+    if (marks != null && colorMap == null && mesh.shades()) {
+      mesh.addShaded(builder, points, marks, uMin, step);
+      mesh.addPoints(builder, marks);
+      return;
+    }
     IASTAppendable currentLine = F.ListAlloc(pointsCount);
     IASTAppendable currentColors = colorMap == null ? F.NIL : F.ListAlloc(pointsCount);
     for (int i = 0; i < pointsCount; i++) {
@@ -221,6 +228,9 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
     appendLine(builder, currentLine, currentColors);
+    if (marks != null) {
+      mesh.addPoints(builder, marks);
+    }
   }
 
   /**

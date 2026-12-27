@@ -2370,8 +2370,9 @@ public class SeriesFunctions {
     }
 
     /**
-     * The expression with every <code>Clip</code>, <code>If</code>, <code>Which</code> and
-     * <code>Piecewise</code> replaced by the piece which it has next to the point <code>x0</code>.
+     * The expression with every <code>Clip</code>, <code>Ramp</code>, <code>If</code>,
+     * <code>Which</code> and <code>Piecewise</code> replaced by the piece which it has next to the
+     * point <code>x0</code>.
      *
      * @return {@link F#NIL} if there is none whose piece is known
      */
@@ -2379,6 +2380,9 @@ public class SeriesFunctions {
       return expr.replaceAll(y -> {
         if (y.isAST(S.Clip)) {
           return clipNextTo((IAST) y, x, x0, engine);
+        }
+        if (y.isAST(S.Ramp, 2)) {
+          return rampNextTo(y.first(), x, x0, engine);
         }
         final IExpr branch = branchNextTo(y, x, x0, 0, engine);
         if (branch.isNIL() || !branch.equals(branchNextTo(y, x, x0, -1, engine))
@@ -2577,6 +2581,19 @@ public class SeriesFunctions {
         return argSize == 3 ? clip.arg3().first() : min;
       }
       return engine.evalTrue(F.And(F.Greater(u0, min), F.Less(u0, max))) ? u : F.NIL;
+    }
+
+    /** <code>Ramp(u)</code> next to a point where <code>u</code> is real and not zero. */
+    private static @AllowNIL IExpr rampNextTo(IExpr u, IExpr x, IExpr x0, EvalEngine engine) {
+      if (u.isFree(x) || mayJump(u)) {
+        return F.NIL;
+      }
+      final IExpr u0 = engine.evalQuiet(F.subst(u, x, x0));
+      if (!u0.isRealResult() || !u0.isSpecialsFree()) {
+        return F.NIL;
+      }
+      return engine.evalTrue(F.Less(u0, F.C0)) ? F.C0
+          : engine.evalTrue(F.Greater(u0, F.C0)) ? u : F.NIL;
     }
 
     /** <code>Clip(u)</code> whose <code>u</code> has a symbolic value at <code>x0</code>. */

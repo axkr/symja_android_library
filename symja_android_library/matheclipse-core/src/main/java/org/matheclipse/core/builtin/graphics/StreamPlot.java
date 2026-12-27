@@ -259,7 +259,10 @@ public class StreamPlot extends AbstractFunctionEvaluator {
         double[] start = piece.get(0);
         double[] vector = streams.vectorAt(start[0], start[1]);
         double speed = Math.hypot(vector[0], vector[1]);
-        if (colors != null) {
+        if (line.style.isPresent() && !line.style.isAutomatic()) {
+          drawn = F.list(line.style.isList() ? ((IAST) line.style).setAtCopy(0, S.Directive)
+              : line.style, drawn);
+        } else if (colors != null) {
           drawn = F.list(colors.color(streams.x0 + start[0] * (streams.x1 - streams.x0),
               streams.y0 + start[1] * (streams.y1 - streams.y0), vector[0], vector[1], speed),
               drawn);

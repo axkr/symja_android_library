@@ -6784,7 +6784,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       IExpr numeric = engine.evalN(exact);
       // Solve was unable to solve the system with inexact coefficients. The answer was obtained by
       // solving a corresponding exact system and numericizing the result.
-      Errors.printMessage(S.Solve, "ratnz", F.CEmptyList, engine);
+      Errors.printMessage(S.Solve, "ratnz", F.list(S.Solve), engine);
       return numeric;
     } catch (LimitException le) {
       throw le;
@@ -6866,7 +6866,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    *
    * @return the expression, which still has inexact numbers if they couldn't be rationalized
    */
-  private static IExpr rationalizeMachineNumbers(IExpr expr, EvalEngine engine) {
+  static IExpr rationalizeMachineNumbers(IExpr expr, EvalEngine engine) {
     IExpr result = expr.replaceAll(x -> {
       if (!x.isInexactNumber() || !x.isMachineNumber()) {
         return F.NIL;

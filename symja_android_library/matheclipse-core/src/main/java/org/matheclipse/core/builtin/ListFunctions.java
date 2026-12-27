@@ -8284,6 +8284,9 @@ public final class ListFunctions {
         if (lhs.isList() && lhs.argSize() > 0 && ((IAST) lhs).forAll(x -> x.isList())) {
           // ReplacePart(expr, new, {pos1, pos2, ...}): every position gets new, {} is the whole
           // expression
+          final int length = lhs.first().argSize();
+          final boolean sameLength =
+              length > 0 && ((IAST) lhs).forAll(position -> position.argSize() == length);
           for (IExpr position : (IAST) lhs) {
             if (position.exists(x -> !x.isInteger() || F.isNotPresent(x.toIntDefault()))) {
               // Position specification `1` in `2` is not a machine sized integer or a list of
@@ -8295,8 +8298,20 @@ public final class ListFunctions {
               return Errors.printMessage(S.ReplacePart, "partw", F.List(position, ast.arg1()),
                   engine);
             }
-            result = position.argSize() == 0 ? rhs
-                : result.replacePart(position, rhs, heads).orElse(result);
+            if (!sameLength) {
+              result = position.argSize() == 0 ? rhs
+                  : result.replacePart(position, rhs, heads).orElse(result);
+            }
+          }
+          if (sameLength) {
+            final IExpr literal =
+                replaceLiteralParts(result, ((IAST) lhs).map(x -> F.Rule(x, rhs), 1));
+            if (literal.isPresent()) {
+              return literal;
+            }
+            for (IExpr position : (IAST) lhs) {
+              result = result.replacePart(position, rhs, heads).orElse(result);
+            }
           }
           return result;
         }
@@ -8420,43 +8435,31 @@ public final class ListFunctions {
       if (!expr.isAST() || expr.isAssociation()) {
         return F.NIL;
       }
-      final int n = rules.argSize();
-      if (n == 0 || n > 64) {
+      if (rules.argSize() == 0) {
         return F.NIL;
       }
-      int[][] positions = new int[n][];
-      for (int r = 0; r < n; r++) {
-        IExpr rule = rules.get(r + 1);
+      final PartNode root = new PartNode();
+      for (IExpr rule : rules) {
         if (!rule.isAST(S.Rule, 3)) {
           return F.NIL;
         }
-        IExpr lhs = rule.first();
-        int[] position;
-        if (lhs.isInteger()) {
-          position = new int[] {lhs.toIntDefault()};
-        } else if (lhs.isList() && lhs.argSize() > 0 && ((IAST) lhs).forAll(x -> x.isInteger())) {
-          position = new int[lhs.argSize()];
-          for (int k = 0; k < position.length; k++) {
-            position[k] = lhs.getAt(k + 1).toIntDefault();
-          }
-        } else {
+        final int[] position = literalPosition(rule.first());
+        if (position == null) {
           return F.NIL;
         }
         // resolve the negative indices against the expression
         IExpr part = expr;
-        for (int k = 0; k < position.length && position != null; k++) {
+        boolean exists = true;
+        for (int k = 0; k < position.length; k++) {
           int index = position[k];
-          if (index == 0 || F.isNotPresent(index)) {
+          if (index == 0 || part.isAssociation()) {
             return F.NIL;
           }
-          if (!part.isAST() || part.isAssociation()) {
-            if (part.isAssociation()) {
-              return F.NIL;
-            }
-            position = null;
+          if (!part.isAST()) {
+            exists = false;
             break;
           }
-          int size = part.size();
+          final int size = part.size();
           if (index < 0) {
             index += size;
             if (index == 0) {
@@ -8465,40 +8468,56 @@ public final class ListFunctions {
             }
           }
           if (index <= 0 || index >= size) {
-            position = null;
+            exists = false;
             break;
           }
           position[k] = index;
           part = ((IAST) part).get(index);
         }
-        positions[r] = position;
-      }
-      // a part which is replaced isn't visited, so a rule for a position inside it is dropped
-      for (int r = 0; r < n; r++) {
-        for (int q = 0; q < n; q++) {
-          if (r != q && positions[r] != null && positions[q] != null
-              && positions[r].length < positions[q].length
-              && java.util.Arrays.equals(positions[r], 0, positions[r].length, positions[q], 0,
-                  positions[r].length)) {
-            positions[q] = null;
-          }
+        if (exists) {
+          root.add(position, rule.second());
         }
       }
-      IExpr result = expr;
-      // the first rule for a position wins, so the rules are applied from the last one
-      for (int r = n - 1; r >= 0; r--) {
-        if (positions[r] != null) {
-          result = setLiteralPart((IAST) result, positions[r], 0, rules.get(r + 1).second());
-        }
-      }
-      return result;
+      return root.replaceIn(expr);
     }
 
-    private static IAST setLiteralPart(IAST ast, int[] position, int k, IExpr value) {
-      final int index = position[k];
-      IExpr newPart = k == position.length - 1 ? value
-          : setLiteralPart((IAST) ast.get(index), position, k + 1, value);
-      return ast.setAtCopy(index, newPart);
+    /** The new parts at literal positions, as a tree with the indices of the positions. */
+    private static final class PartNode {
+      private IExpr value = null;
+      private Map<Integer, PartNode> children = null;
+
+      /** Add a new part; the first one for a position wins. */
+      private void add(int[] position, IExpr newPart) {
+        PartNode node = this;
+        for (int index : position) {
+          if (node.children == null) {
+            node.children = new HashMap<>();
+          }
+          node = node.children.computeIfAbsent(index, i -> new PartNode());
+        }
+        if (node.value == null) {
+          node.value = newPart;
+        }
+      }
+
+      /** A part which is replaced isn't visited: the rules for positions inside it are dropped. */
+      private IExpr replaceIn(IExpr part) {
+        if (value != null) {
+          return value;
+        }
+        if (children == null) {
+          return part;
+        }
+        final IAST ast = (IAST) part;
+        if (children.size() == 1) {
+          final Map.Entry<Integer, PartNode> child = children.entrySet().iterator().next();
+          final int index = child.getKey();
+          return ast.setAtCopy(index, child.getValue().replaceIn(ast.get(index)));
+        }
+        final IASTAppendable result = ast.copyAppendable();
+        children.forEach((index, child) -> result.set(index, child.replaceIn(ast.get(index))));
+        return result;
+      }
     }
 
     /** Test if the integer <code>position</code> (a negative index counts from the end) exists. */
