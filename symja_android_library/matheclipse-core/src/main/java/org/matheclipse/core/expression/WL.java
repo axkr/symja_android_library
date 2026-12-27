@@ -10,7 +10,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
-import org.apfloat.Apfloat;
 import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.linear.RealVector;
 import org.matheclipse.core.basic.Config;
@@ -38,6 +37,7 @@ import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.IPattern;
 import org.matheclipse.core.interfaces.IPatternSequence;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.interfaces.ISymbol;
 
@@ -187,19 +187,9 @@ public class WL {
           for (int i = 0; i < length; i++) {
             brStr.append((char) array[position++]);
           }
-          String s = brStr.toString();
-          // decimal 96 / hex 60 / character `
-          int index = s.indexOf(0x60);
-          if (index > 0) {
-            String numStr = s.substring(0, index);
-            String precString = s.substring(index + 1);
-            // decimal 46 / hex 2E / character .
-            index = precString.indexOf(0x2E);
-            if (index > 0) {
-              int prec = Integer.parseInt(precString.substring(0, index));
-              Apfloat af = new Apfloat(numStr, prec, 10);
-              return F.num(af);
-            }
+          IExpr bigReal = ApfloatNum.fromBigRealString(brStr.toString());
+          if (bigReal.isPresent()) {
+            return bigReal;
           }
           break;
         case WXF_CONSTANTS.Real64:
@@ -683,14 +673,10 @@ public class WL {
           writeAST2(S.Rational, ((IRational) arg1).numerator(), ((IRational) arg1).denominator());
           return;
         case IExpr.DOUBLEID:
-          // if (arg1 instanceof ApfloatNum) {
-          //
-          // }
-          stream.write(WXF_CONSTANTS.Real64);
-          writeDouble(((INum) arg1).doubleValue());
+          writeReal((INum) arg1, false);
           return;
         case IExpr.DOUBLECOMPLEXID:
-          writeAST2(S.Complex, ((IComplexNum) arg1).re(), ((IComplexNum) arg1).im());
+          writeComplexNum((IComplexNum) arg1);
           return;
         case IExpr.GRAPHEXPRID:
           writeAST(((IGraphExpr) arg1).fullForm());
@@ -818,6 +804,45 @@ public class WL {
       } else {
         writeAST0(S.Blank);
       }
+    }
+
+    private void writeComplexNum(IComplexNum z) throws IOException {
+      final IReal re = z.re();
+      final IReal im = z.im();
+      if (!(re instanceof INum) || !(im instanceof INum)) {
+        writeAST2(S.Complex, re, im);
+        return;
+      }
+      // both parts in the same form: a part in the range of a double keeps the digits it has
+      final boolean bigReal = isBigReal(re) || isBigReal(im);
+      stream.write(WXF_CONSTANTS.Function);
+      stream.write(2);
+      write(S.Complex);
+      writeReal((INum) re, bigReal);
+      writeReal((INum) im, bigReal);
+    }
+
+    private static boolean isBigReal(IExpr x) {
+      return x instanceof ApfloatNum && ((ApfloatNum) x).bigRealString(false) != null;
+    }
+
+    /**
+     * Write a machine number in 8 bytes, and the digits of an arbitrary-precision number.
+     *
+     * @param bigReal write the digits also if a <code>double</code> can hold the number
+     */
+    private void writeReal(INum x, boolean bigReal) throws IOException {
+      final String digits =
+          x instanceof ApfloatNum ? ((ApfloatNum) x).bigRealString(bigReal) : null;
+      if (digits == null) {
+        stream.write(WXF_CONSTANTS.Real64);
+        writeDouble(x.doubleValue());
+        return;
+      }
+      final byte[] bytes = digits.getBytes(StandardCharsets.US_ASCII);
+      stream.write(WXF_CONSTANTS.BigReal);
+      stream.write(WXFVarint.varintBytes(bytes.length));
+      stream.write(bytes, 0, bytes.length);
     }
 
     private void writeDouble(double d) {

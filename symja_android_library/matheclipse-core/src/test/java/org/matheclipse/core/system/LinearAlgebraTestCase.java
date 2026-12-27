@@ -2406,6 +2406,17 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testMinorsOfOrderOne() {
+    // the minors of order 1 are the elements, also of a single column
+    check("Minors({{7}}, 1)", //
+        "{{7}}");
+    check("Minors({{4},{-2}}, 1)", //
+        "{{4},\n {-2}}");
+    check("Minors({{4},{-2}}, 1, f)", //
+        "{{f({{4}})},\n {f({{-2}})}}");
+  }
+
+  @Test
   public void testMinors() {
     check("Minors({{a, b, c}}, 1)", //
         "{{a,b,c}}");

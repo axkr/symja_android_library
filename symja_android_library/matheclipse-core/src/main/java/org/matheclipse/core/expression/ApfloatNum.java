@@ -13,6 +13,8 @@ import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
@@ -99,6 +101,77 @@ public class ApfloatNum implements INum {
       }
     }
     return str;
+  }
+
+  /** The digits beyond the precision which {@link #bigRealString(boolean)} writes. */
+  private static final int GUARD_DIGITS = 20;
+
+  /** <code>digits`precision.</code>, a zero <code>digits``accuracy.</code>, and an exponent. */
+  private static final Pattern BIG_REAL =
+      Pattern.compile("([+-]?[0-9.]+)`(`?)([+-]?[0-9.]+)(?:\\*\\^([+-]?[0-9]+))?");
+
+  /**
+   * The number written as <code>1.5`20.*^300</code>, the form of a big real in binary data.
+   *
+   * @return {@link F#NIL} if <code>str</code> has another form
+   */
+  public static @AllowNIL IExpr fromBigRealString(String str) {
+    final Matcher matcher = BIG_REAL.matcher(str);
+    if (!matcher.matches()) {
+      return F.NIL;
+    }
+    try {
+      final double precision = Double.parseDouble(matcher.group(3));
+      if (!matcher.group(2).isEmpty()) {
+        return zero(precision);
+      }
+      final String number =
+          matcher.group(4) == null ? matcher.group(1) : matcher.group(1) + "e" + matcher.group(4);
+      // all digits written, the ones beyond the precision too
+      final Apfloat value = new Apfloat(number, (long) Math.ceil(precision) + GUARD_DIGITS);
+      if (value.signum() == 0) {
+        return F.CD0;
+      }
+      // a result of machine numbers which left the range of a double has their precision
+      return precision == ParserConfig.MACHINE_PRECISION ? machine(value)
+          : valueOf(value, precision);
+    } catch (NumberFormatException nfe) {
+      return F.NIL;
+    }
+  }
+
+  /**
+   * The inverse of {@link #fromBigRealString(String)}.
+   *
+   * @param always also for a machine number which a <code>double</code> can hold
+   * @return <code>null</code> if this is such a machine number and <code>always</code> isn't set
+   */
+  public String bigRealString(boolean always) {
+    if (fSignificance == ZERO_ACCURACY) {
+      return "0``" + bigRealDigits(fDigits);
+    }
+    // a value without a precision limit is an exact number in a numeric calculation
+    final long digits = fApfloat.precision() == Apfloat.INFINITE ? ParserConfig.MACHINE_PRECISION
+        : fApfloat.precision();
+    if (!always && fSignificance != TRACKED && digits <= ParserConfig.MACHINE_PRECISION) {
+      final double value = fApfloat.doubleValue();
+      if (Double.isFinite(value) && (value != 0.0 || fApfloat.signum() == 0)) {
+        return null;
+      }
+    }
+    // also the digits which are stored beyond the precision
+    final Apfloat value = fExtended != null ? fExtended : fApfloat;
+    final String str = value.precision(digits + GUARD_DIGITS).toString();
+    final int exponent = str.indexOf('e');
+    final String mark = "`" + bigRealDigits(fSignificance == TRACKED ? fDigits : digits);
+    return exponent < 0 ? str + mark
+        : str.substring(0, exponent) + mark + "*^" + str.substring(exponent + 1);
+  }
+
+  /** A precision with a decimal point, <code>30.</code> or <code>15.95</code>. */
+  private static String bigRealDigits(double digits) {
+    final String str = BigDecimal.valueOf(digits).stripTrailingZeros().toPlainString();
+    return str.indexOf('.') < 0 ? str + "." : str;
   }
 
   /**

@@ -2,6 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
@@ -35,6 +36,9 @@ import org.matheclipse.core.interfaces.statistics.ICDF;
  */
 public class MarginalDistribution extends AbstractFunctionEvaluator implements ICDF {
 
+  /** Milliseconds to integrate a joint density. */
+  private static final long DENSITY_TIME_LIMIT = 10_000L;
+
   public MarginalDistribution() {}
 
   @Override
@@ -65,6 +69,9 @@ public class MarginalDistribution extends AbstractFunctionEvaluator implements I
 
       case ID.ProductDistribution:
         return productMarginal(distAST, indices);
+
+      case ID.ProbabilityDistribution:
+        return densityMarginal(distAST, indices, engine);
 
       case ID.BinormalDistribution:
         if (distAST.isAST(S.BinormalDistribution, 2, 4)) {
@@ -155,9 +162,56 @@ public class MarginalDistribution extends AbstractFunctionEvaluator implements I
       case ID.MultivariateTDistribution:
       case ID.ProductDistribution:
         return false;
+      case ID.ProbabilityDistribution:
+        return distribution.argSize() == 2;
       default:
         return distribution.argSize() == 0 || !distribution.first().isListOfLists();
     }
+  }
+
+  /**
+   * The marginal of a joint density <code>ProbabilityDistribution(f, {x, xmin, xmax}, ...)</code>:
+   * the density integrated over all variables which don't stay.
+   */
+  private static @AllowNIL IExpr densityMarginal(IAST distribution, int[] indices,
+      EvalEngine engine) {
+    final int n = distribution.argSize() - 1;
+    for (int i = 2; i < distribution.size(); i++) {
+      if (!distribution.get(i).isList3() || !distribution.get(i).first().isVariable()) {
+        return F.NIL;
+      }
+    }
+    final boolean[] stays = new boolean[n + 1];
+    final IASTAppendable result = F.ast(S.ProbabilityDistribution, indices.length + 1);
+    result.append(distribution.arg1());
+    final IASTAppendable assumptions = F.ast(S.And, 2 * indices.length);
+    for (int index : indices) {
+      if (index > n || stays[index]) {
+        return F.NIL;
+      }
+      stays[index] = true;
+      final IAST range = (IAST) distribution.get(index + 1);
+      result.append(range);
+      assumptions.append(F.LessEqual(range.arg2(), range.arg1()));
+      assumptions.append(F.LessEqual(range.arg1(), range.arg3()));
+    }
+    if (indices.length == n) {
+      return result;
+    }
+    final IASTAppendable integral = F.ast(S.Integrate, n - indices.length + 2);
+    integral.append(distribution.arg1());
+    for (int i = 1; i <= n; i++) {
+      if (!stays[i]) {
+        integral.append(distribution.get(i + 1));
+      }
+    }
+    integral.append(F.Rule(S.Assumptions, assumptions));
+    final IExpr density = TimeLimits.callOrNil(engine, () -> {
+      final IExpr value = engine.evaluate(integral);
+      return value.isFree(S.Integrate, true) ? engine.evaluate(F.Simplify(value, assumptions))
+          : F.NIL;
+    }, DENSITY_TIME_LIMIT);
+    return density.isPresent() ? result.setAtCopy(1, density) : F.NIL;
   }
 
   /** The factors of the independent univariate components with the given indices. */

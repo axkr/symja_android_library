@@ -147,6 +147,10 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
             return ellipsoidMeasure(reg, engine);
           case ID.Cylinder:
             return RegionPrimitives.cylinderVolume(reg, engine);
+          case ID.Prism:
+            return RegionPrimitives.prismVolume(reg, engine);
+          case ID.RegionProduct:
+            return RegionPrimitives.productMeasure(reg, engine);
           case ID.Cone:
             return coneMeasure(reg, engine);
           case ID.Simplex:

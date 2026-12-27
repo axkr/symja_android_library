@@ -1633,6 +1633,13 @@ public class StatisticsFunctions {
           return F.NIL;
         }
         if (ast.isAST1()) {
+          final int[] dimensions = ast.arg1().isMatrix();
+          if (dimensions != null && dimensions[0] > 1 && dimensions[1] == 1) {
+            // a single column correlates with itself
+            final boolean inexact =
+                engine.isDoubleMode() || ast.arg1().has(IExpr::isInexactNumber, false);
+            return F.list(F.list(inexact ? F.CD1 : F.C1));
+          }
           if (ast.arg1() instanceof ASTRealMatrix) {
             PearsonsCorrelation pc =
                 new PearsonsCorrelation(((ASTRealMatrix) ast.arg1()).getRealMatrix());

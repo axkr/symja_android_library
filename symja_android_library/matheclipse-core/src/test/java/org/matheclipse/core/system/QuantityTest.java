@@ -679,6 +679,19 @@ public class QuantityTest extends ExprEvaluatorTestCase {
    * before Plus collects equal terms and before Times collects equal factors into a power.
    */
   @Test
+  public void testAroundProperties() {
+    // a call with any other argument stays unevaluated
+    check("Around(5,2)[\"Value\"]", //
+        "5.0");
+    check("Around(5,2)[\"Uncertainty\"]", //
+        "2.0");
+    check("Around(5,{1,2})[\"Uncertainty\"]", //
+        "{1.0,2.0}");
+    check("Around(5,2)[3]", //
+        "Around(5.0,2.0)[3]");
+  }
+
+  @Test
   public void testAround() {
     // both arguments are made numeric, and that is a fixed point
     check("Around(2, 1/10)", //

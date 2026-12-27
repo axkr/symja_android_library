@@ -849,6 +849,16 @@ public class IntervalDataTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testIntervalMemberQOfSeveralParts() {
+    check("IntervalMemberQ(IntervalData({1,LessEqual,Less,2},{3,Less,Less,5}), IntervalData({1,Less,Less,3/2},{4,Less,Less,5}))", //
+        "True");
+    check("IntervalMemberQ(IntervalData({1,Less,Less,5}), IntervalData({1,Less,Less,2},{3,LessEqual,LessEqual,4}))", //
+        "True");
+    check("IntervalMemberQ(IntervalData({1,Less,Less,5}), IntervalData({1,LessEqual,Less,2},{3,Less,Less,4}))", //
+        "False");
+  }
+
+  @Test
   public void testPlus() {
     check(
         "IntervalData({-1/2, LessEqual, LessEqual, 1/2})+IntervalData( {2, LessEqual, LessEqual, 3 + 1/2})", //

@@ -69,8 +69,11 @@ public class RegionDimension extends AbstractFunctionEvaluator {
         case ID.ParametricRegion:
           // ParametricRegion({x1,...}, {params}) is swept out by its parameters
           return ast.argSize() == 2 && ast.arg2().isList() ? ast.arg2().argSize() : -1;
+        case ID.RegionProduct:
+          return RegionPrimitives.productDimension(ast, RegionDimension::getRegionDimension);
         case ID.Cylinder:
         case ID.Cone:
+        case ID.Prism:
         case ID.Tetrahedron:
         case ID.Cube:
         case ID.Octahedron:

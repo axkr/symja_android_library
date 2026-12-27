@@ -235,6 +235,28 @@ public class WXFTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testBigRealRoundTrip() {
+    // a number beyond the range of a machine number, and its precision
+    check("FromCharacterCode(Drop(Normal(BinarySerialize(1.5`20.3*10^400)), 4))", //
+        "1.5`20.3*^400");
+    check("BinaryDeserialize(BinarySerialize((1.25*^110)^5))==(1.25*^110)^5", //
+        "True");
+    check("BinaryDeserialize(BinarySerialize(1.5`30*10^(-400)))", //
+        "1.50000000000000000000000000000*10^-400");
+    check("With({v=N(Pi,50)+I*N(E,50)}, BinaryDeserialize(BinarySerialize(v))===v)", //
+        "True");
+    check("Precision(BinaryDeserialize(BinarySerialize(N(Pi,40))))", //
+        "40");
+    check("Precision(BinaryDeserialize(BinarySerialize(1.5`20.3)))", //
+        "20.3");
+    check("With({v=Exp(1000.0)}, Hash(BinaryDeserialize(BinarySerialize(v)),\"MD5\")===Hash(v,\"MD5\"))", //
+        "True");
+    // machine numbers stay in 8 bytes
+    check("Normal(BinarySerialize(1.5))", //
+        "{56,58,114,0,0,0,0,0,0,248,63}");
+  }
+
+  @Test
   public void testBinarySerialize() {
     // decimal 4611686018427387893
     check("BinarySerialize(2^62 -11) // Normal", //
@@ -449,7 +471,7 @@ public class WXFTestCase extends ExprEvaluatorTestCase {
             + "			  50, 56, 56, 52, 49, 57, 55, 49, 54, 57, 51, 57, 57, 51, 55, 53, 49, 48, 53, \r\n"
             + "			  56, 49, 53, 49, 50, 48, 56, 96, 51, 48, 46}))", //
         //
-        "3.14159265358979323846264338327");
+        "3.14159265358979323846264338328");
 
     // SeriesData(x, 0, {1, 1, 1/2, 1/6, 1/24, 1/120}, 0, 6, 1)
     check(

@@ -165,6 +165,8 @@ public class RegionMember extends AbstractFunctionEvaluator {
         return combinedRegionMember(reg, point, engine);
       case ID.BooleanRegion:
         return booleanRegionMember(reg, point, engine);
+      case ID.RegionProduct:
+        return productMember(reg, point, engine);
     }
     return F.NIL;
   }
@@ -327,6 +329,32 @@ public class RegionMember extends AbstractFunctionEvaluator {
     return F.NIL;
   }
 
+  /**
+   * A point of a product of regions has its first coordinates in the first region, the following
+   * ones in the second region.
+   */
+  private static @AllowNIL IExpr productMember(IAST reg, IExpr point, EvalEngine engine) {
+    IAST p = coordinates(point, RegionEmbeddingDimension.getEmbeddingDimension(reg));
+    if (p.isNIL()) {
+      return F.NIL;
+    }
+    IASTAppendable and = F.ast(S.And, reg.argSize());
+    int from = 1;
+    for (IExpr part : reg) {
+      int to = from + RegionEmbeddingDimension.getEmbeddingDimension(part);
+      IAST coordinates = p.subList(from, to);
+      // a point of the line may be given as x or as {x}
+      IExpr condition = part.isAST(S.Interval) ? memberCondition((IAST) part, p.get(from), engine)
+          : memberCondition((IAST) part, coordinates, engine);
+      if (condition.isNIL()) {
+        return F.NIL;
+      }
+      and.append(condition);
+      from = to;
+    }
+    return and;
+  }
+
   /** The coordinates of <code>point</code>, if it is a vector of the expected length. */
   private static IAST coordinates(IExpr point, int dimension) {
     if (point.isList() && point.argSize() == dimension && !((IAST) point).arg1().isList()) {
@@ -412,6 +440,11 @@ public class RegionMember extends AbstractFunctionEvaluator {
 
   /** The point lies on the straight segment from <code>p1</code> to <code>p2</code>. */
   private static IExpr segmentMember(IExpr p1, IExpr p2, IExpr point, EvalEngine engine) {
+    if (p1.isList1() && p2.isList1() && point.isList1()) {
+      // a segment of the real line
+      return F.And(F.LessEqual(F.Min(p1.first(), p2.first()), point.first()),
+          F.LessEqual(point.first(), F.Max(p1.first(), p2.first())));
+    }
     IExpr direction = engine.evaluate(F.Subtract(p2, p1));
     IExpr offset = engine.evaluate(F.Subtract(point, p1));
     if (!direction.isList() || !offset.isList()) {

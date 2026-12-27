@@ -306,6 +306,14 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testFrenetSerretSystemExponential() {
+    check("FrenetSerretSystem({E^t*Cos(t), E^t*Sin(t), E^t}, t)[[1]]", //
+        "{Sqrt(2)/(3*E^t),1/(3*E^t)}");
+    check("FrenetSerretSystem({E^t+Log(1+t^2), E^t-Log(1+t^2), 2*E^t}, t)[[1,2]]", //
+        "0");
+  }
+
+  @Test
   public void testFindMaxValue() {
     check("FindMaxValue(-(x - 2)^2 + 3, {x, 1})", //
         "3.0");

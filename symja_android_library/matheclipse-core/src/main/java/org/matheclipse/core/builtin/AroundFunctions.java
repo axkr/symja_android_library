@@ -48,6 +48,9 @@ public class AroundFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!ast.head().isSymbol()) {
+        return property(ast, engine);
+      }
       if (ast.isAST1()) {
         IExpr arg1 = ast.arg1();
         if (arg1.isDistribution()) {
@@ -94,6 +97,22 @@ public class AroundFunctions {
     }
 
     /**
+     * <code>Around(x, delta)("Value")</code> is <code>x</code> and
+     * <code>Around(x, delta)("Uncertainty")</code> is <code>delta</code>.
+     */
+    private static @AllowNIL IExpr property(IAST ast, EvalEngine engine) {
+      final IExpr around = ast.head();
+      if (!ast.isAST1() || !around.isAST(S.Around, 3)) {
+        return F.NIL;
+      }
+      final IExpr name = engine.evaluate(ast.arg1());
+      if (name.isString("Value")) {
+        return around.first();
+      }
+      return name.isString("Uncertainty") ? around.second() : F.NIL;
+    }
+
+    /**
      * The numeric form of <code>expr</code>, or {@link F#NIL} if it is numeric already.
      *
      * <p>
@@ -111,7 +130,8 @@ public class AroundFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2;
+      // a property call Around(x, delta)("Value") has any arguments
+      return ast.head().isAST() ? null : ARGS_1_2;
     }
 
     @Override

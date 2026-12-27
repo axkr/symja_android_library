@@ -18592,6 +18592,18 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testInsphereOfSimplices() {
+    check("Insphere({{0,0,0},{2,0,0},{0,2,0},{0,0,2}})", //
+        "Sphere({2/(3+Sqrt(3)),2/(3+Sqrt(3)),2/(3+Sqrt(3))},2/(3+Sqrt(3)))");
+    check("Insphere(Tetrahedron({{0,0,0},{1.0,0,0},{0,1,0},{0,0,1}}))", //
+        "Sphere({0.211325,0.211325,0.211325},0.211325)");
+    check("Insphere(Tetrahedron())", //
+        "Sphere({0,0,0},1/(2*Sqrt(6)))");
+    check("Insphere({{0,0,0},{1,0,0},{0,1,0},{1,1,0}})", //
+        "Insphere({{0,0,0},{1,0,0},{0,1,0},{1,1,0}})");
+  }
+
+  @Test
   public void testInsphereOfPolygons() {
     // the apothem r*Cos(Pi/n) of a regular polygon
     check("Insphere(RegularPolygon(3))", //

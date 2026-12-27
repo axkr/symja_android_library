@@ -48,6 +48,9 @@ public class RegionEmbeddingDimension extends AbstractFunctionEvaluator {
             return firstVectorSize(ast.arg1());
           case ID.Interval:
             return 1;
+          case ID.RegionProduct:
+            return RegionPrimitives.productDimension(ast,
+                RegionEmbeddingDimension::getEmbeddingDimension);
           case ID.Parallelepiped:
             if (ast.argSize() == 0) {
               return -1;
@@ -85,6 +88,7 @@ public class RegionEmbeddingDimension extends AbstractFunctionEvaluator {
             }
             return -1;
           case ID.Tetrahedron:
+          case ID.Prism:
           case ID.Cube:
           case ID.Octahedron:
           case ID.Dodecahedron:

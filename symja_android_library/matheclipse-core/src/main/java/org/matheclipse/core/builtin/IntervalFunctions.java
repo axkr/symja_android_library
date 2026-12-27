@@ -273,34 +273,7 @@ public class IntervalFunctions {
           if (interval1.isPresent()) {
             IAST interval2 = IntervalSym.normalize((IAST) ast.arg2());
             if (interval2.isPresent()) {
-              IASTAppendable copyInterval2 = interval2.copyAppendable();
-
-              for (int i = 1; i < interval1.size(); i++) {
-                IAST list1 = (IAST) interval1.get(i);
-                IExpr min1 = list1.arg1();
-                IExpr max1 = list1.arg2();
-                boolean included = false;
-                for (int j = 1; j < interval2.size(); j++) {
-                  IAST list2 = (IAST) interval2.get(j);
-                  IExpr min2 = list2.arg1();
-                  IExpr max2 = list2.arg2();
-                  if (min1.lessEqual(min2).isTrue() && //
-                      max1.greaterEqual(max2).isTrue()) {
-                    copyInterval2.remove(j);
-                    if (copyInterval2.size() <= 1) {
-                      return S.True;
-                    }
-                    included = true;
-                    break;
-                  }
-                }
-                if (!included) {
-                  return S.False;
-                }
-              }
-              if (copyInterval2.size() <= 1) {
-                return S.True;
-              }
+              return F.booleSymbol(interval2.forAll(part -> includes(interval1, (IAST) part)));
             }
           }
         } else {
@@ -321,43 +294,37 @@ public class IntervalFunctions {
       return S.False;
     }
 
+    /** Is <code>{min, max}</code> a part of one of the parts of a normalized interval? */
+    private static boolean includes(IAST interval, IAST part) {
+      return interval.exists(x -> {
+        IAST outer = (IAST) x;
+        return outer.arg1().lessEqual(part.arg1()).isTrue()
+            && outer.arg2().greaterEqual(part.arg2()).isTrue();
+      });
+    }
+
+    /**
+     * Is <code>{min, left, right, max}</code> a part of one of the parts of a normalized
+     * <code>IntervalData</code>? A common end belongs to the outer part, or not to the inner one.
+     */
+    private static boolean includesData(IAST interval, IAST part, EvalEngine engine) {
+      return interval.exists(x -> {
+        IAST outer = (IAST) x;
+        IBuiltInSymbol left = part.arg2() == S.Less ? S.LessEqual : (IBuiltInSymbol) outer.arg2();
+        IBuiltInSymbol right = part.arg3() == S.Less ? S.LessEqual : (IBuiltInSymbol) outer.arg3();
+        return left.ofQ(engine, outer.arg1(), part.arg1())
+            && right.ofQ(engine, part.arg4(), outer.arg4());
+      });
+    }
+
     private static IExpr evaluateIntervalData(final IAST ast, EvalEngine engine) {
       IAST interval1 = IntervalDataSym.normalize((IAST) ast.arg1());
       if (ast.arg2().isIntervalData()) {
         if (interval1.isPresent()) {
           IAST interval2 = IntervalDataSym.normalize((IAST) ast.arg2());
           if (interval2.isPresent()) {
-            IASTAppendable copyInterval2 = interval2.copyAppendable();
-
-            for (int i = 1; i < interval1.size(); i++) {
-              IAST list1 = (IAST) interval1.get(i);
-              IExpr min1 = list1.arg1();
-              IBuiltInSymbol left = (IBuiltInSymbol) list1.arg2();
-              IBuiltInSymbol right = (IBuiltInSymbol) list1.arg3();
-              IExpr max1 = list1.arg4();
-              boolean included = false;
-              for (int j = 1; j < interval2.size(); j++) {
-                IAST list2 = (IAST) interval2.get(j);
-                IExpr min2 = list2.arg1();
-                IExpr max2 = list2.arg4();
-
-                if (left.ofQ(engine, min1, min2) && //
-                    right.ofQ(engine, max2, max1)) {
-                  copyInterval2.remove(j);
-                  if (copyInterval2.size() <= 1) {
-                    return S.True;
-                  }
-                  included = true;
-                  break;
-                }
-              }
-              if (!included) {
-                return S.False;
-              }
-            }
-            if (copyInterval2.size() <= 1) {
-              return S.True;
-            }
+            return F.booleSymbol(
+                interval2.forAll(part -> includesData(interval1, (IAST) part, engine)));
           }
         }
       } else {
@@ -467,25 +434,24 @@ public class IntervalFunctions {
       IASTAppendable result = F.ast(S.Interval, 3);
       for (int i = 1; i < interval1.size(); i++) {
         IAST list1 = (IAST) interval1.get(i);
-        IExpr min1 = list1.arg1();
-        IExpr max1 = list1.arg2();
         for (int j = 1; j < interval2.size(); j++) {
           IAST list2 = (IAST) interval2.get(j);
+          // each part of the second interval is cut with the whole part of the first one
+          IExpr min = list1.arg1();
+          IExpr max = list1.arg2();
           IExpr min2 = list2.arg1();
           IExpr max2 = list2.arg2();
-          if (S.Less.ofQ(engine, max1, min2) || S.Less.ofQ(engine, max2, min1)) {
+          if (S.Less.ofQ(engine, max, min2) || S.Less.ofQ(engine, max2, min)) {
             continue;
           }
 
-          if (min1.lessEqual(min2).isTrue()) {
-            // if (S.LessEqual.ofQ(engine, min1, min2)) {
-            min1 = min2;
+          if (min.lessEqual(min2).isTrue()) {
+            min = min2;
           }
-          if (max1.greaterEqual(max2).isTrue()) {
-            // if (S.GreaterEqual.ofQ(engine, max1, max2)) {
-            max1 = max2;
+          if (max.greaterEqual(max2).isTrue()) {
+            max = max2;
           }
-          result.append(F.list(min1, max1));
+          result.append(F.list(min, max));
         }
       }
       return result;

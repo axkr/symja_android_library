@@ -1890,6 +1890,21 @@ public class DistributionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testMarginalDistributionOfDensity() {
+    // the other variables of a joint density are integrated out
+    check("MarginalDistribution(ProbabilityDistribution(x+y,{x,0,1},{y,0,1}), 1)", //
+        "ProbabilityDistribution(1/2+x,{x,0,1})");
+    check("MarginalDistribution(ProbabilityDistribution(E^(-x-2*y)*2,{x,0,Infinity},{y,0,Infinity}), 2)", //
+        "ProbabilityDistribution(2/E^(2*y),{y,0,Infinity})");
+    check("MarginalDistribution(ProbabilityDistribution(x+y,{x,0,1},{y,0,1}), {2,1})", //
+        "ProbabilityDistribution(x+y,{y,0,1},{x,0,1})");
+    check("Mean(MarginalDistribution(ProbabilityDistribution(x+y,{x,0,1},{y,0,1}), 1))", //
+        "7/12");
+    check("MarginalDistribution(ProbabilityDistribution(x+y,{x,0,1},{y,0,1}), 3)", //
+        "MarginalDistribution(ProbabilityDistribution(x+y,{x,0,1},{y,0,1}),3)");
+  }
+
+  @Test
   public void testMarginalDistribution() {
     // 1-argument BinormalDistribution(rho) -> NormalDistribution(0, 1)
     check("MarginalDistribution(BinormalDistribution(1/2), 1)", //

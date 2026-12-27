@@ -1882,6 +1882,41 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testRegionProductProperties() {
+    check("RegionMeasure(RegionProduct(Disk({1,2},3), Disk()))", //
+        "9*Pi^2");
+    check("RegionDimension(RegionProduct(Disk({1,2},3), Circle()))", //
+        "3");
+    check("RegionEmbeddingDimension(RegionProduct(Disk({1,2},3), Circle()))", //
+        "4");
+    check("RegionQ(RegionProduct(Disk(), Disk()))", //
+        "True");
+    check("BoundedRegionQ(RegionProduct(Disk(), HalfPlane({{0,0},{1,0}},{0,1})))", //
+        "False");
+    check("RegionMember(RegionProduct(Interval({1,3}), Circle()), {x,y,z})", //
+        "1<=x&&x<=3&&y^2+z^2==1");
+    check("RegionMember(RegionProduct(Line({{3},{1}}), Circle()), {x,0,1})", //
+        "1<=x&&x<=3");
+    check("RegionMember(RegionProduct(Disk(), Disk()), {0,1/2,1/2,1})", //
+        "False");
+    check("Volume(RegionProduct(Interval({0,3}), Disk()))", //
+        "3*Pi");
+  }
+
+  @Test
+  public void testPrismVolume() {
+    // the top is the base moved by one vector
+    check("Volume(Prism({{0,0,0},{1,0,0},{0,1,0},{1,1,2},{2,1,2},{1,2,2}}))", //
+        "1");
+    check("RegionMeasure(RegionProduct(Polygon({{0,0},{3,0},{3,2},{0,2}}), Interval({1,5})))", //
+        "24");
+    check("RegionDimension(RegionProduct(Triangle(), Interval({0,2})))", //
+        "3");
+    check("Volume(Prism({{0,0,0},{1,0,0},{0,1,0},{0,0,2},{1,0,2},{0,1,3}}))", //
+        "Volume(Prism({{0,0,0},{1,0,0},{0,1,0},{0,0,2},{1,0,2},{0,1,3}}))");
+  }
+
+  @Test
   public void testRegionProduct() {
     check("RegionProduct(Line({{0},{2}}), Line({{0},{3}}))", //
         "Rectangle({0,0},{2,3})");

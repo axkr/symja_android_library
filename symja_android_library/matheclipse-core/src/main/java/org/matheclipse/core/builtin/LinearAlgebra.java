@@ -7367,13 +7367,9 @@ public final class LinearAlgebra {
           if (dims[1] == 0) {
             return F.CEmptyList;
           }
-          if (dims[1] == 1) {
-            return F.List(F.List(F.C1));
-          }
-        } else {
-          if (dims[0] == 1) {
-            return F.List(F.List(F.C1));
-          }
+        }
+        if (ast.isAST1() && dims[1] == 1) {
+          return F.List(F.List(F.C1));
         }
         IExpr function = S.Det;
         if (ast.argSize() == 3) {

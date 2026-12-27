@@ -117,6 +117,14 @@ public class StatisticsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testCorrelationOfOneColumn() {
+    check("Correlation({{2},{7},{3}})", //
+        "{{1}}");
+    check("Correlation({{2.0},{7.0},{3.0}})", //
+        "{{1.0}}");
+  }
+
+  @Test
   public void testCorrelation() {
     check("Correlation({a,b},{c,d})", //
         "((a-b)*(Conjugate(c)-Conjugate(d)))/(Sqrt((a-b)*(Conjugate(a)-Conjugate(b)))*Sqrt((c-d)*(Conjugate(c)-Conjugate(d))))");

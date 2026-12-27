@@ -744,6 +744,75 @@ public class RegionPrimitives {
     return engine.evaluate(F.Times(S.Pi, F.Sqr(r), F.Sqrt(dist2)));
   }
 
+  // ---------------------------------------------------------------- Prism, RegionProduct
+
+  /**
+   * The volume of a <code>Prism</code> of <code>2n</code> corners, whose top is its base moved by one
+   * vector: the vector area of the base times this vector.
+   *
+   * @return {@link F#NIL} for any other corners
+   */
+  public static @AllowNIL IExpr prismVolume(IAST prism, EvalEngine engine) {
+    if (!prism.isAST1() || !prism.arg1().isListOfLists()) {
+      return F.NIL;
+    }
+    final IAST corners = (IAST) prism.arg1();
+    final int size = corners.argSize();
+    if (size < 6 || size % 2 != 0 || !corners.forAll(IExpr::isList3)) {
+      return F.NIL;
+    }
+    final int n = size / 2;
+    final IExpr origin = corners.arg1();
+    final IExpr offset = engine.evaluate(F.Subtract(corners.get(n + 1), origin));
+    for (int i = 2; i <= n; i++) {
+      final IExpr difference = engine.evaluate(F.Total(
+          F.Sqr(F.Subtract(F.Subtract(corners.get(n + i), corners.get(i)), offset))));
+      if (!S.PossibleZeroQ.ofQ(engine, difference)) {
+        return F.NIL;
+      }
+    }
+    final IASTAppendable doubled = F.PlusAlloc(n);
+    for (int i = 2; i < n; i++) {
+      doubled.append(F.Cross(F.Subtract(corners.get(i), origin),
+          F.Subtract(corners.get(i + 1), origin)));
+    }
+    return engine.evaluate(F.Times(F.C1D2, F.Abs(F.Dot(engine.evaluate(doubled), offset))));
+  }
+
+  /**
+   * The sum of the dimensions of the parts of a <code>RegionProduct</code>.
+   *
+   * @param dimension gives the dimension of a part, a negative number if it isn't known
+   * @return <code>-1</code> if the dimension of a part isn't known
+   */
+  public static int productDimension(IAST product, java.util.function.ToIntFunction<IExpr> dimension) {
+    int sum = 0;
+    for (IExpr part : product) {
+      final int d = dimension.applyAsInt(part);
+      if (d < 0) {
+        return -1;
+      }
+      sum += d;
+    }
+    return product.argSize() == 0 ? -1 : sum;
+  }
+
+  /** The measure of a <code>RegionProduct</code>, the product of the measures of its parts. */
+  public static @AllowNIL IExpr productMeasure(IAST product, EvalEngine engine) {
+    final IASTAppendable factors = F.TimesAlloc(product.argSize());
+    boolean zero = false;
+    for (IExpr part : product) {
+      final IExpr measure = engine.evaluate(F.unaryAST1(S.RegionMeasure, part));
+      if (!measure.isFree(S.RegionMeasure, true)) {
+        return F.NIL;
+      }
+      zero |= measure.isZero();
+      factors.append(measure);
+    }
+    // a null set stays a null set, also in the product with an unbounded region
+    return product.argSize() == 0 ? F.NIL : zero ? F.C0 : engine.evaluate(factors);
+  }
+
   // ---------------------------------------------------------------- StadiumShape
 
   /** The two end points of the axis segment and the radius of a <code>StadiumShape</code>. */

@@ -572,6 +572,29 @@ public class IntervalTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testIntervalIntersectionOfOnePartWithSeveral() {
+    // one part meets several parts of the other interval
+    check("IntervalIntersection(Interval({-8,5}), Interval({-9,1},{2,6}))", //
+        "Interval({-8,1},{2,5})");
+    check("IntervalIntersection(Interval({-9,1},{2,6}), Interval({-8,5}))", //
+        "Interval({-8,1},{2,5})");
+    check("IntervalIntersection(Interval({0,20}), Interval({1,2},{4,5},{7,30}), Interval({3/2,9/2}))", //
+        "Interval({3/2,2},{4,9/2})");
+  }
+
+  @Test
+  public void testIntervalMemberQOfSeveralParts() {
+    check("IntervalMemberQ(Interval({-1,1}), Interval({-3/4,-1/4},{1/4,1}))", //
+        "True");
+    check("IntervalMemberQ(Interval({-1,0},{1/4,3}), Interval({-3/4,-1/4},{1/2,1},{2,3}))", //
+        "True");
+    check("IntervalMemberQ(Interval({-1,0},{1/4,3}), Interval({-3/4,-1/4},{0,1}))", //
+        "False");
+    check("IntervalMemberQ(Interval({-3/4,-1/4},{1/4,1}), Interval({-1,1}))", //
+        "False");
+  }
+
+  @Test
   public void testIntervalUnion() {
     check("IntervalUnion(Interval({-2, 3}), Interval({1, 4}))", //
         "Interval({-2,4})");

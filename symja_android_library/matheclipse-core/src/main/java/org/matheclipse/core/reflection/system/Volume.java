@@ -58,6 +58,14 @@ public class Volume extends AbstractFunctionEvaluator {
             return IntegrateRegions.measure(reg, 3, engine);
           case ID.Cuboid:
             return cuboid(reg, engine);
+          case ID.Prism:
+            return RegionPrimitives.prismVolume(reg, engine);
+          case ID.RegionProduct: {
+            final int productDimension = RegionDimension.getRegionDimension(reg);
+            return productDimension < 0 ? F.NIL
+                : productDimension == 3 ? RegionPrimitives.productMeasure(reg, engine)
+                    : S.Undefined;
+          }
           case ID.Cylinder:
             return cylinder(reg, engine, false);
           case ID.Cone:

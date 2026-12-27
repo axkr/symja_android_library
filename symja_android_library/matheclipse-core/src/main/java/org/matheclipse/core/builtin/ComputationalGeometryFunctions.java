@@ -3690,7 +3690,14 @@ public class ComputationalGeometryFunctions {
         vertices = planarPolygonVertices(F.Triangle((IAST) arg1));
       }
       if (vertices.isNIL()) {
-        return F.NIL;
+        final IAST corners = simplexCorners(arg1);
+        if (corners.isNIL()) {
+          return F.NIL;
+        }
+        final IExpr sphere = simplexInsphere(corners, engine);
+        // Insphere does not exist for `polygon`.
+        return sphere.isPresent() ? sphere
+            : Errors.printMessage(S.Insphere, "indep", F.list(S.Insphere, arg1), engine);
       }
       IExpr sphere = insphere(vertices, engine);
       if (sphere == null) {
@@ -3701,6 +3708,80 @@ public class ComputationalGeometryFunctions {
         return Errors.printMessage(S.Insphere, "indep", F.list(S.Insphere, arg1), engine);
       }
       return sphere;
+    }
+
+    /**
+     * The <code>n + 1</code> corners with <code>n >= 3</code> numeric coordinates of a list of
+     * points, a <code>Simplex</code> or a <code>Tetrahedron</code>.
+     */
+    private static IAST simplexCorners(IExpr region) {
+      IExpr points = region;
+      if (region.isAST(S.Tetrahedron)) {
+        points = RegionPrimitives.tetrahedronCorners((IAST) region);
+      } else if (region.isAST(S.Simplex, 2)) {
+        points = region.first();
+      }
+      if (!points.isListOfLists() || points.argSize() < 4) {
+        return F.NIL;
+      }
+      final int dimension = points.argSize() - 1;
+      final IAST corners = (IAST) points;
+      return corners.forAll(point -> point.argSize() == dimension
+          && ((IAST) point).forAll(x -> x.isNumericFunction())) ? corners : F.NIL;
+    }
+
+    /**
+     * The sphere inside a simplex. Its center is the mean of the corners weighted by the content of
+     * the opposite faces, its radius is <code>n</code> times the content of the simplex divided by
+     * the one of all faces.
+     *
+     * @return {@link F#NIL} if the corners lie in a hyperplane
+     */
+    private static @AllowNIL IExpr simplexInsphere(IAST corners, EvalEngine engine) {
+      final int size = corners.argSize();
+      final IExpr determinant = engine.evaluate(F.Det(edgesFrom(corners, 1, 0)));
+      if (S.PossibleZeroQ.ofQ(engine, determinant)) {
+        return F.NIL;
+      }
+      // (n-1)! times the content of a face is the root of the Gram determinant of its edges
+      final IASTAppendable contents = F.ListAlloc(size + 1);
+      for (int i = 1; i <= size; i++) {
+        final IExpr edges = engine.evaluate(edgesFrom(corners, i == 1 ? 2 : 1, i));
+        contents.append(F.Sqrt(F.Det(F.Dot(edges, F.Transpose(edges)))));
+      }
+      contents.append(F.Abs(determinant));
+      final IAST scaled = withoutCommonFactor((IAST) engine.evaluate(contents), engine);
+      final IASTAppendable center = F.PlusAlloc(size);
+      final IASTAppendable sum = F.PlusAlloc(size);
+      for (int i = 1; i <= size; i++) {
+        sum.append(scaled.get(i));
+        center.append(F.Times(scaled.get(i), corners.get(i)));
+      }
+      final IExpr total = engine.evaluate(sum);
+      return engine
+          .evaluate(F.Sphere(F.Divide(center, total), F.Divide(scaled.last(), total)));
+    }
+
+    /** The numbers <code>q*Sqrt(r)</code> divided by the common factor of the rational parts. */
+    private static IAST withoutCommonFactor(IAST numbers, EvalEngine engine) {
+      final IASTAppendable gcd = F.ast(S.GCD, numbers.argSize());
+      for (IExpr x : numbers) {
+        final IExpr factor = x.isTimes() ? x.first() : x;
+        gcd.append(factor.isRational() ? factor : F.C1);
+      }
+      return numbers.has(IExpr::isInexactNumber, false) ? numbers
+          : (IAST) engine.evaluate(F.Divide(numbers, gcd));
+    }
+
+    /** The vectors from one corner to all others, without the corner <code>omit</code>. */
+    private static IAST edgesFrom(IAST corners, int from, int omit) {
+      final IASTAppendable edges = F.ListAlloc(corners.argSize());
+      for (int i = 1; i < corners.size(); i++) {
+        if (i != from && i != omit) {
+          edges.append(F.Subtract(corners.get(i), corners.get(from)));
+        }
+      }
+      return edges;
     }
 
     /**

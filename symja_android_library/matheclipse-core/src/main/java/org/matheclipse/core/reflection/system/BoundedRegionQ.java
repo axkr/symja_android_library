@@ -41,6 +41,10 @@ public class BoundedRegionQ extends AbstractFunctionEvaluator {
         case ID.HalfSpace:
         case ID.FullRegion:
           return S.False;
+        case ID.RegionProduct:
+          return RegionQ.isRegion(arg1) ? F.booleSymbol(((IAST) arg1)
+              .forAll(part -> part.isAST(S.Interval) || S.BoundedRegionQ.ofQ(engine, part)))
+              : F.NIL;
       }
     }
     // every other region primitive is bounded

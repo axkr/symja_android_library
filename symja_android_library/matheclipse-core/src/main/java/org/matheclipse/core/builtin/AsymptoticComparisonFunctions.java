@@ -335,9 +335,29 @@ public final class AsymptoticComparisonFunctions {
     return r.isList() ? (IAST) r : F.list(t, r);
   }
 
-  /** The expression simplified for a real parameter. */
-  private static IExpr simplifyReal(IExpr expr, IExpr t, EvalEngine engine) {
-    return engine.evaluate(F.Simplify(expr, F.Element(t, S.Reals)));
+  /** Milliseconds to simplify all parts of the description of a curve. */
+  private static final long CURVE_TIME_LIMIT = 6_000L;
+
+  /** Milliseconds to simplify one part of the description of a curve. */
+  private static final long CURVE_PART_TIME_LIMIT = 3_000L;
+
+  /**
+   * The expression simplified for a real parameter, or only evaluated if that takes too long.
+   *
+   * @param deadline the value of <code>System.nanoTime()</code> after which nothing is simplified
+   */
+  private static IExpr simplifyReal(IExpr expr, IExpr t, long deadline, EvalEngine engine) {
+    final IExpr value = engine.evaluate(expr);
+    final long millis =
+        Math.min(CURVE_PART_TIME_LIMIT, (deadline - System.nanoTime()) / 1_000_000L);
+    return millis <= 0L ? value
+        : TimeLimits.callOrNil(engine,
+            () -> engine.evaluate(F.Simplify(value, F.Element(t, S.Reals))), millis)
+            .orElse(value);
+  }
+
+  private static long curveDeadline() {
+    return System.nanoTime() + CURVE_TIME_LIMIT * 1_000_000L;
   }
 
   private static IExpr dot(IExpr u, IExpr v) {
@@ -362,7 +382,8 @@ public final class AsymptoticComparisonFunctions {
       IExpr d2 = engine.evaluate(F.D(d1, t));
       IExpr speed2 = dot(d1, d1);
       IExpr numerator = F.Sqrt(F.Subtract(F.Times(speed2, dot(d2, d2)), F.Sqr(dot(d1, d2))));
-      return simplifyReal(F.Times(numerator, F.Power(speed2, F.QQ(-3, 2))), t, engine);
+      final long deadline = curveDeadline();
+      return simplifyReal(F.Times(numerator, F.Power(speed2, F.QQ(-3, 2))), t, deadline, engine);
     }
 
     @Override
@@ -392,29 +413,31 @@ public final class AsymptoticComparisonFunctions {
       }
       IExpr d1 = engine.evaluate(F.D(r, t));
       IExpr d2 = engine.evaluate(F.D(d1, t));
-      IExpr speed = F.Sqrt(dot(d1, d1));
+      final long deadline = curveDeadline();
+      // the roots and quotients of simplified parts are much easier to simplify
+      IExpr speed = F.Sqrt(simplifyReal(dot(d1, d1), t, deadline, engine));
       IExpr tangent = F.Times(d1, F.Power(speed, F.CN1));
       if (r.argSize() == 2) {
         IExpr cross = F.Subtract(F.Times(d1.first(), d2.second()), F.Times(d1.second(), d2.first()));
         IExpr k = F.Times(cross, F.Power(speed, F.CN3));
-        IExpr t1 = simplifyReal(tangent, t, engine);
+        IExpr t1 = simplifyReal(tangent, t, deadline, engine);
         if (!t1.isList2()) {
           return F.NIL;
         }
         IExpr normal = F.list(F.Negate(t1.second()), t1.first());
-        return F.list(F.list(simplifyReal(k, t, engine)),
-            F.list(t1, simplifyReal(normal, t, engine)));
+        return F.list(F.list(simplifyReal(k, t, deadline, engine)),
+            F.list(t1, simplifyReal(normal, t, deadline, engine)));
       }
       IExpr d3 = engine.evaluate(F.D(d2, t));
-      IExpr cross = engine.evaluate(F.Cross(d1, d2));
-      IExpr crossNorm2 = dot(cross, cross);
+      IExpr cross = simplifyReal(F.Cross(d1, d2), t, deadline, engine);
+      IExpr crossNorm2 = simplifyReal(dot(cross, cross), t, deadline, engine);
       IExpr k = F.Times(F.Sqrt(crossNorm2), F.Power(speed, F.CN3));
       IExpr tau = F.Times(dot(cross, d3), F.Power(crossNorm2, F.CN1));
       IExpr binormal = F.Times(cross, F.Power(F.Sqrt(crossNorm2), F.CN1));
-      IExpr t1 = simplifyReal(tangent, t, engine);
-      IExpr b = simplifyReal(binormal, t, engine);
-      IExpr normal = simplifyReal(F.Cross(b, t1), t, engine);
-      return F.list(F.list(simplifyReal(k, t, engine), simplifyReal(tau, t, engine)),
+      IExpr t1 = simplifyReal(tangent, t, deadline, engine);
+      IExpr b = simplifyReal(binormal, t, deadline, engine);
+      IExpr normal = simplifyReal(F.Cross(b, t1), t, deadline, engine);
+      return F.list(F.list(simplifyReal(k, t, deadline, engine), simplifyReal(tau, t, deadline, engine)),
           F.list(t1, normal, b));
     }
 

@@ -74,6 +74,7 @@ public class RegionQ extends AbstractFunctionEvaluator {
         case ID.Parallelepiped:
         case ID.Parallelogram:
         case ID.Tetrahedron:
+        case ID.Prism:
         case ID.Cube:
         case ID.Octahedron:
         case ID.Dodecahedron:
@@ -91,6 +92,9 @@ public class RegionQ extends AbstractFunctionEvaluator {
         case ID.HalfSpace:
         case ID.FullRegion:
           return true;
+        case ID.RegionProduct:
+          return expr.argSize() > 0
+              && ((IAST) expr).forAll(part -> part.isAST(S.Interval) || isRegion(part));
       }
     }
     return false;
