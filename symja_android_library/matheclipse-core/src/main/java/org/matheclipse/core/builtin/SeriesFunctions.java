@@ -2323,8 +2323,8 @@ public class SeriesFunctions {
     }
 
     /**
-     * The expression with every <code>Clip</code> and <code>If</code> replaced by the piece which it
-     * has next to the point <code>x0</code>.
+     * The expression with every <code>Clip</code>, <code>If</code>, <code>Which</code> and
+     * <code>Piecewise</code> replaced by the piece which it has next to the point <code>x0</code>.
      *
      * @return {@link F#NIL} if there is none whose piece is known
      */
@@ -2333,15 +2333,63 @@ public class SeriesFunctions {
         if (y.isAST(S.Clip)) {
           return clipNextTo((IAST) y, x, x0, engine);
         }
-        if (y.isAST(S.If, 3, 5) && isDecidedNextTo(y.first(), x, x0, engine)) {
-          final IExpr condition = engine.evalQuiet(F.subst(y.first(), x, x0));
-          final IExpr branch = condition.isTrue() ? y.second()
-              : condition.isFalse() && y.argSize() >= 3 ? ((IAST) y).arg3() : F.NIL;
-          // the branch may have pieces of its own
-          return branch.isPresent() ? pieceNextTo(branch, x, x0, engine).orElse(branch) : F.NIL;
+        final IExpr branch = branchNextTo(y, x, x0, engine);
+        // the branch may have pieces of its own
+        return branch.isPresent() ? pieceNextTo(branch, x, x0, engine).orElse(branch) : F.NIL;
+      });
+    }
+
+    /**
+     * The branch of an <code>If</code>, <code>Which</code> or <code>Piecewise</code> next to the
+     * point <code>x0</code>: the one of the first condition which is true there, if all conditions
+     * before it are false.
+     *
+     * @return {@link F#NIL} for other expressions, and if the branch isn't known
+     */
+    private static @AllowNIL IExpr branchNextTo(IExpr expr, IExpr x, IExpr x0, EvalEngine engine) {
+      if (expr.isAST(S.If, 3, 5)) {
+        final IExpr value = conditionNextTo(expr.first(), x, x0, engine);
+        return value.isTrue() ? expr.second()
+            : value.isFalse() && expr.argSize() >= 3 ? ((IAST) expr).arg3() : F.NIL;
+      }
+      if (expr.isAST(S.Which) && (expr.argSize() & 1) == 0) {
+        final IAST which = (IAST) expr;
+        for (int i = 1; i < which.size(); i += 2) {
+          final IExpr value = conditionNextTo(which.get(i), x, x0, engine);
+          if (!value.isFalse()) {
+            return value.isTrue() ? which.get(i + 1) : F.NIL;
+          }
         }
         return F.NIL;
-      });
+      }
+      if (expr.isAST(S.Piecewise, 2, 3) && expr.first().isListOfLists()) {
+        for (IExpr piece : (IAST) expr.first()) {
+          if (!piece.isList2()) {
+            return F.NIL;
+          }
+          final IExpr value = conditionNextTo(piece.second(), x, x0, engine);
+          if (!value.isFalse()) {
+            return value.isTrue() ? piece.first() : F.NIL;
+          }
+        }
+        return expr.isAST2() ? expr.second() : F.C0;
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The value <code>True</code> or <code>False</code> of a condition next to the point
+     * <code>x0</code>.
+     *
+     * @return {@link F#NIL} if the value isn't known, or may be another one at <code>x0</code>
+     */
+    private static @AllowNIL IExpr conditionNextTo(IExpr condition, IExpr x, IExpr x0,
+        EvalEngine engine) {
+      if (!isDecidedNextTo(condition, x, x0, engine)) {
+        return F.NIL;
+      }
+      final IExpr value = engine.evalQuiet(F.subst(condition, x, x0));
+      return value.isTrue() || value.isFalse() ? value : F.NIL;
     }
 
     /**
@@ -2356,14 +2404,33 @@ public class SeriesFunctions {
       if (condition.isAnd() || condition.isOr() || condition.isNot()) {
         return ((IAST) condition).forAll(c -> isDecidedNextTo(c, x, x0, engine));
       }
-      if (!condition.isAST(S.Less, 3) && !condition.isAST(S.LessEqual, 3)
-          && !condition.isAST(S.Greater, 3) && !condition.isAST(S.GreaterEqual, 3)
-          && !condition.isAST(S.Equal, 3) && !condition.isAST(S.Unequal, 3)
-          || mayJump(condition)) {
+      if (mayJump(condition)) {
         return false;
       }
-      final IExpr left = engine.evalQuiet(F.subst(condition.first(), x, x0));
-      final IExpr right = engine.evalQuiet(F.subst(condition.second(), x, x0));
+      if (condition.isAST(S.Equal, 3) || condition.isAST(S.Unequal, 3)) {
+        return differAt(condition.first(), condition.second(), x, x0, engine);
+      }
+      // a chain a < x < b, or a <= x < b as Inequality(a, LessEqual, x, Less, b)
+      final boolean inequality = condition.isAST(S.Inequality) && (condition.argSize() & 1) == 1;
+      if (condition.argSize() < 2 || !inequality && !condition.isAST(S.Less)
+          && !condition.isAST(S.LessEqual) && !condition.isAST(S.Greater)
+          && !condition.isAST(S.GreaterEqual)) {
+        return false;
+      }
+      final IAST chain = (IAST) condition;
+      final int step = inequality ? 2 : 1;
+      for (int i = 1; i + step < chain.size(); i += step) {
+        if (!differAt(chain.get(i), chain.get(i + step), x, x0, engine)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** Whether two expressions have different real values at <code>x0</code>. */
+    private static boolean differAt(IExpr a, IExpr b, IExpr x, IExpr x0, EvalEngine engine) {
+      final IExpr left = engine.evalQuiet(F.subst(a, x, x0));
+      final IExpr right = engine.evalQuiet(F.subst(b, x, x0));
       return left.isSpecialsFree() && right.isSpecialsFree()
           && (engine.evalTrue(F.Less(left, right)) || engine.evalTrue(F.Greater(left, right)));
     }

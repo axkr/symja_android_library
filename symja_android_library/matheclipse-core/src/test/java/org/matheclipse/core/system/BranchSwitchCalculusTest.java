@@ -89,6 +89,30 @@ public class BranchSwitchCalculusTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSeriesOfWhichAndPiecewiseBranch() {
+    check("Series(Which(x>5,Sin(x),x>2,7,True,x),{x,3,2})", //
+        "7");
+    check("Series(Which(x>5,Sin(x),True,x^2),{x,0,3})", //
+        "x^2+O(x)^4");
+    check("Series(Piecewise({{Sin(x),x>3},{4,x<1}},x),{x,0,2})", //
+        "4");
+    check("Series(Piecewise({{Sin(x),x>3}}),{x,1,2})", //
+        "0");
+    check("Series(Piecewise({{6,2<x<5}},x),{x,3,2})", //
+        "6");
+    check("Series(Piecewise({{x,2<=x<5}},8),{x,7,2})", //
+        "8");
+    // the first condition isn't known
+    check("Series(Which(x>a,x,True,8),{x,0,1})", //
+        "Which(0>a,0,True,8)+Which(0>a,1,True,0)*x+O(x)^2");
+    // the condition switches at the point
+    check("Series(Which(x>3,5,True,6),{x,3,2})", //
+        "Series(Which(x>3,5,True,6),{x,3,2})");
+    check("Series(Piecewise({{5,x>3}},6),{x,3,2})", //
+        "Series(Piecewise({{5,x>3}},6),{x,3,2})");
+  }
+
+  @Test
   public void testMinimizeTrigonometricLocalOnly() {
     // the stationary points from the principal values only miss the global minimum
     check("Minimize(Sin(x)+Sin(2*x),x)", //
