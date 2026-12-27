@@ -34,6 +34,7 @@ Columns of the output, one compound per line (the first line is a header):
   cas       CAS registry number, the one most of PubChem's sources give, or empty
 """
 
+import collections
 import gzip
 import hashlib
 import io
@@ -106,7 +107,8 @@ def properties(cids, cache):
     for start in range(0, len(cids), 100):
         chunk = cids[start:start + 100]
         # named after every CID of the chunk: two lists may share their ends and their length
-        digest = hashlib.sha1(",".join(str(c) for c in chunk).encode("ascii")).hexdigest()
+        digest = hashlib.sha1(",".join(str(c) for c in chunk).encode("ascii"),
+                              usedforsecurity=False).hexdigest()
         key = "props_%s.json" % digest[:16]
         data = fetch(BASE + ",".join(str(c) for c in chunk) + "/property/" + PROPERTIES + "/JSON",
                      os.path.join(cache, key))
@@ -121,28 +123,24 @@ def record(cid, kind, cache):
     return None if data is None else json.loads(data)["PC_Compounds"][0]
 
 
+def cas_values(section):
+    """Every CAS number stated in a section and in its subsections, in document order."""
+    for info in section.get("Information", []):
+        for markup in info.get("Value", {}).get("StringWithMarkup", []):
+            value = markup.get("String", "").strip()
+            if value:
+                yield value
+    for child in section.get("Section", []):
+        yield from cas_values(child)
+
+
 def cas_number(cid, cache):
     """The CAS number most of the record's sources agree on; the first one seen wins a tie."""
     data = fetch(VIEW + "%d/JSON?heading=CAS" % cid, os.path.join(cache, "%d_cas.json" % cid))
     if data is None:
         return ""
-    counts = {}
-
-    def walk(section):
-        for info in section.get("Information", []):
-            for markup in info.get("Value", {}).get("StringWithMarkup", []):
-                value = markup.get("String", "").strip()
-                if value:
-                    counts[value] = counts.get(value, 0) + 1
-        for child in section.get("Section", []):
-            walk(child)
-
-    walk(json.loads(data)["Record"])
-    best = ""
-    for value, count in counts.items():
-        if not best or count > counts[best]:
-            best = value
-    return best
+    counts = collections.Counter(cas_values(json.loads(data)["Record"]))
+    return max(counts, key=counts.get, default="")
 
 
 def number(value):
@@ -167,8 +165,31 @@ def coordinates(compound, axes):
 def default_name(entity, props):
     if props.get("Title"):
         return props["Title"].lower()
-    words = re.findall(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+", entity)
+    words = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", entity)
     return " ".join(w.lower() for w in words)
+
+
+def aromatic_bonds(compound):
+    """The atom pairs (a, b), a < b, of the bonds PubChem marks as aromatic."""
+    style = compound["coords"][0]["conformers"][0].get("style")
+    if not style:
+        return set()
+    return {(min(a, b), max(a, b))
+            for annotation, a, b in zip(style["annotation"], style["aid1"], style["aid2"])
+            if annotation == 8}
+
+
+def bond_list(compound):
+    """The bonds as "a b order", ";" separated."""
+    if "bonds" not in compound:
+        return ""
+    aromatic = aromatic_bonds(compound)
+    bonds = compound["bonds"]
+    result = []
+    for a, b, order in zip(bonds["aid1"], bonds["aid2"], bonds["order"]):
+        pair = (min(a, b), max(a, b))
+        result.append("%d %d %d%s" % (*pair, order, "a" if pair in aromatic else ""))
+    return ";".join(result)
 
 
 def row(entity, cid, name, smiles, props, two_d, three_d, cas):
@@ -178,18 +199,6 @@ def row(entity, cid, name, smiles, props, two_d, three_d, cas):
     elements = ",".join(SYMBOLS[z - 1] for z in atoms["element"])
     charges = ",".join("%d:%d" % (c["aid"], c["value"]) for c in atoms.get("charge", [])
                        if c["value"] != 0)
-    aromatic = set()
-    style = two_d["coords"][0]["conformers"][0].get("style")
-    if style:
-        for annotation, a, b in zip(style["annotation"], style["aid1"], style["aid2"]):
-            if annotation == 8:
-                aromatic.add((min(a, b), max(a, b)))
-    bonds = []
-    if "bonds" in two_d:
-        b = two_d["bonds"]
-        for a1, a2, order in zip(b["aid1"], b["aid2"], b["order"]):
-            lo, hi = min(a1, a2), max(a1, a2)
-            bonds.append("%d %d %d%s" % (lo, hi, order, "a" if (lo, hi) in aromatic else ""))
     xyz = ""
     if three_d is not None:
         if three_d["atoms"]["element"] != atoms["element"]:
@@ -199,7 +208,7 @@ def row(entity, cid, name, smiles, props, two_d, three_d, cas):
         entity, str(cid), name or default_name(entity, props), props.get("IUPACName", ""),
         props["MolecularFormula"], smiles or props["SMILES"], str(props.get("Charge", 0)),
         str(props["MolecularWeight"]), elements, charges, coordinates(two_d, ("x", "y")),
-        ";".join(bonds), xyz, cas
+        bond_list(two_d), xyz, cas
     ]
 
 

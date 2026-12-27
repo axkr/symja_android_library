@@ -31,7 +31,7 @@ _last_request = [0.0]
 
 def words(entity):
     """"HydrogenPeroxide" -> ["Hydrogen", "Peroxide"]; "OXylene" -> ["O", "Xylene"]."""
-    return re.findall(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+", entity)
+    return re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", entity)
 
 
 def lookup(name, cache):

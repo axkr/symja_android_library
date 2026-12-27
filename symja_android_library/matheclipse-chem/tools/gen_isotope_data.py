@@ -52,27 +52,30 @@ def source(cache):
         return f.read().decode("latin-1")
 
 
+def nuclide(line):
+    """The output fields of one line of the table."""
+    mass_number = int(line[0:3])
+    atomic_number = int(line[4:7])
+    excess = line[18:31].strip()
+    half_life = line[69:78].strip().replace("#", "")
+    unit = line[78:80].strip() if half_life not in ("", "stbl", "p-unst") else ""
+    uncertainty = line[81:88].strip() if unit else ""
+    if not all(c.isdigit() or c == "." for c in uncertainty):
+        # a limit or an asymmetric error: no single uncertainty
+        uncertainty = ""
+    decays = [d.strip() for d in line[119:].split(";")]
+    decays = [d for d in decays if d and not d.startswith("IS=")]
+    return (atomic_number, mass_number, excess, half_life, unit, uncertainty, ";".join(decays))
+
+
 def parse(text):
     rows = []
     for line in text.splitlines():
         if line.startswith("#") or len(line) < 40:
             continue
-        mass_number = int(line[0:3])
-        atomic_number = int(line[4:7])
-        if line[7] != "0":
-            # isomers, excited levels, resonances and analogue states
-            continue
-        excess = line[18:31].strip()
-        half_life = line[69:78].strip().replace("#", "")
-        unit = line[78:80].strip() if half_life not in ("", "stbl", "p-unst") else ""
-        uncertainty = line[81:88].strip() if unit else ""
-        if not all(c.isdigit() or c == "." for c in uncertainty):
-            # a limit or an asymmetric error: no single uncertainty
-            uncertainty = ""
-        decays = [d.strip() for d in line[119:].split(";")] if len(line) > 119 else []
-        decays = [d for d in decays if d and not d.startswith("IS=")]
-        rows.append((atomic_number, mass_number, excess, half_life, unit, uncertainty,
-                     ";".join(decays)))
+        # any other digit marks isomers, excited levels, resonances and analogue states
+        if line[7] == "0":
+            rows.append(nuclide(line))
     # The diproton is not in the chart: it is unbound, and has neither a measured mass nor a
     # half-life. It is listed as an isotope of helium all the same, particle unstable.
     if not any(r[0] == 2 and r[1] == 2 for r in rows):

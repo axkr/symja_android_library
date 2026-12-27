@@ -120,10 +120,10 @@ def plain_text(fragment):
 def flag_description(flag):
     """The description part of a Factbook flag field, without the history and notes."""
     text = flag.get("text", "") if isinstance(flag, dict) else str(flag)
-    parts = re.split(r"(?:<br\s*/?>\s*){1,}", text)
+    parts = re.split(r"(?:<br\s*/?>\s*)+", text)
     labelled = False
     for part in parts:
-        m = re.match(r"\s*<strong>\s*([^<:]*):\s*</strong>(.*)$", part, re.S)
+        m = re.match(r"\s*<strong>([^<:]*):\s*</strong>(.*)", part, re.S)
         if m:
             labelled = True
             if m.group(1).strip().lower() == "description":
@@ -163,33 +163,26 @@ def read_factbook(data_dir):
     return result
 
 
-def build(data_dir, table_path):
-    with gzip.open(table_path, "rt", encoding="utf-8", newline="\n") as f:
-        lines = f.read().split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    header = lines[0][1:].split("\t")[:BASE_COLUMNS]
-    rows = [line.split("\t") for line in lines[1:]]
-    base = [r[:BASE_COLUMNS] for r in rows]
-    by_alpha3 = {r[4]: i for i, r in enumerate(base)}
-    by_alpha2 = {r[3]: i for i, r in enumerate(base)}
-    by_entity = {r[0]: i for i, r in enumerate(base)}
-
-    def row_of_world_bank(code):
-        if code in WORLD_BANK_ALIASES:
-            return by_entity.get(WORLD_BANK_ALIASES[code])
-        return by_alpha3.get(code)
-
-    columns = [[""] * len(base) for _ in INDICATORS]
-    for k, (name, code, factor, digits) in enumerate(INDICATORS):
-        data = read_world_bank(data_dir, code)
-        for alpha3, values in data.items():
-            i = row_of_world_bank(alpha3)
+def indicator_columns(data_dir, by_alpha3, by_entity, size):
+    """One column of yearly series per indicator of INDICATORS, for a table of size rows."""
+    columns = []
+    for name, code, factor, digits in INDICATORS:
+        column = [""] * size
+        for alpha3, values in read_world_bank(data_dir, code).items():
+            if alpha3 in WORLD_BANK_ALIASES:
+                i = by_entity.get(WORLD_BANK_ALIASES[alpha3])
+            else:
+                i = by_alpha3.get(alpha3)
             if i is not None:
-                columns[k][i] = series(values, factor, digits)
-        print(name, sum(1 for v in columns[k] if v), "countries", file=sys.stderr)
+                column[i] = series(values, factor, digits)
+        print(name, sum(1 for v in column if v), "countries", file=sys.stderr)
+        columns.append(column)
+    return columns
 
-    flags = [""] * len(base)
+
+def flag_column(data_dir, by_alpha2, by_entity, size):
+    """The column of the flag descriptions, for a table of size rows."""
+    flags = [""] * size
     unmapped = []
     for code, (tld, description) in read_factbook(data_dir).items():
         i = None
@@ -204,6 +197,23 @@ def build(data_dir, table_path):
             flags[i] = escape(description)
     print(FLAG_COLUMN, sum(1 for v in flags if v), "countries; Factbook files without a row:",
           " ".join(sorted(unmapped)), file=sys.stderr)
+    return flags
+
+
+def build(data_dir, table_path):
+    with gzip.open(table_path, "rt", encoding="utf-8", newline="\n") as f:
+        lines = f.read().split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    header = lines[0][1:].split("\t")[:BASE_COLUMNS]
+    rows = [line.split("\t") for line in lines[1:]]
+    base = [r[:BASE_COLUMNS] for r in rows]
+    by_alpha3 = {r[4]: i for i, r in enumerate(base)}
+    by_alpha2 = {r[3]: i for i, r in enumerate(base)}
+    by_entity = {r[0]: i for i, r in enumerate(base)}
+
+    columns = indicator_columns(data_dir, by_alpha3, by_entity, len(base))
+    flags = flag_column(data_dir, by_alpha2, by_entity, len(base))
     print("rows without a flag description:",
           " ".join(base[i][0] for i in range(len(base)) if not flags[i]), file=sys.stderr)
     print("rows without a birth rate:",

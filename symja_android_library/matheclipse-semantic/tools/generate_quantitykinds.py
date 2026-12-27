@@ -61,6 +61,26 @@ HEADER = """# The physical quantities of Symja, their dimensions, and the same q
 """
 
 
+def qudt_lines(name, kinds):
+    """The statements taken from the QUDT quantity kind of a quantity."""
+    kind = EXACT.get(name) or BROADER.get(name) or name
+    text = kinds[kind]
+    lines = []
+    match = [f"quantitykind:{kind}"]
+    is_exact = name not in BROADER
+    if is_exact:
+        for language in LANGUAGES:
+            label = re.search(rf'rdfs:label ("(?:[^"\\]|\\.)*"@{language}) ', text)
+            if label:
+                lines.append(f"rdfs:label {label.group(1)}")
+        items = re.findall(r"qudt:wikidataMatch <http\S+/(Q\d+)>", text)
+        match += [f"wd:{item}" for item in sorted(set(items))]
+    lines.append(f"skos:{'exact' if is_exact else 'broad'}Match " + " , ".join(match))
+    vector = re.search(r"qudt:hasDimensionVector (qkdv:\S+)", text).group(1)
+    lines.append(f"qudt:hasDimensionVector {vector}")
+    return lines
+
+
 def main(source):
     parts = re.split(r"^quantitykind:(\S+)\s*$", Path(source).read_text("utf8"), flags=re.M)
     kinds = dict(zip(parts[1::2], parts[2::2]))
@@ -68,21 +88,7 @@ def main(source):
     for name, unit in json.loads(QUANTITIES.read_text("utf8"))["quantities"].items():
         lines = [f"pq:{name} a smo:PhysicalQuantity"]
         if name not in UNKNOWN:
-            kind = EXACT.get(name) or BROADER.get(name) or name
-            text = kinds[kind]
-            is_exact = name not in BROADER
-            if is_exact:
-                for language in LANGUAGES:
-                    label = re.search(rf'rdfs:label ("(?:[^"\\]|\\.)*"@{language}) ', text)
-                    if label:
-                        lines.append(f"rdfs:label {label.group(1)}")
-            match = [f"quantitykind:{kind}"]
-            items = re.findall(r"qudt:wikidataMatch <http\S+/(Q\d+)>", text)
-            if is_exact:
-                match += [f"wd:{item}" for item in sorted(set(items))]
-            lines.append(f"skos:{'exact' if is_exact else 'broad'}Match " + " , ".join(match))
-            vector = re.search(r"qudt:hasDimensionVector (qkdv:\S+)", text).group(1)
-            lines.append(f"qudt:hasDimensionVector {vector}")
+            lines += qudt_lines(name, kinds)
         lines.append(f"smo:canonicalUnit {json.dumps(unit)}")
         out.append("\n" + " ;\n  ".join(lines) + " .\n")
     TARGET.write_text("".join(out), "utf8")

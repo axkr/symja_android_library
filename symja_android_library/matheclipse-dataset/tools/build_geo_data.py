@@ -98,7 +98,11 @@ def fetch(data_dir):
         download(GEONAMES + name, os.path.join(data_dir, name))
     for indicator in INDICATORS:
         download(WORLD_BANK % (indicator, FIRST_YEAR, 2100),
-                 os.path.join(data_dir, indicator + ".json"))
+                 world_bank_file(data_dir, indicator))
+
+
+def world_bank_file(data_dir, indicator):
+    return os.path.join(data_dir, indicator + ".json")
 
 
 def download(url, path):
@@ -159,7 +163,7 @@ def read_names(path):
 
 def read_world_bank(data_dir, indicator):
     """alpha-3 code -> {year: value}"""
-    with open(os.path.join(data_dir, indicator + ".json"), encoding="utf-8") as f:
+    with open(world_bank_file(data_dir, indicator), encoding="utf-8") as f:
         data = json.load(f)
     result = {}
     for r in data[1]:
@@ -257,101 +261,122 @@ def is_code(text, length):
     return re.fullmatch("[A-Z]{%d}" % length, text) is not None
 
 
+def provisional_names(info):
+    """The entity names derived from the GeoNames country names, in the form of read_names."""
+    result = {}
+    for code, c in info.items():
+        if code in PROVISIONAL_EXCLUDED:
+            continue
+        entity = provisional_entity(code, c["name"])
+        name = PROVISIONAL_NAME.get(code, c["name"])
+        result[entity] = {"entity": entity, "code": code, "iso3": c["iso3"],
+                          "continent": c["continent"], "name": name, "fullName": name}
+    return result
+
+
+class Geography:
+    """The GeoNames countries and shapes which the entities of the table stand for."""
+
+    def __init__(self, names, info, shapes):
+        self.info = info
+        self.shapes = shapes
+        # the GeoNames country of each entity, and the side of SPLIT_LONGITUDE of a part of one
+        self.source = {}
+        self.side = {}
+        for entity, n in names.items():
+            if entity in SOURCE_OVERRIDE:
+                self.source[entity], self.side[entity] = SOURCE_OVERRIDE[entity]
+            elif n["code"] in info:
+                self.source[entity] = n["code"]
+        # GeoNames code -> the entities it stands for
+        self.entities_of = {}
+        for entity in sorted(self.source):
+            self.entities_of.setdefault(self.source[entity], []).append(entity)
+
+    def is_part(self, entity):
+        """Whether the entity is only a part of its GeoNames country."""
+        return self.side.get(entity) is not None
+
+    def on_side(self, entity, longitude):
+        """Whether a longitude is on the side of SPLIT_LONGITUDE which a part lies on."""
+        return (longitude < SPLIT_LONGITUDE) == (self.side[entity] == "west")
+
+    def country_code(self, entity, key):
+        """A code of the GeoNames country of the entity, '' for a part of a country."""
+        if entity not in self.source or self.is_part(entity):
+            return ""
+        return self.info[self.source[entity]][key]
+
+    def rings_of(self, entity):
+        if entity not in self.source:
+            return []
+        rings = self.shapes.get(self.info[self.source[entity]]["geonameid"], [])
+        if self.is_part(entity):
+            rings = [r for r in rings if self.on_side(entity, mean_longitude(r))]
+        return rings
+
+    def are_neighbours(self, entity, other):
+        """Whether two entities whose GeoNames countries are neighbours border each other: a part
+        of a country borders only the countries next to it."""
+        if self.is_part(entity) or self.is_part(other):
+            return touching(self.rings_of(entity), self.rings_of(other))
+        return True
+
+    def neighbours_of(self, entity):
+        if entity not in self.source:
+            return []
+        candidates = {other for code in self.info[self.source[entity]]["neighbours"]
+                      for other in self.entities_of.get(code, [])}
+        return sorted(other for other in candidates if self.are_neighbours(entity, other))
+
+    def country_of(self, code, longitude):
+        """The entity a place in a GeoNames country belongs to, None if there is none."""
+        for entity in self.entities_of.get(code, []):
+            if not self.is_part(entity) or self.on_side(entity, longitude):
+                return entity
+        return None
+
+
+def country_row(n, geography, stats, eu_entities):
+    """The fields of one country; n is its entry in the table of the names."""
+    entity = n["entity"]
+    iso3 = n["iso3"]
+    # the statistics of a part of a GeoNames country are those of no table
+    stats_code = iso3 if is_code(iso3, 3) else geography.country_code(entity, "iso3")
+    classes = ["EU"] if entity in eu_entities else []
+    if entity in UNLISTED:
+        classes.append("Unlisted")
+    numeric = geography.country_code(entity, "numeric")
+    if not numeric.strip("0"):
+        numeric = ""
+    row = [entity, n["name"], n["fullName"], n["code"], iso3, numeric, n["continent"],
+           ",".join(classes), ",".join(geography.neighbours_of(entity))]
+    fixed = n.get("series", {})
+    for name, values in zip(SERIES_NAMES, stats):
+        row.append(fixed[name] if name in fixed else series(values.get(stats_code, {})))
+    row.append(shape(geography.rings_of(entity)))
+    return row
+
+
 def build(data_dir, out_dir, names_path=None, eu_path=None):
     info = read_country_info(data_dir)
     if names_path:
-        names = read_names(names_path)
-        for entity, n in UNLISTED.items():
-            names.setdefault(entity, n)
+        names = {**UNLISTED, **read_names(names_path)}
     else:
-        names = {}
-        for code, c in info.items():
-            if code in PROVISIONAL_EXCLUDED:
-                continue
-            entity = provisional_entity(code, c["name"])
-            names[entity] = {"entity": entity, "code": code, "iso3": c["iso3"],
-                             "continent": c["continent"],
-                             "name": PROVISIONAL_NAME.get(code, c["name"]),
-                             "fullName": PROVISIONAL_NAME.get(code, c["name"])}
-    # the GeoNames country of each entity, and the side of SPLIT_LONGITUDE of a part of one
-    source = {}
-    side = {}
-    for entity, n in names.items():
-        if entity in SOURCE_OVERRIDE:
-            source[entity], side[entity] = SOURCE_OVERRIDE[entity]
-        elif n["code"] in info:
-            source[entity], side[entity] = n["code"], None
-    # GeoNames code -> the entities it stands for
-    entities_of = {}
-    for entity in sorted(source):
-        entities_of.setdefault(source[entity], []).append(entity)
+        names = provisional_names(info)
     if eu_path:
         eu_entities = set(read_list(eu_path))
     else:
         eu_entities = {e for e, n in names.items() if n["code"] in PROVISIONAL_EU}
     stats = [read_world_bank(data_dir, i) for i in INDICATORS]
-    shapes = read_shapes(data_dir)
-
-    def rings_of(entity):
-        code = source.get(entity)
-        if code is None:
-            return []
-        rings = shapes.get(info[code]["geonameid"], [])
-        if side.get(entity) is not None:
-            rings = [r for r in rings
-                     if (mean_longitude(r) < SPLIT_LONGITUDE) == (side[entity] == "west")]
-        return rings
-
-    def neighbours_of(entity):
-        code = source.get(entity)
-        if code is None:
-            return []
-        result = set()
-        for other_code in info[code]["neighbours"]:
-            for other in entities_of.get(other_code, []):
-                # a part of a GeoNames country borders only the countries next to it
-                if (side.get(entity) is None and side.get(other) is None) or touching(
-                        rings_of(entity), rings_of(other)):
-                    result.add(other)
-        return sorted(result)
-
-    rows = []
-    for entity, n in names.items():
-        code = source.get(entity)
-        c = info.get(code, {}) if code else {}
-        iso3 = n["iso3"]
-        # the statistics of a part of a GeoNames country are those of no table
-        stats_code = iso3 if is_code(iso3, 3) else (
-            c.get("iso3", "") if side.get(entity) is None else "")
-        classes = ["EU"] if entity in eu_entities else []
-        if entity in UNLISTED:
-            classes.append("Unlisted")
-        continent = n["continent"] if names_path else (n["continent"] or c.get("continent", ""))
-        numeric = c.get("numeric", "") if side.get(entity) is None else ""
-        row = [entity, n["name"], n["fullName"], n["code"], iso3,
-               "" if numeric.strip("0") == "" else numeric, continent, ",".join(classes),
-               ",".join(neighbours_of(entity))]
-        row += [series(s.get(stats_code, {})) if stats_code else "" for s in stats]
-        for i, indicator in enumerate(SERIES_NAMES):
-            if indicator in n.get("series", {}):
-                row[9 + i] = n["series"][indicator]
-        row.append(shape(rings_of(entity)))
-        rows.append(row)
+    geography = Geography(names, info, read_shapes(data_dir))
+    rows = [country_row(n, geography, stats, eu_entities) for n in names.values()]
     rows.sort(key=lambda r: r[0])
     write_gzip(os.path.join(out_dir, "countries.tsv.gz"),
                ["Entity", "Name", "FullName", "CountryCode", "UNCode", "ISONumeric", "Continent",
                 "Classes", "BorderingCountries", "Population", "GDP", "Area", "LandArea",
                 "Shape"], rows)
-
-    def country_of(code, longitude):
-        candidates = entities_of.get(code, [])
-        for entity in candidates:
-            if side.get(entity) is None or (
-                    (longitude < SPLIT_LONGITUDE) == (side[entity] == "west")):
-                return entity
-        return None
-
-    build_cities(data_dir, out_dir, country_of)
+    build_cities(data_dir, out_dir, geography.country_of)
 
 
 def mean_longitude(ring):
@@ -360,13 +385,8 @@ def mean_longitude(ring):
 
 def touching(rings, other_rings, distance=0.1):
     """Whether two shapes come closer than a distance in degrees at one of their points."""
-    for ring in rings:
-        for p in ring:
-            for other in other_rings:
-                for q in other:
-                    if abs(p[0] - q[0]) < distance and abs(p[1] - q[1]) < distance:
-                        return True
-    return False
+    return any(abs(p[0] - q[0]) < distance and abs(p[1] - q[1]) < distance
+               for ring in rings for p in ring for other in other_rings for q in other)
 
 
 def build_cities(data_dir, out_dir, country_of):
@@ -377,19 +397,19 @@ def build_cities(data_dir, out_dir, country_of):
             if len(c) >= 3:
                 regions[c[0]] = camel(c[2])
     rows = []
-    with zipfile.ZipFile(os.path.join(data_dir, "cities15000.zip")) as z:
-        with z.open("cities15000.txt") as f:
-            for line in io.TextIOWrapper(f, encoding="utf-8"):
-                c = line.rstrip("\n").split("\t")
-                country = country_of(c[8], float(c[5]))
-                if country is None:
-                    continue
-                name = ascii_fold(c[2]).strip() or c[2]
-                # a city of a country without first-level divisions has the country as its region
-                region = regions.get(c[8] + "." + c[10], "") or country
-                population = int(c[14] or "0")
-                rows.append((population, name, region, country, "%.2f" % float(c[4]),
-                             "%.2f" % float(c[5]), int(c[0])))
+    with zipfile.ZipFile(os.path.join(data_dir, "cities15000.zip")) as z, \
+            z.open("cities15000.txt") as f:
+        for line in io.TextIOWrapper(f, encoding="utf-8"):
+            c = line.rstrip("\n").split("\t")
+            country = country_of(c[8], float(c[5]))
+            if country is None:
+                continue
+            name = ascii_fold(c[2]).strip() or c[2]
+            # a city of a country without first-level divisions has the country as its region
+            region = regions.get(c[8] + "." + c[10], "") or country
+            population = int(c[14] or "0")
+            rows.append((population, name, region, country, "%.2f" % float(c[4]),
+                         "%.2f" % float(c[5]), int(c[0])))
     # the most populous first, the GeoNames id breaks ties
     rows.sort(key=lambda r: (-r[0], r[6]))
     write_gzip(os.path.join(out_dir, "cities.tsv.gz"),
