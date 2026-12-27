@@ -294,6 +294,7 @@ async function loadPreloadList() {
     // download the wrong parts.
     return list.loader === CFG.loader && list.javaVersion === CFG.javaVersion ? list.resources : null;
   } catch (_) {
+    // Ignored on purpose: without the list the start only takes longer.
     return null;
   }
 }

@@ -168,7 +168,7 @@ PY
 copy_notebook_sources() {
   local f
   for f in $NOTEBOOK_FILES; do
-    [ -f "$NOTEBOOK_SRC/$f" ] || die "missing $NOTEBOOK_SRC/$f (glue file in module matheclipse-web, src/main/notebook/)."
+    [[ -f "$NOTEBOOK_SRC/$f" ]] || die "missing $NOTEBOOK_SRC/$f (glue file in module matheclipse-web, src/main/notebook/)."
   done
   for f in $NOTEBOOK_FILES; do
     cp "$NOTEBOOK_SRC/$f" "$STAGE/$f"

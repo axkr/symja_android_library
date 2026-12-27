@@ -21,7 +21,7 @@ WORK="$WEB/target/doc-export"
 CP_FILE="$WORK/classpath.txt"
 mkdir -p "$WORK"
 
-if [ "${SKIP_BUILD:-0}" != "1" ] || [ ! -s "$CP_FILE" ]; then
+if [[ "${SKIP_BUILD:-0}" != "1" || ! -s "$CP_FILE" ]]; then
   # Other sessions share this checkout: serialise every mvn call with a lock directory.
   # In a git worktree .git is a file, so ask git for the directory; each checkout has its own.
   GIT_DIR_ABS="$(git -C "$REPO_ROOT" rev-parse --absolute-git-dir)"
