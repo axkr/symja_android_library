@@ -270,6 +270,12 @@ public class StatisticalMomentFunctions {
     }
     // CPD-ON
 
+    /** Whether the third moment is known; it is indeterminate for a distribution with one value. */
+    private static boolean hasThirdMoment(IExpr dist, EvalEngine engine) {
+      final IExpr moment = engine.evaluate(F.Moment(dist, F.C3));
+      return moment.isFree(S.Moment) && !moment.isIndeterminate();
+    }
+
     /** The highest order of a central moment computed from the moments. */
     private static final int MAX_MOMENT_ORDER = 32;
 
@@ -306,8 +312,7 @@ public class StatisticalMomentFunctions {
         final IExpr variance = engine.evaluate(F.Variance(dist));
         return variance.isFree(S.Variance) ? variance : F.NIL;
       }
-      if (r.equals(F.C4)
-          || (r.equals(F.C3) && !engine.evaluate(F.Moment(dist, F.C3)).isFree(S.Moment))) {
+      if (r.equals(F.C4) || (r.equals(F.C3) && !hasThirdMoment(dist, engine))) {
         // from the closed form of the kurtosis or, if the moments aren't known, of the skewness
         final IBuiltInSymbol head = r.equals(F.C4) ? S.Kurtosis : S.Skewness;
         final IExpr variance = engine.evaluate(F.Variance(dist));
