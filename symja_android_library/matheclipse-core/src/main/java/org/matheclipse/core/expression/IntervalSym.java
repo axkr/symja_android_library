@@ -266,6 +266,9 @@ public class IntervalSym {
           result.append(F.list(F.C1, F.Max(F.Cosh(min), F.Cosh(max))));
         } else if (engine.evalLess(min, F.C0) && engine.evalLess(max, F.C0)) {
           result.append(F.list(F.Cosh(min), F.Cosh(max)));
+        } else {
+          // undecided on which side of 0 the bounds are
+          return false;
         }
         return true;
       }
@@ -304,8 +307,8 @@ public class IntervalSym {
         } else { // difference between {Pi/2, Pi}
           if (dMin >= 0) {
             if (dMax < 0) {
-              result.append(F.list(F.CNInfinity, F.Cot(max)));
-              result.append(F.list(F.Cot(min), F.CInfinity));
+              // less than Pi apart, so there is no pole in between
+              result.append(F.list(F.Cot(max), F.Cot(min)));
             // CPD-OFF the same interval operation on 2-tuple and on 4-tuple intervals
             } else {
               if (dMin < dMax) {
@@ -1058,6 +1061,9 @@ public class IntervalSym {
           result.append(F.list(F.Min(F.Sech(min), F.Sech(max)), F.C1));
         } else if (engine.evalLess(min, F.C0) && engine.evalLess(max, F.C0)) {
           result.append(F.list(F.Sech(min), F.Sech(max)));
+        } else {
+          // undecided on which side of 0 the bounds are
+          return false;
         }
         return true;
       }

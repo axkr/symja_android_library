@@ -1199,4 +1199,184 @@ public class IntervalDataTest extends ExprEvaluatorTestCase {
         "b");
   }
 
+  /** An empty part must not remove the parts after it. */
+  @Test
+  public void testEmptyPartKeepsOthers() {
+    check("IntervalData({4,Less,Less,4},{6,LessEqual,LessEqual,9})", //
+        "IntervalData({6,LessEqual,LessEqual,9})");
+    check("IntervalData({-7,LessEqual,Less,-5},{2,Less,LessEqual,2},{3,LessEqual,LessEqual,4},{8,Less,Less,11})", //
+        "IntervalData({-7,LessEqual,Less,-5},{3,LessEqual,LessEqual,4},{8,Less,Less,11})");
+    check("IntervalUnion(IntervalData({3,Less,Less,3}),IntervalData({5,LessEqual,LessEqual,6}))", //
+        "IntervalData({5,LessEqual,LessEqual,6})");
+  }
+
+  /** An isolated missing point and the part below a symbolic bound belong to the complement. */
+  @Test
+  public void testComplementPointAndSymbolicBounds() {
+    check("IntervalComplement(IntervalData({-4,LessEqual,LessEqual,7}),IntervalData({-4,LessEqual,Less,3},{3,Less,LessEqual,7}))", //
+        "IntervalData({3,LessEqual,LessEqual,3})");
+    check("IntervalComplement(IntervalData({-4,LessEqual,LessEqual,7}),IntervalData({-4,LessEqual,Less,3},{3,LessEqual,LessEqual,7}))", //
+        "IntervalData()");
+    check("ToIntervalData(Not(2<x<6),x)", //
+        "IntervalData({-Infinity,Less,LessEqual,2},{6,LessEqual,Less,Infinity})");
+    check("ToIntervalData(Not(a<x<b),x)", //
+        "ToIntervalData(!a<x<b,x)");
+    check("ToIntervalData(Not(a<x<b)&&x>3,x)", //
+        "ToIntervalData(!a<x<b&&x>3,x)");
+    check("ToIntervalData(Not(a<x<b)||x>3,x)", //
+        "ToIntervalData(!a<x<b||x>3,x)");
+  }
+
+  /** Reversed bounds are the empty set, a bound with the variable is no bound. */
+  @Test
+  public void testRelationBounds() {
+    check("ToIntervalData(Pi<x<2,x)", //
+        "IntervalData()");
+    check("ToIntervalData(2<=x<=Pi,x)", //
+        "IntervalData({2,LessEqual,LessEqual,Pi})");
+    check("ToIntervalData(2>=x>=Pi,x)", //
+        "IntervalData()");
+    check("ToIntervalData(Inequality(2,Less,x,LessEqual,Pi),x)", //
+        "IntervalData({2,Less,LessEqual,Pi})");
+    check("ToIntervalData(x>Sin(x),x)", //
+        "ToIntervalData(x>Sin(x),x)");
+  }
+
+  @Test
+  public void testTimesReachedZeroAndSymbolicBounds() {
+    check("IntervalData({0,LessEqual,LessEqual,3})*IntervalData({2,Less,Less,5})", //
+        "IntervalData({0,LessEqual,Less,15})");
+    check("IntervalData({-3,LessEqual,LessEqual,0})*IntervalData({2,Less,Less,5})", //
+        "IntervalData({-15,Less,LessEqual,0})");
+    check("IntervalData({0,LessEqual,LessEqual,0})*IntervalData({3,Less,Less,8})", //
+        "IntervalData({0,LessEqual,LessEqual,0})");
+    check("IntervalData({0,Less,Less,3})*IntervalData({2,LessEqual,LessEqual,5})", //
+        "IntervalData({0,Less,Less,15})");
+    check("IntervalData({-2,Less,LessEqual,2})*IntervalData({-2,Less,LessEqual,2})", //
+        "IntervalData({-4,Less,LessEqual,4})");
+    check("IntervalData({a,LessEqual,LessEqual,b})*IntervalData({1,LessEqual,LessEqual,3})", //
+        "IntervalData({1,LessEqual,LessEqual,3})*IntervalData({a,LessEqual,LessEqual,b})");
+  }
+
+  @Test
+  public void testPowerReachedBounds() {
+    check("IntervalData({-3,Less,Less,0})^2", //
+        "IntervalData({0,Less,Less,9})");
+    check("IntervalData({-3,Less,LessEqual,0})^2", //
+        "IntervalData({0,LessEqual,Less,9})");
+    check("IntervalData({-3,Less,Less,1})^4", //
+        "IntervalData({0,LessEqual,Less,81})");
+    check("0^IntervalData({2,Less,Less,5})", //
+        "IntervalData({0,LessEqual,LessEqual,0})");
+    check("IntervalData({1,LessEqual,LessEqual,3})^IntervalData({2,Less,Less,4})", //
+        "IntervalData({1,LessEqual,Less,81})");
+    check("IntervalData({0,LessEqual,LessEqual,3})^IntervalData({2,Less,Less,4})", //
+        "IntervalData({0,LessEqual,Less,81})");
+    check("IntervalData({2,Less,Less,3})^IntervalData({0,LessEqual,LessEqual,2})", //
+        "IntervalData({1,LessEqual,Less,9})");
+  }
+
+  @Test
+  public void testReciprocal() {
+    check("1/IntervalData({0,LessEqual,LessEqual,0})", //
+        "IntervalData({-Infinity,Less,Less,Infinity})");
+    check("1/IntervalData({2,Less,LessEqual,4})", //
+        "IntervalData({1/4,LessEqual,Less,1/2})");
+    check("1/IntervalData({-2,LessEqual,Less,5})", //
+        "IntervalData({-Infinity,Less,LessEqual,-1/2},{1/5,Less,Less,Infinity})");
+    check("Assuming(Element(a|b,Reals),1/IntervalData({a,LessEqual,LessEqual,b}))", //
+        "1/IntervalData({a,LessEqual,LessEqual,b})");
+  }
+
+  @Test
+  public void testCotCscSecPoles() {
+    check("Cot(IntervalData({1/3,Less,LessEqual,8/3}))", //
+        "IntervalData({Cot(8/3),LessEqual,Less,Cot(1/3)})");
+    check("Cot(IntervalData({0,Less,LessEqual,1}))", //
+        "IntervalData({Cot(1),LessEqual,Less,Infinity})");
+    check("Cot(IntervalData({-1,LessEqual,Less,0}))", //
+        "IntervalData({-Infinity,Less,LessEqual,-Cot(1)})");
+    check("Cot(IntervalData({2,LessEqual,Less,Pi}))", //
+        "IntervalData({-Infinity,Less,LessEqual,Cot(2)})");
+    check("Cot(IntervalData({0,LessEqual,LessEqual,0}))", //
+        "Cot(IntervalData({0,LessEqual,LessEqual,0}))");
+    check("Csc(IntervalData({0,Less,LessEqual,1}))", //
+        "IntervalData({Csc(1),LessEqual,Less,Infinity})");
+    check("Csc(IntervalData({-1,LessEqual,Less,0}))", //
+        "IntervalData({-Infinity,Less,LessEqual,-Csc(1)})");
+    check("Sec(IntervalData({-Pi/2,Less,LessEqual,0}))", //
+        "IntervalData({1,LessEqual,Less,Infinity})");
+    check("Cot(Interval({1/3,8/3}))", //
+        "Interval({Cot(8/3),Cot(1/3)})");
+  }
+
+  @Test
+  public void testArcCotAcrossZero() {
+    check("ArcCot(IntervalData({-1,LessEqual,Less,1}))", //
+        "IntervalData({-Pi/2,Less,LessEqual,-Pi/4},{Pi/4,Less,LessEqual,Pi/2})");
+    check("ArcCot(IntervalData({-1,Less,Less,0}))", //
+        "IntervalData({-Pi/2,Less,Less,-Pi/4})");
+    check("ArcCot(IntervalData({-1,LessEqual,LessEqual,0}))", //
+        "IntervalData({-Pi/2,Less,LessEqual,-Pi/4},{Pi/2,LessEqual,LessEqual,Pi/2})");
+  }
+
+  @Test
+  public void testCoshSechBounds() {
+    check("Cosh(IntervalData({-1,Less,LessEqual,3}))", //
+        "IntervalData({1,LessEqual,LessEqual,Cosh(3)})");
+    check("Cosh(IntervalData({-3,LessEqual,Less,0}))", //
+        "IntervalData({1,Less,LessEqual,Cosh(3)})");
+    check("Cosh(IntervalData({-2,Less,LessEqual,2}))", //
+        "IntervalData({1,LessEqual,LessEqual,Cosh(2)})");
+    check("Sech(IntervalData({-3,LessEqual,Less,1}))", //
+        "IntervalData({Sech(3),LessEqual,LessEqual,1})");
+    check("Sech(IntervalData({-3,LessEqual,Less,0}))", //
+        "IntervalData({Sech(3),LessEqual,Less,1})");
+    check("Sech(IntervalData({0,LessEqual,Less,2}))", //
+        "IntervalData({Sech(2),Less,LessEqual,1})");
+    check("Sech(IntervalData({-Infinity,Less,Less,Infinity}))", //
+        "IntervalData({0,Less,LessEqual,1})");
+    check("Assuming(Element(a|b,Reals),Cosh(IntervalData({a,LessEqual,LessEqual,b})))", //
+        "Cosh(IntervalData({a,LessEqual,LessEqual,b}))");
+    check("Assuming(Element(a|b,Reals),Sech(IntervalData({a,LessEqual,LessEqual,b})))", //
+        "Sech(IntervalData({a,LessEqual,LessEqual,b}))");
+    check("Assuming(Element(a|b,Reals),Cosh(Interval({a,b})))", //
+        "Cosh(Interval({a,b}))");
+  }
+
+  @Test
+  public void testSinCosFullPeriod() {
+    check("Cos(IntervalData({0,LessEqual,LessEqual,2*Pi}))", //
+        "IntervalData({-1,LessEqual,LessEqual,1})");
+    check("Cos(IntervalData({0,Less,Less,2*Pi}))", //
+        "IntervalData({-1,LessEqual,Less,1})");
+    check("Cos(IntervalData({0,Less,LessEqual,2*Pi}))", //
+        "IntervalData({-1,LessEqual,LessEqual,1})");
+    check("Sin(IntervalData({Pi/2,Less,Less,5/2*Pi}))", //
+        "IntervalData({-1,LessEqual,Less,1})");
+    check("Cos(IntervalData({0,Less,Less,4}))", //
+        "IntervalData({-1,LessEqual,Less,1})");
+    check("Cos(IntervalData({0,LessEqual,Less,4}))", //
+        "IntervalData({-1,LessEqual,LessEqual,1})");
+    check("Cos(IntervalData({Pi,Less,Less,3*Pi}))", //
+        "IntervalData({-1,Less,LessEqual,1})");
+    check("Sin(IntervalData({0,Less,LessEqual,Pi}))", //
+        "IntervalData({0,LessEqual,LessEqual,1})");
+    check("Sin(IntervalData({0,Less,Less,Pi}))", //
+        "IntervalData({0,Less,LessEqual,1})");
+  }
+
+  @Test
+  public void testRoundingAtOpenBounds() {
+    check("Floor(IntervalData({2.0,LessEqual,Less,4.0}))", //
+        "IntervalData({2,LessEqual,LessEqual,3})");
+    check("Ceiling(IntervalData({2.0,Less,LessEqual,4.0}))", //
+        "IntervalData({3,LessEqual,LessEqual,4})");
+    check("Round(IntervalData({1/2,Less,Less,3/2}))", //
+        "IntervalData({1,LessEqual,LessEqual,1})");
+    check("Round(IntervalData({5/2,Less,LessEqual,4}))", //
+        "IntervalData({3,LessEqual,LessEqual,4})");
+    check("Round(IntervalData({1/2,LessEqual,LessEqual,3/2}))", //
+        "IntervalData({0,LessEqual,LessEqual,2})");
+  }
 }

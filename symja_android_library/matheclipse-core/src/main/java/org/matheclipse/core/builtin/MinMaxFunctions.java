@@ -897,10 +897,17 @@ public class MinMaxFunctions {
         final IAST always = IntervalDataSym.union(positiveBase,
             IntervalDataSym.intersection(zeroBase, positiveExponent, engine), engine);
         final IAST outside = IntervalDataSym.intervalDataComplement(reals, always, engine);
-        final IAST excluded = IntervalDataSym.intersection(zeroBase,
-            IntervalDataSym.intervalDataComplement(reals, largeExponent, engine), engine);
-        IAST integerPart = IntervalDataSym.intersection(outside,
-            IntervalDataSym.intervalDataComplement(reals, excluded, engine), engine);
+        final IAST smallExponent =
+            IntervalDataSym.intervalDataComplement(reals, largeExponent, engine);
+        if (outside.isNIL() || smallExponent.isNIL()) {
+          return F.NIL;
+        }
+        final IAST excluded = IntervalDataSym.intersection(zeroBase, smallExponent, engine);
+        final IAST notExcluded = IntervalDataSym.intervalDataComplement(reals, excluded, engine);
+        if (notExcluded.isNIL()) {
+          return F.NIL;
+        }
+        IAST integerPart = IntervalDataSym.intersection(outside, notExcluded, engine);
         final boolean everywhere = integerPart.equals(outside);
         if (n.equals(x)) {
           integerPart = withIntegerBounds(integerPart);

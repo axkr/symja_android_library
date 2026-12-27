@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.function.BiPredicate;
 import org.apfloat.Apfloat;
 import org.apfloat.FixedPrecisionApfloatHelper;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalAttributes;
 import org.matheclipse.core.eval.EvalEngine;
@@ -129,8 +130,11 @@ public class IntervalDataSym {
       return false;
     }, (min, lessMin, lessMax, max, result, index) -> {
       if (engine.evalLess(min, F.C0) && engine.evalGreaterEqual(max, F.C0)) {
-        result.append(F.List(F.CNPiHalf, lessMin, lessMax, F.ArcCot(min)));
-        result.append(F.List(F.ArcCot(max), lessMin, lessMax, F.CPiHalf));
+        // -Pi/2 is only the limit at 0 from the left, Pi/2 is the value at 0
+        result.append(F.List(F.CNPiHalf, S.Less, lessMin, F.ArcCot(min)));
+        if (!max.isZero() || lessMax == S.LessEqual) {
+          result.append(F.List(F.ArcCot(max), lessMax, S.LessEqual, F.CPiHalf));
+        }
         return true;
       }
       return false;
@@ -279,9 +283,14 @@ public class IntervalDataSym {
           if (list4.isNIL()) {
             return false;
           }
-          result.append(F.List(F.C1, list4.arg4(), list4.arg2(), list4.arg1()));
+          // 1 is the value at 0
+          result.append(F.List(F.C1, max.isZero() ? lessMax : S.LessEqual, list4.arg2(),
+              list4.arg1()));
         } else if (engine.evalLess(min, F.C0) && engine.evalLess(max, F.C0)) {
           result.append(F.List(F.Cosh(min), lessMin, lessMax, F.Cosh(max)));
+        } else {
+          // undecided on which side of 0 the bounds are
+          return false;
         }
         return true;
       }
@@ -295,6 +304,15 @@ public class IntervalDataSym {
       IAST difference = F.Subtract(max, min);
       if (engine.evalGreaterEqual(difference, S.Pi)) {
         result.append(F.List(F.CNInfinity, S.Less, S.Less, F.CInfinity));
+      } else if (engine.evaluate(F.Cot(min)).isComplexInfinity()) {
+        if (!engine.evalGreater(difference, F.C0)) {
+          return false;
+        }
+        // decreasing from the pole at the lower bound
+        result.append(F.List(F.Cot(max), lessMax, S.Less, F.CInfinity));
+      } else if (engine.evaluate(F.Cot(max)).isComplexInfinity()) {
+        // decreasing to the pole at the upper bound
+        result.append(F.List(F.CNInfinity, S.Less, lessMin, F.Cot(min)));
       } else {
         double dMin = engine.evalDouble(F.Cot(min));
         double dMax = engine.evalDouble(F.Cot(max));
@@ -313,8 +331,8 @@ public class IntervalDataSym {
         } else { // difference between {Pi/2, Pi}
           if (dMin >= 0) {
             if (dMax < 0) {
-              result.append(F.List(F.CNInfinity, S.Less, lessMax, F.Cot(max)));
-              result.append(F.List(F.Cot(min), lessMin, S.Less, F.CInfinity));
+              // less than Pi apart, so there is no pole in between
+              result.append(F.List(F.Cot(max), lessMax, lessMin, F.Cot(min)));
             // CPD-OFF the same interval operation on 2-tuple and on 4-tuple intervals
             } else {
               if (dMin < dMax) {
@@ -538,7 +556,7 @@ public class IntervalDataSym {
    * @param engine
    * @return the complement of <code>interval2</code> in <code>interval1</code> or {@link F#NIL}
    */
-  public static IAST intervalDataComplement(final IAST interval1, final IAST interval2,
+  public static @AllowNIL IAST intervalDataComplement(final IAST interval1, final IAST interval2,
       EvalEngine engine) {
     if (isEmptySet(interval1)) {
       return F.CEmptyIntervalData;
@@ -559,9 +577,10 @@ public class IntervalDataSym {
    *
    * @param interval
    * @param engine
-   * @return the complement of <code>interval</code> with respect to the real line
+   * @return the complement of <code>interval</code> with respect to the real line or
+   *         {@link F#NIL} if the bounds can't be ordered
    */
-  private static IAST complementOnReals(final IAST interval, EvalEngine engine) {
+  private static @AllowNIL IAST complementOnReals(final IAST interval, EvalEngine engine) {
     IAST normalized = normalize(interval, engine);
     if (normalized.isNIL()) {
       normalized = interval;
@@ -578,16 +597,31 @@ public class IntervalDataSym {
       IAST segment = (IAST) normalized.get(i);
       IExpr min2 = segment.arg1();
       IBuiltInSymbol minEnd2 = (IBuiltInSymbol) segment.arg2();
-
-      if (S.Less.ofQ(engine, current, min2)) {
-        result.append(F.List(current, currentBoundary, toggle(min2, minEnd2), min2));
-      } else if (S.Equal.ofQ(engine, current, min2) && currentBoundary == S.Less
-          && minEnd2 == S.Less) {
-        // adjacent open intervals like (... a) and (a ...)
-        // do nothing, the point 'a' is not in the original set, so it's in the complement
+      IExpr max2 = segment.arg4();
+      if (!min2.isNegativeInfinity() && !max2.isInfinity()
+          && !S.LessEqual.ofQ(engine, min2, max2)) {
+        // the parts on both sides of the segment can't be ordered
+        return F.NIL;
       }
 
-      current = segment.arg4();
+      if (current.isNegativeInfinity()) {
+        // -Infinity is below every other bound, also below a symbolic one
+        if (!min2.isNegativeInfinity()) {
+          result.append(F.List(current, currentBoundary, toggle(min2, minEnd2), min2));
+        }
+      } else if (S.Less.ofQ(engine, current, min2)) {
+        result.append(F.List(current, currentBoundary, toggle(min2, minEnd2), min2));
+      } else if (S.Equal.ofQ(engine, current, min2)) {
+        if (currentBoundary == S.LessEqual && minEnd2 == S.Less) {
+          // between the open intervals (..., a) and (a, ...) only the point a is missing
+          result.append(F.List(min2, S.LessEqual, S.LessEqual, min2));
+        }
+      } else {
+        // undecided whether there is a gap
+        return F.NIL;
+      }
+
+      current = max2;
       currentBoundary = toggle(current, (IBuiltInSymbol) segment.arg3());
     }
 
@@ -733,33 +767,38 @@ public class IntervalDataSym {
   public static IAST inverse(final IAST interval) {
     IAST normalizedInterval = normalize(interval);
     if (normalizedInterval.isPresent()) {
+      EvalEngine engine = EvalEngine.get();
       IASTAppendable result = F.IntervalDataAlloc(normalizedInterval.size());
       for (int i = 1; i < normalizedInterval.size(); i++) {
         IAST list = (IAST) normalizedInterval.get(i);
-        final IExpr min = list.arg1();
+        // a bound like Sin(0) has to be recognized as 0
+        final IExpr min = engine.evaluate(list.arg1());
         final IExpr lessMin = list.arg2();
         final IExpr lessMax = list.arg3();
-        final IExpr max = list.arg4();
+        final IExpr max = engine.evaluate(list.arg4());
         if (min.isRealResult() && max.isRealResult()) {
           if (min.isNegativeResult()) {
             if (max.isNegativeResult()) {
               result.append(F.List(min.inverse(), lessMin, lessMax, max.inverse()));
-            } else {
+            } else if (max.isNonNegativeResult()) {
               result.append(F.List(F.CNInfinity, S.Less, lessMin, min.inverse()));
               if (!max.isZero()) {
                 result.append(F.List(max.inverse(), lessMax, S.Less, F.CInfinity));
               }
-            }
-          } else {
-            if (min.isZero()) {
-              if (max.isZero()) {
-                result.append(F.CRealsIntervalData);
-              } else {
-                result.append(F.List(max.inverse(), lessMax, S.Less, F.CInfinity));
-              }
             } else {
-              result.append(F.List(min.inverse(), lessMin, lessMax, max.inverse()));
+              return F.NIL;
             }
+          } else if (min.isZero()) {
+            if (max.isZero()) {
+              result.append(F.CRealsRange);
+            } else {
+              result.append(F.List(max.inverse(), lessMax, S.Less, F.CInfinity));
+            }
+          } else if (min.isNonNegativeResult()) {
+            result.append(F.List(min.inverse(), lessMin, lessMax, max.inverse()));
+          } else {
+            // 0 may lie in the interval
+            return F.NIL;
           }
         } else {
           return F.NIL;
@@ -1160,11 +1199,10 @@ public class IntervalDataSym {
         if (!max.isRealResult() && !max.isInfinity() && !max.isNegativeInfinity()) {
           return F.NIL;
         }
-        // an open bound exactly on an integer excludes that integer
-        if (list.arg2() == S.Less && min.isInteger()) {
+        if (list.arg2() == S.Less && isJump(integerFunctionSymbol, min, engine)) {
           min = min.plus(F.QQ(1, 10));
         }
-        if (list.arg3() == S.Less && max.isInteger()) {
+        if (list.arg3() == S.Less && isJump(integerFunctionSymbol, max, engine)) {
           max = max.subtract(F.QQ(1, 10));
         }
         IExpr mappedMin = engine.evaluate(F.unaryAST1(integerFunctionSymbol, min));
@@ -1185,6 +1223,19 @@ public class IntervalDataSym {
     return F.NIL;
   }
 
+  /**
+   * Test if the integer valued function jumps at <code>bound</code>, so that the value at an open
+   * bound isn't the value next to it: <code>Round</code> jumps at the half-integers, the other
+   * functions at the integers. An inexact bound like <code>1.0</code> counts as well.
+   */
+  private static boolean isJump(ISymbol integerFunctionSymbol, IExpr bound, EvalEngine engine) {
+    if (bound.isInfinity() || bound.isNegativeInfinity()) {
+      return false;
+    }
+    final IExpr shifted = integerFunctionSymbol == S.Round ? bound.plus(F.C1D2) : bound;
+    return engine.evaluate(F.Subtract(shifted, F.Floor(shifted))).isZero();
+  }
+
   public static IInteger mapIntegerFunction(ISymbol integerFunctionSymbol, final IAST interval,
       EvalEngine engine) {
     if (interval.isPresent()) {
@@ -1200,11 +1251,11 @@ public class IntervalDataSym {
         IExpr max = maxArg;
 
         IExpr lessMin = list.arg2();
-        if (lessMin == S.Less && min.isInteger()) {
+        if (lessMin == S.Less && isJump(integerFunctionSymbol, min, engine)) {
           min = min.plus(F.QQ(1, 10));
         }
         IExpr lessMax = list.arg3();
-        if (lessMax == S.Less && max.isInteger()) {
+        if (lessMax == S.Less && isJump(integerFunctionSymbol, max, engine)) {
           max = max.subtract(F.QQ(1, 10));
         }
         IExpr mappedMin = engine.evaluate(F.unaryAST1(integerFunctionSymbol, min));
@@ -1243,6 +1294,11 @@ public class IntervalDataSym {
     final IExpr v1 = engine.evaluate(value1);
     final IExpr v2 = engine.evaluate(value2);
     if (v1.greaterEqual(v2).isTrue()) {
+      if (v2.greaterEqual(v1).isTrue()) {
+        // the value is reached if one of the bounds is closed
+        final IBuiltInSymbol s = precedenceUnion(s1, s2);
+        return F.List(v1, s, v2, s);
+      }
       return F.List(v1, s1, v2, s2);
     }
     if (v2.greater(v1).isTrue()) {
@@ -1269,6 +1325,11 @@ public class IntervalDataSym {
     final IExpr v1 = engine.evaluate(value1);
     final IExpr v2 = engine.evaluate(value2);
     if (v1.lessEqual(v2).isTrue()) {
+      if (v2.lessEqual(v1).isTrue()) {
+        // the value is reached if one of the bounds is closed
+        final IBuiltInSymbol s = precedenceUnion(s1, s2);
+        return F.List(v1, s, v2, s);
+      }
       return F.List(v1, s1, v2, s2);
     }
     if (v2.less(v1).isTrue()) {
@@ -1369,7 +1430,8 @@ public class IntervalDataSym {
     boolean evaled = false;
     int i = 1;
     while (i < result.size()) {
-      IAST temp = normalizeArgument(intervalList.get(i), engine);
+      // the parts of result move up when an empty part is removed
+      IAST temp = normalizeArgument(result.get(i), engine);
       if (temp.isPresent()) {
         evaled = true;
         if (temp.isEmptyList()) {
@@ -1717,7 +1779,9 @@ public class IntervalDataSym {
               } else {
                 return F.NIL;
               }
-              result.append(F.List(F.C0, S.LessEqual, newRelation, newMax));
+              // 0 is reached inside, unless it is the upper bound itself
+              result.append(
+                  F.List(F.C0, max.isZero() ? lessMax : S.LessEqual, newRelation, newMax));
             }
           }
         } else {
@@ -1772,6 +1836,14 @@ public class IntervalDataSym {
           if (min.isNegativeResult() || max.isNegativeResult()) {
             return S.Indeterminate;
           }
+          if (min.isPositiveResult() || (min.isZero() && lessMin == S.Less)) {
+            // 0^y is 0 for every y>0
+            result.append(F.List(base, S.LessEqual, S.LessEqual, base));
+            continue;
+          }
+        } else if (base.isOne()) {
+          result.append(F.List(base, S.LessEqual, S.LessEqual, base));
+          continue;
         }
         // If 0 < base < 1, the exponentiation function is strictly decreasing
         if (engine.evalLess(base, F.C1) && engine.evalGreater(base, F.C0)) {
@@ -1825,34 +1897,22 @@ public class IntervalDataSym {
           IExpr[] corners =
               new IExpr[] {engine.evaluate(F.Power(a, c)), engine.evaluate(F.Power(a, d)),
                   engine.evaluate(F.Power(b, c)), engine.evaluate(F.Power(b, d))};
-          boolean[] closed = new boolean[] {aClosed && cClosed, aClosed && dClosed,
-              bClosed && cClosed, bClosed && dClosed};
+          boolean[] closed = new boolean[] {isClosedCorner(a, aClosed, c, cClosed),
+              isClosedCorner(a, aClosed, d, dClosed), isClosedCorner(b, bClosed, c, cClosed),
+              isClosedCorner(b, bClosed, d, dClosed)};
           for (IExpr corner : corners) {
             if (!(corner.isRealResult() || corner.isInfinity() || corner.isNegativeInfinity())) {
               // e.g. 0^(negative) -> ComplexInfinity: can't build a real interval
               return F.NIL;
             }
           }
-          int minIndex = 0;
-          int maxIndex = 0;
-          for (int k = 1; k < corners.length; k++) {
-            if (engine.evalLess(corners[k], corners[minIndex])) {
-              minIndex = k;
-            }
-            if (engine.evalGreater(corners[k], corners[maxIndex])) {
-              maxIndex = k;
-            }
+          int minIndex = extremeIndex(corners, false, engine);
+          int maxIndex = extremeIndex(corners, true, engine);
+          if (minIndex < 0 || maxIndex < 0) {
+            return F.NIL;
           }
-          boolean lowerClosed = closed[minIndex];
-          boolean upperClosed = closed[maxIndex];
-          for (int k = 0; k < corners.length; k++) {
-            if (k != minIndex && corners[k].equals(corners[minIndex])) {
-              lowerClosed = lowerClosed || closed[k];
-            }
-            if (k != maxIndex && corners[k].equals(corners[maxIndex])) {
-              upperClosed = upperClosed || closed[k];
-            }
-          }
+          boolean lowerClosed = isClosedValue(corners[minIndex], corners, closed);
+          boolean upperClosed = isClosedValue(corners[maxIndex], corners, closed);
           result.append(F.List(corners[minIndex], lowerClosed ? S.LessEqual : S.Less,
               upperClosed ? S.LessEqual : S.Less, corners[maxIndex]));
         }
@@ -1860,6 +1920,53 @@ public class IntervalDataSym {
       return result;
     }
     return F.NIL;
+  }
+
+  /**
+   * Test if the value <code>base^exponent</code> of two interval ends is reached: both ends are
+   * closed, or the closed one alone fixes the value (<code>0^y, 1^y, x^0</code>).
+   */
+  private static boolean isClosedCorner(IExpr base, boolean baseClosed, IExpr exponent,
+      boolean exponentClosed) {
+    return (baseClosed && (exponentClosed || base.isZero() || base.isOne()))
+        || (exponentClosed && exponent.isZero());
+  }
+
+  /** Test if one of the <code>values</code> which are equal to <code>value</code> is reached. */
+  private static boolean isClosedValue(IExpr value, IExpr[] values, boolean[] closed) {
+    for (int i = 0; i < values.length; i++) {
+      if (closed[i] && (values[i].equals(value) || (values[i].isZero() && value.isZero()))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The index of the smallest or greatest value, ignoring <code>Indeterminate</code> values.
+   *
+   * @param max <code>true</code> for the greatest, <code>false</code> for the smallest value
+   * @return <code>-1</code> if there is no value or if two values can't be ordered
+   */
+  private static int extremeIndex(IExpr[] values, boolean max, EvalEngine engine) {
+    int index = -1;
+    for (int i = 0; i < values.length; i++) {
+      if (values[i].isIndeterminate()) {
+        continue;
+      }
+      if (index < 0) {
+        index = i;
+        continue;
+      }
+      final IExpr first = max ? values[index] : values[i];
+      final IExpr second = max ? values[i] : values[index];
+      if (engine.evalLess(first, second)) {
+        index = i;
+      } else if (!first.equals(second) && !engine.evalGreaterEqual(first, second)) {
+        return -1;
+      }
+    }
+    return index;
   }
 
   private static IBuiltInSymbol precedence(IBuiltInSymbol s1, IBuiltInSymbol s2) {
@@ -1881,14 +1988,27 @@ public class IntervalDataSym {
             F.CInfinity));
   }
 
+  /**
+   * The values between <code>min</code> and <code>max</code>. Reversed bounds like in
+   * <code>Pi&lt;x&lt;1</code> give the empty set; {@link #normalize(IAST)} would swap them.
+   */
+  private static IAST betweenBounds(IExpr min, IBuiltInSymbol left, IBuiltInSymbol right,
+      IExpr max) {
+    if (min.isRealResult() && max.isRealResult() && min.greaterThan(max).isTrue()) {
+      return emptySet();
+    }
+    return F.IntervalData(F.List(min, left, right, max));
+  }
+
   public static IAST relationToIntervalSet(IAST relation, IExpr variable) {
     int headID = relation.headID();
     if (relation.isAST2()) {
       IExpr lhs = relation.arg1();
       IExpr rhs = relation.arg2();
-      if (variable.equals(lhs) && !variable.equals(rhs)) {
+      // a bound which depends on the variable is no bound
+      if (variable.equals(lhs) && rhs.isFree(variable, true)) {
         return relationToIntervalSet(headID, rhs);
-      } else if (variable.equals(rhs) && !variable.equals(lhs)) {
+      } else if (variable.equals(rhs) && lhs.isFree(variable, true)) {
         IExpr value = lhs;
         // value <relation> symbol
         switch (headID) {
@@ -1911,32 +2031,17 @@ public class IntervalDataSym {
     } else if (relation.isAST3()) {
       IExpr lhs = relation.arg1();
       IExpr rhs = relation.arg3();
-      if (variable.equals(relation.arg2()) && !variable.equals(lhs) && !variable.equals(rhs)) {
+      if (variable.equals(relation.arg2()) && lhs.isFree(variable, true)
+          && rhs.isFree(variable, true)) {
         switch (headID) {
           case ID.Greater:
-            return F.IntervalData(//
-                F.List(rhs, //
-                    S.Less, //
-                    S.Less, //
-                    lhs));
+            return betweenBounds(rhs, S.Less, S.Less, lhs);
           case ID.GreaterEqual:
-            return F.IntervalData(//
-                F.List(rhs, //
-                    S.LessEqual, //
-                    S.LessEqual, //
-                    lhs));
+            return betweenBounds(rhs, S.LessEqual, S.LessEqual, lhs);
           case ID.Less:
-            return F.IntervalData(//
-                F.List(lhs, //
-                    S.Less, //
-                    S.Less, //
-                    rhs));
+            return betweenBounds(lhs, S.Less, S.Less, rhs);
           case ID.LessEqual:
-            return F.IntervalData(//
-                F.List(lhs, //
-                    S.LessEqual, //
-                    S.LessEqual, //
-                    rhs));
+            return betweenBounds(lhs, S.LessEqual, S.LessEqual, rhs);
         }
       }
     } else if (relation.argSize() == 5) {
@@ -1946,13 +2051,9 @@ public class IntervalDataSym {
         IExpr v = relation.arg3();
         IExpr op2 = relation.arg4();
         IExpr rhs = relation.arg5();
-        if (variable.equals(v) && !variable.equals(lhs) && !variable.equals(rhs)) {
+        if (variable.equals(v) && lhs.isFree(variable, true) && rhs.isFree(variable, true)) {
           if ((op1 == S.Less || op1 == S.LessEqual) && (op2 == S.Less || op2 == S.LessEqual)) {
-            return F.IntervalData(//
-                F.List(lhs, //
-                    op1, //
-                    op2, //
-                    rhs));
+            return betweenBounds(lhs, (IBuiltInSymbol) op1, (IBuiltInSymbol) op2, rhs);
           }
         }
       }
@@ -2021,16 +2122,21 @@ public class IntervalDataSym {
     return mutableProcessorConditions(ast, (min, lessMin, lessMax, max, result, index) -> {
       if (min.isRealResult() && max.isRealResult()) {
         if (engine.evalGreaterEqual(min, F.C0) && engine.evalGreaterEqual(max, F.C0)) {
-          result.append(F.List(F.Sech(max), lessMin, lessMax, F.Sech(min)));
+          result.append(F.List(F.Sech(max), lessMax, lessMin, F.Sech(min)));
           // CPD-ON
         } else if (engine.evalLess(min, F.C0) && engine.evalGreaterEqual(max, F.C0)) {
           IAST list4 = minimum(F.Sech(min), lessMin, F.Sech(max), lessMax, engine);
           if (list4.isNIL()) {
             return false;
           }
-          result.append(F.List(list4.arg1(), list4.arg2(), list4.arg4(), F.C1));
+          // 1 is the value at 0
+          result.append(F.List(list4.arg1(), list4.arg2(), max.isZero() ? lessMax : S.LessEqual,
+              F.C1));
         } else if (engine.evalLess(min, F.C0) && engine.evalLess(max, F.C0)) {
           result.append(F.List(F.Sech(min), lessMin, lessMax, F.Sech(max)));
+        } else {
+          // undecided on which side of 0 the bounds are
+          return false;
         }
         return true;
       }
@@ -2119,6 +2225,20 @@ public class IntervalDataSym {
     return mutableProcessorConditions(ast, (min, lessMin, lessMax, max, result, index) -> {
       IAST fMin = isSin ? F.Sin(min) : F.Cos(min);
       IAST fMax = isSin ? F.Sin(max) : F.Cos(max);
+      final IExpr length = F.Subtract(max, min);
+      if (engine.evalGreater(length, S.Pi) && engine.evalLessEqual(length, F.C2Pi)) {
+        final IExpr first = engine.evaluate(fMin);
+        final IExpr last = engine.evaluate(fMax);
+        final boolean isMaximum = first.isOne() || last.isOne();
+        if (isMaximum || first.isMinusOne() || last.isMinusOne()) {
+          // the extremum at a bound isn't reached elsewhere, the opposite one lies inside
+          final IBuiltInSymbol atBound = reachesExtremum(first, lessMin, isMaximum)
+              || reachesExtremum(last, lessMax, isMaximum) ? S.LessEqual : S.Less;
+          result.append(index, F.List(F.CN1, isMaximum ? S.LessEqual : atBound,
+              isMaximum ? atBound : S.LessEqual, F.C1));
+          return true;
+        }
+      }
       IAST list4;
       switch (IntervalSym.sinOrCosShape(min, max, isSin, false, engine)) {
         case IntervalSym.SIN_COS_INCREASING:
@@ -2150,6 +2270,16 @@ public class IntervalDataSym {
           return true;
       }
     });
+  }
+
+  /**
+   * Test if <code>Sin</code> or <code>Cos</code> takes its maximum <code>1</code> or its minimum
+   * <code>-1</code> at a bound with the given <code>value</code>. An inexact value at an open bound
+   * counts as reached, because the extremum may lie on either side of the bound.
+   */
+  private static boolean reachesExtremum(IExpr value, IBuiltInSymbol symbol, boolean maximum) {
+    return (maximum ? value.isOne() : value.isMinusOne())
+        && (symbol == S.LessEqual || !value.isExactNumber());
   }
 
   public static IAST sinh(final IAST ast) {
@@ -2231,6 +2361,17 @@ public class IntervalDataSym {
     }
   }
 
+  /**
+   * Test if the product of two interval ends is reached: both ends are closed, or a closed end
+   * <code>0</code> alone gives the product <code>0</code>.
+   */
+  private static boolean isClosedProduct(IExpr end1, IBuiltInSymbol symbol1, IExpr end2,
+      IBuiltInSymbol symbol2) {
+    final boolean closed1 = symbol1 == S.LessEqual;
+    final boolean closed2 = symbol2 == S.LessEqual;
+    return (closed1 && (closed2 || end1.isZero())) || (closed2 && end2.isZero());
+  }
+
   public static IExpr times(final IAST ast1, final IAST ast2) {
 
     IAST interval1 = normalize(ast1);
@@ -2252,91 +2393,25 @@ public class IntervalDataSym {
           IBuiltInSymbol sMax2 = (IBuiltInSymbol) list2.arg3();
           IExpr max2 = list2.arg4();
 
-          IExpr min1Min2 = min1.times(min2);
-          IExpr min1Max2 = min1.times(max2);
-          IExpr max1Min2 = max1.times(min2);
-          IExpr max1Max2 = max1.times(max2);
-
-          // Collect all valid (non-Indeterminate) products and their boundary symbols
-          IASTAppendable validProducts = F.ListAlloc(4);
-          IASTAppendable validSymbols = F.ListAlloc(4);
-          IBuiltInSymbol[][] symbolPairs =
-              {{sMin1, sMin2}, {sMin1, sMax2}, {sMax1, sMin2}, {sMax1, sMax2}};
-          IExpr[] products = {min1Min2, min1Max2, max1Min2, max1Max2};
-
-          for (int k = 0; k < 4; k++) {
-            if (!products[k].isIndeterminate()) {
-              validProducts.append(products[k]);
-              validSymbols.append(F.List(symbolPairs[k][0], symbolPairs[k][1]));
-            }
-          }
-
-          if (validProducts.argSize() == 0) {
+          // a product 0*Infinity is Indeterminate and ignored
+          IExpr[] products = {min1.times(min2), min1.times(max2), max1.times(min2),
+              max1.times(max2)};
+          boolean[] closed = {isClosedProduct(min1, sMin1, min2, sMin2),
+              isClosedProduct(min1, sMin1, max2, sMax2), isClosedProduct(max1, sMax1, min2, sMin2),
+              isClosedProduct(max1, sMax1, max2, sMax2)};
+          int minIndex = extremeIndex(products, false, engine);
+          int maxIndex = extremeIndex(products, true, engine);
+          if (minIndex < 0 || maxIndex < 0) {
             return F.NIL;
           }
-
-          // Find min and max among valid products
-          IExpr minVal = validProducts.arg1();
-          IExpr maxVal = validProducts.arg1();
-          int minIdx = 0;
-          int maxIdx = 0;
-          for (int k = 1; k < validProducts.argSize(); k++) {
-            IExpr p = validProducts.get(k + 1);
-            if (engine.evalGreater(p, maxVal)) {
-              maxVal = p;
-              maxIdx = k;
-            }
-            if (engine.evalLess(p, minVal)) {
-              minVal = p;
-              minIdx = k;
-            }
-          }
-
-          IAST minSyms = (IAST) validSymbols.get(minIdx + 1);
-          IAST maxSyms = (IAST) validSymbols.get(maxIdx + 1);
+          IExpr minVal = products[minIndex];
+          IExpr maxVal = products[maxIndex];
           IBuiltInSymbol left =
-              precedence((IBuiltInSymbol) minSyms.arg1(), (IBuiltInSymbol) minSyms.arg2());
+              !minVal.isNegativeInfinity() && isClosedValue(minVal, products, closed) ? S.LessEqual
+                  : S.Less;
           IBuiltInSymbol right =
-              precedence((IBuiltInSymbol) maxSyms.arg1(), (IBuiltInSymbol) maxSyms.arg2());
-
-          // Handle boundary: 0 * Infinity -> the boundary is 0
-          if (min1.isZero() || min2.isZero()) {
-            if (minVal.isNegativeInfinity()) {
-              minVal = F.CNInfinity;
-              left = S.Less;
-            }
-          }
-          if (max1.isZero() || max2.isZero()) {
-            if (maxVal.isInfinity()) {
-              maxVal = F.CInfinity;
-              right = S.Less;
-            }
-          }
-          if (min1.isZero() || max2.isZero()) {
-            if (maxVal.isInfinity()) {
-              maxVal = F.CInfinity;
-              right = S.LessEqual;
-            }
-          }
-          if (max1.isZero() || min2.isZero()) {
-            if (minVal.isNegativeInfinity()) {
-              minVal = F.CNInfinity;
-              left = S.LessEqual;
-            }
-          }
-
-          // When one endpoint is zero and the other is open to infinity,
-          // the product boundary at zero should inherit the open boundary
-          if (minVal.isZero() && left == S.LessEqual) {
-            // Check if zero comes from 0 * finite or finite * 0
-            // The open/closed at zero depends on whether zero is a strict boundary
-            if ((min1.isZero() && sMin1 == S.LessEqual) || (min2.isZero() && sMin2 == S.LessEqual)
-                || (max1.isZero() && sMax1 == S.LessEqual)
-                || (max2.isZero() && sMax2 == S.LessEqual)) {
-              left = S.LessEqual;
-            }
-          }
-
+              !maxVal.isInfinity() && isClosedValue(maxVal, products, closed) ? S.LessEqual
+                  : S.Less;
           IAST list = F.List(minVal, left, right, maxVal);
           result.append(list);
         }

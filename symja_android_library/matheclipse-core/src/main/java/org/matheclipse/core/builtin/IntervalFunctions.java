@@ -156,7 +156,7 @@ public class IntervalFunctions {
         interval2 = (IAST) ast.arg2();
       }
       IAST result = IntervalDataSym.intervalDataComplement(interval1, interval2, engine);
-      if (result.size() == 1) {
+      if (result.isNIL() || result.size() == 1) {
         return result;
       }
 
