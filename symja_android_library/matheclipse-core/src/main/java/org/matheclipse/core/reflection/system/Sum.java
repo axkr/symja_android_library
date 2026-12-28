@@ -41,6 +41,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IIterator;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.Matcher;
 import org.matheclipse.core.reflection.system.rulesets.SumRules;
@@ -1017,6 +1018,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
       // a count isn't an iterator, Sum(x, 3) stays unevaluated
       return F.NIL;
     }
+    final IExpr threaded = threadBounds(ast);
+    if (threaded.isPresent()) {
+      return threaded;
+    }
+    if (ast.arg1().isList() && ast.argSize() >= 2 && ast.exists(x -> isEmptyRange(x), 2)) {
+      // no term, which could tell the length of the list
+      return F.C0;
+    }
     if (forcedMethod != null) {
       // the bounds see an outer value of an index, the summand below doesn't
       IAST withEvaluatedBounds = evaluateIteratorBounds(ast, engine);
@@ -1046,6 +1055,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
       return engine.evalBlock(() -> symbolicSum(sum, method, engine), locals);
     }
     return symbolicSum(ast, forcedMethod, engine);
+  }
+
+  /** Whether the iterator <code>{i, from, to}</code> with explicit numbers has no value. */
+  static boolean isEmptyRange(IExpr iterator) {
+    return iterator.isList3() && iterator.second().isReal() && iterator.last().isReal()
+        && ((IReal) iterator.last()).isLT((IReal) iterator.second());
   }
 
   /** The highest degree <code>m</code> of <code>Binomial(p(k), m)</code> as a polynomial. */
@@ -1133,6 +1148,75 @@ public class Sum extends ListFunctions.Table implements SumRules {
   }
 
   /**
+   * Whether the first term of a sum with a symbolic upper bound has the factor <code>0^0</code>,
+   * like <code>Sum(0^k, {k, 0, n})</code>: such a sum has no closed form.
+   */
+  private static boolean hasZeroToZeroAtStart(IAST ast, EvalEngine engine) {
+    if (!ast.isAST2() || !ast.arg2().isList3() || !ast.arg2().first().isSymbol()
+        || !ast.arg2().second().isReal() || ast.arg2().last().isReal()
+        || ast.arg2().last().isDirectedInfinity()) {
+      return false;
+    }
+    final IExpr n = ast.arg2().first();
+    final IExpr from = ast.arg2().second();
+    return ast.arg1().has(x -> x.isPower() && x.base().isZero() && x.base().isExactNumber()
+        && !x.exponent().isFree(n, true)
+        && engine.evaluate(F.subst(x.exponent(), n, from)).isZero(), false);
+  }
+
+  /**
+   * A power <code>0^e</code> of an exponent which is linear in the index and positive in every
+   * term is <code>0</code>, although the evaluation leaves it as it is: <code>0^(2*n)</code> for
+   * <code>n&gt;=1</code>. A finite sum with a term <code>0^0</code> is
+   * <code>Indeterminate</code>; in an infinite power series it is <code>1</code>.
+   */
+  private static @AllowNIL IExpr withoutPowersOfZero(IAST ast, EvalEngine engine) {
+    if (!ast.isAST2() || !ast.arg2().isList3() || !ast.arg2().first().isSymbol()
+        || !ast.arg2().second().isReal()) {
+      return F.NIL;
+    }
+    final IExpr n = ast.arg2().first();
+    final IExpr from = ast.arg2().second();
+    final IExpr to = ast.arg2().last();
+    final boolean[] hasZeroToZero = {false};
+    final List<IExpr> startsAtZero = new ArrayList<>();
+    final IExpr summand = F.subst(ast.arg1(), x -> {
+      if (x.isPower() && x.base().isZero() && x.base().isExactNumber()
+          && !x.exponent().isFree(n, true)) {
+        final IExpr slope = engine.evaluate(F.D(x.exponent(), n));
+        final IExpr first = engine.evaluate(F.subst(x.exponent(), n, from));
+        if (slope.isReal() && slope.isPositive() && first.isReal() && first.isPositive()) {
+          return F.C0;
+        }
+        if (to.isReal() && slope.isReal() && !slope.isZero() && first.isReal()) {
+          final IExpr steps = engine.evaluate(F.Divide(F.Negate(first), slope));
+          hasZeroToZero[0] |= steps.isInteger() && !steps.isNegative()
+              && engine.evalTrue(F.LessEqual(F.Plus(from, steps), to));
+        } else if (to.isInfinity() && slope.isReal() && slope.isPositive() && first.isZero()) {
+          startsAtZero.add(x);
+        }
+      }
+      return F.NIL;
+    });
+    if (hasZeroToZero[0]) {
+      // Indeterminate expression 0^0 encountered.
+      return engine.evaluate(F.Power(F.C0, F.C0));
+    }
+    if (!startsAtZero.isEmpty()) {
+      // the first term with 0^0 as 1, and the others
+      final IExpr first =
+          F.subst(F.subst(ast.arg1(), x -> startsAtZero.contains(x) ? F.C1 : F.NIL), n, from);
+      final IAST iterator = F.list(n, F.Plus(F.C1, from), to);
+      return engine.evaluate(F.Plus(first, ast.setAtCopy(2, iterator)));
+    }
+    if (summand.equals(ast.arg1())) {
+      return F.NIL;
+    }
+    // 0*x is no term of a divergent sum
+    return engine.evaluate(summand).isZero() ? F.C0 : ast.setAtCopy(1, summand);
+  }
+
+  /**
    * The sum with evaluated bounds, whose iterator variables have no outer values.
    *
    * @param forcedMethod the summation method of the <code>Method</code> option, or
@@ -1153,6 +1237,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr delta = deltaSeries(ast, engine);
       if (delta.isPresent()) {
         return delta;
+      }
+      if (hasZeroToZeroAtStart(ast, engine)) {
+        // Indeterminate expression 0^0 encountered.
+        engine.evaluate(F.Power(F.C0, F.C0));
+        return F.NIL;
+      }
+      IExpr withoutZeros = withoutPowersOfZero(ast, engine);
+      if (withoutZeros.isPresent()) {
+        return withoutZeros;
       }
     }
     // the summand of a sum with numeric bounds is evaluated term by term - a Throw or Sow in it
@@ -1611,6 +1704,24 @@ public class Sum extends ListFunctions.Table implements SumRules {
           return engine.evalN(result);
         }
         return result;
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * A list as the upper bound of an iterator stands for one sum of each of its elements:
+   * <code>Sum(i, {i, 1, {2, 3}})</code> is <code>{Sum(i, {i, 1, 2}), Sum(i, {i, 1, 3})}</code>.
+   */
+  static @AllowNIL IExpr threadBounds(IAST ast) {
+    for (int i = 2; i < ast.size(); i++) {
+      if (ast.get(i).isList() && ast.get(i).argSize() >= 3) {
+        final IAST iterator = (IAST) ast.get(i);
+        if (iterator.arg3().isList()) {
+          final int position = i;
+          return ((IAST) iterator.arg3())
+              .map(x -> ast.setAtCopy(position, iterator.setAtCopy(3, x)));
+        }
       }
     }
     return F.NIL;
@@ -2128,7 +2239,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
         final IAST outerVariables = Iterator.outerIteratorVariables(preevaledSum);
         IAST sumForm = preevaledSum;
         IAST lastList = list;
-        if (list.isAST2()) {
+        if (list.isAST2() && !list.arg2().isList()) {
           // Sum(f(x),..., {x, a}) ==> Sum(f(x),..., {x, 1, a})
           lastList = F.List(list.arg1(), F.C1, list.arg2());
           sumForm = sumForm.setAtCopy(sumForm.argSize(), lastList);

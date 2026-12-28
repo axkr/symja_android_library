@@ -1081,7 +1081,7 @@ public final class BooleanFunctions {
       } else if (arg2.isList2()) {
         IExpr min = arg2.first();
         IExpr max = arg2.second();
-        return F.And(F.LessEqual(min, arg1), F.LessEqual(arg1, max));
+        return F.LessEqual(min, arg1, max);
       } else if (arg2.isInterval()) {
         if (arg2.argSize() == 0) {
           return S.False;
@@ -1116,14 +1116,14 @@ public final class BooleanFunctions {
         IAST pair = (IAST) sequenceOfPairs.arg1();
         IExpr min = pair.arg1();
         IExpr max = pair.arg2();
-        return F.And(F.LessEqual(min, x), F.LessEqual(x, max));
+        return F.LessEqual(min, x, max);
       }
       IASTAppendable result = F.ast(S.Or, sequenceOfPairs.argSize());
       for (int i = 1; i < sequenceOfPairs.size(); i++) {
         IAST pair = (IAST) sequenceOfPairs.get(i);
         IExpr min = pair.arg1();
         IExpr max = pair.arg2();
-        result.append(F.And(F.LessEqual(min, x), F.LessEqual(x, max)));
+        result.append(F.LessEqual(min, x, max));
       }
       return result;
     }
@@ -3310,6 +3310,18 @@ public final class BooleanFunctions {
       return simplifyCompare(a1, a2, S.Greater, S.Less, true);
     }
 
+    /** Whether the numeric expression is a complex number like <code>I</code> or (-1)^(1/3). */
+    private static boolean isNonReal(IExpr number) {
+      if (number.hasComplexNumber()) {
+        return true;
+      }
+      if (number.isReal() || number.isFree(x -> x.isPower() && !x.exponent().isInteger(), false)) {
+        return false;
+      }
+      final INumber value = number.evalNumber();
+      return value != null && !value.isReal();
+    }
+
     protected final @AllowNIL IExpr simplifyCompare(IExpr a1, IExpr a2, IBuiltInSymbol originalHead,
         IBuiltInSymbol oppositeHead, boolean setTrue) {
       if (a1.isInfinity() && a2.isInfinity()) {
@@ -3355,7 +3367,7 @@ public final class BooleanFunctions {
         if (lhsAST.isTimes()) {
           IAST result = lhsAST.partitionTimes(x -> x.isNumericFunction(true), F.C0, F.C1, S.List);
           if (!result.arg1().isZero()) {
-            if (result.arg1().hasComplexNumber() || result.arg2().hasComplexNumber()) {
+            if (isNonReal(result.arg1()) || result.arg2().hasComplexNumber()) {
               // I*x > 0 is no comparison of numbers: it stays as it is
               return F.NIL;
             }
@@ -3369,7 +3381,7 @@ public final class BooleanFunctions {
         } else if (lhsAST.isPlus()) {
           IAST result = lhsAST.partitionPlus(x -> x.isNumericFunction(true), F.C0, F.C0, S.List);
           if (!result.arg1().isZero()) {
-            if (result.arg1().hasComplexNumber() || result.arg2().hasComplexNumber()) {
+            if (isNonReal(result.arg1()) || result.arg2().hasComplexNumber()) {
               return F.NIL;
             }
             rhs = rhs.subtract(result.arg1());

@@ -66,10 +66,11 @@ public final class SolveOptions {
 
   /** The option keys of {@link S#FindInstance}. */
   static final IBuiltInSymbol[] FIND_INSTANCE_KEYS =
-      new IBuiltInSymbol[] {S.GenerateConditions, S.Method};
+      new IBuiltInSymbol[] {S.GenerateConditions, S.Method, S.Modulus};
 
   /** The option defaults of {@link S#FindInstance}. */
-  static final IExpr[] FIND_INSTANCE_DEFAULTS = new IExpr[] {S.False, S.Automatic};
+  static final IExpr[] FIND_INSTANCE_DEFAULTS =
+      new IExpr[] {S.False, S.Automatic, F.C0};
 
   /** The option keys of {@link S#Reduce}. */
   static final IBuiltInSymbol[] REDUCE_KEYS =

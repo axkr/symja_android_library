@@ -7604,25 +7604,58 @@ public final class NumberTheory {
     }
 
     /**
-     * Every arbitrary precision real number in <code>expr</code> replaced by the rational number
+     * Every inexact real number in <code>expr</code> replaced by the rational number
      * with the smallest denominator within <code>dx</code> of its exact value, so that no digit is
      * lost to a machine number.
      *
-     * @return {@link F#NIL} if <code>expr</code> contains no arbitrary precision real number
+     * @return {@link F#NIL} if <code>expr</code> contains no finite inexact real number
      */
     private static @AllowNIL IExpr simplestWithin(IExpr expr, org.hipparchus.fraction.BigFraction dx) {
       java.util.function.Function<IExpr, IExpr> function = number -> {
         final IExpr x = withDigits(number);
-        if (x instanceof ApfloatNum) {
-          org.hipparchus.fraction.BigFraction value = exactFraction(((ApfloatNum) x).apfloatValue());
-          org.hipparchus.fraction.BigFraction simplest =
-              simplestInInterval(value.subtract(dx), value.add(dx));
-          return F.QQ(simplest.getNumerator(), simplest.getDenominator());
+        if (x instanceof IComplexNum) {
+          final IExpr re = simplestWithin(((IComplexNum) x).re(), dx);
+          final IExpr im = simplestWithin(((IComplexNum) x).im(), dx);
+          return re.isPresent() && im.isPresent() ? F.Complex(re, im) : F.NIL;
+        }
+        if (x instanceof INum) {
+          org.hipparchus.fraction.BigFraction value = exactFraction((INum) x);
+          if (value == null) {
+            return F.NIL;
+          }
+          return simplestNear(value, dx);
         }
         return F.NIL;
       };
       return expr.isAST() ? expr.replaceAll(function) : function.apply(expr);
     }
+
+    /**
+     * The rational number with the smallest denominator whose distance to <code>x</code> is less
+     * than <code>dx</code>. Of the numbers with this denominator it is the next one towards
+     * <code>0</code>, if that is near enough: <code>5.7</code> within <code>2</code> is
+     * <code>5</code>.
+     */
+    private static IRational simplestNear(org.hipparchus.fraction.BigFraction x,
+        org.hipparchus.fraction.BigFraction dx) {
+      final org.hipparchus.fraction.BigFraction size = x.abs();
+      // the ends of the open interval don't count
+      final org.hipparchus.fraction.BigFraction inner = dx.multiply(OPEN_INTERVAL);
+      final java.math.BigInteger k =
+          simplestInInterval(size.subtract(inner), size.add(inner)).getDenominator();
+      final org.hipparchus.fraction.BigFraction scaled = size.multiply(k);
+      java.math.BigInteger h = scaled.getNumerator().divide(scaled.getDenominator());
+      if (size.subtract(new org.hipparchus.fraction.BigFraction(h, k)).compareTo(inner) > 0) {
+        h = h.add(java.math.BigInteger.ONE);
+      }
+      return F.QQ(x.getNumerator().signum() < 0 ? h.negate() : h, k);
+    }
+
+    /** Less than <code>1</code> by a few rounding errors of machine numbers. */
+    private static final org.hipparchus.fraction.BigFraction OPEN_INTERVAL =
+        new org.hipparchus.fraction.BigFraction(
+            java.math.BigInteger.ONE.shiftLeft(52).subtract(java.math.BigInteger.ONE),
+            java.math.BigInteger.ONE.shiftLeft(52));
 
     /**
      * The rational number with the smallest denominator in the closed interval
@@ -7814,7 +7847,7 @@ public final class NumberTheory {
           }
           useConvergenceMethod = false;
           epsilon = epsilonExpr.doubleValue();
-          if (arg1.isNumericFunction(true) && !arg1.isList()) {
+          if (arg1.isNumericFunction(true) && !arg1.isList() && !arg1.isExactNumber()) {
             // an exact numeric expression is approximated as a whole; inside a list or any other
             // expression only the inexact numbers are rationalized
             arg1 = engine.evalN(arg1);
@@ -7932,6 +7965,11 @@ public final class NumberTheory {
         if (eVar.isSize(1) && exprVariables.size() > 1
             && exprVariables.contains(eVar.getVarList().arg1())) {
           return isSquarefreeIn(ast.arg1(), eVar.getVarList().arg1(), engine);
+        }
+        if (eVar.isSize(1) && ast.arg1().isFree(eVar.getVarList().arg1())
+            && !ast.arg1().isZero()) {
+          // no factor of a constant polynomial contains the variable
+          return S.True;
         }
         if (eVar.size() != exprVariables.size()) {
           // `1`

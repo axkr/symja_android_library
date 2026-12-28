@@ -864,7 +864,9 @@ public class SolveUtils {
     }
     if (!lists[1].forAll(term -> term.isAST(S.Unequal, 3))) {
       // inequalities aren't defined in a residue class ring
-      return Errors.printMessage(reportingSymbol, "nsmet", F.list(reportingSymbol), engine);
+      // Cannot use inequalities with option setting `1`.
+      return Errors.printMessage(reportingSymbol, "mineq",
+          F.list(F.Rule(S.Modulus, modulusValue)), engine);
     }
     IAST termsEqualZeroList = lists[0];
     IAST termsNonzeroList = F.mapList(lists[1], term -> F.Subtract(term.first(), term.second()));
@@ -877,6 +879,19 @@ public class SolveUtils {
     for (int i = 1; i < varList.size(); i++) {
       if (!userDefinedVariables.contains(varList.get(i))) {
         // the equations contain a symbol which shouldn't be solved for
+        final IExpr linear = termsNonzeroList.isEmpty()
+            ? solveModulusLinear(termsEqualZeroList, userDefinedVariables, modulusValue, engine)
+            : F.NIL;
+        if (linear.isPresent()) {
+          return linear;
+        }
+        if (reportingSymbol == S.Reduce) {
+          // the parameters are reduced before the variables
+          final IASTAppendable all = varList.select(v -> !userDefinedVariables.contains(v))
+              .copyAppendable(userDefinedVariables.argSize());
+          all.appendArgs(userDefinedVariables);
+          return solveModulus(termsList, all, modulusOption, reportingSymbol, engine);
+        }
         return Errors.printMessage(reportingSymbol, "nsmet", F.list(reportingSymbol), engine);
       }
     }
@@ -1061,6 +1076,46 @@ public class SolveUtils {
 
   /** The time budget for factoring the modulus of a univariate system. */
   private static final long MODULUS_FACTORIZATION_MILLIS = 2000;
+
+  /**
+   * Solve one linear equation <code>c*x+u==0</code> with a unit <code>c</code> of the residue class
+   * ring and a polynomial <code>u</code> in the parameters with integer coefficients.
+   *
+   * @return {@link F#NIL} if the system has another form
+   */
+  private static @AllowNIL IExpr solveModulusLinear(IAST equations, IAST variables,
+      IInteger modulus, EvalEngine engine) {
+    if (!equations.isList1() || !variables.isList1() || modulus.isOne()) {
+      return F.NIL;
+    }
+    final IExpr x = variables.arg1();
+    final IExpr coefficients = S.CoefficientList.of(engine, equations.arg1(), x);
+    if (!coefficients.isList2() || !coefficients.first().isFree(x, true)
+        || !coefficients.second().isInteger()
+        || !((IInteger) coefficients.second()).gcd(modulus).isOne()) {
+      return F.NIL;
+    }
+    final IExpr rest = coefficients.first();
+    final IAST parameters = new VariablesSet(rest).getVarList();
+    if (!engine.evalTrue(F.PolynomialQ(rest, parameters))
+        || !hasIntegerCoefficients(rest, parameters, engine)) {
+      return F.NIL;
+    }
+    final IExpr inverse = F.PowerMod(coefficients.second(), F.CN1, modulus);
+    return engine.evaluate(F.list(
+        F.list(F.Rule(x, F.PolynomialMod(F.Times(F.CN1, inverse, rest), modulus)))));
+  }
+
+  /** Whether no coefficient is a number like <code>Pi</code>, which has no residue. */
+  private static boolean hasIntegerCoefficients(IExpr polynomial, IAST variables,
+      EvalEngine engine) {
+    if (variables.isEmpty()) {
+      return polynomial.isInteger();
+    }
+    final IExpr rules = engine.evaluate(F.CoefficientRules(polynomial, variables));
+    return rules.isList()
+        && ((IAST) rules).forAll(rule -> rule.isRuleAST() && rule.second().isInteger());
+  }
 
   /**
    * Solve univariate equations modulo <code>modulus</code> without enumerating the residues: the

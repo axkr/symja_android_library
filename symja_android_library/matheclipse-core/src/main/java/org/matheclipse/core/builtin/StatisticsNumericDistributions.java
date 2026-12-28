@@ -370,7 +370,8 @@ public class StatisticsNumericDistributions {
 
     @Override
     public @AllowNIL IExpr mean(IAST dist) {
-      return F.NIL;
+      // the integral for the mean of a Landau distribution diverges
+      return dist.isAST(S.LandauDistribution) ? S.Indeterminate : F.NIL;
     }
 
     @Override

@@ -2127,20 +2127,45 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
   /** Convert this sparse array to array rules list format. */
   @Override
   public IAST arrayRules(IExpr defaultValue) {
-    IASTAppendable result = F.ListAlloc(fData.size() + 1);
-
     // a stored entry is listed also when it has the default value of the array: the sum of two
     // sparse arrays keeps the positions of both, where the values may have cancelled
     final boolean ownDefault = defaultValue.equals(fDefaultValue);
+    if (!ownDefault) {
+      // the positions which aren't stored differ from the background of the rules
+      return arrayRulesOfAllPositions(defaultValue);
+    }
+    IASTAppendable result = F.ListAlloc(fData.size() + 1);
+
     for (TrieNode<int[], IExpr> entry : fData.nodeSet()) {
       int[] key = entry.getKey();
       IExpr value = entry.getValue();
-      if (ownDefault || !value.equals(defaultValue)) {
-        IAST lhs = F.ast(S.List, key);
-        result.append(F.Rule(lhs, value));
-      }
+      result.append(F.Rule(F.ast(S.List, key), value));
     }
     result.append(F.Rule(F.constantArray(F.$b(), fDimension.length), defaultValue));
+    return result;
+  }
+
+  /** The rules of the positions with another value than <code>background</code>. */
+  private IAST arrayRulesOfAllPositions(IExpr background) {
+    long size = 1L;
+    for (int d : fDimension) {
+      size *= d;
+      if (size > Config.MAX_AST_SIZE) {
+        org.matheclipse.core.eval.exception.ASTElementLimitExceeded.throwIt(size);
+      }
+    }
+    final IASTAppendable result = F.ListAlloc((int) size + 1);
+    final int[] position = new int[fDimension.length];
+    Arrays.fill(position, 1);
+    for (long n = 0; n < size; n++) {
+      final IExpr stored = fData.get(position);
+      final IExpr value = stored == null ? fDefaultValue : stored;
+      if (!value.equals(background)) {
+        result.append(F.Rule(F.ast(S.List, position.clone()), value));
+      }
+      incrementKey(position, fDimension);
+    }
+    result.append(F.Rule(F.constantArray(F.$b(), fDimension.length), background));
     return result;
   }
 
@@ -4301,6 +4326,10 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
     int[] start = new int[depth];
     for (int i = 1; i <= depth; i++) {
       int val = startAst.get(i).toIntDefault(Integer.MIN_VALUE);
+      if (val < 0 && val != Integer.MIN_VALUE && dimension != null && dimension[i - 1] > 0) {
+        // a negative start counts from the last position, like a negative end
+        val += dimension[i - 1] + 1;
+      }
       if (val <= 0)
         return false;
       start[i - 1] = val;

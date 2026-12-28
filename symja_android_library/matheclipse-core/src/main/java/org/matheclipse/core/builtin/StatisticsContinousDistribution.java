@@ -2199,6 +2199,20 @@ public class StatisticsContinousDistribution {
     }
 
     @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr order) {
+      if (dist.isAST2() && order.toIntDefault() >= 2) {
+        // Piecewise({{m^k*Gamma(1 - k/n), k < n}}, Infinity)
+        return F.Piecewise(
+            F.list(F.list(
+                F.Times(F.Power(dist.arg2(), order),
+                    F.Gamma(F.Subtract(F.C1, F.Divide(order, dist.arg1())))),
+                F.Less(order, dist.arg1()))),
+            F.CInfinity);
+      }
+      return IStatistics.super.moment(dist, order);
+    }
+
+    @Override
     public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
       if (dist.isAST2()) {
         IExpr n = dist.arg1();
@@ -5320,6 +5334,22 @@ public class StatisticsContinousDistribution {
     }
 
     @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr order) {
+      if (dist.isAST2() && order.toIntDefault() >= 2) {
+        // Piecewise({{a*k^n/(a-n), n < a}}, Infinity)
+        final IExpr a = dist.arg2();
+        return F.Piecewise(F.list(F.list(
+            F.Times(a, F.Power(dist.arg1(), order), F.Power(F.Subtract(a, order), F.CN1)),
+            F.Less(order, a))), F.CInfinity);
+      }
+      final int n = order.toIntDefault();
+      if (dist.isAST3() && n >= 2 && n <= 32) {
+        return StandardizedMoments.paretoMoment(dist, n);
+      }
+      return IStatistics.super.moment(dist, order);
+    }
+
+    @Override
     public @AllowNIL IExpr median(IAST dist) {
       if (dist.isAST2()) {
         IExpr k = dist.arg1();
@@ -6692,6 +6722,35 @@ public class StatisticsContinousDistribution {
     }
 
     @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr order) {
+      final int n = order.toIntDefault();
+      if (n < 1 || n > MAX_WEIBULL_ORDER) {
+        return F.NIL;
+      }
+      if (dist.isAST2()) {
+        return moment(dist, n);
+      }
+      if (!dist.isAST3()) {
+        return F.NIL;
+      }
+      // E((m+x)^n)
+      final IASTAppendable sum = F.PlusAlloc(n + 1);
+      for (int k = 0; k <= n; k++) {
+        sum.append(F.Times(F.Binomial(order, F.ZZ(k)), F.Power(dist.arg3(), F.ZZ(n - k)),
+            moment(dist, k)));
+      }
+      return sum;
+    }
+
+    private static final int MAX_WEIBULL_ORDER = 1000;
+
+    /** The moment <code>b^k*Gamma(1+k/a)</code> of the distribution with the location 0. */
+    private static IExpr moment(IAST dist, int k) {
+      return F.Times(F.Power(dist.arg2(), F.ZZ(k)),
+          F.Gamma(F.Plus(F.C1, F.Divide(F.ZZ(k), dist.arg1()))));
+    }
+
+    @Override
     public @AllowNIL IExpr median(IAST dist) {
       if (dist.isAST2()) {
         // (a,b) -> b*Log(2)^(1/a)
@@ -7862,7 +7921,7 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr median(IAST dist) {
-      return F.NIL;
+      return inverseCDF(dist, F.C1D2, EvalEngine.get());
     }
 
     @Override
@@ -8387,7 +8446,7 @@ public class StatisticsContinousDistribution {
    * <code>sigma^2</code> of its entries.
    */
   private static final class MarchenkoPasturDistribution extends AbstractEvaluator
-      implements IContinuousDistribution, IPDF, IStatistics {
+      implements ICDF, IContinuousDistribution, IPDF, IStatistics {
 
     /** <code>{lambda, sigma}</code> */
     private static IExpr[] parameters(IAST dist) {
@@ -8395,6 +8454,49 @@ public class StatisticsContinousDistribution {
         return new IExpr[] {dist.arg1(), dist.arg2()};
       }
       return null;
+    }
+
+    @Override
+    public @AllowNIL IExpr cdf(IAST dist, IExpr k, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      if (p == null || !p[0].isRealResult()) {
+        return F.NIL;
+      }
+      final IExpr lambda = p[0];
+      final IExpr variance = F.Sqr(p[1]);
+      final IExpr z = F.Divide(F.Slot1, variance);
+      final IExpr sum = F.Plus(F.C1, lambda);
+      final IExpr lower = F.Times(variance, F.Sqr(F.Subtract(F.C1, F.Sqrt(lambda))));
+      final IExpr upper = F.Times(variance, F.Sqr(F.Plus(F.C1, F.Sqrt(lambda))));
+      // for lambda > 1 the probability 1-1/lambda lies at 0
+      final boolean isAtom = engine.evalTrue(F.Greater(lambda, F.C1));
+      final IExpr difference =
+          isAtom ? F.Subtract(lambda, F.C1) : F.Subtract(F.C1, lambda);
+      final IExpr root = F.Sqrt(F.Subtract(F.Times(F.C4, lambda), F.Sqr(F.Subtract(z, sum))));
+      final IASTAppendable terms = F.PlusAlloc(4);
+      terms.append(isAtom ? F.Negate(S.Pi) : F.Times(lambda, S.Pi));
+      terms.append(root);
+      terms.append(F.Times(F.CN1, sum, F.ArcTan(F.Divide(F.Subtract(sum, z), root))));
+      if (!engine.evalTrue(F.Equal(lambda, F.C1))) {
+        terms.append(F.Times(F.CN1, difference,
+            F.ArcTan(F.Divide(F.Subtract(F.Times(sum, z), F.Sqr(difference)),
+                F.Times(difference, root)))));
+      }
+      final IExpr part = F.Divide(terms, F.Times(F.C2, S.Pi, lambda));
+      final IASTAppendable rows = F.ListAlloc(3);
+      rows.append(
+          F.list(isAtom ? F.Plus(F.C1, part) : part, F.Less(lower, F.Slot1, upper)));
+      rows.append(F.list(F.C1, F.GreaterEqual(F.Slot1, upper)));
+      if (isAtom) {
+        rows.append(F.list(F.Subtract(F.C1, F.Power(lambda, F.CN1)),
+            F.LessEqual(F.C0, F.Slot1, lower)));
+      }
+      return callFunction(F.Function(F.Piecewise(rows, F.C0)), k);
+    }
+
+    @Override
+    public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      return F.NIL;
     }
 
     @Override
@@ -8465,6 +8567,17 @@ public class StatisticsContinousDistribution {
   }
 
   /**
+   * The quantile function with <code>value</code> between <code>0</code> and <code>1</code> and the
+   * ends <code>low</code> and <code>high</code> of the support.
+   */
+  private static IAST quantileFunction(IExpr value, IExpr low, IExpr high) {
+    return F.Function(F.ConditionalExpression(
+        F.Piecewise(F.list(F.list(value, F.Less(F.C0, F.Slot1, F.C1)),
+            F.list(low, F.LessEqual(F.Slot1, F.C0))), high),
+        F.LessEqual(F.C0, F.Slot1, F.C1)));
+  }
+
+  /**
    * <code>SechDistribution()</code> or <code>SechDistribution(mu, sigma)</code> - the hyperbolic
    * secant distribution.
    */
@@ -8512,6 +8625,13 @@ public class StatisticsContinousDistribution {
     // CPD-OFF generated distribution formulas with matching boilerplate
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      if (p != null) {
+        // m + 2*s*Log(Tan(Pi*#/2))/Pi &
+        IExpr value = F.Plus(p[0], F.Divide(
+            F.Times(F.C2, p[1], F.Log(F.Tan(F.Times(F.C1D2, S.Pi, F.Slot1)))), S.Pi));
+        return callFunction(quantileFunction(value, F.CNInfinity, F.CInfinity), k);
+      }
       return F.NIL;
     }
 
@@ -10239,7 +10359,26 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      if (p != null) {
+        // m -+ s*(shape*InverseGammaRegularized(1/shape, 2*Min(#, 1-#)))^(1/shape) &
+        IExpr below = F.Plus(p[1], F.Times(F.CN1, p[2], deviation(p[0], F.Times(F.C2, F.Slot1))));
+        IExpr above = F.Plus(p[1], F.Times(p[2],
+            deviation(p[0], F.Times(F.C2, F.Subtract(F.C1, F.Slot1)))));
+        return callFunction(F.Function(F.ConditionalExpression(F.Piecewise(F.List(//
+            F.list(below, F.Less(F.C0, F.Slot1, F.C1D2)), //
+            F.list(p[1], F.Equal(F.Slot1, F.C1D2)), //
+            F.list(above, F.Less(F.C1D2, F.Slot1, F.C1)), //
+            F.list(F.CNInfinity, F.LessEqual(F.Slot1, F.C0))), F.CInfinity),
+            F.LessEqual(F.C0, F.Slot1, F.C1))), k);
+      }
       return F.NIL;
+    }
+
+    /** The distance from the center which is exceeded with the probability <code>tail</code>. */
+    private static IExpr deviation(IExpr shape, IExpr tail) {
+      IExpr inverseShape = F.Power(shape, F.CN1);
+      return F.Power(F.Times(shape, F.InverseGammaRegularized(inverseShape, tail)), inverseShape);
     }
 
     @Override
@@ -10559,7 +10698,7 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
-      return F.NIL;
+      return dist.isAST3() ? callFunction(stableQuantile(dist, false), k) : F.NIL;
     }
 
     @Override
@@ -10572,7 +10711,7 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr median(IAST dist) {
-      return F.NIL;
+      return inverseCDF(dist, F.C1D2, EvalEngine.get());
     }
 
     @Override
@@ -10629,6 +10768,44 @@ public class StatisticsContinousDistribution {
                 F.Times(b, F.Exp(F.Power(z, F.Negate(inverseG))))),
             F.And(F.Unequal(g, F.C0), F.Greater(z, F.C0)))),
         F.C0));
+  }
+
+  /**
+   * The quantile function of <code>MaxStableDistribution(a, b, g)</code>:
+   * <code>a - b*Log(-Log(q))</code> for the shape <code>g == 0</code>, else
+   * <code>a - b*(1 - (-Log(q))^(-g))/g</code>, and of <code>MinStableDistribution(a, b, g)</code>,
+   * the negated one of <code>MaxStableDistribution(-a, b, g)</code> at <code>1-q</code>. The
+   * support ends at <code>a - b/g</code> or <code>a + b/g</code> on the side which depends on the
+   * sign of <code>g</code>.
+   *
+   * @param max <code>true</code> for <code>MaxStableDistribution</code>
+   */
+  private static IExpr stableQuantile(IAST dist, boolean max) {
+    final IExpr a = dist.arg1();
+    final IExpr b = max ? dist.arg2() : F.Negate(dist.arg2());
+    final IExpr g = dist.arg3();
+    final IExpr log = F.Negate(F.Log(max ? F.Slot1 : F.Subtract(F.C1, F.Slot1)));
+    final IExpr inside = F.Less(F.C0, F.Slot1, F.C1);
+    final IExpr atZero = F.LessEqual(F.Slot1, F.C0);
+    final IExpr atOne = F.GreaterEqual(F.Slot1, F.C1);
+    final IExpr zeroShape = F.Equal(g, F.C0);
+    final IASTAppendable pieces = F.ListAlloc(4);
+    if (!g.isNumericFunction(true) || g.isZero()) {
+      pieces.append(F.list(F.Subtract(a, F.Times(b, F.Log(log))), F.And(zeroShape, inside)));
+    }
+    if (!g.isZero()) {
+      pieces.append(F.list(
+          F.Subtract(a,
+              F.Divide(F.Times(b, F.Subtract(F.C1, F.Power(log, F.Negate(g)))), g)),
+          F.And(F.Unequal(g, F.C0), inside)));
+      pieces.append(F.list(F.Subtract(a, F.Divide(b, g)),
+          F.Or(F.And(max ? atZero : atOne, F.Greater(g, F.C0)),
+              F.And(max ? atOne : atZero, F.Less(g, F.C0)))));
+    }
+    pieces.append(F.list(F.CNInfinity,
+        F.And(atZero, max ? F.LessEqual(g, F.C0) : F.GreaterEqual(g, F.C0))));
+    return F.Function(F.ConditionalExpression(F.Piecewise(pieces, F.CInfinity),
+        F.LessEqual(F.C0, F.Slot1, F.C1)));
   }
 
   /**
@@ -10716,7 +10893,7 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
-      return F.NIL;
+      return dist.isAST3() ? callFunction(stableQuantile(dist, true), k) : F.NIL;
     }
 
     @Override
@@ -10729,7 +10906,7 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr median(IAST dist) {
-      return F.NIL;
+      return inverseCDF(dist, F.C1D2, EvalEngine.get());
     }
 
     @Override

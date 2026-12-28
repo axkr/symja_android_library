@@ -387,8 +387,7 @@ public class NumberTest extends ExprEvaluatorTestCase {
           "N(Pi,2^40)");
       assertEquals("precsm", evaluator.getEvalEngine().getMessageShortcut());
       check("N(Pi,Infinity)", //
-          "N(Pi,Infinity)");
-      assertEquals("precbd", evaluator.getEvalEngine().getMessageShortcut());
+          "Pi");
 
       // the truncated precision is the precision of the value, also in sibling subexpressions
       check("Precision(N(Pi,1001)*1)", //

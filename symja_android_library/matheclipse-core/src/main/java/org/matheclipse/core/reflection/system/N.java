@@ -89,6 +89,10 @@ public final class N extends AbstractCoreFunctionEvaluator {
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
+    if (ast.isAST2() && ast.arg2().isInfinity()) {
+      // no number of digits is asked for
+      return arg1;
+    }
     if (RulesData.isUpRulesDefined() && !arg1.isListOrAssociation() && !arg1.isRuleAST()) {
       // an N-value of the argument; a rule sees the precision as a machine real
       IAST call = nValueCall(ast);

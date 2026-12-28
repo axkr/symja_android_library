@@ -13,7 +13,7 @@ public class GammaRules {
    * <li>index 0 - number of equal rules in <code>RULES</code></li>
 	 * </ul>
 	 */
-  final public static int[] SIZES = { 12, 4 };
+  final public static int[] SIZES = { 13, 4 };
 
   final public static IAST RULES = List(
     IInit(Gamma, SIZES),
@@ -52,6 +52,9 @@ public class GammaRules {
       C0, true),
     // Gamma(ComplexInfinity)=Indeterminate
     ISet(Gamma(CComplexInfinity),
+      Indeterminate, true),
+    // Gamma(Infinity,Infinity)=Indeterminate
+    ISet(Gamma(oo,oo),
       Indeterminate, true),
     // Gamma(Undefined,y_):=Undefined
     ISetDelayed(Gamma(Undefined,y_),

@@ -28,4 +28,11 @@ public class TabularDatasetTest {
     assertEquals("{<|k->7|>,<|k->8|>}",
         engine.evaluate("Normal(Tabular(Dataset({<|\"k\" -> 7|>, <|\"k\" -> 8|>})))").toString());
   }
+
+  @Test
+  public void testTakeLargestRows() {
+    assertEquals("{<|k->9|>}", EvalEngine.get()
+        .evaluate("Normal(TakeLargest(Dataset({<|\"k\" -> 4|>, <|\"k\" -> 9|>, <|\"k\" -> 6|>}), 1))")
+        .toString());
+  }
 }

@@ -878,16 +878,16 @@ public final class StochasticProcesses {
           || !spec.forAll(x -> x.isInteger() && x.toIntDefault() != Config.INVALID_INT)) {
         return F.NIL;
       }
-      long first = spec.argSize() == 1 ? 0 : spec.arg1().toIntDefault();
-      long last = spec.argSize() == 1 ? spec.arg1().toIntDefault() : spec.arg2().toIntDefault();
-      long step = spec.argSize() == 3 ? spec.arg3().toIntDefault() : 1;
+      final int bound = spec.arg1().toIntDefault();
+      long first = spec.argSize() == 1 ? Math.min(0, bound) : bound;
+      long last = spec.argSize() == 1 ? Math.max(0, bound) : spec.arg2().toIntDefault();
+      // {2, 1} runs backwards
+      long step = spec.argSize() == 3 ? spec.arg3().toIntDefault() : last < first ? -1 : 1;
       if (step != 0 && (last - first) / step >= MAX_LAG) {
         // the lags would not have values anyway
         return F.NIL;
       }
-      IExpr range = spec.argSize() == 1 ? F.Range(F.C0, spec.arg1())
-          : spec.argSize() == 2 ? F.Range(spec.arg1(), spec.arg2())
-              : F.Range(spec.arg1(), spec.arg2(), spec.arg3());
+      IExpr range = F.Range(F.ZZ(first), F.ZZ(last), F.ZZ(step));
       IExpr lags = engine.evaluate(range);
       return lags.isList() ? (IAST) lags : F.NIL;
     }

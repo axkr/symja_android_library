@@ -11,6 +11,7 @@
   Gamma(I*Infinity) = 0,
   Gamma(-I*Infinity) = 0, 
   Gamma(ComplexInfinity) = Indeterminate, 
+  Gamma(Infinity, Infinity) = Indeterminate,
 
   Gamma(Undefined, y_):=Undefined,
   Gamma(x_, Undefined):=Undefined,

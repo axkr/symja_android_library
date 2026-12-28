@@ -1,24 +1,28 @@
 package org.matheclipse.core.expression;
 
 import java.util.List;
+import org.matheclipse.core.basic.RuleConfig;
+import org.matheclipse.core.eval.EvalAttributes;
+import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.generic.GenericPair;
 import org.matheclipse.core.interfaces.EvalFlags;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IPatternObject;
+import org.matheclipse.core.interfaces.IPatternSequence;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMap;
-import org.matheclipse.core.basic.RuleConfig;
 import org.matheclipse.parser.client.ParserConfig;
-import org.matheclipse.core.generic.GenericPair;
 
 /**
  * The sequence pattern behind {@link S#PatternSequence} and {@link S#OrderlessPatternSequence}: a
- * sequence of a <b>fixed</b> number of arguments, each matching a sub-pattern of its own.
+ * sequence of arguments which match the sub-patterns, one argument each or a run of them for a
+ * sub-pattern like {@code x__}.
  *
  * <p>
- * Unlike {@code x__}, which matches any number of arguments, this consumes exactly as many as it
- * has sub-patterns. {@code OrderlessPatternSequence} matches the same arguments in any order.
+ * {@code OrderlessPatternSequence} matches the arguments in any order: it takes them in canonical
+ * order and gives a sub-pattern the first ones which fit.
  *
  * <p>
  * A sub-pattern which is an {@link IPatternObject} is matched with
@@ -79,11 +83,12 @@ public class FixedPatternSequence extends AbstractPatternSequence {
   @Override
   public boolean matchPatternSequence(final IAST sequence, IPatternMap patternMap,
       ISymbol optionsPatternHead) {
-    if (sequence.argSize() != fPatterns.argSize()) {
+    // the arguments of an orderless sequence are taken in canonical order
+    final IAST arguments = fOrderless ? EvalAttributes.copySort(sequence) : sequence;
+    if (fOrderless && !matchesSingles(arguments, 1, patternMap)) {
       return false;
     }
-    if (!(fOrderless ? matchesInAnyOrder(sequence, patternMap)
-        : matchesInOrder(sequence, patternMap))) {
+    if (!matches(arguments, 1, patternMap, optionsPatternHead)) {
       return false;
     }
     if (fSymbol == null) {
@@ -100,43 +105,148 @@ public class FixedPatternSequence extends AbstractPatternSequence {
     return patternMap.setValue(this, sequence);
   }
 
-  private boolean matchesInOrder(final IAST sequence, IPatternMap patternMap) {
-    for (int i = 1; i < sequence.size(); i++) {
-      if (!matchesElement(fPatterns.get(i), sequence.get(i), patternMap)) {
-        return false;
+  /**
+   * Whether the sub-patterns from <code>patternIndex</code> which take one argument find different
+   * arguments, without looking at the sequences between them. The values of names aren't kept. If
+   * this fails, no choice of the arguments for the sequences has to be tried.
+   */
+  private boolean matchesSingles(final IAST arguments, int patternIndex, IPatternMap patternMap) {
+    int index = patternIndex;
+    while (index < fPatterns.size() && fPatterns.get(index) instanceof IPatternSequence) {
+      index++;
+    }
+    if (index >= fPatterns.size()) {
+      return true;
+    }
+    for (int i = 1; i < arguments.size(); i++) {
+      EvalEngine.get().checkTimeLimit();
+      final IExpr[] saved = patternMap.copyPattern();
+      final boolean matched = matchesElement(fPatterns.get(index), arguments.get(i), patternMap)
+          && matchesSingles(arguments.removeAtCopy(i), index + 1, patternMap);
+      patternMap.resetPattern(saved);
+      if (matched) {
+        return true;
       }
     }
-    return true;
+    return false;
   }
 
   /**
-   * Try to pair every sub-pattern with a distinct argument, in any order. The sub-patterns may bind
-   * names, so a failed pairing has to be undone before the next one is tried.
+   * Whether the sub-pattern can take the argument with the present values of the names;
+   * <code>true</code> if this isn't known.
    */
-  private boolean matchesInAnyOrder(final IAST sequence, IPatternMap patternMap) {
-    return matchesInAnyOrder(sequence, patternMap, 1, new boolean[sequence.size()]);
-  }
-
-  private boolean matchesInAnyOrder(final IAST sequence, IPatternMap patternMap, int patternIndex,
-      boolean[] used) {
-    if (patternIndex >= fPatterns.size()) {
+  private static boolean canTake(IExpr pattern, IExpr argument, IPatternMap patternMap) {
+    if (pattern instanceof PatternSequence) {
+      final IExpr headTest = ((PatternSequence) pattern).getHeadTest();
+      return headTest == null || argument.head().equals(headTest);
+    }
+    if (pattern instanceof IPatternSequence) {
       return true;
     }
-    IExpr pattern = fPatterns.get(patternIndex);
-    for (int i = 1; i < sequence.size(); i++) {
-      if (used[i]) {
+    final IExpr[] saved = patternMap.copyPattern();
+    final boolean matched = matchesElement(pattern, argument, patternMap);
+    patternMap.resetPattern(saved);
+    return matched;
+  }
+
+  /**
+   * Match the sub-patterns from <code>patternIndex</code> with all of the arguments. The
+   * sub-patterns may bind names, so a failed choice has to be undone before the next one is tried.
+   */
+  private boolean matches(final IAST arguments, int patternIndex, IPatternMap patternMap,
+      ISymbol optionsPatternHead) {
+    final int n = arguments.argSize();
+    if (patternIndex >= fPatterns.size()) {
+      return n == 0;
+    }
+    final IExpr pattern = fPatterns.get(patternIndex);
+    if (!(pattern instanceof IPatternSequence)) {
+      for (int i = 1; i <= (fOrderless ? n : Math.min(1, n)); i++) {
+        final IExpr[] saved = patternMap.copyPattern();
+        if (matchesElement(pattern, arguments.get(i), patternMap)
+            && matches(arguments.removeAtCopy(i), patternIndex + 1, patternMap,
+                optionsPatternHead)) {
+          return true;
+        }
+        patternMap.resetPattern(saved);
+      }
+      return false;
+    }
+    final int others = fPatterns.count(x -> !(x instanceof IPatternSequence), patternIndex + 1);
+    // only a later sequence can take the arguments which this one leaves
+    final boolean last =
+        !fPatterns.exists(x -> x instanceof IPatternSequence, patternIndex + 1);
+    // the arguments which this sequence takes in any case, and the ones it may take or leave
+    final boolean[] forced = new boolean[n];
+    final int[] free = new int[n];
+    int numberOfForced = 0;
+    int numberOfFree = 0;
+    for (int i = 0; i < n; i++) {
+      final IExpr argument = arguments.get(i + 1);
+      if (!fOrderless) {
+        free[numberOfFree++] = i;
         continue;
       }
-      final IExpr[] saved = patternMap.copyPattern();
-      used[i] = true;
-      if (matchesElement(pattern, sequence.get(i), patternMap)
-          && matchesInAnyOrder(sequence, patternMap, patternIndex + 1, used)) {
-        return true;
+      final boolean here = canTake(pattern, argument, patternMap);
+      final boolean later =
+          fPatterns.exists(x -> canTake(x, argument, patternMap), patternIndex + 1);
+      if (!here && !later) {
+        return false;
       }
-      used[i] = false;
-      patternMap.resetPattern(saved);
+      if (!later) {
+        forced[i] = true;
+        numberOfForced++;
+      } else if (here) {
+        free[numberOfFree++] = i;
+      }
+    }
+    final int most = Math.min(numberOfFree, n - others - numberOfForced);
+    for (int size = last ? Math.max(0, n - others - numberOfForced) : 0; size <= most; size++) {
+      final int[] choice = new int[size];
+      for (int i = 0; i < size; i++) {
+        choice[i] = i;
+      }
+      do {
+        EvalEngine.get().checkTimeLimit();
+        final IExpr[] saved = patternMap.copyPattern();
+        final IASTAppendable taken = F.ast(S.Sequence, numberOfForced + size);
+        final IASTAppendable rest = F.ast(S.Sequence, n - numberOfForced - size);
+        for (int i = 0, next = 0; i < n; i++) {
+          if (forced[i]) {
+            taken.append(arguments.get(i + 1));
+          } else if (next < size && free[choice[next]] == i) {
+            taken.append(arguments.get(i + 1));
+            next++;
+          } else {
+            rest.append(arguments.get(i + 1));
+          }
+        }
+        if (((IPatternSequence) pattern).matchPatternSequence(taken, patternMap,
+            optionsPatternHead)
+            && matches(rest, patternIndex + 1, patternMap, optionsPatternHead)) {
+          return true;
+        }
+        patternMap.resetPattern(saved);
+      } while (fOrderless && nextSubset(choice, numberOfFree));
     }
     return false;
+  }
+
+  /** The next subset of <code>0..n-1</code> in lexicographic order. */
+  private static boolean nextSubset(int[] choice, int n) {
+    final int size = choice.length;
+    int i = size - 1;
+    while (i >= 0 && choice[i] == n - size + i) {
+      i--;
+    }
+    if (i < 0) {
+      return false;
+    }
+    choice[i]++;
+    for (int k = i + 1; k < size; k++) {
+      choice[k] = choice[k - 1] + 1;
+    }
+    return true;
   }
 
   private static boolean matchesElement(IExpr pattern, IExpr argument, IPatternMap patternMap) {

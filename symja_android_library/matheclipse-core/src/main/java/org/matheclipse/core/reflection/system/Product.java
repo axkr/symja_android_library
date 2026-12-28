@@ -78,6 +78,10 @@ public class Product extends ListFunctions.Table implements ProductRules {
       // a count isn't an iterator, Product(x, 3) stays unevaluated
       return F.NIL;
     }
+    final IExpr threaded = Sum.threadBounds(ast);
+    if (threaded.isPresent()) {
+      return threaded;
+    }
     IExpr numericProduct = Sum.numericIteration(ast, Times(), engine);
     if (numericProduct.isPresent()) {
       return numericProduct;
@@ -109,6 +113,10 @@ public class Product extends ListFunctions.Table implements ProductRules {
   private @AllowNIL IExpr symbolicProduct(final IAST ast, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
     if (arg1.isList()) {
+      if (ast.exists(x -> Sum.isEmptyRange(x), 2)) {
+        // no factor, which could tell the length of the list
+        return F.C1;
+      }
       // Product({f,g},{i,1,n}) is the list of the two products
       return arg1.mapThread(ast, 1);
     }
@@ -307,7 +315,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
       if (preevaledProduct.argSize() >= 2) {
         IAST productForm = preevaledProduct;
         IAST lastList = list;
-        if (list.isAST2()) {
+        if (list.isAST2() && !list.arg2().isList()) {
           // Product(f(x),..., {x, a}) ==> Product(f(x),..., {x, 1, a})
           lastList = F.List(list.arg1(), F.C1, list.arg2());
           productForm = productForm.setAtCopy(productForm.argSize(), lastList);

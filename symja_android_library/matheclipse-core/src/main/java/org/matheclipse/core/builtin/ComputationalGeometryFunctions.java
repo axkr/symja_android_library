@@ -2398,10 +2398,11 @@ public class ComputationalGeometryFunctions {
       } else if (calc.isNumber()) {
         return S.False;
       }
-      if (calc.isPlusTimesPower()) {
-        calc = engine.evaluate(F.Equal(F.Factor(calc), F.C0));
-      }
-      return calc;
+      final IExpr factored = engine.evaluate(F.Factor(calc));
+      // a numeric factor has no influence on the zeros
+      return engine.evaluate(F.Equal(factored.isTimes() && factored.first().isNumber()
+          ? ((IAST) factored).rest().oneIdentity1()
+          : factored, F.C0));
     }
 
     @Override
@@ -2547,9 +2548,9 @@ public class ComputationalGeometryFunctions {
       }
       if (calc.isPlusTimesPower()) {
         IExpr solved = solvedForVariable(calc, engine);
-        calc = solved.isPresent() ? solved : engine.evaluate(F.Equal(plus1, plus2));
+        return solved.isPresent() ? solved : engine.evaluate(F.Equal(plus1, plus2));
       }
-      return calc;
+      return engine.evaluate(F.Equal(calc, F.C0));
     }
 
     /** <code>x == value</code> if the linear expression in a single variable <code>x</code> is 0. */
@@ -3467,6 +3468,22 @@ public class ComputationalGeometryFunctions {
   }
 
   /**
+   * The two opposite corners of a <code>Cuboid</code> or a <code>Rectangle</code>, or
+   * <code>null</code> for another region.
+   */
+  private static IExpr[] boxEnds(IExpr region) {
+    if (!region.isAST(S.Cuboid) && !region.isAST(S.Rectangle)
+        || region.argSize() > 2 || !((IAST) region).forAll(corner -> corner.isList())) {
+      return null;
+    }
+    final IExpr from = region.argSize() > 0 ? region.first()
+        : F.constantArray(F.C0, region.isAST(S.Rectangle) ? 2 : 3);
+    final IExpr to = region.argSize() == 2 ? region.second() : F.Plus(F.C1, from);
+    return region.argSize() == 2 && from.argSize() != to.argSize() ? null
+        : new IExpr[] {from, to};
+  }
+
+  /**
    * <code>Circumsphere(points)</code> - the sphere through <code>n + 1</code> points in
    * <code>n</code> dimensions.
    *
@@ -3515,6 +3532,28 @@ public class ComputationalGeometryFunctions {
         }
         // Circumsphere does not exist for `polygon`.
         return Errors.printMessage(S.Circumsphere, "indep", F.list(S.Circumsphere, arg1), engine);
+      }
+      final IExpr[] box = boxEnds(arg1);
+      if (box != null) {
+        final IExpr diagonal = F.Subtract(box[1], box[0]);
+        return engine.evaluate(F.Sphere(F.Times(F.C1D2, F.Plus(box[0], box[1])),
+            F.Times(F.C1D2, F.Sqrt(F.Dot(diagonal, diagonal)))));
+      }
+      if (arg1.isAST(S.Simplex, 2) && arg1.first().isListOfLists()) {
+        return ast.setAtCopy(1, arg1.first());
+      }
+      if (arg1.isAST(S.Tetrahedron)) {
+        final IAST corners = RegionPrimitives.tetrahedronCorners((IAST) arg1);
+        if (corners.isPresent()) {
+          return ast.setAtCopy(1, corners);
+        }
+      }
+      if (RegionPrimitives.isPlatonicSolid(arg1.head())) {
+        final RegionPrimitives.SolidSpec solid = RegionPrimitives.parsePlatonicSolid((IAST) arg1);
+        if (solid != null) {
+          return engine.evaluate(F.Sphere(solid.center,
+              F.Times(solid.edge, RegionPrimitives.platonicCircumradius(arg1.headID()))));
+        }
       }
       if (!arg1.isListOfLists() || arg1.argSize() == 0) {
         // `1` is not a valid Circumsphere specification.
@@ -3666,6 +3705,17 @@ public class ComputationalGeometryFunctions {
    */
   private static class Insphere extends AbstractEvaluator {
 
+    /** The sphere in a box with equal sides. */
+    private static @AllowNIL IExpr cubeInsphere(IExpr[] box, EvalEngine engine) {
+      final IExpr sides = engine.evaluate(F.Subtract(box[1], box[0]));
+      if (!sides.isList() || !((IAST) sides)
+          .forAll(side -> side.equals(sides.first()) && side.isPositiveResult())) {
+        return F.NIL;
+      }
+      return engine.evaluate(F.Sphere(F.Times(F.C1D2, F.Plus(box[0], box[1])),
+          F.Times(F.C1D2, sides.first())));
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
@@ -3690,6 +3740,10 @@ public class ComputationalGeometryFunctions {
         vertices = planarPolygonVertices(F.Triangle((IAST) arg1));
       }
       if (vertices.isNIL()) {
+        final IExpr[] box = boxEnds(arg1);
+        if (box != null) {
+          return cubeInsphere(box, engine);
+        }
         final IAST corners = simplexCorners(arg1);
         if (corners.isNIL()) {
           return F.NIL;

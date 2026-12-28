@@ -176,6 +176,23 @@ public class RegionPrimitives {
     return F.NIL;
   }
 
+  /** The radius of the sphere through the corners of a platonic solid with the edge length 1. */
+  public static IExpr platonicCircumradius(int ordinal) {
+    switch (ordinal) {
+      case ID.Tetrahedron:
+        return F.Times(F.C1D4, F.Sqrt(F.C6));
+      case ID.Cube:
+        return F.Times(F.C1D2, F.CSqrt3);
+      case ID.Octahedron:
+        return F.C1DSqrt2;
+      case ID.Dodecahedron:
+        return F.Times(F.C1D4, F.Plus(F.CSqrt3, F.Sqrt(F.ZZ(15))));
+      default:
+        // Icosahedron
+        return F.Times(F.C1D4, F.Sqrt(F.Plus(F.C10, F.Times(F.C2, F.CSqrt5))));
+    }
+  }
+
   /** The surface area of a platonic solid with the given edge length. */
   public static IExpr platonicSurfaceArea(int ordinal, IExpr edge, EvalEngine engine) {
     IExpr sqr = F.Sqr(edge);
@@ -779,6 +796,38 @@ public class RegionPrimitives {
           F.Subtract(corners.get(i + 1), origin)));
     }
     return engine.evaluate(F.Times(F.C1D2, F.Abs(F.Dot(engine.evaluate(doubled), offset))));
+  }
+
+  /**
+   * The volume of a <code>Pyramid</code>, whose last corner is the apex over the polygon of the
+   * other ones.
+   *
+   * @return {@link F#NIL} if the base isn't known to be flat
+   */
+  public static @AllowNIL IExpr pyramidVolume(IAST pyramid, EvalEngine engine) {
+    if (!pyramid.isAST1() || !pyramid.arg1().isListOfLists()) {
+      return F.NIL;
+    }
+    final IAST corners = (IAST) pyramid.arg1();
+    final int n = corners.argSize() - 1;
+    if (n < 3 || !corners.forAll(IExpr::isList3)) {
+      return F.NIL;
+    }
+    final IExpr origin = corners.arg1();
+    final IASTAppendable doubled = F.PlusAlloc(n);
+    for (int i = 2; i < n; i++) {
+      doubled.append(F.Cross(F.Subtract(corners.get(i), origin),
+          F.Subtract(corners.get(i + 1), origin)));
+    }
+    final IExpr normal = engine.evaluate(doubled);
+    for (int i = 4; i <= n; i++) {
+      if (!engine.evalTrue(
+          F.PossibleZeroQ(F.Dot(normal, F.Subtract(corners.get(i), origin))))) {
+        return F.NIL;
+      }
+    }
+    return engine.evaluate(
+        F.Times(F.C1D6, F.Abs(F.Dot(normal, F.Subtract(corners.last(), origin)))));
   }
 
   /**
@@ -1981,6 +2030,54 @@ public class RegionPrimitives {
       return DIMENSION_UNKNOWN;
     }
     return dimension == wantedDimension ? DIMENSION_MATCHES : DIMENSION_DIFFERS;
+  }
+
+  /** The radii of a round region, or {@link F#NIL}. */
+  private static @AllowNIL IAST radii(IExpr region) {
+    if (!region.isAST() || region.argSize() < 2 || region.argSize() > 3) {
+      return F.NIL;
+    }
+    switch (((IAST) region).headID()) {
+      case ID.Ball:
+      case ID.Sphere:
+      case ID.Disk:
+      case ID.Circle:
+      case ID.Ellipsoid:
+      case ID.Cylinder:
+      case ID.Cone:
+      case ID.Annulus:
+      case ID.SphericalShell:
+        final IExpr radius = region.second();
+        return radius.isList() ? (radius.isListOfLists() ? F.NIL : (IAST) radius) : F.list(radius);
+      default:
+        return F.NIL;
+    }
+  }
+
+  /**
+   * The measure of a round region with a radius which leaves nothing to measure: a disk or a
+   * cylinder with the radius <code>0</code> has a lower dimension, so its measure is
+   * <code>Undefined</code>. A negative radius makes no region, the measure stays unevaluated.
+   *
+   * @return <code>null</code> if no radius is known to be zero or negative
+   */
+  public static IExpr degenerateMeasure(IExpr region) {
+    final IAST radii = radii(region);
+    if (radii.isNIL()) {
+      return null;
+    }
+    if (radii.exists(IExpr::isNegative)) {
+      return region.isAST(S.Ellipsoid) ? S.Undefined : F.NIL;
+    }
+    return radii.exists(IExpr::isZero) && !region.isAST(S.Annulus)
+        && !region.isAST(S.SphericalShell) ? S.Undefined : null;
+  }
+
+  /** Whether the region is a ball, disk, circle or sphere with the radius <code>0</code>. */
+  public static boolean isSinglePoint(IExpr region) {
+    final IAST radii = radii(region);
+    return radii.isPresent() && radii.forAll(IExpr::isZero) && !region.isAST(S.Cylinder)
+        && !region.isAST(S.Cone);
   }
 
   /**

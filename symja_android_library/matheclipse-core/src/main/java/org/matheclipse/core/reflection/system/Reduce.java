@@ -172,6 +172,10 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         } catch (ArgumentTypeException ate) {
           // fall through
         }
+        if (isComplexNonReal(rhs)) {
+          // `x == 2*I` is no point of an interval
+          return F.NIL;
+        }
 
         IAST newIntervalData = IntervalDataSym.relationToIntervalSet(headID, rhs);
         IAST intersection =
@@ -2471,14 +2475,12 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
    * Test if the interval set is a single sub-interval with finite, numerically comparable bounds.
    */
   private static boolean isBoundedWindow(IAST window) {
-    if (!window.isAST1()) {
-      return false;
-    }
-    IAST interval = (IAST) window.arg1();
-    if (interval.argSize() != 4) {
-      return false;
-    }
-    return isFiniteBound(interval.arg1()) && isFiniteBound(interval.arg4());
+    return window.isAST1() && isBoundedInterval(window.arg1());
+  }
+
+  private static boolean isBoundedInterval(IExpr interval) {
+    return interval.argSize() == 4 && isFiniteBound(((IAST) interval).arg1())
+        && isFiniteBound(((IAST) interval).arg4());
   }
 
   /** Test if the interval bound is a finite real value. */
@@ -2596,10 +2598,15 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (conditions.isAST0()) {
       // the equation has finitely many solutions - every one of them is a candidate
       members = values.asArgsList();
-    } else if (isBoundedWindow(window)) {
-      members = periodicMembersInWindow(values, conditions, (IAST) window.arg1(), engine);
-      if (members == null) {
-        return F.NIL;
+    } else if (window.forAll(interval -> isBoundedInterval(interval))) {
+      members = new ArrayList<IExpr>();
+      for (IExpr interval : window) {
+        final List<IExpr> inInterval =
+            periodicMembersInWindow(values, conditions, (IAST) interval, engine);
+        if (inInterval == null) {
+          return F.NIL;
+        }
+        members.addAll(inInterval);
       }
     } else {
       // an infinite family cannot be enumerated over an unbounded window - keep it beside the
@@ -5754,6 +5761,12 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         return evaluate(call, 2, options, engine, call);
       }
     }
+    if (argSize == 2 && ast.arg1().isOr()) {
+      result = withNonRealAlternatives(ast, options, engine);
+      if (result.isPresent()) {
+        return result;
+      }
+    }
     final boolean exactFirst = ast.argSize() >= 2 && ast.arg2().isList()
         && ast.arg2().argSize() >= 2 && !ast.arg1().isFree(x -> isOrderRelation(x), true);
     if (exactFirst) {
@@ -5783,6 +5796,44 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
           engine);
     }
     return result;
+  }
+
+  /**
+   * An ordering says that its variable is real, but only in its own alternative: <code>I</code> is
+   * a solution of <code>x==I||x&gt;1</code>. The alternatives with equations only are reduced over
+   * the complex numbers and their nonreal roots are added to the reduced statement.
+   *
+   * @return {@link F#NIL} if there is no such root
+   */
+  private @AllowNIL IExpr withNonRealAlternatives(IAST ast, final IExpr[] options,
+      EvalEngine engine) {
+    final IExpr variable = ast.arg2().isList1() ? ast.arg2().first() : ast.arg2();
+    if (!variable.isVariable()) {
+      return F.NIL;
+    }
+    final IAST or = (IAST) ast.arg1();
+    final IAST equations = or.select(x -> (x.isAnd() ? (IAST) x : F.And(x))
+        .forAll(y -> y.isEqual() || y.isAST(S.Unequal, 3)));
+    if (equations.isEmpty() || equations.argSize() == or.argSize()) {
+      return F.NIL;
+    }
+    final IAST call = ast.setAtCopy(1, equations.oneIdentity(S.False));
+    final IExpr roots = evaluate(call, 2, options, engine, call);
+    if (roots.isNIL()) {
+      return F.NIL;
+    }
+    final IAST nonReal = (roots.isOr() ? (IAST) roots : F.Or(roots)).select(x -> x.isEqual()
+        && x.first().equals(variable) && isComplexNonReal(x.second()));
+    if (nonReal.isEmpty()) {
+      return F.NIL;
+    }
+    final IAST others =
+        ast.setAtCopy(1, or.removeIf(x -> nonReal.contains(x)).oneIdentity(S.False));
+    final IExpr real = others.arg1().isOr() && !others.equals(ast)
+        ? engine.evaluate(others)
+        : evaluateReduce(others, 2, options, engine, others);
+    return real.isNIL() || !real.isFree(S.Reduce, true) ? F.NIL
+        : engine.evalQuiet(F.Or(nonReal.oneIdentity(S.False), real));
   }
 
   /** The time for the exact statement of one with machine numbers, which has another way on. */
@@ -8787,11 +8838,33 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     } catch (ArgumentTypeException ate) {
       return F.NIL;
     }
+    if (vars.forAll(x -> arg1.isFree(x, true))) {
+      // a statement about parameters only is reduced for them
+      final IAST symbols = new VariablesSet(arg1).getVarList();
+      if (!symbols.isEmpty()) {
+        vars = symbols;
+      }
+    }
     IExpr solutions = SolveUtils.solveModulus(termsList, vars, modulus, S.Reduce, engine);
     if (!solutions.isList()) {
       return F.NIL;
     }
     IAST solutionList = (IAST) solutions;
+    final IAST names = vars;
+    final IASTAppendable parameters = F.ListAlloc();
+    for (IExpr solution : solutionList) {
+      if (solution.isList()) {
+        ((IAST) solution).forEach(r -> {
+          if (r.isRuleAST() && !names.contains(r.first()) && !parameters.contains(r.first())) {
+            parameters.append(r.first());
+          }
+        });
+      }
+    }
+    if (!parameters.isEmpty()) {
+      parameters.appendArgs(vars);
+      vars = parameters;
+    }
     IASTAppendable branches = F.ListAlloc(solutionList.argSize());
     boolean hasConditions = false;
     for (int i = 1; i < solutionList.size(); i++) {

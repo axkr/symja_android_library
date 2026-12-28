@@ -147,6 +147,10 @@ public class SpecialFunctions {
           IExpr z2 = ast.arg2();
           IExpr a = ast.arg3();
           IExpr b = ast.arg4();
+          final IExpr betweenPoles = betaOfPole(z1, z2, a, b);
+          if (betweenPoles.isPresent()) {
+            return betweenPoles;
+          }
           // -Beta(z1,a,b)+Beta(z2,a,b)
           return F.Plus(F.Negate(functionExpandOriginal(F.Beta(z1, a, b), engine)),
               functionExpandOriginal(F.Beta(z2, a, b), engine));
@@ -381,6 +385,12 @@ public class SpecialFunctions {
             F.Times(F.Power(n, F.CN1), F.Subtract(F.C1, F.Power(F.Subtract(F.C1, z), n))); // $$;
           }
         }
+        if (a.isMathematicalIntegerNegative()
+            && !(b.isMathematicalIntegerNonNegative() && !b.isZero()
+                && engine.evalTrue(F.LessEqual(F.Plus(a, b), F.C0)))) {
+          // a pole of the term z^(a+k)/(a+k) with k=-a of the series, unless its coefficient is 0
+          return F.CComplexInfinity;
+        }
         if (a.isNumber() && b.isNumber() && z.isNumber()) {
           // CPD-OFF closed-form half-integer Struve formulas
           return functionExpand(F.Beta(z, a, b), engine);
@@ -397,6 +407,81 @@ public class SpecialFunctions {
       return F.NIL;
     }
 
+    /** The largest number of terms of an antiderivative. */
+    private static final int MAX_BETA_TERMS = 1000;
+
+    /**
+     * The integral of <code>t^(a-1)*(1-t)^(b-1)</code> from <code>z1</code> to <code>z2</code> for
+     * an integer <code>a&lt;=0</code>. It is finite, but the integrals from 0 to <code>z1</code>
+     * and to <code>z2</code> aren't.
+     *
+     * @return {@link F#NIL} if <code>a</code> is no such integer
+     */
+    private static @AllowNIL IExpr betaOfPole(IExpr z1, IExpr z2, IExpr a, IExpr b) {
+      if (!a.isZero() && !a.isMathematicalIntegerNegative()) {
+        return F.NIL;
+      }
+      final int p = 1 - EvalEngine.get().evaluate(F.Round(a)).toIntDefault();
+      if (p < 1 || p > MAX_BETA_TERMS) {
+        return F.NIL;
+      }
+      if (z1.equals(z2)) {
+        return F.C0;
+      }
+      if (z1.isZero() || z2.isZero()) {
+        return F.CComplexInfinity;
+      }
+      if (!b.isMathematicalIntegerNonNegative() && !b.isMathematicalIntegerNegative()) {
+        // Beta(1-z1,b,a)-Beta(1-z2,b,a)
+        return F.Subtract(betaOfComplement(z1, p, b), betaOfComplement(z2, p, b));
+      }
+      final int bInt = EvalEngine.get().evaluate(F.Round(b)).toIntDefault();
+      if (F.isNotPresent(bInt) || Math.abs((long) bInt) + p > MAX_BETA_TERMS) {
+        return F.NIL;
+      }
+      if (bInt <= 0 && (z1.isOne() || z2.isOne())) {
+        return F.CComplexInfinity;
+      }
+      final IASTAppendable sum = F.PlusAlloc(p + Math.abs(bInt) + 1);
+      if (bInt > 0) {
+        // the binomial expansion of (1-t)^(b-1)
+        for (int j = 0; j < bInt; j++) {
+          appendPower(sum, j % 2 == 0 ? F.C1 : F.CN1, F.Binomial(F.ZZ(bInt - 1), F.ZZ(j)), z1, z2,
+              j - p);
+        }
+        return sum;
+      }
+      // the partial fractions of 1/(t^p*(1-t)^q)
+      final int q = 1 - bInt;
+      for (int i = 1; i <= p; i++) {
+        appendPower(sum, F.C1, F.Binomial(F.ZZ(p - i + q - 1), F.ZZ(q - 1)), z1, z2, -i);
+      }
+      for (int j = 1; j <= q; j++) {
+        appendPower(sum, F.CN1, F.Binomial(F.ZZ(q - j + p - 1), F.ZZ(p - 1)),
+            F.Subtract(F.C1, z1), F.Subtract(F.C1, z2), -j);
+      }
+      return sum;
+    }
+
+    /** <code>Beta(1-z,b,1-p) = (1-z)^b/b*Hypergeometric2F1(b,p,b+1,1-z)</code> */
+    private static IExpr betaOfComplement(IExpr z, int p, IExpr b) {
+      final IExpr w = F.Subtract(F.C1, z);
+      return F.Times(F.Power(w, b), F.Power(b, F.CN1),
+          F.Hypergeometric2F1(b, F.ZZ(p), F.Plus(F.C1, b), w));
+    }
+
+    /** Append <code>sign*factor</code> times the integral of <code>t^n</code>. */
+    private static void appendPower(IASTAppendable sum, IExpr sign, IExpr factor, IExpr from,
+        IExpr to, int n) {
+      if (n == -1) {
+        sum.append(F.Times(sign, factor, F.Log(to)));
+        sum.append(F.Times(F.CN1, sign, factor, F.Log(from)));
+        return;
+      }
+      sum.append(F.Times(sign, factor, F.QQ(1, n + 1),
+          F.Subtract(F.Power(to, F.ZZ(n + 1)), F.Power(from, F.ZZ(n + 1)))));
+    }
+
     /**
      * Generalized incomplete Beta(z1, z2, a, b)
      * 
@@ -407,6 +492,12 @@ public class SpecialFunctions {
      * @return
      */
     private @AllowNIL IExpr generalizedIncompleteBeta(IExpr z1, IExpr z2, IExpr a, IExpr b) {
+      if ((z1.isNumber() && z2.isNumber() || z2.isOne()) && a.isNumber() && b.isNumber()) {
+        final IExpr betweenPoles = betaOfPole(z1, z2, a, b);
+        if (betweenPoles.isPresent()) {
+          return betweenPoles;
+        }
+      }
       if (F.isExactZero(z2)) {
       // CPD-ON
         IExpr aRe = a.re();

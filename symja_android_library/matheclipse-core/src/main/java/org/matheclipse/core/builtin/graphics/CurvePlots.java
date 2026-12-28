@@ -58,17 +58,18 @@ public final class CurvePlots {
    * The <code>DataRange</code> of a curve call as <code>{{xmin, xmax}, {ymin, ymax}}</code>, or
    * {@code null} without a valid one.
    */
-  private static double[][] dataRange(IAST ast) {
+  private static double[][] dataRange(IAST ast, int dimension) {
     for (int i = 2; i <= ast.argSize(); i++) {
       IExpr option = ast.get(i);
-      if (option.isRuleAST() && option.first() == S.DataRange && option.second().isList2()
-          && option.second().first().isList2() && option.second().second().isList2()) {
-        IExpr r = option.second();
-        double[][] range =
-            new double[][] {{r.first().first().evalfNaN(), r.first().second().evalfNaN()},
-                {r.second().first().evalfNaN(), r.second().second().evalfNaN()}};
-        for (double[] axis : range) {
-          if (!Double.isFinite(axis[0]) || !Double.isFinite(axis[1])) {
+      if (option.isRuleAST() && option.first() == S.DataRange && option.second().isList()
+          && option.second().argSize() == dimension
+          && ((IAST) option.second()).forAll(IExpr::isList2)) {
+        final IAST r = (IAST) option.second();
+        final double[][] range = new double[dimension][];
+        for (int k = 0; k < dimension; k++) {
+          final IExpr axis = r.get(k + 1);
+          range[k] = new double[] {axis.first().evalfNaN(), axis.second().evalfNaN()};
+          if (!Double.isFinite(range[k][0]) || !Double.isFinite(range[k][1])) {
             return null;
           }
         }
@@ -78,21 +79,30 @@ public final class CurvePlots {
     return null;
   }
 
+  /** Print a message for a <code>DataRange</code> which doesn't fit to the dimension. */
+  private static boolean isValidDataRange(IAST ast, int dimension, EvalEngine engine) {
+    final int i = ast.indexOf(x -> x.isRuleAST() && x.first() == S.DataRange
+        && x.second() != S.Automatic && x.second() != S.All);
+    if (i > 0 && dataRange(ast, dimension) == null) {
+      // The argument `2` in `1` is not a valid parameter.
+      Errors.printMessage(ast.topHead(), "inv", F.list(ast, ast.get(i)), engine);
+      return false;
+    }
+    return true;
+  }
+
   /**
    * The <code>Line</code> through integer grid points, or through the points mapped into
-   * <code>DataRange -&gt; {{xmin, xmax}, {ymin, ymax}}</code>.
+   * <code>DataRange -&gt; {{xmin, xmax}, {ymin, ymax}, ...}</code>.
    */
   private static IAST gridLine(IAST ast, long side, List<long[]> points) {
-    double[][] range = dataRange(ast);
+    final int dimension = points.get(0).length;
+    final double[][] range = dataRange(ast, dimension);
     IASTAppendable list = F.ListAlloc(points.size());
     double denominator = Math.max(1, side - 1);
     for (long[] p : points) {
-      if (range == null) {
-        list.append(F.List(F.ZZ(p[0]), F.ZZ(p[1])));
-      } else {
-        list.append(F.List(F.num(range[0][0] + p[0] * (range[0][1] - range[0][0]) / denominator),
-            F.num(range[1][0] + p[1] * (range[1][1] - range[1][0]) / denominator)));
-      }
+      list.append(F.mapRange(0, dimension, k -> range == null ? F.ZZ(p[k])
+          : F.num(range[k][0] + p[k] * (range[k][1] - range[k][0]) / denominator)));
     }
     return F.Line(list);
   }
@@ -197,12 +207,19 @@ public final class CurvePlots {
   /**
    * <code>HilbertCurve(n)</code>: the cells <code>{x, y}</code>, <code>0 &lt;= x, y &lt; 2^n</code>,
    * in the order of the Hilbert curve, which starts at <code>{0, 0}</code> and ends at
-   * <code>{2^n - 1, 0}</code>.
+   * <code>{2^n - 1, 0}</code>. <code>HilbertCurve(n, d)</code> is the curve in <code>d</code>
+   * dimensions.
    */
   public static final class HilbertCurve extends AbstractFunctionEvaluator {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      if (ast.argSize() >= 2 && !ast.arg2().isRuleAST() && !ast.arg2().equals(F.C2)) {
+        return curveOfDimension(ast, engine);
+      }
+      if (!isValidDataRange(ast, 2, engine)) {
+        return F.NIL;
+      }
       int n = order(ast, 10, engine);
       if (n < 0) {
         return F.NIL;
@@ -237,6 +254,60 @@ public final class CurvePlots {
         }
       }
       return gridLine(ast, side, points);
+    }
+
+    /** The largest number of bits of the index of a point. */
+    private static final int MAX_INDEX_BITS = 20;
+
+    /** <code>HilbertCurve(n, d)</code> in <code>d</code> dimensions. */
+    private static @AllowNIL IExpr curveOfDimension(IAST ast, EvalEngine engine) {
+      final int dimension = ast.arg2().isInteger() ? ast.arg2().toIntDefault() : -1;
+      final int n = order(ast, MAX_INDEX_BITS, engine);
+      if (n < 1 || dimension < 1 || (long) n * dimension > MAX_INDEX_BITS
+          || !isValidDataRange(ast, dimension, engine)) {
+        return F.NIL;
+      }
+      final int count = 1 << (n * dimension);
+      final List<long[]> points = new ArrayList<>(count);
+      for (int index = 0; index < count; index++) {
+        if ((index & 0xFFF) == 0) {
+          engine.checkTimeLimit();
+        }
+        points.add(hilbertPoint(index, n, dimension));
+      }
+      return gridLine(ast, 1L << n, points);
+    }
+
+    /**
+     * The cell with the <code>index</code> on the curve of order <code>n</code>. The Gray code
+     * walks the corners of a cube; an entry corner and a direction turn the walk in the sub-cubes.
+     * See C. Hamilton and A. Rau-Chaplin, "Compact Hilbert indices".
+     */
+    private static long[] hilbertPoint(int index, int n, int dimension) {
+      final long[] point = new long[dimension];
+      final int mask = (1 << dimension) - 1;
+      int entry = 0;
+      int direction = 0;
+      for (int level = n - 1; level >= 0; level--) {
+        final int cube = (index >> (level * dimension)) & mask;
+        final int corner = rotateLeft(cube ^ (cube >> 1), direction, dimension) ^ entry;
+        for (int axis = 0; axis < dimension; axis++) {
+          point[axis] |= ((corner >> axis) & 1L) << level;
+        }
+        if (cube > 0) {
+          final int before = (cube - 1) & ~1;
+          entry ^= rotateLeft(before ^ (before >> 1), direction, dimension);
+          final int odd = cube - 1 + (cube & 1);
+          direction += Integer.numberOfTrailingZeros(~odd);
+        }
+        direction = (direction + 1) % dimension;
+      }
+      return point;
+    }
+
+    /** The lowest <code>width</code> bits of <code>bits</code> turned to the left. */
+    private static int rotateLeft(int bits, int distance, int width) {
+      return ((bits << distance) | (bits >> (width - distance))) & ((1 << width) - 1);
     }
 
     @Override
@@ -394,7 +465,7 @@ public final class CurvePlots {
       walk.step(-H, H);
       walk.d(n);
       walk.step(H, H);
-      if (dataRange(ast) != null) {
+      if (dataRange(ast, 2) != null) {
         // DataRange maps the bounding square of the curve
         long minX = Long.MAX_VALUE;
         long minY = Long.MAX_VALUE;

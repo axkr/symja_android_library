@@ -1734,13 +1734,13 @@ public class AssociationTest extends ExprEvaluatorTestCase {
     // a missing key is reported as Missing(KeyAbsent,...)
     check("Query(\"zz\")[<|\"a\"->1|>]", //
         "Missing(KeyAbsent,zz)");
-    // a query which can't be applied stays unevaluated
+    // a part which doesn't exist is Missing(PartInvalid,...)
     check("Query(All,\"a\")[5]", //
         "Query(All,a)[5]");
     check("Query(\"a\")[{1,2}]", //
-        "Query(a)[{1,2}]");
+        "Missing(PartInvalid,a)");
     check("Query(Mean,All,\"a\")[{<|\"a\"->{1,3}|>,<|\"a\"->{5,7}|>}]", //
-        "Query(Mean,All,a)[{<|a->{1,3}|>,<|a->{5,7}|>}]");
+        "<|a->Missing(PartInvalid,a)|>");
     // an association or a list of operators applies each of them to the same data
     check("Query(All,<|\"id\"->\"a\",\"twice\"->(2*#b &)|>)[{<|\"a\"->1,\"b\"->2|>,<|\"a\"->3,\"b\"->4|>}]", //
         "{<|id->1,twice->4|>,<|id->3,twice->8|>}");

@@ -1624,9 +1624,36 @@ public class StatisticsFunctions {
         return F.NIL;
       }
       int size = covariance.argSize();
-      return F.mapRange(1, size + 1, i -> F.mapRange(1, size + 1, j -> i == j ? F.C1
-          : F.Times(covariance.getAt(i).getAt(j), F.Power(covariance.getAt(i).getAt(i), F.CN1D2),
+      return F.mapRange(1, size + 1, i -> F.mapRange(1, size + 1, j -> covariance.getAt(i).getAt(i)
+          .isZero() || covariance.getAt(j).getAt(j).isZero() ? S.Indeterminate
+              : i == j ? F.C1
+                  : F.Times(covariance.getAt(i).getAt(j),
+                      F.Power(covariance.getAt(i).getAt(i), F.CN1D2),
               F.Power(covariance.getAt(j).getAt(j), F.CN1D2))));
+    }
+
+    /** The correlation matrix of the columns, a constant column gives {@link S#Indeterminate}. */
+    private static IExpr pearson(RealMatrix data) {
+      final RealMatrix result = new PearsonsCorrelation(data).getCorrelationMatrix();
+      final int n = result.getRowDimension();
+      boolean undefined = false;
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          undefined |= Double.isNaN(result.getEntry(i, j));
+        }
+      }
+      if (!undefined) {
+        return new ASTRealMatrix(result, false);
+      }
+      final boolean[] constant = new boolean[n];
+      for (int i = 0; i < n; i++) {
+        final double[] column = data.getColumn(i);
+        final double first = column[0];
+        constant[i] = java.util.Arrays.stream(column).allMatch(x -> x == first);
+      }
+      return F.mapRange(1, n + 1, i -> F.mapRange(1, n + 1, j -> constant[i - 1] || constant[j - 1]
+          || Double.isNaN(result.getEntry(i - 1, j - 1)) ? S.Indeterminate
+              : F.num(result.getEntry(i - 1, j - 1))));
     }
 
     @Override
@@ -1647,9 +1674,7 @@ public class StatisticsFunctions {
             return F.list(F.list(inexact ? F.CD1 : F.C1));
           }
           if (ast.arg1() instanceof ASTRealMatrix) {
-            PearsonsCorrelation pc =
-                new PearsonsCorrelation(((ASTRealMatrix) ast.arg1()).getRealMatrix());
-            return new ASTRealMatrix(pc.getCorrelationMatrix(), false);
+            return pearson(((ASTRealMatrix) ast.arg1()).getRealMatrix());
           }
           if (ast.arg1().isVector() >= 2 && ((IAST) ast.arg1().normal(false)).forAll(x -> x.isReal())) {
             return DescriptiveStatisticsFunctions.unitDependence((IAST) ast.arg1().normal(false));
@@ -1662,8 +1687,7 @@ public class StatisticsFunctions {
             if (engine.isDoubleMode() || ast.arg1().has(IExpr::isInexactNumber, false)) {
               RealMatrix matrix = ast.arg1().toRealMatrix();
               if (matrix != null) {
-                PearsonsCorrelation pc = new PearsonsCorrelation(matrix);
-                return new ASTRealMatrix(pc.getCorrelationMatrix(), false);
+                return pearson(matrix);
               }
             }
             // exact or symbolic data
@@ -6501,6 +6525,11 @@ public class StatisticsFunctions {
               : dist;
           return checked.isPresent() ? StandardizedMoments.skewness(checked) : F.NIL;
         }
+        final IDistribution other = dist.headInstanceOf(IDistribution.class);
+        if (other != null) {
+          final IAST checked = other.checkParameters(dist);
+          return checked.isPresent() ? StandardizedMoments.skewness(checked) : F.NIL;
+        }
       }
       return F.NIL;
     }
@@ -7147,6 +7176,10 @@ public class StatisticsFunctions {
           IAST dist = (IAST) arg1;
           if (hasInvalidParameters(dist, engine)) {
             return F.NIL;
+          }
+          if (dist.isAST(S.LandauDistribution)) {
+            // the integral diverges
+            return S.Indeterminate;
           }
           IStatistics distribution = dist.headInstanceOf(IStatistics.class);
           if (distribution != null) {

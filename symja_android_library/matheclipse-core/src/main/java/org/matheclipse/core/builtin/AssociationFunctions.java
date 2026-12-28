@@ -1700,14 +1700,22 @@ public class AssociationFunctions {
         return queryLevel(levelSpecs, position + 1, expr, ignoreMissing, engine);
       }
       if (isPartSpecification(levelSpec)) {
+        if (isMissing(expr)) {
+          return expr;
+        }
+        if ((levelSpec.isString() || levelSpec.isKey()) && expr.argSize() > 0
+            && expr.isListOfRules(true)) {
+          return query(levelSpecs, position, engine.evaluate(F.unaryAST1(S.Association, expr)),
+              ignoreMissing, engine);
+        }
         if (!isApplicablePart(levelSpec, expr)) {
-          return F.NIL;
+          return levelSpec.isList() ? F.NIL : F.Missing(F.$str("PartInvalid"), levelSpec);
         }
         final IAST partAST = F.Part(expr, levelSpec);
-        IExpr part = engine.evaluate(partAST);
+        IExpr part = engine.evalQuiet(partAST);
         if (part.equals(partAST)) {
-          // the part couldn't be extracted
-          return F.NIL;
+          // the part doesn't exist
+          return levelSpec.isInteger() ? F.Missing(F.$str("PartAbsent"), levelSpec) : F.NIL;
         }
         return query(levelSpecs, position + 1, part, ignoreMissing, engine);
       }

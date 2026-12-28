@@ -102,6 +102,14 @@ public class FindInstance extends Solve {
         Errors.rethrowsInterruptException(rex);
       }
 
+      final SolveOptions solveOptions = SolveOptions.of(SolveOptions.FIND_INSTANCE_KEYS, options);
+      if (!solveOptions.modulus().isZero()) {
+        final IExpr residues = engine.evaluate(F.ternaryAST3(S.Solve, ast.arg1(), vars,
+            F.Rule(S.Modulus, solveOptions.modulus())));
+        return residues.isListOfLists() || residues.isEmptyList()
+            ? firstInstances((IAST) residues, maxChoices)
+            : F.NIL;
+      }
       ISymbol domain = S.Complexes;
       // FindInstance(expr, vars, n) is FindInstance(expr, vars, Complexes, n)
       if (argSize >= 3 && !(argSize == 3 && ast.arg3().isInteger())) {
@@ -166,32 +174,63 @@ public class FindInstance extends Solve {
         if (instance.isPresent()) {
           return instance;
         }
-        instance = realInstances(ast.arg1(), vars, maxChoices, engine);
-        if (instance.isPresent()) {
-          return instance;
+        if (VariablesSet.getVariables(ast.arg1()).forAll(v -> vars.contains(v))) {
+          // the solutions ignore an equation between parameters
+          instance = realInstances(ast.arg1(), vars, maxChoices, engine);
+          if (instance.isPresent()) {
+            return instance;
+          }
         }
-      } else if (ast.arg1().isOr()) {
+      }
+
+      final IExpr alternatives = alternativeInstances(ast.arg1(), vars, maxChoices, domain, engine);
+      if (alternatives.isPresent()) {
+        return alternatives;
+      }
+      if (domain != S.Reals && ast.arg1().isOr()) {
         final IExpr solutions = engine.evalQuiet(F.Solve(ast.arg1(), vars, domain));
         return solutions.isListOfLists() ? firstInstances((IAST) solutions, maxChoices) : F.NIL;
       }
-
+      if (domain == S.Reals
+          && VariablesSet.getVariables(ast.arg1()).forAll(v -> vars.contains(v))) {
+        // the generic solutions ignore an equation between parameters
+        final IExpr solutions = engine.evalQuiet(F.Solve(ast.arg1(), vars, S.Reals));
+        if (solutions.isEmptyList() || isNumericInstances(solutions, vars)) {
+          return firstInstances((IAST) solutions, maxChoices);
+        }
+      }
       IASTMutable termsEqualZeroList = Validate.checkEquations(ast, 1);
-      SolveData solveData =
-          new Solve.SolveData(SolveOptions.of(SolveOptions.FIND_INSTANCE_KEYS, options));
+      SolveData solveData = new Solve.SolveData(solveOptions);
+      IExpr instances;
       if (domain == S.Reals) {
         // some of the solutions may be complex numbers
-        final IExpr solutions = solveData.solveEquations(termsEqualZeroList, F.List(), vars,
+        instances = solveData.solveEquations(termsEqualZeroList, F.List(), vars,
             Integer.MAX_VALUE, false, engine);
-        if (!solutions.isListOfLists() || solutions.isEmptyList()) {
-          return solutions;
+        if (instances.isListOfLists() && !instances.isEmptyList()) {
+          final IAST real = ((IAST) instances).select(x -> !hasNonRealValue(x, engine));
+          instances = real.isEmpty() ? F.NIL : firstInstances(real, maxChoices);
         }
-        final IAST real = ((IAST) solutions).select(x -> !hasNonRealValue(x, engine));
-        return real.isEmpty() ? F.NIL : firstInstances(real, maxChoices);
+      } else {
+        instances = solveData.solveEquations(termsEqualZeroList, F.List(), vars, maxChoices, false,
+            engine);
       }
-      return solveData.solveEquations(termsEqualZeroList, F.List(), vars, maxChoices, false,
-          engine);
+      if (vars.argSize() > 1 && (instances.isNIL() || !instances.isFree(S.C, true)
+          || !isNumericInstances(instances, vars)) && VariablesSet
+              .getVariables(termsEqualZeroList).forAll(v -> vars.contains(v))) {
+        // fewer equations than variables: a point of the real curve or surface
+        final IExpr points =
+            formulaInstances(ast.arg1(), vars, maxChoices, domain, new boolean[] {true}, engine);
+        if (points.isPresent() && !points.isEmptyList()) {
+          return points;
+        }
+      }
+      if (instances.isNIL()) {
+        parameterMessage(ast, vars, engine);
+      }
+      return instances;
     } catch (final ValidateException ve) {
-      return Errors.printMessage(ast.topHead(), ve, engine);
+      return parameterMessage(ast, vars, engine) ? F.NIL
+          : Errors.printMessage(ast.topHead(), ve, engine);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return Errors.printMessage(S.FindInstance, rex, engine);
@@ -206,6 +245,103 @@ public class FindInstance extends Solve {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return IFunctionEvaluator.ARGS_2_4;
+  }
+
+  /** Print a message if the system contains a parameter. */
+  private static boolean parameterMessage(IAST ast, IAST vars, EvalEngine engine) {
+    final IAST parameters =
+        VariablesSet.getVariables(ast.arg1()).select(v -> !vars.contains(v));
+    if (parameters.isEmpty()) {
+      return false;
+    }
+    // The system contains a nonconstant expression `1` independent of variables `2`.
+    Errors.printMessage(ast.topHead(), "exvar", F.list(parameters.arg1(), vars), engine);
+    return true;
+  }
+
+  private static IAST firstInstances(IAST instances, int maxChoices) {
+    return instances.argSize() > maxChoices ? instances.copyUntil(maxChoices + 1) : instances;
+  }
+
+  /** Whether every variable has a numeric value in every instance. */
+  private static boolean isNumericInstances(IExpr instances, IAST vars) {
+    return instances.isListOfLists() && !instances.isEmptyList()
+        && ((IAST) instances).forAll(instance -> instance.argSize() == vars.argSize()
+            && ((IAST) instance).forAll(r -> r.isRuleAST() && r.second().isNumericFunction()));
+  }
+
+  /**
+   * Instances of a combination of equations with <code>Or</code> or with <code>x != c</code>: the
+   * cases are solved one after the other, and the solutions which contradict an inequation are left
+   * out.
+   *
+   * @return {@link F#NIL} if the formula has no such part, if a case can't be solved completely or
+   *         if too few instances are left without the ones that depend on a parameter
+   */
+  private static @AllowNIL IExpr alternativeInstances(IExpr arg1, IAST vars, int maxChoices,
+      ISymbol domain, EvalEngine engine) {
+    final IExpr formula = arg1.isList() ? ((IAST) arg1).apply(S.And) : arg1;
+    if (formula.isFree(x -> x.isOr() || x.isNot() || x.isAST(S.Unequal), false)) {
+      return F.NIL;
+    }
+    final IExpr expanded = engine.evalQuiet(F.unaryAST1(S.LogicalExpand, formula));
+    if (expanded.isTrue() || expanded.isFalse()) {
+      return F.NIL;
+    }
+    final IAST cases = expanded.isOr() ? (IAST) expanded : F.list(expanded);
+    final IASTAppendable instances = F.ListAlloc(maxChoices);
+    boolean undecided = false;
+    for (IExpr part : cases) {
+      final IAST relations = part.isAnd() ? (IAST) part : F.list(part);
+      final IAST equations = relations.select(x -> x.isEqual());
+      if (equations.isEmpty()
+          || !relations.forAll(x -> x.isEqual() || x.isAST(S.Unequal, 3))) {
+        return F.NIL;
+      }
+      final IAST restrictions = relations.select(
+          x -> !x.isEqual() || !VariablesSet.getVariables(x).forAll(v -> vars.contains(v)));
+      final IExpr solutions = engine.evalQuiet(F.Solve(equations, vars, domain));
+      if (solutions.isEmptyList() && restrictions.exists(x -> x.isEqual())) {
+        undecided = true;
+      }
+      if (!solutions.isEmptyList() && !isNumericInstances(solutions, vars)) {
+        return F.NIL;
+      }
+      for (IExpr solution : (IAST) solutions) {
+        if (instances.contains(solution)) {
+          continue;
+        }
+        final IAST values =
+            restrictions.map(x -> valueAt(x, (IAST) solution, engine));
+        if (values.exists(x -> x.isFalse())) {
+          continue;
+        }
+        if (!values.forAll(x -> x.isTrue())) {
+          undecided = true;
+          continue;
+        }
+        instances.append(solution);
+        if (instances.argSize() >= maxChoices) {
+          return instances;
+        }
+      }
+    }
+    return undecided ? F.NIL : instances;
+  }
+
+  /**
+   * The truth value of an equation or inequation for the <code>solution</code>.
+   *
+   * @return the relation without a value if it depends on a parameter
+   */
+  private static IExpr valueAt(IExpr relation, IAST solution, EvalEngine engine) {
+    final IExpr difference = engine.evalQuiet(
+        F.Together(F.subst(F.Subtract(relation.first(), relation.second()), solution)));
+    if (difference.isZero() || difference.isNumericFunction()) {
+      return F.booleSymbol(
+          engine.evalTrue(F.PossibleZeroQ(difference)) != relation.isAST(S.Unequal));
+    }
+    return relation;
   }
 
   /**
@@ -293,10 +429,6 @@ public class FindInstance extends Solve {
   /** The value number <code>i</code> of a variable without a condition: 0, 1, -1, 2, -2, ... */
   private static IExpr freeValue(int i) {
     return F.ZZ((i % 2 == 0 ? -1 : 1) * ((i + 1) / 2));
-  }
-
-  private static IAST firstInstances(IAST instances, int maxChoices) {
-    return instances.argSize() > maxChoices ? instances.copyUntil(maxChoices + 1) : instances;
   }
 
   /** Whether a value of the solution is a number with an imaginary part. */
@@ -424,12 +556,21 @@ public class FindInstance extends Solve {
    */
   private static @AllowNIL IExpr inequalityInstances(IExpr arg1, IAST vars, int maxChoices,
       ISymbol domain, EvalEngine engine) {
+    return formulaInstances(arg1, vars, maxChoices, domain, new boolean[] {false}, engine);
+  }
+
+  /**
+   * See {@link #inequalityInstances(IExpr, IAST, int, ISymbol, EvalEngine)}.
+   *
+   * @param hasInequality <code>{true}</code> to treat a system of equations in the same way
+   */
+  private static @AllowNIL IExpr formulaInstances(IExpr arg1, IAST vars, int maxChoices,
+      ISymbol domain, boolean[] hasInequality, EvalEngine engine) {
     if (engine.getOptimizeExpressionDepth() != 0
         || !vars.forAll(v -> v.isSymbol() && v.isVariable())) {
       return F.NIL;
     }
     IAST conditions = arg1.isAnd() || arg1.isList() ? (IAST) arg1 : arg1.makeList();
-    boolean[] hasInequality = {false};
     for (IExpr condition : conditions) {
       if (!isComparisonFormula(condition, vars, hasInequality, engine)) {
         return F.NIL;

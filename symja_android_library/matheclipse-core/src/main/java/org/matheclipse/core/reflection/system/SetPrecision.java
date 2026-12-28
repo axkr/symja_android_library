@@ -160,9 +160,6 @@ public class SetPrecision extends AbstractFunctionEvaluator {
     if (expr.isAST()) {
       IAST ast = (IAST) expr;
       IASTMutable result = F.NIL;
-      // the arguments which NHoldFirst, NHoldRest or NHoldAll keep from N stay as they are
-      final int attributes =
-          ast.head().isSymbol() ? ((ISymbol) ast.head()).getAttributes() : ISymbol.NOATTRIBUTE;
       // the head of a curried call g(2)[x] is walked too
       for (int i = ast.head().isAST() ? 0 : 1; i < ast.size(); i++) {
         IExpr arg = ast.get(i);
@@ -170,7 +167,7 @@ public class SetPrecision extends AbstractFunctionEvaluator {
           // an exact exponent stays exact
           continue;
         }
-        if (i > 0 && (attributes & (i == 1 ? ISymbol.NHOLDFIRST : ISymbol.NHOLDREST)) != 0) {
+        if (isKeptFromN(ast, i)) {
           continue;
         }
         IExpr temp = setNumbers(arg, digits, accuracy, engine);
@@ -185,6 +182,12 @@ public class SetPrecision extends AbstractFunctionEvaluator {
       return result.orElse(expr);
     }
     return expr;
+  }
+
+  /** Whether <code>NHoldFirst, NHoldRest</code> or <code>NHoldAll</code> keeps the argument. */
+  private static boolean isKeptFromN(IAST ast, int position) {
+    return position > 0 && ast.head().isSymbol() && (((ISymbol) ast.head()).getAttributes()
+        & (position == 1 ? ISymbol.NHOLDFIRST : ISymbol.NHOLDREST)) != 0;
   }
 
   /** One number with the precision or the accuracy <code>digits</code>. */
@@ -317,6 +320,9 @@ public class SetPrecision extends AbstractFunctionEvaluator {
       IAST ast = (IAST) expr;
       IASTMutable result = F.NIL;
       for (int i = ast.head().isAST() ? 0 : 1; i < ast.size(); i++) {
+        if (isKeptFromN(ast, i)) {
+          continue;
+        }
         IExpr arg = ast.get(i);
         IExpr temp = replaceNumbers(arg, precisionOf);
         if (temp != arg) {

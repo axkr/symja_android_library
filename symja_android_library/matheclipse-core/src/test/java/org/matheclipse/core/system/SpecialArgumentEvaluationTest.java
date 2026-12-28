@@ -214,4 +214,46 @@ public class SpecialArgumentEvaluationTest extends ExprEvaluatorTestCase {
     check("NMinimize((x + 1)^2 + (y - 3)^2, {{x, 0, 2}, {y, -2, 1}})", //
         "{0.0,{x->-1.0,y->3.0}}");
   }
+
+  @Test
+  public void testConjugateOfErrorFunctions() {
+    check("Conjugate({Erf(z), Erfc(3 - I), Undefined})", //
+        "{Erf(Conjugate(z)),Erfc(3+I),Undefined}");
+  }
+
+  @Test
+  public void testHypergeometricSpecialParameters() {
+    check("Hypergeometric1F1(1, 1/2, w)", //
+        "1+E^w*Sqrt(Pi)*Sqrt(w)*Erf(Sqrt(w))");
+    check("Hypergeometric1F1(-2, c, w)", //
+        "1+(-2*w)/c+w^2/(c*(1+c))");
+    check("Hypergeometric1F1(-4, -3, w)", //
+        "ComplexInfinity");
+    check("HypergeometricU(1, c, w)", //
+        "E^w*w^(1-c)*Gamma(-1+c,w)");
+    check("HypergeometricU(1/2, 1, w)", //
+        "(E^(w/2)*BesselK(0,w/2))/Sqrt(Pi)");
+    check("HypergeometricU(1.0, 1, w)", //
+        "HypergeometricU(1.0,1,w)");
+  }
+
+  @Test
+  public void testJacobiSCAtHalfOfPeriod() {
+    check("JacobiSC(EllipticK(q)/2, q)", //
+        "1/(1-q)^(1/4)");
+    check("JacobiSC(I*EllipticK(1 - q)/2, q)", //
+        "I/Sqrt(1+Sqrt(q))");
+    check("JacobiSC(EllipticK(q)/2, r)", //
+        "JacobiSC(EllipticK(q)/2,r)");
+  }
+
+  @Test
+  public void testSphericalBesselAndWhittakerAtZero() {
+    check("{SphericalBesselJ(0, w), SphericalBesselJ(0, 0), SphericalBesselY(3, 0)}", //
+        "{Sinc(w),1,ComplexInfinity}");
+    check("{WhittakerM(k, 1/4, 0), WhittakerM(k, -3, 0), WhittakerM(k, m, 0)}", //
+        "{0,ComplexInfinity,WhittakerM(k,m,0)}");
+    check("{WhittakerW(k, 1/5, 0), WhittakerW(k, 3, 0)}", //
+        "{0,WhittakerW(k,3,0)}");
+  }
 }

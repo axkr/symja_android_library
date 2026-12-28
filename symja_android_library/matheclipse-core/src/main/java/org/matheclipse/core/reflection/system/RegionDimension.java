@@ -30,6 +30,9 @@ public class RegionDimension extends AbstractFunctionEvaluator {
       // a mesh region is full dimensional
       return RegionEmbeddingDimension.getEmbeddingDimension(reg);
     }
+    if (RegionPrimitives.isSinglePoint(reg)) {
+      return 0;
+    }
     if (reg.isAST()) {
       IAST ast = (IAST) reg;
       switch (ast.headID()) {
@@ -41,9 +44,10 @@ public class RegionDimension extends AbstractFunctionEvaluator {
         case ID.InfiniteLine:
         case ID.Interval:
           return 1;
+        case ID.Disk:
+          return 2 - zeroSemiAxes(ast);
         case ID.Triangle:
         case ID.Polygon:
-        case ID.Disk:
         case ID.Rectangle:
         case ID.Annulus:
         case ID.Torus:
@@ -74,6 +78,7 @@ public class RegionDimension extends AbstractFunctionEvaluator {
         case ID.Cylinder:
         case ID.Cone:
         case ID.Prism:
+        case ID.Pyramid:
         case ID.Tetrahedron:
         case ID.Cube:
         case ID.Octahedron:
@@ -85,9 +90,12 @@ public class RegionDimension extends AbstractFunctionEvaluator {
           int embDim = RegionEmbeddingDimension.getEmbeddingDimension(ast);
           return embDim > 0 ? embDim - 1 : -1;
         }
+        case ID.Ellipsoid: {
+          final int embDim = RegionEmbeddingDimension.getEmbeddingDimension(ast);
+          return embDim > 0 ? embDim - zeroSemiAxes(ast) : -1;
+        }
         case ID.Ball:
         case ID.Cuboid:
-        case ID.Ellipsoid:
           return RegionEmbeddingDimension.getEmbeddingDimension(ast);
         case ID.Simplex:
           if (ast.argSize() == 0) {
@@ -111,6 +119,11 @@ public class RegionDimension extends AbstractFunctionEvaluator {
       }
     }
     return -1;
+  }
+
+  /** The number of the semi-axes 0, in which an ellipse or an ellipsoid is flat. */
+  private static int zeroSemiAxes(IAST ast) {
+    return ast.isAST2() && ast.arg2().isList() ? ((IAST) ast.arg2()).count(x -> x.isZero()) : 0;
   }
 
   /**

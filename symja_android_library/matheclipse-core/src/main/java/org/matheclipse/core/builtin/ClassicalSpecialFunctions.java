@@ -380,6 +380,23 @@ public final class ClassicalSpecialFunctions {
       if (x.isZero() || y.isZero()) {
         return reduced(ast, y.isZero());
       }
+      // a numerator parameter 0 leaves the powers of the other variable, or 1
+      if (function != S.AppellF3 && ast.arg1().isZero()) {
+        return F.Plus(F.C1, ast.arg1());
+      }
+      if (function == S.AppellF4) {
+        if (ast.arg2().isZero()) {
+          return F.Plus(F.C1, ast.arg2());
+        }
+      } else if (function == S.AppellF2) {
+        if (ast.arg2().isZero() || ast.arg3().isZero()) {
+          return reduced(ast, ast.arg3().isZero());
+        }
+      } else if (ast.arg1().isZero() || ast.arg3().isZero()) {
+        return reduced(ast, false);
+      } else if (ast.arg2().isZero() || ast.arg4().isZero()) {
+        return reduced(ast, true);
+      }
       if (!isNumeric(ast, engine)) {
         return F.NIL;
       }

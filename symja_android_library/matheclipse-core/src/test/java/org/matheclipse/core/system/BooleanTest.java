@@ -90,11 +90,11 @@ public class BooleanTest extends ExprEvaluatorTestCase {
   @Test
   public void testBetween() {
     check("Between(a,{x,y})", //
-        "x<=a&&a<=y");
+        "x<=a<=y");
     check("Between(a,{{x1,y1},{x2,y2}})", //
-        "(x1<=a&&a<=y1)||(x2<=a&&a<=y2)");
+        "x1<=a<=y1||x2<=a<=y2");
     check("Between(a,Interval({x1,y1},{x2,y2}))", //
-        "(x1<=a&&a<=y1)||(x2<=a&&a<=y2)");
+        "x1<=a<=y1||x2<=a<=y2");
     check("Between(42,{1,42})", //
         "True");
     check("Between(42,{{1,42}})", //

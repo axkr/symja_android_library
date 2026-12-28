@@ -29,7 +29,7 @@ public class ImageMorphologyFilterTest extends AbstractTestCase {
     check("ImageData(Threshold(Image({{0.3, 0.05}, {0.15, 0.6}}), 0.2))", //
         "{{0.3,0.0},\n" + " {0.0,0.6}}");
     check("Threshold({-0.3, 0.05, 2/3}, 0.1)", //
-        "{-0.3,0.0,2/3}");
+        "{-0.3,0.0,0.666667}");
     check("Threshold({-0.3, 0.05, 0.5}, {\"Soft\", 0.1})", //
         "{-0.2,0.0,0.4}");
   }

@@ -52,6 +52,8 @@ public final class NotationFunctions {
       }
       // N doesn't touch the digit specification of PercentForm(x, n)
       S.PercentForm.addAttributes(ISymbol.NHOLDREST);
+      // the index of Subscript(x, n) stays exact
+      S.Subscript.addAttributes(ISymbol.NHOLDREST);
       S.TextGrid.addAttributes(ISymbol.READPROTECTED);
       S.Hyperlink.addAttributes(ISymbol.READPROTECTED);
       S.$DefaultFont.setEvaluator(new $DefaultFont());

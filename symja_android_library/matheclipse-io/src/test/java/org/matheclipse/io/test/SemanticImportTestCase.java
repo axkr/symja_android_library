@@ -899,19 +899,17 @@ public class SemanticImportTestCase extends AbstractTestCase {
     check("Normal(TakeLargest(col, 2)) === TakeLargest(Normal(col), 2)", //
         "True");
 
-    // the rows of a table are associations, also with one column, and those can't be ordered
-    // by size
-    check("Head(TakeLargest(tl, 2))", //
-        "TakeLargest");
+    // the rows of a table are associations, which are compared by their values
+    check("Normal(TakeLargest(tl, 2)) // InputForm", //
+        "{<|\"a\"->3|>,<|\"a\"->2|>}");
 
-    // rows of more than one field cannot be ordered by size, so that is reported - which is the
-    // behaviour of the rows on their own, and no longer an abort
+    // rows of more than one field are compared field by field, like the rows on their own
     check(
         "wide = Dataset({<|\"a\" -> 1, \"b\" -> \"x\"|>, <|\"a\" -> 3, \"b\" -> \"y\"|>});"
-            + "Head(TakeLargest(wide, 1))", //
-        "TakeLargest");
-    check("Head(TakeLargest(Normal(wide), 1))", //
-        "TakeLargest");
+            + "Normal(TakeLargest(wide, 1)) // InputForm", //
+        "{<|\"a\"->3,\"b\"->\"y\"|>}");
+    check("Normal(TakeLargest(wide, 1)) === TakeLargest(Normal(wide), 1)", //
+        "True");
 
     // the operator form through the query path was always fine and stays so
     check("Head(tl[TakeLargest(2), \"a\"])", //

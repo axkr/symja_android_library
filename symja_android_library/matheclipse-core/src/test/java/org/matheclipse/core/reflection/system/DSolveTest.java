@@ -680,8 +680,7 @@ public class DSolveTest extends ExprEvaluatorTestCase {
         "Solve(-x/3+Log(2+3*(2*x+y(x)))/9-2/3*y(x)==1/18,y(x))");
     // not in the corpus: the same shape with a condition it can meet explicitly
     check("DSolve(x+2*y(x)+1+(2*x+4*y(x)+3)*y'(x)==0, y(x), x)", //
-        "{{y(x)->-3/4-x/2-Sqrt(36+16*x+16*C(1))/8},{y(x)->-3/4-x/2+Sqrt(36+16*x+16*C(1))/\n"
-            + "8}}");
+        "{{y(x)->-3/4-x/2-Sqrt(9+4*x+4*C(1))/4},{y(x)->-3/4-x/2+Sqrt(9+4*x+4*C(1))/4}}");
   }
 
   @Test

@@ -2949,6 +2949,10 @@ public class EllipticIntegrals {
     public IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr z = ast.arg1();
       IExpr m = ast.arg2();
+      IExpr quarterPeriod = atHalfOfPeriod(z, m, engine);
+      if (quarterPeriod.isPresent()) {
+        return quarterPeriod;
+      }
       IExpr arbitrary = jacobiArbitrary("SC", z, m, engine);
       if (arbitrary.isPresent()) {
         return arbitrary;
@@ -2958,6 +2962,27 @@ public class EllipticIntegrals {
         return flipped;
       }
       return jacobiSC(z, m, engine.isDoubleMode()).eval(engine);
+    }
+
+    /**
+     * The values at <code>EllipticK(m)/2</code> and <code>I*EllipticK(1-m)/2</code>, the halves of
+     * the quarter periods.
+     */
+    private static @AllowNIL IExpr atHalfOfPeriod(IExpr z, IExpr m, EvalEngine engine) {
+      if (!z.isTimes() || z.argSize() != 2 || !z.second().isAST(S.EllipticK, 2)) {
+        return F.NIL;
+      }
+      final IExpr parameter = z.second().first();
+      if (z.first().equals(F.C1D2)) {
+        // 1/(1-m)^(1/4)
+        return parameter.equals(m) ? F.Power(F.Subtract(F.C1, m), F.CN1D4) : F.NIL;
+      }
+      if (z.first().equals(F.CID2) && parameter.isPlus() && parameter.first().equals(F.C1)
+          && engine.evalTrue(F.Equal(F.Subtract(F.C1, parameter), m))) {
+        // I/Sqrt(1+Sqrt(m))
+        return F.Times(F.CI, F.Power(F.Plus(F.C1, F.Sqrt(m)), F.CN1D2));
+      }
+      return F.NIL;
     }
 
     private static @AllowNIL IExpr jacobiSC(IExpr z, IExpr m, boolean doubleMode) {

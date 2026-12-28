@@ -52,6 +52,12 @@ public class FourierCosTransform extends AbstractFunctionEvaluator {
    */
   static @AllowNIL IExpr linear(IExpr f, IExpr t, IExpr omega, IBuiltInSymbol head,
       EvalEngine engine) {
+    if (f.isFree(t, true) && omega.isVariable()) {
+      // the integral doesn't converge, but the transform of a constant is a distribution
+      return engine.evaluate(head == S.FourierCosTransform
+          ? F.Times(f, F.Sqrt(F.Times(F.C2, S.Pi)), F.DiracDelta(omega))
+          : F.Times(f, F.Sqrt(F.Divide(F.C2, S.Pi)), F.Power(omega, F.CN1)));
+    }
     if (f.isPlus()) {
       IASTAppendable sum = F.PlusAlloc(f.argSize());
       for (IExpr term : (IAST) f) {

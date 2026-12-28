@@ -11,6 +11,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
+import org.matheclipse.core.interfaces.IReal;
 
 /**
  * Conditions of a system which no solver uses to find a solution, but which select among the
@@ -56,6 +57,8 @@ final class SolveConditions {
         .exists(x -> !variables.contains(x));
     final boolean domainOfAll =
         domain.isNIL() && Solve.domainOfAllVariables(system, variables).isPresent();
+    // the residues are compared where the equations are solved
+    final boolean modular = isModular(withOptions);
     final IASTAppendable kept = F.ast(S.And, system.argSize());
     final IASTAppendable conditions = F.ast(S.And);
     boolean memberships = false;
@@ -67,7 +70,7 @@ final class SolveConditions {
           conditions.append(part);
           continue;
         }
-      } else if (isComparison(part)) {
+      } else if (!modular && isComparison(part)) {
         final long unknowns = variables.count(x -> !part.isFree(x, true));
         if (unknowns >= 2 || (unknowns == 1 && parameters)) {
           conditions.append(part);
@@ -98,7 +101,8 @@ final class SolveConditions {
           rule -> !rule.second().isFree(x -> variables.contains(x) || x.isAST(S.C, 2), true))) {
         return F.NIL;
       }
-      final IExpr condition = conditionAt(conditions, values, engine);
+      final IExpr condition =
+          conditionAt(conditions, values, domain == S.Reals, engine);
       if (condition.isTrue()) {
         result.append(rules);
       } else if (!condition.isFalse()) {
@@ -114,6 +118,11 @@ final class SolveConditions {
     return maxRoots > 0 && result.argSize() > maxRoots ? result.subList(1, maxRoots + 1) : result;
   }
 
+  private static boolean isModular(IAST withOptions) {
+    return withOptions.exists(
+        x -> x.isRuleAST() && x.first() == S.Modulus && !x.second().isZero());
+  }
+
   static boolean isMembership(IExpr expr) {
     return expr.isAST(S.Element, 3) || expr.isAST(S.NotElement, 3);
   }
@@ -122,16 +131,20 @@ final class SolveConditions {
     return isOrdering(expr) || expr.isAST(S.Unequal, 3);
   }
 
-  private static boolean isOrdering(IExpr expr) {
+  static boolean isOrdering(IExpr expr) {
     return expr.isAST(S.Less) || expr.isAST(S.LessEqual) || expr.isAST(S.Greater)
         || expr.isAST(S.GreaterEqual) || expr.isAST(S.Inequality);
   }
 
   /** The conjunction of the conditions at a solution, without the ones which hold. */
-  private static IExpr conditionAt(IAST conditions, IAST values, EvalEngine engine) {
+  private static IExpr conditionAt(IAST conditions, IAST values, boolean realParameters,
+      EvalEngine engine) {
     final IASTAppendable undecided = F.ast(S.And);
     for (IExpr condition : conditions) {
-      final IExpr decided = decide(F.subst(condition, values), engine);
+      IExpr decided = decide(F.subst(condition, values), engine);
+      if (isOrdering(decided) && isFalseForEveryParameter(decided, realParameters, engine)) {
+        decided = S.False;
+      }
       if (decided.isFalse()) {
         return S.False;
       }
@@ -183,6 +196,95 @@ final class SolveConditions {
       return S.False;
     }
     return decided;
+  }
+
+  /**
+   * Whether an ordering between numbers and monomials <code>c*a^r</code> in the only parameter
+   * <code>a</code> doesn't hold for any value of <code>a</code>, like
+   * <code>(-1)^(2/3)*a^(1/3)&gt;0</code>. The argument of <code>a^r</code> lies between
+   * <code>-Pi*r</code> and <code>Pi*r</code>, so <code>I*a&gt;0</code> holds for <code>a=-I</code>,
+   * unless the parameter is real.
+   */
+  private static boolean isFalseForEveryParameter(IExpr ordering, boolean realParameter,
+      EvalEngine engine) {
+    final IAST parameters = new VariablesSet(ordering).getVarList();
+    if (!parameters.isList1()) {
+      return false;
+    }
+    final IExpr a = parameters.arg1();
+    final IAST sides =
+        ((IAST) ordering).select(x -> !x.isBuiltInSymbol() && !x.isFree(a, true));
+    if (sides.exists(side -> exponentOfMonomial(side, a) == null)) {
+      return false;
+    }
+    if (realParameter && sides.exists(side -> !hasValueOfSign(side, a, true, true, engine)
+        && !hasValueOfSign(side, a, false, true, engine))) {
+      // 2*I*a is real only for the single value a==0
+      return true;
+    }
+    if (sides.forAll(side -> exponentOfMonomial(side, a).isPositive())
+        && !decide(F.subst(ordering, a, F.C0), engine).isFalse()) {
+      return false;
+    }
+    for (IExpr side : sides) {
+      final boolean positive = hasValueOfSign(side, a, true, realParameter, engine);
+      final boolean negative = hasValueOfSign(side, a, false, realParameter, engine);
+      if (!positive && !negative) {
+        return true;
+      }
+      if (ordering.argSize() == 2
+          && (ordering.first().isZero() || ordering.second().isZero())) {
+        // only the sign of the monomial matters
+        return (!positive || decide(F.subst(ordering, side, F.C1), engine).isFalse())
+            && (!negative || decide(F.subst(ordering, side, F.CN1), engine).isFalse());
+      }
+    }
+    return false;
+  }
+
+  /** The exponent <code>r</code> of <code>c*a^r</code> or <code>null</code>. */
+  private static IReal exponentOfMonomial(IExpr value, IExpr a) {
+    IReal exponent = null;
+    for (IExpr x : value.isTimes() ? (IAST) value : F.Times(value)) {
+      if (x.isNumericFunction(true)) {
+        continue;
+      }
+      final IExpr r = x.equals(a) ? F.C1 : x.isPower() && x.base().equals(a) ? x.exponent() : F.NIL;
+      if (exponent != null || !r.isReal()) {
+        return null;
+      }
+      exponent = (IReal) r;
+    }
+    return exponent;
+  }
+
+  /**
+   * Whether the monomial <code>c*a^r</code> may have a positive (or negative) value for a
+   * parameter <code>a!=0</code>.
+   */
+  private static boolean hasValueOfSign(IExpr monomial, IExpr a, boolean positive,
+      boolean realParameter, EvalEngine engine) {
+    final Complex c = numericValue(F.subst(monomial, a, F.C1), engine);
+    if (c == null) {
+      return true;
+    }
+    final double r = exponentOfMonomial(monomial, a).evalf();
+    final double target = positive ? 0.0 : Math.PI;
+    // a^r has the argument r*t with -Pi < t <= Pi
+    if (realParameter) {
+      return isSameAngle(c.getArgument(), target)
+          || isSameAngle(c.getArgument() + r * Math.PI, target);
+    }
+    if (Math.abs(r) >= 1.0) {
+      return true;
+    }
+    final double distance =
+        Math.abs(Math.IEEEremainder(target - c.getArgument(), 2.0 * Math.PI));
+    return distance <= Math.abs(r) * Math.PI + TOLERANCE;
+  }
+
+  private static boolean isSameAngle(double angle1, double angle2) {
+    return Math.abs(Math.IEEEremainder(angle1 - angle2, 2.0 * Math.PI)) <= 1.0e-10;
   }
 
   private static boolean isNonreal(IExpr value, EvalEngine engine) {

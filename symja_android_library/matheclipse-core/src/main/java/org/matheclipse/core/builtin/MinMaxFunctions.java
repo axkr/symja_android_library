@@ -247,13 +247,16 @@ public class MinMaxFunctions {
       }
 
       // 1. Calculate the set of discontinuities for the function(s)
-      // We delegate this to the registered FunctionDiscontinuities evaluator
-      IAST discontQuery = F.ternaryAST3(S.FunctionDiscontinuities, function, variables, domain);
-      IExpr discontinuities = engine.evaluate(discontQuery);
+      // The finite ends of a real domain don't count: ArcSin(x) is continuous for -1<=x<=1.
+      final Set<IExpr> conditions = new LinkedHashSet<>();
+      final boolean complete = FunctionDiscontinuities.collectDiscontinuities(
+          engine.evaluate(function), variables, conditions, domain, false);
+      final IExpr discontinuities =
+          engine.evalQuiet(FunctionDiscontinuities.disjunction(conditions));
 
       if (discontinuities.isFalse()) {
-        // No discontinuities found -> Function is continuous
-        return S.True;
+        // No discontinuities found -> Function is continuous, if all its parts are known
+        return complete ? S.True : F.NIL;
       }
       if (discontinuities.isTrue()) {
         // Discontinuous everywhere or indeterminate
@@ -276,7 +279,7 @@ public class MinMaxFunctions {
         return S.False;
       }
       if (result.isFalse()) {
-        return S.True;
+        return complete ? S.True : F.NIL;
       }
 
       // If Resolve returns unevaluated, we cannot decide.
@@ -310,6 +313,7 @@ public class MinMaxFunctions {
             case ID.LessEqual:
             case ID.Greater:
             case ID.GreaterEqual:
+            case ID.Inequality:
             case ID.And:
             case ID.Or:
             case ID.Not:
@@ -390,22 +394,24 @@ public class MinMaxFunctions {
       IExpr domain = ast.isAST3() ? ast.arg3() : S.Reals;
 
       Set<IExpr> discontinuities = new LinkedHashSet<>();
-      if (!collectDiscontinuities(function, variables, discontinuities, domain)) {
+      if (!collectDiscontinuities(function, variables, discontinuities, domain, true)) {
         // Warning: the set of discontinuities may be incomplete due to missing domain and
         // discontinuity information for some of the functions involved.
         Errors.printMessage(S.FunctionDiscontinuities, "unkds", F.CEmptyList, engine);
       }
 
-      if (discontinuities.isEmpty()) {
+      return disjunction(discontinuities);
+    }
+
+    private static IExpr disjunction(Set<IExpr> conditions) {
+      if (conditions.isEmpty()) {
         return S.False;
       }
-
-      if (discontinuities.size() == 1) {
-        return discontinuities.iterator().next();
+      if (conditions.size() == 1) {
+        return conditions.iterator().next();
       }
-
-      IASTAppendable or = F.Or();
-      or.appendAll(discontinuities);
+      final IASTAppendable or = F.Or();
+      or.appendAll(conditions);
       return or;
     }
 
@@ -421,13 +427,13 @@ public class MinMaxFunctions {
      *
      * @return <code>false</code> if the discontinuities of a value may be incomplete
      */
-    private boolean conditionalDiscontinuities(IAST ast, IAST variables, Set<IExpr> conditions,
-        IExpr domain) {
+    private static boolean conditionalDiscontinuities(IAST ast, IAST variables,
+        Set<IExpr> conditions, IExpr domain, boolean withEnds) {
       boolean noWarning = true;
       if (ast.isAST(S.If)) {
         extractBoundaries(ast.arg1(), variables, conditions);
         for (int i = 2; i < ast.size(); i++) {
-          noWarning &= collectDiscontinuities(ast.get(i), variables, conditions, domain);
+          noWarning &= collectDiscontinuities(ast.get(i), variables, conditions, domain, withEnds);
         }
         return noWarning;
       }
@@ -436,10 +442,10 @@ public class MinMaxFunctions {
           return false;
         }
         extractBoundaries(piece.second(), variables, conditions);
-        noWarning &= collectDiscontinuities(piece.first(), variables, conditions, domain);
+        noWarning &= collectDiscontinuities(piece.first(), variables, conditions, domain, withEnds);
       }
       if (ast.isAST2()) {
-        noWarning &= collectDiscontinuities(ast.arg2(), variables, conditions, domain);
+        noWarning &= collectDiscontinuities(ast.arg2(), variables, conditions, domain, withEnds);
       }
       return noWarning;
     }
@@ -451,9 +457,10 @@ public class MinMaxFunctions {
      * @param variables The variables of interest.
      * @param conditions The set to populate with conditions.
      * @param domain The domain (Reals or Complexes).
+     * @param withEnds Whether the finite ends of the real domain of an inverse function count.
      */
-    private boolean collectDiscontinuities(IExpr expr, IAST variables, Set<IExpr> conditions,
-        IExpr domain) {
+    private static boolean collectDiscontinuities(IExpr expr, IAST variables, Set<IExpr> conditions,
+        IExpr domain, boolean withEnds) {
       // Check if expression depends on any variable
       if (expr.isFree(x -> variables.contains(x), false) || variables.contains(expr)) {
         return true;
@@ -463,13 +470,13 @@ public class MinMaxFunctions {
         IAST ast = (IAST) expr;
         IExpr head = ast.head();
         if (ast.isAST(S.If, 3, 5) || (ast.isAST(S.Piecewise, 2, 3) && ast.arg1().isList())) {
-          return conditionalDiscontinuities(ast, variables, conditions, domain);
+          return conditionalDiscontinuities(ast, variables, conditions, domain, withEnds);
         }
 
         // Recurse check arguments first
         boolean noWarning = true;
         for (IExpr arg : ast) {
-          if (!collectDiscontinuities(arg, variables, conditions, domain)) {
+          if (!collectDiscontinuities(arg, variables, conditions, domain, withEnds)) {
             noWarning = false;
           }
         }
@@ -491,8 +498,128 @@ public class MinMaxFunctions {
             case ID.ArcSinh:
             case ID.Erf:
             case ID.Erfc:
+            case ID.Erfi:
+            case ID.AiryAi:
+            case ID.AiryAiPrime:
+            case ID.AiryBi:
+            case ID.AiryBiPrime:
+            case ID.DawsonF:
+            case ID.FresnelC:
+            case ID.FresnelS:
+            case ID.SinIntegral:
+            case ID.SinhIntegral:
               // continuous on the whole domain; the arguments were checked above
               return noWarning;
+            case ID.ArcTan:
+            case ID.CubeRoot:
+            case ID.Fibonacci:
+            case ID.Gudermannian:
+            case ID.Haversine:
+            case ID.HeavisideLambda:
+            case ID.Im:
+            case ID.LogisticSigmoid:
+            case ID.LucasL:
+            case ID.Ramp:
+            case ID.Re:
+            case ID.Sech:
+            case ID.TriangleWave:
+            case ID.UnitTriangle:
+              // continuous for real arguments
+              return noWarning && ast.isAST1() && domain == S.Reals;
+            case ID.Clip:
+              if (ast.isAST3()) {
+                if (!ast.arg2().isList2()) {
+                  return false;
+                }
+                // the values outside of the interval may differ from the bounds
+                conditions.add(F.Equal(arg1, ast.arg2().first()));
+                conditions.add(F.Equal(arg1, ast.arg2().second()));
+              }
+              return noWarning && domain == S.Reals;
+            case ID.Surd:
+              if (!ast.isAST2() || domain != S.Reals || !ast.arg2().isInteger()) {
+                return false;
+              }
+              if (ast.arg2().isNegative()) {
+                conditions.add(F.Equal(arg1, F.C0));
+              }
+              if (ast.arg2().isEvenResult()) {
+                conditions.add(F.Less(arg1, F.C0));
+              }
+              return noWarning;
+            case ID.IntegerPart:
+            case ID.FractionalPart:
+              // every integer but 0
+              conditions.add(
+                  F.And(F.Equal(F.Sin(F.Times(S.Pi, arg1)), F.C0), F.GreaterEqual(arg1, F.C1)));
+              conditions.add(
+                  F.And(F.Equal(F.Sin(F.Times(S.Pi, arg1)), F.C0), F.LessEqual(arg1, F.CN1)));
+              return noWarning && domain == S.Reals;
+            case ID.SawtoothWave:
+            case ID.SquareWave:
+              if (!ast.isAST1()) {
+                return false;
+              }
+              conditions.add(F.Equal(
+                  F.Sin(F.Times(ast.isAST(S.SquareWave) ? F.C2 : F.C1, S.Pi, arg1)), F.C0));
+              return noWarning && domain == S.Reals;
+            case ID.UnitBox:
+            case ID.HeavisidePi:
+              for (IExpr arg : ast) {
+                conditions.add(F.Equal(arg, F.CN1D2));
+                conditions.add(F.Equal(arg, F.C1D2));
+              }
+              return noWarning && domain == S.Reals;
+            case ID.PrimePi:
+              conditions.add(F.Element(arg1, S.Primes));
+              return noWarning && domain == S.Reals;
+            case ID.KroneckerDelta:
+              if (ast.isAST1()) {
+                conditions.add(F.Equal(arg1, F.C0));
+                return noWarning;
+              }
+              for (int i = 2; i < ast.size(); i++) {
+                conditions.add(F.Equal(arg1, ast.get(i)));
+              }
+              return noWarning && ast.isAST2();
+            case ID.ArcCot:
+            case ID.ArcCsch:
+            case ID.Coth:
+            case ID.Csch:
+            case ID.ExpIntegralEi:
+              conditions.add(F.Equal(arg1, F.C0));
+              return noWarning && ast.isAST1() && domain == S.Reals;
+            case ID.Zeta:
+              conditions.add(F.Equal(arg1, F.C1));
+              return noWarning && ast.isAST1();
+            case ID.ArcSin:
+            case ID.ArcCos:
+              conditions.add(withEnds ? F.LessEqual(arg1, F.CN1) : F.Less(arg1, F.CN1));
+              conditions.add(withEnds ? F.GreaterEqual(arg1, F.C1) : F.Greater(arg1, F.C1));
+              return noWarning && domain == S.Reals;
+            case ID.ArcTanh:
+              conditions.add(F.LessEqual(arg1, F.CN1));
+              conditions.add(F.GreaterEqual(arg1, F.C1));
+              return noWarning && domain == S.Reals;
+            case ID.ArcCosh:
+              conditions.add(withEnds ? F.LessEqual(arg1, F.C1) : F.Less(arg1, F.C1));
+              return noWarning && domain == S.Reals;
+            case ID.ArcSech:
+              conditions.add(F.LessEqual(arg1, F.C0));
+              conditions.add(withEnds ? F.GreaterEqual(arg1, F.C1) : F.Greater(arg1, F.C1));
+              return noWarning && domain == S.Reals;
+            case ID.ArcSec:
+            case ID.ArcCsc:
+              conditions.add(withEnds ? F.LessEqual(F.CN1, arg1, F.C1)
+                  : F.Less(F.CN1, arg1, F.C1));
+              return noWarning && domain == S.Reals;
+            case ID.ArcCoth:
+              conditions.add(F.LessEqual(F.CN1, arg1, F.C1));
+              return noWarning && domain == S.Reals;
+            case ID.CosIntegral:
+            case ID.CoshIntegral:
+              conditions.add(F.LessEqual(arg1, F.C0));
+              return noWarning && domain == S.Reals;
             case ID.Floor:
             case ID.Ceiling:
               conditions.add(F.Equal(F.Sin(F.Times(S.Pi, arg1)), F.C0));
@@ -507,13 +634,19 @@ public class MinMaxFunctions {
               return noWarning;
             case ID.Sign:
             case ID.UnitStep:
+            case ID.HeavisideTheta:
+            case ID.DiracDelta:
+            case ID.DiscreteDelta:
               // Discontinuous at zero
-              conditions.add(F.Equal(arg1, F.C0));
+              for (IExpr arg : ast) {
+                conditions.add(F.Equal(arg, F.C0));
+              }
               return noWarning;
             case ID.Mod:
-              // Mod(x, m) is discontinuous when x/m is an integer
-              if (ast.argSize() == 2) {
-                IExpr x = arg1;
+            case ID.Quotient:
+              // Mod(x, m, d) and Quotient(x, m, d) are discontinuous when (x-d)/m is an integer
+              if (ast.argSize() == 2 || ast.argSize() == 3) {
+                IExpr x = ast.isAST3() ? F.Subtract(arg1, ast.arg3()) : arg1;
                 IExpr y = ast.arg2();
                 conditions.add(F.Or(F.Equal(y, F.C0),
                     F.Equal(F.Sin(F.Times(F.Pi, x, F.Power(y, F.CN1))), F.C0)));

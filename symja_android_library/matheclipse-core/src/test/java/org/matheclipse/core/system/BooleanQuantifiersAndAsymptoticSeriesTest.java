@@ -121,7 +121,7 @@ public class BooleanQuantifiersAndAsymptoticSeriesTest extends ExprEvaluatorTest
     check("Series(Log(x+3), {x, -Infinity, 1})", //
         "I*Pi+Log(-x)+3/x+O(1/x)^2");
     check("Series(x*Log(2-x), {x, -Infinity, 1})", //
-        "Log(-x)*x-2+O(1/x)^1");
+        "Log(-x)*x-2-2/x+O(1/x)^2");
   }
 
   @Test

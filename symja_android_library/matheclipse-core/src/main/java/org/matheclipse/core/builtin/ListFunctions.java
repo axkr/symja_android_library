@@ -2410,7 +2410,7 @@ public final class ListFunctions {
           final IAST arg1 = (IAST) ast.arg1();
           final BiPredicate<IExpr, IExpr> test = Predicates.identicalTest(option[0], engine);
           return complement(arg1.head(), arg1, F.headAST0(arg1.head()),
-              new Comparators.SameTestComparator(test));
+              new Comparators.SameTestComparator(test), option[0] == S.Automatic);
         }
         return F.NIL;
       }
@@ -2426,9 +2426,13 @@ public final class ListFunctions {
         if (ast.exists(x -> !x.isASTOrAssociation(), 3)) {
           return F.NIL;
         }
+        if (ast.arg1().isAssociation()) {
+          return complementOfAssociations(ast, argSize, option[0] == S.Automatic);
+        }
         final IAST arg1 = (IAST) ast.arg1();
         final IAST arg2 = (IAST) ast.arg2();
-        IAST result = complement(head1, arg1, arg2, sameTest);
+        IAST result = complement(head1, arg1, arg2, sameTest,
+            option[0] == S.Automatic);
         if (result.isPresent()) {
           for (int i = 3; i < argSize + 1; i++) {
             IExpr expr = ast.get(i);
@@ -2438,7 +2442,8 @@ public final class ListFunctions {
                   F.List(expr.head(), head1, F.ZZ(i), F.C1), engine);
             }
             if (expr.isASTOrAssociation()) {
-              result = complement(head1, result, (IAST) expr, sameTest);
+              result = complement(head1, result, (IAST) expr, sameTest,
+                  option[0] == S.Automatic);
             }
           }
           return result;
@@ -2452,8 +2457,34 @@ public final class ListFunctions {
       return ARGS_1_INFINITY;
     }
 
-    public static IAST complement(IExpr head, final IAST arg1, IAST arg2,
-        SameTestComparator sameTest) {
+    /**
+     * The entries of the first association which are in none of the other ones, a key with its
+     * value.
+     *
+     * @return {@link F#NIL} with a test, or if an argument is no association
+     */
+    private static @AllowNIL IExpr complementOfAssociations(IAST ast, int argSize,
+        boolean automatic) {
+      final IASTAppendable others = F.ListAlloc();
+      for (int i = 2; i <= argSize; i++) {
+        if (!automatic || !ast.get(i).isAssociation()) {
+          return F.NIL;
+        }
+        others.appendArgs(((IAssociation) ast.get(i)).normal(false));
+      }
+      final IAST kept = ((IAssociation) ast.arg1()).normal(false);
+      final Set<IExpr> removed = new HashSet<>();
+      others.forEach(x -> removed.add(x));
+      return F.assoc(kept.select(rule -> !removed.contains(rule)));
+    }
+
+    private static IAST complement(IExpr head, final IAST arg1, IAST arg2,
+        SameTestComparator sameTest, boolean automatic) {
+      if (!automatic) {
+        final IAST sorted = EvalAttributes.copySort(arg1);
+        return firstOfEachClass(head,
+            sorted.select(x -> !arg2.exists(y -> sameTest.isSame(x, y))), sameTest);
+      }
       Set<IExpr> set2 = arg2.asSortedSet(sameTest);
       if (set2 != null) {
         Set<IExpr> set3 = new TreeSet<IExpr>(sameTest);
@@ -5201,7 +5232,7 @@ public final class ListFunctions {
     IASTAppendable result = F.ast(head, sorted.argSize());
     for (int i = 1; i < sorted.size(); i++) {
       final IExpr element = sorted.get(i);
-      if (!result.exists(kept -> sameTest.compare(kept, element) == 0)) {
+      if (!result.exists(kept -> sameTest.isSame(kept, element))) {
         result.append(element);
       }
     }
@@ -8352,6 +8383,10 @@ public final class ListFunctions {
       final IExpr arg2 = ast.arg2().isAssociation() //
           ? ((IAssociation) ast.arg2()).normal(false)
           : ast.arg2();
+      final IExpr checkedRules = withoutInvalidPositions(arg2, engine);
+      if (checkedRules.isPresent()) {
+        return ast.setAtCopy(2, checkedRules);
+      }
       if (arg2.isRuleAST()) {
         IAST ruleAST = (IAST) arg2;
         IExpr literal = replaceLiteralParts(ast.arg1(), F.list(ruleAST));
@@ -8385,6 +8420,52 @@ public final class ListFunctions {
       // The expression `1` cannot be used as a part specification
       Errors.printMessage(S.ReplacePart, "pkspec1", F.List(arg2), engine);
       return result;
+    }
+
+    /**
+     * The rules without the positions which can't stand for a part, like <code>1.0</code> or the
+     * symbol <code>x</code> in <code>{{x},{2}}-&gt;t</code>. A message is printed for each of them.
+     *
+     * @return {@link F#NIL} if there is no such position
+     */
+    private static @AllowNIL IExpr withoutInvalidPositions(IExpr rules, EvalEngine engine) {
+      if (!rules.isRuleAST() && !rules.isListOfRules()) {
+        return F.NIL;
+      }
+      final IAST list = rules.isRuleAST() ? F.list(rules) : (IAST) rules;
+      final IASTAppendable result = F.ListAlloc(list.argSize());
+      boolean invalid = false;
+      for (IExpr rule : list) {
+        final IExpr positions = rule.first();
+        if (positions.isInexactNumber() || positions.isVariable()) {
+          // The expression `1` cannot be used as a part specification.
+          Errors.printMessage(S.ReplacePart, "pkspec1", F.List(positions), engine);
+          invalid = true;
+          continue;
+        }
+        if (positions.isListOfLists()) {
+          final IASTAppendable valid = F.ListAlloc(positions.argSize());
+          for (IExpr position : (IAST) positions) {
+            final int index =
+                ((IAST) position).indexOf(x -> x.isInexactNumber() || x.isVariable());
+            if (index > 0) {
+              // The expression `1` cannot be used as a part specification.
+              Errors.printMessage(S.ReplacePart, "pkspec1", F.List(position.getAt(index)), engine);
+            } else {
+              valid.append(position);
+            }
+          }
+          if (valid.argSize() < positions.argSize()) {
+            invalid = true;
+            if (valid.argSize() > 0) {
+              result.append(((IAST) rule).setAtCopy(1, valid));
+            }
+            continue;
+          }
+        }
+        result.append(rule);
+      }
+      return invalid ? result : F.NIL;
     }
 
     /**
@@ -10458,6 +10539,26 @@ public final class ListFunctions {
     return n;
   }
 
+  /**
+   * The elements of <code>list</code> with the <code>n</code> last (or first) <code>values</code>
+   * in the <code>ordering</code>, the largest (or smallest) first. Elements with equal values keep
+   * their order.
+   */
+  private static @AllowNIL IExpr takeByOrdering(IAST list, IExpr values, int n,
+      boolean smallest, Comparator<IExpr> ordering) {
+    if (!values.isListOrAssociation() || values.argSize() != list.argSize()) {
+      return F.NIL;
+    }
+    final IAST valueList = (IAST) values;
+    int[] firstIndexes = Comparators.firstIndexes(valueList.argSize(), n,
+        (i, j) -> smallest ? ordering.compare(valueList.get(i + 1), valueList.get(j + 1))
+            : ordering.compare(valueList.get(j + 1), valueList.get(i + 1)));
+    for (int i = 0; i < firstIndexes.length; i++) {
+      firstIndexes[i]++;
+    }
+    return list.getItems(firstIndexes, n);
+  }
+
   /** <code>TakeLargest(list, n)</code> and <code>TakeSmallest(list, n)</code> */
   private static final class TakeLargestSmallest extends AbstractEvaluator {
 
@@ -10470,7 +10571,7 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
-      if (ast.isAST2()) {
+      if (ast.isAST2() || ast.isAST3()) {
         // a Dataset gives a Dataset back - see IASTDataset#onDatasetRows. Asked before anything
         // else because the cleaning below reads a dataset as a plain AST and hands N something it
         // cannot make a number of, which aborted the evaluation rather than declining it
@@ -10487,14 +10588,20 @@ public final class ListFunctions {
             try {
               int n = takeCount(ast, 2, cleanedList.argSize(), engine);
               if (n >= 0) {
+                if (ast.isAST3()) {
+                  return takeByOrdering(cleanedList, cleanedList, n, smallest,
+                      new Predicates.IsBinaryFalse(ast.arg3(), engine));
+                }
                 IExpr temp = engine.evalN(cleanedList);
                 if (temp.isListOrAssociation()) {
                   return takeByValues(cleanedList, (IAST) temp, n, smallest, engine);
                 }
               }
             } catch (NoEvalException neex) {
-              // Input `1` is not a real-valued vector.
-              return Errors.printMessage(ast.topHead(), "rvec2", F.list(cleanedList), engine);
+              // the values are not all real: numbers in their order, then other expressions
+              return takeByOrdering(cleanedList, cleanedList,
+                  takeCount(ast, 2, cleanedList.argSize(), engine), smallest,
+                  new Predicates.IsBinaryFalse(S.NumericalOrder, engine));
             }
           }
         } catch (RuntimeException rex) {
@@ -10507,7 +10614,7 @@ public final class ListFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2_1;
+      return ARGS_1_3_1;
     }
 
     @Override
@@ -10545,13 +10652,13 @@ public final class ListFunctions {
                 // the first function whose values differ decides
                 IAST keys = F.mapRange(1, cleanedList.size(),
                     i -> StructureFunctions.sortKey(ast.arg2(), cleanedList.get(i), engine));
-                return takeByOrdering(cleanedList, keys, n,
+                return takeByOrdering(cleanedList, keys, n, smallest,
                     ast.isAST3() ? Comparators.CANONICAL_COMPARATOR
                         : new Predicates.IsBinaryFalse(ast.arg4(), engine));
               }
               IAST list = cleanedList.mapThread(F.unary(ast.arg2(), F.Slot1), 1);
               if (ast.argSize() == 4) {
-                return takeByOrdering(cleanedList, engine.evaluate(list), n,
+                return takeByOrdering(cleanedList, engine.evaluate(list), n, smallest,
                     new Predicates.IsBinaryFalse(ast.arg4(), engine));
               }
               IExpr temp = engine.evalN(list);
@@ -10574,27 +10681,6 @@ public final class ListFunctions {
         }
       }
       return F.NIL;
-    }
-
-    /**
-     * <code>TakeLargestBy(list, f, n, p)</code> and <code>TakeSmallestBy(list, f, n, p)</code>:
-     * the elements of <code>list</code> with the <code>n</code> last (or first) <code>values</code>
-     * in the <code>ordering</code>, the largest (or smallest) first. Elements with equal values
-     * keep their order.
-     */
-    private @AllowNIL IExpr takeByOrdering(IAST list, IExpr values, int n,
-        Comparator<IExpr> ordering) {
-      if (!values.isListOrAssociation() || values.argSize() != list.argSize()) {
-        return F.NIL;
-      }
-      final IAST valueList = (IAST) values;
-      int[] firstIndexes = Comparators.firstIndexes(valueList.argSize(), n,
-          (i, j) -> smallest ? ordering.compare(valueList.get(i + 1), valueList.get(j + 1))
-              : ordering.compare(valueList.get(j + 1), valueList.get(i + 1)));
-      for (int i = 0; i < firstIndexes.length; i++) {
-        firstIndexes[i]++;
-      }
-      return list.getItems(firstIndexes, n);
     }
 
     @Override
@@ -11411,7 +11497,20 @@ public final class ListFunctions {
    * @return the intersection set of the sets ast1 and ast2
    */
   public static IAST intersection(IExpr head, IAST ast1, IAST ast2) {
-    return intersection(head, ast1, ast2, Comparators.CANONICAL_COMPARATOR);
+    if (ast1.isEmpty() || ast2.isEmpty()) {
+      return head == S.List ? F.CEmptyList : F.headAST0(head);
+    }
+    final IAST smaller = ast1.size() > ast2.size() ? ast2 : ast1;
+    final IASTMutable larger = (smaller == ast1 ? ast2 : ast1).copy();
+    final SortedSet<IExpr> set = smaller.asSortedSet(Comparators.CANONICAL_COMPARATOR);
+    final IASTAppendable result = F.ast(head, Math.max(smaller.size() / 10, 2));
+    larger.sortInplace(Comparators.REVERSE_CANONICAL_COMPARATOR);
+    for (final IExpr expr : larger) {
+      if (set.remove(expr)) {
+        result.append(expr);
+      }
+    }
+    return result;
   }
 
   /**
@@ -11422,9 +11521,9 @@ public final class ListFunctions {
    * @param ast2 second AST set
    * @param sameTest comparator for identifying the same objects
    * @return the intersection set of the sets ast1 and ast2 according to the <code>sameTest</code>
-   *         comparator
    */
-  public static IAST intersection(IExpr head, IAST ast1, IAST ast2, Comparator<IExpr> sameTest) {
+  public static IAST intersection(IExpr head, IAST ast1, IAST ast2,
+      SameTestComparator sameTest) {
     if (ast1.isEmpty() || ast2.isEmpty()) {
       if (head == S.List) {
         return F.CEmptyList;
@@ -11438,14 +11537,21 @@ public final class ListFunctions {
       smaller = larger;
       larger = temp;
     }
-    SortedSet<IExpr> hashSet = smaller.asSortedSet(sameTest);
+    final List<IExpr> rest = new ArrayList<>();
+    firstOfEachClass(S.List, EvalAttributes.copySort(smaller), sameTest)
+        .forEach(x -> {
+          rest.add(x);
+        });
     IASTAppendable result = F.ast(head, Math.max(smaller.size() / 10, 2));
     IASTMutable largerCopy = larger.copy();
     largerCopy.sortInplace(Comparators.REVERSE_CANONICAL_COMPARATOR);
     for (final IExpr expr : largerCopy) {
-      if (hashSet.contains(expr)) {
-        result.append(expr);
-        hashSet.remove(expr);
+      for (int i = 0; i < rest.size(); i++) {
+        if (sameTest.isSame(expr, rest.get(i))) {
+          result.append(expr);
+          rest.remove(i);
+          break;
+        }
       }
     }
     return result;
@@ -12221,18 +12327,22 @@ public final class ListFunctions {
   }
 
   public static IAST tally(IAST list, BiPredicate<IExpr, IExpr> test) {
-    java.util.Map<IExpr, Integer> map = new LinkedHashMap<IExpr, Integer>();
+    // only the test decides: two equal elements which don't pass it are counted on their own
+    final List<IExpr> elements = new ArrayList<>();
+    final List<int[]> counts = new ArrayList<>();
     iLoop: for (int i = 1; i < list.size(); i++) {
-      IExpr arg = list.get(i);
-      for (java.util.Map.Entry<IExpr, Integer> entry : map.entrySet()) {
-        if (test.test(entry.getKey(), arg)) {
-          map.put(entry.getKey(), entry.getValue() + 1);
+      final IExpr arg = list.get(i);
+      for (int j = 0; j < elements.size(); j++) {
+        if (test.test(elements.get(j), arg)) {
+          counts.get(j)[0]++;
           continue iLoop;
         }
       }
-      map.put(arg, 1);
+      elements.add(arg);
+      counts.add(new int[] {1});
     }
-    return createResultList(map);
+    return F.mapRange(0, elements.size(),
+        j -> F.list(elements.get(j), F.ZZ(counts.get(j)[0])));
   }
 
   public static void initialize() {

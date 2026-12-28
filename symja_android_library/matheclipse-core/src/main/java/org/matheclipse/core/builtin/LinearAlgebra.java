@@ -10607,11 +10607,13 @@ public final class LinearAlgebra {
 
         int traceDepth = dimsSize;
         if (ast.isAST3()) {
-          level = ast.arg3().toMachineInt();
-          if (F.isNotPresent(level) || level <= 0) {
-            return F.NIL;
+          if (!ast.arg3().isInfinity()) {
+            level = ast.arg3().toMachineInt();
+            if (F.isNotPresent(level) || level <= 0) {
+              return F.NIL;
+            }
+            traceDepth = Math.min(dimsSize, level);
           }
-          traceDepth = Math.min(dimsSize, level);
         }
 
         // determine the sum of elements with equal indices for tensors up to traceDepth

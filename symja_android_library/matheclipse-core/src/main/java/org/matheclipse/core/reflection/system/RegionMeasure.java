@@ -55,6 +55,22 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
         return dimensionalMeasure(MeshFunctions.area2D((IAST) arg1, engine), 2, ast, engine);
       }
     }
+    if (RegionPrimitives.isSinglePoint(arg1)) {
+      return dimensionalMeasure(F.C1, 0, ast, engine);
+    }
+    final IExpr degenerate = RegionPrimitives.degenerateMeasure(arg1);
+    if (degenerate != null) {
+      if (arg1.isAST(S.Disk, 3) && arg1.second().isList2() && !ast.isAST2()
+          && ((IAST) arg1.second()).forAll(IExpr::isNonNegativeResult)) {
+        // the segment, which an ellipse with a semi-axis 0 is
+        return engine
+            .evaluate(F.Times(F.C2, F.Plus(arg1.second().first(), arg1.second().second())));
+      }
+      if (arg1.isAST(S.Ellipsoid, 3) && !ast.isAST2()) {
+        return arg1.first().isList2() ? S.Indeterminate : S.Undefined;
+      }
+      return F.NIL;
+    }
     if (ast.isAST2()) {
       int regionDimension = Area.isFlatTriangle(arg1, engine) ? 1
           : RegionDimension.getRegionDimension(arg1);
@@ -150,6 +166,8 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
             return RegionPrimitives.cylinderVolume(reg, engine);
           case ID.Prism:
             return RegionPrimitives.prismVolume(reg, engine);
+          case ID.Pyramid:
+            return RegionPrimitives.pyramidVolume(reg, engine);
           case ID.RegionProduct:
             return RegionPrimitives.productMeasure(reg, engine);
           case ID.Cone:

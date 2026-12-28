@@ -29,6 +29,10 @@ public class ArcLength extends AbstractFunctionEvaluator {
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
     if (ast.argSize() == 1) {
       IExpr arg1 = RegionPrimitives.normalizedRegion(ast.arg1());
+      final IExpr degenerate = RegionPrimitives.degenerateMeasure(arg1);
+      if (degenerate != null) {
+        return degenerate;
+      }
 
       if (arg1.isAST()) {
         IAST reg = (IAST) arg1;

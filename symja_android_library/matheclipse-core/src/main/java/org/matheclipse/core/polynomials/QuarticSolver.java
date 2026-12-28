@@ -1,5 +1,6 @@
 package org.matheclipse.core.polynomials;
 
+import java.math.BigInteger;
 import static org.matheclipse.core.expression.F.C0;
 import static org.matheclipse.core.expression.F.C1;
 import static org.matheclipse.core.expression.F.C1D2;
@@ -886,7 +887,7 @@ public class QuarticSolver {
             result.append(F.Together(F.Divide(Plus(minusB, polynomialRoot.negate()), denominator)));
             return createSet ? createSet(result) : evalAndSort(result, sort);
           }
-          discriminant = discriminant.sqrt();
+          discriminant = sqrtOfDiscriminant(discriminant);
           IExpr power = a.times(F.C2).inverse();
           IExpr t2 = F.NIL;
           if (power.isNumber() && b.isNumber()) {
@@ -974,8 +975,7 @@ public class QuarticSolver {
     if (factor1 <= 1 || factor2 <= 1) {
       return 1;
     }
-    return java.math.BigInteger.valueOf(factor1).gcd(java.math.BigInteger.valueOf(factor2))
-        .longValue();
+    return BigInteger.valueOf(factor1).gcd(BigInteger.valueOf(factor2)).longValue();
   }
 
   /** The integer in front of a term, taken positive; 1 when there is none or it is too big. */
@@ -996,6 +996,25 @@ public class QuarticSolver {
 
   private static IExpr quadraticDiscriminant(IExpr a, IExpr b, IExpr c) {
     return F.evalExpand(Plus(F.Sqr(b), a.times(c).times(F.C4).negate()));
+  }
+
+  /**
+   * The square root of a discriminant with the square number which divides all terms in front:
+   * <code>2*Sqrt(-4+b^2)</code> for <code>-16+4*b^2</code>.
+   */
+  private static IExpr sqrtOfDiscriminant(IExpr discriminant) {
+    if (discriminant.isPlus()) {
+      BigInteger content = BigInteger.ZERO;
+      for (IExpr term : (IAST) discriminant) {
+        content = content.gcd(BigInteger.valueOf(integerFactor(term)));
+      }
+      final IExpr root = F.eval(F.Sqrt(F.ZZ(content)));
+      final IExpr factor = root.isTimes() ? root.first() : root;
+      if (factor.isInteger() && !factor.isOne()) {
+        return F.Times(factor, F.Sqrt(F.evalExpand(F.Divide(discriminant, F.Sqr(factor)))));
+      }
+    }
+    return discriminant.sqrt();
   }
 
   /**

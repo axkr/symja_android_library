@@ -605,6 +605,17 @@ public class PolynomialFunctions {
           return result;
         }
       }
+      if (arg2.isTimes() && ast.isAST3() && ast.arg3().isInteger() && ast.arg3().isPositive()
+          && !ast.arg3().isOne() && ((IAST) arg2).forAll(x -> x.isVariable()
+              || x.isPowerInteger() && x.base().isVariable())) {
+        // (x*y)^2 is the product x^2*y^2 in the expanded expression
+        return F.Coefficient(ast.arg1(), F.Power(arg2, ast.arg3()));
+      }
+      if (arg2.isTimes2() && arg2.first().isNumber() && isVariableKernel(arg2.second())
+          && ast.isAST3() && ast.arg3().isZero()) {
+        // the terms without 2*x are the ones without x
+        return ast.setAtCopy(2, arg2.second());
+      }
       IExpr core = arg2.isPower() && !arg2.base().isNumericFunction(true) ? arg2.base() : arg2;
       if (kernel && ast.arg1().isFree(core, true)) {
         // the expression doesn't contain the variable at all. Don't expand it, because
@@ -2428,9 +2439,14 @@ public class PolynomialFunctions {
     }
 
     private static IExpr powerExponent(IAST powerAST, final IExpr form,
-        final IPatternMatcher matcher, EvalEngine engine) {
+        final IPatternMatcher matcher, IExpr extremum, EvalEngine engine) {
       if (matcher.test(powerAST.base(), engine)) {
         return powerAST.exponent();
+      }
+      if (isPowerOfPolynomial(powerAST, form, extremum)) {
+        // Sqrt(1+x^2) grows like x and has this single exponent
+        return engine.evaluate(
+            F.Times(F.Exponent(powerAST.base(), form, S.Max), powerAST.exponent()));
       }
       if (matcher.isRuleWithoutPatterns() && form.isPower() && form.base().equals(powerAST.base())
           && form.exponent().isRational()) {
@@ -2439,14 +2455,43 @@ public class PolynomialFunctions {
       return F.C0;
     }
 
+    /**
+     * Whether <code>expr</code> is a power of a sum, whose largest exponent decides the exponent
+     * of the power. A denominator has no exponent.
+     */
+    private static boolean isPowerOfPolynomial(IExpr expr, IExpr form, IExpr extremum) {
+      return (extremum == S.Max || extremum == S.Min || extremum == S.List) && form.isVariable()
+          && isPowerOfSum(expr, form) && !expr.exponent().isNegativeResult()
+          && expr.base().isPolynomial(F.list(form));
+    }
+
+    private static boolean isPowerOfSum(IExpr expr, IExpr form) {
+      return expr.isPower() && expr.base().isPlus() && expr.exponent().isFree(form)
+          && !expr.base().isFree(form);
+    }
+
+
     private static void timesExponent(IAST timesAST, IExpr form, final IPatternMatcher matcher,
-        Set<IExpr> collector, EvalEngine engine) {
+        IExpr extremum, Set<IExpr> collector, EvalEngine engine) {
+      if (timesAST.exists(x -> isPowerOfPolynomial(x, form, extremum))) {
+        // the exponents of x*Sqrt(1+x^2) add up
+        final IASTAppendable sum = F.PlusAlloc(timesAST.argSize());
+        for (IExpr factor : timesAST) {
+          if (factor.isPower()) {
+            sum.append(powerExponent((IAST) factor, form, matcher, extremum, engine));
+          } else if (matcher.test(factor, engine)) {
+            sum.append(F.C1);
+          }
+        }
+        collector.add(engine.evaluate(sum));
+        return;
+      }
       boolean evaled = false;
       IExpr argi;
       for (int i = 1; i <= timesAST.argSize(); i++) {
         argi = timesAST.get(i);
         if (argi.isPower()) {
-          IExpr pEx = powerExponent((IAST) argi, form, matcher, engine);
+          IExpr pEx = powerExponent((IAST) argi, form, matcher, extremum, engine);
           if (!pEx.isZero()) {
             collector.add(pEx);
             evaled = true;
@@ -2508,6 +2553,7 @@ public class PolynomialFunctions {
         // Expand the substituted polynomial to safely resolve the exponents
         expr = F.evalExpandAll(subst.arg1(), engine).normal(false);
         form = subst.arg2().first();
+        final IExpr variable = form;
 
         if (form.isSymbol()) {
           final IExpr symbol = form;
@@ -2521,9 +2567,13 @@ public class PolynomialFunctions {
           return sym == S.Max ? F.CNInfinity : F.headAST0(sym);
         } else if (expr.isAST()) {
           IAST arg1 = (IAST) expr;
+          if (form.isVariable() && (arg1.isPlus() ? arg1 : F.Plus(arg1))
+              .exists(x -> isPowerOfSum(x, variable) && x.exponent().isNegativeResult())) {
+            return F.NIL;
+          }
           final IPatternMatcher matcher = engine.evalPatternMatcher(form);
           if (arg1.isPower()) {
-            IExpr pEx = powerExponent(arg1, form, matcher, engine);
+            IExpr pEx = powerExponent(arg1, form, matcher, sym, engine);
             collector.add(pEx);
           } else if (arg1.isPlus()) {
             for (int i = 1; i <= arg1.argSize(); i++) {
@@ -2538,16 +2588,16 @@ public class PolynomialFunctions {
                   collector.add(F.C0);
                 }
               } else if (arg1.get(i).isPower()) {
-                IExpr pEx = powerExponent((IAST) arg1.get(i), form, matcher, engine);
+                IExpr pEx = powerExponent((IAST) arg1.get(i), form, matcher, sym, engine);
                 collector.add(pEx);
               } else if (arg1.get(i).isTimes()) {
-                timesExponent((IAST) arg1.get(i), form, matcher, collector, engine);
+                timesExponent((IAST) arg1.get(i), form, matcher, sym, collector, engine);
               } else {
                 collector.add(F.C0);
               }
             }
           } else if (arg1.isTimes()) {
-            timesExponent(arg1, form, matcher, collector, engine);
+            timesExponent(arg1, form, matcher, sym, collector, engine);
           }
 
         } else if (expr.isSymbol()) {

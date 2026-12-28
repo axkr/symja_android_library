@@ -2355,7 +2355,8 @@ public final class PatternMatching {
     private static @AllowNIL IExpr releaseHold(IExpr expr) {
       if (expr.isAST()) {
         IAST holdAST = (IAST) expr;
-        if (holdAST.isFunctionID(ID.Hold, ID.HoldForm, ID.HoldComplete, ID.HoldPattern)) {
+        if (holdAST.isFunctionID(ID.Hold, ID.HoldForm, ID.HoldComplete,
+            ID.HoldCompleteForm, ID.HoldPattern)) {
           if (holdAST.isAST1()) {
             return holdAST.arg1();
           }

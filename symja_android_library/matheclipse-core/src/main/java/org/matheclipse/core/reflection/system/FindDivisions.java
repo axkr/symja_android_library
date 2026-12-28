@@ -40,8 +40,17 @@ public class FindDivisions extends AbstractFunctionEvaluator {
     boolean inexact = false;
     IRational min = toRational(range.first());
     IRational max = toRational(range.second());
-    if (min == null || max == null || !min.isLT(max)) {
+    if (min == null || max == null) {
       return F.NIL;
+    }
+    if (min.equals(max)) {
+      return F.list(range.first());
+    }
+    if (max.isLT(min)) {
+      // the ends may be given in either order
+      final IRational smaller = max;
+      max = min;
+      min = smaller;
     }
     inexact = range.first().isInexactNumber() || range.second().isInexactNumber();
     IExpr result = F.NIL;

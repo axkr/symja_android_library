@@ -1943,28 +1943,12 @@ public class ExprParser extends Scanner {
   }
 
   /**
-   * Finish a {@code Span} whose next token is the {@code ;} operator, as in {@code a[[1;;]]; rest}
-   * - the Span takes {@code All} as its missing part and becomes the first argument of the
-   * CompoundExpression.
-   *
-   * @return <code>null</code> if the current token is not {@code ;}, in which case the caller
-   *         carries on parsing the Span's next part
+   * Whether the current operator can only stand after an operand, as in {@code a[[1;;]]; rest} or
+   * {@code s = 2;; ;}. It ends a {@code Span}, which takes {@code All} as its missing part, and is
+   * left to the operator loop.
    */
-  private IExpr parseSpanCompoundExpression(IASTAppendable span) {
-    InfixExprOperator infixOperator = determineBinaryOperator();
-    if (infixOperator == null || !infixOperator.getOperatorString().equals(";")) {
-      return null;
-    }
-    span.append(S.All);
-    getNextToken();
-    IExpr compoundExpressionNull = parseCompoundExpressionNull(infixOperator, span);
-    if (compoundExpressionNull != null) {
-      return compoundExpressionNull;
-    }
-    while (fToken == TT_NEWLINE) {
-      getNextToken();
-    }
-    return parseInfixOperator(span, infixOperator);
+  private boolean isSpanEndOperator() {
+    return determineBinaryOperator() != null && determinePrefixOperator() == null;
   }
 
   /**
@@ -1984,11 +1968,9 @@ public class ExprParser extends Scanner {
     } else if (isSpanEnd()) {
       span.append(S.All);
       return span;
-    } else if (fToken == TT_OPERATOR) {
-      IExpr compoundExpression = parseSpanCompoundExpression(span);
-      if (compoundExpression != null) {
-        return compoundExpression;
-      }
+    } else if (fToken == TT_OPERATOR && isSpanEndOperator()) {
+      span.append(S.All);
+      return span;
     }
     // ;;x;;3 is Span(1, x, 3) and not Span(1, Span(x, 3))
     return parseSpanLastPartAndStep(span);
@@ -2013,11 +1995,9 @@ public class ExprParser extends Scanner {
     } else if (isSpanEnd()) {
       span.append(S.All);
       return span;
-    } else if (fToken == TT_OPERATOR) {
-      IExpr compoundExpression = parseSpanCompoundExpression(span);
-      if (compoundExpression != null) {
-        return compoundExpression;
-      }
+    } else if (fToken == TT_OPERATOR && isSpanEndOperator()) {
+      span.append(S.All);
+      return span;
     }
     if (fToken == TT_NEWLINE || fToken == TT_EOF) {
       span.append(S.All);

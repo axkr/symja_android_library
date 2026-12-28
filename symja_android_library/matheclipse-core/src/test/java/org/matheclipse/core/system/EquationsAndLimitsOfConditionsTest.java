@@ -60,7 +60,7 @@ public class EquationsAndLimitsOfConditionsTest extends ExprEvaluatorTestCase {
     check("FindInstance(t>1&&t^2<3,t,Rationals)", //
         "{{t->4/3}}");
     check("FindInstance(t>1&&t^2<3,t,Rationals,3)", //
-        "{{t->6/5},{t->4/3},{t->3/2}}");
+        "{{t->5/4},{t->4/3},{t->3/2}}");
   }
 
   @Test

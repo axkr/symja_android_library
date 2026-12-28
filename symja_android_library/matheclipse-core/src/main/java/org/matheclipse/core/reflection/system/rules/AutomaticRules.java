@@ -44,7 +44,6 @@ public class AutomaticRules {
     defer(S.BesselJ, "BesselJRules");
     defer(S.BesselK, "BesselKRules");
     defer(S.BesselY, "BesselYRules");
-    defer(S.Conjugate, "ConjugateRules");
     defer(S.Cos, "CosRules");
     defer(S.Cosh, "CoshRules");
     defer(S.Cot, "CotRules");
@@ -56,14 +55,11 @@ public class AutomaticRules {
     defer(S.Gamma, "GammaRules");
     defer(S.Gudermannian, "GudermannianRules");
     defer(S.HurwitzLerchPhi, "HurwitzLerchPhiRules");
-    defer(S.Hypergeometric1F1, "Hypergeometric1F1Rules");
     defer(S.Hypergeometric2F1Regularized, "Hypergeometric2F1RegularizedRules");
     defer(S.Hypergeometric2F1, "Hypergeometric2F1Rules");
     defer(S.HypergeometricPFQ, "HypergeometricPFQRules");
-    defer(S.HypergeometricU, "HypergeometricURules");
     defer(S.InterquartileRange, "InterquartileRangeRules");
     defer(S.InverseZTransform, "InverseZTransformRules");
-    defer(S.JacobiSC, "JacobiSCRules");
     defer(S.KleinInvariantJ, "KleinInvariantJRules");
     defer(S.LaplaceTransform, "LaplaceTransformRules");
     defer(S.LerchPhi, "LerchPhiRules");
@@ -115,17 +111,12 @@ public class AutomaticRules {
     defer(S.Sin, "SinRules");
     defer(S.Sinc, "SincRules");
     defer(S.Sinh, "SinhRules");
-    defer(S.SphericalBesselJ, "SphericalBesselJRules");
-    defer(S.SphericalBesselY, "SphericalBesselYRules");
     defer(S.SphericalHarmonicY, "SphericalHarmonicYRules");
-    defer(S.StandardDeviation, "StandardDeviationRules");
     defer(S.StieltjesGamma, "StieltjesGammaRules");
     defer(S.StruveH, "StruveHRules");
     defer(S.StruveL, "StruveLRules");
     defer(S.Tan, "TanRules");
     defer(S.Tanh, "TanhRules");
-    defer(S.WhittakerM, "WhittakerMRules");
-    defer(S.WhittakerW, "WhittakerWRules");
     defer(S.ZTransform, "ZTransformRules");
   }
 }

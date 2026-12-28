@@ -6,6 +6,7 @@ import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
@@ -13,6 +14,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.reflection.system.Limit;
 import org.matheclipse.core.reflection.system.NDSolve;
 
 /**
@@ -80,6 +82,90 @@ public final class AsymptoticComparisonFunctions {
         return engine.evaluate(max ? F.Max(above, below) : F.Min(above, below));
       }
     }
+    final IExpr ofSum = extremeOfSum(f, rule, max, engine);
+    return ofSum.isPresent() ? ofSum : extremeOfOscillation(f, rule, max, engine);
+  }
+
+  /**
+   * The greatest or least value of a continuous function <code>h(s)</code> for
+   * <code>-1&lt;=s&lt;=1</code>, if the term is <code>h(Sin(g))</code> or <code>h(Cos(g))</code>
+   * with a real <code>g</code> which grows without bound.
+   */
+  private static @AllowNIL IExpr extremeOfOscillation(IExpr f, IExpr rule, boolean max,
+      EvalEngine engine) {
+    final IExpr x = rule.first();
+    final IExpr[] trig = new IExpr[1];
+    f.has(t -> {
+      if (trig[0] == null && (t.isSin() || t.isCos()) && !t.isFree(x, true)) {
+        trig[0] = t;
+      }
+      return trig[0] != null;
+    }, true);
+    if (trig[0] == null || !Limit.isContinuousAndReal(trig[0].first(), x)
+        || !isRealNear(trig[0].first(), rule, engine)) {
+      return F.NIL;
+    }
+    final ISymbol s = F.Dummy("s");
+    final IExpr h = F.subst(f, trig[0], s);
+    if (!h.isFree(x, true) || !limit(F.Abs(trig[0].first()), rule, F.NIL, engine).isInfinity()) {
+      return F.NIL;
+    }
+    final IAST problem = F.list(h, F.LessEqual(F.CN1, s, F.C1));
+    final IExpr extreme = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.ternaryAST3(S.FunctionContinuous, problem, s, S.Reals)).isTrue()
+            ? engine.evalQuiet(F.binaryAST2(max ? S.MaxValue : S.MinValue, problem, s))
+            : F.NIL,
+        EXTREME_MILLIS);
+    return extreme.isRealResult() ? extreme : F.NIL;
+  }
+
+  /**
+   * Whether every logarithm and every root in <code>g</code> has a positive argument near the point
+   * of the rule, at a finite point on one side of it. <code>Log(x)</code> and <code>Sqrt(x)</code>
+   * grow without bound for <code>x -&gt; -Infinity</code>, but they aren't real there.
+   */
+  private static boolean isRealNear(IExpr g, IExpr rule, EvalEngine engine) {
+    final IExpr point = rule.second();
+    if (point.isInfinity() || point.isNegativeInfinity()) {
+      return isRealNear(g, rule, F.NIL, engine);
+    }
+    return isRealNear(g, rule, F.stringx("FromAbove"), engine)
+        || isRealNear(g, rule, F.stringx("FromBelow"), engine);
+  }
+
+  private static boolean isRealNear(IExpr g, IExpr rule, IExpr direction, EvalEngine engine) {
+    final IExpr x = rule.first();
+    return g.isFree(t -> {
+      if (t.isComplex() || t.isComplexNumeric()) {
+        return true;
+      }
+      final IExpr argument;
+      if (t.isLog()) {
+        argument = t.first();
+      } else if (t.isPower() && !t.exponent().isInteger()) {
+        argument = t.base();
+      } else {
+        return false;
+      }
+      return !t.isFree(x, true) && !isPositiveNear(argument, rule, direction, engine);
+    }, true);
+  }
+
+  private static boolean isPositiveNear(IExpr u, IExpr rule, IExpr direction, EvalEngine engine) {
+    if (u.isFree(rule.first(), true)) {
+      return u.isPositiveResult();
+    }
+    final IExpr value = limit(u, rule, direction, engine);
+    // a positive term which tends to 0 has the reciprocal Infinity
+    return value.isInfinity() || value.isPositiveResult()
+        || value.isZero() && limit(F.Power(u, F.CN1), rule, direction, engine).isInfinity();
+  }
+
+  /** The time for the extreme value of an oscillating term. */
+  private static final long EXTREME_MILLIS = 3000L;
+
+  private static @AllowNIL IExpr extremeOfSum(IExpr f, IExpr rule, boolean max,
+      EvalEngine engine) {
     // one oscillating term, the others with a limit
     IAST terms = f.isPlus() ? (IAST) f : F.list(f);
     IASTAppendable sum = F.PlusAlloc(terms.argSize());
@@ -92,6 +178,11 @@ public final class AsymptoticComparisonFunctions {
       }
       if (oscillating) {
         return F.NIL;
+      }
+      if (isUnboundedOscillation(term, rule, engine)) {
+        oscillating = true;
+        sum.append(max ? F.CInfinity : F.CNInfinity);
+        continue;
       }
       IExpr[] scaledAbs = scaledAbs(term);
       if (scaledAbs != null) {
@@ -143,7 +234,7 @@ public final class AsymptoticComparisonFunctions {
         continue;
       }
       IExpr argument = limit(F.Abs(trig.first()), rule, F.NIL, engine);
-      if (!argument.isInfinity()) {
+      if (!argument.isInfinity() || !isRealNear(trig.first(), rule, engine)) {
         return F.NIL;
       }
       IExpr rest = factors.removeAtCopy(i);
@@ -155,6 +246,28 @@ public final class AsymptoticComparisonFunctions {
       return F.NIL;
     }
     return F.NIL;
+  }
+
+  /**
+   * Whether <code>term</code> is <code>a Tan(g)</code>, <code>a Cot(g)</code>,
+   * <code>a Sec(g)</code> or <code>a Csc(g)</code>, where <code>g</code> grows without bound and
+   * <code>a</code> has a nonzero finite limit: the poles of both signs come up again and again.
+   */
+  private static boolean isUnboundedOscillation(IExpr term, IExpr rule, EvalEngine engine) {
+    final IAST factors = term.isTimes() ? (IAST) term : F.list(term);
+    final int i = factors.indexOf(x -> x.isAST(S.Tan, 2) || x.isAST(S.Cot, 2)
+        || x.isAST(S.Sec, 2) || x.isAST(S.Csc, 2));
+    if (i <= 0 || !Limit.isContinuousAndReal(factors.get(i).first(), rule.first())
+        || !isRealNear(factors.get(i).first(), rule, engine)
+        || !limit(F.Abs(factors.get(i).first()), rule, F.NIL, engine).isInfinity()) {
+      return false;
+    }
+    if (!term.isTimes()) {
+      return true;
+    }
+    final IExpr amplitude =
+        limit(factors.removeAtCopy(i).oneIdentity1(), rule, F.NIL, engine);
+    return amplitude.isReal() && !amplitude.isZero();
   }
 
   /**
@@ -197,6 +310,46 @@ public final class AsymptoticComparisonFunctions {
    */
   private static final class SumConvergence extends AbstractFunctionEvaluator {
 
+    /**
+     * Whether <code>f</code> is a sum of products and integer powers of <code>n</code>, numbers and
+     * circular functions of <code>a*n+b</code> with rational numbers <code>a != 0</code> and
+     * <code>b</code>.
+     */
+    private static boolean isTrigOfRationalMultiples(IExpr f, IExpr n) {
+      if (f.isRational() || f.equals(n)) {
+        return true;
+      }
+      if (f.isPlus() || f.isTimes()) {
+        return ((IAST) f).forAll(x -> isTrigOfRationalMultiples(x, n));
+      }
+      if (f.isPower()) {
+        return f.exponent().isInteger() && isTrigOfRationalMultiples(f.base(), n);
+      }
+      if (!f.isAST1() || !f.isTrigFunction()) {
+        return false;
+      }
+      final IExpr[] linear = f.first().linear(n);
+      return linear != null && linear[0].isRational() && linear[1].isRational()
+          && !linear[1].isZero();
+    }
+
+    /**
+     * Whether the terms stay away from 0 for infinitely many <code>n</code> if their limit over the
+     * reals doesn't exist. This is unknown for <code>Csc(n)/n^20</code>: the limit over the reals
+     * fails at the poles between the integers, and the size of the terms depends on how close the
+     * integers come to them.
+     */
+    private static boolean isBoundedAwayFromPoles(IExpr f, IExpr n) {
+      final boolean poles = !f.isFree(
+          x -> x.isFunctionID(ID.Tan, ID.Cot, ID.Sec, ID.Csc)
+              || x.isPower() && x.exponent().isNegative() && !x.base().isFree(
+                  y -> y.isAST1() && y.isTrigFunction(), true),
+          true);
+      return !poles || f.isFree(x -> x.isPower() && x.exponent().isNegative()
+          && !F.subst(x.base(), y -> y.isAST1() && y.isTrigFunction() ? F.C1 : F.NIL).isFree(n),
+          true);
+    }
+
     /** The time for the limit of the term and for the limit of the ratio of two terms. */
     private static final long LIMIT_MILLIS = 3000L;
 
@@ -217,11 +370,39 @@ public final class AsymptoticComparisonFunctions {
       if (decided.isPresent()) {
         return decided;
       }
+      if (f.has(IExpr::isTrigFunction, true)) {
+        final IExpr atIntegers =
+            TimeLimits.evaluateOrNil(F.Refine(f, F.Element(n, S.Integers)), LIMIT_MILLIS);
+        if (atIntegers.isNumber()) {
+          // Sin(n*Pi) is 0 and Cos(2*n*Pi) is 1 at every integer
+          return F.booleSymbol(atIntegers.isZero());
+        }
+      }
       IExpr rule = F.Rule(n, F.CInfinity);
       IExpr termLimit =
           TimeLimits.callOrNil(engine, () -> limit(f, rule, F.NIL, engine), LIMIT_MILLIS);
       if (termLimit.isPresent() && isDetermined(termLimit) && !termLimit.isZero()) {
         return S.False;
+      }
+      if (termLimit.isIndeterminate() && isTrigOfRationalMultiples(f, n)
+          && isBoundedAwayFromPoles(f, n)) {
+        final IExpr reduced = TimeLimits.evaluateOrNil(F.TrigReduce(f), LIMIT_MILLIS);
+        if (reduced.isPresent()) {
+          final IExpr reducedLimit = reduced.equals(f) ? termLimit
+              : TimeLimits.callOrNil(engine, () -> limit(reduced, rule, F.NIL, engine),
+                  LIMIT_MILLIS);
+          if (reducedLimit.isIndeterminate()) {
+            // the angles are dense in the circle, the terms at the integers don't tend to 0 either
+            return S.False;
+          }
+          if (reducedLimit.isPresent()) {
+            // the oscillating parts cancel, like in Sin(n)*Cos(n)-Sin(2*n)/2+1/n^2
+            final IExpr converges = engine.evaluate(F.binaryAST2(S.SumConvergence, reduced, n));
+            if (converges.isTrue() || converges.isFalse()) {
+              return converges;
+            }
+          }
+        }
       }
       IExpr quotient = F.Times(F.subst(f, n, F.Plus(n, F.C1)), F.Power(f, F.CN1));
       IExpr ratio = TimeLimits.callOrNil(engine,

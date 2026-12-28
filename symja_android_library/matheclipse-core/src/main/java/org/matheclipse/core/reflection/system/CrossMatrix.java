@@ -37,8 +37,8 @@ public class CrossMatrix extends AbstractShapeMatrix {
 
   @Override
   protected int defaultWidth(double radius) {
-    // an odd width that fits the cross exactly
-    return (int) (2 * Math.floor(radius) + 1);
+    // an odd width that fits the cross exactly, whose radius is extended by 1/2
+    return (int) (2 * Math.floor(radius + 0.5 + 1e-9) + 1);
   }
 
   /**

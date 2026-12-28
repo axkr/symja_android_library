@@ -174,18 +174,25 @@ public class Groupings extends AbstractFunctionEvaluator {
 
   @Override
   public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+    IExpr result = groupings(ast, engine);
+    // the third argument is a function which is applied to every tree
+    return result.isPresent() && ast.isAST3()
+        ? ((IAST) result).mapThread(F.unaryAST1(ast.arg3(), F.Slot1), 1)
+        : result;
+  }
+
+  private @AllowNIL IExpr groupings(IAST ast, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
     IExpr arg2 = ast.arg2();
-    IExpr defaultHead = ast.isAST3() ? ast.arg3() : S.List;
     List<Arity> arities = new ArrayList<>();
     if (arg2.isList()) {
       for (IExpr spec : (IAST) arg2) {
-        if (!addArity(spec, defaultHead, arities)) {
+        if (!addArity(spec, S.List, arities)) {
           // Invalid list of arity specifications `1`.
           return Errors.printMessage(S.Groupings, "arities", F.List(arg2), engine);
         }
       }
-    } else if (!addArity(arg2, defaultHead, arities)) {
+    } else if (!addArity(arg2, S.List, arities)) {
       if (!arg2.isNumber() && !arg2.isRuleAST()) {
         return F.NIL;
       }

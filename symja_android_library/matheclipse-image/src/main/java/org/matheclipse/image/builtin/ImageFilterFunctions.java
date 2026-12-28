@@ -1947,23 +1947,27 @@ public class ImageFilterFunctions {
 
   /**
    * <code>Threshold(image, d)</code> and <code>Threshold(data, d)</code>: every sample whose
-   * absolute value is below <code>d</code> becomes <code>0</code>, the others are kept;
-   * <code>Threshold(x, {"Hard", d})</code> is the same and <code>Threshold(x, {"Soft", d})</code>
-   * also moves the kept samples by <code>d</code> towards <code>0</code>. A list keeps its exact
-   * numbers.
+   * absolute value is at most <code>d</code> becomes <code>0</code>, the others are kept.
+   * <code>Threshold(x, {"method", d, p})</code> names the method, see {@link ThresholdMethod}. A
+   * list keeps its exact numbers.
    */
   private static class Threshold extends AbstractEvaluator {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr spec = ast.arg2();
-      boolean soft = false;
-      if (spec.isList2() && spec.first().isString()) {
-        String type = spec.first().toString();
-        if (type.equals("Soft")) {
-          soft = true;
-        } else if (!type.equals("Hard")) {
+      ThresholdMethod method = ThresholdMethod.HARD;
+      double parameter = 1.0;
+      if (spec.isList() && spec.argSize() >= 2 && spec.first().isString()) {
+        method = ThresholdMethod.of(spec.first().toString());
+        if (method == null || spec.argSize() > (method.hasParameter ? 3 : 2)) {
           return F.NIL;
+        }
+        if (spec.argSize() == 3) {
+          parameter = ((IAST) spec).arg3().evalfNaN();
+          if (!(parameter > 0.0)) {
+            return F.NIL;
+          }
         }
         spec = spec.second();
       }
@@ -1971,7 +1975,6 @@ public class ImageFilterFunctions {
       if (Double.isNaN(delta) || delta < 0.0) {
         return F.NIL;
       }
-      final boolean softThreshold = soft;
       if (ast.arg1() instanceof ImageExpr) {
         ImageExpr image = (ImageExpr) ast.arg1();
         double[][][] channels = channels(image, engine);
@@ -1981,26 +1984,26 @@ public class ImageFilterFunctions {
         for (double[][] channel : channels) {
           for (double[] row : channel) {
             for (int x = 0; x < row.length; x++) {
-              row[x] = threshold(row[x], delta, softThreshold);
+              row[x] = method.apply(row[x], delta, parameter);
             }
           }
         }
         return toImage(channels, image.getOptions(), image.sampleType());
       }
       if (ast.arg1().isList()) {
-        return thresholdList(ast.arg1(), spec, delta, softThreshold, engine);
+        return thresholdList(ast.arg1(), spec, delta, method, parameter, engine);
       }
       return F.NIL;
     }
 
     /** The thresholded nested list of real numbers, or <code>F.NIL</code>. */
-    private static IExpr thresholdList(IExpr data, IExpr d, double delta, boolean soft,
-        EvalEngine engine) {
+    private static IExpr thresholdList(IExpr data, IExpr d, double delta, ThresholdMethod method,
+        double parameter, EvalEngine engine) {
       if (data.isList()) {
         IAST list = (IAST) data;
         IASTAppendable result = F.ListAlloc(list.argSize());
         for (IExpr element : list) {
-          IExpr value = thresholdList(element, d, delta, soft, engine);
+          IExpr value = thresholdList(element, d, delta, method, parameter, engine);
           if (value.isNIL()) {
             return F.NIL;
           }
@@ -2011,17 +2014,17 @@ public class ImageFilterFunctions {
       if (!data.isReal()) {
         return F.NIL;
       }
-      if (Math.abs(data.evalf()) < delta) {
-        return data.isExactNumber() ? F.C0 : F.CD0;
+      if (!data.isExactNumber()
+          && (method == ThresholdMethod.HARD || method == ThresholdMethod.SOFT)) {
+        // keeps the digits of a number with more than machine precision
+        if (Math.abs(data.evalf()) <= delta) {
+          return F.CD0;
+        }
+        return method == ThresholdMethod.SOFT
+            ? engine.evaluate(F.Subtract(data, F.Times(F.Sign(data), d)))
+            : data;
       }
-      return soft ? engine.evaluate(F.Subtract(data, F.Times(F.Sign(data), d))) : data;
-    }
-
-    private static double threshold(double value, double delta, boolean soft) {
-      if (Math.abs(value) < delta) {
-        return 0.0;
-      }
-      return soft ? value - Math.signum(value) * delta : value;
+      return F.num(method.apply(data.evalf(), delta, parameter));
     }
 
     @Override
@@ -2032,6 +2035,62 @@ public class ImageFilterFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_2;
+    }
+  }
+
+  /** The ways to shrink a sample <code>x</code> with the threshold <code>d</code>. */
+  private enum ThresholdMethod {
+    /** <code>x</code> above the threshold. */
+    HARD("Hard", false),
+    /** <code>Sign(x)*(Abs(x)-d)</code> above the threshold. */
+    SOFT("Soft", false),
+    /** A line from <code>0</code> at <code>d</code> to <code>x</code> at <code>(1+p)*d</code>. */
+    FIRM("Firm", true),
+    /** <code>x-d^2/x</code> above the threshold. */
+    PIECEWISE_GARROTE("PiecewiseGarrote", false),
+    /** <code>x^(2*p+1)/(x^(2*p)+d^(2*p))</code> for every sample. */
+    SMOOTH_GARROTE("SmoothGarrote", true),
+    /** <code>Sign(x)*Sqrt(x^2-d^2)</code> above the threshold. */
+    HYPERBOLA("Hyperbola", false);
+
+    final String title;
+    final boolean hasParameter;
+
+    ThresholdMethod(String title, boolean hasParameter) {
+      this.title = title;
+      this.hasParameter = hasParameter;
+    }
+
+    /** The method with this name, or <code>null</code>. */
+    static ThresholdMethod of(String title) {
+      for (ThresholdMethod method : values()) {
+        if (method.title.equals(title)) {
+          return method;
+        }
+      }
+      return null;
+    }
+
+    double apply(double x, double d, double p) {
+      final double size = Math.abs(x);
+      if (this == SMOOTH_GARROTE) {
+        return x == 0.0 ? 0.0 : x / (1.0 + Math.pow(d / size, 2.0 * p));
+      }
+      if (size <= d) {
+        return 0.0;
+      }
+      switch (this) {
+        case SOFT:
+          return x - Math.signum(x) * d;
+        case FIRM:
+          return size >= (1.0 + p) * d ? x : Math.signum(x) * (size - d) * (1.0 + p) / p;
+        case PIECEWISE_GARROTE:
+          return x - d * d / x;
+        case HYPERBOLA:
+          return Math.signum(x) * Math.sqrt((size - d) * (size + d));
+        default:
+          return x;
+      }
     }
   }
 

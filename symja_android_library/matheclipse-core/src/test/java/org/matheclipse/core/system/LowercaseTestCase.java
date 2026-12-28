@@ -39178,7 +39178,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Rationalize(Pi, .01)", //
         "22/7");
     check("Rationalize(Pi, .001)", //
-        "333/106");
+        "201/64");
   }
 
   @Test
@@ -44028,9 +44028,8 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testTakeSmallest() {
-    // print message
     check("TakeSmallest({1, 3, 5, None, Indeterminate, Missing(),a,b}, 2)", //
-        "TakeSmallest({1,3,5,None,Indeterminate,Missing(),a,b},2)");
+        "{1,3}");
     check("TakeSmallest(Prime(Range(10)), 3)", //
         "{2,3,5}");
     check("TakeSmallest({1, 3, 5, None, Indeterminate, Missing()}, 2)", //

@@ -120,7 +120,7 @@ $min = 0; $max = 10^4; Union@ Flatten@ Table( n^expo, {expo, Prime@ Range@ Prime
 4.0 ^ (1/3)	Power(4.0, 1/3)
 42	42
 5 - 3	Plus(5, Times(-1, 3))
-;; // FullForm	!syntax@5: Operator: // is no prefix operator.
+;; // FullForm	FullForm(Span(1, All))
 ;;3 // FullForm	FullForm(Span(1, 3))
 <|1 -> a, 3 -> b|>[[Key(3)]]	Part(Association(List(Rule(1, a), Rule(3, b))), Times(Key, 3))
 <|a -> x, b -> y, <|a -> z, d -> t|>|>	Association(List(Rule(a, x), Rule(b, y), Association(List(Rule(a, z), Rule(d, t)))))

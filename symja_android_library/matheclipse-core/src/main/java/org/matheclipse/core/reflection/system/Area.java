@@ -52,6 +52,10 @@ public class Area extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     IExpr arg1 = RegionPrimitives.normalizedRegion(ast.arg1());
+    final IExpr degenerate = RegionPrimitives.degenerateMeasure(arg1);
+    if (degenerate != null) {
+      return degenerate;
+    }
     if (MeshFunctions.isMeshRegion(arg1) && MeshFunctions.embeddingDimension((IAST) arg1) == 2) {
       return MeshFunctions.area2D((IAST) arg1, engine);
     }

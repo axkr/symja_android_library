@@ -37,8 +37,33 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
   public IrreduciblePolynomialQ() {}
 
 
+  /**
+   * The expression with a variable for each function call like <code>Sin(x)</code>, which isn't a
+   * number.
+   *
+   * @return {@link F#NIL} if there is no such call or if a part of the expression is a statement, a
+   *         rule or an association, which has no place in a polynomial
+   */
+  private static @AllowNIL IExpr kernelsToVariables(IExpr poly) {
+    final Map<IExpr, IExpr> dummies = new HashMap<>();
+    final boolean[] isStatement = {false};
+    final IExpr inKernels = F.subst(poly, x -> {
+      if (!x.isAST() || x.isPlus() || x.isTimes() || x.isPower() || x.isList()
+          || x.isNumericFunction(true)) {
+        return F.NIL;
+      }
+      if (x.isRuleAST() || x.isAssociation() || x.head().isComparatorFunctionSymbol()
+          || x.head().isBooleanFormulaSymbol() || x.head().isPredicateFunctionSymbol()) {
+        isStatement[0] = true;
+        return F.NIL;
+      }
+      return dummies.computeIfAbsent(x, k -> F.Dummy("kernel" + dummies.size()));
+    });
+    return dummies.isEmpty() || isStatement[0] ? F.NIL : inKernels;
+  }
+
   @Override
-  public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
+  public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
     IExpr poly = ast.arg1();
     if (options[2].isInteger() && JASModular.isModpMessage(S.IrreduciblePolynomialQ, options[2])) {
@@ -58,7 +83,13 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
     // Check if the given expression is structurally a polynomial
     IExpr isPoly = engine.evaluate(F.PolynomialQ(poly, variables));
     if (!isPoly.isTrue()) {
-      return S.False;
+      final IExpr inKernels = kernelsToVariables(poly);
+      if (inKernels.isPresent() && engine.evalTrue(
+          F.PolynomialQ(inKernels, new VariablesSet(inKernels).getVarList()))) {
+        return ast.setAtCopy(1, inKernels);
+      }
+      // `1` is not a polynomial.
+      return Errors.printMessage(S.IrreduciblePolynomialQ, "poly", F.List(poly), engine);
     }
 
     // Resolve the Extension option (None / Automatic / All / explicit list / single algebraic

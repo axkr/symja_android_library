@@ -1571,6 +1571,9 @@ public class BesselFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr n = ast.arg1();
       IExpr z = ast.arg2();
+      if (n.isInteger() && n.isZero()) {
+        return F.Sinc(z);
+      }
       if (z.isZero()) {
         // SphericalBesselJ(n,z) behaves like z^n for z -> 0
         if (n.isZero()) {

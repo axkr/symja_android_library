@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.EvalEngine;
@@ -120,10 +122,55 @@ public class Decompose extends AbstractFunctionOptionEvaluator {
       // Fallback below on conversion exceptions
     }
 
+    final IExpr powers = powerOfVariable(expandedPoly, x, engine);
+    if (powers.isPresent()) {
+      return powers;
+    }
+
     // Fallback: return the explicitly expanded original polynomial as a single-element list.
     IASTAppendable result = F.ListAlloc(1);
     result.append(expandedPoly);
     return result;
+  }
+
+  /**
+   * <code>{g(x), x^k}</code> for a polynomial <code>g(x^k)</code> with parameters in its
+   * coefficients, where <code>k</code> is the greatest common divisor of the exponents.
+   */
+  private static @AllowNIL IExpr powerOfVariable(IExpr polynomial, IExpr x, EvalEngine engine) {
+    if (!x.isVariable() || !polynomial.isPolynomial(x)) {
+      return F.NIL;
+    }
+    // the coefficients of the exponents which occur; an exponent can be very large
+    final Map<IInteger, IASTAppendable> coefficients = new TreeMap<>();
+    for (IExpr term : polynomial.isPlus() ? (IAST) polynomial : F.Plus(polynomial)) {
+      IInteger exponent = F.C0;
+      final IASTAppendable coefficient = F.TimesAlloc(4);
+      for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
+        if (factor.isFree(x)) {
+          coefficient.append(factor);
+        } else if (factor.equals(x)) {
+          exponent = exponent.add(F.C1);
+        } else if (factor.isPower() && factor.base().equals(x) && factor.exponent().isInteger()) {
+          exponent = exponent.add((IInteger) factor.exponent());
+        } else {
+          return F.NIL;
+        }
+      }
+      coefficients.computeIfAbsent(exponent, key -> F.PlusAlloc(2)).append(coefficient);
+    }
+    IInteger gcd = F.C0;
+    for (IInteger exponent : coefficients.keySet()) {
+      gcd = gcd.gcd(exponent);
+    }
+    if (gcd.isZero() || gcd.isOne() || coefficients.size() < 2) {
+      return F.NIL;
+    }
+    final IASTAppendable outer = F.PlusAlloc(coefficients.size());
+    for (Map.Entry<IInteger, IASTAppendable> entry : coefficients.entrySet()) {
+      outer.append(F.Times(entry.getValue(), F.Power(x, entry.getKey().div(gcd))));
+    }
+    return F.list(engine.evaluate(outer), F.Power(x, gcd));
   }
 
   /**

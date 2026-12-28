@@ -1169,7 +1169,16 @@ public class StatisticsDerivedDistributions {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr q, EvalEngine engine) {
-      return F.NIL;
+      if (q.isNIL() || q.isList() || !dist.isAST2() || !dist.arg1().isList2()
+          || !dist.arg1().first().isRealResult() && !dist.arg1().first().isDirectedInfinity()
+          || !dist.arg1().second().isRealResult() && !dist.arg1().second().isDirectedInfinity()) {
+        return F.NIL;
+      }
+      // the quantile of the inner distribution moved into the censoring interval
+      final IExpr inner = engine.evaluate(F.InverseCDF(dist.arg2(), q));
+      return inner.isNumericFunction(true) || inner.isDirectedInfinity()
+          ? F.Clip(inner, dist.arg1())
+          : F.NIL;
     }
 
     @Override
@@ -1190,7 +1199,7 @@ public class StatisticsDerivedDistributions {
 
     @Override
     public @AllowNIL IExpr median(IAST dist) {
-      return F.NIL;
+      return inverseCDF(dist, F.C1D2, EvalEngine.get());
     }
 
     @Override
@@ -1463,12 +1472,79 @@ public class StatisticsDerivedDistributions {
       return S.CDF.ofNIL(engine, distribution, bound);
     }
 
+    /** Whether a truncation of a normal distribution begins above the mean. */
+    private static boolean isNormalTail(IExpr distribution, IExpr min, EvalEngine engine) {
+      return distribution.isAST(S.NormalDistribution, 3)
+          && engine.evalTrue(F.Greater(min, distribution.first()));
+    }
+
+    /** The probability above <code>x</code>. */
+    private static IExpr normalSurvival(IExpr normal, IExpr x) {
+      return F.Times(F.C1D2, F.Erfc(F.Divide(F.Subtract(x, normal.first()),
+          F.Times(F.CSqrt2, normal.second()))));
+    }
+
+    /**
+     * The probability <code>CDF(dist,x) - CDF(dist,min)</code> between <code>min</code> and
+     * <code>x &gt;= min</code>, or {@link F#NIL}.
+     */
+    private static @AllowNIL IExpr probabilityUpTo(IExpr distribution, IExpr min, IExpr x,
+        EvalEngine engine) {
+      if (x.isNIL()) {
+        return F.NIL;
+      }
+      if (isNormalTail(distribution, min, engine)) {
+        // the difference of two values next to 1 has no digits left far above the mean
+        return F.Subtract(normalSurvival(distribution, min), normalSurvival(distribution, x));
+      }
+      final IExpr lower = cdfAt(distribution, min, false, engine);
+      final IExpr cumulative = S.CDF.ofNIL(engine, distribution, x);
+      return lower.isNIL() || cumulative.isNIL() ? F.NIL : F.Subtract(cumulative, lower);
+    }
+
+    /**
+     * The value of a normal distribution with the probability <code>p</code> between
+     * <code>min</code> and it, for a <code>min</code> above the mean.
+     */
+    private static IExpr normalTailQuantile(IExpr normal, IExpr min, IExpr p) {
+      final IExpr above = F.Subtract(normalSurvival(normal, min), p);
+      return F.Plus(normal.first(),
+          F.Times(F.CSqrt2, normal.second(), F.InverseErfc(F.Times(F.C2, above))));
+    }
+
+    /**
+     * The raw moment <code>m(n)</code> of a truncated normal distribution with the density
+     * <code>f</code> of the normal one and the mass <code>z</code>: <code>m(n) == mu*m(n-1) +
+     * (n-1)*s^2*m(n-2) + s^2*(min^(n-1)*f(min)-max^(n-1)*f(max))/z</code>.
+     */
+    private static IExpr normalMoment(IExpr normal, IExpr min, IExpr max, IExpr z, int n,
+        EvalEngine engine) {
+      if (n == 0) {
+        return F.C1;
+      }
+      final IExpr variance = F.Sqr(normal.second());
+      final IExpr atMin = F.Times(F.Power(min, F.ZZ(n - 1)), F.PDF(normal, min));
+      final IExpr atMax =
+          max.isInfinity() ? F.C0 : F.Times(F.Power(max, F.ZZ(n - 1)), F.PDF(normal, max));
+      return engine.evaluate(F.Plus(
+          F.Times(normal.first(), normalMoment(normal, min, max, z, n - 1, engine)),
+          n == 1 ? F.C0
+              : F.Times(F.ZZ(n - 1), variance,
+                  normalMoment(normal, min, max, z, n - 2, engine)),
+          F.Divide(F.Times(variance, F.Subtract(atMin, atMax)), z)));
+    }
+
     /**
      * @return the probability mass <code>CDF(dist,max) - CDF(dist,min)</code> which the truncation
      *         renormalizes by, or {@link F#NIL}
      */
     private static @AllowNIL IExpr normalization(IExpr distribution, IExpr min, IExpr max,
         EvalEngine engine) {
+      if (isNormalTail(distribution, min, engine)) {
+        // the difference of two values next to 1 has no digits left far above the mean
+        return engine.evaluate(F.Subtract(normalSurvival(distribution, min),
+            max.isInfinity() ? F.C0 : normalSurvival(distribution, max)));
+      }
       IExpr lower = cdfAt(distribution, min, false, engine);
       IExpr upper = cdfAt(distribution, max, true, engine);
       if (lower.isNIL() || upper.isNIL()) {
@@ -1625,17 +1701,15 @@ public class StatisticsDerivedDistributions {
         // Piecewise({{1, k > max}, {(CDF(dist,k)-below)/z, min < k <= max}}, 0)
         return F.Piecewise(F.list(F.list(F.C1, F.Greater(k, window.max)), inside), F.C0);
       }
-      IExpr lower = cdfAt(parts[2], parts[0], false, engine);
       IExpr z = normalization(parts[2], parts[0], parts[1], engine);
-      IExpr cumulative = S.CDF.ofNIL(engine, parts[2], k);
-      if (lower.isNIL() || z.isNIL() || cumulative.isNIL()) {
+      IExpr upToK = probabilityUpTo(parts[2], parts[0], k, engine);
+      if (z.isNIL() || upToK.isNIL()) {
         return F.NIL;
       }
       // Piecewise({{0, k < min}, {(CDF(dist,k)-CDF(dist,min))/z, min <= k < max}}, 1)
       return F.Piecewise(F.list(//
           F.list(F.C0, F.Less(k, parts[0])), //
-          F.list(F.Divide(F.Subtract(cumulative, lower), z),
-              F.And(F.LessEqual(parts[0], k), F.Less(k, parts[1])))), //
+          F.list(F.Divide(upToK, z), F.And(F.LessEqual(parts[0], k), F.Less(k, parts[1])))), //
           F.C1);
     }
 
@@ -1656,6 +1730,9 @@ public class StatisticsDerivedDistributions {
       if (lower.isNIL() || z.isNIL()) {
         return F.NIL;
       }
+      if (isNormalTail(parts[2], parts[0], engine)) {
+        return engine.evaluate(normalTailQuantile(parts[2], parts[0], F.Times(k, z)));
+      }
       // InverseCDF(dist, CDF(dist,min) + k*z)
       return S.InverseCDF.ofNIL(engine, parts[2], F.Plus(lower, F.Times(k, z)));
     }
@@ -1675,6 +1752,9 @@ public class StatisticsDerivedDistributions {
       IExpr z = normalization(parts[2], parts[0], parts[1], engine);
       if (density.isNIL() || z.isNIL() || z.isZero()) {
         return F.NIL;
+      }
+      if (n <= 8 && isNormalTail(parts[2], parts[0], engine)) {
+        return normalMoment(parts[2], parts[0], parts[1], z, n, engine);
       }
       IExpr integral = engine.evaluate(F.Integrate(F.Times(F.Power(x, F.ZZ(n)), density),
           F.list(x, parts[0], parts[1])));
@@ -1771,11 +1851,14 @@ public class StatisticsDerivedDistributions {
       if (!Double.isFinite(lowerDouble) || !Double.isFinite(zDouble) || zDouble <= 0.0) {
         return F.NIL;
       }
+      final boolean normalTail = isNormalTail(parts[2], parts[0], engine);
       IASTAppendable result = F.ListAlloc(size);
       for (int i = 0; i < size; i++) {
         // inverse transform sampling on the truncated probability window
-        IExpr probability = F.num(lowerDouble + random.nextDouble() * zDouble);
-        IExpr variate = engine.evalN(S.InverseCDF.ofNIL(engine, parts[2], probability));
+        final double p = random.nextDouble() * zDouble;
+        IExpr variate = engine.evalN(normalTail //
+            ? normalTailQuantile(parts[2], parts[0], F.num(p))
+            : S.InverseCDF.ofNIL(engine, parts[2], F.num(lowerDouble + p)));
         if (!variate.isReal()) {
           return F.NIL;
         }
@@ -1941,6 +2024,11 @@ public class StatisticsDerivedDistributions {
 
       /** The probability <code>before + weight*(CDF(dist, x) - below)/mass</code>, or NIL. */
       @AllowNIL IExpr cumulative(IExpr x, EvalEngine engine) {
+        if (TruncatedDistribution.isNormalTail(dist, min, engine)) {
+          final IExpr upToX = TruncatedDistribution.probabilityUpTo(dist, min, x, engine);
+          return upToX.isNIL() ? F.NIL
+              : F.Plus(before, F.Times(weight, F.Divide(upToX, mass)));
+        }
         IExpr cumulative = S.CDF.ofNIL(engine, dist, x);
         if (cumulative.isNIL()) {
           return F.NIL;
@@ -1954,6 +2042,10 @@ public class StatisticsDerivedDistributions {
        * probability <code>before &lt; q &lt;= before + weight</code>, or NIL.
        */
       @AllowNIL IExpr quantile(IExpr q, EvalEngine engine) {
+        if (TruncatedDistribution.isNormalTail(dist, min, engine)) {
+          return engine.evaluate(TruncatedDistribution.normalTailQuantile(dist, min,
+              F.Times(F.Subtract(q, before), F.Divide(mass, weight))));
+        }
         IExpr quantile = S.InverseCDF.ofNIL(engine, dist,
             F.Plus(below, F.Times(F.Subtract(q, before), F.Divide(mass, weight))));
         if (quantile.isAST(S.ConditionalExpression, 3)) {

@@ -1474,7 +1474,7 @@ public final class Programming {
       }
       while (true) {
         try {
-          if (!engine.evalTrue(test)) {
+          if (!loopTest(test, S.For, engine)) {
             return S.Null;
           }
           if (ast.size() == 5) {
@@ -4196,6 +4196,23 @@ public final class Programming {
   }
 
   /**
+   * The test of a loop. A <code>Break()</code> or <code>Continue()</code> evaluated by the test
+   * is no <code>True</code>, so that the loop ends.
+   */
+  private static boolean loopTest(IExpr test, IExpr loop, EvalEngine engine) {
+    try {
+      return engine.evalTrue(test);
+    } catch (final BreakException e) {
+      if (!e.isFor(loop)) {
+        throw e;
+      }
+      return false;
+    } catch (final ContinueException e) {
+      return false;
+    }
+  }
+
+  /**
    * The loop of <code>While(test, body)</code> and <code>Until(test, body)</code>.
    *
    * @param testAfterBody <code>true</code> for <code>Until</code>: the body is evaluated first and
@@ -4212,8 +4229,11 @@ public final class Programming {
     final IExpr test = ast.arg1();
     final IExpr body = ast.isAST2() ? ast.arg2() : F.NIL;
     long iterationCounter = 0;
-    while (testAfterBody || engine.evalTrue(test)) {
+    while (true) {
       try {
+        if (!testAfterBody && !loopTest(test, ast.head(), engine)) {
+          return S.Null;
+        }
         engine.evaluateNIL(body);
       } catch (final BreakException e) {
         if (!e.isFor(ast.head())) {
@@ -4233,7 +4253,6 @@ public final class Programming {
         IterationLimitExceeded.throwIt(iterationCounter, ast);
       }
     }
-    return S.Null;
   }
 
   /**

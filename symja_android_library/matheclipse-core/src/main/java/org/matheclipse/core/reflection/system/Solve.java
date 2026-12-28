@@ -597,6 +597,11 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         if (decomposed.argSize() <= 1) {
           return F.NIL;
         }
+        final IExpr coefficients = engine.evaluate(F.CoefficientList(decomposed.arg1(), x));
+        if (!coefficients.isList() || !((IAST) coefficients).forAll(c -> c.isRational())) {
+          // with parameters the roots of the whole equation have the simpler form
+          return F.NIL;
+        }
 
         // 2. Initialize target roots for the outermost polynomial (starts with f(x) = 0)
         IASTAppendable roots = F.ListAlloc(1);
@@ -730,7 +735,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       for (int k = 1; k < listOfRules.size(); k++) {
         if (currEquation[0] >= analyzerList.size()) {
           resultList.append(F.list(listOfRules.getAST(k)));
-          if (maximumNumberOfResults > 0 && maximumNumberOfResults <= resultList.size()) {
+          if (maximumNumberOfResults > 0 && maximumNumberOfResults <= resultList.argSize()) {
             return resultList;
           }
           evaled = true;
@@ -754,7 +759,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
                   // the solution: Solve({a+b==2, a+b==2}, a) is {{a->2-b}}. There is no sub-result
                   // to attach it to, and it used to be dropped for that reason.
                   resultList.append(F.list(substitutionRule));
-                  if (maximumNumberOfResults > 0 && maximumNumberOfResults <= resultList.size()) {
+                  if (maximumNumberOfResults > 0
+                      && maximumNumberOfResults <= resultList.argSize()) {
                     return resultList;
                   }
                   continue;
@@ -775,7 +781,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
                     vector.clear();
                     resultList.appendArgs(linearSolutions);
                     if (maximumNumberOfResults > 0
-                        && maximumNumberOfResults <= resultList.size()) {
+                        && maximumNumberOfResults <= resultList.argSize()) {
                       return resultList;
                     }
                   }
@@ -845,12 +851,12 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           }
           list.append(1, kListOfSolveRules);
           resultList.append(list);
-          if (maximumNumberOfResults > 0 && maximumNumberOfResults <= resultList.size()) {
+          if (maximumNumberOfResults > 0 && maximumNumberOfResults <= resultList.argSize()) {
             return resultList;
           }
         } else {
           resultList.append(expr);
-          if (maximumNumberOfResults > 0 && maximumNumberOfResults <= resultList.size()) {
+          if (maximumNumberOfResults > 0 && maximumNumberOfResults <= resultList.argSize()) {
             return resultList;
           }
         }
@@ -3075,7 +3081,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       IASTMutable[] lists = SolveUtils.filterSolveLists((IAST) temp, list, isNumeric);
       if (lists[2].isPresent() && intervalDataMap.isEmpty()) {
         if (!lists[2].isEmptyList()) {
-          return lists[2];
+          // the rules of one solution
+          return F.list(lists[2]);
         }
       } else {
         if (lists[1].argSize() > 0 || !intervalDataMap.isEmpty()) {
@@ -3860,9 +3867,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             IASTAppendable remainingInequations = F.ListAlloc(inequationsList.argSize());
             IASTAppendable nonAlgebraic = F.ListAlloc();
             final IAST solveVariables = variables;
+            // the families of a trigonometric equation leave out the points of x != c themselves
+            final boolean isComplex = domain == S.Complexes
+                && termsEqualZeroList.isFree(x -> x.isTrigFunction(), false);
             for (IExpr inequation : inequationsList) {
-              if (inequation.isAST() && !((IAST) inequation).forAll(side -> side.isBuiltInSymbol()
-                  || solveVariables.forAll(v -> isAlgebraicOccurrence(side, v)))) {
+              if (inequation.isAST() && (!((IAST) inequation).forAll(side -> side.isBuiltInSymbol()
+                  || solveVariables.forAll(v -> isAlgebraicOccurrence(side, v)))
+                  || isComplex
+                      && isInequationOfComplexVariable(inequation, lists[1], solveVariables))) {
                 nonAlgebraic.append(inequation);
               } else {
                 remainingInequations.append(inequation);
@@ -8429,6 +8441,19 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     if (ast.argSize() < 2 || argSize == 1) {
       return evaluateSolve(ast, argSize, options, engine, originalAST);
     }
+    if (argSize <= 3 && isRestrictingParameters(ast.arg1(), ast.arg2())) {
+      final IExpr modulus = SolveOptions.of(SolveOptions.SOLVE_KEYS, options).modulus();
+      final boolean hasOrdering = !ast.arg1().isFree(x -> SolveConditions.isOrdering(x), true);
+      if (!modulus.isZero() && (hasOrdering || !modulus.isInteger() || modulus.isNegative())) {
+        return evaluateSolve(ast, argSize, options, engine, originalAST);
+      }
+      if (hasOrdering || !modulus.isZero()) {
+        // When parameter values satisfy the condition `1`, the solution set contains a
+        // full-dimensional component; use Reduce for complete solution information.
+        Errors.printMessage(S.Solve, "fdimc", F.list(ast.arg1()), engine);
+      }
+      return F.CEmptyList;
+    }
     if (argSize >= 3 && (ast.arg2().isVariable() || ast.arg2().isNonEmptyList()
         && ((IAST) ast.arg2()).forAll(v -> v.isVariable()))) {
       final IExpr sign = signOfDomain(ast.arg3(), ast.arg2());
@@ -8444,6 +8469,12 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       final IExpr absolute = solveInAbs(ast, options, originalAST, engine);
       if (absolute.isPresent()) {
         return absolute;
+      }
+      if (argSize == 2) {
+        final IExpr radicand = radicandEquation(ast.arg1(), ast.arg2(), engine);
+        if (radicand.isPresent()) {
+          return engine.evaluate(originalAST.setAtCopy(1, radicand));
+        }
       }
     }
     if (!ast.arg1().isFree(Solve::isSeriesEquation, true)) {
@@ -8461,8 +8492,77 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         return factors;
       }
     }
-    return DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
-        () -> evaluateSolve(ast, argSize, options, engine, originalAST));
+    return withSignedRoots(DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
+        () -> evaluateSolve(ast, argSize, options, engine, originalAST)), engine);
+  }
+
+  /**
+   * The solutions <code>-Sqrt(a^2)</code> and <code>Sqrt(a^2)</code> of <code>x</code> as
+   * <code>-a</code> and <code>a</code>: they are the same two values for each <code>a</code>.
+   */
+  private static IExpr withSignedRoots(IExpr solutions, EvalEngine engine) {
+    if (!solutions.isList2() || !((IAST) solutions).forAll(x -> x.isList1() && x.first().isRule())
+        || !solutions.first().first().first().equals(solutions.second().first().first())) {
+      return solutions;
+    }
+    final IExpr low = solutions.first().first().second();
+    final IExpr high = solutions.second().first().second();
+    final IExpr[] root = new IExpr[1];
+    low.has(x -> {
+      if (root[0] == null && x.isSqrt() && x.base().isPower()
+          && x.base().exponent().isNumEqualInteger(F.C2) && !x.isNumericFunction(true)) {
+        root[0] = x;
+      }
+      return root[0] != null;
+    }, true);
+    if (root[0] == null
+        || !engine.evaluate(F.subst(low, root[0], F.Negate(root[0]))).equals(high)) {
+      return solutions;
+    }
+    return engine.evaluate(F.subst(solutions, root[0], root[0].base().base()));
+  }
+
+  /**
+   * Whether the system consists of equations and inequalities between parameters only, like
+   * <code>a==b</code> or <code>a&gt;0</code> for the variable <code>x</code>: there is no solution
+   * for general values of the parameters.
+   */
+  private static boolean isRestrictingParameters(IExpr system, IExpr variables) {
+    if (system.isAnd() || system.isNonEmptyList()) {
+      return ((IAST) system).forAll(x -> isRestrictingParameters(x, variables));
+    }
+    if (!system.isAST(S.Equal) && !SolveConditions.isOrdering(system)
+        || !variables.isSymbol() && !variables.isNonEmptyList()) {
+      return false;
+    }
+    final IAST list = variables.makeList();
+    return list.forAll(x -> x.isVariable() && !x.isBuiltInSymbol() && system.isFree(x, true))
+        && !new VariablesSet(system).isEmpty();
+  }
+
+  /**
+   * <code>p==b^2</code> for <code>Sqrt(p)==b</code> with a parameter <code>b</code> and a quadratic
+   * polynomial <code>p</code> of <code>x</code> with a linear term, for general values of the
+   * parameters.
+   */
+  private static @AllowNIL IExpr radicandEquation(IExpr equation, IExpr x,
+      EvalEngine engine) {
+    if (equation.isList1()) {
+      equation = equation.first();
+    }
+    if (!equation.isAST(S.Equal, 3) || !x.isVariable()) {
+      return F.NIL;
+    }
+    final boolean isLeft = equation.first().isSqrt();
+    final IExpr root = isLeft ? equation.first() : equation.second();
+    final IExpr value = isLeft ? equation.second() : equation.first();
+    if (!root.isSqrt() || !value.isFree(x, true) || value.isNumericFunction(true)
+        || !root.base().isPolynomial(F.list(x)) || root.base().isPolynomialOfMaxDegree(x, 1)
+        || !root.base().isPolynomialOfMaxDegree(x, 2)
+        || engine.evaluate(F.Coefficient(root.base(), x)).isZero()) {
+      return F.NIL;
+    }
+    return F.Equal(root.base(), F.Sqr(value));
   }
 
   /** The condition which <code>domain</code> adds to an integer <code>x</code>. */
@@ -8543,6 +8643,17 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     final int maxRoots =
         SolveOptions.of(SolveOptions.SOLVE_KEYS, options).maxRoots().toIntDefault();
     return maxRoots >= 1 && maxRoots < result.argSize() ? result.subList(1, maxRoots + 1) : result;
+  }
+
+  /**
+   * Whether <code>inequation</code> is <code>u != v</code> and no ordering in
+   * <code>inequations</code> has a variable in common with it, so that these variables needn't be
+   * real.
+   */
+  private static boolean isInequationOfComplexVariable(IExpr inequation, IAST inequations,
+      IAST variables) {
+    return inequation.isAST(S.Unequal) && variables.forAll(v -> inequation.isFree(v, true)
+        || inequations.forAll(x -> x.isAST(S.Unequal) || x.isFree(v, true)));
   }
 
   private static boolean isSeriesEquation(IExpr x) {

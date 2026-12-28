@@ -36,6 +36,10 @@ public class Volume extends AbstractFunctionEvaluator {
           chart ? ast.last() : F.NIL, engine);
     }
     IExpr arg1 = RegionPrimitives.normalizedRegion(ast.arg1());
+    final IExpr degenerate = RegionPrimitives.degenerateMeasure(arg1);
+    if (degenerate != null) {
+      return degenerate;
+    }
     if (MeshFunctions.isMeshRegion(arg1) && MeshFunctions.embeddingDimension((IAST) arg1) == 3) {
       return MeshFunctions.volume3D((IAST) arg1, engine);
     }
@@ -65,6 +69,8 @@ public class Volume extends AbstractFunctionEvaluator {
             return cuboid(reg, engine);
           case ID.Prism:
             return RegionPrimitives.prismVolume(reg, engine);
+          case ID.Pyramid:
+            return RegionPrimitives.pyramidVolume(reg, engine);
           case ID.RegionProduct: {
             final int productDimension = RegionDimension.getRegionDimension(reg);
             return productDimension < 0 ? F.NIL

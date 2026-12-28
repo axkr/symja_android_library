@@ -342,9 +342,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           u0 = engine.evalQuiet(F.Limit(arg, F.Rule(x, x0), F.Rule(S.Direction, dirExpr)));
         }
         ASTSeriesData innerSeries = null;
-        final boolean isSeriesValue = !u0.isSpecialsFree();
-        if (isSeriesValue && n >= 0
-            && !arg.isFree(y -> y.isAST(S.Sum, 3) || y.isAST(S.Product, 3), false)) {
+        final boolean hasSpecials = !u0.isSpecialsFree();
+        final boolean hasSum =
+            !arg.isFree(y -> y.isAST(S.Sum, 3) || y.isAST(S.Product, 3), false);
+        // the value 0 of a sum of powers without a constant term is known without the series
+        final boolean isSeriesValue = hasSpecials || (hasSum && u0.isZero());
+        if (hasSpecials && n >= 0 && hasSum) {
           // the value of an infinite sum of powers of x-x0 is the constant term of its series
           innerSeries = seriesDataRecursive(arg, x, x0, n, direction, engine);
           if (innerSeries != null && innerSeries.minExponent() >= 0
@@ -2442,21 +2445,16 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     // u*Sqrt(u^-2) is 1 or -1 by the sign of Re(u), also for a complex u
     IExpr constant = circular ? F.Times(F.C1D2, S.Pi, m, F.Sqrt(F.Power(m, F.CN2)))
         : F.Times(F.CN1D2, S.Pi, m, F.Sqrt(F.Negate(F.Power(m, F.CN2))));
-    IExpr regular = circular ? F.Negate(F.ArcTan(u)) : F.ArcTanh(u);
-    ASTSeriesData series =
-        seriesDataRecursive(engine.evaluate(regular), x, x0, n, direction, engine);
-    if (series == null) {
-      return null;
-    }
-    series = series.copy();
-    series.setCoeff(0, engine.evaluate(F.Plus(series.coefficient(0), constant)));
+    final ASTSeriesData series = arcTangentOfVanishing(inner, circular, engine);
+    series.setCoeff(0, engine.evaluate(constant));
     return series;
   }
 
   /**
    * The series of <code>Log(g)</code>, <code>ArcTanh(g)</code> and <code>ArcCoth(g)</code> at a
    * point where the argument of a logarithm vanishes: <code>g -&gt; 0</code> for <code>Log</code>,
-   * <code>g -&gt; &plusmn;1</code> for the other two, which are rewritten to their logarithms.
+   * <code>g -&gt; &plusmn;1</code> for the other two, which are rewritten to their logarithms. On a
+   * known side of the point also of <code>Log(g)</code> where <code>g</code> is unbounded.
    *
    * <p>
    * With <code>g = c*w^r*(1+h)</code>, <code>w = x-x0</code> and <code>h -&gt; 0</code> the series
@@ -2473,7 +2471,8 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     }
     final IExpr g = function.arg1();
     IExpr g0 = engine.evalQuiet(F.subst(g, x, x0));
-    if (g0.isIndeterminate() || g0.isDirectedInfinity()) {
+    final boolean unbounded = g0.isIndeterminate() || g0.isDirectedInfinity();
+    if (unbounded && (!isLog || direction == 0 || x0.isDirectedInfinity())) {
       return null;
     }
     if (!isLog) {
@@ -2489,7 +2488,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
       return series;
     }
-    if (!g0.isZero() || g.equals(x)) {
+    if (!unbounded && !g0.isZero() || g.equals(x)) {
       return null;
     }
 
@@ -2505,12 +2504,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       return null;
     }
     int lead = leadingIndex(inner);
-    if (lead == Integer.MAX_VALUE || lead <= 0) {
+    if (lead == Integer.MAX_VALUE || (unbounded ? lead == 0 : lead <= 0)) {
       return null;
     }
     final int den = inner.puiseuxDenominator();
     // the factor 1+h loses lead/den orders of the argument
-    order = n + (lead + den - 1) / den;
+    order = n + Math.max(0, (lead + den - 1) / den);
     inner = seriesDataRecursive(g, x, x0, order, direction, engine);
     if (inner == null || leadingIndex(inner) != lead || inner.puiseuxDenominator() != den) {
       return null;
@@ -2519,24 +2518,18 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     if (!c.isFree(x)) {
       return null;
     }
+    if (unbounded && !c.isPositiveResult() && !isRealSeries(inner)) {
+      // Log(c*(1+h)) with a negative c jumps by 2*Pi*I with the sign of the imaginary part of h
+      return null;
+    }
     final int truncate = inner.truncateOrder() - lead;
-    ASTSeriesData unit = new ASTSeriesData(x, x0, 0, truncate, den);
-    for (int i = 0; i < truncate; i++) {
-      IExpr coefficient = inner.coefficient(i + lead);
-      if (!coefficient.isZero()) {
-        unit.setCoeff(i, engine.evaluate(F.Divide(coefficient, c)));
-      }
+    // h(k), the coefficients of g/(c*w^(lead/den))-1
+    final IExpr[] h = new IExpr[Math.max(truncate, 1)];
+    for (int k = 1; k < truncate; k++) {
+      final IExpr coefficient = inner.coefficient(k + lead);
+      h[k] = coefficient.isZero() ? F.C0 : engine.evaluate(F.Expand(F.Divide(coefficient, c)));
     }
-    ISymbol y = F.Dummy("y");
-    ASTSeriesData outer =
-        seriesDataRecursive(F.Log(y), y, F.C1, Math.max(truncate, 1), direction, engine);
-    if (outer == null) {
-      return null;
-    }
-    ASTSeriesData result = outer.compose(unit);
-    if (result == null) {
-      return null;
-    }
+    final ASTSeriesData result = logarithmOfUnit(h, x, x0, truncate, den, engine);
     IExpr w = x0.isZero() ? x : engine.evaluate(F.Subtract(x, x0));
     IRational r = den == 1 ? F.ZZ(lead) : F.QQ(lead, den).normalize();
     int side = sideOfPoint(w, direction);
@@ -2554,6 +2547,80 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     }
     result.setCoeff(0, engine.evaluate(F.Plus(result.coefficient(0), logOfLeadingTerm)));
     return result;
+  }
+
+  /**
+   * The series of <code>-ArcTan(u)</code> or <code>ArcTanh(u)</code> for a series <code>u</code>
+   * with positive exponents only. The derivative <code>u' == (1+u^2)*ArcTan(u)'</code> gives every
+   * coefficient from those before it:
+   * <code>k*a(k) == k*u(k) - Sum(j*a(j)*q(k-j), {j, 1, k-1})</code> with <code>q == u^2</code>, and
+   * with the other sign of <code>q</code> for <code>ArcTanh</code>.
+   *
+   * @param circular <code>true</code> for <code>-ArcTan(u)</code>
+   */
+  private static ASTSeriesData arcTangentOfVanishing(ASTSeriesData u, boolean circular,
+      EvalEngine engine) {
+    final int truncate = u.truncateOrder();
+    final ASTSeriesData series =
+        new ASTSeriesData(u.expansionVariable, u.expansionPoint, 0, truncate, u.puiseuxDenominator);
+    final IExpr[] square = new IExpr[Math.max(truncate, 1)];
+    final IExpr[] arc = new IExpr[square.length];
+    for (int k = 1; k < truncate; k++) {
+      engine.checkTimeLimit();
+      final IASTAppendable products = F.PlusAlloc(k);
+      final IASTAppendable sum = F.PlusAlloc(k);
+      sum.append(u.coefficient(k));
+      for (int j = 1; j < k; j++) {
+        if (!u.coefficient(j).isZero() && !u.coefficient(k - j).isZero()) {
+          products.append(F.Times(u.coefficient(j), u.coefficient(k - j)));
+        }
+        if (!arc[j].isZero() && !square[k - j].isZero()) {
+          sum.append(F.Times(F.QQ(circular ? -j : j, k), arc[j], square[k - j]));
+        }
+      }
+      square[k] = products.isEmpty() ? F.C0 : engine.evaluate(F.Expand(products));
+      arc[k] = engine.evaluate(F.Expand(sum));
+      if (!arc[k].isZero()) {
+        series.setCoeff(k, circular ? engine.evaluate(F.Expand(F.Negate(arc[k]))) : arc[k]);
+      }
+    }
+    return series;
+  }
+
+  /**
+   * The series of <code>Log(1+h)</code> for <code>h = h(1)*w+h(2)*w^2+...</code>. The derivative
+   * <code>h' == (1+h)*Log(1+h)'</code> gives every coefficient from those before it:
+   * <code>k*l(k) == k*h(k) - Sum(j*l(j)*h(k-j), {j, 1, k-1})</code>.
+   */
+  private static ASTSeriesData logarithmOfUnit(IExpr[] h, IExpr x, IExpr x0, int truncate, int den,
+      EvalEngine engine) {
+    final ASTSeriesData series = new ASTSeriesData(x, x0, 0, truncate, den);
+    final IExpr[] log = new IExpr[h.length];
+    for (int k = 1; k < truncate; k++) {
+      engine.checkTimeLimit();
+      final IASTAppendable sum = F.PlusAlloc(k);
+      sum.append(h[k]);
+      for (int j = 1; j < k; j++) {
+        if (!log[j].isZero() && !h[k - j].isZero()) {
+          sum.append(F.Times(F.QQ(-j, k), log[j], h[k - j]));
+        }
+      }
+      log[k] = engine.evaluate(F.Expand(sum));
+      if (!log[k].isZero()) {
+        series.setCoeff(k, log[k]);
+      }
+    }
+    return series;
+  }
+
+  /** Whether all coefficients of the series are real numbers. */
+  private static boolean isRealSeries(ASTSeriesData series) {
+    for (int i = series.minExponent(); i < series.truncateOrder(); i++) {
+      if (!series.coefficient(i).isRealResult()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

@@ -64,6 +64,11 @@ public final class Comparators {
       }
       return o1.compareTo(o2);
     }
+
+    /** Only the test decides, an element isn't even the same as itself if it isn't true. */
+    public boolean isSame(final IExpr o1, final IExpr o2) {
+      return sameTest.test(o1, o2);
+    }
   }
 
   /**

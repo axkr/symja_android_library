@@ -456,6 +456,9 @@ public class Errors {
       "exact", "Argument `1` is not an exact number.", //
       "exdims", "The dimensions cannot be determined from the position `1`.", //
       "experimental", "Experimental implementation (search in Github issues for identifier `1`).",
+      "fdimc",
+      "When parameter values satisfy the condition `1`, the solution set contains a"
+          + " full-dimensional component; use Reduce for complete solution information.", //
       "fdup", "Duplicate parameter `1` found in `2`.", //
       "fdguess", "Form of start specification `1` supports only one start value for a variable.",
       "fdss", "Search specification `1` should be a list with 1 to 3 elements.", //
@@ -636,6 +639,10 @@ public class Errors {
       "intype", "Interpreter type specification `1` is invalid.", //
       "inumr",
       "The integrand `1` has evaluated to non-numerical values for all sampling points in the region with boundaries `2`.", //
+      "exvar",
+      "The system contains a nonconstant expression `1` independent of variables `2`.", //
+      "rangedims",
+      "The first argument `1` and the third argument `2` should be lists of equal length.", //
       "inv", "The argument `2`  in  `1`  is not a valid parameter.", //
       "nplanar", "`1` is not a planar graph.", //
       "ngen", "The generalized `1` is not implemented.", //
@@ -960,6 +967,7 @@ public class Errors {
       "nresopt", "Value of option `1` -> `2` is not valid; the default value is used.", //
       "nslim", "Limit of summation `1` is not a number.", //
       "nsmet", "The system cannot be solved with the methods available to `1`.", //
+      "mineq", "Cannot use inequalities with option setting `1`.", //
       "nspecnl",
       "Rule specification `1` should be an integer, a List, a pure Boolean function, a String or an Association.", //
       "nsolc", "There are no points that satisfy the constraints.", //

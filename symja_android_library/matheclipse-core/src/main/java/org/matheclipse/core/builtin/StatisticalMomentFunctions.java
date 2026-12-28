@@ -342,6 +342,16 @@ public class StatisticalMomentFunctions {
       if (r.isZero()) {
         return F.C1;
       }
+      if (dist.isAST(S.FrechetDistribution, 3)) {
+        final int n = r.toIntDefault();
+        if (n >= 3 && n <= MAX_MOMENT_ORDER) {
+          return engine.evaluate(StandardizedMoments.frechetCentralMoment((IAST) dist, n));
+        }
+      }
+      if ((dist.isAST(S.ParetoDistribution, 3) || dist.isAST(S.ParetoDistribution, 4))
+          && r.equals(F.C3)) {
+        return engine.evaluate(StandardizedMoments.paretoThirdCentralMoment((IAST) dist));
+      }
       IExpr mean = engine.evaluate(F.Mean(dist));
       if (!mean.isFree(S.Mean)) {
         return F.NIL;

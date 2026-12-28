@@ -1201,154 +1201,100 @@ public class Parser extends Scanner {
     return null;
   }
 
-  private ASTNode parseExpression() {
-    if (fToken == TT_SPAN) {
-      FunctionNode span = fFactory.createFunction(fFactory.createSymbol(IConstantOperators.Span));
-      span.add(fFactory.createInteger(1));
-      getNextToken();
-      if (fToken == TT_SPAN) {
-        span.add(fFactory.createSymbol(IConstantOperators.All));
-        getNextToken();
-        if (fToken == TT_COMMA || fToken == TT_PARTCLOSE || fToken == TT_ARGUMENTS_CLOSE
-            || fToken == TT_PRECEDENCE_CLOSE) {
-          return span;
-        }
-      } else if (fToken == TT_COMMA || fToken == TT_PARTCLOSE || fToken == TT_ARGUMENTS_CLOSE
-          || fToken == TT_PRECEDENCE_CLOSE) {
-        span.add(fFactory.createSymbol(IConstantOperators.All));
-        return span;
-      } else if (fToken == TT_OPERATOR) {
-        InfixOperator infixOperator = determineBinaryOperator();
-        if (infixOperator != null //
-            && infixOperator.getOperatorString().equals(";")) {
-          span.add(fFactory.createSymbol(IConstantOperators.All));
-          getNextToken();
-          ASTNode compoundExpressionNull = parseCompoundExpressionNull(infixOperator, span);
-          if (compoundExpressionNull != null) {
-            return compoundExpressionNull;
-          }
-          while (fToken == TT_NEWLINE) {
-            getNextToken();
-          }
-          return parseInfixOperator(span, infixOperator);
-        }
-      }
-      span.add(parseExpression(parsePrimary(0), SPAN_PRECEDENCE + 1));
-      if (fToken == TT_SPAN) {
-        getNextToken();
-        if (fToken == TT_COMMA || fToken == TT_PARTCLOSE || fToken == TT_ARGUMENTS_CLOSE
-            || fToken == TT_PRECEDENCE_CLOSE) {
-          return span;
-        }
-        span.add(parseExpression(parsePrimary(0), SPAN_PRECEDENCE + 1));
-      }
-      // a looser operator after the span takes it as its left operand: (1 ;; b); d
-      return parseExpression(span, 0);
-    }
-    ASTNode temp = parseExpression(parsePrimary(0), 0);
-
-    if (fToken == TT_SPAN) {
-      // `;;` binds tighter than an operator such as `->`, so in `"sep" -> 2 ;;` the span is the
-      // right-hand side of the rule and not the whole rule. The token turns up only once the
-      // expression is complete, so the expression is walked back down its right edge to the part
-      // the span really applies to.
-      final FunctionNode spanOwner = spanOwner(temp);
-      FunctionNode span = fFactory.createFunction(fFactory.createSymbol(IConstantOperators.Span));
-      span.add(spanOwner == null ? temp : spanOwner.get(spanOwner.size() - 1));
-      getNextToken();
-      if (fToken == TT_SPAN) {
-        span.add(fFactory.createSymbol(IConstantOperators.All));
-        getNextToken();
-        if (fToken == TT_COMMA || fToken == TT_PARTCLOSE || fToken == TT_ARGUMENTS_CLOSE
-            || fToken == TT_PRECEDENCE_CLOSE) {
-          return withSpan(spanOwner, temp, span);
-        } else if (fToken == TT_OPERATOR) {
-          FunctionNode times = fFactory.createAST(new SymbolNode("Times"));
-          times.add(span);
-          span = fFactory.createFunction(fFactory.createSymbol(IConstantOperators.Span));
-          span.add(fFactory.createInteger(1));
-          span.add(fFactory.createSymbol(IConstantOperators.All));
-          times.add(span);
-          return parseExpression(times, 0);
-        }
-      } else if (fToken == TT_COMMA || fToken == TT_PARTCLOSE || fToken == TT_ARGUMENTS_CLOSE
-          || fToken == TT_PRECEDENCE_CLOSE) {
-        span.add(fFactory.createSymbol(IConstantOperators.All));
-        return withSpan(spanOwner, temp, span);
-      } else if (fToken == TT_OPERATOR) {
-        InfixOperator infixOperator = determineBinaryOperator();
-        if (infixOperator != null && //
-            infixOperator.getOperatorString().equals(";")) {
-          span.add(fFactory.createSymbol(IConstantOperators.All));
-          getNextToken();
-          ASTNode compoundExpressionNull = parseCompoundExpressionNull(infixOperator, span);
-          if (compoundExpressionNull != null) {
-            return compoundExpressionNull;
-          }
-          while (fToken == TT_NEWLINE) {
-            getNextToken();
-          }
-          return parseInfixOperator(span, infixOperator);
-        }
-      }
-      if (fToken == TT_NEWLINE || fToken == TT_EOF) {
-        span.add(new SymbolNode("All"));
-        getNextToken();
-      } else {
-        span.add(parseExpression(parsePrimary(0), SPAN_PRECEDENCE + 1));
-      }
-      if (fToken == TT_SPAN) {
-        getNextToken();
-        if (fToken == TT_COMMA || fToken == TT_PARTCLOSE || fToken == TT_ARGUMENTS_CLOSE
-            || fToken == TT_PRECEDENCE_CLOSE) {
-          return withSpan(spanOwner, temp, span);
-        }
-        span.add(parseExpression(parsePrimary(0), SPAN_PRECEDENCE + 1));
-      }
-      // a looser operator after the span takes the whole expression as its left operand:
-      // (a ;; b); d
-      return parseExpression(withSpan(spanOwner, temp, span), 0);
-    }
-    return temp;
+  /** Whether a comma or a closing bracket stands where a further part of a span could begin. */
+  private boolean isSpanEnd() {
+    return fToken == TT_COMMA || fToken == TT_PARTCLOSE || fToken == TT_ARGUMENTS_CLOSE
+        || fToken == TT_PRECEDENCE_CLOSE;
   }
 
   /**
-   * The node whose last argument a trailing <code>;;</code> belongs to, or <code>null</code> when
-   * it belongs to the whole expression.
-   *
-   * <p>
-   * Only an operator that binds looser than a span can own one: <code>a -> b ;;</code> is
-   * <code>a -> (b ;;)</code>, while <code>a * b ;;</code> is <code>(a b) ;;</code>.
+   * Whether the current operator needs a left operand, as in <code>a[[1 ;; /. r]]</code> or
+   * <code>s = 2;; ;</code>. It ends the span, which takes <code>All</code> as its missing part, and
+   * is left to the operator loop.
    */
-  private FunctionNode spanOwner(ASTNode expr) {
-    FunctionNode owner = null;
-    ASTNode current = expr;
-    while (current instanceof FunctionNode) {
-      FunctionNode function = (FunctionNode) current;
-      if (function.size() < 3 || !(function.get(0) instanceof SymbolNode)) {
-        break;
-      }
-      final String head = ((SymbolNode) function.get(0)).getString();
-      Operator operator = fFactory.get(head);
-      // a parse-only operator, like the one of VerticalSeparator, isn't registered under its head
-      final int precedence = operator == null ? OperatorTable.parseOnlyInfixPrecedence(head)
-          : operator instanceof InfixOperator ? operator.getPrecedence() : -1;
-      if (precedence < 0 || precedence >= SPAN_PRECEDENCE) {
-        break;
-      }
-      owner = function;
-      current = function.get(function.size() - 1);
+  private boolean isSpanEndOperator() {
+    if (fToken != TT_OPERATOR) {
+      return false;
     }
-    return owner;
+    final InfixOperator infixOperator = determineBinaryOperator();
+    return infixOperator != null
+        && (infixOperator.isOperator(";") || determinePrefixOperator() == null);
   }
 
-  /** Put the span back where it belongs, and answer the expression it is part of. */
-  private static ASTNode withSpan(FunctionNode spanOwner, ASTNode whole, FunctionNode span) {
-    if (spanOwner == null) {
+  /** Parse a span without a first part: <code>;;3</code> is <code>Span(1, 3)</code>. */
+  private ASTNode parseSpanWithoutFirstPart() {
+    final FunctionNode span =
+        fFactory.createFunction(fFactory.createSymbol(IConstantOperators.Span));
+    span.add(fFactory.createInteger(1));
+    getNextToken();
+    if (fToken == TT_SPAN) {
+      span.add(fFactory.createSymbol(IConstantOperators.All));
+      getNextToken();
+      if (isSpanEnd()) {
+        return span;
+      }
+    } else if (isSpanEnd() || isSpanEndOperator()) {
+      span.add(fFactory.createSymbol(IConstantOperators.All));
       return span;
     }
-    spanOwner.set(spanOwner.size() - 1, span);
-    return whole;
+    return parseSpanLastPartAndStep(span);
+  }
+
+  /** Parse the rest of a span whose first part has been read; the token is <code>;;</code>. */
+  private ASTNode parseSpanAfterFirstPart(ASTNode firstPart) {
+    final FunctionNode span =
+        fFactory.createFunction(fFactory.createSymbol(IConstantOperators.Span));
+    span.add(firstPart);
+    getNextToken();
+    if (fToken == TT_SPAN) {
+      span.add(fFactory.createSymbol(IConstantOperators.All));
+      getNextToken();
+      if (isSpanEnd()) {
+        return span;
+      }
+      if (fToken == TT_OPERATOR) {
+        final FunctionNode all =
+            fFactory.createFunction(fFactory.createSymbol(IConstantOperators.Span));
+        all.add(fFactory.createInteger(1));
+        all.add(fFactory.createSymbol(IConstantOperators.All));
+        final FunctionNode times = fFactory.createAST(new SymbolNode("Times"));
+        times.add(span);
+        times.add(all);
+        return times;
+      }
+    } else if (isSpanEnd() || isSpanEndOperator()) {
+      span.add(fFactory.createSymbol(IConstantOperators.All));
+      return span;
+    }
+    if (fToken == TT_NEWLINE || fToken == TT_EOF) {
+      span.add(fFactory.createSymbol(IConstantOperators.All));
+      getNextToken();
+      return parseSpanStep(span);
+    }
+    return parseSpanLastPartAndStep(span);
+  }
+
+  /** Parse the last part of a span and an optional step. */
+  private ASTNode parseSpanLastPartAndStep(FunctionNode span) {
+    span.add(parseExpression(parsePrimary(0), SPAN_PRECEDENCE + 1));
+    return parseSpanStep(span);
+  }
+
+  /** Parse the optional step of a span, as in <code>a[[1;;10;;2]]</code>. */
+  private ASTNode parseSpanStep(FunctionNode span) {
+    if (fToken == TT_SPAN) {
+      getNextToken();
+      if (!isSpanEnd()) {
+        span.add(parseExpression(parsePrimary(0), SPAN_PRECEDENCE + 1));
+      }
+    }
+    return span;
+  }
+
+  private ASTNode parseExpression() {
+    // a looser operator after a span takes it as its left operand: (1 ;; b); d
+    return parseExpression(
+        fToken == TT_SPAN ? parseSpanWithoutFirstPart() : parsePrimary(0), 0);
   }
 
   /**
@@ -1362,16 +1308,12 @@ public class Parser extends Scanner {
   /**
    * Whether the current token could begin an operand, and so stands next to the expression already
    * parsed rather than combining with it - which is what makes {@code 2 x} a product.
-   *
-   * <p>
-   * {@code TT_ASSOCIATION_OPEN} is absent, where {@code ExprParser} includes it, so
-   * <code>a &lt;|b-&gt;1|&gt;</code> is not an implicit product here. That is existing behaviour on
-   * both paths of this parser and is left alone.
    */
   private boolean isOperandStart() {
     return fToken == TT_LIST_OPEN || fToken == TT_PRECEDENCE_OPEN || fToken == TT_IDENTIFIER
-        || fToken == TT_STRING || fToken == TT_DIGIT || fToken == TT_SLOT
-        || fToken == TT_SLOTSEQUENCE || fToken == TT_FLOOR_OPEN || fToken == TT_CEILING_OPEN
+        || fToken == TT_ASSOCIATION_OPEN || fToken == TT_STRING || fToken == TT_DIGIT
+        || fToken == TT_SLOT || fToken == TT_SLOTSEQUENCE || fToken == TT_FLOOR_OPEN
+        || fToken == TT_CEILING_OPEN
         || fToken == TT_ANGLE_OPEN || fToken == TT_BRACKETING_BAR_OPEN
         || fToken == TT_DOUBLE_BRACKETING_BAR_OPEN || fToken == TT_BOX_ESCAPE || isBlankToken()
         || isDifferentialDToken();
@@ -1440,6 +1382,15 @@ public class Parser extends Scanner {
         // so the climb starts over; falling through to the operator test made f'[x] g[x] a syntax
         // error and f'[x] == g'[x] h[x] the product (f'[x] == g'[x])*h[x]
         continue;
+      }
+      if (fToken == TT_SPAN) {
+        // `;;` is an infix operator with its own token: in s = 2;;4 the span is the right-hand side
+        if (foldEqualPrecedence ? SPAN_PRECEDENCE >= min_precedence
+            : SPAN_PRECEDENCE > min_precedence) {
+          lhs = parseSpanAfterFirstPart(lhs);
+          continue;
+        }
+        break;
       }
       if (fToken != TT_OPERATOR) {
         break;

@@ -388,11 +388,11 @@ public class IndexedProductSeriesTest extends ExprEvaluatorTestCase {
   public void testLogarithmOfInfiniteSumAtItsZero() {
     // the sum starts with a power of x: the value of the logarithm is no constant term
     check("Series(Log(Sum((k+1)!*x^k, {k,1,Infinity})), {x,0,2})", //
-        "Log(2)+Log(x)+3*x+O(x)^2");
+        "Log(2)+Log(x)+3*x+15/2*x^2+O(x)^3");
     check("Series(Log(Sum(k!*3^k*x^k, {k,1,Infinity}))*x^2+x, {x,0,2})", //
         "x+(Log(3)+Log(x))*x^2+O(x)^3");
     check("Series(ArcTanh(Sum(k!*2^k*x^k, {k,0,Infinity})), {x,0,2})", //
-        "ArcTanh(1+2*x+8*x^2+O(x)^3)");
+        "Log(2)/2-Log(-2*x)/2-3/2*x-25/4*x^2+O(x)^3");
   }
 
   @Test

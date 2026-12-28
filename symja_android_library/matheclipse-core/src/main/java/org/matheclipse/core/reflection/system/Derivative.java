@@ -20,6 +20,7 @@ import org.matheclipse.core.expression.data.ParametricFunctionExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
@@ -188,6 +189,9 @@ public class Derivative extends AbstractFunctionEvaluator {
     }
     IAST derivativeHead = derivativeAST[0];
     IAST functions = derivativeAST[1];
+    if (derivativeHead.exists(n -> n.isList())) {
+      return structuredDerivative(derivativeHead, functions, derivativeAST[2], engine);
+    }
     boolean isZero = derivativeHead.forAll(n -> n.isZero());
     if (isZero && derivativeAST[2] == null) {
       // Derivative(0, 0, ...)[f] -> f
@@ -803,6 +807,66 @@ public class Derivative extends AbstractFunctionEvaluator {
       }
     }
     return ast.exists(x -> x.isNonZeroRealResult());
+  }
+
+  /**
+   * <code>Derivative({n1,n2}, ...)[f][{x1,x2}, ...]</code> of a pure function <code>f</code>: the
+   * derivatives with respect to the elements of the lists.
+   *
+   * @param arguments <code>null</code> if there are none
+   * @return {@link F#NIL} if <code>f</code> is no pure function or the orders don't have the
+   *         structure of the arguments
+   */
+  private static @AllowNIL IExpr structuredDerivative(IAST orders, IAST functions, IAST arguments,
+      EvalEngine engine) {
+    if (arguments == null || !functions.isAST1() || !functions.arg1().isAST(S.Function)) {
+      return F.NIL;
+    }
+    final IASTAppendable derivative = F.ast(S.D, orders.argSize() + 1);
+    derivative.append(F.C0);
+    final IASTAppendable values = F.ListAlloc();
+    final IExpr dummies = withDummies(orders, arguments, derivative, values);
+    if (dummies.isNIL()) {
+      return F.NIL;
+    }
+    derivative.set(1, ((IAST) dummies).setAtCopy(0, functions.arg1()));
+    return engine.evaluate(F.subst(engine.evaluate(derivative), values));
+  }
+
+  /**
+   * The arguments with a dummy variable for every order.
+   *
+   * @param derivative the variables <code>{dummy, n}</code> are appended to it
+   * @param values the rules <code>dummy-&gt;argument</code> are appended to it
+   */
+  private static @AllowNIL IExpr withDummies(IAST orders, IAST arguments,
+      IASTAppendable derivative, IASTAppendable values) {
+    if (orders.argSize() != arguments.argSize()) {
+      return F.NIL;
+    }
+    final IASTMutable result = arguments.copy();
+    for (int i = 1; i < orders.size(); i++) {
+      final IExpr order = orders.get(i);
+      final IExpr argument = arguments.get(i);
+      if (order.isList()) {
+        final IExpr inner = argument.isList()
+            ? withDummies((IAST) order, (IAST) argument, derivative, values)
+            : F.NIL;
+        if (inner.isNIL()) {
+          return F.NIL;
+        }
+        result.set(i, inner);
+      } else if (!order.isZero()) {
+        if (!order.isInteger() || order.isNegative()) {
+          return F.NIL;
+        }
+        final ISymbol dummy = F.Dummy("x" + values.size());
+        result.set(i, dummy);
+        derivative.append(F.list(dummy, order));
+        values.append(F.Rule(dummy, argument));
+      }
+    }
+    return result;
   }
 
   /**

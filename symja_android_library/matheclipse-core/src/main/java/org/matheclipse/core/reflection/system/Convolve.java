@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -131,7 +132,26 @@ public class Convolve extends AbstractFunctionEvaluator {
     if (isValueForAll(integral, x, y)) {
       return engine.evaluate(F.Simplify(integral));
     }
-    return F.NIL;
+    return withoutConstantFactors(ast, engine);
+  }
+
+  /** <code>Convolve(a*f(x), b*g(x), x, y)</code> as <code>a*b*Convolve(f(x), g(x), x, y)</code>. */
+  private static @AllowNIL IExpr withoutConstantFactors(IAST ast, EvalEngine engine) {
+    final IExpr y = ast.arg4();
+    IExpr constant = F.C1;
+    IAST convolution = ast;
+    for (int i = 1; i <= 2; i++) {
+      if (ast.get(i).isTimes()) {
+        final IAST[] factors = ((IAST) ast.get(i))
+            .filter(factor -> factor.isFree(ast.arg3(), true) && factor.isFree(y, true));
+        if (factors[0].argSize() > 0) {
+          constant = F.Times(constant, factors[0]);
+          convolution = convolution.setAtCopy(i, factors[1].oneIdentity1());
+        }
+      }
+    }
+    return convolution == ast ? F.NIL
+        : engine.evaluate(F.Times(constant, convolution));
   }
 
   /** The integral over a range for a real <code>y</code>, the variable of the convolution. */

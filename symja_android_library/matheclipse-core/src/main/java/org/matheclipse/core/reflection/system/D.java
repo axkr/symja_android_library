@@ -326,6 +326,62 @@ public class D extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The chain rule for a function symbol <code>f</code> with a list as an argument: the orders of
+   * the derivative have the structure of the arguments, <code>D(f({x,1}), x)</code> is
+   * <code>Derivative({1,0})[f][{x,1}]</code>.
+   *
+   * @return {@link F#NIL} if no argument is a list or <code>f</code> is a built-in function
+   */
+  private static @AllowNIL IExpr listArgumentsD(IAST function, IExpr x, EvalEngine engine) {
+    final IAST[] derivative = function.isDerivative();
+    if (derivative != null && (derivative[2] == null || !derivative[1].isAST1())) {
+      return F.NIL;
+    }
+    final IExpr f = derivative == null ? function.head() : derivative[1].arg1();
+    if (!f.isSymbol() || f.isBuiltInSymbol() || !function.exists(arg -> arg.isList())) {
+      return F.NIL;
+    }
+    final IASTAppendable orders = F.ast(S.Derivative, function.argSize());
+    for (int i = 1; i < function.size(); i++) {
+      orders.append(
+          structuredOrders(derivative == null ? F.C0 : derivative[0].get(i), function.get(i)));
+    }
+    final IASTAppendable plus = F.PlusAlloc(function.argSize());
+    appendPartialDerivatives(function, orders, x,
+        (inner, partial) -> plus.append(F.Times(inner,
+            function.apply(F.unaryAST1(partial, f)))));
+    return engine.addTraceStep(function, plus, "ChainRule");
+  }
+
+  /** The order <code>0</code> of a list argument as a list of the same structure. */
+  private static IExpr structuredOrders(IExpr order, IExpr argument) {
+    return argument.isList() && !order.isList()
+        ? ((IAST) argument).map(x -> structuredOrders(order, x))
+        : order;
+  }
+
+  /**
+   * Call <code>term</code> with the derivative of every element of <code>arguments</code> which
+   * isn't a list and depends on <code>x</code> and with the orders increased for this element.
+   */
+  private static void appendPartialDerivatives(IAST arguments, IAST orders, IExpr x,
+      java.util.function.BiConsumer<IExpr, IAST> term) {
+    for (int i = 1; i < arguments.size(); i++) {
+      final IExpr argument = arguments.get(i);
+      if (argument.isFree(x)) {
+        continue;
+      }
+      final int position = i;
+      if (argument.isList()) {
+        appendPartialDerivatives((IAST) argument, (IAST) orders.get(i), x,
+            (inner, partial) -> term.accept(inner, orders.setAtCopy(position, partial)));
+      } else {
+        term.accept(F.D(argument, x), orders.setAtCopy(position, orders.get(i).inc()));
+      }
+    }
+  }
+
+  /**
    * Create <code>Derivative[...,1,...][header][arg1, arg2, ...]</code>
    *
    * @param pos the position of the <code>1</code>
@@ -659,7 +715,7 @@ public class D extends AbstractFunctionOptionEvaluator {
               return DLeibnitzRule.nThDerivative(timesAST, x, n, (int) numberOfTerms, engine);
             }
             if (n >= 2 && n <= MAX_FAA_DI_BRUNO_ORDER && fx.isAST1() && fx.head().isSymbol()
-                && !fx.first().isFree(x, true)) {
+                && !fx.first().isList() && !fx.first().isFree(x, true)) {
               IExpr head = fx.head();
               if (head == S.Boole) {
                 return F.C0;
@@ -1076,6 +1132,10 @@ public class D extends AbstractFunctionOptionEvaluator {
       }
       if (head.isAST() && !head.head().isAST(S.Derivative) && !head.isFree(x, true)) {
         return compoundHeadD(function, x, engine);
+      }
+      final IExpr structured = listArgumentsD(function, x, engine);
+      if (structured.isPresent()) {
+        return structured;
       }
       if (function.isAST1() && isFunctionHead(function.head(), x)) {
         return chainRuleArg1(function, x, engine);

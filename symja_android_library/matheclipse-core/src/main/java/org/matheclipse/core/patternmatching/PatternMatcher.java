@@ -115,6 +115,9 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
     final IExpr fPatternExpr;
     final IExpr fEvalExpr;
 
+    /** Placeholders for the symbols of the test which aren't names of its own pattern. */
+    final IAST fOuterNames;
+
     /**
      * Constructor for the <code>Entry</code>, there the second expression of the pair is
      * {@link F#NIL}. For this type the matcher substitutes the symbols in the first expression of
@@ -124,8 +127,7 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
      * @param patternExpr
      */
     public Entry(IExpr patternExpr) {
-      this.fPatternExpr = patternExpr;
-      this.fEvalExpr = F.NIL;
+      this(patternExpr, F.NIL);
     }
 
     /**
@@ -136,8 +138,19 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
      * @param evalExpr
      */
     public Entry(IExpr patternExpr, IExpr evalExpr) {
+      this(patternExpr, evalExpr, F.NIL);
+    }
+
+    /**
+     * Constructor for the test of a <code>Condition</code> inside a pattern.
+     *
+     * @param outerNames the rules <code>placeholder-&gt;symbol</code> for the symbols of the test
+     *        which are names of the surrounding pattern only, or {@link F#NIL}
+     */
+    public Entry(IExpr patternExpr, IExpr evalExpr, IAST outerNames) {
       this.fPatternExpr = patternExpr;
       this.fEvalExpr = evalExpr;
+      this.fOuterNames = outerNames;
     }
   }
 
@@ -292,7 +305,7 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
         if (evalExpr.isPresent()) {
           matched = matchExpr(entry.fPatternExpr, evalExpr, fEngine, this);
         } else {
-          matched = matchTrue(entry.fPatternExpr, fEngine, this);
+          matched = matchTrue(entry, fEngine, this);
         }
         return matched;
       } finally {
@@ -1244,7 +1257,7 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
         // f(x__ /; test): the sequence is matched like x__, and the test is checked on the stack
         // once x is bound, so another length of the sequence is tried when it fails
         IExpr condition = lhsPatternAST.get(conditionIndex);
-        stackMatcher.push(new Entry(condition.second()));
+        stackMatcher.push(testOfCondition((IAST) condition));
         IASTMutable withoutCondition = lhsPatternAST.setAtCopy(conditionIndex, condition.first());
         withoutCondition.addFlag(Flag.CONTAINS_PATTERN_SEQUENCE);
         return matchPatternSequenceArgs(withoutCondition, lhsEvalAST, engine, stackMatcher);
@@ -2318,7 +2331,7 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
     final IExpr[] patternValues = fPatternMap.copyPattern();
     final int lastStackSize = stackMatcher.size();
     try {
-      stackMatcher.push(new Entry(lhsPatternCondition.second()));
+      stackMatcher.push(testOfCondition(lhsPatternCondition));
       return matched = matchExpr(lhsPatternCondition.first(), lhsEvalExpr, engine, stackMatcher);
     } finally {
       if (!matched) {
@@ -2328,6 +2341,57 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
         fPatternMap.resetPattern(patternValues);
       }
     }
+  }
+
+  /**
+   * The test of a condition sees only the names of its own pattern: in
+   * <code>{x_, y_ /; y&gt;x}</code> the <code>x</code> of the test is the symbol <code>x</code> and
+   * not the first element, but in <code>{x_, y_} /; y&gt;x</code> it is the first element.
+   */
+  private Entry testOfCondition(IAST condition) {
+    final IExpr test = condition.second();
+    if (condition == fLhsPatternExpr) {
+      return new Entry(test);
+    }
+    final IExpr pattern = condition.first();
+    IASTAppendable outerNames = F.NIL;
+    IExpr newTest = test;
+    for (int i = 0; i < fPatternMap.size(); i++) {
+      final IExpr name = fPatternMap.getKey(i);
+      if (name != null && name.isSymbol() && !test.isFree(name, true)
+          && !hasPatternName(pattern, name)) {
+        final ISymbol placeholder = F.Dummy(((ISymbol) name).getSymbolName());
+        newTest = F.subst(newTest, name, placeholder);
+        if (outerNames.isNIL()) {
+          outerNames = F.ListAlloc();
+        }
+        outerNames.append(F.Rule(placeholder, name));
+      }
+    }
+    return new Entry(newTest, F.NIL, outerNames);
+  }
+
+  /**
+   * Whether <code>expr</code> has a pattern with the name <code>name</code>, also inside of another
+   * pattern object: <code>p:{a_,b_}</code> has the names <code>p, a, b</code>.
+   */
+  private static boolean hasPatternName(IExpr expr, IExpr name) {
+    return !expr.isFree(x -> {
+      if (!(x instanceof IPatternObject)) {
+        return false;
+      }
+      if (name.equals(((IPatternObject) x).getSymbol())) {
+        return true;
+      }
+      if (x instanceof PatternNested) {
+        return hasPatternName(((PatternNested) x).getPatternExpr(), name);
+      }
+      if (x instanceof RepeatedPattern) {
+        return hasPatternName(((RepeatedPattern) x).getRepeatedExpr(), name);
+      }
+      return x instanceof FixedPatternSequence
+          && hasPatternName(((FixedPatternSequence) x).getPatterns(), name);
+    }, true);
   }
 
   /**
@@ -2699,8 +2763,11 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
         || Math.abs(x - y) < Math.ulp(1.0) * Math.min(Math.abs(x), Math.abs(y));
   }
 
-  private boolean matchTrue(IExpr lhsPatternExpr, EvalEngine engine, StackMatcher stackMatcher) {
-    IExpr lhsTest = fPatternMap.substituteSymbols(lhsPatternExpr, F.NIL);
+  private boolean matchTrue(Entry entry, EvalEngine engine, StackMatcher stackMatcher) {
+    IExpr lhsTest = fPatternMap.substituteSymbols(entry.fPatternExpr, F.NIL);
+    if (entry.fOuterNames.isPresent()) {
+      lhsTest = F.subst(lhsTest, entry.fOuterNames);
+    }
     return engine.evalTrue(lhsTest) ? stackMatcher.matchRest() : false;
   }
 

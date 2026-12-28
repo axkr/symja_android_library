@@ -7192,7 +7192,7 @@ a>>b∥c	Put(a, DoubleVerticalBar(b, c))
 a>>b!=c	Put(a, Unequal(b, c))
 a>>bc	Put(a, UndirectedEdge(b, c))
 a>>b⊎c	Put(a, UnionPlus(b, c))
-a>>b;;c	Put(a, Span(b, c))
+a>>b;;c	Span(Put(a, b), c)
 a>>bc	!syntax@5: End-of-file not reached.
 a>>b∑c	!syntax@5: End-of-file not reached.
 a>>b⊕c	Put(a, CirclePlus(b, c))
@@ -7496,7 +7496,7 @@ a//b∥c	DoubleVerticalBar(b, c)[a]
 a//b!=c	Unequal(b, c)[a]
 a//bc	UndirectedEdge(b, c)[a]
 a//b⊎c	UnionPlus(b, c)[a]
-a//b;;c	Span(b(a), c)
+a//b;;c	Span(b, c)[a]
 a//bc	!syntax@5: End-of-file not reached.
 a//b∑c	!syntax@5: End-of-file not reached.
 a//b⊕c	CirclePlus(b, c)[a]

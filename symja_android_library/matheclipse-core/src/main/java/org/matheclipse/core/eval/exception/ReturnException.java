@@ -73,6 +73,8 @@ public class ReturnException extends FlowControlException {
    */
   public static boolean isIterationForm(IExpr form) {
     return form == S.Table || form == S.Map || form == S.Do || form == S.Scan || form == S.Select
-        || form == S.Array || form == S.MapIndexed || form == S.Sum || form == S.Product;
+        || form == S.Array || form == S.MapIndexed || form == S.Sum || form == S.Product
+        || form == S.Module || form == S.Block || form == S.With || form == S.While
+        || form == S.For || form == S.Until;
   }
 }

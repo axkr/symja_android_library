@@ -3,6 +3,7 @@ package org.matheclipse.core.reflection.system;
 import static org.matheclipse.core.expression.S.Power;
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -102,6 +103,7 @@ public class FunctionRange extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     switch (((IBuiltInSymbol) head).ordinal()) {
+      case ID.ArcTanh:
       case ID.ExpIntegralEi:
       case ID.Log:
       case ID.LogIntegral:
@@ -114,6 +116,10 @@ public class FunctionRange extends AbstractFunctionEvaluator {
       case ID.Cosh:
         // minimum Cosh(0) == 1 is attained -> 1 <= y
         return F.LessEqual(F.C1, y);
+      case ID.ArcSec:
+        // the value Pi/2 belongs to infinity
+        return F.Or(F.Inequality(F.C0, S.LessEqual, y, S.Less, F.CPiHalf),
+            F.Inequality(F.CPiHalf, S.Less, y, S.LessEqual, S.Pi));
       case ID.ArcCot:
         // ArcCot jumps at 0, where it takes the value Pi/2 of the upper branch
         return F.Or(F.Less(F.CNPiHalf, y, F.C0),
@@ -881,6 +887,32 @@ public class FunctionRange extends AbstractFunctionEvaluator {
   // }
   // return F.NIL;
   // }
+  /**
+   * The only value of a constant, no value if the constant isn't real.
+   *
+   * @return {@link F#NIL} if the constant is no number, like a list or {@link S#Indeterminate}
+   */
+  private static @AllowNIL IExpr constantRange(IExpr constant, ISymbol y, EvalEngine engine) {
+    if (constant.isList()) {
+      // The first argument `1` and the third argument `2` should be lists of equal length.
+      return Errors.printMessage(S.FunctionRange, "rangedims", F.list(constant, F.list(y)),
+          engine);
+    }
+    if (constant.isDirectedInfinity()) {
+      return S.False;
+    }
+    if (constant.isNumericFunction(true)) {
+      if (!engine.evalQuiet(F.N(constant)).isNumber()) {
+        return F.NIL;
+      }
+    } else if (!constant.isVariable() && !constant.isAST() || constant.isListOrAssociation()
+        || constant.isSparseArray() || constant.isBuiltInSymbol() || !constant.isSpecialsFree()
+        || constant.isBooleanFunction() || constant.isComparatorFunction()) {
+      return F.NIL;
+    }
+    return F.Equal(y, constant);
+  }
+
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
     IExpr function = ast.arg1();
@@ -891,6 +923,10 @@ public class FunctionRange extends AbstractFunctionEvaluator {
       if (xExpr.isSymbol() && yExpr.isSymbol()) {
         ISymbol x = (ISymbol) xExpr;
         ISymbol y = (ISymbol) yExpr;
+
+        if (function.isFree(x, true)) {
+          return constantRange(function, y, engine);
+        }
 
         // Fast path: closed-form range for a known built-in function applied directly to the
         // range variable, e.g. FunctionRange(Cosh(x), x, y) -> 1<=y.

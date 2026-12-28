@@ -1057,7 +1057,9 @@ public class Functors {
           // still plain ASTs at this point - PatternMatcher turns them into a
           // FixedPatternSequence, but the rule is classified before that happens, and one whose
           // sub-patterns are all literal would otherwise look like an equality rule
-          || input.isAST(S.PatternSequence) || input.isAST(S.OrderlessPatternSequence);
+          || input.isAST(S.PatternSequence) || input.isAST(S.OrderlessPatternSequence)
+          // only the matcher sees through a wrapper: {HoldPattern(y)} matches {y}
+          || input.isAST(S.HoldPattern, 2) || input.isAST(S.Verbatim, 2);
     }
   };
 

@@ -179,13 +179,16 @@ public class HypergeometricFunctions {
       // // permutation symmetry
       // return F.AppellF1(a, b1, b2, c, z2, z1);
       // }
-      if (z1.isZero()) {
+      if (a.isZero()) {
+        return F.Plus(F.C1, a);
+      }
+      if (z1.isZero() || b1.isZero()) {
         if (z2.isZero()) {
           return F.C1;
         }
         return F.Hypergeometric2F1(a, b2, c, z2);
       }
-      if (z2.isZero()) {
+      if (z2.isZero() || b2.isZero()) {
         // https://functions.wolfram.com/HypergeometricFunctions/AppellF1/03/03/0001/
         return F.Hypergeometric2F1(a, b1, c, z1);
       }
@@ -1460,6 +1463,13 @@ public class HypergeometricFunctions {
       IExpr a = ast.arg1();
       IExpr b = ast.arg2();
       IExpr z = ast.arg3();
+      if (a.equals(F.C1) && b.equals(F.C1D2)) {
+        // 1+E^z*Sqrt(Pi)*Sqrt(z)*Erf(Sqrt(z))
+        return F.Plus(F.C1, F.Times(F.Exp(z), F.CSqrtPi, F.Sqrt(z), F.Erf(F.Sqrt(z))));
+      }
+      if (a.isInteger() && a.isNegative() && !isPoleBeforeEnd(a, b, engine)) {
+        return polynomial1F1(a, b, z);
+      }
       if (a.equals(F.C1D2) && b.equals(F.C3D2) && !z.isZero()) {
         if (z.isNegativeSigned()) {
           // Sqrt(Pi)*Erf(Sqrt(w))/(2*Sqrt(w)) for z == -w: Erfi(x)/x and Erf(y)/y are the same
@@ -1471,6 +1481,28 @@ public class HypergeometricFunctions {
         return F.Times(F.CSqrtPi, F.Power(F.Times(F.C2, F.Sqrt(z)), F.CN1), F.Erfi(F.Sqrt(z)));
       }
       return hypergeometric1F1Symbolic(a, b, z, engine, false);
+    }
+
+    /**
+     * Whether <code>b</code> is known to be an integer <code>a &lt; b &lt;= 0</code>: the series
+     * reaches the zero of <code>Pochhammer(b, k)</code> before it ends.
+     */
+    private static boolean isPoleBeforeEnd(IExpr a, IExpr b, EvalEngine engine) {
+      return engine.evalTrue(
+          F.And(F.Element(b, S.Integers), F.LessEqual(b, F.C0), F.Greater(b, a)));
+    }
+
+    /**
+     * The series ends for a negative integer <code>a</code>:
+     * <code>Sum(Pochhammer(a,k)/Pochhammer(b,k)*z^k/k!, {k,0,-a})</code>. See
+     * <a href="https://fungrim.org/entry/dec042/">Fungrim dec042</a>.
+     */
+    private static IExpr polynomial1F1(IExpr a, IExpr b, IExpr z) {
+      return F.Sum(
+          F.Times(F.FactorialPower(a, F.k, F.CN1),
+              F.Power(F.FunctionExpand(F.FactorialPower(b, F.k, F.CN1)), F.CN1),
+              F.Power(z, F.k), F.Power(F.Factorial(F.k), F.CN1)),
+          F.list(F.k, F.C0, a.negate()));
     }
 
     /**
@@ -3031,7 +3063,6 @@ public class HypergeometricFunctions {
       if (aVector.argSize() > 0 && bVector.argSize() > 0) {
         if (b.isList1()) {
           if (a.isList1()) {
-            // there are rules in Hypergeometric1F1Rules.m - don't use direct call
             return engine.evaluateNIL(F.Hypergeometric1F1(a.first(), b.first(), z));
           }
           if (a.isList2()) {
@@ -3459,6 +3490,16 @@ public class HypergeometricFunctions {
       IExpr a = ast.arg1();
       IExpr b = ast.arg2();
       IExpr z = ast.arg3();
+      if (a.equals(F.C1) && !engine.evalTrue(F.PossibleZeroQ(z))) {
+        // E^z*z^(1-b)*Gamma(-1+b,z)
+        return F.Times(F.Exp(z), F.Power(z, F.Subtract(F.C1, b)),
+            F.Gamma(F.Plus(F.CN1, b), z));
+      }
+      if (a.equals(F.C1D2) && b.equals(F.C1)) {
+        // (E^(z/2)*BesselK(0,z/2))/Sqrt(Pi)
+        final IExpr half = F.Times(F.C1D2, z);
+        return F.Times(F.Exp(half), F.BesselK(F.C0, half), F.C1DSqrtPi);
+      }
       if (b.isReal() && Math.abs(b.evalf()) > MAX_HYPERGEOMETRICU_PARAMETER) {
         // The arbitrary precision routine works through the second parameter: 10^5 takes under two
         // seconds, 10^6 does not return, and the 2147483648*Sqrt(2) the fuzzer found never did.
@@ -3957,7 +3998,7 @@ public class HypergeometricFunctions {
           return F.CComplexInfinity;
         }
         if (z.isZero()) {
-          // the rules for the exact 0: z^(1/2+m) decides
+          // as for the exact 0: z^(1/2+m) decides
           IExpr re = m.re();
           if (re.isReal() && ((IReal) re).isGT(F.CN1D2)) {
             return F.CD0;
@@ -3982,6 +4023,16 @@ public class HypergeometricFunctions {
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr k = ast.arg1();
       IExpr m = ast.arg2();
+      if (ast.arg3().isExactNumber() && ast.arg3().isZero()) {
+        // z^(1/2+m) decides
+        final IExpr re = F.Re(m);
+        if (engine.evalTrue(F.Greater(re, F.CN1D2))) {
+          return F.C0;
+        }
+        if (engine.evalTrue(F.Less(re, F.CN1D2))) {
+          return F.CComplexInfinity;
+        }
+      }
       if (isPole(k, m, engine)) {
         return F.CComplexInfinity;
       }
@@ -4065,6 +4116,10 @@ public class HypergeometricFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       if (ast.arg3().isZero()) {
+        if (ast.arg3().isExactNumber()
+            && engine.evalTrue(F.Less(F.CN1D2, F.Re(ast.arg2()), F.C1D2))) {
+          return F.C0;
+        }
         return atZero(ast.arg1(), ast.arg2(), engine);
       }
       // IExpr k = ast.arg1();
@@ -4082,7 +4137,7 @@ public class HypergeometricFunctions {
 
     /**
      * <code>WhittakerW(k, m, 0)</code> for a real <code>m</code> with <code>|m| &gt;= 1/2</code>
-     * (the rules give <code>0</code> for <code>|Re(m)| &lt; 1/2</code>). Near <code>0</code>,
+     * (the value is <code>0</code> for <code>|Re(m)| &lt; 1/2</code>). Near <code>0</code>,
      * <code>WhittakerW(k, m, z) ~ Gamma(2*m)/Gamma(1/2+m-k)*z^(1/2-m)</code> for
      * <code>m &gt; 0</code>, and the function is even in <code>m</code>: <code>1/Gamma(1-k)</code>
      * for <code>|m| == 1/2</code>, <code>0</code> if <code>1/2+|m|-k</code> is a non-positive

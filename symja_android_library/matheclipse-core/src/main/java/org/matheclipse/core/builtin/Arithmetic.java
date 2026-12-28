@@ -1196,6 +1196,13 @@ public final class Arithmetic {
 
     @Override
     public @AllowNIL IExpr evaluateArg1(final IExpr arg1, EvalEngine engine) {
+      if (arg1 == S.Undefined) {
+        return S.Undefined;
+      }
+      if (arg1.isAST(S.Erf, 2) || arg1.isAST(S.Erfc, 2)) {
+        // entire functions which are real on the real axis
+        return F.unaryAST1(arg1.head(), F.Conjugate(arg1.first()));
+      }
       IExpr temp = conjugate(arg1);
       if (temp.isPresent()) {
         return temp;
@@ -2015,6 +2022,9 @@ public final class Arithmetic {
     }
 
     private static @AllowNIL IExpr basicRewrite2(final IExpr o0, final IExpr z) {
+      if (o0.isInfinity() && z.isDirectedInfinity()) {
+        return S.Indeterminate;
+      }
       if (F.isExactZero(z)) {
         if (F.isExactZero(o0)) {
           return F.CInfinity;
@@ -2031,6 +2041,10 @@ public final class Arithmetic {
         }
         if (re.isPositive()) {
           return F.Gamma(o0);
+        }
+        if (re.isZero() && o0.isNumber()) {
+          // the integral oscillates at its lower limit
+          return S.Indeterminate;
         }
       }
       return F.NIL;
@@ -2224,6 +2238,12 @@ public final class Arithmetic {
           if (ast.arg2().equals(ast.arg3()) && !ast.arg2().isInexactNumber()) {
             // the integral from z to z
             return F.C0;
+          }
+          if (a.isMathematicalIntegerNegative()
+              && F.isExactZero(ast.arg2()) != F.isExactZero(ast.arg3())
+              && (ast.arg2().isNumber() || ast.arg3().isNumber())) {
+            // a pole of the integrand at one of the limits
+            return F.CComplexInfinity;
           }
           return exponentialIntegralFromZero(a, ast.arg2(), ast.arg3());
         }

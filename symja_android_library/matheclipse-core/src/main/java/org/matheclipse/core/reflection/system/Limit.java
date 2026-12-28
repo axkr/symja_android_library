@@ -6,6 +6,8 @@ import org.matheclipse.core.basic.MachineProfile;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Predicate;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.VariablesSet;
@@ -480,6 +482,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // their argument depends on the limit variable they are eventually zero as it is approached -
     // a removable discontinuity whose limit is 0, not the spike value 1 that substitution reports.
     // SawtoothWave is the fractional part, so hand it to the step-function machinery below.
+    // Tan(Pi*Floor(x)) and Sec(Pi*Round(x)) are taken at integers and have no poles.
     IExpr deltaRewritten = F.subst(evaledExpr, sub -> {
       if (sub.isAST1() && !sub.first().isFree(symbol, true)) {
         if (sub.isAST(S.KroneckerDelta, 2) || sub.isAST(S.DiscreteDelta, 2)) {
@@ -487,6 +490,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         }
         if (sub.isAST(S.SawtoothWave, 2)) {
           return F.Subtract(sub.first(), F.Floor(sub.first()));
+        }
+        if (sub.isSin() || sub.isCos() || sub.isAST(S.Tan, 2) || sub.isAST(S.Sec, 2)) {
+          return trigOfStepFunction((IAST) sub, EvalEngine.get());
         }
       }
       return F.NIL;
@@ -535,6 +541,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
     }
 
+    if (features.oscillator && evaledExpr.has(Limit::isTrigWithPoles, true)) {
+      final IExpr rational = trigPoles(evaledExpr, data, engine);
+      if (rational.isPresent()) {
+        return rational.isIndeterminate() ? rational : evalLimit(rational, data, engine);
+      }
+    }
+
     // --- OSCILLATING SPECIAL FUNCTIONS AT NEGATIVE INFINITY ---
     // Gamma, Factorial, and PolyGamma have poles at every negative integer.
     // As they approach -Infinity, they oscillate wildly and their limits are Indeterminate.
@@ -575,6 +588,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         return F.NIL;
       });
       features = LimitFeatures.refresh(features, evaledExpr, symbol);
+    }
+
+    if (limitValue.isInfinity() || limitValue.isNegativeInfinity()) {
+      final IExpr realArguments = withRealTrigArguments(evaledExpr, symbol, engine);
+      if (realArguments.isPresent()) {
+        return evalLimit(engine.evalQuiet(realArguments), data, engine);
+      }
     }
 
     // Hyperbolic functions (Cosh/Sinh/Tanh/...) confuse the downstream +/-Infinity heuristics
@@ -1629,6 +1649,70 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return monotonePathToStep(expr.base(), x, signedBases);
     }
     return F.NIL;
+  }
+
+  /**
+   * <code>Sin, Cos, Tan</code> or <code>Sec</code> of an integer multiple of <code>Pi</code>, where
+   * the integer comes from a function like <code>Floor</code>.
+   *
+   * @return {@link F#NIL} if the argument has another form
+   */
+  private static @AllowNIL IExpr trigOfStepFunction(IAST trig, EvalEngine engine) {
+    if (trig.arg1().isFree(y -> isStepToInteger(y), true)) {
+      return F.NIL;
+    }
+    final Parity parity = parity(engine.evaluate(F.Expand(F.Divide(trig.arg1(), S.Pi))));
+    if (parity == Parity.NO_INTEGER) {
+      return F.NIL;
+    }
+    if (trig.isSin() || trig.isAST(S.Tan, 2)) {
+      return F.C0;
+    }
+    if (parity == Parity.UNKNOWN) {
+      return trig.isAST(S.Sec, 2) ? F.Cos(trig.arg1()) : F.NIL;
+    }
+    return parity == Parity.EVEN ? F.C1 : F.CN1;
+  }
+
+  private enum Parity {
+    EVEN, ODD, UNKNOWN, NO_INTEGER
+  }
+
+  private static boolean isStepToInteger(IExpr expr) {
+    return expr.isAST1()
+        && expr.isFunctionID(ID.Floor, ID.Ceiling, ID.Round, ID.IntegerPart);
+  }
+
+  /** The parity of a polynomial with integer coefficients in functions like <code>Floor</code>. */
+  private static Parity parity(IExpr expr) {
+    if (expr.isInteger()) {
+      return expr.isEvenResult() ? Parity.EVEN : Parity.ODD;
+    }
+    if (isStepToInteger(expr)) {
+      return Parity.UNKNOWN;
+    }
+    if (expr.isPower() && expr.exponent().isInteger() && expr.exponent().isPositive()) {
+      return parity(expr.base());
+    }
+    if (!expr.isPlus() && !expr.isTimes()) {
+      return Parity.NO_INTEGER;
+    }
+    boolean odd = expr.isTimes();
+    boolean even = false;
+    boolean unknown = false;
+    for (IExpr arg : (IAST) expr) {
+      final Parity parity = parity(arg);
+      if (parity == Parity.NO_INTEGER) {
+        return parity;
+      }
+      unknown |= parity == Parity.UNKNOWN;
+      even |= parity == Parity.EVEN;
+      odd ^= expr.isPlus() && parity == Parity.ODD;
+    }
+    if (expr.isTimes() && even) {
+      return Parity.EVEN;
+    }
+    return unknown ? Parity.UNKNOWN : odd ? Parity.ODD : Parity.EVEN;
   }
 
   private static boolean hasStepFunction(IExpr expr, ISymbol x) {
@@ -3331,6 +3415,197 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     return F.Interval(F.List(engine.evaluate(F.Negate(amplitude)), amplitude));
+  }
+
+  /**
+   * The circular functions of <code>k*x+a+I*b</code> and the hyperbolic functions of
+   * <code>I*k*x+a+I*b</code> with real numbers <code>k, a, b</code> as circular functions of the
+   * real <code>k*x+a</code>: <code>Sin(x+I)</code> is
+   * <code>Cosh(1)*Sin(x)+I*Sinh(1)*Cos(x)</code>. The denominators have no zero.
+   *
+   * @return {@link F#NIL} if there is no such function
+   */
+  private static @AllowNIL IExpr withRealTrigArguments(IExpr expr, ISymbol x, EvalEngine engine) {
+    final boolean[] found = new boolean[1];
+    final IExpr result = F.subst(expr, t -> {
+      if (!t.isAST1() || t.isFree(x, true)) {
+        return F.NIL;
+      }
+      final boolean hyperbolic =
+          t.isFunctionID(ID.Sinh, ID.Cosh, ID.Tanh, ID.Coth, ID.Sech, ID.Csch);
+      if (!hyperbolic && !t.isTrigFunction()) {
+        return F.NIL;
+      }
+      final IExpr[] linear = t.first().linear(x);
+      if (linear == null || !linear[0].isNumericFunction(true)
+          || !linear[1].isNumericFunction(true)) {
+        return F.NIL;
+      }
+      final IExpr factor = hyperbolic ? F.CI : F.C1;
+      final IExpr k = engine.evalQuiet(F.Times(factor, linear[1]));
+      final IExpr shift = engine.evalQuiet(F.Expand(F.Times(factor, linear[0])));
+      final IExpr b = engine.evalQuiet(F.Im(shift));
+      if (k.isZero() || !k.isRealResult() || b.isZero() || !b.isRealResult()) {
+        return F.NIL;
+      }
+      final IExpr u = F.Plus(F.Times(k, x), F.Re(shift));
+      final IExpr real = realTrigArgument(((IAST) t).headID(), u, b);
+      found[0] |= real.isPresent();
+      return real;
+    });
+    return found[0] ? result : F.NIL;
+  }
+
+  /** The function with the <code>id</code> of <code>u+I*b</code>, or of <code>-I*(u+I*b)</code>. */
+  private static @AllowNIL IExpr realTrigArgument(int id, IExpr u, IExpr b) {
+    final IExpr twoU = F.Times(F.C2, u);
+    final IExpr twoB = F.Times(F.C2, b);
+    final IExpr sin = F.Plus(F.Times(F.Sin(u), F.Cosh(b)), F.Times(F.CI, F.Cos(u), F.Sinh(b)));
+    final IExpr cos = F.Subtract(F.Times(F.Cos(u), F.Cosh(b)), F.Times(F.CI, F.Sin(u), F.Sinh(b)));
+    // 2*Abs(Sin(u+I*b))^2 and 2*Abs(Cos(u+I*b))^2
+    final IExpr sinSquare = F.Subtract(F.Cosh(twoB), F.Cos(twoU));
+    final IExpr cosSquare = F.Plus(F.Cosh(twoB), F.Cos(twoU));
+    switch (id) {
+      case ID.Sin:
+        return sin;
+      case ID.Sinh:
+        return F.Times(F.CNI, sin);
+      case ID.Cos:
+      case ID.Cosh:
+        return cos;
+      case ID.Tan:
+      case ID.Tanh:
+        return F.Times(id == ID.Tan ? F.C1 : F.CNI,
+            F.Divide(F.Plus(F.Sin(twoU), F.Times(F.CI, F.Sinh(twoB))), cosSquare));
+      case ID.Cot:
+      case ID.Coth:
+        return F.Times(id == ID.Cot ? F.C1 : F.CI,
+            F.Divide(F.Subtract(F.Sin(twoU), F.Times(F.CI, F.Sinh(twoB))), sinSquare));
+      case ID.Sec:
+      case ID.Sech:
+        return F.Divide(F.Times(F.C2, F.subst(cos, F.CI, F.CNI)), cosSquare);
+      case ID.Csc:
+      case ID.Csch:
+        return F.Times(id == ID.Csc ? F.C1 : F.CI,
+            F.Divide(F.Times(F.C2, F.subst(sin, F.CI, F.CNI)), sinSquare));
+      default:
+        return F.NIL;
+    }
+  }
+
+  private static boolean isTrigWithPoles(IExpr x) {
+    return x.isFunctionID(ID.Tan, ID.Cot, ID.Sec, ID.Csc);
+  }
+
+  /**
+   * Whether <code>u</code> is built from continuous real functions of <code>x</code>, so that it
+   * takes every value between two of its values. <code>Round(x)</code> only takes integers and
+   * <code>x+I</code> has no real values.
+   */
+  public static boolean isContinuousAndReal(IExpr u, IExpr x) {
+    return u.isFree(t -> t.isComplex() || t.isComplexNumeric()
+        || t.isAST() && !t.isFree(x, true) && !(t.isPlus() || t.isTimes() || t.isPower()
+            || t.isFunctionID(ID.Log, ID.Abs, ID.Sin, ID.Cos, ID.ArcTan, ID.ArcSinh, ID.Sinh,
+                ID.Cosh, ID.Tanh)),
+        true);
+  }
+
+  /** Whether <code>expr</code> is a rational function of the two symbols. */
+  private static boolean isRationalIn(IExpr expr, ISymbol s, ISymbol c) {
+    if (expr.equals(s) || expr.equals(c) || expr.isFree(s, true) && expr.isFree(c, true)) {
+      return true;
+    }
+    if (expr.isPlus() || expr.isTimes()) {
+      return ((IAST) expr).forAll(t -> isRationalIn(t, s, c));
+    }
+    return expr.isPower() && expr.exponent().isInteger() && isRationalIn(expr.base(), s, c);
+  }
+
+  /**
+   * An expression with <code>Tan, Cot, Sec</code> or <code>Csc</code> of an argument
+   * <code>u</code> which grows without bound, as a rational function of <code>Sin(u)</code> and
+   * <code>Cos(u)</code>. If a pole at the zeros of one of them stays, there is a pole beyond every
+   * bound and no limit, however fast the other factors decay: <code>E^(-x)*Tan(x)</code>. The
+   * poles of <code>Sin(2*x)*Tan(x)</code> cancel.
+   *
+   * @return {@link S#Indeterminate}, the expression without the poles or {@link F#NIL} if neither
+   *         is known
+   */
+  private static @AllowNIL IExpr trigPoles(IExpr expr, LimitData data, EvalEngine engine) {
+    final ISymbol x = data.variable();
+    if (!expr.isFree(t -> !t.isFree(x, true)
+        && (t.isFunctionID(ID.Sinh, ID.Cosh, ID.Tanh, ID.Coth, ID.Sech, ID.Csch)
+            || t.isPower() && !t.exponent().isInteger() && !t.base().isFree(x, true)),
+        true)) {
+      return F.NIL;
+    }
+    final IExpr expanded = engine.evalQuiet(F.TrigExpand(expr));
+    final Set<IExpr> arguments = new TreeSet<>();
+    expanded.has(t -> {
+      if ((isTrigWithPoles(t) || t.isSin() || t.isCos()) && !t.isFree(x, true)) {
+        arguments.add(t.first());
+      }
+      return false;
+    }, true);
+    if (arguments.size() != 1) {
+      return F.NIL;
+    }
+    final IExpr u = arguments.iterator().next();
+    if (!isContinuousAndReal(u, x)) {
+      return F.NIL;
+    }
+    final IExpr growth = evalLimitQuiet(u, data);
+    if (!growth.isInfinity() && !growth.isNegativeInfinity()) {
+      return F.NIL;
+    }
+    final ISymbol s = F.Dummy("s");
+    final ISymbol c = F.Dummy("c");
+    final IExpr substituted = F.subst(expanded, t -> {
+      if (!t.isAST1() || !t.first().equals(u)) {
+        return F.NIL;
+      }
+      switch (((IAST) t).headID()) {
+        case ID.Sin:
+          return s;
+        case ID.Cos:
+          return c;
+        case ID.Tan:
+          return F.Divide(s, c);
+        case ID.Cot:
+          return F.Divide(c, s);
+        case ID.Sec:
+          return F.Power(c, F.CN1);
+        case ID.Csc:
+          return F.Power(s, F.CN1);
+        default:
+          return F.NIL;
+      }
+    });
+    if (!isRationalIn(substituted, s, c)) {
+      // ArcTan(Tan(x)) has jumps instead of poles
+      return F.NIL;
+    }
+    final IExpr together = engine.evalQuiet(F.Together(substituted));
+    final IExpr denominator = engine.evalQuiet(F.Denominator(together));
+    if (denominator.isFree(s, true) && denominator.isFree(c, true)) {
+      return engine.evalQuiet(
+          F.subst(together, t -> t.equals(s) ? F.Sin(u) : t.equals(c) ? F.Cos(u) : F.NIL));
+    }
+    final IExpr numerator = engine.evalQuiet(F.Numerator(together));
+    for (ISymbol zero : new ISymbol[] {s, c}) {
+      final ISymbol one = zero == s ? c : s;
+      if (engine.evalQuiet(F.subst(denominator, zero, F.C0)).isZero()
+          && !isZeroAt(numerator, zero, one, F.C1, engine)
+          && !isZeroAt(numerator, zero, one, F.CN1, engine)) {
+        return S.Indeterminate;
+      }
+    }
+    return F.NIL;
+  }
+
+  private static boolean isZeroAt(IExpr expr, ISymbol zero, ISymbol one, IExpr value,
+      EvalEngine engine) {
+    return engine.evalTrue(F.PossibleZeroQ(F.subst(F.subst(expr, zero, F.C0), one, value)));
   }
 
   /**
@@ -8770,7 +9045,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
 
     IExpr arg1 = ast.arg1();
     IExpr arg2 = ast.arg2();
-    if (arg2.isList() && arg2.argSize() > 0 && ((IAST) arg2).forAll(r -> r.isRuleAST())) {
+    if (arg2.isList() && ((IAST) arg2).forAll(r -> r.isRuleAST())) {
       // the nested limit: the last rule is taken first
       IAST rules = (IAST) arg2;
       IExpr result = arg1;
@@ -8796,6 +9071,14 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (!(rule.arg1().isSymbol())) {
       // `1` is not a valid variable.
       return Errors.printMessage(S.Limit, "ivar", F.List(arg2), engine);
+    }
+    if (arg1 instanceof ASTSeriesData && ((ASTSeriesData) arg1).arg1().equals(rule.arg1())
+        && ((ASTSeriesData) arg1).arg2().equals(rule.arg2())) {
+      // the first terms decide where the order term vanishes
+      final ASTSeriesData series = (ASTSeriesData) arg1;
+      return series.truncateOrder() > 0
+          ? originalAST.setAtCopy(1, series.normal(false))
+          : F.NIL;
     }
     if (arg1.isList()) {
       return arg1.mapThread(ast, 1);

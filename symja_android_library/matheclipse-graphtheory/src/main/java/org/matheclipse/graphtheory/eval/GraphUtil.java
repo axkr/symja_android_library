@@ -68,6 +68,10 @@ public class GraphUtil {
    */
   public static List<int[][]> hamiltonianCycles(GraphView view, int limit, long maxNodes) {
     List<int[][]> result = new ArrayList<int[][]>();
+    if (view.n == 1) {
+      // the empty cycle visits the only vertex
+      result.add(new int[][] {{0}, {}});
+    }
     if (view.n < 2) {
       return result;
     }

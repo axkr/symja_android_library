@@ -185,9 +185,11 @@ public class ClusteringFunctions {
 
     @Override
     public IExpr distance(IExpr a, IExpr b, EvalEngine engine) {
-      IExpr divide = F.Divide(F.Total(F.Abs(F.Subtract(a, b))), F.Total(F.Abs(F.Plus(a, b))));
-      divide = engine.evaluate(divide);
-      return divide;
+      final IExpr sum = engine.evaluate(F.Total(F.Abs(F.Plus(a, b))));
+      if (sum.isZero()) {
+        return F.CInfinity;
+      }
+      return engine.evaluate(F.Divide(F.Total(F.Abs(F.Subtract(a, b))), sum));
     }
 
     /**
@@ -196,10 +198,13 @@ public class ClusteringFunctions {
      * {@code BrayCurtisDistance[-7, 5]} stays unevaluated instead of giving {@code 6}.
      *
      * <p>
-     * The zero denominator is deliberately not guarded, matching the vector case above.
+     * The distance of two opposite numbers is infinite.
      */
     @Override
     public IExpr scalarDistance(INumber a, INumber b, EvalEngine engine) {
+      if (a.plus(b).isZero()) {
+        return F.CInfinity;
+      }
       return engine.evaluate(F.Divide(F.Abs(F.Subtract(a, b)), F.Abs(F.Plus(a, b))));
     }
   }

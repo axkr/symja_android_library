@@ -1410,6 +1410,56 @@ public class IntegerFunctions {
       return F.NIL;
     }
 
+    /**
+     * The fractional parts of the numbers in the parts of <code>Interval({a,b},...)</code>. They
+     * grow from <code>0</code> to <code>1</code> between two nonnegative integers and from
+     * <code>-1</code> to <code>0</code> between two negative ones.
+     *
+     * @return {@link F#NIL} if an end is no real number
+     */
+    private static @AllowNIL IExpr fractionalPartOfInterval(IAST interval, EvalEngine engine) {
+      final IASTAppendable result = F.ast(S.Interval, interval.argSize() + 1);
+      for (IExpr part : interval) {
+        if (!part.isList2()) {
+          return F.NIL;
+        }
+        final IExpr low = part.first();
+        final IExpr high = part.second();
+        if (!low.isRealResult() && !low.isNegativeInfinity()
+            || !high.isRealResult() && !high.isInfinity()) {
+          return F.NIL;
+        }
+        if (engine.evalTrue(F.Less(low, F.C0))) {
+          final IExpr end = engine.evalTrue(F.Less(high, F.C0)) ? F.Negate(high) : F.C0;
+          appendFractionalParts(result, end, F.Negate(low), true, engine);
+        }
+        if (engine.evalTrue(F.GreaterEqual(high, F.C0))) {
+          final IExpr start = engine.evalTrue(F.Greater(low, F.C0)) ? low : F.C0;
+          appendFractionalParts(result, start, high, false, engine);
+        }
+      }
+      return result.argSize() > 0 ? result : F.NIL;
+    }
+
+    /** The fractional parts of <code>low&lt;=x&lt;=high</code> with <code>low&gt;=0</code>. */
+    private static void appendFractionalParts(IASTAppendable result, IExpr low, IExpr high,
+        boolean negate, EvalEngine engine) {
+      final IExpr crossed = high.isInfinity() || engine.evaluate(high).isInfinity() ? F.C2
+          : engine.evaluate(F.Subtract(F.Floor(high), F.Floor(low)));
+      if (crossed.isZero()) {
+        appendPart(result, F.FractionalPart(low), F.FractionalPart(high), negate);
+      } else if (crossed.isOne()) {
+        appendPart(result, F.C0, F.FractionalPart(high), negate);
+        appendPart(result, F.FractionalPart(low), F.C1, negate);
+      } else {
+        appendPart(result, F.C0, F.C1, negate);
+      }
+    }
+
+    private static void appendPart(IASTAppendable result, IExpr low, IExpr high, boolean negate) {
+      result.append(negate ? F.list(F.Negate(high), F.Negate(low)) : F.list(low, high));
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
@@ -1437,6 +1487,9 @@ public class IntegerFunctions {
       IExpr assumedPart = fractionalPartFromAssumptions(arg1, engine);
       if (assumedPart.isPresent()) {
         return assumedPart;
+      }
+      if (arg1.isInterval()) {
+        return fractionalPartOfInterval((IAST) arg1, engine);
       }
       if (arg1.isQuantity()) {
         IAST quantity = (IAST) arg1;
@@ -1956,7 +2009,8 @@ public class IntegerFunctions {
     }
 
     private static IExpr mod(IExpr m, IExpr n, EvalEngine engine) {
-      if (n.isInfinity() && m.isNumericFunction(true) && m.isRealResult()) {
+      if ((n.isInfinity() || n.isNegativeInfinity()) && !m.isDirectedInfinity()
+          && !m.isIndeterminate()) {
         return m;
       }
       if (m.isInteger() && n.isInteger()) {
@@ -2057,6 +2111,9 @@ public class IntegerFunctions {
     }
 
     private static @AllowNIL IExpr mod(IExpr m, IExpr n, IExpr d, EvalEngine engine) {
+      if (m.isDirectedInfinity()) {
+        return S.Indeterminate;
+      }
       if (m.isNumber() && n.isNumber() && d.isNumber()) {
         // m-n*Floor((-d+m)/n)
         if (m.isInteger() && n.isInteger() && d.isInteger()) {

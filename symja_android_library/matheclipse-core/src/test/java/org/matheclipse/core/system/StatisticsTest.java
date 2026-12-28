@@ -982,6 +982,12 @@ public class StatisticsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testStandardDeviation() {
+    check("StandardDeviation(NormalDistribution())", //
+        "1");
+    check("StandardDeviation(NormalDistribution(0, 1))", //
+        "1");
+    check("StandardDeviation(NormalDistribution(5, 3))", //
+        "3");
     // the square root of the weighted variance
     check("StandardDeviation(WeightedData({-2,5,3},{3,1,4}))", //
         "Sqrt(463)/8");
