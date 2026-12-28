@@ -1156,6 +1156,9 @@ public class SvgGraphics2D {
    * while a pole is still cut. The points of curves count with the width in x they stand for; a
    * point of another primitive, like a mesh point on a curve, with the width of the curve point
    * nearest to it in x, and the extent of other primitives with the mean width of the curve points.
+   * A vertical line, like the filling between a point and the axis, stands for no stretch of x: it
+   * counts for the extent, but not for the body, which would otherwise shrink toward the foot of
+   * the lines.
    *
    * <p>
    * Only ever shrinks the range, and only for plot generated graphics: see
@@ -1177,9 +1180,13 @@ public class SvgGraphics2D {
     for (double[] entry : weighted) {
       double y = fy.applyAsDouble(entry[0]);
       if (Double.isFinite(y)) {
-        scaled.add(new double[] {y, entry[1], entry[2]});
         min = Math.min(min, y);
         max = Math.max(max, y);
+        if (entry[1] == 0.0 && Double.isNaN(entry[2])) {
+          // an end of a vertical line
+          continue;
+        }
+        scaled.add(new double[] {y, entry[1], entry[2]});
         if (!Double.isNaN(entry[1]) && Double.isFinite(entry[2])) {
           curve.add(new double[] {entry[2], entry[1]});
         }
@@ -1240,15 +1247,21 @@ public class SvgGraphics2D {
   /**
    * Add <code>{y, width, x}</code> for the finite y values of a primitive, <code>x</code> on the x
    * scale: for a curve the width is half the distance on the x scale to its neighbours on the same
-   * segment; NaN for the values of other primitives, whose x is NaN unless they are points.
+   * segment; NaN for the values of other primitives, whose x is NaN unless they are points. The
+   * values of a vertical line have the width 0 and the x NaN.
    */
   private static void collectYValues(Prim2D prim, DoubleUnaryOperator fx, List<double[]> out) {
     if (prim instanceof Prim2D.LinePrim) {
       for (List<double[]> segment : ((Prim2D.LinePrim) prim).segments) {
         int size = segment.size();
+        boolean vertical = isVertical(segment);
         for (int i = 0; i < size; i++) {
           double[] p = segment.get(i);
           if (Double.isFinite(p[1])) {
+            if (vertical) {
+              out.add(new double[] {p[1], 0.0, Double.NaN});
+              continue;
+            }
             double left = fx.applyAsDouble(i > 0 ? segment.get(i - 1)[0] : p[0]);
             double right = fx.applyAsDouble(i < size - 1 ? segment.get(i + 1)[0] : p[0]);
             double width = 0.5 * Math.abs(right - left);
@@ -1273,6 +1286,17 @@ public class SvgGraphics2D {
       out.add(new double[] {single.yMin, Double.NaN, Double.NaN});
       out.add(new double[] {single.yMax, Double.NaN, Double.NaN});
     }
+  }
+
+  /** Whether a segment has at least two points, all of them with the same x. */
+  private static boolean isVertical(List<double[]> segment) {
+    double x = segment.isEmpty() ? Double.NaN : segment.get(0)[0];
+    for (double[] p : segment) {
+      if (p[0] != x) {
+        return false;
+      }
+    }
+    return segment.size() > 1;
   }
 
   /** One layer of an {@code Overlay}: its element children, and the size it settled on. */

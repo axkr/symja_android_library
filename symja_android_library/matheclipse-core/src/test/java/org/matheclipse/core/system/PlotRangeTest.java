@@ -352,6 +352,25 @@ public class PlotRangeTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testFillingLinesKeepTheRange() {
+    // the foot of a filling line is no value of the data, most of which lies close to 0 here
+    String bell = "Table(Exp(-(k - 20)^2/40.0), {k, 0, 60})";
+    check("Last(PlotRange(ListPlot(" + bell + ")))", //
+        "{0.0,1.0}");
+    check("Map(Last(PlotRange(ListPlot(" + bell + ", Filling -> #)))&, {Axis, Bottom, Top, 0.5})", //
+        "{{0.0,1.0},{0.0,1.0},{0.0,1.0},{0.0,1.0}}");
+    check("Last(PlotRange(ListPlot({" + bell + ", RotateRight(" + bell
+        + ", 20)}, Filling -> Axis)))", //
+        "{0.0,1.0}");
+    // a far value is still cut, at the same height with and without a filling
+    String outlier = "Append(Table(Mod(7*k, 5) + 1, {k, 0, 40}), 500)";
+    check("PlotRange(ListPlot(" + outlier + "))[[2, 2]]", //
+        "10.6");
+    check("PlotRange(ListPlot(" + outlier + ", Filling -> Axis))[[2, 2]]", //
+        "10.6");
+  }
+
+  @Test
   public void testCurvesOfOneFunctionShareItsStyle() {
     check("Cases(Plot({Table(j*x, {j, 2}), {x + 3, x + 4}, x - 2}, {x, 0, 1}), _RGBColor, Infinity)", //
         "{RGBColor(0.24,0.6,0.8),RGBColor(0.24,0.6,0.8),RGBColor(0.95,0.627,0.1425),RGBColor(0.455,0.7,0.21),RGBColor(0.922526,0.385626,0.209179)}");
