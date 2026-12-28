@@ -301,5 +301,10 @@ public class NumericArrayTest extends ExprEvaluatorTestCase {
         "NumericArray(List(List(1, 2)), \"Integer8\")");
     check("FullForm(ByteArray({1,2,3}))", //
         "ByteArray(\"AQID\")");
+    // the full form is read back as the same array, also without bytes
+    check("FullForm(ByteArray({}))", //
+        "ByteArray(\"\")");
+    check("{ByteArray(\"\"),ByteArray(\"\")===ByteArray({}),ByteArray(\"AQID\")===ByteArray({1,2,3})}", //
+        "{ByteArray[0 Bytes],True,True}");
   }
 }

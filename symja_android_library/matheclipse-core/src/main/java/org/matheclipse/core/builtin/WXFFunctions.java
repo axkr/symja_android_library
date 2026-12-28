@@ -145,7 +145,8 @@ public class WXFFunctions {
         } else if (arg1.isString()) {
           String str = arg1.toString();
           if (str.isEmpty()) {
-            return F.CEmptyList;
+            // the full form of a byte array without bytes
+            return ByteArrayExpr.newInstance(new byte[] {});
           }
           if (!isBase64(str)) {
             // The argument at position `1` in `2` should be a vector of unsigned byte values or a
