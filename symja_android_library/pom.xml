@@ -111,6 +111,17 @@
 				<enabled>true</enabled>
 			</snapshots>
 		</repository>
+		<!-- Hipparchus publishes its snapshots only here, not on Maven Central. -->
+		<repository>
+			<id>orekit-snapshots</id>
+			<url>https://packages.orekit.org/repository/maven-snapshots/</url>
+			<releases>
+				<enabled>false</enabled>
+			</releases>
+			<snapshots>
+				<enabled>true</enabled>
+			</snapshots>
+		</repository>
 	</repositories>
 
 	<properties>
@@ -278,47 +289,47 @@
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-core</artifactId>
-				<version>5.0</version>
+				<version>5.1-SNAPSHOT</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-clustering</artifactId>
-				<version>5.0</version>
+				<version>5.1-SNAPSHOT</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-fft</artifactId>
-				<version>5.0</version>
+				<version>5.1-SNAPSHOT</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-filtering</artifactId>
-				<version>5.0</version>
+				<version>5.1-SNAPSHOT</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-fitting</artifactId>
-				<version>5.0</version>
+				<version>5.1-SNAPSHOT</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-geometry</artifactId>
-				<version>5.0</version>
+				<version>5.1-SNAPSHOT</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-ode</artifactId>
-				<version>5.0</version>
+				<version>5.1-SNAPSHOT</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-optim</artifactId>
-				<version>5.0</version>
+				<version>5.1-SNAPSHOT</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-stat</artifactId>
-				<version>5.0</version>
+				<version>5.1-SNAPSHOT</version>
 			</dependency>
 			<dependency>
 				<groupId>org.jgrapht</groupId>

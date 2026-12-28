@@ -21,6 +21,10 @@ import java.util.List;
  * violations first. An inequality the search ends up pressed against is active: it is imposed
  * as an equation and the problem is solved again from the point found, which lands on the
  * boundary exactly instead of as close as the line search got.
+ * <p>
+ * The inequalities which are active where a search was stopped need not be active at the minimum.
+ * If the objective decreases in a direction which leaves some of them, these are released and the
+ * search goes on from there; it ends at a point without such a direction.
  */
 public final class LocalConstrainedMinimizer {
 
@@ -96,6 +100,18 @@ public final class LocalConstrainedMinimizer {
   /** An inequality with a smaller value at the point found is active. */
   private static final double ACTIVE_TOLERANCE = 1e-6;
 
+  /**
+   * The point is a minimum if the steepest direction the active inequalities and the equations allow
+   * is shorter than the gradient by this factor.
+   */
+  private static final double STATIONARY_TOLERANCE = 1e-6;
+
+  /**
+   * A search which got farther away than this runs after an objective without a minimum. The
+   * constraints get lost in the rounding errors out there.
+   */
+  private static final double RAN_AWAY = 1e10;
+
   /** The value phase one gives the violated inequalities. */
   private static final double INSIDE_MARGIN = 1e-6;
 
@@ -159,6 +175,176 @@ public final class LocalConstrainedMinimizer {
    *         start, or no point strictly inside the inequalities is found
    */
   public Result minimize(double[] start) {
+    Result result = descend(start);
+    // every round lowers the value, so no set of active inequalities comes back
+    final int rounds = 10 * (n + inequalities.size());
+    for (int round = 0; round < rounds && result != null && result.converged; round++) {
+      timeCheck.run();
+      Result better = release(result);
+      if (better == null) {
+        break;
+      }
+      result = better;
+    }
+    return result;
+  }
+
+  /**
+   * Continue the search from a point where the objective still decreases in a direction the active
+   * inequalities allow.
+   * <p>
+   * The steepest such direction is the projection of the negative gradient onto the directions
+   * which don't decrease an active inequality to first order and keep the equations. The
+   * inequalities it runs along stay imposed, the ones it leaves are released. The projection
+   * vanishes at a minimum.
+   *
+   * @return <code>null</code> if no inequality is active, there is no such direction, no better
+   *         point is found, or the gradient of the objective is not known
+   */
+  private Result release(Result result) {
+    final double[] x = result.point;
+    if (!(norm(x) < RAN_AWAY)) {
+      return null;
+    }
+    final double[] gx = objective.gradient(x);
+    if (gx == null || !isFinite(gx)) {
+      return null;
+    }
+    List<double[]> fixed = new ArrayList<double[]>(linearRows.size() + equations.size());
+    for (double[] row : linearRows) {
+      fixed.add(direction(row));
+    }
+    for (Function equation : equations) {
+      fixed.add(direction(gradient(equation, x)));
+    }
+    List<Inequality> active = new ArrayList<Inequality>();
+    List<double[]> rows = new ArrayList<double[]>();
+    final double tolerance = activeTolerance(x);
+    for (Inequality inequality : inequalities) {
+      if (inequality.function.value(x) < tolerance) {
+        active.add(inequality);
+        rows.add(direction(inequality.coefficients != null ? inequality.coefficients
+            : gradient(inequality.function, x)));
+      }
+    }
+    if (active.isEmpty()) {
+      return null;
+    }
+    for (List<double[]> list : List.of(fixed, rows)) {
+      for (double[] row : list) {
+        if (!isFinite(row)) {
+          return null;
+        }
+      }
+    }
+    final double length = norm(gx);
+    if (length == 0.0) {
+      return null;
+    }
+    // scaled to a gradient of length 1
+    double[] c = new double[n];
+    for (int i = 0; i < n; i++) {
+      c[i] = gx[i] / length;
+    }
+    ConvexQuadraticProgram.Solution projection =
+        ConvexQuadraticProgram.solve(identity(n), c, fixed, rows);
+    if (projection == null
+        || norm(projection.point) * length <= STATIONARY_TOLERANCE * Math.max(1.0, length)) {
+      return null;
+    }
+    final double[] d = projection.point;
+    // the inequalities the direction runs along, and only those which hold the objective back
+    List<Inequality> along = new ArrayList<Inequality>();
+    List<Inequality> holding = new ArrayList<Inequality>();
+    for (int i = 0; i < active.size(); i++) {
+      double slope = 0.0;
+      for (int k = 0; k < n; k++) {
+        slope += rows.get(i)[k] * d[k];
+      }
+      final boolean holds = projection.multipliers[i] > 0.0;
+      if (holds) {
+        holding.add(active.get(i));
+      }
+      if (holds || Math.abs(slope) <= 1e-9 * norm(d)) {
+        along.add(active.get(i));
+      }
+    }
+    Result better = descendAlong(result, d, length, along);
+    if (better == null && holding.size() < along.size()) {
+      better = descendAlong(result, d, length, holding);
+    }
+    return better;
+  }
+
+  /**
+   * Search from a point in the direction <code>d</code> with some of the inequalities imposed as
+   * equations.
+   *
+   * @param length the length of the gradient of the objective
+   * @return <code>null</code> if no better point is found
+   */
+  private Result descendAlong(Result result, double[] d, double length, List<Inequality> imposed) {
+    final double[] x = result.point;
+    final double value = result.value;
+    double slope = 0.0;
+    for (double di : d) {
+      slope += di * di * length;
+    }
+    double t = Math.max(1.0, norm(x)) / norm(d);
+    for (int halvings = 0; halvings < 60; halvings++) {
+      double[] next = x.clone();
+      for (int i = 0; i < n; i++) {
+        next[i] += t * d[i];
+      }
+      LocalConstrainedMinimizer reduced = impose(imposed);
+      double[] s = reduced.searchStart(next);
+      if (s != null && reduced.phi(s) <= value - 1e-4 * t * slope) {
+        Result better = reduced.descend(next);
+        if (better == null
+            || !(better.value < value - 1e-12 * Math.max(1.0, Math.abs(value)))) {
+          return null;
+        }
+        List<double[]> steps = new ArrayList<double[]>(result.steps);
+        steps.addAll(better.steps);
+        return new Result(better.point, better.value, false, better.converged, steps);
+      }
+      t *= 0.5;
+    }
+    return null;
+  }
+
+  /**
+   * The coefficients scaled to length 1, as the row of a constraint with the right-hand side 0 for a
+   * direction.
+   */
+  private double[] direction(double[] coefficients) {
+    double sum = 0.0;
+    for (int i = 0; i < n; i++) {
+      sum = Math.hypot(sum, coefficients[i]);
+    }
+    double[] row = new double[n + 1];
+    for (int i = 0; i < n && sum != 0.0; i++) {
+      row[i] = coefficients[i] / sum;
+    }
+    return row;
+  }
+
+  /** An inequality with a smaller value at the point <code>x</code> is active. */
+  private static double activeTolerance(double[] x) {
+    double scale = 1.0;
+    for (double xi : x) {
+      scale = Math.max(scale, Math.abs(xi));
+    }
+    return ACTIVE_TOLERANCE * scale;
+  }
+
+  /**
+   * Set up the search at a point.
+   *
+   * @return the search variables at the point or <code>null</code> if the equations can't be solved
+   *         there
+   */
+  private double[] searchStart(double[] start) {
     if (!prepare(start)) {
       return null;
     }
@@ -166,7 +352,16 @@ public final class LocalConstrainedMinimizer {
     for (int k = 0; k < search.length; k++) {
       s[k] = start[free[search[k]]];
     }
-    if (point(s) == null) {
+    return point(s) == null ? null : s;
+  }
+
+  /**
+   * Search from <code>start</code> until no further step is possible, imposing the inequalities
+   * which stop the search as equations.
+   */
+  private Result descend(double[] start) {
+    double[] s = searchStart(start);
+    if (s == null) {
       return null;
     }
     if (!(phi(s) < Double.POSITIVE_INFINITY)) {
@@ -201,7 +396,7 @@ public final class LocalConstrainedMinimizer {
       LocalConstrainedMinimizer again = new LocalConstrainedMinimizer(n, objective, linearRows,
           equations, inequalities, bounded, maxIterations, timeCheck);
       again.restarts = restarts - 1;
-      Result other = again.minimize(x);
+      Result other = again.descend(x);
       if (other != null && other.value < value - 1e-12 * Math.max(1.0, Math.abs(value))) {
         steps.addAll(other.steps);
         return new Result(other.point, other.value, other.stationary, other.converged, steps);
@@ -225,12 +420,8 @@ public final class LocalConstrainedMinimizer {
    *         find a value which is as good
    */
   private Result activeSet(double[] x, double value) {
-    double scale = 1.0;
-    for (double xi : x) {
-      scale = Math.max(scale, Math.abs(xi));
-    }
     int active = -1;
-    double smallest = ACTIVE_TOLERANCE * scale;
+    double smallest = activeTolerance(x);
     for (int k = 0; k < inequalities.size(); k++) {
       double g = inequalities.get(k).function.value(x);
       if (g < smallest) {
@@ -241,12 +432,25 @@ public final class LocalConstrainedMinimizer {
     if (active < 0) {
       return null;
     }
-    Inequality inequality = inequalities.get(active);
+    Result result = impose(List.of(inequalities.get(active))).descend(x);
+    if (result == null
+        || !(result.value <= value + 1e-9 * Math.max(1.0, Math.abs(value)))) {
+      return null;
+    }
+    return result;
+  }
+
+  /** The same problem with some of the inequalities imposed as equations. */
+  private LocalConstrainedMinimizer impose(List<Inequality> imposed) {
     List<Inequality> otherInequalities = new ArrayList<Inequality>(inequalities);
-    otherInequalities.remove(active);
+    otherInequalities.removeAll(imposed);
     List<double[]> rows = new ArrayList<double[]>(linearRows);
     List<Function> otherEquations = new ArrayList<Function>(equations);
-    if (inequality.coefficients != null) {
+    for (Inequality inequality : imposed) {
+      if (inequality.coefficients == null) {
+        otherEquations.add(inequality.function);
+        continue;
+      }
       double[] row = Arrays.copyOf(inequality.coefficients, n + 1);
       row[n] = -inequality.constant;
       int variable = singleVariable(row);
@@ -261,18 +465,11 @@ public final class LocalConstrainedMinimizer {
         row[n] = bound;
       }
       rows.add(row);
-    } else {
-      otherEquations.add(inequality.function);
     }
     LocalConstrainedMinimizer reduced = new LocalConstrainedMinimizer(n, objective, rows,
         otherEquations, otherInequalities, bounded, maxIterations, timeCheck);
     reduced.restarts = restarts;
-    Result result = reduced.minimize(x);
-    if (result == null
-        || !(result.value <= value + 1e-9 * Math.max(1.0, Math.abs(value)))) {
-      return null;
-    }
-    return result;
+    return reduced;
   }
 
   /** The variable of a row with exactly one nonzero coefficient, or <code>-1</code>. */

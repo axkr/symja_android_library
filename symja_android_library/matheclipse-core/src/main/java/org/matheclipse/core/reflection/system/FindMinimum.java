@@ -73,6 +73,7 @@ import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.numerics.optim.PowellSearch;
+import org.matheclipse.core.numerics.optim.ConvexQuadraticProgram;
 import org.matheclipse.core.numerics.optim.LocalConstrainedMinimizer;
 import org.matheclipse.core.optimization.ProblemPrecision;
 
@@ -840,6 +841,15 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
         return linear;
       }
     }
+    if (automaticMethod && !explicitIterations && evaluationMonitor == S.None
+        && stepMonitor == S.None && (specBounds || constraints.argSize() > 0)) {
+      // the search steps, which are counted or monitored, are those of the local search
+      IExpr quadratic = quadraticProgram(function, constraints, varsList, lowerBounds, upperBounds,
+          goalType, engine);
+      if (quadratic.isPresent()) {
+        return quadratic;
+      }
+    }
     if (automaticMethod && (specBounds || constraints.argSize() > 0)) {
       IExpr local = localConstrainedSearch(head, function, constraints, varsList, initialValues,
           lowerBounds, upperBounds, goalType, maxIterations, explicitIterations,
@@ -1161,13 +1171,10 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
         }
         double[] coefficients = null;
         double constant = 0.0;
-        if (isLinear(difference, varsList, engine)) {
-          coefficients = new double[n];
-          for (int i = 0; i < n; i++) {
-            coefficients[i] = engine.evalN(F.D(difference, varsList.get(i + 1))).evalf();
-          }
-          constant = engine
-              .evalN(F.subst(difference, F.mapList(varsList, v -> F.Rule(v, F.C0)))).evalf();
+        double[] linear = linearCoefficients(difference, varsList, engine);
+        if (linear != null) {
+          coefficients = Arrays.copyOf(linear, n);
+          constant = linear[n];
           int nonzero = 0;
           int variable = -1;
           for (int i = 0; i < n; i++) {
@@ -1699,6 +1706,145 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       // unbounded or infeasible: the local search reports it
       return F.NIL;
     }
+  }
+
+  /**
+   * The minimum of a strictly convex quadratic objective, or the maximum of a strictly concave one,
+   * under linear equations and inequalities. It is the only local extremum, so the start values
+   * don't matter.
+   *
+   * @return <code>{value, {x -&gt; x0, ...}}</code> or {@link F#NIL} if the problem has another
+   *         form, no feasible point, or its extremum lies on the boundary of a strict inequality
+   */
+  private static @AllowNIL IExpr quadraticProgram(IExpr function, IAST constraints, IAST varsList,
+      double[] lowerBounds, double[] upperBounds, GoalType goalType, EvalEngine engine) {
+    final int n = varsList.argSize();
+    List<double[]> equations = new ArrayList<double[]>();
+    List<double[]> inequalities = new ArrayList<double[]>();
+    List<Boolean> strict = new ArrayList<Boolean>();
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < 2; j++) {
+        final double bound = j == 0 ? lowerBounds[i] : upperBounds[i];
+        if (!Double.isInfinite(bound)) {
+          double[] row = new double[n + 1];
+          row[i] = j == 0 ? 1.0 : -1.0;
+          row[n] = row[i] * bound;
+          inequalities.add(row);
+          strict.add(false);
+        }
+      }
+    }
+    for (IExpr constraint : constraints) {
+      final boolean equal = constraint.isAST(S.Equal);
+      final boolean less = constraint.isAST(S.Less) || constraint.isAST(S.LessEqual);
+      if ((!equal && !less && !constraint.isAST(S.Greater) && !constraint.isAST(S.GreaterEqual))
+          || constraint.argSize() < 2) {
+        return F.NIL;
+      }
+      for (int j = 1; j < constraint.argSize(); j++) {
+        IExpr lhs = ((IAST) constraint).get(j);
+        IExpr rhs = ((IAST) constraint).get(j + 1);
+        double[] row = linearCoefficients(
+            engine.evaluate(less ? F.Subtract(rhs, lhs) : F.Subtract(lhs, rhs)), varsList, engine);
+        if (row == null) {
+          return F.NIL;
+        }
+        row[n] = -row[n];
+        if (equal) {
+          equations.add(row);
+        } else {
+          inequalities.add(row);
+          strict.add(constraint.isAST(S.Less) || constraint.isAST(S.Greater));
+        }
+      }
+    }
+
+    final double sign = goalType == GoalType.MAXIMIZE ? -1.0 : 1.0;
+    double[][] q = new double[n][n];
+    double[] c = new double[n];
+    IAST origin = F.mapList(varsList, v -> F.Rule(v, F.C0));
+    for (int i = 0; i < n; i++) {
+      IExpr partial = engine.evalQuiet(F.D(function, varsList.get(i + 1)));
+      for (int j = 0; j <= i; j++) {
+        IExpr second = engine.evalQuiet(F.D(partial, varsList.get(j + 1)));
+        if (!varsList.forAll(v -> second.isFree(v))) {
+          return F.NIL;
+        }
+        q[i][j] = sign * realValue(second, engine);
+        q[j][i] = q[i][j];
+        if (!Double.isFinite(q[i][j])) {
+          return F.NIL;
+        }
+      }
+      c[i] = sign * realValue(F.subst(partial, origin), engine);
+      if (!(q[i][i] > 0.0) || !Double.isFinite(c[i])) {
+        return F.NIL;
+      }
+    }
+    ConvexQuadraticProgram.Solution solution =
+        ConvexQuadraticProgram.solve(q, c, equations, inequalities);
+    if (solution == null) {
+      return F.NIL;
+    }
+    final double[] point = solution.point;
+    for (int k = 0; k < strict.size(); k++) {
+      if (solution.multipliers[k] > 0.0) {
+        if (strict.get(k)) {
+          return F.NIL;
+        }
+        // an active bound of one variable is met exactly
+        double[] row = inequalities.get(k);
+        int variable = -1;
+        int nonzero = 0;
+        for (int i = 0; i < n; i++) {
+          if (row[i] != 0.0) {
+            nonzero++;
+            variable = i;
+          }
+        }
+        if (nonzero == 1) {
+          point[variable] = row[n] / row[variable] + 0.0;
+        }
+      }
+    }
+    IAST rules = F.mapRange(1, varsList.size(), j -> F.Rule(varsList.get(j), F.num(point[j - 1])));
+    for (int k = 0; k < strict.size(); k++) {
+      if (strict.get(k)) {
+        double slack = -inequalities.get(k)[n];
+        for (int i = 0; i < n; i++) {
+          slack += inequalities.get(k)[i] * point[i];
+        }
+        if (!(slack > 0.0)) {
+          return F.NIL;
+        }
+      }
+    }
+    IExpr value = engine.evalQuiet(F.N(F.subst(function, rules)));
+    return value.isReal() ? F.list(F.num(value.evalf()), rules) : F.NIL;
+  }
+
+  /** The value of a real expression, otherwise {@link Double#NaN}. */
+  private static double realValue(IExpr expr, EvalEngine engine) {
+    IExpr value = engine.evalQuiet(F.N(expr));
+    return value.isReal() ? value.evalf() : Double.NaN;
+  }
+
+  /**
+   * The numbers <code>{a_1, ..., a_n, c}</code> of the linear polynomial <code>a.x + c</code>, or
+   * <code>null</code> if the expression is no linear polynomial with real coefficients.
+   */
+  private static double[] linearCoefficients(IExpr expr, IAST varsList, EvalEngine engine) {
+    if (!isLinear(expr, varsList, engine)) {
+      return null;
+    }
+    final int n = varsList.argSize();
+    double[] coefficients = new double[n + 1];
+    for (int i = 0; i < n; i++) {
+      coefficients[i] = engine.evalN(F.D(expr, varsList.get(i + 1))).evalf();
+    }
+    coefficients[n] =
+        engine.evalN(F.subst(expr, F.mapList(varsList, v -> F.Rule(v, F.C0)))).evalf();
+    return coefficients;
   }
 
   /** Whether the expression is a linear polynomial of the variables with real coefficients. */
