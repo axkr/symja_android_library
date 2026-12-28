@@ -173,7 +173,7 @@
 			<dependency>
 				<groupId>com.github.wnameless.json</groupId>
 				<artifactId>json-flattener</artifactId>
-				<version>0.19.2</version>
+				<version>0.19.3</version>
 			</dependency>
 			<dependency>
 				<groupId>com.google.code.gson</groupId>
@@ -198,7 +198,7 @@
 			<dependency>
 				<groupId>io.pebbletemplates</groupId>
 				<artifactId>pebble</artifactId>
-				<version>4.2.1</version>
+				<version>4.2.2</version>
 			</dependency>
 			<dependency>
 				<groupId>io.undertow</groupId>
@@ -633,7 +633,7 @@
 				<plugin>
 					<groupId>org.apache.maven.plugins</groupId>
 					<artifactId>maven-enforcer-plugin</artifactId>
-					<version>3.7.0</version>
+					<version>3.8.0</version>
 				</plugin>
 				<plugin>
 					<groupId>org.apache.maven.plugins</groupId>
