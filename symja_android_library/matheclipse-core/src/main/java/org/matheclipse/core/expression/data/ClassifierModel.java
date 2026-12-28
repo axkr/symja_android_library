@@ -9,8 +9,10 @@ import org.hipparchus.linear.Array2DRowRealMatrix;
 import org.hipparchus.linear.ArrayRealVector;
 import org.hipparchus.linear.RealVector;
 import org.hipparchus.linear.SingularValueDecomposition;
+import org.matheclipse.core.builtin.BioSequenceStrings;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -69,6 +71,9 @@ public final class ClassifierModel implements Serializable {
 
   /** The supported methods, sorted. */
   public static final String[] METHODS = {LOGISTIC_REGRESSION, MARKOV, NEAREST_NEIGHBORS};
+
+  /** The suboption of the method of a {@link #nearestExample(IAST, EvalEngine)} classifier. */
+  public static final String DISTANCE_FUNCTION = "DistanceFunction";
 
   /** The default of the suboption <code>"DistributionSmoothing"</code> of nearest neighbors. */
   public static final double DEFAULT_DISTRIBUTION_SMOOTHING = 0.5;
@@ -149,6 +154,12 @@ public final class ClassifierModel implements Serializable {
   /** <code>true</code> if the examples are strings, whose feature type is <code>"Text"</code>. */
   private final boolean text;
 
+  /** <code>true</code> if the class is the one of the nearest example, see {@link #nearestExample}. */
+  private boolean nearestExample;
+
+  /** <code>true</code> if the nearest example is the string with the least edit distance. */
+  private boolean editDistance;
+
   /** The Markov method: per character its count in the training strings of each class. */
   private HashMap<Integer, int[]> characterCounts;
 
@@ -195,6 +206,27 @@ public final class ClassifierModel implements Serializable {
    */
   public static ClassifierModel train(String method, int neighborsNumber,
       double distributionSmoothing, IAST trainingSet, EvalEngine engine) {
+    return train(method, neighborsNumber, distributionSmoothing, trainingSet, 2, engine);
+  }
+
+  /**
+   * The classifier which gives the class of the nearest example, of the one with the least edit
+   * distance for strings. The examples may all have the same class.
+   *
+   * @param trainingSet a non-empty list of rules <code>example -&gt; class</code>
+   * @return <code>null</code> if the examples are neither all scalars nor all vectors of one length
+   */
+  public static ClassifierModel nearestExample(IAST trainingSet, EvalEngine engine) {
+    ClassifierModel model = train(NEAREST_NEIGHBORS, 1, 0.0, trainingSet, 1, engine);
+    if (model != null) {
+      model.nearestExample = true;
+      model.editDistance = model.text;
+    }
+    return model;
+  }
+
+  private static ClassifierModel train(String method, int neighborsNumber,
+      double distributionSmoothing, IAST trainingSet, int minClasses, EvalEngine engine) {
     final int n = trainingSet.argSize();
     if (n == 0) {
       return null;
@@ -272,7 +304,7 @@ public final class ClassifierModel implements Serializable {
     for (IExpr c : classArray) {
       classes.append(c);
     }
-    if (classArray.length < 2) {
+    if (classArray.length < minClasses) {
       return null;
     }
     int[] labels = new int[n];
@@ -381,8 +413,8 @@ public final class ClassifierModel implements Serializable {
    * @return {@link F#NIL} if every numeric component of <code>x</code> is a real number
    */
   public IExpr incompatibleValue(IExpr x, EvalEngine engine) {
-    if (MARKOV.equals(method)) {
-      return x.isString() ? F.NIL : x;
+    if (MARKOV.equals(method) || editDistance) {
+      return textOf(x).isString() ? F.NIL : x;
     }
     IExpr[] cells = components(x, vectorLength);
     for (int j = 0; j < columns.length; j++) {
@@ -393,9 +425,14 @@ public final class ClassifierModel implements Serializable {
     return F.NIL;
   }
 
+  /** With the edit distance a biomolecular sequence stands for its letters. */
+  private IExpr textOf(IExpr x) {
+    return editDistance ? BioSequenceStrings.lettersOrSelf(x) : x;
+  }
+
   /** The type of the values {@link #incompatibleValue(IExpr, EvalEngine)} reports. */
   public String valueType() {
-    return MARKOV.equals(method) ? "Text" : "Numerical";
+    return MARKOV.equals(method) || editDistance ? "Text" : "Numerical";
   }
 
   /** <code>true</code> if <code>x</code> is one example, not a list of examples. */
@@ -415,6 +452,10 @@ public final class ClassifierModel implements Serializable {
     }
     if (MARKOV.equals(method)) {
       return x.isString() ? markovProbabilities(x.toString()) : null;
+    }
+    if (editDistance) {
+      IExpr string = textOf(x);
+      return string.isString() ? nearestStringProbabilities(string, engine) : null;
     }
     double[] z = encode(components(x, vectorLength), columns, encodedWidth, engine);
     if (z == null) {
@@ -611,6 +652,24 @@ public final class ClassifierModel implements Serializable {
       logp[c] = Math.log(counts[c] + distributionSmoothing * prior);
     }
     return logp;
+  }
+
+  /** Probability 1 for the class of the example with the least edit distance to a string. */
+  private double[] nearestStringProbabilities(IExpr x, EvalEngine engine) {
+    int nearest = 0;
+    double least = Double.POSITIVE_INFINITY;
+    for (int i = 0; i < labels.length && least > 0.0; i++) {
+      engine.checkTimeLimit();
+      double distance = engine
+          .evaluate(F.binaryAST2(S.EditDistance, x, trainingSet.get(i + 1).first())).evalfNaN();
+      if (distance < least) {
+        least = distance;
+        nearest = i;
+      }
+    }
+    double[] result = new double[classes.argSize()];
+    result[labels[nearest]] = 1.0;
+    return result;
   }
 
   private double[] nearestNeighborProbabilities(double[] z, int k) {
@@ -959,9 +1018,14 @@ public final class ClassifierModel implements Serializable {
 
   /**
    * The method with its suboptions, for example <code>{"NearestNeighbors", "NeighborsNumber" -&gt;
-   * k, "DistributionSmoothing" -&gt; s}</code>.
+   * k, "DistributionSmoothing" -&gt; s}</code>. A <code>"DistanceFunction"</code> stands for a
+   * classifier of {@link #nearestExample(IAST, EvalEngine)}.
    */
   public IAST methodSpecification() {
+    if (nearestExample) {
+      return F.list(F.stringx(method), F.Rule(F.stringx(DISTANCE_FUNCTION),
+          editDistance ? S.EditDistance : S.EuclideanDistance));
+    }
     if (NEAREST_NEIGHBORS.equals(method)) {
       return F.list(F.stringx(method), F.Rule(F.stringx("NeighborsNumber"), F.ZZ(neighbors)),
           F.Rule(F.stringx("DistributionSmoothing"), F.num(distributionSmoothing)));
@@ -982,7 +1046,7 @@ public final class ClassifierModel implements Serializable {
     if (obj instanceof ClassifierModel) {
       ClassifierModel other = (ClassifierModel) obj;
       return method.equals(other.method) && trainingSet.equals(other.trainingSet)
-          && neighbors == other.neighbors
+          && neighbors == other.neighbors && nearestExample == other.nearestExample
           && distributionSmoothing == other.distributionSmoothing;
     }
     return false;

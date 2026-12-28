@@ -135,6 +135,39 @@ public class ExportImportFunctionsTest extends AbstractTestCase {
   }
 
   @Test
+  public void testImportExportStructure() throws java.io.IOException {
+    String pdb = file("model.pdb");
+    check("m=BioMolecule(\"ATOM      1  CA  GLY A   1       1.000   2.000   3.000\\n"
+        + "ATOM      2  CA  SER A   2       4.000   6.000   3.000\\n\");Export(\"" + pdb + "\", m)", //
+        pdb);
+    check("Import(\"" + pdb + "\")", //
+        "BioMolecule[Name: , Chains: 1, Atoms: 2]");
+    // the text of a file
+    check("Export(\"" + pdb + "\", m[\"PDBString\"]);Import(\"" + pdb + "\", \"ChainIDs\")", //
+        "{A}");
+    String cif = file("model.cif");
+    check("Export(\"" + cif + "\", m);Import(\"" + cif + "\")===m", //
+        "True");
+    // an expression which is no biomolecule leaves the file as it is
+    check("Export(\"" + cif + "\", u+v)", //
+        "$Failed");
+    check("Import(\"" + cif + "\")===m", //
+        "True");
+  }
+
+  @Test
+  public void testImportCrystal() throws java.io.IOException {
+    // a CIF file without a biomolecule is a text
+    java.nio.file.Files.writeString(directory.resolve("salt.cif"),
+        "data_salt\n_cell_length_a 5.64\nloop_\n_atom_site_label\nNa1\n");
+    check("StringTake(Import(\"" + file("salt.cif") + "\"), 9)", //
+        "data_salt");
+    java.nio.file.Files.writeString(directory.resolve("empty.pdb"), "HEADER\n");
+    check("Import(\"" + file("empty.pdb") + "\")", //
+        "$Failed");
+  }
+
+  @Test
   public void testExportStringList() {
     check("ExportString[{1, 2, 3}, \"ExpressionJSON\"]", //
         "[\"List\",1,2,3]");

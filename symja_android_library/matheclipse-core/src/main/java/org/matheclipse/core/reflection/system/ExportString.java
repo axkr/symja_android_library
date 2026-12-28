@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +24,8 @@ import org.matheclipse.core.interfaces.IGraphExpr;
 import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IStringX;
+import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.io.BioSequenceFormat;
 import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.ImageFormatIO;
 import org.matheclipse.core.io.SemanticFormat;
@@ -157,6 +160,21 @@ public class ExportString extends AbstractEvaluator {
         Errors.printMessage(S.ExportString, "expfmt", F.list(ast.arg2()), engine);
         return S.$Failed;
       }
+
+      if (format.equals(Extension.PDB) || format.equals(Extension.MMCIF)) {
+        String structure = structureText(arg1, format, S.ExportString, engine);
+        return structure == null ? S.$Failed : F.stringx(structure);
+      }
+
+      if (format.equals(Extension.FASTA)) {
+        // written by matheclipse-bio, if it is on the classpath
+        BioSequenceFormat bio = BioSequenceFormat.get();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        return bio != null && bio.exportFASTA(out, arg1)
+            ? F.stringx(out.toString(StandardCharsets.UTF_8))
+            : F.NIL;
+      }
+
       if (format.equals(Extension.BASE64)) {
         if (arg1.isString()) {
           String str = ast.arg1().toString();
@@ -224,6 +242,26 @@ public class ExportString extends AbstractEvaluator {
   }
 
 
+
+  /**
+   * The text of a file in the format {@link Extension#PDB} or {@link Extension#MMCIF}: a string is
+   * the content of the file, and a biomolecule is written by matheclipse-bio.
+   *
+   * @param symbol the function which prints the message
+   * @return <code>null</code> with a message if <code>expr</code> can't be written in the format
+   */
+  static String structureText(IExpr expr, Extension format, ISymbol symbol, EvalEngine engine) {
+    if (expr.isString()) {
+      return expr.toString();
+    }
+    BioSequenceFormat bio = BioSequenceFormat.get();
+    if (bio == null) {
+      // Cannot export data as `1` format.
+      Errors.printMessage(symbol, "expfmt", F.list(F.stringx(format.toString())), engine);
+      return null;
+    }
+    return bio.exportStructure(expr, format == Extension.PDB, symbol, engine);
+  }
 
   /**
    * Write the rows of <code>list</code> as lines of cells separated by <code>separator</code>, each

@@ -22,6 +22,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.io.BioSequenceFormat;
 
 /**
  * <code>ProteinData</code> over a table of human actin-binding proteins taken from UniProtKB.
@@ -260,6 +261,10 @@ public class ProteinDataFunctions {
         return strings(data.proteins.keySet(), data.proteins.size());
       }
       IExpr arg1 = ast.arg1();
+      if (arg1.head() == S.BioSequence && BioSequenceFormat.get() != null) {
+        // no protein of the table: matheclipse-bio computes the properties from the sequence
+        return BioSequenceFormat.get().peptideProperty(ast, engine);
+      }
       if (ast.isAST1()) {
         if (arg1.isString()) {
           String name = arg1.toString();

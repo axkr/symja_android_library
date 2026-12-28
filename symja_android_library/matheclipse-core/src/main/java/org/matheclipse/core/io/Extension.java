@@ -48,6 +48,8 @@ public enum Extension {
   M, //
   /** MATLAB *.mat file */
   MAT, //
+  /** The atoms of a biomolecule in space, macromolecular crystallographic information file */
+  MMCIF, //
   /** Modelica model */
   MO, //
   /** Matrix Market exchange format of sparse and dense matrices */
@@ -58,6 +60,8 @@ public enum Extension {
   NTRIPLES, //
   /** OpenMath object in the XML encoding */
   OPENMATH, //
+  /** The atoms of a biomolecule in space, protein data bank */
+  PDB, //
   /** Portable Any/Bit/Gray/Pixmap image formats */
   PNM, //
   /** compressed image format with alpha channel */
@@ -113,9 +117,9 @@ public enum Extension {
   }
 
   /**
-   * The format of an upper case extension: the common aliases <code>JPG, TIF, PBM, PGM, PPM, XLS,
-   * TTL, NT, NQ, RDF, OWL, OM, RQ, RU</code> map to their format, every other name to the constant
-   * of the same name.
+   * The format of an upper case extension: the common aliases <code>JPG, TIF, PBM, PGM, PPM, CIF,
+   * ENT, XLS, TTL, NT, NQ, RDF, OWL, OM, RQ, RU</code> map to their format, every other name to the
+   * constant of the same name.
    *
    * @param ucExtension the upper case extension
    * @return the format
@@ -131,6 +135,10 @@ public enum Extension {
       case "PGM":
       case "PPM":
         return PNM;
+      case "CIF":
+        return MMCIF;
+      case "ENT":
+        return PDB;
       case "XLS":
         return XLSX;
       case "MATRIXMARKET":
@@ -256,6 +264,11 @@ public enum Extension {
         return Graph6Format.isElement(name);
       case MAT:
         return MAT_ELEMENTS.contains(name);
+      case FASTA:
+        return name.equals("Elements") || BioSequenceFormat.FASTA_ELEMENTS.contains(name);
+      case MMCIF:
+      case PDB:
+        return name.equals("Elements") || BioSequenceFormat.STRUCTURE_ELEMENTS.contains(name);
       default:
         return false;
     }
@@ -318,8 +331,9 @@ public enum Extension {
       return null;
     }
     Extension format = importExtension(formatArg.toString());
-    if (!element.isEmpty() && format != GRAPH6 && format != MAT) {
-      // only Graph6 and MAT have elements
+    if (!element.isEmpty() && format != GRAPH6 && format != MAT && format != FASTA
+        && format != MMCIF && format != PDB) {
+      // the other formats have no elements
       return null;
     }
     return new ImportSpec(format, element);

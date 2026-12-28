@@ -425,11 +425,13 @@ public final class StringUtilityFunctions {
         }
         ignoreCase = option.second().isTrue();
       }
-      if (ast.arg1().isString() != ast.arg2().isString()) {
+      IExpr arg1 = BioSequenceStrings.lettersOrSelf(ast.arg1());
+      IExpr arg2 = BioSequenceStrings.lettersOrSelf(ast.arg2());
+      if (arg1.isString() != arg2.isString()) {
         return F.NIL;
       }
-      IExpr[] a = tokens(ast.arg1(), ignoreCase);
-      IExpr[] b = tokens(ast.arg2(), ignoreCase);
+      IExpr[] a = tokens(arg1, ignoreCase);
+      IExpr[] b = tokens(arg2, ignoreCase);
       if (a == null || b == null) {
         return F.NIL;
       }
@@ -493,11 +495,13 @@ public final class StringUtilityFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.arg1().isString() != ast.arg2().isString()) {
+      IExpr arg1 = BioSequenceStrings.lettersOrSelf(ast.arg1());
+      IExpr arg2 = BioSequenceStrings.lettersOrSelf(ast.arg2());
+      if (arg1.isString() != arg2.isString()) {
         return F.NIL;
       }
-      IExpr[] a = tokens(ast.arg1(), false);
-      IExpr[] b = tokens(ast.arg2(), false);
+      IExpr[] a = tokens(arg1, false);
+      IExpr[] b = tokens(arg2, false);
       if (a == null || b == null) {
         return F.NIL;
       }

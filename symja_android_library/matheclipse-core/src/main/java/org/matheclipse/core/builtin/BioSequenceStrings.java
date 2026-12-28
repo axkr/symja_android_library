@@ -30,7 +30,7 @@ import org.matheclipse.core.interfaces.IExpr;
  * through its normal form <code>BioSequence["type", "letters"]</code>, and a result is built by
  * evaluating that form again.
  */
-final class BioSequenceStrings {
+public final class BioSequenceStrings {
 
   /** The nucleotide letters and the bases each one stands for. */
   private static final String[][] DNA = { //
@@ -216,6 +216,44 @@ final class BioSequenceStrings {
       return S.$Failed;
     }
     return first.with(buf.toString(), engine);
+  }
+
+  /**
+   * The letters of a biomolecular sequence as a string; a string is returned unchanged.
+   *
+   * @return {@link F#NIL} if <code>expr</code> is neither of them
+   */
+  static @AllowNIL IExpr letters(IExpr expr) {
+    if (expr.isString()) {
+      return expr;
+    }
+    IAST normal = normalForm(expr);
+    return normal.isPresent() ? normal.arg2() : F.NIL;
+  }
+
+  /** The letters of a biomolecular sequence as a string, or <code>expr</code> itself. */
+  public static IExpr lettersOrSelf(IExpr expr) {
+    return letters(expr).orElse(expr);
+  }
+
+  /**
+   * The string <code>letters</code> as an object of the kind of <code>source</code>: a sequence of
+   * the same type if <code>source</code> is a biomolecular sequence.
+   */
+  static IExpr like(IExpr source, String letters, EvalEngine engine) {
+    IAST normal = normalForm(source);
+    return normal.isPresent()
+        ? engine.evaluate(F.binaryAST2(S.BioSequence, normal.arg1(), F.stringx(letters)))
+        : F.stringx(letters);
+  }
+
+  /** <code>BioSequence["type", "letters"]</code> of a biomolecular sequence object. */
+  private static @AllowNIL IAST normalForm(IExpr expr) {
+    if (expr.head() != S.BioSequence || expr.isAST()) {
+      return F.NIL;
+    }
+    IExpr normal = expr.normal(false);
+    return normal.isAST2() && normal.second().isString() ? (IAST) normal : F.NIL;
   }
 
   /** Evaluate the string function on the letters and turn strings into sequences again. */
@@ -411,14 +449,25 @@ final class BioSequenceStrings {
       if (spans == null) {
         return F.NIL;
       }
-      // where the letters around a match which wraps around would go is open; without one the
-      // circular sequence behaves like the linear one
-      for (int[] span : spans) {
-        if (span[1] > n) {
-          return F.NIL;
-        }
+      // only the last match can wrap around; without one the circular sequence behaves like the
+      // linear one
+      int wrapped = spans.isEmpty() ? 0 : Math.max(0, spans.get(spans.size() - 1)[1] - n);
+      if (wrapped == 0) {
+        return delegate(F.binaryAST2(head, F.stringx(seq.letters), pattern), seq, engine);
       }
-      return delegate(F.binaryAST2(head, F.stringx(seq.letters), pattern), seq, engine);
+      // start behind the match, so that it is the end of a linear sequence
+      IExpr result = engine.evaluate(
+          F.binaryAST2(head, F.stringx(seq.slice(wrapped + 1, wrapped + n)), pattern));
+      if (!result.isString()) {
+        return F.NIL;
+      }
+      String letters = result.toString();
+      if (head == S.StringReplace && !letters.isEmpty()) {
+        // and turn the sequence back by the same number of letters
+        int start = letters.length() - wrapped % letters.length();
+        letters = letters.substring(start) + letters.substring(0, start);
+      }
+      return seq.with(letters, engine);
     }
     return F.NIL;
   }

@@ -742,6 +742,7 @@ public final class FunctionDefinitions {
     ArrayFilterFunctions.initialize();
     TreeFunctions.initialize();
     StringUtilityFunctions.initialize();
+    AlignmentFunctions.initialize();
     NotationFunctions.initialize();
     GraphicsDirectiveFunctions.initialize();
     NumberSequenceFunctions.initialize();

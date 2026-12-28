@@ -2,6 +2,7 @@ package org.matheclipse.bio.expression.data;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.biojava.nbio.core.exceptions.CompoundNotFoundException;
 import org.biojava.nbio.core.sequence.DNASequence;
 import org.biojava.nbio.core.sequence.ProteinSequence;
@@ -11,6 +12,8 @@ import org.biojava.nbio.core.sequence.compound.AmbiguityRNACompoundSet;
 import org.biojava.nbio.core.sequence.compound.AminoAcidCompoundSet;
 import org.biojava.nbio.core.sequence.template.Compound;
 import org.biojava.nbio.core.sequence.template.Sequence;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.DataExpr;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -30,6 +33,9 @@ import org.matheclipse.core.interfaces.IExpr;
 public class BioSequenceExpr extends DataExpr<Sequence<? extends Compound>> {
 
   private static final long serialVersionUID = -3361914928545221277L;
+
+  private static final String[] PROPERTIES = {"SequenceBondCount", "SequenceBondList",
+      "SequenceLength", "SequenceString", "SequenceType"};
 
   /** never <code>null</code>. */
   private final BioSequenceType fType;
@@ -57,17 +63,20 @@ public class BioSequenceExpr extends DataExpr<Sequence<? extends Compound>> {
   public static BioSequenceExpr newPeptideSequence(final String sequenceStr)
       throws CompoundNotFoundException {
     return new BioSequenceExpr(
-        new ProteinSequence(sequenceStr, AminoAcidCompoundSet.getAminoAcidCompoundSet()),
+        new ProteinSequence(canonicalLetters(BioSequenceType.PEPTIDE, sequenceStr),
+            AminoAcidCompoundSet.getAminoAcidCompoundSet()),
         BioSequenceType.PEPTIDE, null);
   }
 
   /**
-   * Build a sequence of the given type from its letters.
+   * Build a sequence of the given type from its letters, see
+   * {@link #canonicalLetters(BioSequenceType, String)}.
    *
    * @throws CompoundNotFoundException if a letter is not in the alphabet of <code>type</code>
    */
-  public static BioSequenceExpr newSequence(final BioSequenceType type, final String sequenceStr)
+  public static BioSequenceExpr newSequence(final BioSequenceType type, final String letters)
       throws CompoundNotFoundException {
+    final String sequenceStr = canonicalLetters(type, letters);
     switch (type) {
       case DNA:
       case CIRCULAR_DNA:
@@ -85,6 +94,16 @@ public class BioSequenceExpr extends DataExpr<Sequence<? extends Compound>> {
       default:
         throw new IllegalArgumentException("unhandled BioSequenceType " + type);
     }
+  }
+
+  /**
+   * The letters in the form a sequence keeps them: in upper case, with the nucleotide wildcard
+   * <code>X</code> written <code>N</code> and the peptide stop <code>*</code> written
+   * <code>.</code>.
+   */
+  public static String canonicalLetters(BioSequenceType type, String letters) {
+    String str = letters.toUpperCase(Locale.ROOT);
+    return type == BioSequenceType.PEPTIDE ? str.replace('*', '.') : str.replace('X', 'N');
   }
 
   public static BioSequenceExpr newInstance(final Sequence<? extends Compound> sequence,
@@ -120,7 +139,7 @@ public class BioSequenceExpr extends DataExpr<Sequence<? extends Compound>> {
       final IAST bonds) {
     super(S.BioSequence, sequence);
     fType = type;
-    fBonds = bonds;
+    fBonds = bonds == null || bonds.isEmptyList() ? null : bonds;
   }
 
   public BioSequenceType getType() {
@@ -128,7 +147,7 @@ public class BioSequenceExpr extends DataExpr<Sequence<? extends Compound>> {
   }
 
   /** The bond list, or {@link F#NIL} when this sequence carries no bonds. */
-  public IExpr getBonds() {
+  public IAST getBonds() {
     return fBonds == null ? F.NIL : fBonds;
   }
 
@@ -137,9 +156,24 @@ public class BioSequenceExpr extends DataExpr<Sequence<? extends Compound>> {
     return new BioSequenceExpr(fData, type, fBonds);
   }
 
-  /** A copy of this sequence carrying <code>bonds</code>. */
+  /**
+   * A copy of this sequence carrying <code>bonds</code>.
+   *
+   * @return <code>null</code> if <code>bonds</code> has an element which is no pair of positions in
+   *         this sequence
+   */
   public BioSequenceExpr withBonds(IAST bonds) {
+    for (IExpr bond : bonds) {
+      if (!bond.isList2() || !isPosition(bond.first()) || !isPosition(bond.second())) {
+        return null;
+      }
+    }
     return new BioSequenceExpr(fData, fType, bonds);
+  }
+
+  private boolean isPosition(IExpr expr) {
+    int position = expr.isInteger() ? expr.toIntDefault() : 0;
+    return 1 <= position && position <= length();
   }
 
   public String getSequenceAsString() {
@@ -191,6 +225,51 @@ public class BioSequenceExpr extends DataExpr<Sequence<? extends Compound>> {
     return 31 * result + getBonds().hashCode();
   }
 
+  /**
+   * <code>sequence["property"]</code>: the type, the letters, their number and the bonds, or
+   * <code>"Properties"</code> for the names of these properties.
+   */
+  @Override
+  public @AllowNIL IExpr evaluateHead(IAST ast, EvalEngine engine) {
+    if (!ast.isAST1() || !ast.arg1().isString()) {
+      return F.NIL;
+    }
+    switch (ast.arg1().toString()) {
+      case "Properties":
+        return F.mapRange(0, PROPERTIES.length, i -> F.stringx(PROPERTIES[i]));
+      case "SequenceBondCount":
+        return F.ZZ(fBonds == null ? 0 : fBonds.argSize());
+      case "SequenceBondList":
+        return fBonds == null ? F.CEmptyList : fBonds;
+      case "SequenceLength":
+        return F.ZZ(length());
+      case "SequenceString":
+        return F.stringx(getSequenceAsString());
+      case "SequenceType":
+        return F.stringx(fType.getName());
+      default:
+        return F.NIL;
+    }
+  }
+
+  /** By the type, the letters and then the bonds. */
+  @Override
+  public int compareTo(IExpr expr) {
+    if (expr instanceof BioSequenceExpr) {
+      BioSequenceExpr other = (BioSequenceExpr) expr;
+      int result = fType.compareTo(other.fType);
+      if (result == 0) {
+        result = getSequenceAsString().compareTo(other.getSequenceAsString());
+      }
+      return result != 0 ? result : bondList().compareTo(other.bondList());
+    }
+    return super.compareTo(expr);
+  }
+
+  private IAST bondList() {
+    return fBonds == null ? F.CEmptyList : fBonds;
+  }
+
   @Override
   public int hierarchy() {
     return BIOSEQUENCEID;
@@ -212,6 +291,13 @@ public class BioSequenceExpr extends DataExpr<Sequence<? extends Compound>> {
     }
     return F.binaryAST2(S.BioSequence, F.stringx(fType.getName()),
         F.stringx(getSequenceAsString()));
+  }
+
+  /** <code>BioSequence["type", "letters", {bonds}]</code>, which evaluates to an equal object. */
+  @Override
+  public IAST fullForm() {
+    return F.ternaryAST3(S.BioSequence, F.stringx(fType.getName()),
+        F.stringx(getSequenceAsString()), fBonds == null ? F.CEmptyList : fBonds);
   }
 
   @Override

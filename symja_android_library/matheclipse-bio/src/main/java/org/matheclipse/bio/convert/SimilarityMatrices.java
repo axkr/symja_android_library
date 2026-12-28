@@ -2,15 +2,10 @@ package org.matheclipse.bio.convert;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.biojava.nbio.core.alignment.matrices.SubstitutionMatrixHelper;
 import org.biojava.nbio.core.alignment.template.SubstitutionMatrix;
-import org.biojava.nbio.core.exceptions.CompoundNotFoundException;
-import org.biojava.nbio.core.sequence.compound.AminoAcidCompound;
-import org.biojava.nbio.core.sequence.compound.AminoAcidCompoundSet;
-import org.biojava.nbio.core.sequence.compound.DNACompoundSet;
-import org.biojava.nbio.core.sequence.compound.NucleotideCompound;
 import org.biojava.nbio.core.sequence.template.Compound;
-import org.biojava.nbio.core.sequence.template.CompoundSet;
 
 /**
  * Wraps the substitution matrices shipped in <code>biojava-core</code> so they can be looked up by
@@ -23,29 +18,51 @@ public class SimilarityMatrices {
 
     private final SubstitutionMatrix<? extends Compound> fMatrix;
 
-    private final CompoundSet<? extends Compound> fCompoundSet;
+    /** Whether the letters are nucleotides, and amino acids otherwise. */
+    private final boolean fNucleotides;
 
-    Lookup(SubstitutionMatrix<? extends Compound> matrix,
-        CompoundSet<? extends Compound> compoundSet) {
+    /** Whether the matrix scores a gap, with its row for the stop *. */
+    private final boolean fGaps;
+
+    Lookup(SubstitutionMatrix<? extends Compound> matrix, boolean nucleotides) {
+      this(matrix, nucleotides, !nucleotides);
+    }
+
+    Lookup(SubstitutionMatrix<? extends Compound> matrix, boolean nucleotides, boolean gaps) {
+      fGaps = gaps;
       fMatrix = matrix;
-      fCompoundSet = compoundSet;
+      fNucleotides = nucleotides;
+    }
+
+    /** The matrices of nucleotides are written for DNA, those of amino acids with the stop *. */
+    private Compound compound(String letter) {
+      if (letter.isEmpty() ? !fGaps : !letter.equals(letter.toUpperCase(Locale.ROOT))) {
+        return null;
+      }
+      String key = letter.isEmpty() ? "*"
+          : fNucleotides ? letter.replace('U', 'T') : letter.replace('.', '*');
+      return fMatrix.getCompoundSet().getCompoundForString(key);
     }
 
     /**
-     * @return the substitution score of the two letters, or <code>null</code> when either letter is
-     *         not in this matrix's alphabet
+     * @return the substitution score of the two letters in upper case, where an empty string stands
+     *         for a gap, or <code>NaN</code> when either of them is not in this matrix
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    public Integer score(String a, String b) {
+    public double score(String a, String b) {
       try {
-        Compound first = fCompoundSet.getCompoundForString(a.toUpperCase());
-        Compound second = fCompoundSet.getCompoundForString(b.toUpperCase());
+        Compound first = compound(a);
+        Compound second = compound(b);
         if (first == null || second == null) {
-          return null;
+          return Double.NaN;
         }
-        return Integer.valueOf(((SubstitutionMatrix) fMatrix).getValue(first, second));
+        if (a.isEmpty() != b.isEmpty() && first.equals(second)) {
+          // a stop beside a gap is no match of two stops
+          return Double.NaN;
+        }
+        return ((SubstitutionMatrix) fMatrix).getValue(first, second);
       } catch (RuntimeException e) {
-        return null;
+        return Double.NaN;
       }
     }
   }
@@ -58,68 +75,65 @@ public class SimilarityMatrices {
    */
   public static Lookup byName(String name) {
     String key = normalize(name);
-    CompoundSet<AminoAcidCompound> aminoAcids = AminoAcidCompoundSet.getAminoAcidCompoundSet();
-    CompoundSet<NucleotideCompound> nucleotides = DNACompoundSet.getDNACompoundSet();
-
     if ("BLOSUM30".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum30(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum30(), false);
     }
     if ("BLOSUM35".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum35(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum35(), false);
     }
     if ("BLOSUM40".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum40(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum40(), false);
     }
     if ("BLOSUM45".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum45(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum45(), false);
     }
     if ("BLOSUM50".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum50(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum50(), false);
     }
     if ("BLOSUM55".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum55(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum55(), false);
     }
     if ("BLOSUM60".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum60(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum60(), false);
     }
     if ("BLOSUM62".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum62(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum62(), false);
     }
     if ("BLOSUM65".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum65(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum65(), false);
     }
     if ("BLOSUM70".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum70(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum70(), false);
     }
     if ("BLOSUM75".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum75(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum75(), false);
     }
     if ("BLOSUM80".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum80(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum80(), false);
     }
     if ("BLOSUM85".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum85(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum85(), false);
     }
     if ("BLOSUM90".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum90(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum90(), false);
     }
     if ("BLOSUM100".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getBlosum100(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getBlosum100(), false);
     }
     if ("PAM250".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getPAM250(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getPAM250(), false);
     }
     if ("GONNET250".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getGonnet250(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getGonnet250(), false);
     }
     if ("IDENTITY".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getIdentity(), aminoAcids);
+      return new Lookup(SubstitutionMatrixHelper.getIdentity(), false, false);
     }
     if ("NUC42".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getNuc4_2(), nucleotides);
+      return new Lookup(SubstitutionMatrixHelper.getNuc4_2(), true);
     }
     if ("NUC44".equals(key)) {
-      return new Lookup(SubstitutionMatrixHelper.getNuc4_4(), nucleotides);
+      return new Lookup(SubstitutionMatrixHelper.getNuc4_4(), true);
     }
     return null;
   }
@@ -159,12 +173,6 @@ public class SimilarityMatrices {
       }
     }
     return buf.toString();
-  }
-
-  /** Unused today; documents that a peptide default of BLOSUM62 is what BioJava's aligners use. */
-  static SubstitutionMatrix<AminoAcidCompound> defaultPeptideMatrix()
-      throws CompoundNotFoundException {
-    return SubstitutionMatrixHelper.getBlosum62();
   }
 
   private SimilarityMatrices() {}

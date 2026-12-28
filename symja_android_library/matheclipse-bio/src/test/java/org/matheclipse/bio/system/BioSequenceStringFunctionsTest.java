@@ -98,4 +98,15 @@ public class BioSequenceStringFunctionsTest extends AbstractTestCase {
     check("StringCases(BioSequence(\"CircularDNA\", \"GATTC\"), \"CG\")", //
         "{BioSequence[Type: CircularDNA, Content: CG (2 letters)]}");
   }
+
+  @Test
+  public void testReplaceAcrossTheEndOfACircularSequence() {
+    // the match is the last letter and the first two
+    check("StringReplace(BioSequence(\"CircularDNA\", \"GTAACCATG\"), \"GGN\" -> \"T\")", //
+        "BioSequence[Type: CircularDNA, Content: TTAACCA (7 letters)]");
+    check("StringDelete(BioSequence(\"CircularDNA\", \"CTAAGCAAG\"), \"GCT\")", //
+        "BioSequence[Type: CircularDNA, Content: AAGCAA (6 letters)]");
+    check("StringDelete(BioSequence(\"CircularDNA\", \"GTAC\"), \"CGTA\")", //
+        "BioSequence[Type: CircularDNA, Content:  (0 letters)]");
+  }
 }

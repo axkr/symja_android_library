@@ -21,7 +21,6 @@ import org.apache.commons.text.similarity.LevenshteinDistance;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
-import org.matheclipse.core.eval.util.OptionTable;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
@@ -376,149 +375,6 @@ public final class StringFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
-    }
-  }
-
-  /**
-   * <code>NeedlemanWunschSimilarity(a, b)</code> - the score of the best global alignment of two
-   * strings or lists, and <code>SmithWatermanSimilarity(a, b)</code> the score of the best local
-   * one, with a score of <code>1</code> for a match, <code>-1</code> for a mismatch and
-   * <code>-(GapPenalty + n)</code> for a gap of <code>n</code> elements. The option
-   * <code>SimilarityRules -&gt; {{a, b} -&gt; s, ...}</code> gives other scores for aligning
-   * <code>a</code> with <code>b</code>, in either order.
-   */
-  private static final class AlignmentSimilarity extends AbstractFunctionOptionEvaluator {
-    private final boolean global;
-
-    /**
-     * @param global align the whole inputs and not only their best matching parts
-     */
-    AlignmentSimilarity(boolean global) {
-      this.global = global;
-    }
-
-    @Override
-    public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] option, EvalEngine engine,
-        IAST originalAST) {
-      double gap = option[0].evalfNaN();
-      Map<IExpr, Double> similarity = similarityRules(option[2], option[1].isTrue());
-      if (similarity == null) {
-        return Errors.printMessage(ast.topHead(), "unsupported",
-            F.list(F.Rule(S.SimilarityRules, option[2]), ast.topHead()), engine);
-      }
-      if (argSize != 2 || Double.isNaN(gap)) {
-        return F.NIL;
-      }
-      IExpr[] a = alignmentTokens(ast.arg1(), option[1].isTrue());
-      IExpr[] b = alignmentTokens(ast.arg2(), option[1].isTrue());
-      if (a == null || b == null) {
-        return F.NIL;
-      }
-      if (global && (a.length == 0 || b.length == 0)) {
-        // the single gap is counted as its size here
-        int length = Math.max(a.length, b.length);
-        return F.num(length == 0 ? 0.0 : length + gap);
-      }
-      double[] previous = new double[b.length + 1];
-      double[] current = new double[b.length + 1];
-      // the best scores which end with a gap in b, one for each position of b
-      double[] gapInB = new double[b.length + 1];
-      Arrays.fill(gapInB, Double.NEGATIVE_INFINITY);
-      for (int j = 1; global && j <= b.length; j++) {
-        previous[j] = -(gap + j);
-      }
-      double best = 0.0;
-      for (int i = 1; i <= a.length; i++) {
-        engine.checkTimeLimit();
-        current[0] = global ? -(gap + i) : 0.0;
-        double gapInA = Double.NEGATIVE_INFINITY;
-        for (int j = 1; j <= b.length; j++) {
-          gapInB[j] = Math.max(previous[j] - gap, gapInB[j]) - 1.0;
-          gapInA = Math.max(current[j - 1] - gap, gapInA) - 1.0;
-          double score = previous[j - 1] + alignmentScore(a[i - 1], b[j - 1], similarity);
-          score = Math.max(score, Math.max(gapInB[j], gapInA));
-          current[j] = global ? score : Math.max(score, 0.0);
-          best = Math.max(best, current[j]);
-        }
-        double[] swap = previous;
-        previous = current;
-        current = swap;
-      }
-      return F.num(global ? previous[b.length] : best);
-    }
-
-    /** The score of aligning two elements. */
-    private static double alignmentScore(IExpr x, IExpr y, Map<IExpr, Double> similarity) {
-      if (!similarity.isEmpty()) {
-        Double score = similarity.get(F.list(x, y));
-        if (score == null) {
-          score = similarity.get(F.list(y, x));
-        }
-        if (score != null) {
-          return score;
-        }
-      }
-      return x.equals(y) ? 1.0 : -1.0;
-    }
-
-    /**
-     * The scores of <code>SimilarityRules -&gt; {{a, b} -&gt; s, ...}</code>, by
-     * <code>{a, b}</code>; empty for <code>Automatic</code>.
-     *
-     * @return <code>null</code> if <code>rules</code> has another form
-     */
-    private static Map<IExpr, Double> similarityRules(IExpr rules, boolean ignoreCase) {
-      Map<IExpr, Double> scores = new HashMap<IExpr, Double>();
-      if (rules.isAutomatic()) {
-        return scores;
-      }
-      if (!rules.isList()) {
-        return null;
-      }
-      for (IExpr rule : (IAST) rules) {
-        if (!rule.isRuleAST() || !rule.first().isList2()) {
-          return null;
-        }
-        double score = rule.second().evalfNaN();
-        if (Double.isNaN(score)) {
-          return null;
-        }
-        IAST pair = (IAST) rule.first();
-        scores.put(ignoreCase ? pair.map(x -> lowerCaseString(x)) : pair, score);
-      }
-      return scores;
-    }
-
-    private static IExpr lowerCaseString(IExpr x) {
-      return x.isString() ? F.stringx(x.toString().toLowerCase(Locale.ROOT)) : x;
-    }
-
-    /**
-     * The characters of a string or the elements of a list.
-     *
-     * @return <code>null</code> if <code>expr</code> is neither of them
-     */
-    private static IExpr[] alignmentTokens(IExpr expr, boolean ignoreCase) {
-      if (expr.isList()) {
-        return ((IAST) expr).toArray(1);
-      }
-      if (!expr.isString()) {
-        return null;
-      }
-      String str = ignoreCase ? expr.toString().toLowerCase(Locale.ROOT) : expr.toString();
-      return str.codePoints().mapToObj(c -> F.stringx(new String(Character.toChars(c))))
-          .toArray(IExpr[]::new);
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
-    }
-
-    @Override
-    public void setUp(final ISymbol newSymbol) {
-      setOptions(newSymbol, new IBuiltInSymbol[] {S.GapPenalty, S.IgnoreCase, S.SimilarityRules},
-          new IExpr[] {F.C0, S.False, S.Automatic});
     }
   }
 
@@ -1006,8 +862,8 @@ public final class StringFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
         final EvalEngine engine, IAST originalAST) {
 
-      IExpr arg1 = ast.arg1();
-      IExpr arg2 = ast.arg2();
+      IExpr arg1 = BioSequenceStrings.lettersOrSelf(ast.arg1());
+      IExpr arg2 = BioSequenceStrings.lettersOrSelf(ast.arg2());
       if (arg1.isString() && arg2.isString()) {
         boolean ignoreCase = option[0].isTrue();
 
@@ -1225,8 +1081,8 @@ public final class StringFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr a = ast.arg1();
-      IExpr b = ast.arg2();
+      IExpr a = BioSequenceStrings.lettersOrSelf(ast.arg1());
+      IExpr b = BioSequenceStrings.lettersOrSelf(ast.arg2());
       if (positions) {
         final boolean strings = a.isString() && b.isString();
         if (!strings && !(a.isList() && b.isList())) {
@@ -1248,7 +1104,7 @@ public final class StringFunctions {
         for (IExpr c : common(x, y)) {
           buf.append(c.toString());
         }
-        return F.stringx(buf.toString());
+        return BioSequenceStrings.like(ast.arg1(), buf.toString(), engine);
       }
       if (a.isList() && b.isList()) {
         List<IExpr> x = new java.util.ArrayList<>();
@@ -1348,142 +1204,6 @@ public final class StringFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_2;
-    }
-  }
-
-  /**
-   * <code>SequenceAlignment[a, b]</code>: the global alignment of two strings or two lists, as a
-   * list of the common runs and of the pairs <code>{partOfA, partOfB}</code> where they differ.
-   * A match scores 1, a mismatch and a gap -1; adjacent mismatches and gaps form one pair.
-   */
-  private static class SequenceAlignment extends AbstractFunctionEvaluator {
-    /** The largest table of traceback bits, about 6 MB. */
-    private static final long MAX_ALIGNMENT_CELLS = 25_000_000L;
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.isAST3()) {
-        // MergeDifferences gives the same alignment either way
-        if (!ast.arg3().isRuleAST()) {
-          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a
-          // rule or a list of rules.
-          return Errors.printNonOption(ast.topHead(), ast, 3, 2, engine);
-        }
-        if (!OptionTable.checkOptions(ast, 3, engine)) {
-          return F.NIL;
-        }
-      }
-      IExpr a = ast.arg1();
-      IExpr b = ast.arg2();
-      final boolean strings = a.isString() && b.isString();
-      if (!strings && !(a.isList() && b.isList())) {
-        return F.NIL;
-      }
-      List<IExpr> x =
-          strings ? LongestCommonSequence.characters(a.toString()) : ((IAST) a).copyTo();
-      List<IExpr> y =
-          strings ? LongestCommonSequence.characters(b.toString()) : ((IAST) b).copyTo();
-      final int n = x.size();
-      final int m = y.size();
-      final long cells = (long) n * m;
-      if (cells > MAX_ALIGNMENT_CELLS) {
-        // the traceback table grows with the product of the lengths
-        ASTElementLimitExceeded.throwIt(cells);
-      }
-      // With score(i, j) the best score of aligning x[i..] with y[j..], the traceback only asks
-      // whether the diagonal step and the step down x are optimal at (i, j). These two bits per
-      // cell are kept; the scores themselves only need the row below.
-      final java.util.BitSet diagonalBest = new java.util.BitSet((int) cells);
-      final java.util.BitSet downBest = new java.util.BitSet((int) cells);
-      int[] below = new int[m + 1];
-      int[] row = new int[m + 1];
-      for (int j = 0; j <= m; j++) {
-        below[j] = -(m - j);
-      }
-      for (int i = n - 1; i >= 0; i--) {
-        engine.checkTimeLimit();
-        row[m] = -(n - i);
-        for (int j = m - 1; j >= 0; j--) {
-          int diagonal = below[j + 1] + (x.get(i).equals(y.get(j)) ? 1 : -1);
-          int down = below[j] - 1;
-          int best = Math.max(diagonal, Math.max(down, row[j + 1] - 1));
-          row[j] = best;
-          int cell = i * m + j;
-          if (best == diagonal) {
-            diagonalBest.set(cell);
-          }
-          if (best == down) {
-            downBest.set(cell);
-          }
-        }
-        int[] swap = below;
-        below = row;
-        row = swap;
-      }
-      IASTAppendable result = F.ListAlloc();
-      List<IExpr> common = new java.util.ArrayList<>();
-      List<IExpr> partOfA = new java.util.ArrayList<>();
-      List<IExpr> partOfB = new java.util.ArrayList<>();
-      int i = 0;
-      int j = 0;
-      while (i < n || j < m) {
-        if (i < n && j < m && x.get(i).equals(y.get(j)) && diagonalBest.get(i * m + j)) {
-          appendDifference(result, partOfA, partOfB, strings);
-          common.add(x.get(i));
-          i++;
-          j++;
-          continue;
-        }
-        appendCommon(result, common, strings);
-        if (i < n && j < m && !x.get(i).equals(y.get(j)) && diagonalBest.get(i * m + j)) {
-          partOfA.add(x.get(i++));
-          partOfB.add(y.get(j++));
-        } else if (i < n && (j == m || downBest.get(i * m + j))) {
-          partOfA.add(x.get(i++));
-        } else {
-          partOfB.add(y.get(j++));
-        }
-      }
-      appendCommon(result, common, strings);
-      appendDifference(result, partOfA, partOfB, strings);
-      return result;
-    }
-
-    private static IExpr join(List<IExpr> parts, boolean strings) {
-      if (strings) {
-        StringBuilder buf = new StringBuilder();
-        parts.forEach(c -> buf.append(c.toString()));
-        return F.stringx(buf.toString());
-      }
-      IASTAppendable list = F.ListAlloc(parts.size());
-      parts.forEach(list::append);
-      return list;
-    }
-
-    private static void appendCommon(IASTAppendable result, List<IExpr> common, boolean strings) {
-      if (!common.isEmpty()) {
-        result.append(join(common, strings));
-        common.clear();
-      }
-    }
-
-    private static void appendDifference(IASTAppendable result, List<IExpr> partOfA,
-        List<IExpr> partOfB, boolean strings) {
-      if (!partOfA.isEmpty() || !partOfB.isEmpty()) {
-        result.append(F.list(join(partOfA, strings), join(partOfB, strings)));
-        partOfA.clear();
-        partOfB.clear();
-      }
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_3;
-    }
-
-    @Override
-    public void setUp(final ISymbol newSymbol) {
-      setOptions(newSymbol, F.list(F.Rule(S.MergeDifferences, S.True)));
     }
   }
 
@@ -1927,7 +1647,6 @@ public final class StringFunctions {
       S.LongestCommonSequence.setEvaluator(new LongestCommonSequence(false, false));
       S.LongestCommonSubsequence.setEvaluator(new LongestCommonSequence(true, false));
       S.LongestCommonSubsequencePositions.setEvaluator(new LongestCommonSequence(true, true));
-      S.SequenceAlignment.setEvaluator(new SequenceAlignment());
       S.FileNameTake.setEvaluator(new FileNameTake());
       S.FromCharacterCode.setEvaluator(new FromCharacterCode());
       S.FromLetterNumber.setEvaluator(new FromLetterNumber());
@@ -1973,10 +1692,8 @@ public final class StringFunctions {
       S.XMLTemplate.setEvaluator(new StringTemplate(S.XMLTemplate, null));
       S.TemplateExpression.setEvaluator(new TemplateHold(Attribute.HOLDALL));
       S.TemplateSequence.setEvaluator(new TemplateHold(Attribute.HOLDFIRST));
-      S.NeedlemanWunschSimilarity.setEvaluator(new AlignmentSimilarity(true));
       S.PalindromeQ.setEvaluator(new PalindromeQ());
       S.RemoveDiacritics.setEvaluator(new RemoveDiacritics());
-      S.SmithWatermanSimilarity.setEvaluator(new AlignmentSimilarity(false));
       S.StringToByteArray.setEvaluator(new StringToByteArray());
       S.StringTrim.setEvaluator(new StringTrim());
       S.Precedence.setEvaluator(new Precedence());

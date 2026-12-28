@@ -7,6 +7,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.ClassifierFunctionExpr;
+import org.matheclipse.core.expression.data.ClassifierModel;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
@@ -38,6 +39,12 @@ public class ClassifierFunction extends AbstractEvaluator {
       IAssociation definition = (IAssociation) ast.arg1();
       IExpr method = definition.getValue(F.stringx("Method"));
       IExpr trainingSet = definition.getValue(F.stringx("TrainingSet"));
+      if (isNearestExample(method)) {
+        IAST examples = Classify.trainingSet(trainingSet);
+        ClassifierModel model =
+            examples.isPresent() ? ClassifierModel.nearestExample(examples, engine) : null;
+        return model == null ? F.NIL : ClassifierFunctionExpr.newInstance(model);
+      }
       if ((method.isString() || method.isList()) && trainingSet.isList()) {
         IExpr classifier = engine.evaluate(F.binaryAST2(S.Classify, trainingSet,
             F.Rule(S.Method, method)));
@@ -47,6 +54,16 @@ public class ClassifierFunction extends AbstractEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * <code>{"NearestNeighbors", "DistanceFunction" -&gt; f}</code>, the method of a classifier which
+   * gives the class of the nearest example, even if there is only one class.
+   */
+  private static boolean isNearestExample(IExpr method) {
+    return method.isList2() && method.first().isString(ClassifierModel.NEAREST_NEIGHBORS)
+        && method.second().isRuleAST()
+        && method.second().first().isString(ClassifierModel.DISTANCE_FUNCTION);
   }
 
   @Override

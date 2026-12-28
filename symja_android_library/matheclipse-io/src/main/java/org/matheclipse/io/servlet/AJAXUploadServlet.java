@@ -57,7 +57,7 @@ public class AJAXUploadServlet extends HttpServlet {
         return;
       }
       int dot = name.lastIndexOf('.');
-      if (dot < 1 || !Extension.isAllowedExtension(extensionOf(name, dot))) {
+      if (dot < 1 || !Extension.isAllowedExtension(name.substring(dot + 1))) {
         out.println(JSONBuilder.createJSONErrorString(
             "Files of type " + name.substring(dot + 1) + " cannot be read!"));
         return;
@@ -79,15 +79,6 @@ public class AJAXUploadServlet extends HttpServlet {
       LOGGER.error("{}.doPost() failed", AJAXUploadServlet.class.getSimpleName(), ex);
       out.println(JSONBuilder.createJSONErrorString(uploadFailureMessage(ex)));
     }
-  }
-
-  /** The extension, mapped through the aliases <code>Extension</code> accepts. */
-  private static String extensionOf(String name, int dot) {
-    String ext = name.substring(dot + 1);
-    return ext.equalsIgnoreCase("jpg") ? "JPEG"
-        : ext.equalsIgnoreCase("tif") ? "TIFF" //
-            : ext.equalsIgnoreCase("xls") ? "XLSX" //
-                : ext;
   }
 
   /**

@@ -18,6 +18,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IStringX;
+import org.matheclipse.core.io.BioSequenceFormat;
 import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.Graph6Format;
 import org.matheclipse.core.io.ImageFormatIO;
@@ -123,6 +124,19 @@ public class ImportString extends AbstractEvaluator {
           // Cannot import data as `1` format.
           Errors.printMessage(S.ImportString, "fmterr", F.list(F.stringx("MO")), engine);
           return S.$Failed;
+        case FASTA:
+        case GENBANK:
+        case MMCIF:
+        case PDB:
+          // read by matheclipse-bio, if it is on the classpath
+          BioSequenceFormat bio = BioSequenceFormat.get();
+          if (bio == null) {
+            return F.NIL;
+          }
+          return format == Extension.FASTA ? bio.importFASTA(str1, element)
+              : format == Extension.GENBANK ? bio.importGenBank(str1)
+                  : bio.importStructure(str1, format == Extension.PDB, element, S.ImportString,
+                      engine);
         case XML:
           return org.matheclipse.core.convert.XMLConvert.importXML(str1);
         case STRING:

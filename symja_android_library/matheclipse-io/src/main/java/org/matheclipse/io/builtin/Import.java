@@ -200,9 +200,10 @@ public class Import extends AbstractEvaluator {
         case EXPRESSIONJSON:
           return expressionJSONImport(jsonSource(fileName, file, dataFile, engine));
         case FASTA:
-          return importBioSequence(format, file, engine);
         case GENBANK:
-          return importBioSequence(format, file, engine);
+        case MMCIF:
+        case PDB:
+          return importBioSequence(format, file, element, engine);
         case JSON:
           return jsonImport(jsonSource(fileName, file, dataFile, engine), false);
         case M:
@@ -381,11 +382,18 @@ public class Import extends AbstractEvaluator {
    * typed the <code>Import</code>. This says so instead, the way the image and dataset formats
    * above already fall back when their module is missing.
    */
-  private static IExpr importBioSequence(Extension format, File file, EvalEngine engine) {
+  private static IExpr importBioSequence(Extension format, File file, String element,
+      EvalEngine engine) throws IOException {
     try {
+      if (format == Extension.PDB || format == Extension.MMCIF) {
+        return org.matheclipse.bio.builtin.BioMoleculeFunctions.importStructure(
+            new String(java.nio.file.Files.readAllBytes(file.toPath()),
+                java.nio.charset.StandardCharsets.UTF_8),
+            format == Extension.PDB, element, S.Import, engine);
+      }
       return format == Extension.FASTA
-          ? org.matheclipse.bio.io.BioSequenceImport.importFASTA(file, false)
-          : org.matheclipse.bio.io.BioSequenceImport.importGenBank(file, false);
+          ? org.matheclipse.bio.io.BioSequenceImport.importFASTA(file, element)
+          : org.matheclipse.bio.io.BioSequenceImport.importGenBank(file);
     } catch (LinkageError missing) {
       LOGGER.log(engine.getLogLevel(),
           "Import: the {} format needs the matheclipse-bio module, which is not on the classpath",

@@ -283,9 +283,22 @@ public class Errors {
       "bioop", "`1` is not a known BioSequenceModify operation.", //
       "biopept", "`1` is not a peptide sequence.", //
       "biorules", "`1` is not a valid SimilarityRules value.", //
+      "biomap", "`1` is no mapping between the polymer chains of two biomolecules.", //
+      "biopart", "`1` is not a part of the biomolecule.", //
+      "bioprop", "`1` is not a known property of a biomolecule.", //
       "bioseq", "`1` is not a valid biomolecular sequence.", //
       "biostart", "The sequence `1` contains no start codon.", //
       "biotype", "`1` is not a known BioSequence type.", //
+      "noalign", "The biomolecules have no polymer chains of the same kind to align.", //
+      "nofold", "The structure of `1` cannot be predicted.", //
+      "nostruct", "The structure `1` is not available; use File to read it from a PDB or mmCIF file.", //
+      "pdblimit", "The biomolecule does not fit into the PDB format; use MMCIFString instead.", //
+      "strucfmt", "The text is not a structure in the PDB or mmCIF format.", //
+      "DroppedBases", "The incomplete codon `1` at the end is not translated.", //
+      "InvalidBondAndOptionSpecification",
+      "`1` is not a list of bonds {i,j} between two positions of the sequence.", //
+      "LossyGeneralization",
+      "The codon `1` codes for several amino acids and is translated to X; use BioSequenceInstances for exact results.", //
       "chem3d", "Cannot generate 3D coordinates for `1`.", //
       "chembal", "Cannot balance the reaction `1`.", //
       "chemfmt", "`1` is not a known chemical format.", //

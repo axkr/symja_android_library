@@ -1290,7 +1290,7 @@ public class AssociationFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] option, EvalEngine engine,
         IAST originalAST) {
-      IExpr arg1 = ast.arg1();
+      IExpr arg1 = BioSequenceStrings.lettersOrSelf(ast.arg1());
       if (arg1.isList()) {
         return arg1.mapThread(ast, 1);
       }

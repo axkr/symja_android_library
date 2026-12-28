@@ -5,9 +5,11 @@ import java.util.TreeMap;
 import org.biojava.nbio.aaproperties.PeptideProperties;
 import org.matheclipse.bio.expression.data.BioSequenceExpr;
 import org.matheclipse.bio.expression.data.BioSequenceType;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
+import org.matheclipse.core.expression.BuiltInSymbol;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -28,7 +30,10 @@ public class BioPropertyFunctions {
   private static class Initializer {
 
     private static void init() {
-      S.ProteinData.setEvaluator(new ProteinData());
+      if (S.ProteinData.getEvaluator() == BuiltInSymbol.DUMMY_EVALUATOR) {
+        // the protein table of matheclipse-chem, if installed, calls peptideProperty() for a sequence
+        S.ProteinData.setEvaluator(new ProteinData());
+      }
     }
   }
 
@@ -48,6 +53,8 @@ public class BioPropertyFunctions {
       "MolecularWeight", //
       "NetCharge", //
       "Sequence"};
+
+  private static final ProteinData PEPTIDE_DATA = new ProteinData();
 
   private static class ProteinData extends AbstractEvaluator {
 
@@ -175,6 +182,15 @@ public class BioPropertyFunctions {
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
     }
+  }
+
+  /**
+   * <code>ProteinData(sequence)</code> or <code>ProteinData(sequence, property)</code> for a
+   * biomolecular sequence.
+   */
+  @AllowNIL
+  public static IExpr peptideProperty(IAST ast, EvalEngine engine) {
+    return ast.isAST1() || ast.isAST2() ? PEPTIDE_DATA.evaluate(ast, engine) : F.NIL;
   }
 
   public static void initialize() {

@@ -1,29 +1,26 @@
 package org.matheclipse.bio.builtin;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.TreeSet;
 import org.biojava.nbio.core.exceptions.CompoundNotFoundException;
-import org.biojava.nbio.core.exceptions.TranslationException;
-import org.biojava.nbio.core.sequence.DNASequence;
-import org.biojava.nbio.core.sequence.RNASequence;
-import org.biojava.nbio.core.sequence.compound.AmbiguityDNACompoundSet;
-import org.biojava.nbio.core.sequence.compound.AmbiguityRNACompoundSet;
-import org.biojava.nbio.core.sequence.compound.NucleotideCompound;
-import org.biojava.nbio.core.sequence.io.IUPACParser.IUPACTable;
-import org.biojava.nbio.core.sequence.template.Sequence;
-import org.biojava.nbio.core.sequence.transcription.TranscriptionEngine;
 import org.matheclipse.bio.convert.GeneticCodeTables;
 import org.matheclipse.bio.expression.data.BioSequenceExpr;
 import org.matheclipse.bio.expression.data.BioSequenceType;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.graphics.CurvePrimitives;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -50,6 +47,7 @@ public class BioSequenceFunctions {
     private static void init() {
       S.BioSequence.setEvaluator(new BioSequence());
       S.BioSequenceQ.setEvaluator(new BioSequenceQ());
+      S.RandomInstance.setEvaluator(new RandomInstance());
       S.BioSequenceComplement.setEvaluator(new BioSequenceComplement());
       S.BioSequenceReverseComplement.setEvaluator(new BioSequenceReverseComplement());
       S.BioSequenceTranscribe.setEvaluator(new BioSequenceTranscribe());
@@ -71,9 +69,26 @@ public class BioSequenceFunctions {
       {"R", "AG"}, {"Y", "CU"}, {"S", "CG"}, {"W", "AU"}, {"K", "GU"}, {"M", "AC"}, //
       {"B", "CGU"}, {"D", "AGU"}, {"H", "ACU"}, {"V", "ACG"}, {"N", "ACGU"}};
 
+  /** The amino acid letters; the wildcard <code>X</code> stands for all of them. */
+  private static final String[][] PEPTIDE_AMBIGUITY = peptideAmbiguity();
+
+  private static String[][] peptideAmbiguity() {
+    String standard = "ACDEFGHIKLMNPQRSTVWY";
+    List<String[]> table = new ArrayList<String[]>();
+    for (String letter : (standard + "UO.").split("")) {
+      table.add(new String[] {letter, letter});
+    }
+    table.add(new String[] {"B", "DN"});
+    table.add(new String[] {"J", "IL"});
+    table.add(new String[] {"Z", "EQ"});
+    table.add(new String[] {"X", "ACDEFGHIKLMNOPQRSTUVWY"});
+    return table.toArray(new String[0][]);
+  }
+
   /**
    * <code>BioSequence("letters")</code> infers the type;
-   * <code>BioSequence("type", "letters")</code> builds the named type.
+   * <code>BioSequence("type", "letters")</code> builds the named type and
+   * <code>BioSequence("type", "letters", {bonds})</code> a sequence with bonds.
    */
   private static class BioSequence extends AbstractEvaluator {
 
@@ -86,7 +101,7 @@ public class BioSequenceFunctions {
         }
         if (arg1.isString()) {
           BioSequenceExpr result =
-              BioSequenceExpr.inferSequence(arg1.toString().toUpperCase(Locale.ROOT));
+              BioSequenceExpr.inferSequence(arg1.toString());
           if (result != null) {
             return result;
           }
@@ -94,19 +109,23 @@ public class BioSequenceFunctions {
         }
         return F.NIL;
       }
-      if (ast.isAST2() && ast.arg1().isString()
+      if (ast.isAST3() && !ast.arg3().isList()) {
+        return invalidBonds(ast.arg3(), engine);
+      }
+      if (ast.arg1().isString()
           && (ast.arg2().isString() || ast.arg2().isInteger())) {
         String typeStr = ast.arg1().toString();
         BioSequenceType type = BioSequenceType.of(typeStr);
         if (type == null) {
           return Errors.printMessage(ast.topHead(), "biotype", F.List(ast.arg1()), engine);
         }
-        String sequenceStr = canonicalLetters(type, ast.arg2());
+        String sequenceStr = letters(type, ast.arg2());
         if (sequenceStr == null) {
           return F.NIL;
         }
         try {
-          return BioSequenceExpr.newSequence(type, sequenceStr);
+          BioSequenceExpr sequence = BioSequenceExpr.newSequence(type, sequenceStr);
+          return ast.isAST3() ? withBonds(sequence, (IAST) ast.arg3(), engine) : sequence;
         } catch (CompoundNotFoundException e) {
           return Errors.printMessage(ast.topHead(), "bioseq", F.List(ast.arg2()), engine);
         }
@@ -115,28 +134,25 @@ public class BioSequenceFunctions {
     }
 
     /**
-     * The letters of a sequence of <code>type</code> in upper case, with the nucleotide wildcard
-     * <code>X</code> written <code>N</code> and the peptide stop <code>*</code> written
-     * <code>.</code>; a length <code>n</code> stands for <code>n</code> wildcard letters.
+     * The letters of a sequence of <code>type</code>; a length <code>n</code> stands for
+     * <code>n</code> wildcard letters.
      *
      * @return <code>null</code> for a length which is negative or too large
      */
-    private static String canonicalLetters(BioSequenceType type, IExpr letters) {
-      boolean peptide = type == BioSequenceType.PEPTIDE;
+    private static String letters(BioSequenceType type, IExpr letters) {
       if (letters.isInteger()) {
         int n = letters.toIntDefault();
         if (n < 0 || n > Math.min(Config.MAX_AST_SIZE, MAX_WILDCARD_LENGTH)) {
           return null;
         }
-        return (peptide ? "X" : "N").repeat(n);
+        return (type == BioSequenceType.PEPTIDE ? "X" : "N").repeat(n);
       }
-      String str = letters.toString().toUpperCase(Locale.ROOT);
-      return peptide ? str.replace('*', '.') : str.replace('X', 'N');
+      return letters.toString();
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2;
+      return ARGS_1_3;
     }
   }
 
@@ -232,32 +248,68 @@ public class BioSequenceFunctions {
       if (seq == null) {
         return F.NIL;
       }
-      IUPACTable table = GeneticCodeTables.standard();
+      Map<String, String> table = GeneticCodeTables.codonTable(S.Automatic);
       if (ast.isAST2()) {
-        table = GeneticCodeTables.resolve(ast.arg2());
+        table = GeneticCodeTables.codonTable(ast.arg2());
         if (table == null) {
           return Errors.printMessage(ast.topHead(), "biogtt", F.List(ast.arg2()), engine);
         }
       }
-      String letters = seq.getSequenceAsString();
-      // BioJava translates from DNA; transcribe RNA back to DNA first
-      if (seq.getType().toLinear() == BioSequenceType.RNA) {
-        letters = letters.replace('U', 'T').replace('u', 't');
-      }
       try {
-        TranscriptionEngine transcriptionEngine =
-            new TranscriptionEngine.Builder().table(table).initMet(false).trimStop(false).build();
-        DNASequence dna = new DNASequence(letters, AmbiguityDNACompoundSet.getDNACompoundSet());
-        Sequence<org.biojava.nbio.core.sequence.compound.AminoAcidCompound> protein =
-            transcriptionEngine.translate(dna);
-        return BioSequenceExpr.newPeptideSequence(protein.getSequenceAsString());
+        return BioSequenceExpr.newPeptideSequence(translate(ast, seq, table, engine));
       } catch (CompoundNotFoundException e) {
         return Errors.printMessage(ast.topHead(), "bioseq", F.List(ast.arg1()), engine);
-      } catch (TranslationException e) {
-        // BioJava will not translate a sequence it cannot split into codons, an empty one above
-        // all.
-        return F.NIL;
       }
+    }
+
+    /**
+     * The amino acids of the complete codons, <code>*</code> for a stop codon. A codon with
+     * degenerate letters stands for several codons: if all of them code for the same amino acid,
+     * it is that one, otherwise the letter which covers them, or <code>X</code> with a message. A
+     * codon which is missing in the table gives <code>X</code>, too.
+     */
+    private static String translate(IAST ast, BioSequenceExpr seq, Map<String, String> table,
+        EvalEngine engine) {
+      Map<String, String> aminoAcids = new HashMap<String, String>(table);
+      String sequence = seq.getSequenceAsString();
+      String letters = sequence.replace('T', 'U');
+      int complete = letters.length() - letters.length() % 3;
+      StringBuilder buf = new StringBuilder(complete / 3);
+      for (int i = 0; i < complete; i += 3) {
+        String codon = letters.substring(i, i + 3);
+        String aminoAcid = aminoAcids.get(codon);
+        if (aminoAcid == null) {
+          aminoAcid = translateDegenerate(codon, aminoAcids);
+          aminoAcids.put(codon, aminoAcid);
+          if (aminoAcid.equals("X") && !codon.matches("[ACGU]*")) {
+            Errors.printMessage(ast.topHead(), "LossyGeneralization",
+                F.List(F.stringx(sequence.substring(i, i + 3))), engine);
+          }
+        }
+        buf.append(aminoAcid);
+      }
+      if (complete < letters.length()) {
+        Errors.printMessage(ast.topHead(), "DroppedBases",
+            F.List(F.stringx(sequence.substring(complete))), engine);
+      }
+      return buf.toString();
+    }
+
+    private static String translateDegenerate(String codon, Map<String, String> aminoAcids) {
+      Set<String> found = new TreeSet<String>();
+      for (String instance : instances(codon.split(""), RNA_AMBIGUITY)) {
+        found.add(aminoAcids.getOrDefault(instance, "X"));
+      }
+      if (found.size() == 1) {
+        return found.iterator().next();
+      }
+      for (String[] entry : PEPTIDE_AMBIGUITY) {
+        if (!found.isEmpty() && !entry[0].equals("X")
+            && found.stream().allMatch(letter -> entry[1].contains(letter))) {
+          return entry[0];
+        }
+      }
+      return "X";
     }
 
     @Override
@@ -267,8 +319,10 @@ public class BioSequenceFunctions {
   }
 
   /**
-   * <code>BioSequenceBackTranslateList(peptide)</code> — every RNA sequence which translates to the
-   * given peptide, capped by the <code>MaxItems</code> option.
+   * <code>BioSequenceBackTranslateList(peptide)</code> — the DNA sequences which translate to the
+   * given peptide, the first ones up to the <code>MaxItems</code> option. The codons of an amino
+   * acid are written with as few degenerate codons as possible, so the sequences together stand for
+   * every DNA sequence of the peptide exactly once.
    */
   private static class BioSequenceBackTranslateList extends AbstractEvaluator {
 
@@ -282,10 +336,10 @@ public class BioSequenceFunctions {
       if (seq.getType() != BioSequenceType.PEPTIDE) {
         return Errors.printMessage(ast.topHead(), "biopept", F.List(arg1), engine);
       }
-      IUPACTable table = GeneticCodeTables.standard();
+      Map<String, String> table = GeneticCodeTables.codonTable(S.Automatic);
       int lastPositionalArg = 1;
       if (ast.argSize() >= 2 && !ast.arg2().isRule()) {
-        table = GeneticCodeTables.resolve(ast.arg2());
+        table = GeneticCodeTables.codonTable(ast.arg2());
         if (table == null) {
           return Errors.printMessage(ast.topHead(), "biogtt", F.List(ast.arg2()), engine);
         }
@@ -300,47 +354,112 @@ public class BioSequenceFunctions {
       Map<String, List<String>> codonMap = GeneticCodeTables.aminoAcidToCodons(table);
       List<String> letters = seq.toLetters();
 
-      // total number of back-translations; bail out before building anything huge
-      long total = 1;
-      for (String letter : letters) {
-        List<String> codons = codonMap.get(letter);
-        if (codons == null || codons.isEmpty()) {
-          return Errors.printMessage(ast.topHead(), "bioaa", F.List(F.stringx(letter)), engine);
-        }
-        total = total * codons.size();
-        if (total > maxItems) {
-          total = maxItems + 1L;
-          break;
-        }
-      }
-      if (total > maxItems) {
-        return Errors.printMessage(ast.topHead(), "biomax",
-            F.List(F.ZZ(maxItems), F.stringx("MaxItems")), engine);
+      if (maxItems == 0) {
+        return F.CEmptyList;
       }
 
-      List<StringBuilder> combinations = new ArrayList<StringBuilder>();
-      combinations.add(new StringBuilder());
+      // the first sequences only need the first ones of every shorter prefix
+      Map<String, List<String>> degenerateCodons = new HashMap<String, List<String>>();
+      long limit = Math.min(maxItems, Config.MAX_AST_SIZE);
+      List<String> combinations = List.of("");
       for (String letter : letters) {
-        List<String> codons = codonMap.get(letter);
-        List<StringBuilder> next =
-            new ArrayList<StringBuilder>(combinations.size() * codons.size());
-        for (StringBuilder prefix : combinations) {
-          for (String codon : codons) {
-            next.add(new StringBuilder(prefix).append(codon));
+        engine.checkTimeLimit();
+        List<String> codons = degenerateCodons.computeIfAbsent(letter,
+            aminoAcid -> degenerateCodons(codonsOf(aminoAcid, codonMap)));
+        if (codons.isEmpty()) {
+          return Errors.printMessage(ast.topHead(), "bioaa", F.List(F.stringx(letter)), engine);
+        }
+        long total = (long) combinations.size() * codons.size();
+        if (total > limit && limit < maxItems) {
+          return Errors.printMessage(ast.topHead(), "biomax",
+              F.List(F.ZZ(limit), F.stringx("MaxItems")), engine);
+        }
+        List<String> next = new ArrayList<String>((int) Math.min(total, limit));
+        for (int i = 0; i < combinations.size() && next.size() < limit; i++) {
+          for (int k = 0; k < codons.size() && next.size() < limit; k++) {
+            next.add(combinations.get(i) + codons.get(k));
           }
         }
         combinations = next;
       }
 
       IASTAppendable result = F.ListAlloc(combinations.size());
-      for (StringBuilder combination : combinations) {
+      for (String combination : combinations) {
         try {
-          result.append(BioSequenceExpr.newSequence(BioSequenceType.RNA, combination.toString()));
+          result.append(BioSequenceExpr.newSequence(BioSequenceType.DNA, combination));
         } catch (CompoundNotFoundException e) {
           return Errors.printMessage(ast.topHead(), "bioseq", F.List(arg1), engine);
         }
       }
       return result;
+    }
+
+    /**
+     * Write a set of RNA codons with degenerate DNA codons which don't overlap: always the one which
+     * stands for the most of the remaining codons, and the first in the alphabet among those.
+     */
+    private static List<String> degenerateCodons(List<String> codons) {
+      long remaining = 0L;
+      for (String codon : codons) {
+        remaining |= codonSet(codon.replace('U', 'T'));
+      }
+      List<String> result = new ArrayList<String>();
+      while (remaining != 0L) {
+        String best = null;
+        long bestSet = 0L;
+        for (String[] first : DNA_AMBIGUITY) {
+          for (String[] second : DNA_AMBIGUITY) {
+            for (String[] third : DNA_AMBIGUITY) {
+              long set = codonSet(first[1], second[1], third[1]);
+              int more = Long.compare(Long.bitCount(set), Long.bitCount(bestSet));
+              if ((set & ~remaining) == 0L && more >= 0) {
+                String codon = first[0] + second[0] + third[0];
+                if (more > 0 || codon.compareTo(best) < 0) {
+                  best = codon;
+                  bestSet = set;
+                }
+              }
+            }
+          }
+        }
+        result.add(best);
+        remaining &= ~bestSet;
+      }
+      return result;
+    }
+
+    private static long codonSet(String codon) {
+      return codonSet(codon.substring(0, 1), codon.substring(1, 2), codon.substring(2));
+    }
+
+    /** One bit for each codon with a base of each of the three strings. */
+    private static long codonSet(String first, String second, String third) {
+      long set = 0L;
+      for (int i = 0; i < first.length(); i++) {
+        for (int j = 0; j < second.length(); j++) {
+          for (int k = 0; k < third.length(); k++) {
+            set |= 1L << (16 * "ACGT".indexOf(first.charAt(i))
+                + 4 * "ACGT".indexOf(second.charAt(j)) + "ACGT".indexOf(third.charAt(k)));
+          }
+        }
+      }
+      return set;
+    }
+
+    /** The codons of an amino acid, of all those a degenerate letter covers, or of the stop. */
+    private static List<String> codonsOf(String letter, Map<String, List<String>> codonMap) {
+      List<String> codons = codonMap.get(".".equals(letter) ? "*" : letter);
+      if (codons != null) {
+        return codons;
+      }
+      codons = new ArrayList<String>();
+      String residues = expand(PEPTIDE_AMBIGUITY, letter);
+      if (residues != null) {
+        for (String residue : residues.split("")) {
+          codons.addAll(codonMap.getOrDefault(residue, List.of()));
+        }
+      }
+      return codons;
     }
 
     @Override
@@ -362,7 +481,7 @@ public class BioSequenceFunctions {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      BioSequenceExpr seq = nucleotideArg(ast, 1, engine);
+      BioSequenceExpr seq = toBioSequence(ast.arg1());
       if (seq == null) {
         return F.NIL;
       }
@@ -370,8 +489,7 @@ public class BioSequenceFunctions {
       if (maxItems < 0) {
         return F.NIL;
       }
-      String[][] ambiguity =
-          seq.getType().toLinear() == BioSequenceType.RNA ? RNA_AMBIGUITY : DNA_AMBIGUITY;
+      String[][] ambiguity = ambiguityOf(seq.getType());
       List<String> letters = seq.toLetters();
 
       long total = 1;
@@ -387,38 +505,16 @@ public class BioSequenceFunctions {
         }
       }
 
-      List<StringBuilder> combinations = new ArrayList<StringBuilder>();
-      combinations.add(new StringBuilder());
-      for (String letter : letters) {
-        String expansion = expand(ambiguity, letter);
-        List<StringBuilder> next =
-            new ArrayList<StringBuilder>(combinations.size() * expansion.length());
-        for (StringBuilder prefix : combinations) {
-          for (int i = 0; i < expansion.length(); i++) {
-            next.add(new StringBuilder(prefix).append(expansion.charAt(i)));
-          }
-        }
-        combinations = next;
-      }
-
-      IASTAppendable result = F.ListAlloc(combinations.size());
-      for (StringBuilder combination : combinations) {
+      List<String> instances = instances(letters.toArray(new String[0]), ambiguity);
+      IASTAppendable result = F.ListAlloc(instances.size());
+      for (String instance : instances) {
         try {
-          result.append(BioSequenceExpr.newSequence(seq.getType(), combination.toString()));
+          result.append(BioSequenceExpr.newSequence(seq.getType(), instance));
         } catch (CompoundNotFoundException e) {
           return Errors.printMessage(ast.topHead(), "bioseq", F.List(ast.arg1()), engine);
         }
       }
       return result;
-    }
-
-    private static String expand(String[][] ambiguity, String letter) {
-      for (int i = 0; i < ambiguity.length; i++) {
-        if (ambiguity[i][0].equalsIgnoreCase(letter)) {
-          return ambiguity[i][1];
-        }
-      }
-      return null;
     }
 
     @Override
@@ -463,13 +559,13 @@ public class BioSequenceFunctions {
         if (ast.argSize() < 3) {
           return F.NIL;
         }
-        return seq.withBonds(addBond(seq, ast.arg3()));
+        return withBonds(seq, addBond(seq, ast.arg3()), engine);
       }
       if ("DeleteBond".equals(operation)) {
         if (ast.argSize() < 3) {
           return F.NIL;
         }
-        return seq.withBonds(deleteBond(seq, ast.arg3()));
+        return withBonds(seq, deleteBond(seq, ast.arg3()), engine);
       }
       return Errors.printMessage(ast.topHead(), "bioop", F.List(ast.arg1()), engine);
     }
@@ -522,7 +618,133 @@ public class BioSequenceFunctions {
     }
   }
 
+  /**
+   * <code>RandomInstance(sequence)</code> — the sequence with each degenerate letter replaced by one
+   * of the letters it stands for, all of them equally likely, and
+   * <code>RandomInstance(sequence, n)</code> for a list of <code>n</code> of them.
+   */
+  private static class RandomInstance extends AbstractEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!(ast.arg1() instanceof BioSequenceExpr)) {
+        return F.NIL;
+      }
+      BioSequenceExpr seq = (BioSequenceExpr) ast.arg1();
+      int argSize = ast.argSize();
+      Random random = engine.getRandom();
+      if (argSize > 1 && ast.last().isRuleAST()) {
+        IExpr seed = CurvePrimitives.optionByName(ast, "RandomSeeding");
+        if (seed.isNIL()) {
+          return F.NIL;
+        }
+        if (seed.isInteger() || seed.isString()) {
+          random = new Random(seed.hashCode());
+        } else if (seed != S.Automatic && !seed.toString().equalsIgnoreCase("Inherited")) {
+          return F.NIL;
+        }
+        argSize--;
+      }
+      if (argSize == 1) {
+        return instance(ast, seq, random, engine);
+      }
+      int n = argSize == 2 ? ast.arg2().toIntDefault() : -1;
+      if (n < 0) {
+        return F.NIL;
+      }
+      if (n > Config.MAX_AST_SIZE) {
+        ASTElementLimitExceeded.throwIt(n);
+      }
+      IASTAppendable result = F.ListAlloc(n);
+      for (int i = 0; i < n; i++) {
+        engine.checkTimeLimit();
+        IExpr instance = instance(ast, seq, random, engine);
+        if (instance.isNIL()) {
+          return F.NIL;
+        }
+        result.append(instance);
+      }
+      return result;
+    }
+
+    private static @AllowNIL IExpr instance(IAST ast, BioSequenceExpr seq, Random random,
+        EvalEngine engine) {
+      String[][] ambiguity = ambiguityOf(seq.getType());
+      StringBuilder buf = new StringBuilder(seq.length());
+      for (String letter : seq.toLetters()) {
+        String letters = expand(ambiguity, letter);
+        if (letters == null) {
+          return Errors.printMessage(ast.topHead(), "bioaa", F.List(F.stringx(letter)), engine);
+        }
+        buf.append(letters.charAt(random.nextInt(letters.length())));
+      }
+      IExpr instance = rebuild(ast, seq.getType(), buf.toString(), engine);
+      return instance instanceof BioSequenceExpr && seq.getBonds().isPresent()
+          ? withBonds((BioSequenceExpr) instance, seq.getBonds(), engine)
+          : instance;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_3;
+    }
+  }
+
   // ---------------------------------------------------------------- helpers
+
+  private static String[][] ambiguityOf(BioSequenceType type) {
+    switch (type.toLinear()) {
+      case PEPTIDE:
+        return PEPTIDE_AMBIGUITY;
+      case RNA:
+        return RNA_AMBIGUITY;
+      default:
+        return DNA_AMBIGUITY;
+    }
+  }
+
+  /** The sequence with other bonds, or {@link F#NIL} with a message if they are not valid. */
+  private static @AllowNIL IExpr withBonds(BioSequenceExpr seq, IAST bonds, EvalEngine engine) {
+    BioSequenceExpr result = seq.withBonds(bonds);
+    return result == null ? invalidBonds(bonds, engine) : result;
+  }
+
+  private static @AllowNIL IExpr invalidBonds(IExpr bonds, EvalEngine engine) {
+    return Errors.printMessage(S.BioSequence, "InvalidBondAndOptionSpecification", F.List(bonds),
+        engine);
+  }
+
+  /** The letters <code>letter</code> stands for, or <code>null</code>. */
+  private static String expand(String[][] ambiguity, String letter) {
+    for (int i = 0; i < ambiguity.length; i++) {
+      if (ambiguity[i][0].equals(letter)) {
+        return ambiguity[i][1];
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The unambiguous strings which <code>letters</code> stand for; none if a letter is not in the
+   * alphabet.
+   */
+  private static List<String> instances(String[] letters, String[][] ambiguity) {
+    List<String> result = List.of("");
+    for (String letter : letters) {
+      String expansion = expand(ambiguity, letter);
+      if (expansion == null) {
+        return List.of();
+      }
+      List<String> next = new ArrayList<String>(result.size() * expansion.length());
+      for (String prefix : result) {
+        for (int i = 0; i < expansion.length(); i++) {
+          next.add(prefix + expansion.charAt(i));
+        }
+      }
+      result = next;
+    }
+    return result;
+  }
 
   /** The argument at <code>position</code> as a nucleotide sequence, or <code>null</code>. */
   private static BioSequenceExpr nucleotideArg(IAST ast, int position, EvalEngine engine) {
@@ -629,17 +851,6 @@ public class BioSequenceFunctions {
       default:
         return ch;
     }
-  }
-
-  /** Unused today, kept because BioJava's own complement view is the reference implementation. */
-  static Sequence<NucleotideCompound> biojavaComplement(BioSequenceExpr seq)
-      throws CompoundNotFoundException {
-    if (seq.getType().toLinear() == BioSequenceType.RNA) {
-      return new RNASequence(seq.getSequenceAsString(),
-          AmbiguityRNACompoundSet.getRNACompoundSet());
-    }
-    return new DNASequence(seq.getSequenceAsString(), AmbiguityDNACompoundSet.getDNACompoundSet())
-        .getComplement();
   }
 
   public static void initialize() {

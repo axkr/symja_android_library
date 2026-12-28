@@ -103,6 +103,19 @@ public class Export extends AbstractEvaluator {
         }
       }
 
+      if (format.equals(Extension.PDB) || format.equals(Extension.MMCIF)) {
+        String structure = ExportString.structureText(arg2, format, S.Export, engine);
+        if (structure == null) {
+          return S.$Failed;
+        }
+        try {
+          Files.writeString(Path.of(filename), structure, StandardCharsets.UTF_8);
+          return arg1;
+        } catch (IOException ioe) {
+          return Errors.printMessage(S.Export, ioe, engine);
+        }
+      }
+
       if (format.equals(Extension.XLSX)) {
         String formatName =
             ast.size() == 4 ? ast.arg3().toString() : Extension.ofFilename(arg1.toString());

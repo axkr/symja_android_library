@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.builtin.HierarchicalClustering;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -27,8 +28,8 @@ import org.matheclipse.core.interfaces.ISymbol;
  * angles in proportion to the values, all of one radius and height;</li>
  * <li><code>BubbleHistogram({{x1, y1}, ...})</code>: the points counted in the cells of a grid, a
  * bubble for each cell that holds any, its size the count;</li>
- * <li><code>Dendrogram({e1, e2, ...})</code>: the tree of an agglomerative clustering of numbers or
- * vectors, drawn with orthogonal links at the heights of the merges;</li>
+ * <li><code>Dendrogram({e1, e2, ...})</code>: the tree of an agglomerative clustering of numbers,
+ * vectors or strings, drawn with orthogonal links at the heights of the merges;</li>
  * <li><code>ChartElementData(chart)</code>: the named <code>ChartElementFunction</code> values
  * Symja draws for a chart; <code>ChartElementData()</code> the names of all of them.</li>
  * </ul>
@@ -513,12 +514,13 @@ public final class ChartExtras {
   }
 
   /**
-   * <code>Dendrogram({e1, e2, ...})</code> of numbers or vectors, <code>Dendrogram({e1 -&gt; l1,
+   * <code>Dendrogram({e1, e2, ...})</code> of numbers, vectors or strings, <code>Dendrogram({e1 -&gt; l1,
    * ...})</code> and <code>Dendrogram(data -&gt; labels)</code> with labels. The clusters nearest
    * to each other are merged, step by step, by their <code>DistanceFunction</code> distance
-   * (default <code>EuclideanDistance</code>); the option <code>ClusterDissimilarityFunction</code>
+   * (default <code>EuclideanDistance</code>, for strings <code>EditDistance</code>); the option <code>ClusterDissimilarityFunction</code>
    * chooses how the distance of two clusters is measured: <code>"Single"</code> (the default, the
-   * nearest members), <code>"Complete"</code> (the farthest), <code>"Average"</code> or
+   * nearest members), <code>"Complete"</code> (the farthest), <code>"Average"</code>,
+   * <code>"WeightedAverage"</code>, <code>"Centroid"</code>, <code>"Median"</code> or
    * <code>"Ward"</code>. Leaves sit at <code>1, 2, ...</code> along the bottom, a merge at its
    * distance above.
    */
@@ -530,49 +532,22 @@ public final class ChartExtras {
       if (ast.argSize() < 1 || (ast.argSize() >= 2 && !ast.arg2().isRuleAST())) {
         return F.NIL;
       }
-      IExpr data = engine.evaluate(ast.arg1());
-      IExpr labelList = F.NIL;
-      if (data.isRuleAST() && data.first().isList() && data.second().isList()
-          && data.first().argSize() == data.second().argSize()) {
-        labelList = data.second();
-        data = data.first();
-      }
-      if (!data.isList() || data.argSize() < 2) {
+      IAST data = HierarchicalClustering.elementsAndLabels(engine.evaluate(ast.arg1()));
+      String linkage = HierarchicalClustering
+          .linkage(CurvePrimitives.optionByName(ast, "ClusterDissimilarityFunction"));
+      if (data.isNIL() || linkage == null) {
         return F.NIL;
       }
-      IAST elements = (IAST) data;
-      if (labelList.isNIL() && elements.forAll(x -> x.isRuleAST())) {
-        labelList = elements.map(x -> x.second(), 1);
-        elements = elements.map(x -> x.first(), 1);
+      double[][] distance = HierarchicalClustering.distances((IAST) data.arg1(),
+          option(ast, 2, S.DistanceFunction), engine);
+      if (distance == null) {
+        return F.NIL;
       }
-      int n = elements.argSize();
-      double[][] vectors = new double[n][];
-      for (int i = 0; i < n; i++) {
-        vectors[i] = vector(engine.evalN(elements.get(i + 1)));
-        if (vectors[i] == null || (i > 0 && vectors[i].length != vectors[0].length)) {
-          return F.NIL;
-        }
-      }
-      IExpr distanceFunction = option(ast, 2, S.DistanceFunction);
-      double[][] distance = new double[n][n];
-      for (int i = 0; i < n; i++) {
-        for (int j = i + 1; j < n; j++) {
-          double d = distance(vectors[i], vectors[j], elements.get(i + 1), elements.get(j + 1),
-              distanceFunction, engine);
-          if (!Double.isFinite(d)) {
-            return F.NIL;
-          }
-          distance[i][j] = distance[j][i] = d;
-        }
-        engine.checkTimeLimit();
-      }
-      IExpr linkageSpec = CurvePrimitives.optionByName(ast, "ClusterDissimilarityFunction");
-      String linkage = linkageSpec.isString() ? linkageSpec.toString() : "Single";
+      IExpr labelList = data.arg2();
+      int n = distance.length;
       List<IAST> links = new ArrayList<>();
-      List<Integer> order = agglomerate(distance, linkage, links);
-      if (order == null) {
-        return F.NIL;
-      }
+      List<Integer> order =
+          links(HierarchicalClustering.merge(distance, linkage, engine), n, links);
       IASTAppendable content = F.ListAlloc(3);
       IASTAppendable linkGroup = F.ListAlloc(links.size() + 1);
       linkGroup.append(F.GrayLevel(F.num(0.65)));
@@ -589,8 +564,7 @@ public final class ChartExtras {
       texts.append(F.GrayLevel(F.C0));
       for (int k = 0; k < n; k++) {
         int leaf = order.get(k);
-        IExpr label = labelList.isPresent() ? labelList.getAt(leaf + 1) : elements.get(leaf + 1);
-        texts.append(F.Text(label, F.List(F.ZZ(k + 1), F.C0), F.List(F.C0, F.C1)));
+        texts.append(F.Text(labelList.getAt(leaf + 1), F.List(F.ZZ(k + 1), F.C0), F.List(F.C0, F.C1)));
       }
       content.append(texts);
       IASTAppendable graphics = F.ast(S.Graphics, ast.size() + 2);
@@ -611,113 +585,48 @@ public final class ChartExtras {
     public void setUp(final ISymbol newSymbol) {}
   }
 
-  /** A number or a vector of numbers, or {@code null}. */
-  private static double[] vector(IExpr e) {
-    if (e.isReal()) {
-      return new double[] {e.evalfNaN()};
-    }
-    if (e.isList() && e.argSize() > 0) {
-      double[] v = new double[e.argSize()];
-      for (int i = 0; i < v.length; i++) {
-        IExpr c = e.getAt(i + 1);
-        if (!c.isReal()) {
-          return null;
-        }
-        v[i] = c.evalfNaN();
-      }
-      return v;
-    }
-    return null;
-  }
-
-  private static double distance(double[] a, double[] b, IExpr ea, IExpr eb, IExpr function,
-      EvalEngine engine) {
-    if (function.isPresent() && !function.isAutomatic() && function != S.EuclideanDistance) {
-      return engine.evaluate(F.binaryAST2(function, ea, eb)).evalfNaN();
-    }
-    double sum = 0;
-    for (int k = 0; k < a.length; k++) {
-      sum += (a[k] - b[k]) * (a[k] - b[k]);
-    }
-    return Math.sqrt(sum);
-  }
-
   /**
-   * Merge the clusters nearest to each other until one is left. Each merge adds its link to
-   * <code>links</code> as <code>{{leaf, h1}, {leaf, h}, {leaf, h}, {leaf, h2}}</code>, its ends
-   * named by a leaf of each side and the place of the link along the bottom still to be decided
-   * (see {@link #placed}).
+   * The links of the merges, each as <code>{{leaf, h1}, {leaf, h}, {leaf, h}, {leaf, h2}}</code>, its
+   * ends named by the leaves of each side and the place of the link along the bottom still to be
+   * decided (see {@link #placed}).
    *
-   * @return the order of the leaves along the bottom, or {@code null} for an unknown linkage
+   * @param n the number of leaves
+   * @return the order of the leaves along the bottom
    */
-  private static List<Integer> agglomerate(double[][] distance, String linkage,
+  private static List<Integer> links(List<HierarchicalClustering.Merge> merges, int n,
       List<IAST> links) {
-    int n = distance.length;
-    if (!new TreeSet<>(List.of("Single", "Complete", "Average", "Ward")).contains(linkage)) {
-      return null;
-    }
-    List<List<Integer>> clusters = new ArrayList<>();
+    List<List<Integer>> leaves = new ArrayList<>();
     List<Double> heights = new ArrayList<>();
-    // a cluster's position along the bottom is the mean of its two parts' positions: kept as the
-    // pair of leaves the link is hung between, resolved once the leaf order is known
-    List<double[]> anchors = new ArrayList<>();
     for (int i = 0; i < n; i++) {
-      List<Integer> single = new ArrayList<>();
-      single.add(i);
-      clusters.add(single);
+      leaves.add(List.of(i));
       heights.add(0.0);
-      anchors.add(new double[] {i});
     }
-    while (clusters.size() > 1) {
-      int bestA = -1;
-      int bestB = -1;
-      double best = Double.POSITIVE_INFINITY;
-      for (int a = 0; a < clusters.size(); a++) {
-        for (int b = a + 1; b < clusters.size(); b++) {
-          double d = linkageDistance(distance, clusters.get(a), clusters.get(b), linkage);
-          if (d < best) {
-            best = d;
-            bestA = a;
-            bestB = b;
-          }
-        }
-      }
-      List<Integer> left = clusters.get(bestA);
-      List<Integer> right = clusters.get(bestB);
-      double height = Math.max(best, Math.max(heights.get(bestA), heights.get(bestB)));
-      links.add(F.List(anchor(anchors.get(bestA), heights.get(bestA)),
-          anchor(anchors.get(bestA), height), anchor(anchors.get(bestB), height),
-          anchor(anchors.get(bestB), heights.get(bestB))));
+    for (HierarchicalClustering.Merge merge : merges) {
+      List<Integer> left = leaves.get(merge.first);
+      List<Integer> right = leaves.get(merge.second);
+      double height = Math.max(merge.distance,
+          Math.max(heights.get(merge.first), heights.get(merge.second)));
+      links.add(F.List(anchor(left, heights.get(merge.first)), anchor(left, height),
+          anchor(right, height), anchor(right, heights.get(merge.second))));
       // the part holding the earlier element goes left, so the leaves keep the order of the data
       // as far as the tree allows
       boolean swap = java.util.Collections.min(right) < java.util.Collections.min(left);
       List<Integer> merged = new ArrayList<>(swap ? right : left);
       merged.addAll(swap ? left : right);
-      double[] mergedAnchor = new double[anchors.get(bestA).length + anchors.get(bestB).length];
-      System.arraycopy(anchors.get(bestA), 0, mergedAnchor, 0, anchors.get(bestA).length);
-      System.arraycopy(anchors.get(bestB), 0, mergedAnchor, anchors.get(bestA).length,
-          anchors.get(bestB).length);
-      clusters.remove(bestB);
-      clusters.remove(bestA);
-      heights.remove(bestB);
-      heights.remove(bestA);
-      anchors.remove(bestB);
-      anchors.remove(bestA);
-      clusters.add(merged);
+      leaves.add(merged);
       heights.add(height);
-      anchors.add(mergedAnchor);
     }
-    return clusters.get(0);
+    return leaves.get(leaves.size() - 1);
   }
 
   /**
    * The point of a link at a cluster: <code>{{leaves...}, h}</code>, whose position is the mean of
    * the positions of the cluster's two halves, worked out once the leaves are placed.
    */
-  private static IAST anchor(double[] leaves, double height) {
-    IASTAppendable list = F.ListAlloc(leaves.length);
-    for (double leaf : leaves) {
-      list.append(F.ZZ((int) leaf));
+  private static IAST anchor(List<Integer> leaves, double height) {
+    IASTAppendable list = F.ListAlloc(leaves.size());
+    for (int leaf : leaves) {
+      list.append(F.ZZ(leaf));
     }
     return F.List(list, F.num(height));
   }
@@ -737,64 +646,6 @@ public final class ChartExtras {
       points.append(F.List(F.num((min + max) / 2.0), point.second()));
     }
     return points;
-  }
-
-  private static double linkageDistance(double[][] d, List<Integer> a, List<Integer> b,
-      String linkage) {
-    switch (linkage) {
-      case "Complete": {
-        double max = 0;
-        for (int i : a) {
-          for (int j : b) {
-            max = Math.max(max, d[i][j]);
-          }
-        }
-        return max;
-      }
-      case "Average": {
-        double sum = 0;
-        for (int i : a) {
-          for (int j : b) {
-            sum += d[i][j];
-          }
-        }
-        return sum / (a.size() * b.size());
-      }
-      case "Ward": {
-        // the growth of the sum of squares, from the squared distances
-        double ab = 0;
-        double aa = 0;
-        double bb = 0;
-        for (int i : a) {
-          for (int j : b) {
-            ab += d[i][j] * d[i][j];
-          }
-        }
-        for (int i : a) {
-          for (int j : a) {
-            aa += d[i][j] * d[i][j];
-          }
-        }
-        for (int i : b) {
-          for (int j : b) {
-            bb += d[i][j] * d[i][j];
-          }
-        }
-        int na = a.size();
-        int nb = b.size();
-        double increase = ab / (na * nb) - aa / (2.0 * na * na) - bb / (2.0 * nb * nb);
-        return Math.sqrt(Math.max(0.0, 2.0 * na * nb / (na + nb) * increase));
-      }
-      default: {
-        double min = Double.POSITIVE_INFINITY;
-        for (int i : a) {
-          for (int j : b) {
-            min = Math.min(min, d[i][j]);
-          }
-        }
-        return min;
-      }
-    }
   }
 
   // ---------------------------------------------------------------- ChartElementData

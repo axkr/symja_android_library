@@ -1,17 +1,16 @@
 package org.matheclipse.core.builtin;
 
-import org.matheclipse.core.annotation.AllowNIL;
 import java.util.AbstractMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.hipparchus.clustering.Cluster;
 import org.hipparchus.clustering.DBSCANClusterer;
-import org.hipparchus.util.DoublePoint;
 import org.hipparchus.clustering.KMeansPlusPlusClusterer;
 import org.hipparchus.clustering.MultiKMeansPlusPlusClusterer;
 import org.hipparchus.distance.DistanceMeasure;
@@ -19,14 +18,19 @@ import org.hipparchus.exception.MathIllegalArgumentException;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.random.Well19937c;
 import org.hipparchus.stat.StatUtils;
+import org.hipparchus.util.DoublePoint;
 import org.hipparchus.util.MathArrays;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.ClassifierFunctionExpr;
+import org.matheclipse.core.expression.data.ClassifierModel;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
@@ -749,6 +753,17 @@ public class ClusteringFunctions {
       for (IndexedPoint p : points) {
         values[p.index] = p.values();
       }
+      return silhouette(points.size(), clusters, (i, j) -> measure.compute(values[i], values[j]),
+          engine);
+    }
+
+    /** The distance of the elements with these two indices, counted from 0. */
+    private interface IndexDistance {
+      double of(int i, int j);
+    }
+
+    private static double silhouette(int n, List<int[]> clusters, IndexDistance distance,
+        EvalEngine engine) {
       double total = 0.0;
       for (int c = 0; c < clusters.size(); c++) {
         engine.checkTimeLimit();
@@ -759,7 +774,7 @@ public class ClusteringFunctions {
         for (int i : own) {
           double a = 0.0;
           for (int j : own) {
-            a += measure.compute(values[i], values[j]);
+            a += distance.of(i, j);
           }
           a /= own.length - 1;
           double b = Double.POSITIVE_INFINITY;
@@ -767,7 +782,7 @@ public class ClusteringFunctions {
             if (d != c) {
               double mean = 0.0;
               for (int j : clusters.get(d)) {
-                mean += measure.compute(values[i], values[j]);
+                mean += distance.of(i, j);
               }
               b = Math.min(b, mean / clusters.get(d).length);
             }
@@ -778,7 +793,43 @@ public class ClusteringFunctions {
           }
         }
       }
-      return total / points.size();
+      return total / n;
+    }
+
+    /**
+     * The clusters of strings: cut from the tree which merges the clusters with the least average
+     * distance.
+     *
+     * @param k the number of clusters, or <code>-1</code> for the number with the largest mean
+     *        silhouette width
+     * @return {@link F#NIL} if two of the strings have no distance
+     */
+    private static @AllowNIL IAST clusterStrings(IAST strings, int k, IExpr distanceFunction,
+        EvalEngine engine) {
+      final int n = strings.argSize();
+      double[][] distance = HierarchicalClustering.distances(strings, distanceFunction, engine);
+      if (distance == null) {
+        return F.NIL;
+      }
+      // equal strings are never separated
+      final int distinct = (int) strings.stream().distinct().count();
+      List<HierarchicalClustering.Merge> merges =
+          HierarchicalClustering.merge(distance, "Average", engine);
+      List<int[]> best =
+          HierarchicalClustering.cut(merges, n, k > 0 ? Math.min(k, distinct) : n == 2 ? distinct : 1);
+      if (k < 0 && n > 2) {
+        double bestWidth = MIN_SILHOUETTE + MIN_SILHOUETTE_GAIN;
+        final int maxK = Math.min(MAX_AUTOMATIC_CLUSTERS, Math.min(distinct, n - 1));
+        for (int c = 2; c <= maxK; c++) {
+          List<int[]> clusters = HierarchicalClustering.cut(merges, n, c);
+          double width = silhouette(n, clusters, (i, j) -> distance[i][j], engine);
+          if (width > bestWidth) {
+            bestWidth = width;
+            best = clusters;
+          }
+        }
+      }
+      return clustersToList(best, strings);
     }
 
     /** The criteria <code>CriterionFunction</code> chooses the number of clusters by. */
@@ -1079,17 +1130,29 @@ public class ClusteringFunctions {
       try {
         if (ast.arg1().isList() && ast.arg1().size() > 1) {
           IAST list1 = (IAST) ast.arg1();
+          final boolean strings =
+              list1.forAll(x -> BioSequenceStrings.lettersOrSelf(x).isString());
+          IExpr distanceFunction = F.NIL;
           int k = -1;
           double eps = 3.0;
           int minPts = 1;
           if (ast.size() > 2) {
-            final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
+            // the arguments before the options: the number of clusters, or eps and minPts
+            int firstOption = 2;
+            while (firstOption < ast.size() && !ast.get(firstOption).isRuleAST()) {
+              firstOption++;
+            }
+            final OptionArgs options =
+                new OptionArgs(ast.topHead(), ast, firstOption, engine);
             if (options.isUnknownOption()) {
               return F.NIL;
             }
             IExpr option = options.getOption(S.Method);
             if (option.isPresent()) {
               method = option.toString();
+            }
+            if (firstOption > ("DBSCAN".equals(method) ? 4 : 3)) {
+              return F.NIL;
             }
             option = options.getOption(S.CriterionFunction);
             if (option.isPresent() && option != S.Automatic) {
@@ -1102,7 +1165,8 @@ public class ClusteringFunctions {
               }
             }
             option = options.getOption(S.DistanceFunction);
-            if (option.isPresent() && option != S.Automatic) {
+            distanceFunction = option;
+            if (option.isPresent() && option != S.Automatic && !strings) {
               measure = null;
               if (option.isBuiltInSymbol()) {
                 IEvaluator distanceEvaluator = ((IBuiltInSymbol) option).getEvaluator();
@@ -1123,7 +1187,7 @@ public class ClusteringFunctions {
             }
           }
           if ("DBSCAN".equals(method)) {
-            if (ast.size() < 5) {
+            if (ast.size() < 5 || ast.arg3().isRuleAST()) {
               return F.NIL;
             }
             eps = engine.evalDouble(ast.arg2());
@@ -1133,6 +1197,10 @@ public class ClusteringFunctions {
             }
           }
 
+          if (strings) {
+            return "DBSCAN".equals(method) ? F.NIL
+                : clusterStrings(list1, k, distanceFunction, engine);
+          }
           final boolean listOfLists = list1.isListOfLists();
           final List<IndexedPoint> points = new ArrayList<IndexedPoint>(list1.argSize());
           if (listOfLists) {
@@ -1267,8 +1335,8 @@ public class ClusteringFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
         final EvalEngine engine, IAST originalAST) {
 
-      IExpr arg1 = ast.arg1();
-      IExpr arg2 = ast.arg2();
+      IExpr arg1 = BioSequenceStrings.lettersOrSelf(ast.arg1());
+      IExpr arg2 = BioSequenceStrings.lettersOrSelf(ast.arg2());
       if (arg1.isEmptyList() && arg2.isEmptyList()) {
         // no position differs
         return F.C0;
@@ -1425,6 +1493,211 @@ public class ClusteringFunctions {
    * See <a href="https://pangin.pro/posts/computation-in-static-initializer">Beware of computation
    * in static initializer</a>
    */
+  /**
+   * <code>ClusterClassify({x1, x2, ...})</code> and <code>ClusterClassify({x1, x2, ...}, n)</code> —
+   * a <code>ClassifierFunction</code> with the clusters of <code>FindClusters</code> as its classes
+   * <code>1, 2, ...</code>. It gives the class of the nearest example. With <code>UpTo(n)</code>
+   * there are at most <code>n</code> clusters.
+   */
+  private static final class ClusterClassify extends AbstractEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!ast.arg1().isList() || ast.arg1().argSize() == 0) {
+        return F.NIL;
+      }
+      final IAST data = ((IAST) ast.arg1()).map(BioSequenceStrings::lettersOrSelf);
+      IExpr count = ast.argSize() > 1 && !ast.arg2().isRuleAST() ? ast.arg2() : F.NIL;
+      final IASTAppendable call = F.ast(S.FindClusters, ast.argSize() + 1);
+      call.append(data);
+      int upTo = 0;
+      if (count.isAST(S.UpTo, 2)) {
+        upTo = count.first().toIntDefault();
+        if (upTo <= 0) {
+          return F.NIL;
+        }
+      } else if (count.isPresent() && count != S.Automatic) {
+        if (count.toIntDefault() <= 0) {
+          return F.NIL;
+        }
+        call.append(count);
+      }
+      for (int i = count.isPresent() ? 3 : 2; i < ast.size(); i++) {
+        if (!ast.get(i).isRuleAST()) {
+          return F.NIL;
+        }
+        call.append(ast.get(i));
+      }
+      IExpr clusters = engine.evaluate(call);
+      if (upTo > 0 && clusters.isList() && clusters.argSize() > upTo) {
+        call.append(2, F.ZZ(upTo));
+        clusters = engine.evaluate(call);
+      }
+      if (!clusters.isList()) {
+        return F.NIL;
+      }
+      final Map<IExpr, IExpr> classes = new HashMap<IExpr, IExpr>();
+      for (int c = 1; c < clusters.size(); c++) {
+        final IExpr number = F.ZZ(c);
+        ((IAST) ((IAST) clusters).get(c)).forEach(x -> classes.put(x, number));
+      }
+      ClassifierModel model = ClassifierModel
+          .nearestExample(data.map(x -> F.Rule(x, classes.get(x))), engine);
+      return model == null ? F.NIL : ClassifierFunctionExpr.newInstance(model);
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_INFINITY;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.CriterionFunction, S.Automatic),
+          F.Rule(S.DistanceFunction, S.Automatic), F.Rule(S.Method, S.Automatic)));
+    }
+  }
+
+  /**
+   * <code>ClusteringTree({e1, e2, ...})</code> — the tree of the hierarchical clustering as a
+   * <code>Graph</code>. Its root is the vertex <code>1</code>, and the weight of a vertex is the
+   * distance of the two clusters below it, <code>0</code> for an element. The elements are the
+   * leaves, labeled with themselves or with the labels of <code>{e1 -&gt; v1, ...}</code>,
+   * <code>{e1, ...} -&gt; {v1, ...}</code> or <code>&lt;|v1 -&gt; e1, ...|&gt;</code>.
+   *
+   * <p>
+   * In <code>ClusteringTree(data, h)</code> the clusters whose parts are nearer to each other than
+   * <code>h</code> are leaves, too.
+   */
+  private static final class ClusteringTree extends AbstractEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      // the data may be a rule itself
+      final boolean hasLimit = ast.argSize() > 1 && !ast.arg2().isRuleAST();
+      final double limit = hasLimit ? engine.evalDoubleNaN(ast.arg2()) : Double.NEGATIVE_INFINITY;
+      if (Double.isNaN(limit)) {
+        return F.NIL;
+      }
+      final IASTAppendable graphOptions = F.ListAlloc(ast.argSize());
+      IExpr distanceFunction = F.NIL;
+      IExpr linkageOption = F.NIL;
+      for (int i = hasLimit ? 3 : 2; i < ast.size(); i++) {
+        IExpr option = ast.get(i);
+        if (!option.isRuleAST()) {
+          return F.NIL;
+        }
+        String name = option.first().toString();
+        if (option.first() == S.DistanceFunction) {
+          distanceFunction = option.second();
+        } else if (name.equalsIgnoreCase("ClusterDissimilarityFunction")) {
+          linkageOption = option.second();
+        } else {
+          graphOptions.append(option);
+        }
+      }
+      final IAST data = HierarchicalClustering.elementsAndLabels(ast.arg1());
+      final String linkage = HierarchicalClustering.linkage(linkageOption);
+      if (data.isNIL() || linkage == null) {
+        return F.NIL;
+      }
+      final double[][] distance =
+          HierarchicalClustering.distances((IAST) data.arg1(), distanceFunction, engine);
+      if (distance == null) {
+        return F.NIL;
+      }
+      final IAST labels = (IAST) data.arg2();
+      final int n = distance.length;
+      final List<HierarchicalClustering.Merge> merges =
+          HierarchicalClustering.merge(distance, linkage, engine);
+      // the largest distance in each cluster decides if it is a leaf
+      final double[] height = new double[2 * n - 1];
+      final int[] firstElement = new int[2 * n - 1];
+      for (int c = 0; c < n; c++) {
+        firstElement[c] = c;
+      }
+      for (int c = n; c < height.length; c++) {
+        HierarchicalClustering.Merge merge = merges.get(c - n);
+        firstElement[c] = Math.min(firstElement[merge.first], firstElement[merge.second]);
+        height[c] =
+            Math.max(merge.distance, Math.max(height[merge.first], height[merge.second]));
+      }
+      final IASTAppendable vertices = F.ListAlloc(height.length);
+      final IASTAppendable edges = F.ListAlloc(height.length);
+      final IASTAppendable weights = F.ListAlloc(height.length);
+      final IASTAppendable vertexLabels = F.ListAlloc(n);
+      // the vertices are numbered level by level, the part with the earlier element first
+      final List<Integer> clusters = new ArrayList<Integer>();
+      clusters.add(height.length - 1);
+      for (int v = 1; v <= clusters.size(); v++) {
+        final int c = clusters.get(v - 1);
+        vertices.append(F.ZZ(v));
+        weights.append(c < n ? F.C0 : F.num(merges.get(c - n).distance));
+        if (c < n) {
+          vertexLabels.append(F.Rule(F.ZZ(v), labels.get(c + 1)));
+        } else if (height[c] < limit) {
+          vertexLabels.append(F.Rule(F.ZZ(v), elementsOf(c, merges, labels)));
+        } else {
+          HierarchicalClustering.Merge merge = merges.get(c - n);
+          final boolean swap = firstElement[merge.second] < firstElement[merge.first];
+          for (int child : swap ? new int[] {merge.second, merge.first}
+              : new int[] {merge.first, merge.second}) {
+            clusters.add(child);
+            edges.append(F.DirectedEdge(F.ZZ(v), F.ZZ(clusters.size())));
+          }
+        }
+      }
+      final IASTAppendable graph = F.ast(S.Graph, graphOptions.argSize() + 5);
+      graph.append(vertices);
+      graph.append(edges);
+      graph.append(F.Rule(S.VertexWeight, weights));
+      if (!graphOptions.exists(x -> x.first() == S.VertexLabels)) {
+        graph.append(F.Rule(S.VertexLabels, vertexLabels));
+      }
+      graph.appendArgs(graphOptions);
+      return graph;
+    }
+
+    /** The labels of the elements in a cluster, in the order of the data. */
+    private static IAST elementsOf(int cluster, List<HierarchicalClustering.Merge> merges,
+        IAST labels) {
+      final int n = labels.argSize();
+      final BitSet elements = new BitSet(n);
+      final ArrayDeque<Integer> stack = new ArrayDeque<Integer>();
+      stack.push(cluster);
+      while (!stack.isEmpty()) {
+        final int c = stack.pop();
+        if (c < n) {
+          elements.set(c);
+        } else {
+          stack.push(merges.get(c - n).first);
+          stack.push(merges.get(c - n).second);
+        }
+      }
+      final IASTAppendable result = F.ListAlloc(elements.cardinality());
+      elements.stream().forEach(i -> result.append(labels.get(i + 1)));
+      return result;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_INFINITY;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {}
+  }
+
   private static class Initializer {
 
     private static void init() {
@@ -1434,7 +1707,9 @@ public class ClusteringFunctions {
       S.ChessboardDistance.setEvaluator(new ChessboardDistance());
       S.ClassifierFunction
           .setEvaluator(new org.matheclipse.core.reflection.system.ClassifierFunction());
+      S.ClusterClassify.setEvaluator(new ClusterClassify());
       S.ClusteringComponents.setEvaluator(new ClusteringComponents());
+      S.ClusteringTree.setEvaluator(new ClusteringTree());
       S.ClassifierMeasurements
           .setEvaluator(new org.matheclipse.core.reflection.system.ClassifierMeasurements());
       S.Classify.setEvaluator(new org.matheclipse.core.reflection.system.Classify());

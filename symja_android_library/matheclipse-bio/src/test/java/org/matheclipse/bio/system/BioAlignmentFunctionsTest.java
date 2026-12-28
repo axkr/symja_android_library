@@ -1,130 +1,98 @@
 package org.matheclipse.bio.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Tier 2: pairwise alignment and similarity.
- *
- * <p>
- * The two cases — <code>SmithWatermanSimilarity["xxxxABCx", "yABCyyyy"]</code> and
- * <code>SequenceAlignment["BANANA", "ANANAS"]</code> — are asserted first.
+ * Pairwise alignment and similarity of biomolecular sequences, and the substitution matrices which
+ * this module supplies. The result of a similarity function is the score of the alignment.
  */
 public class BioAlignmentFunctionsTest extends AbstractTestCase {
 
   @Test
-  public void testDocumentedExamples() {
-    check("SmithWatermanSimilarity(\"xxxxABCx\", \"yABCyyyy\")", //
-        "3");
-    check("SequenceAlignment(\"BANANA\", \"ANANAS\")", //
-        "{{B,},ANANA,{,S}}");
-  }
-
-  @Test
-  public void testSimilarityIdenticalAndDisjoint() {
-    check("NeedlemanWunschSimilarity(\"abc\", \"abc\")", //
-        "3");
-    check("SmithWatermanSimilarity(\"abc\", \"abc\")", //
-        "3");
-    check("SmithWatermanSimilarity(\"abc\", \"xyz\")", //
-        "0");
-  }
-
-  @Test
-  public void testSimilarityOnLists() {
+  public void testScoresAreNotMatchCounts() {
+    // the scores of plain strings stay those of the core module
+    check("NeedlemanWunschSimilarity(\"KLMNOP\", \"KLMxNOP\")", //
+        "5.0");
+    check("NeedlemanWunschSimilarity(\"KLM\", \"klm\")", //
+        "-3.0");
     check("SmithWatermanSimilarity({1, 2, 3, 4}, {1, 3, 4})", //
-        "2");
-    check("NeedlemanWunschSimilarity({1, 2, 3, 4}, {1, 3, 4})", //
-        "3");
-  }
-
-  @Test
-  public void testSequenceAlignmentOnLists() {
-    check("SequenceAlignment({1, 2, 3, 4}, {1, 3, 4})", //
-        "{{1},{{2},{}},{3,4}}");
-  }
-
-  @Test
-  public void testMergeDifferences() {
-    // adjacent differences collapse into one pair by default
-    check("SequenceAlignment(\"aXYb\", \"aZWb\")", //
-        "{a,{XY,ZW},b}");
-    check("SequenceAlignment(\"aXYb\", \"aZWb\", MergeDifferences -> True)", //
-        "{a,{XY,ZW},b}");
-    // ... and stay one pair per position when merging is switched off
-    check("SequenceAlignment(\"aXYb\", \"aZWb\", MergeDifferences -> False)", //
-        "{a,{X,Z},{Y,W},b}");
-  }
-
-  @Test
-  public void testIgnoreCase() {
-    check("NeedlemanWunschSimilarity(\"ABC\", \"abc\")", //
-        "0");
-    check("NeedlemanWunschSimilarity(\"ABC\", \"abc\", IgnoreCase -> True)", //
-        "3");
-  }
-
-  @Test
-  public void testEmptyArgument() {
-    check("SequenceAlignment(\"\", \"abc\")", //
-        "{{,abc}}");
-    check("SequenceAlignment(\"abc\", \"\")", //
-        "{{abc,}}");
-    check("NeedlemanWunschSimilarity(\"\", \"abc\")", //
-        "0");
+        "2.0");
+    check("NeedlemanWunschSimilarity(\"\", \"klm\")", //
+        "3.0");
+    check("Options(NeedlemanWunschSimilarity)", //
+        "{GapPenalty->0,IgnoreCase->False,SimilarityRules->Automatic}");
   }
 
   @Test
   public void testBioSequenceArguments() {
-    check(
-        "NeedlemanWunschSimilarity(BioSequence(\"Peptide\", \"MWA\"), "
-            + "BioSequence(\"Peptide\", \"MWA\"))", //
-        "3");
-    check(
-        "SmithWatermanSimilarity(BioSequence(\"DNA\", \"ACGT\"), "
-            + "BioSequence(\"DNA\", \"ACGT\"))", //
-        "4");
+    check("NeedlemanWunschSimilarity(BioSequence(\"Peptide\", \"MKWA\"), "
+        + "BioSequence(\"Peptide\", \"MRWA\"))", //
+        "2.0");
+    check("SmithWatermanSimilarity(BioSequence(\"DNA\", \"TTACG\"), \"ACG\")", //
+        "3.0");
+    // the parts are strings
+    check("SequenceAlignment(BioSequence(\"DNA\", \"ACGTT\"), BioSequence(\"DNA\", \"AGTT\"))", //
+        "{A,{C,},GTT}");
   }
 
   @Test
-  public void testSimilarityRulesNamedMatrix() {
-    // BLOSUM62 changes the scoring, but the reported value is still the match count
-    check("NeedlemanWunschSimilarity(\"MWA\", \"MYA\", SimilarityRules -> \"BLOSUM62\")", //
-        "2");
-    // spelling of the matrix name is normalised
+  public void testGapsAndCaseInMatrix() {
+    // the score of the letters is 20, and each of the two letters left out costs 4
+    check("NeedlemanWunschSimilarity(\"MWAKL\", \"WAK\", SimilarityRules -> \"BLOSUM62\")", //
+        "12.0");
+    check("SmithWatermanSimilarity(\"MWAKL\", \"WAK\", SimilarityRules -> \"BLOSUM62\")", //
+        "20.0");
+    // a matrix has no scores for letters in lower case
+    check("NeedlemanWunschSimilarity(\"mwa\", \"MYA\", SimilarityRules -> \"BLOSUM62\")", //
+        "-3.0");
+    check("NeedlemanWunschSimilarity(\"mwa\", \"MYA\", SimilarityRules -> \"BLOSUM62\", "
+        + "IgnoreCase -> True)", //
+        "11.0");
+  }
+
+  @Test
+  public void testLetterCounts() {
+    check("LetterCounts(BioSequence(\"DNA\", \"GATTA\"))", //
+        "<|T->2,A->2,G->1|>");
+  }
+
+  @Test
+  @Tag("slow")
+  public void testNamedMatrix() {
+    // M/M 6, K/R 3, W/W 17, A/A 2
+    check("NeedlemanWunschSimilarity(\"MKWA\", \"MRWA\", SimilarityRules -> \"PAM250\")", //
+        "28.0");
+    // a match is 5; the spelling of the name doesn't matter and U is read as T
     check("NeedlemanWunschSimilarity(\"ACGT\", \"ACGT\", SimilarityRules -> \"NUC.4.4\")", //
-        "4");
+        "20.0");
+    check("NeedlemanWunschSimilarity(\"ACGU\", \"ACGT\", SimilarityRules -> \"nuc44\")", //
+        "20.0");
+    check("NeedlemanWunschSimilarity(\"klm\", \"klm\", SimilarityRules -> \"NOSUCHMATRIX\")", //
+        "NeedlemanWunschSimilarity(klm,klm,SimilarityRules->NOSUCHMATRIX)");
   }
 
   @Test
-  public void testSimilarityRulesExplicit() {
-    // an explicit rule list overrides the +1/-1 default; _ matches any element
-    check("NeedlemanWunschSimilarity(\"ab\", \"ax\", SimilarityRules -> {{\"b\", \"x\"} -> 5})", //
+  public void testStopLetterInMatrix() {
+    // the stop of a sequence is "." and that of the matrix is "*": M/M 5, W/W 11, stop/stop 1
+    check("NeedlemanWunschSimilarity(BioSequence(\"Peptide\", \"MW.\"), \"MW*\", "
+        + "SimilarityRules -> \"BLOSUM62\")", //
+        "17.0");
+  }
+
+  @Test
+  public void testDistancesOfSequences() {
+    check("HammingDistance(BioSequence(\"DNA\", \"ACGT\"), BioSequence(\"DNA\", \"AGGA\"))", //
+        "2");
+    check("EditDistance(BioSequence(\"DNA\", \"ACGT\"), BioSequence(\"DNA\", \"AGGTT\"))", //
+        "2");
+    check("DamerauLevenshteinDistance(BioSequence(\"RNA\", \"ACGU\"), \"CAGU\")", //
         "1");
-  }
-
-  @Test
-  public void testUnknownMatrixName() {
-    check("NeedlemanWunschSimilarity(\"abc\", \"abc\", SimilarityRules -> \"NOSUCHMATRIX\")", //
-        "NeedlemanWunschSimilarity(abc,abc,SimilarityRules->NOSUCHMATRIX)");
-  }
-
-  @Test
-  public void testMethodOption() {
-    // SequenceAlignment defaults to a global alignment; "Local" trims the flanks
-    check("SequenceAlignment(\"xxABCxx\", \"yABCy\", Method -> \"Local\")", //
-        "{ABC}");
-  }
-
-  @Test
-  public void testGapPenalty() {
-    check("SmithWatermanSimilarity(\"ACGT\", \"ACGT\", GapPenalty -> 2)", //
-        "4");
-    // a global alignment of different-length sequences must contain a gap, so a large
-    // penalty cannot avoid one: A-GT/AGT still matches three elements
-    check("NeedlemanWunschSimilarity(\"ACGT\", \"AGT\", GapPenalty -> 100)", //
-        "3");
-    // a large gap penalty does suppress the gaps a local alignment is free not to take
-    check("SmithWatermanSimilarity(\"AxxxG\", \"AG\", GapPenalty -> 100)", //
-        "1");
+    check("LongestCommonSubsequence(BioSequence(\"DNA\", \"ACGTAA\"), "
+        + "BioSequence(\"DNA\", \"TCGTAC\"))", //
+        "BioSequence[Type: DNA, Content: CGTA (4 letters)]");
+    check("LongestCommonSequencePositions(BioSequence(\"DNA\", \"ACGTAA\"), "
+        + "BioSequence(\"DNA\", \"TCGTAC\"))", //
+        "{{{2,5}},{{2,5}}}");
   }
 }
