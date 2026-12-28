@@ -3993,7 +3993,8 @@ public class ComputationalGeometryFunctions {
     private static final String[] PROPERTIES = {"Circumradius", "Dual", "EdgeCount",
         "EdgeIndices", "Edges", "FaceCount", "FaceCountRules", "FaceIndices", "Faces", "Image",
         "Name", "NetCoordinates", "NetFaceIndices", "NetFaces", "NetGraph", "NetImage",
-        "SkeletonImage", "StandardName", "VertexCoordinates", "VertexCount", "Volume"};
+        "SkeletonImage", "StandardName", "SurfaceArea", "VertexCoordinates", "VertexCount",
+        "Volume"};
 
     /**
      * The dual of each named solid whose dual is known here, both ways round. The tetrahedron is
@@ -4205,6 +4206,8 @@ public class ComputationalGeometryFunctions {
           return faceIndices(faces);
         case "FaceCountRules":
           return faceCountRules(faces);
+        case "SurfaceArea":
+          return surfaceArea(exact, vertices, faces);
         case "Faces":
           return facesComplex(exact, faces);
         case "Image":
@@ -4788,8 +4791,83 @@ public class ComputationalGeometryFunctions {
           : F.Graphics3D(facesComplex(exactVertices(name), faces));
     }
 
+    /**
+     * The sum of the areas of the faces of the solid with edges of length 1, as for the volume: a
+     * regular polygon by its number of edges, a face of another form from its exact vertices.
+     */
+    private static IExpr surfaceArea(IExpr exact, double[][] vertices, List<int[]> faces) {
+      final EvalEngine engine = EvalEngine.get();
+      final IASTAppendable sum = F.PlusAlloc(faces.size());
+      final int v0 = faces.get(0)[0];
+      final int v1 = faces.get(0)[1];
+      final double edge = distance(vertices[v0], vertices[v1]);
+      for (int[] face : faces) {
+        if (isRegular(vertices, face, edge)) {
+          sum.append(regularPolygonArea(face.length));
+          continue;
+        }
+        if (!exact.isList()) {
+          return F.Missing(S.NotAvailable);
+        }
+        // half of the norm of the sum of the cross products of the triangles at the first vertex
+        final IExpr origin = ((IAST) exact).get(face[0] + 1);
+        final IASTAppendable crosses = F.PlusAlloc(face.length);
+        for (int i = 1; i < face.length - 1; i++) {
+          crosses.append(F.Cross(F.Subtract(((IAST) exact).get(face[i] + 1), origin),
+              F.Subtract(((IAST) exact).get(face[i + 1] + 1), origin)));
+        }
+        final IExpr edgeSquared = F.binaryAST2(S.SquaredEuclideanDistance, ((IAST) exact).get(v0 + 1),
+            ((IAST) exact).get(v1 + 1));
+        sum.append(engine.evaluate(
+            F.Times(F.C1D2, F.FullSimplify(F.Divide(F.Norm(crosses), edgeSquared)))));
+      }
+      return engine.evaluate(sum);
+    }
+
+    private static boolean isRegular(double[][] vertices, int[] face, double edge) {
+      final int n = face.length;
+      // the second diagonals of a regular polygon have the length 2*Cos(Pi/n)
+      final double diagonal = n == 3 ? 1.0 : 2.0 * Math.cos(Math.PI / n);
+      for (int i = 0; i < n; i++) {
+        final double[] v = vertices[face[i]];
+        if (Math.abs(distance(v, vertices[face[(i + 1) % n]]) / edge - 1.0) > 1.0e-9
+            || Math.abs(distance(v, vertices[face[(i + 2) % n]]) / edge - diagonal) > 1.0e-9) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private static double distance(double[] a, double[] b) {
+      double sum = 0.0;
+      for (int i = 0; i < a.length; i++) {
+        sum += (a[i] - b[i]) * (a[i] - b[i]);
+      }
+      return Math.sqrt(sum);
+    }
+
+    /** The area of the regular polygon with <code>n</code> edges of length 1. */
+    private static IExpr regularPolygonArea(int n) {
+      switch (n) {
+        case 4:
+          return F.C1;
+        case 5:
+          return F.Times(F.C1D4, F.Sqrt(F.Plus(F.ZZ(25), F.Times(F.C10, F.Sqrt(F.C5)))));
+        case 10:
+          return F.Times(F.QQ(5, 2), F.Sqrt(F.Plus(F.C5, F.Times(F.C2, F.Sqrt(F.C5)))));
+        default:
+          return F.Times(F.QQ(n, 4), F.Cot(F.Divide(S.Pi, F.ZZ(n))));
+      }
+    }
+
     private static IExpr volume(String name) {
       switch (name) {
+        case "Icosahedron":
+          // 5*(3 + Sqrt(5))/12
+          return F.Times(F.QQ(5, 12), F.Plus(F.C3, F.Sqrt(F.C5)));
+        case "TruncatedIcosahedron":
+          // (125 + 43*Sqrt(5))/4
+          return F.Divide(F.Plus(F.ZZ(125), F.Times(F.ZZ(43), F.Sqrt(F.C5))), F.C4);
         case "Icosidodecahedron":
           // (45 + 17*Sqrt(5))/6
           return F.Divide(F.Plus(F.ZZ(45), F.Times(F.ZZ(17), F.Sqrt(F.C5))), F.C6);

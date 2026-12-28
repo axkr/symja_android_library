@@ -2,8 +2,10 @@ package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.hipparchus.complex.Complex;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.AlgebraUtil;
@@ -98,6 +100,9 @@ public class LimitGruntz {
 
     /** Nesting cap counter for the comparability-coefficient limit in {@link #rewrite}. */
     int rewriteRatioDepth;
+
+    /** The lists <code>{element, w}</code> of mrv elements which {@link #rewrite} works on. */
+    final Set<IExpr> rewriteElements = new HashSet<>();
 
     /**
      * Memoizes {@link #compareGrowth} within one user-level Limit call. The growth comparison of a
@@ -2611,7 +2616,18 @@ public class LimitGruntz {
         }
 
         IExpr remainder = engine.evaluate(F.Subtract(f, F.Times(c, g)));
-        IExpr rewrittenRemainder = rewrite(remainder, mrvSet, g, x, w, engine);
+        final RunState active = RUN.get();
+        final IExpr element = F.list(expr, w);
+        if (!active.rewriteElements.add(element)) {
+          // the remainder of this element contains the element itself: the rewrite never ends
+          return F.NIL;
+        }
+        IExpr rewrittenRemainder;
+        try {
+          rewrittenRemainder = rewrite(remainder, mrvSet, g, x, w, engine);
+        } finally {
+          active.rewriteElements.remove(element);
+        }
         if (rewrittenRemainder.isNIL()) {
           return F.NIL;
         }

@@ -569,6 +569,13 @@ public class RSolve extends AbstractFunctionEvaluator {
         return formatResult(arg2, nVar, affine);
       }
 
+      if (hasBCs && f_n.isZero()) {
+        IExpr quotient = solveHypergeometricTerm(coeffs, head, nVar, boundaryConditions, engine);
+        if (quotient.isPresent()) {
+          return formatResult(arg2, nVar, quotient);
+        }
+      }
+
       IExpr factored = solveLinearFactors(coeffs, f_n, head, nVar, uFunction1Arg,
           boundaryConditions, engine, startC);
       if (factored.isPresent()) {
@@ -979,8 +986,8 @@ public class RSolve extends AbstractFunctionEvaluator {
       if (!a_n.isFree(S.InverseZTransform) || !a_n.isFree(S.ZTransform)) {
         // Maclaurin Series Coefficient Fallback: Z^-1{G(z)} = [x^n] G(1/x)
         IExpr xSC = F.Dummy("xSC");
-        IExpr gValX = engine.evaluate(F.subst(gVal, zDummy, F.Power(xSC, F.CN1)));
-        IExpr sc = engine.evaluate(F.SeriesCoefficient(gValX, F.List(xSC, F.C0, nVar)));
+        IExpr gValX = engine.evalQuiet(F.subst(gVal, zDummy, F.Power(xSC, F.CN1)));
+        IExpr sc = engine.evalQuiet(F.SeriesCoefficient(gValX, F.List(xSC, F.C0, nVar)));
         if (sc.isPresent() && sc.isFree(S.SeriesCoefficient, true)) {
           a_n = sc;
         } else {
@@ -1197,6 +1204,50 @@ public class RSolve extends AbstractFunctionEvaluator {
   @Override
   public void setUp(final ISymbol newSymbol) {
     super.setUp(newSymbol);
+  }
+
+  /**
+   * The solution <code>v*Product(p(k), {k, i, n-1})</code> of <code>a(n+1) == p(n)*a(n)</code> with
+   * the single initial value <code>a(i) == v</code>, for a rational function <code>p</code> which
+   * isn't a polynomial and has no zero or pole at the integers <code>&gt;= i</code>.
+   *
+   * @return {@link F#NIL} for any other recurrence, or if the product has no closed form
+   */
+  private static @AllowNIL IExpr solveHypergeometricTerm(Map<Integer, IExpr> coeffs, IExpr head,
+      IExpr nVar, IAST boundaryConditions, EvalEngine engine) {
+    if (coeffs.size() != 2 || boundaryConditions.argSize() != 1) {
+      return F.NIL;
+    }
+    final int max = Collections.max(coeffs.keySet());
+    final int min = Collections.min(coeffs.keySet());
+    final IExpr condition = boundaryConditions.arg1();
+    if (max - min != 1 || !condition.isEqual() || !condition.first().isAST(head, 2)
+        || !condition.first().first().isInteger() || !condition.second().isFree(head)) {
+      return F.NIL;
+    }
+    final IInteger start = (IInteger) condition.first().first();
+    final IExpr ratio = engine.evaluate(F.Factor(F.Together(F.subst(
+        F.Negate(F.Divide(coeffs.get(min), coeffs.get(max))), nVar,
+        F.Subtract(nVar, F.ZZ(min))))));
+    final IExpr numerator = engine.evaluate(F.Numerator(ratio));
+    final IExpr denominator = engine.evaluate(F.Denominator(ratio));
+    if (denominator.isFree(nVar)
+        || !ratio.isRationalFunctionShape(x -> x.equals(nVar) || x.isRational())) {
+      return F.NIL;
+    }
+    for (IExpr polynomial : new IExpr[] {numerator, denominator}) {
+      final int root = largestIntegerRoot(engine.evaluate(F.Expand(polynomial)), nVar, engine);
+      if (root != Integer.MIN_VALUE && start.isLE(F.ZZ(root))) {
+        return F.NIL;
+      }
+    }
+    final IExpr k = F.Dummy("k");
+    final IExpr product = engine.evalQuiet(
+        F.Product(F.subst(ratio, nVar, k), F.list(k, start, F.Subtract(nVar, F.C1))));
+    if (!product.isFree(x -> x == S.Product || x.equals(k), true) || !product.isSpecialsFree()) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.Times(condition.second(), product));
   }
 
   private IExpr solveFirstOrderLinear(Map<Integer, IExpr> coeffs, IExpr f_n, IExpr nVar,

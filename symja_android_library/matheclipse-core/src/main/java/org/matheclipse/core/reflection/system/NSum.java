@@ -384,7 +384,8 @@ public class NSum extends Sum {
       for (int i = 1; i < sums.size(); i++) {
         IAST part = ast.setAtCopy(1, sums.get(i));
         IExpr value = engine.evalQuiet(part);
-        if (value.isDirectedInfinity() || value.isIndeterminate()) {
+        if (value.isDirectedInfinity() || value.isIndeterminate()
+            || value.isAST(S.NSum) && isNumericSummand(sums.get(i), ast.arg2())) {
           divergent++;
         }
         sums.set(i, value.isNumber() ? value : part);
@@ -1252,5 +1253,11 @@ public class NSum extends Sum {
     newSymbol.setAttributes(Attribute.HOLDALL);
     newSymbol.putMessage(IPatternMatcher.SET, "bdmtd", F.stringx(
         "`1` is not a valid specification of a numerical summation approximation algorithm."));
+  }
+
+  /** Test if the summand has a numeric value for a number in the place of the index. */
+  private static boolean isNumericSummand(IExpr summand, IExpr iterator) {
+    return iterator.isList() && iterator.argSize() > 1
+        && F.subst(summand, iterator.first(), F.C3).isNumericFunction(true);
   }
 }

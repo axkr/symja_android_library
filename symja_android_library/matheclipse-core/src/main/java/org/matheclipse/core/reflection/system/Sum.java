@@ -1175,6 +1175,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (zetaMinusOne.isPresent()) {
         return zetaMinusOne;
       }
+      // the sums of the single terms of Log(1+1/k)-1/k diverge
+      final IExpr logarithmic = LogarithmicSums.infiniteSum(arg1, (ISymbol) ast.arg2().first(),
+          (IInteger) ast.arg2().second(), engine);
+      if (logarithmic.isPresent()) {
+        return logarithmic;
+      }
     }
     // the expansion evaluates the summand with symbolic iterator variables; a sum over numbers
     // evaluates it for each value: a function of j whose definition has a sum over j of its own
@@ -4746,7 +4752,11 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * and <code>a*from+b &gt; 1</code>: it is the double sum of <code>g(k)/m^(a*k+b)</code> over
    * <code>m &gt;= 2</code> and <code>k</code>, and the sum over <code>k</code> is done first. For a
    * polynomial or a number to the power of <code>k</code> as <code>g(k)</code> it is a rational
-   * function of <code>m</code>.
+   * function of <code>m</code>, for <code>1/(k+j)</code> it has logarithms.
+   *
+   * <p>
+   * With logarithms <code>g(k)*Zeta(a*k+b)+h(k)</code> is summed as
+   * <code>g(k)*(Zeta(a*k+b)-1)+(g(k)+h(k))</code> as well.
    *
    * @return {@link F#NIL} if the summand doesn't have this form, the sum diverges or it has no
    *         closed form
@@ -4776,21 +4786,47 @@ public class Sum extends ListFunctions.Table implements SumRules {
     final ISymbol z = F.Dummy("z");
     final IExpr inZ = F.subst(expr, zeta[0], z);
     final IExpr g = engine.evaluate(F.D(inZ, z));
-    if (g.isZero() || !g.isFree(z) || !g.isFree(S.Zeta, true)
-        || !engine.evaluate(F.Together(F.subst(inZ, z, F.C1))).isZero()) {
+    if (g.isZero() || !g.isFree(z) || !g.isFree(S.Zeta, true)) {
       return F.NIL;
     }
+    final IExpr first = engine.evaluate(F.subst(inZ, z, F.C1));
+    final boolean vanishes = engine.evaluate(F.Together(first)).isZero();
     // the terms with m == 2 are the largest: g(k)/2^(a*k) has to fall like a geometric sequence
     final IExpr ratio = engine.evalQuiet(F.Limit(
         F.Together(F.Divide(F.subst(g, k, F.Plus(k, F.C1)), g)), F.Rule(k, F.CInfinity)));
-    if (!ratio.isNumericFunction(true)
-        || !engine.evalTrue(F.Less(F.Abs(ratio), F.Power(F.C2, linear[1])))) {
+    final boolean symbolic = !ratio.isNumericFunction(true);
+    if (symbolic ? !ratio.isFree(k) || !ratio.isSpecialsFree() || ratio.has(S.Limit)
+        : !engine.evalTrue(F.Less(F.Abs(ratio), F.Power(F.C2, linear[1])))) {
       return F.NIL;
     }
     final ISymbol m = F.Dummy("m");
     final IExpr inner = engine.evalQuiet(F.Sum(F.Times(g, F.Power(m, F.Negate(u))),
         F.list(k, from, F.CInfinity)));
-    if (!inner.isFree(x -> x == S.Sum || x == k, true) || !inner.isSpecialsFree()
+    if (!inner.isFree(x -> x == S.Sum || x == k, true) || !inner.isSpecialsFree()) {
+      return F.NIL;
+    }
+    if (LogarithmicSums.hasLogarithm(inner, m)) {
+      if (engine.evaluate(F.Together(F.Subtract(first, g))).isZero()) {
+        // Sum(g(k)*Zeta(a*k+b)): the term with m == 1 belongs to the series, it is the sum of g(k)
+        if (!symbolic && !(engine.evalTrue(F.LessEqual(F.Abs(ratio), F.C1))
+            && engine.evalQuiet(F.Limit(g, F.Rule(k, F.CInfinity))).isZero())) {
+          return F.NIL;
+        }
+        final IExpr all = LogarithmicSums.infiniteSum(inner, m, F.C1, engine);
+        if (all.isPresent()) {
+          return all;
+        }
+      }
+      final IExpr sum = LogarithmicSums.infiniteSum(inner, m, F.C2, engine);
+      if (sum.isNIL() || vanishes) {
+        return sum;
+      }
+      final IExpr firstSum = engine.evalQuiet(F.Sum(first, F.list(k, from, F.CInfinity)));
+      return firstSum.isFree(x -> x == S.Sum || x == k, true) && firstSum.isSpecialsFree()
+          ? engine.evaluate(F.Expand(F.Plus(firstSum, sum)))
+          : F.NIL;
+    }
+    if (symbolic || !vanishes
         || !inner.isRationalFunctionShape(x -> x == m || x.isNumber())) {
       return F.NIL;
     }

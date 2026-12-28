@@ -2282,8 +2282,10 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       } else {
         IExpr conditionalValue = F.ConditionalExpression(value, //
             conditions.isAST1() ? conditions.arg1() : conditions.setAtCopy(0, S.And));
-        SolveUtils.collectConstants(conditionalValue, min, max, minType, maxType, collector,
-            engine);
+        if (!SolveUtils.collectConstants(conditionalValue, min, max, minType, maxType, collector,
+            engine)) {
+          return null;
+        }
       }
       for (int k = 1; k < collector.size(); k++) {
         IExpr candidate = engine.evaluate(collector.get(k));

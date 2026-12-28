@@ -496,8 +496,9 @@ public class SolveUtils {
    * @param upperSymbol {@link S#Less} or {@link S#LessEqual}
    * @param collector
    * @param engine
+   * @return <code>false</code> if the members of a family aren't known to be collected completely
    */
-  public static void collectConstants(IExpr valueExpr, IExpr lower, IExpr upper,
+  public static boolean collectConstants(IExpr valueExpr, IExpr lower, IExpr upper,
       IBuiltInSymbol lowerSymbol, IBuiltInSymbol upperSymbol, IASTAppendable collector,
       EvalEngine engine) {
     if (valueExpr.isConditionalExpression()) {
@@ -531,8 +532,7 @@ public class SolveUtils {
             minK = F.Ceiling(F.Divide(F.Subtract(upper, c0), c1));
             maxK = F.Floor(F.Divide(F.Subtract(lower, c0), c1));
           } else if (c1.isZero()) {
-            collectConstants(c0, lower, upper, lowerSymbol, upperSymbol, collector, engine);
-            return;
+            return collectConstants(c0, lower, upper, lowerSymbol, upperSymbol, collector, engine);
           }
 
           if (minK.isPresent() && maxK.isPresent()) {
@@ -544,19 +544,23 @@ public class SolveUtils {
               for (long k = start; k <= end; k++) {
                 IExpr valK = F.Plus(c0, F.Times(c1, F.ZZ(k)));
                 valueExpr = engine.evaluate(valK);
-                if (engine.evalTrue(F.And(//
+                final IExpr k0 = integersDomainVariable;
+                final IInteger n = F.ZZ(k);
+                if (engine.evalTrue(F.And(F.subst(condition, x -> x.equals(k0) ? n : F.NIL),
                     F.binaryAST2(lowerSymbol, lower, valueExpr),
                     F.binaryAST2(upperSymbol, valueExpr, upper)))) {
                   collector.append(valueExpr);
                 }
               }
+              return true;
             }
           }
+          return false;
         }
-        return;
+        return collectNonlinearFamily(val, condition, integersDomainVariable, lower, upper,
+            lowerSymbol, upperSymbol, collector, engine);
       } else if (engine.evalTrue(condition)) {
-        collectConstants(val, lower, upper, lowerSymbol, upperSymbol, collector, engine);
-        return;
+        return collectConstants(val, lower, upper, lowerSymbol, upperSymbol, collector, engine);
       }
     }
 
@@ -564,6 +568,203 @@ public class SolveUtils {
         F.binaryAST2(lowerSymbol, lower, valueExpr),
         F.binaryAST2(upperSymbol, valueExpr, upper)))) {
       collector.append(valueExpr);
+    }
+    return true;
+  }
+
+  /** The largest number of integers which are tested for the members of a family. */
+  private static final int MAX_FAMILY_CANDIDATES = 10000;
+
+  /**
+   * Collect the members of a family between two numbers which isn't linear in its integer parameter
+   * <code>k</code>, like the solutions <code>Sqrt(Pi/4+Pi*k)</code> of <code>Tan(x^2)==1</code>: a
+   * polynomial in <code>k</code>, <code>a+b*(c+d*k)^r</code> with a rational <code>r</code>,
+   * <code>a+b*Log(c+d*k)</code> or <code>a+b*g^(c+d*k)</code> with a positive number <code>g</code>.
+   *
+   * @return <code>false</code> if the family has another form or too many members
+   */
+  private static boolean collectNonlinearFamily(IExpr value, IExpr condition, IExpr k, IExpr lower,
+      IExpr upper, IBuiltInSymbol lowerSymbol, IBuiltInSymbol upperSymbol, IASTAppendable collector,
+      EvalEngine engine) {
+    final double low = realValue(lower);
+    final double high = realValue(upper);
+    final double[] range = Double.isFinite(low) && Double.isFinite(high)
+        ? parameterRange(value, k, low, high, engine)
+        : null;
+    if (range == null || !(range[1] - range[0] <= MAX_FAMILY_CANDIDATES)) {
+      return false;
+    }
+    final long last = (long) Math.ceil(range[1]);
+    for (long i = (long) Math.floor(range[0]); i <= last; i++) {
+      engine.checkTimeLimit();
+      final IInteger n = F.ZZ(i);
+      IExpr member = engine.evalQuiet(F.subst(value, x -> x.equals(k) ? n : F.NIL));
+      final double d = realValue(member);
+      if (Double.isNaN(d) || d < low - 1.0 || d > high + 1.0) {
+        // not a real number or 1/0
+        continue;
+      }
+      if (!member.isRealResult()) {
+        member = withRootsOfMinusOne(member, engine);
+      }
+      final IExpr inRange =
+          engine.evaluate(F.And(F.subst(condition, x -> x.equals(k) ? n : F.NIL),
+              F.binaryAST2(lowerSymbol, lower, member), F.binaryAST2(upperSymbol, member, upper)));
+      if (inRange.isTrue()) {
+        if (!collector.contains(member)) {
+          collector.append(member);
+        }
+      } else if (!inRange.isFalse()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Combine the roots of negative factors in a product, which can be real:
+   * <code>(-1)^(2/3)*(-Pi)^(1/3)</code> is <code>-Pi^(1/3)</code>.
+   */
+  private static IExpr withRootsOfMinusOne(IExpr value, EvalEngine engine) {
+    final IExpr products = value.replaceAll(x -> {
+      if (!x.isTimes()) {
+        return F.NIL;
+      }
+      final IASTAppendable product = F.TimesAlloc(x.size());
+      IExpr exponent = F.C0;
+      int roots = 0;
+      for (IExpr factor : (IAST) x) {
+        if (factor.isPower() && factor.exponent().isFraction()
+            && factor.base().isNegativeResult()) {
+          exponent = exponent.plus(factor.exponent());
+          product.append(F.Power(F.Negate(factor.base()), factor.exponent()));
+          roots++;
+        } else {
+          product.append(factor);
+        }
+      }
+      if (roots < 2 || !exponent.isInteger()) {
+        return F.NIL;
+      }
+      product.append(F.Power(F.CN1, exponent));
+      return product;
+    });
+    return products.isPresent() ? engine.evaluate(products) : value;
+  }
+
+  /** The value of a real number, or <code>NaN</code>. */
+  private static double realValue(IExpr expr) {
+    if (!expr.isNumericFunction(true)) {
+      return Double.NaN;
+    }
+    try {
+      final org.hipparchus.complex.Complex z = expr.evalfc();
+      return z != null && Math.abs(z.getImaginary()) <= 1.0e-10 * Math.max(1.0, z.norm())
+          ? z.getReal()
+          : Double.NaN;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return Double.NaN;
+    }
+  }
+
+  /**
+   * An interval of the parameter <code>k</code> outside of which no value of the family lies
+   * between <code>low</code> and <code>high</code>.
+   *
+   * @return <code>null</code> if there is no finite one or it isn't known
+   */
+  private static double[] parameterRange(IExpr value, IExpr k, double low, double high,
+      EvalEngine engine) {
+    final double largest = Math.max(Math.abs(low), Math.abs(high));
+    if (value.isPolynomial(k)) {
+      // the bound of Cauchy for the roots of p(k)-x
+      final IExpr list = engine.evaluate(F.CoefficientList(value, k));
+      if (!list.isList() || list.argSize() < 2) {
+        return null;
+      }
+      final double leading = realValue(list.last());
+      double sum = largest;
+      for (int i = 1; i < list.argSize(); i++) {
+        sum = Math.max(sum, Math.abs(realValue(((IAST) list).get(i))) + (i == 1 ? largest : 0.0));
+      }
+      final double bound = 1.0 + sum / Math.abs(leading);
+      return Double.isFinite(bound) ? new double[] {-bound, bound} : null;
+    }
+    final IExpr[] power = new IExpr[] {F.NIL};
+    value.isFree(x -> {
+      if (power[0].isNIL() && x.isLog() && !x.isFree(k) && x.first().linear(k) != null) {
+        power[0] = x;
+      }
+      if (power[0].isNIL() && x.isPower() && !x.isFree(k)
+          && (x.exponent().isRational() ? x.base().linear(k) != null
+              : x.base().isPositiveResult() && x.exponent().linear(k) != null)) {
+        power[0] = x;
+      }
+      return false;
+    }, false);
+    if (power[0].isNIL()) {
+      return null;
+    }
+    final ISymbol w = F.Dummy("w");
+    final IExpr inW = F.subst(value, power[0], w);
+    final IExpr[] outer = inW.isFree(k) ? engine.evaluate(F.Expand(inW)).linear(w) : null;
+    if (outer == null) {
+      return null;
+    }
+    if (power[0].isLog()) {
+      // Abs(c+d*k) <= E^((x-a)/b)
+      final IExpr[] linear = power[0].first().linear(k);
+      final double a = realValue(engine.evaluate(outer[0]));
+      final double b = realValue(engine.evaluate(outer[1]));
+      final double c = realValue(engine.evaluate(linear[0]));
+      final double d = realValue(engine.evaluate(linear[1]));
+      final double bound = Math.exp(Math.max((low - a) / b, (high - a) / b)) * (1.0 + 1.0e-9)
+          / Math.abs(d) + 1.0;
+      return Double.isFinite(bound) && Double.isFinite(c / d)
+          ? new double[] {-c / d - bound, -c / d + bound}
+          : null;
+    }
+    final boolean exponential = !power[0].exponent().isRational();
+    final IExpr[] inner = (exponential ? power[0].exponent() : power[0].base()).linear(k);
+    final double exponent = exponential ? -1.0 : realValue(power[0].exponent());
+    try {
+      final org.hipparchus.complex.Complex a = engine.evaluate(outer[0]).evalfc();
+      final double b = engine.evaluate(outer[1]).evalfc().norm();
+      final org.hipparchus.complex.Complex center =
+          engine.evaluate(F.Negate(F.Divide(inner[0], inner[1]))).evalfc();
+      final double d = engine.evaluate(inner[1]).evalfc().norm();
+      // Abs(x-a) for low <= x <= high
+      final double nearest = Math.max(low, Math.min(high, a.getReal()));
+      final double distance = exponent < 0.0 ? a.subtract(nearest).norm()
+          : Math.max(a.subtract(low).norm(), a.subtract(high).norm());
+      if (exponent < 0.0 && !(distance > 1.0e-10)) {
+        // infinitely many values (c+d*k)^r tend to 0
+        return null;
+      }
+      if (exponential) {
+        // Log(g)*(c+d*k) == Log(Abs(x-a)/Abs(b)) for a real c+d*k
+        final double log = Math.log(realValue(power[0].base()));
+        final double farthest = Math.max(a.subtract(low).norm(), a.subtract(high).norm());
+        final double k1 = Math.log(distance / b) / log / d;
+        final double k2 = Math.log(farthest / b) / log / d;
+        final double sign = realValue(engine.evaluate(inner[1])) < 0.0 ? -1.0 : 1.0;
+        final double c = center.getReal();
+        return Double.isFinite(sign * k1 + c) && Double.isFinite(sign * k2 + c)
+            && !Double.isNaN(realValue(engine.evaluate(inner[1])))
+                ? new double[] {Math.min(sign * k1, sign * k2) + c - 1.0,
+                    Math.max(sign * k1, sign * k2) + c + 1.0}
+                : null;
+      }
+      // Abs(c+d*k) <= (Abs(x-a)/Abs(b))^(1/r)
+      final double bound =
+          (Math.pow(distance / b, 1.0 / exponent) * (1.0 + 1.0e-9) + 1.0e-9) / d;
+      return Double.isFinite(bound) && Double.isFinite(center.getReal())
+          ? new double[] {center.getReal() - bound, center.getReal() + bound}
+          : null;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return null;
     }
   }
 

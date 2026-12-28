@@ -200,8 +200,8 @@ public class NestedSeriesAndSumTermsTest extends ExprEvaluatorTestCase {
     check("Check(Sum(1/k+h(k), {k,1,Infinity}), failed)", //
         "Sum(1/k+h(k),{k,1,Infinity})");
     // the logarithm cancels the divergence of 1/k
-    check("Check(Head(Sum(1/k-Log(1+1/k), {k,1,Infinity})), failed)", //
-        "Sum");
+    check("Check(Sum(1/k-Log(1+1/k), {k,1,Infinity}), failed)", //
+        "EulerGamma");
   }
 
   @Test

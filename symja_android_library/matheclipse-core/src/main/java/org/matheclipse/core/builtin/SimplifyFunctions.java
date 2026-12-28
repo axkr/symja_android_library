@@ -569,6 +569,25 @@ public class SimplifyFunctions {
             temp = SimplifyUtil.simplifyStep(simplified, simplified, complexityFunction,
                 complexityFunction.apply(simplified), true, true, false, engine);
           }
+          // CatalanNumber(n) == Binomial(2*n,n)/(n+1), whose quotients cancel
+          final IExpr binomials = arg1.replaceAll(x -> x.isAST(S.CatalanNumber, 2)
+              && !x.first().isNumericFunction(true)
+                  ? F.Divide(F.Binomial(F.Times(F.C2, x.first()), x.first()),
+                      F.Plus(F.C1, x.first()))
+                  : F.NIL);
+          if (binomials.isPresent()) {
+            final IExpr start = engine.evaluate(binomials);
+            final IExpr shorter = SimplifyUtil.simplifyStep(start, start, complexityFunction,
+                complexityFunction.apply(start), true, true, false, engine).orElse(start);
+            // a rational function like 4-6/(2+n) for CatalanNumber(n+1)/CatalanNumber(n) may be a
+            // little longer, but not for a complexity function of the user
+            final long margin = complexityFunctionHead.isNIL() && shorter
+                .isRationalFunctionShape(x -> x.isNumber() || x.isVariable()) ? 4L : 0L;
+            if (complexityFunction.apply(shorter) < margin
+                + complexityFunction.apply(temp.orElse(defaultResult))) {
+              temp = shorter;
+            }
+          }
         }
 
         IExpr currentResult = temp.isPresent() ? temp : defaultResult;

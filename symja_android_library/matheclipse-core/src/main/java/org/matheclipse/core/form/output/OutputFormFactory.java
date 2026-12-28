@@ -3409,6 +3409,15 @@ public class OutputFormFactory {
       plusArg = pow;
     } else {
       if (pow.isOne()) {
+        if (coefficient.isPlus()) {
+          // -b+c after a/x is printed as a/x-b+c
+          final int column = fColumnCounter;
+          final StringBuilder sum = new StringBuilder();
+          convertPlusArgument(sum, coefficient, NO_PLUS_CALL);
+          fColumnCounter = column;
+          convertPlusArgument(buf, coefficient, sum.charAt(0) == '-' ? NO_PLUS_CALL : call);
+          return PLUS_CALL;
+        }
         plusArg = coefficient;
       } else {
         IASTAppendable times;

@@ -3373,6 +3373,9 @@ public class SeriesFunctions {
         }
 
         if (isInfinity && !leadingTermMode) {
+          if (x0.isInfinity()) {
+            currentExpr = binomialsAsGamma(currentExpr, x, engine);
+          }
           currentExpr = shiftGammaArguments(currentExpr, x, engine);
           if (currentExpr.isFree(x)) {
             continue;
@@ -3759,6 +3762,57 @@ public class SeriesFunctions {
     }
 
     /**
+     * Rewrite <code>CatalanNumber(u)</code>, and <code>Binomial(u,v)</code>,
+     * <code>Pochhammer(u,v)</code> and <code>FactorialPower(u,v)</code> whose <code>v</code>
+     * depends on <code>x</code> or is a fraction, with <code>Gamma</code> functions, if all their arguments grow
+     * with <code>x</code> or are free of it. The asymptotic series of <code>Gamma</code> is known.
+     */
+    private static @AllowNIL IExpr binomialsAsGamma(IExpr expr, IExpr x, EvalEngine engine) {
+      final IExpr result = expr.replaceAll(e -> {
+        if (e.isFree(x)) {
+          return F.NIL;
+        }
+        final IExpr numerator;
+        final IExpr[] denominators;
+        if (e.isAST(S.CatalanNumber, 2)) {
+          final IExpr u = e.first();
+          numerator = F.Plus(F.C1, F.Times(F.C2, u));
+          denominators = new IExpr[] {F.Plus(F.C1, u), F.Plus(F.C2, u)};
+        } else if (e.isAST2() && (!e.second().isFree(x) || e.second().isFraction())
+            && (e.isAST(S.Binomial) || e.isAST(S.Pochhammer) || e.isAST(S.FactorialPower))) {
+          final IExpr u = e.first();
+          final IExpr v = e.second();
+          if (e.isAST(S.Pochhammer)) {
+            numerator = F.Plus(u, v);
+            denominators = new IExpr[] {u};
+          } else {
+            numerator = F.Plus(F.C1, u);
+            final IExpr difference = F.Plus(F.C1, u, F.Negate(v));
+            denominators = e.isAST(S.Binomial) ? new IExpr[] {F.Plus(F.C1, v), difference}
+                : new IExpr[] {difference};
+          }
+        } else {
+          return F.NIL;
+        }
+        final IExpr upper = engine.evaluate(F.Expand(numerator));
+        if (linearArgument(upper, x) == null) {
+          return F.NIL;
+        }
+        final IASTAppendable product = F.TimesAlloc(denominators.length + 1);
+        product.append(F.Gamma(upper));
+        for (IExpr denominator : denominators) {
+          final IExpr lower = engine.evaluate(F.Expand(denominator));
+          if (lower.isFree(x) ? !lower.isPositiveResult() : linearArgument(lower, x) == null) {
+            return F.NIL;
+          }
+          product.append(F.Power(F.Gamma(lower), F.CN1));
+        }
+        return product;
+      });
+      return result.isPresent() ? engine.evaluate(result) : expr;
+    }
+
+    /**
      * Rewrite <code>Gamma(x+k)</code> for an integer <code>k</code> as a rational function of
      * <code>x</code> times <code>Gamma(x)</code>, so that quotients like
      * <code>Gamma(x+1)/Gamma(x)</code> cancel before they are expanded at infinity.
@@ -3995,7 +4049,8 @@ public class SeriesFunctions {
     /**
      * <code>Gamma</code>, <code>LogGamma</code>, <code>Factorial</code>, <code>PolyGamma</code> or
      * <code>HarmonicNumber</code> of a polynomial in <code>x</code> of a positive degree, which
-     * grows beyond all bounds at infinity.
+     * grows beyond all bounds at infinity, or <code>Gamma</code>, <code>Factorial</code> of a
+     * rational function like <code>x+1/x</code> which does the same.
      */
     private static boolean isGammaAtInfinity(IExpr y, IExpr x) {
       if (!y.isAST() || y.isFree(x)) {
@@ -4007,28 +4062,56 @@ public class SeriesFunctions {
         return false;
       }
       IExpr arg = ((IAST) y).last();
-      return !arg.isFree(x) && arg.isPolynomial(F.list(x));
-    }
-
-    /** The argument <code>x+a</code> of a function as the rational shift <code>a</code>. */
-    private static IRational rationalShift(IExpr arg, IExpr x, EvalEngine engine) {
-      IExpr shift = engine.evaluate(F.Subtract(arg, x));
-      return shift.isRational() ? (IRational) shift : null;
+      if (arg.isFree(x)) {
+        return false;
+      }
+      return arg.isPolynomial(F.list(x)) || (head == S.Gamma || head == S.Factorial)
+          && y.argSize() == 1 && arg.isRationalFunctionShape(z -> z.equals(x) || z.isRational())
+          && EvalEngine.get().evalQuiet(F.Limit(arg, F.Rule(x, F.CInfinity)))
+              .isDirectedInfinity();
     }
 
     /**
-     * The asymptotic expansion of <code>LogGamma(x+a)</code> at infinity with the terms up to
-     * <code>(1/x)^terms</code>:
-     * <code>(x+a-1/2)*Log(x) - x + Log(2*Pi)/2 + Sum(c(k)/x^k, {k, 1, terms})</code> with the
-     * coefficients of {@link #stirlingCoefficient}.
+     * The argument <code>c*x+a</code> of a function with a positive rational <code>c</code> and a
+     * rational <code>a</code> as <code>{a, c}</code>, or <code>null</code>.
      */
-    private static IExpr logGammaExpansion(IRational a, IExpr x, int terms) {
+    private static IRational[] linearArgument(IExpr arg, IExpr x) {
+      final IExpr[] linear = arg.linear(x);
+      return linear != null && linear[0].isRational() && linear[1].isRational()
+          && linear[1].isPositive()
+              ? new IRational[] {(IRational) linear[0], (IRational) linear[1]}
+              : null;
+    }
+
+    /**
+     * The asymptotic expansion of <code>LogGamma(y+a)</code> for <code>y == c*x</code> at infinity
+     * with the terms up to <code>(1/x)^terms</code>:
+     * <code>(y+a-1/2)*(Log(c)+Log(x)) - y + Log(2*Pi)/2 + Sum(c(k)/y^k, {k, 1, terms})</code> with
+     * the coefficients of {@link #stirlingCoefficient}.
+     *
+     * @param linear the rational numbers <code>{a, c}</code>
+     */
+    private static IExpr logGammaExpansion(IRational[] linear, IExpr x, int terms) {
+      final IRational a = linear[0];
+      final IRational c = linear[1];
+      final IExpr y = c.isOne() ? x : F.Times(c, x);
       IASTAppendable sum = F.PlusAlloc(terms + 3);
-      sum.append(F.Times(F.Plus(x, a, F.CN1D2), F.Log(x)));
-      sum.append(F.Negate(x));
+      sum.append(
+          F.Times(F.Plus(y, a, F.CN1D2), c.isOne() ? F.Log(x) : F.Plus(logOfPrimes(c), F.Log(x))));
+      sum.append(F.Negate(y));
       sum.append(F.Times(F.C1D2, F.Log(F.Times(F.C2, S.Pi))));
       for (int k = 1; k <= terms; k++) {
-        sum.append(F.Times(stirlingCoefficient(a, k), F.Power(x, F.ZZ(-k))));
+        sum.append(F.Times(stirlingCoefficient(a, k), F.Power(y, F.ZZ(-k))));
+      }
+      return sum;
+    }
+
+    /** The logarithm of a positive rational number as a sum of logarithms of primes. */
+    private static IExpr logOfPrimes(IRational c) {
+      final IAST factors = c.factorInteger();
+      final IASTAppendable sum = F.PlusAlloc(factors.argSize());
+      for (IExpr factor : factors) {
+        sum.append(F.Times(factor.second(), F.Log(factor.first())));
       }
       return sum;
     }
@@ -4037,9 +4120,9 @@ public class SeriesFunctions {
     private static final int MAX_STIRLING_ORDER = 200;
 
     /**
-     * Replace <code>LogGamma(x+a)</code> for a rational <code>a</code> by its asymptotic expansion,
-     * so that a sum like <code>LogGamma(x) - (x-1/2)*Log(x) + x</code> cancels before it is
-     * expanded.
+     * Replace <code>LogGamma(c*x+a)</code> for rational <code>a</code> and <code>c &gt; 0</code> by
+     * its asymptotic expansion, so that a sum like <code>LogGamma(x) - (x-1/2)*Log(x) + x</code>
+     * cancels before it is expanded.
      *
      * @return <code>expr</code> if there is no such <code>LogGamma</code>
      */
@@ -4049,9 +4132,9 @@ public class SeriesFunctions {
       }
       IExpr replaced = expr.replaceAll(y -> {
         if (y.isAST(S.LogGamma, 2)) {
-          IRational a = rationalShift(y.first(), x, engine);
-          if (a != null) {
-            return logGammaExpansion(a, x, n + 2);
+          final IRational[] linear = linearArgument(y.first(), x);
+          if (linear != null) {
+            return logGammaExpansion(linear, x, n + 2);
           }
         }
         return F.NIL;
@@ -4060,8 +4143,9 @@ public class SeriesFunctions {
     }
 
     /**
-     * The asymptotic series of a product of powers of <code>Gamma(x+a)</code> or
-     * <code>Factorial(x+a)</code> (<code>a</code> rational), <code>E^u</code> and
+     * The asymptotic series of a product of powers of <code>Gamma(c*x+a)</code> or
+     * <code>Factorial(c*x+a)</code> (<code>a, c</code> rational, <code>c &gt; 0</code>),
+     * <code>E^u</code> and
      * <code>x^p</code>, like the quotient <code>Gamma(x)/(E^(-x)*x^(x-1/2))</code> of
      * <code>Gamma</code> and its Stirling approximation. The logarithms of these factors are added
      * up with the asymptotic expansion of <code>LogGamma</code>, which cancels the terms that grow
@@ -4071,7 +4155,8 @@ public class SeriesFunctions {
      * @return {@link F#NIL} if <code>expr</code> has no such factor
      */
     private static @AllowNIL IExpr stirlingProductSeries(IExpr expr, IExpr x, int n, EvalEngine engine) {
-      if (n < 0 || n > MAX_STIRLING_ORDER || !(expr.isTimes() || expr.isPower())) {
+      if (n < 0 || n > MAX_STIRLING_ORDER || !(expr.isTimes() || expr.isPower()
+          || expr.isAST(S.Gamma, 2) || expr.isAST(S.Factorial, 2))) {
         return F.NIL;
       }
       IAST factors = expr.isTimes() ? (IAST) expr : F.Times(expr);
@@ -4080,6 +4165,14 @@ public class SeriesFunctions {
       IASTAppendable exponent = F.PlusAlloc(factors.argSize());
       IASTAppendable rest = F.TimesAlloc(factors.argSize());
       boolean gamma = false;
+      // Log(4) has to cancel the 2*Log(2) of the scaled argument in Gamma(2*x)
+      final boolean scaled = !expr.isFree(y -> {
+        if (!y.isAST(S.Gamma, 2) && !y.isAST(S.Factorial, 2)) {
+          return false;
+        }
+        final IRational[] linear = linearArgument(y.first(), x);
+        return linear != null && !linear[1].isOne();
+      }, true);
       for (IExpr factor : factors) {
         if (factor.isFree(x)) {
           rest.append(factor);
@@ -4088,12 +4181,12 @@ public class SeriesFunctions {
         IExpr base = factor.isPower() ? factor.base() : factor;
         IExpr e = factor.isPower() ? factor.exponent() : F.C1;
         if ((base.isAST(S.Gamma, 2) || base.isAST(S.Factorial, 2)) && e.isRational()) {
-          IRational a = rationalShift(base.first(), x, engine);
-          if (a != null) {
+          final IRational[] linear = linearArgument(base.first(), x);
+          if (linear != null) {
             if (base.isAST(S.Factorial, 2)) {
-              a = a.add(F.C1);
+              linear[0] = linear[0].add(F.C1);
             }
-            exponent.append(F.Times(e, logGammaExpansion(a, x, terms)));
+            exponent.append(F.Times(e, logGammaExpansion(linear, x, terms)));
             gamma = true;
             continue;
           }
@@ -4103,7 +4196,13 @@ public class SeriesFunctions {
         } else if (base.equals(x)) {
           exponent.append(F.Times(e, F.Log(x)));
         } else if (base.isFree(x) && base.isPositiveResult()) {
-          exponent.append(F.Times(e, F.Log(base)));
+          IExpr logarithm = F.Log(base);
+          if (scaled) {
+            logarithm = engine.evaluate(F.PowerExpand(logarithm));
+            logarithm = F.subst(logarithm, y -> y.isLog() && y.first().isRational()
+                && y.first().isPositive() ? logOfPrimes((IRational) y.first()) : F.NIL);
+          }
+          exponent.append(F.Times(e, logarithm));
         } else {
           rest.append(factor);
         }
@@ -4120,6 +4219,7 @@ public class SeriesFunctions {
       IASTAppendable vanishing = F.PlusAlloc(summands.argSize());
       IASTAppendable logPower = F.PlusAlloc(2);
       IASTAppendable growing = F.PlusAlloc(summands.argSize());
+      IASTAppendable constants = F.PlusAlloc(4);
       for (IExpr term : summands) {
         if (term.isFree(x)) {
           // c + k*logX
@@ -4128,7 +4228,12 @@ public class SeriesFunctions {
             return F.NIL;
           }
           logPower.append(k);
-          growing.append(engine.evaluate(F.subst(term, logX, F.C0)));
+          final IExpr constant = engine.evaluate(F.subst(term, logX, F.C0));
+          if (scaled) {
+            constants.append(constant);
+          } else {
+            growing.append(constant);
+          }
         } else if (term.isFree(logX) && isVanishingMonomial(term, x)) {
           vanishing.append(term);
         } else {
@@ -4136,6 +4241,9 @@ public class SeriesFunctions {
         }
       }
       IExpr p = engine.evaluate(logPower.oneIdentity0());
+      if (scaled) {
+        rest.append(engine.evaluate(F.PowerExpand(F.Exp(constants.oneIdentity0()))));
+      }
       IExpr inner = engine.evaluate(
           F.Times(rest.oneIdentity1(), F.Power(x, p), F.Exp(vanishing.oneIdentity0())));
       IExpr series = engine.evaluate(F.Series(inner, F.list(x, F.CInfinity, F.ZZ(n))));

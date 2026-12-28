@@ -2016,7 +2016,7 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
         + "Length(PolyhedronData(\"Octahedron\", \"NetFaceIndices\"))}", //
         "{True,8}");
     check("PolyhedronData(\"Properties\")", //
-        "{Circumradius,Dual,EdgeCount,EdgeIndices,Edges,FaceCount,FaceCountRules,FaceIndices,Faces,Image,Name,SkeletonImage,StandardName,VertexCoordinates,VertexCount,Volume}");
+        "{Circumradius,Dual,EdgeCount,EdgeIndices,Edges,FaceCount,FaceCountRules,FaceIndices,Faces,Image,Name,SkeletonImage,StandardName,SurfaceArea,VertexCoordinates,VertexCount,Volume}");
     // the edges are vertex index pairs, as many as EdgeCount, each joining two vertices of a face
     check("{Length(PolyhedronData(\"TruncatedIcosahedron\", \"Edges\")), "
         + "PolyhedronData(\"TruncatedIcosahedron\", \"EdgeCount\"), "
@@ -2196,7 +2196,7 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
     check("EntityValue(Entity(\"Polyhedron\", \"Icosahedron\"), {\"VertexCount\",\"EdgeCount\"})", //
         "{12,30}");
     check("EntityValue(\"Polyhedron\", \"Properties\")", //
-        "{Circumradius,Dual,EdgeCount,EdgeIndices,Edges,FaceCount,FaceCountRules,FaceIndices,Faces,Image,Name,SkeletonImage,StandardName,VertexCoordinates,VertexCount,Volume}");
+        "{Circumradius,Dual,EdgeCount,EdgeIndices,Edges,FaceCount,FaceCountRules,FaceIndices,Faces,Image,Name,SkeletonImage,StandardName,SurfaceArea,VertexCoordinates,VertexCount,Volume}");
     // the edges are vertex index pairs, as many as EdgeCount, each joining two vertices of a face
     check("{Length(PolyhedronData(\"TruncatedIcosahedron\", \"Edges\")), "
         + "PolyhedronData(\"TruncatedIcosahedron\", \"EdgeCount\"), "
