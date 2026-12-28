@@ -58,6 +58,12 @@ public final class TimeLimits {
    */
   private static final long WATCHDOG_GRACE_MILLIS = 20L;
 
+  /** The watchdog looks again after this time if the thread initializes a class. */
+  private static final long CLASS_INITIALIZATION_RETRY_MILLIS = 2L;
+
+  /** How long after a deadline the initialization of a class may put the interrupt off. */
+  private static final long MAX_CLASS_INITIALIZATION_MILLIS = 2_000L;
+
   private TimeLimits() {}
 
   /** The watchdog thread, started on the first limit which needs it. */
@@ -103,7 +109,7 @@ public final class TimeLimits {
     final int conditionDepth;
     final long precision;
     final int significantFigures;
-    private ScheduledFuture<?> watchdog;
+    private volatile ScheduledFuture<?> watchdog;
     /** Guarded by <code>this</code>: the frame has ended, its watchdog must not interrupt. */
     private boolean closed;
     /** Guarded by <code>this</code>: the watchdog has interrupted the thread for this frame. */
@@ -171,10 +177,12 @@ public final class TimeLimits {
     frame.spendable = spendable;
     try {
       T result = work.get();
-      if (frame.ownsInterrupt() && Thread.currentThread().isInterrupted()) {
+      if (frame.ownsInterrupt()) {
         final long now = EvalEngine.deadlineClockMillis();
         if (now >= frame.deadline && !frame.isEnclosingPassed(now)) {
-          // the work was cut short and returned anyway, as an interrupted Pause does
+          // the work was cut short and returned anyway, as an interrupted Pause does. The flag of
+          // the thread says nothing: a blocking call which is interrupted clears it, and what
+          // takes its exception for "no value" returns a wrong result.
           return timeout(engine, frame, onTimeout);
         }
       }
@@ -292,16 +300,49 @@ public final class TimeLimits {
     if ((enclosing <= 0 || deadline < enclosing) && deadline < NO_DEADLINE
         && !Config.TIMECONSTRAINED_NO_THREAD && !Config.JAS_NO_THREADS) {
       // an enclosing limit which runs out earlier has a watchdog of its own
-      frame.watchdog = Watchdog.SCHEDULER.schedule(() -> {
-        synchronized (frame) {
-          if (!frame.closed && !frame.spent) {
-            frame.fired = true;
-            frame.thread.interrupt();
-          }
-        }
-      }, deadline - now + WATCHDOG_GRACE_MILLIS, TimeUnit.MILLISECONDS);
+      frame.watchdog = Watchdog.SCHEDULER.schedule(() -> interrupt(frame),
+          deadline - now + WATCHDOG_GRACE_MILLIS, TimeUnit.MILLISECONDS);
     }
     return frame;
+  }
+
+  /**
+   * Interrupt the thread of <code>frame</code>, whose time is up. While the thread initializes a
+   * class this is put off: a class whose static initializer fails can't be used any more until the
+   * JVM ends.
+   */
+  private static void interrupt(Frame frame) {
+    final boolean putOff =
+        EvalEngine.deadlineClockMillis() < frame.deadline + MAX_CLASS_INITIALIZATION_MILLIS
+            && isInitializingClass(frame.thread.getStackTrace());
+    synchronized (frame) {
+      if (frame.closed || frame.spent) {
+        return;
+      }
+      if (putOff) {
+        frame.watchdog = Watchdog.SCHEDULER.schedule(() -> interrupt(frame),
+            CLASS_INITIALIZATION_RETRY_MILLIS, TimeUnit.MILLISECONDS);
+        return;
+      }
+      frame.fired = true;
+      frame.thread.interrupt();
+    }
+  }
+
+  /**
+   * Whether the work under the innermost time limit is inside of a static initializer. One which
+   * itself has begun the limited work doesn't count: that work has to be stopped.
+   */
+  static boolean isInitializingClass(StackTraceElement[] stackTrace) {
+    for (StackTraceElement element : stackTrace) {
+      if (element.getClassName().equals(TimeLimits.class.getName())) {
+        return false;
+      }
+      if (element.getMethodName().equals("<clinit>")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static long earliest(long deadline, long enclosing) {

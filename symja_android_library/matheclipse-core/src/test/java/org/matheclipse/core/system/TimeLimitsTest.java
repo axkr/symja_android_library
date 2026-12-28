@@ -68,6 +68,51 @@ public class TimeLimitsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSwallowedInterrupt() {
+    // the interrupted wait clears the flag of the thread, and the work returns a wrong value
+    String result = TimeLimits.call(EvalEngine.get(), () -> {
+      try {
+        new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+      } catch (InterruptedException iex) {
+        return "cut short";
+      }
+      return "not stopped";
+    }, 50L, () -> "timeout");
+    assertEquals("timeout", result);
+    assertFalse(Thread.currentThread().isInterrupted());
+  }
+
+  /** A class whose static initializer fails if the thread is interrupted. */
+  private static class SlowInitializer {
+    static final int VALUE = value();
+
+    private static int value() {
+      try {
+        Thread.sleep(200);
+      } catch (InterruptedException iex) {
+        throw new IllegalStateException(iex);
+      }
+      return 42;
+    }
+  }
+
+  @Test
+  public void testClassInitializationIsNotInterrupted() {
+    String result = TimeLimits.call(EvalEngine.get(), () -> {
+      int value = SlowInitializer.VALUE;
+      try {
+        new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+      } catch (InterruptedException iex) {
+        return "cut short " + value;
+      }
+      return "not stopped " + value;
+    }, 50L, () -> "timeout");
+    // the limit stops the work after the initialization, and the class can be used
+    assertEquals("timeout", result);
+    assertEquals(42, SlowInitializer.VALUE);
+  }
+
+  @Test
   public void testTimeRemaining() {
     check("TimeConstrained(TimeConstrained(TimeRemaining(), 0.5), 5) <= 0.5", //
         "True");

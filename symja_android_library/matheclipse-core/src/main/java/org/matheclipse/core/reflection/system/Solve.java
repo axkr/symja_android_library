@@ -3529,7 +3529,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
                 subSolutionSet.add(solution);
               } else {
                 if (replaceAll.isPlusTimesPower() && //
-                    S.PossibleZeroQ.ofQ(engine, replaceAll)) {
+                    !CompareUtil.isNonzero((IAST) replaceAll, engine)) {
                   subSolutionSet.add(solution);
                 } else if (!solution.isFree(S.ConditionalExpression)) {
                   // TODO create some cross-check for C(1),... variables?

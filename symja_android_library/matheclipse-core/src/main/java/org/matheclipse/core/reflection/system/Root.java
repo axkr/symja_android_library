@@ -1210,6 +1210,7 @@ public class Root extends AbstractFunctionEvaluator {
       }
       return x.imag().signum() == 0 ? F.num(x.real()) : F.complexNum(x);
     } catch (ArithmeticException | org.apfloat.ApfloatRuntimeException ex) {
+      Errors.rethrowsInterruptException(ex);
       // no convergence, a multiple root, or the iteration left the neighbourhood of the selected
       // root: keep the machine-precision approximation
     }
@@ -1279,6 +1280,7 @@ public class Root extends AbstractFunctionEvaluator {
       }
       return result;
     } catch (ArithmeticException | org.apfloat.ApfloatRuntimeException ex) {
+      Errors.rethrowsInterruptException(ex);
       return null;
     }
   }

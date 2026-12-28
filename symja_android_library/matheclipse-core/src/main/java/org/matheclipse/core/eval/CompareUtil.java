@@ -4,6 +4,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
@@ -1602,9 +1603,103 @@ public class CompareUtil {
    *         {@link #isZeroWithInertIntegralsAtSamples(IExpr, EvalEngine)}
    */
   private static int isZeroWithRootSumsAtSamples(IExpr expr, EvalEngine engine) {
+    final int sampled = isZeroWithRootSumsAtSamples(expr, ROOTSUM_SAMPLE_MILLIS, engine);
+    return sampled == SAMPLES_TIMED_OUT ? 0 : sampled;
+  }
+
+  /** {@link #SAMPLES_TIMED_OUT} if the limit of <code>millis</code> milliseconds ran out. */
+  private static int isZeroWithRootSumsAtSamples(IExpr expr, long millis, EvalEngine engine) {
     return TimeLimits.call(engine,
         () -> isZeroWithInertIntegralsAtSamples(expr, ROOTSUM_ZERO_TOLERANCE, true, engine),
-        ROOTSUM_SAMPLE_MILLIS, () -> 0);
+        org.matheclipse.core.basic.MachineProfile.millis(millis), () -> SAMPLES_TIMED_OUT);
+  }
+
+  /** The time limit ran out before the values at the sample points were known. */
+  private static final int SAMPLES_TIMED_OUT = 2;
+
+  /** Whether <code>function</code> has a <code>RootSum</code> or a root with a parameter. */
+  private static boolean hasSampledRoots(IAST function) {
+    return function.has(x -> x.isAST(S.RootSum, 3) || isParametricRoot(x), true);
+  }
+
+  /**
+   * Whether <code>function</code> is shown not to be zero. {@link #isPossibleZeroQ} is
+   * <code>false</code> as well if the values of the roots with parameters in
+   * <code>function</code> were not computed in time; a test which rejects something must not take
+   * that for an answer.
+   *
+   * @return <code>false</code> if <code>function</code> is zero, or if the time ran out
+   */
+  public static boolean isNonzero(IAST function, EvalEngine engine) {
+    return isNonzero(function, ROOTSUM_SAMPLE_MILLIS, engine);
+  }
+
+  /**
+   * @param millis the time limit in milliseconds for the values of roots with parameters
+   * @see #isNonzero(IAST, EvalEngine)
+   */
+  static boolean isNonzero(IAST function, long millis, EvalEngine engine) {
+    if (hasSampledRoots(function)) {
+      if (isZeroAtParametricRoot(function, engine)) {
+        return false;
+      }
+      final int sampled = isZeroWithRootSumsAtSamples(function, millis, engine);
+      if (sampled != 0) {
+        return sampled < 0;
+      }
+    }
+    return !S.PossibleZeroQ.ofQ(engine, function);
+  }
+
+  /**
+   * Whether <code>function</code> is zero, because it is a polynomial in a root
+   * <code>Root(f, k)</code> with parameters which <code>f</code> divides:
+   * <code>r^3-a*r-1</code> for <code>r=Root(#^3-a*#-1&amp;, 1)</code>. This is exact and needs no
+   * values of the root. A product is zero if one of its factors is and all are polynomials in the
+   * root, a power with a positive integer exponent if its base is.
+   *
+   * @return <code>false</code> if this doesn't show that <code>function</code> is zero
+   */
+  static boolean isZeroAtParametricRoot(IAST function, EvalEngine engine) {
+    if (function.leafCount() >= Config.MAX_POSSIBLE_ZERO_LEAFCOUNT) {
+      return false;
+    }
+    final Set<IExpr> roots = new LinkedHashSet<>();
+    function.has(x -> {
+      if (isParametricRoot(x)) {
+        roots.add(x);
+      }
+      return false;
+    }, true);
+    for (IExpr root : roots) {
+      final ISymbol variable = F.Dummy();
+      final IExpr polynomial = F.subst(root.first().first(), F.Slot1, variable);
+      if (!polynomial.isPolynomial(variable) || polynomial.isFree(variable)) {
+        continue;
+      }
+      final IExpr atVariable = F.subst(function, root, variable);
+      final IAST factors = atVariable.isTimes() ? (IAST) atVariable : F.Times(atVariable);
+      if (!factors.forAll(factor -> factor.isPolynomial(variable))) {
+        continue;
+      }
+      for (IExpr factor : factors) {
+        final IExpr base =
+            factor.isPower() && factor.exponent().isInteger() ? factor.base() : factor;
+        if (!base.isFree(variable) && isDivisible(base, polynomial, variable, engine)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Whether <code>divisor</code> divides the polynomial <code>dividend</code>. */
+  private static boolean isDivisible(IExpr dividend, IExpr divisor, ISymbol variable,
+      EvalEngine engine) {
+    final IExpr remainder = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Together(F.PolynomialRemainder(dividend, divisor, variable))),
+        org.matheclipse.core.basic.MachineProfile.millis(MERGE_TOGETHER_MILLIS));
+    return remainder.isPresent() && remainder.isZero();
   }
 
   /**
@@ -1920,6 +2015,9 @@ public class CompareUtil {
       // of its summand over the roots, the parameters of the summand bound. So has a Root of a
       // polynomial with a parameter, at a value of the parameter; Simplify, which asks for every
       // quotient it visits, doesn't sample the roots of a solution with parameters.
+      if (isZeroAtParametricRoot(function, engine)) {
+        return true;
+      }
       int sampled = isZeroWithRootSumsAtSamples(function, engine);
       if (sampled != 0) {
         return sampled > 0;
