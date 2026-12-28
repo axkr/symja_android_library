@@ -196,7 +196,7 @@ final class Reliability {
         }
         lifetime = engine.evaluate(value);
       } else {
-        SystemModel type = registry.find(component.type());
+        SystemModel type = registry.find(component.type(), model);
         if (type != null) {
           lifetime = distribution(type, depth + 1);
         }

@@ -137,7 +137,7 @@ final class ExampleModels {
   @SuppressWarnings("ReturnNull")
   static SystemModel load(String name) {
     String source = BY_NAME.get(name);
-    return source == null ? null : ModelicaParser.parseModel(source);
+    return source == null ? null : ModelicaParser.parseModels(source).get(0);
   }
 
   private ExampleModels() {}

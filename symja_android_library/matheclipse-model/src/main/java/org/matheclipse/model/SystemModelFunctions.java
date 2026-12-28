@@ -1,6 +1,8 @@
 package org.matheclipse.model;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
@@ -378,14 +380,18 @@ final class SystemModelFunctions {
       if (specification.isAssociation() || specification.isRuleAST()
           || specification.isList() && !specification.isEmptyList()
               && ((IAST) specification).forAll(x -> x.isRuleAST())) {
-        SystemModel copy = SystemModelEditor.change(get(name, engine), specification);
+        SystemModel original = get(name, engine);
+        SystemModel copy = SystemModelEditor.change(original, specification);
         SystemModelRegistry registry = SystemModelRegistry.of(engine);
-        boolean isNamed = !copy.name().equals(get(name, engine).name());
+        boolean isNamed = !copy.name().equals(original.name());
         if (isNamed && registry.find(copy.name()) != null
             && registry.find(copy.name()).name().equals(copy.name())) {
           throw new ArgumentTypeException("there is already a model " + copy.name());
         }
-        return load(isNamed ? copy.name() : null, n -> copy, engine);
+        copy = registry.copy(original.name(), copy,
+            isNamed ? copy.name() : registry.generateName());
+        registry.put(copy);
+        return SystemModelProperties.reference(copy);
       }
       return property(name, specification, ast.argSize() == 3 ? ast.arg3() : F.NIL, ast, engine);
     }
@@ -429,6 +435,13 @@ final class SystemModelFunctions {
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IASTAppendable result = F.ListAlloc();
       List<SystemModel> models = SystemModelRegistry.of(engine).models();
+      if (ast.argSize() > 0 && ast.arg1().toString().startsWith("Modelica")) {
+        // the components of the library are only listed if they are asked for
+        Set<String> names = new HashSet<>();
+        models.forEach(model -> names.add(model.name()));
+        LibraryModels.models().stream().filter(model -> !names.contains(model.name()))
+            .forEach(models::add);
+      }
       for (SystemModel model : models) {
         boolean isKind = ast.argSize() < 2
             || SystemModelProperties.matches(model.specialization(), ast.arg2(), engine);

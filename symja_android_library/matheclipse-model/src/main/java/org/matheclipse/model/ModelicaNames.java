@@ -36,12 +36,20 @@ final class ModelicaNames {
       "noEvent", "pre", "product", "reinit", "rem", "sample", "semiLinear", "sign", "sin", "sinh",
       "smooth", "sqrt", "sum", "tan", "tanh", "terminal", "terminate");
 
+  private static final Set<String> TYPES =
+      Set.of("Real", "Integer", "Boolean", "String", "Modelica");
+
   private final Map<IExpr, String> names = new HashMap<>();
 
   private final Set<String> used = new HashSet<>();
 
   static boolean isKeyword(String identifier) {
     return KEYWORDS.contains(identifier);
+  }
+
+  /** Whether no element can have this name. The one of a function like <code>sum</code> is allowed. */
+  static boolean isKeywordOrType(String identifier) {
+    return isKeyword(identifier) || TYPES.contains(identifier);
   }
 
   static boolean isReserved(String identifier) {

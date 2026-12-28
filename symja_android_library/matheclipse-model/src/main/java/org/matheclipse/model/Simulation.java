@@ -452,6 +452,12 @@ final class Simulation {
         map(reaction.reinits(), f), reaction.isTerminated());
   }
 
+  private static boolean contains(Reaction reaction, IExpr expr) {
+    return !reaction.condition().isFree(expr)
+        || Stream.of(reaction.assignments(), reaction.reinits()).flatMap(List::stream)
+            .anyMatch(change -> !change.rhs().isFree(expr));
+  }
+
   /** Change the new values, but not the variables which get them. */
   private static List<Relation> map(List<Relation> changes,
       UnaryOperator<IExpr> f) {
@@ -489,16 +495,42 @@ final class Simulation {
     boolean isDifferentiated = Stream.of(equations, conditions)
         .flatMap(List::stream)
         .anyMatch(e -> !e.lhs().isFree(derivative) || !e.rhs().isFree(derivative))
-        || definitions.values().stream().anyMatch(d -> !d.isFree(derivative));
+        || reactions.stream().flatMap(List::stream).anyMatch(r -> contains(r, derivative));
     if (isDifferentiated) {
       rules.append(F.Rule(derivative, differentiate(expr)));
     }
-    equations.replaceAll(e -> new Relation(replace(e.lhs(), rules), replace(e.rhs(), rules)));
+    equations.replaceAll(e -> {
+      IExpr lhs = replace(e.lhs(), rules);
+      IExpr rhs = replace(e.rhs(), rules);
+      return lhs == e.lhs() && rhs == e.rhs() ? e : new Relation(shorter(lhs), shorter(rhs));
+    });
     conditions.replaceAll(e -> new Relation(replace(e.lhs(), rules), replace(e.rhs(), rules)));
     reactions.replaceAll(
         branches -> branches.stream().map(r -> map(r, e -> replace(e, rules))).toList());
-    definitions.replaceAll((v, e) -> replace(e, rules));
     definitions.put(value, expr);
+  }
+
+  /**
+   * Express the defined variables by the ones which are left. A definition only contains variables
+   * which were defined after it.
+   */
+  private void resolveDefinitions() {
+    Map<IExpr, IExpr> known = new HashMap<>();
+    for (IExpr value : new ArrayList<>(definitions.keySet()).reversed()) {
+      engine.checkTimeLimit();
+      IExpr expr = definitions.get(value);
+      for (IExpr state : derivatives(expr)) {
+        if (known.containsKey(state)) {
+          known.putIfAbsent(derivative(state), differentiate(known.get(state)));
+        }
+      }
+      IExpr resolved = F.subst(expr, known);
+      if (resolved != expr) {
+        resolved = shorter(evaluate(resolved));
+        definitions.put(value, resolved);
+      }
+      known.put(value, resolved);
+    }
   }
 
   IExpr derivative(IExpr value) {
@@ -515,7 +547,9 @@ final class Simulation {
 
   /**
    * Use the equations which define a variable. A variable whose derivative occurs is defined only
-   * if there is no other one: it is a state, unless an equation gives its value.
+   * if there is no other one: it is a state, unless an equation gives its value. That equation may
+   * be hidden in several other ones, like <code>v1 == v2</code> in the equations of two masses which
+   * are connected.
    */
   private void eliminate() {
     Set<IExpr> states = states();
@@ -554,8 +588,11 @@ final class Simulation {
         isAlgebraic = true;
       } else if (isAlgebraic) {
         isAlgebraic = false;
-      } else {
+      } else if (!useConstraint() && !findConstraint()) {
         break;
+      } else {
+        states = states();
+        isAlgebraic = true;
       }
     }
     int missing = unknowns.size() - equations.size();
@@ -565,6 +602,15 @@ final class Simulation {
               : "fewer equations than variables; " + missing + " more needed to determine "
                   + String.join(", ", unknowns.stream().map(v -> v.name).toList())));
     }
+    for (Relation equation : equations) {
+      if (Stream.of(equation.lhs(), equation.rhs())
+          .allMatch(side -> side.isFree(byValue::containsKey, false) && !hasDerivative(side))) {
+        throw FlatModel.unsupported("the equations of " + model.name + " don't determine "
+            + String.join(", ", unknowns.stream().map(v -> v.name).toList())
+            + ", because one of them follows from the other ones or contradicts them");
+      }
+    }
+    resolveDefinitions();
     for (Relation equation : equations) {
       rate(equation);
     }
@@ -578,6 +624,85 @@ final class Simulation {
         break;
       }
     }
+  }
+
+  /**
+   * Define a state by an equation between states only, in which it has a number as its factor. The
+   * states whose start values are given are kept, if there is another one.
+   */
+  private boolean useConstraint() {
+    for (int i = 0; i < equations.size(); i++) {
+      Relation equation = equations.get(i);
+      if (hasDerivative(equation.lhs()) || hasDerivative(equation.rhs())) {
+        continue;
+      }
+      IExpr difference = F.Subtract(equation.lhs(), equation.rhs());
+      List<Variable> candidates = new ArrayList<>(unknowns);
+      candidates.removeIf(v -> difference.isFree(v.symbol));
+      candidates.sort(Comparator.comparing(v -> v.isFixed ? 2 : v.start != null ? 1 : 0));
+      for (Variable variable : candidates) {
+        IExpr value = model.valueOf(variable);
+        IExpr solved = solve(difference, value);
+        if (solved.isPresent() && isDifferentiable(solved)) {
+          equations.remove(i);
+          unknowns.remove(variable);
+          define(value, solved);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Find an equation between states only which follows from the ones with derivatives: solve them one
+   * after the other for a derivative or a variable which is no state, and put the solution into the
+   * next ones. An equation in which nothing is left to solve for is replaced by what remains of it.
+   */
+  private boolean findConstraint() {
+    Set<IExpr> states = states();
+    IASTAppendable solutions = F.ListAlloc();
+    for (int i = 0; i < equations.size(); i++) {
+      engine.checkTimeLimit();
+      Relation equation = equations.get(i);
+      IExpr difference = F.Subtract(equation.lhs(), equation.rhs());
+      List<IExpr> searched = searched(difference, states);
+      if (searched.isEmpty()) {
+        continue;
+      }
+      for (int j = 1; j < solutions.size(); j++) {
+        // a solution may contain parts which a later one gives
+        if (!difference.isFree(solutions.get(j).first())) {
+          difference = replace(difference, F.List(solutions.get(j)));
+        }
+      }
+      searched = searched(difference, states);
+      if (searched.isEmpty()) {
+        equations.set(i, new Relation(F.C0, difference));
+        return true;
+      }
+      for (IExpr part : searched) {
+        IExpr solved = solve(difference, part);
+        if (solved.isPresent()) {
+          solutions.append(F.Rule(part, solved));
+          break;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** The derivatives in an expression, and the unknowns which are no states. */
+  private List<IExpr> searched(IExpr expr, Set<IExpr> states) {
+    List<IExpr> parts = new ArrayList<>();
+    derivatives(expr).forEach(value -> parts.add(derivative(value)));
+    for (Variable variable : unknowns) {
+      IExpr value = model.valueOf(variable);
+      if (!states.contains(value) && !expr.isFree(value)) {
+        parts.add(value);
+      }
+    }
+    return parts;
   }
 
   /**
@@ -601,18 +726,66 @@ final class Simulation {
 
   /**
    * Solve <code>difference == 0</code>, which has to be linear in a part with a number as its
-   * factor.
+   * factor. If the part is in the branches of an <code>If</code> or <code>Piecewise</code>, the
+   * equation is solved in each of them.
    */
   @AllowNIL
   private IExpr solve(IExpr difference, IExpr part) {
+    IExpr[] choice = new IExpr[1];
+    difference.has(x -> {
+      if (choice[0] == null && !x.isFree(part) && (x.isAST(S.If, 4)
+          || x.isAST(S.Piecewise, 3) && x.first().isListOfLists())) {
+        choice[0] = x;
+      }
+      return false;
+    }, false);
+    if (choice[0] == null) {
+      return solveLinear(difference, part);
+    }
+    IAST branches = (IAST) choice[0];
+    boolean isIf = branches.isAST(S.If);
+    IASTAppendable cases = F.ListAlloc();
+    for (IExpr branch : isIf ? F.List(F.List(branches.arg2(), branches.arg1()))
+        : (IAST) branches.arg1()) {
+      IExpr solved = branch.second().isFree(part)
+          ? solve(F.subst(difference, F.List(F.Rule(branches, branch.first()))), part)
+          : F.NIL;
+      if (solved.isNIL()) {
+        return F.NIL;
+      }
+      cases.append(F.List(solved, branch.second()));
+    }
+    IExpr otherwise =
+        solve(F.subst(difference, F.List(F.Rule(branches, branches.last()))), part);
+    if (otherwise.isNIL()) {
+      return F.NIL;
+    }
+    return engine.evaluate(isIf ? F.If(cases.arg1().second(), cases.arg1().first(), otherwise)
+        : F.Piecewise(cases, otherwise));
+  }
+
+  /**
+   * The expanded expression, if it isn't longer. Expressions which are put into each other would
+   * grow without bound if equal terms were not collected.
+   */
+  private IExpr shorter(IExpr expr) {
+    if (!expr.isPlus() && !expr.isTimes()) {
+      return expr;
+    }
+    IExpr expanded = engine.evaluate(F.Expand(expr));
+    return expanded.leafCount() <= expr.leafCount() ? expanded : expr;
+  }
+
+  @AllowNIL
+  private IExpr solveLinear(IExpr difference, IExpr part) {
     ISymbol z = FlatModel.newSymbol("z");
     IExpr linear = F.subst(difference, F.List(F.Rule(part, z)));
     IExpr factor = engine.evaluate(F.D(linear, z));
     if (!isNumber(factor) || factor.isPossibleZero(false)) {
       return F.NIL;
     }
-    return engine.evaluate(
-        F.Negate(F.Divide(F.subst(linear, F.List(F.Rule(z, F.C0))), factor)));
+    return shorter(engine.evaluate(
+        F.Negate(F.Divide(F.subst(linear, F.List(F.Rule(z, F.C0))), factor))));
   }
 
   private boolean isDefinition(IExpr value, IExpr expr, Set<IExpr> states, boolean isAlgebraic) {
@@ -623,7 +796,11 @@ final class Simulation {
     if (!states.contains(value)) {
       return true;
     }
-    if (isAlgebraic || hasDerivative(expr)) {
+    return !isAlgebraic && isDifferentiable(expr);
+  }
+
+  private boolean isDifferentiable(IExpr expr) {
+    if (hasDerivative(expr)) {
       return false;
     }
     // the values of a function with jumps have no derivative at them

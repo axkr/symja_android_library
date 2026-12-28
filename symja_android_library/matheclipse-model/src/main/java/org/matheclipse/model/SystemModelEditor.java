@@ -65,7 +65,8 @@ final class SystemModelEditor {
           SystemModelBuilder.settings(value));
       case "Reliability" -> reliability(Reliability.MODEL, value);
       case "ComponentReliability" -> SystemModelBuilder.forEachRule(value, (c, v) -> {
-        String name = Simulation.nameOf(c, names(model.components), EvalEngine.get());
+        String name = Simulation.nameOf(c, names(registry().withVariables(original).components()),
+            EvalEngine.get());
         if (name == null) {
           throw new ArgumentTypeException("not a component of the model: " + c);
         }
@@ -106,10 +107,10 @@ final class SystemModelEditor {
       throw new ArgumentTypeException("not a parameter or variable: " + variable);
     }
     Set<String> names = names(model.parameters);
-    names.addAll(names(model.variables));
+    names.addAll(names(registry().withVariables(original).variables()));
     isInherited(original, base -> {
       names.addAll(names(base.parameters()));
-      names.addAll(names(base.variables()));
+      names.addAll(names(registry().withVariables(base).variables()));
       return false;
     }, 0);
     String name = Simulation.nameOf(variable, names, EvalEngine.get());
@@ -142,7 +143,7 @@ final class SystemModelEditor {
   private boolean setParameter(String name, IExpr value) {
     int i = indexOf(model.parameters, name);
     if (i >= 0) {
-      if (model.parameters.get(i).prefix().equals("constant")) {
+      if (model.parameters.get(i).isConstant()) {
         throw new ArgumentTypeException("not a parameter but a constant: " + name);
       }
       model.parameters.set(i, model.parameters.get(i).withValue(text(value)));
@@ -150,7 +151,7 @@ final class SystemModelEditor {
     }
     return setComponentValue(name, "", value) || setInherited(name, "", value, base -> {
       int k = indexOf(base.parameters(), name);
-      if (k >= 0 && base.parameters().get(k).prefix().equals("constant")) {
+      if (k >= 0 && base.parameters().get(k).isConstant()) {
         throw new ArgumentTypeException("not a parameter but a constant: " + name);
       }
       return k >= 0;
@@ -163,7 +164,17 @@ final class SystemModelEditor {
       model.variables.set(i, model.variables.get(i).withModifier("start", text(value)));
       return true;
     }
-    return setInherited(name, ".start", value, base -> indexOf(base.variables(), name) >= 0);
+    int k = indexOf(model.components, name);
+    if (k >= 0) {
+      // only a variable has a start value; the type of this one may be a loaded one
+      boolean isVariable = registry().variable(model.components.get(k), original) != null;
+      if (isVariable) {
+        model.components.set(k, model.components.get(k).withModifier("start", text(value)));
+      }
+      return isVariable;
+    }
+    return setInherited(name, ".start", value,
+        base -> indexOf(registry().withVariables(base).variables(), name) >= 0);
   }
 
   /**

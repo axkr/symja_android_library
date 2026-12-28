@@ -200,7 +200,8 @@ public class SystemModelSimulateTest {
     check("ConnectSystemModelComponents(\"Library\", {\"s\" \\[Element] "
         + "\"Modelica.Blocks.Sources.Sine\", \"b\" \\[Element] SystemModel(\"Lag\")}, "
         + "{\"s.y\"->\"b.u\"})", "SystemModel(Library)");
-    check("SystemModelSimulate(\"Library\")", "SystemModelSimulate(Library)");
+    // the frequency 1 is the start value of a parameter without a value
+    checkClose("SystemModelSimulate(\"Library\", 1)[\"s.y\", 0.1]", "Sin(Pi/5)");
     // a connector inside of the component
     check("Head(ConnectSystemModelComponents(\"Deep\", {\"l\" \\[Element] SystemModel(\"Line\"), "
         + "\"b\" \\[Element] SystemModel(\"Lag\")}, {\"l.b.y\"->\"b.u\"}))",

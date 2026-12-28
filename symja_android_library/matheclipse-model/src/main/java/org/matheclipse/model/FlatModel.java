@@ -13,6 +13,7 @@ import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.model.SystemModel.Branch;
@@ -53,6 +54,8 @@ final class FlatModel {
     /** Whether the value may come from outside of the whole model. */
     boolean isInput;
     final boolean isOutput;
+    /** Whether the values of connected variables add up to zero. */
+    boolean isFlow = false;
     /** The start value, <code>null</code> without one. */
     IExpr start;
     /** Whether the start value holds, or is only a guess. */
@@ -123,6 +126,12 @@ final class FlatModel {
   private final SystemModelRegistry registry;
   private final EvalEngine engine;
 
+  /** The model whose elements are read, in whose packages its names are looked up. */
+  private SystemModel enclosing = null;
+
+  /** The values of the constants of packages; one which is just read has the value null. */
+  private final Map<String, IExpr> constants = new HashMap<>();
+
   /** The number of elements of the arrays of variables. */
   private final Map<String, Integer> arrays = new HashMap<>();
 
@@ -138,12 +147,28 @@ final class FlatModel {
   /** The next variable in a set of connected ones, for the variables which aren't its last. */
   private final Map<String, String> connected = new HashMap<>();
 
+  /** The names of the variables of each connector, without the name of the connector. */
+  private final Map<String, List<String>> connectors = new LinkedHashMap<>();
+
+  /**
+   * The next element in a set of connected flow variables. A variable is another element inside of
+   * the component with this connector, where its name has {@link #INSIDE} at the end, than outside.
+   */
+  private final Map<String, String> flows = new LinkedHashMap<>();
+
+  private static final String INSIDE = "|";
+
+  /** The attributes of a variable which have no meaning for a simulation. */
+  private static final Set<String> ATTRIBUTES =
+      Set.of("unit", "displayUnit", "min", "max", "nominal", "quantity", "stateSelect");
+
   FlatModel(SystemModel model, SystemModelRegistry registry, EvalEngine engine) {
     this.name = model.name();
     this.experiment = model.experiment();
     this.registry = registry;
     this.engine = engine;
     add(model, "", new HashMap<>(), 0);
+    balanceFlows();
     determined.forEach(input -> variables.get(input).isInput = false);
     determineInputs();
   }
@@ -186,6 +211,15 @@ final class FlatModel {
    *        ones which are used are removed
    */
   private void add(SystemModel model, String prefix, Map<String, IExpr> modifiers, int depth) {
+    SystemModel outer = enclosing;
+    // the variables whose type is a loaded one belong to the other variables
+    enclosing = registry.withVariables(model);
+    addElements(enclosing, prefix, modifiers, depth);
+    enclosing = outer;
+  }
+
+  private void addElements(SystemModel model, String prefix, Map<String, IExpr> modifiers,
+      int depth) {
     engine.checkTimeLimit();
     if (depth > MAX_DEPTH) {
       throw unsupported("the components of " + name + " are nested too deeply");
@@ -198,12 +232,19 @@ final class FlatModel {
     Map<String, Parameter> own = new LinkedHashMap<>();
     for (Declaration parameter : model.parameters()) {
       IExpr value = modifiers.remove(parameter.name());
+      IExpr start = modifiers.remove(parameter.name() + ".start");
+      if (value != null && parameter.isFinal()) {
+        throw unsupported("the value of " + prefix + parameter.name() + " can't be changed");
+      }
+      if (parameter.value() == null && value == null) {
+        value = start;
+      }
       String fullName = prefix + parameter.name();
       if (parameters.containsKey(fullName) || arrays.containsKey(fullName)
           || parameter.name().indexOf('[') >= 0) {
         throw unsupported("not a parameter with a single value: " + fullName);
       }
-      Parameter p = new Parameter(fullName, parameter.prefix().equals("constant"), value);
+      Parameter p = new Parameter(fullName, parameter.isConstant(), value);
       own.put(fullName, p);
       parameters.put(fullName, p);
     }
@@ -219,8 +260,11 @@ final class FlatModel {
     // the values of parameters may use names which are declared later
     for (Declaration parameter : model.parameters()) {
       Parameter p = parameters.get(prefix + parameter.name());
-      if (p.value == null && parameter.value() != null) {
-        p.value = expression(parameter.value(), prefix);
+      // without a value the start value is the one of a parameter
+      String value = parameter.value() != null ? parameter.value()
+          : parameter.modifiers().get("start");
+      if (p.value == null && value != null) {
+        p.value = expression(value, prefix);
       }
     }
     for (Declaration variable : model.variables()) {
@@ -245,7 +289,7 @@ final class FlatModel {
     for (Declaration component : model.components()) {
       component(component, model, prefix, modifiers, depth);
     }
-    for (Equation equation : model.equations()) {
+    for (Equation equation : model.allEquations()) {
       equation(equation, prefix);
     }
     for (Equation equation : model.initialEquations()) {
@@ -266,20 +310,39 @@ final class FlatModel {
     }
   }
 
+  /** The values of modifiers; an attribute like the unit may have one without a Symja form. */
+  private Map<String, IExpr> values(Map<String, String> modifiers, String prefix) {
+    Map<String, IExpr> values = new HashMap<>();
+    modifiers.forEach((key, value) -> {
+      try {
+        values.put(key, expression(value, prefix));
+      } catch (ArgumentTypeException noValue) {
+        if (!isAttribute(key)) {
+          throw noValue;
+        }
+      }
+    });
+    return values;
+  }
+
+  private static boolean isAttribute(String modifier) {
+    int dot = modifier.lastIndexOf('.');
+    return dot > 0 && ATTRIBUTES.contains(modifier.substring(dot + 1));
+  }
+
   /** Add the elements of a model which is extended. */
   private void inherit(Extension extension, SystemModel model, String prefix,
       Map<String, IExpr> modifiers, int depth) {
     SystemModel base =
         find(extension.model(), model, "the model " + extension.model() + " isn't loaded");
-    Map<String, IExpr> values = new HashMap<>();
-    extension.modifiers().forEach((key, value) -> values.put(key, expression(value, prefix)));
+    Map<String, IExpr> values = values(extension.modifiers(), prefix);
     Set<String> changed = Set.copyOf(values.keySet());
     // the values of an outer model win
     values.putAll(modifiers);
     add(base, prefix, values, depth + 1);
     modifiers.keySet().retainAll(values.keySet());
     for (String key : changed) {
-      if (values.containsKey(key)) {
+      if (values.containsKey(key) && !isAttribute(key)) {
         throw unsupported("the model " + base.name() + " has no parameter " + key);
       }
     }
@@ -314,7 +377,11 @@ final class FlatModel {
     String fullName = prefix + parts[0];
     if (parts.length == 1) {
       declare(fullName, variable.type(), variable.isInput(), variable.isOutput());
+      variables.get(fullName).isFlow = variable.isFlow();
       return;
+    }
+    if (variable.isFlow()) {
+      throw unsupported("an array of flow variables can't be simulated: " + fullName);
     }
     String size = parts[1].substring(0, parts[1].length() - 1);
     declareArray(fullName, size.matches("\\d{1,5}") ? Integer.parseInt(size) : -1,
@@ -348,26 +415,39 @@ final class FlatModel {
     if (id.indexOf('[') >= 0) {
       throw unsupported("an array of components can't be simulated: " + prefix + id);
     }
+    if (component.value() != null) {
+      throw unsupported("the component " + prefix + id + " can't have a value");
+    }
     if (TableSignal.isTable(component.type())) {
       table(component, prefix);
       return;
     }
     SystemModel type = find(component.type(), model, "the component " + prefix + id + " is a "
         + component.type() + ", which isn't a loaded model");
-    if (!List.of("model", "block", "class").contains(type.specialization())) {
-      throw unsupported("the component " + prefix + id + " is a " + type.specialization()
+    boolean isConnector = type.specialization().equals("connector");
+    if (!type.isModel() && !isConnector || type.isPartial() && !isConnector) {
+      throw unsupported("the component " + prefix + id + " is a "
+          + (type.isPartial() ? "partial " : "") + type.specialization()
           + ", only models and blocks can be simulated");
     }
-    Map<String, IExpr> values = new HashMap<>();
-    component.modifiers()
-        .forEach((key, value) -> values.put(key, expression(value, prefix)));
+    Map<String, IExpr> values = values(component.modifiers(), prefix);
     // the values of an outer model win
     for (String key : List.copyOf(modifiers.keySet())) {
       if (key.startsWith(id + ".")) {
         values.put(key.substring(id.length() + 1), modifiers.remove(key));
       }
     }
-    add(type, prefix + id + ".", values, depth + 1);
+    String scope = prefix + id + ".";
+    Set<String> others = isConnector ? Set.copyOf(variables.keySet()) : Set.of();
+    add(type, scope, values, depth + 1);
+    if (isConnector) {
+      List<String> names = variables.keySet().stream().filter(name -> !others.contains(name))
+          .map(name -> name.substring(scope.length())).toList();
+      connectors.put(prefix + id, names);
+      names.stream().map(name -> scope + name).filter(name -> variables.get(name).isFlow)
+          .forEach(name -> flows.put(name, name));
+    }
+    values.keySet().removeIf(FlatModel::isAttribute);
     if (!values.isEmpty()) {
       throw unsupported("the model " + type.name() + " has no parameter "
           + values.keySet().iterator().next());
@@ -435,14 +515,83 @@ final class FlatModel {
   }
 
   private void connect(Connection connection, String prefix) {
-    for (String connector : List.of(connection.from(), connection.to())) {
-      if (connector.indexOf('.') != connector.lastIndexOf('.')) {
-        throw unsupported(SystemModelFactory.INNER_CONNECTOR + prefix + connector);
+    String first = connection.from();
+    String second = connection.to();
+    boolean isFirstInside = isInside(first, prefix);
+    boolean isSecondInside = isInside(second, prefix);
+    List<String> names = connectors.get(prefix + first);
+    if (names == null && !connectors.containsKey(prefix + second)) {
+      connectSignals(connection, prefix);
+      return;
+    }
+    List<String> others = connectors.get(prefix + second);
+    if (names == null || others == null || !Set.copyOf(names).equals(Set.copyOf(others))) {
+      throw unsupported("the connectors have different variables: " + prefix + first + " and "
+          + prefix + second);
+    }
+    for (String name : names) {
+      String a = first + "." + name;
+      String b = second + "." + name;
+      if (variables.get(prefix + a).isFlow != variables.get(prefix + b).isFlow) {
+        throw unsupported("only one of the connected variables is a flow: " + prefix + a + " and "
+            + prefix + b);
       }
-      if (!isSignal(prefix + connector)) {
-        throw unsupported("only signals can be connected, not " + prefix + connector);
+      if (variables.get(prefix + a).isFlow) {
+        String x = lastFlow(prefix + a + (isFirstInside ? INSIDE : ""));
+        String y = lastFlow(prefix + b + (isSecondInside ? INSIDE : ""));
+        if (!x.equals(y)) {
+          flows.put(x, y);
+        }
+      } else {
+        connectSignals(new Connection(a, b), prefix);
       }
     }
+  }
+
+  /**
+   * Whether a connector in a <code>connect</code> equation is one of the model itself, which is seen
+   * from the inside, and not one of its components.
+   */
+  private boolean isInside(String connector, String prefix) {
+    String[] parts = connector.split("\\.");
+    boolean isOwn = connectors.containsKey(prefix + parts[0]) || isSignal(prefix + parts[0])
+        || parts.length == 1;
+    boolean isComponent = !isOwn && (parts.length == 2
+        || connectors.containsKey(prefix + parts[0] + "." + parts[1]));
+    if (!isOwn && !isComponent) {
+      throw unsupported(SystemModelFactory.INNER_CONNECTOR + prefix + connector);
+    }
+    if (!isSignal(prefix + connector) && !connectors.containsKey(prefix + connector)) {
+      throw unsupported("not a connector: " + prefix + connector);
+    }
+    return isOwn;
+  }
+
+  private String lastFlow(String fullName) {
+    String variable = fullName;
+    while (!flows.computeIfAbsent(variable, v -> v).equals(variable)) {
+      variable = flows.get(variable);
+    }
+    return variable;
+  }
+
+  /**
+   * The sum of the connected flow variables is zero. Flows into a component are positive; seen from
+   * the inside of the component, what flows into it through its connector comes from there. A
+   * connector which isn't connected has no flow.
+   */
+  private void balanceFlows() {
+    Map<String, IASTAppendable> sums = new LinkedHashMap<>();
+    for (String flow : List.copyOf(flows.keySet())) {
+      boolean isInside = flow.endsWith(INSIDE);
+      IExpr value = valueOf(variables.get(isInside ? flow.substring(0, flow.length() - 1) : flow));
+      sums.computeIfAbsent(lastFlow(flow), f -> F.PlusAlloc(4))
+          .append(isInside ? F.Negate(value) : value);
+    }
+    sums.values().forEach(sum -> equations.add(new Relation(F.C0, sum.oneIdentity0())));
+  }
+
+  private void connectSignals(Connection connection, String prefix) {
     List<Variable> from = elements(prefix + connection.from());
     List<Variable> to = elements(prefix + connection.to());
     if (from.size() != to.size() || arrays.containsKey(prefix + connection.from()) != arrays
@@ -501,10 +650,14 @@ final class FlatModel {
       Variable variable = variables.get(fullName);
       if (variable == null) {
         Parameter parameter = parameters.get(fullName);
-        if (parameter == null || order > 0) {
+        if (parameter != null && order <= 0) {
+          return parameter.symbol;
+        }
+        IExpr constant = parameter == null && order <= 0 ? constant(reference, enclosing) : null;
+        if (constant == null) {
           throw unsupported("the model " + name + " has no variable " + fullName);
         }
-        return parameter.symbol;
+        return constant;
       }
       references.add(fullName);
       if (order > 0) {
@@ -521,6 +674,40 @@ final class FlatModel {
     public IExpr sample(IExpr start, IExpr interval, IExpr t) {
       return F.binaryAST2(SAMPLE, start, interval);
     }
+  }
+
+  /**
+   * The value of a constant which one of the packages around a model declares.
+   *
+   * @return <code>null</code> if there is no such constant
+   */
+  private IExpr constant(String reference, SystemModel scope) {
+    SystemModelRegistry.Constant constant = registry.constant(reference, scope);
+    if (constant == null) {
+      return null;
+    }
+    if (constants.containsKey(constant.name())) {
+      IExpr value = constants.get(constant.name());
+      if (value == null) {
+        throw unsupported("the constant " + constant.name() + " depends on itself");
+      }
+      return value;
+    }
+    String text = constant.declaration().value();
+    if (text == null) {
+      throw unsupported("the constant " + constant.name() + " has no value");
+    }
+    constants.put(constant.name(), null);
+    IExpr value = comparedAsTruthValues(ModelicaParser.parseExpression(text, time, (id, order) -> {
+      IExpr other = order > 0 ? null : constant(id, constant.model());
+      if (other == null) {
+        throw unsupported(
+            "the constant " + constant.name() + " needs the value of " + id + ", which isn't one");
+      }
+      return other;
+    }));
+    constants.put(constant.name(), value);
+    return value;
   }
 
   private IExpr expression(String text, String prefix) {

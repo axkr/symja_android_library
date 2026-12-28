@@ -49,14 +49,20 @@ The classes in `org.matheclipse.model`:
 - `SystemModelBuilder`, `SystemModelFactory`: models from Symja expressions. Input without a Modelica
   form throws an `ArgumentTypeException` with the reason.
 - `SystemModelEditor`: a changed model.
-- `SystemModelRegistry`: the models of a session. `SystemModel("name")` refers to one of them.
+- `SystemModelRegistry`: the models of a session. `SystemModel("name")` refers to one of them. It also finds the
+  type or the constant which a name in a model means.
+- `ModelMove`: another full name for a model or a copy of it, with the classes inside of it. Names in the source
+  code which would mean something else afterwards are changed.
 - `ModelicaExpressionWriter`, `ModelicaParser`: expressions to Modelica text and back, and the reader of
   `.mo` files.
+- `LibraryModels`: the most used components of the Modelica Standard Library, written for this module with the
+  names of the library and reduced to their equations. A loaded model with the same name is preferred.
 - `FlatModel`: a model with its base models, components, connections and tables as one list of
-  equations between Symja expressions.
+  equations between Symja expressions. Connected potentials are one variable; for each set of connected flows
+  there is an equation that their sum is zero.
 - `TableSignal`: the interpolated signal of a table component.
-- `Simulation`: finds the values of the parameters, uses the equations which define a variable, finds
-  the initial values, and runs `NDSolve` with a `WhenEvent` for each branch of a `when` equation.
+- `Simulation`: finds the values of the parameters, uses the equations which define a variable, finds linear
+  constraints between states and the initial values, and runs `NDSolve` with a `WhenEvent` for each branch of a `when` equation.
 - `SimulationDataExpr`: the result object.
 - `Partial`: partial derivatives of an expression with branches such as `If`, `Abs` and `Max`.
 - `LocalModel`: a model near an operating point: Newton's method for an equilibrium, and the matrices of the
@@ -84,17 +90,31 @@ Not translated yet: `"ExtendsModels"`, `Indexed` arrays, connector variables suc
 functions, records, discrete-time systems, and `WhenEvent(x(t)==c, ...)`, whose direction of
 crossing isn't known (write `x(t)<=c`).
 
-Source code with nested classes, algorithms, imports, `if` and `for` equations, `partial`, `protected`
-or `inner` is loaded and written unchanged, but its contents aren't
-available as properties, and it can't be simulated.
+Packages, nested classes, imports of names, `partial`, `protected`, `final` and `if` equations whose branches
+have the same number of equations are read completely. Imported names are replaced by the full ones. A model can
+use the constants of the packages around it, or of another package by its name. Each class
+of a package is a model of its own; if one is changed, only its definition is written again in the source code of
+the package.
+
+Source code with algorithms, functions, records, `for` equations, imports with `.*`, conditional components,
+`replaceable` or `inner` is loaded and written unchanged, but its contents aren't
+available as properties, and it can't be simulated. The models of a package with such an element are still read. A
+model can't get another name if a class that uses it has such an element.
 
 ## What can be simulated
 
-Models of Symja, and `.mo` files which are read completely. The components have to be loaded models with
-signals as connectors, or the tables of `CreateDataSystemModel`. A message names what is missing:
+Models of Symja, and `.mo` files which are read completely. The components are loaded models, the tables of
+`CreateDataSystemModel`, or components of the library, which `SystemModels("Modelica.*")` lists:
 
-- other blocks of the Modelica Standard Library such as `Modelica.Blocks.Math.Gain`
-- physical connectors with `flow` variables
+- `Modelica.Blocks`: `Sources`, `Continuous`, `Math`, `Nonlinear`, `Logical`
+- `Modelica.Electrical.Analog`: `Basic`, `Sources`, `Sensors`
+- `Modelica.Mechanics.Rotational` and `Translational`: `Components`, `Sources`, `Sensors`
+- `Modelica.Thermal.HeatTransfer`: `Components`, `Sources`, `Sensors`
+
+They have no heat ports, supports and kinds of initialization (`initType`). A message names what is missing:
+
+- other components of the Modelica Standard Library
+- `stream` connectors, arrays of flow variables, `inner` and `outer`
 - arrays of components, arrays with more than one dimension, arrays as parameters
 
 Things to know:
@@ -108,8 +128,10 @@ Things to know:
   have the same condition, are periodic or happen at a given time, there is another branch for the times
   at which they happen together. That two other conditions, such as `x(t)>1` and `y(t)>2`, become true at
   the same time isn't known in advance; then only the first event acts.
-- A state which a constraint between states determines works only if an equation gives its value; there is
-  no index reduction for hidden constraints, such as the ones of a pendulum in Cartesian coordinates.
+- A constraint between states, such as the ones of two connected inertias, is found if it is linear with numbers
+  as factors, also if it is hidden in several equations. There is no index reduction for nonlinear constraints,
+  such as the ones of a pendulum in Cartesian coordinates.
+- A circuit without a `Ground` has infinitely many solutions; the message names variables which aren't determined.
 - A table with an input makes `NDSolve` search the time at which each of its points is passed. A thousand
   points take some seconds. A table of the time has no such limit.
 

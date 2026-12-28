@@ -52,9 +52,10 @@ final class SystemModelProperties {
    * @param timeVariable the independent variable in the equations, <code>F.NIL</code> for
    *        <code>t</code>
    */
-  SystemModelProperties(SystemModel model, SystemModelRegistry registry, IExpr timeVariable,
+  SystemModelProperties(SystemModel original, SystemModelRegistry registry, IExpr timeVariable,
       EvalEngine engine) {
-    this.model = model;
+    // the type of a variable may be a loaded one
+    this.model = registry.withVariables(original);
     this.registry = registry;
     this.engine = engine;
     model.variables().forEach(v -> variables.add(v.name()));
@@ -69,9 +70,9 @@ final class SystemModelProperties {
     properties.put("ModelName", () -> F.stringx(model.name()));
     properties.put("Description", () -> F.stringx(model.description()));
     properties.put("Specialization", () -> F.stringx(model.specialization()));
-    properties.put("ModelicaString", () -> F.stringx(model.toModelica()));
+    properties.put("ModelicaString", () -> F.stringx(original.toModelica()));
     properties.put("ModelicaDisplay",
-        () -> F.Cell(F.stringx(model.toModelica()), F.stringx("Program")));
+        () -> F.Cell(F.stringx(original.toModelica()), F.stringx("Program")));
     parsed("Balanced", () -> {
       Optional<Boolean> isBalanced = model.isBalanced();
       return isBalanced.isPresent() ? F.booleSymbol(isBalanced.get()) : notAvailable();
@@ -250,7 +251,7 @@ final class SystemModelProperties {
   /** The variables whose derivative occurs in the equations. */
   private Set<String> states() {
     Set<String> states = new HashSet<>();
-    for (Equation equation : model.equations()) {
+    for (Equation equation : model.allEquations()) {
       for (String side : List.of(equation.lhs(), equation.rhs())) {
         ModelicaParser.parseExpression(side, time, (name, order) -> {
           if (order > 0) {
@@ -269,7 +270,7 @@ final class SystemModelProperties {
       return notAvailable();
     }
     IASTAppendable list = F.ListAlloc();
-    model.equations().forEach(e -> list.append(equation(e)));
+    model.allEquations().forEach(e -> list.append(equation(e)));
     for (Event event : model.events()) {
       for (Branch branch : event.branches()) {
         list.append(whenEvent(branch));

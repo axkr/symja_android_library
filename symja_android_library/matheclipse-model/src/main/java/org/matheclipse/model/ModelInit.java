@@ -1,9 +1,11 @@
 package org.matheclipse.model;
 
+import java.util.List;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.io.SystemModelFormat;
 
@@ -26,12 +28,16 @@ public final class ModelInit {
   private static final class ModelicaFormat implements SystemModelFormat {
     @Override
     public @AllowNIL IExpr importModel(String source, EvalEngine engine) {
-      SystemModel model = ModelicaParser.parseModel(source);
-      if (model == null) {
+      List<SystemModel> models = ModelicaParser.parseModels(source);
+      if (models.isEmpty()) {
         return F.NIL;
       }
-      SystemModelRegistry.of(engine).put(model);
-      return SystemModelProperties.reference(model);
+      IASTAppendable references = F.ListAlloc(models.size());
+      for (SystemModel model : models) {
+        SystemModelRegistry.of(engine).put(model);
+        references.append(SystemModelProperties.reference(model));
+      }
+      return models.size() == 1 ? references.arg1() : references;
     }
 
     @Override
@@ -45,9 +51,7 @@ public final class ModelInit {
       if (SystemModelRegistry.of(engine).isGenerated(model.name())
           && baseName.matches("[A-Za-z_]\\w*") && !ModelicaNames.isReserved(baseName)) {
         // a file has to have the name of its model
-        SystemModel.Parts copy = new SystemModel.Parts(model);
-        copy.name = baseName;
-        model = copy.build();
+        model = SystemModelRegistry.of(engine).copy(model.name(), model, baseName);
       }
       return model.toModelica();
     }

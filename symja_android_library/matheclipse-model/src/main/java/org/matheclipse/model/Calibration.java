@@ -1007,9 +1007,8 @@ final class Calibration {
           F.List(F.Rule(F.stringx("ParameterValues"), rules(best))));
       boolean isLoaded = system.isString() || system.isAST(S.SystemModel);
       if (!modelName.equals(S.None) || !isLoaded) {
-        SystemModel.Parts parts = new SystemModel.Parts(changed);
-        parts.name = modelName.isString() ? modelName.toString() : registry.generateName();
-        changed = parts.build();
+        changed = registry.copy(changed.name(), changed,
+            modelName.isString() ? modelName.toString() : registry.generateName());
       }
       registry.put(changed);
       calibrated = SystemModelProperties.reference(changed);

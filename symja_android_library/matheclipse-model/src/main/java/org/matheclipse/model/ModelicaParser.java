@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -20,9 +21,10 @@ import org.matheclipse.model.SystemModel.Event;
  * Reads Modelica source code.
  *
  * <p>
- * {@link #parseModel(String)} reads a class with declarations, equations, <code>when</code>
- * equations and connections, which is what {@link SystemModel#toModelica()} writes. Of source code
- * with other elements - nested classes, algorithms, loops - only the name and the kind are read.
+ * {@link #parseModels(String)} reads classes with declarations, equations, <code>when</code>
+ * equations, connections and other classes. An <code>if</code> equation is read as equations between
+ * <code>if</code> expressions, and an imported name as the full name. Of a class with other elements -
+ * algorithms, loops - only the name, the kind and the classes inside of it are read.
  * {@link #parseExpression} is the inverse of {@link ModelicaExpressionWriter}.
  */
 final class ModelicaParser {
@@ -44,6 +46,12 @@ final class ModelicaParser {
   private static final List<String> CLASSES = List.of("model", "block", "class", "package",
       "function", "record", "connector", "type", "operator");
 
+  private static final List<String> CLASS_PREFIXES =
+      List.of("final", "encapsulated", "partial", "expandable", "pure", "impure");
+
+  private static final List<String> PREDEFINED_TYPES =
+      List.of("Real", "Integer", "Boolean", "String");
+
   private static final Map<String, IExpr> FUNCTIONS = inverse(ModelicaExpressionWriter.FUNCTIONS);
   private static final Map<String, IExpr> RELATIONS = inverse(ModelicaExpressionWriter.RELATIONS);
 
@@ -54,7 +62,9 @@ final class ModelicaParser {
   }
 
   private final String source;
-  private final List<Token> tokens;
+
+  /** The tokens; several ones have the same position if they stand for one imported name. */
+  private List<Token> tokens;
   private int position = 0;
   private int depth = 0;
 
@@ -90,6 +100,12 @@ final class ModelicaParser {
    */
   private boolean isSyntaxOnly = false;
 
+  /** The start and the end of the class definitions in the source code by their full names. */
+  private final Map<String, int[]> classPositions = new HashMap<>();
+
+  /** Whether the end of the source code was found inside of a class. */
+  private boolean isTruncated = false;
+
   private ModelicaParser(String source, IExpr time, Names names) {
     this.source = source;
     this.tokens = scan(source);
@@ -115,36 +131,103 @@ final class ModelicaParser {
   }
 
   /**
-   * Read the model in the source code of a <code>.mo</code> file.
+   * Read the classes in the source code of a <code>.mo</code> file.
    *
-   * @return <code>null</code> if there is no class in the source code
+   * @return an empty list if there is no class in the source code, or something else
    */
-  static SystemModel parseModel(String source) {
-    ModelicaParser parser;
+  static List<SystemModel> parseModels(String source) {
     try {
-      parser = new ModelicaParser(source, S.None, (name, order) -> F.stringx(name));
-    } catch (ArgumentTypeException notModelica) {
-      return null;
-    }
-    parser.isSyntaxOnly = true;
-    String[] header = parser.header();
-    if (header == null) {
-      return null;
-    }
-    int body = parser.position;
-    try {
-      return parser.model(header[0], header[1]);
-    } catch (ArgumentTypeException unsupported) {
-      // it is a class if it is closed by its own name
-      String simpleName = header[1].substring(header[1].lastIndexOf('.') + 1);
-      for (int i = body; i + 2 < parser.tokens.size(); i++) {
-        if (parser.tokens.get(i).is("end") && parser.tokens.get(i + 1).is(simpleName)
-            && parser.tokens.get(i + 2).is(";")) {
-          return SystemModel.unparsed(header[1], header[0], source);
-        }
+      ModelicaParser parser = ofSyntax(source);
+      String within = parser.within();
+      parser.importUnits(within);
+      List<SystemModel> models = new ArrayList<>();
+      while (parser.peek().kind() != Kind.END) {
+        int start = models.isEmpty() ? 0 : parser.peek().start();
+        SystemModel model = parser.classDefinition(within);
+        boolean isOnly = start == 0 && parser.peek().kind() == Kind.END;
+        // the source code of a single class keeps its comments
+        models.add(isOnly ? withSource(model, source) : model);
       }
-      return null;
+      return models;
+    } catch (ArgumentTypeException notModelica) {
+      return List.of();
     }
+  }
+
+  private static ModelicaParser ofSyntax(String source) {
+    ModelicaParser parser =
+        new ModelicaParser(source, S.None, (name, order) -> F.stringx(name));
+    parser.isSyntaxOnly = true;
+    return parser;
+  }
+
+  /**
+   * The start and the end of the definitions of all classes inside of the class in a source code, by
+   * their full names.
+   */
+  static Map<String, int[]> classPositions(String source) {
+    ModelicaParser parser = ofSyntax(source);
+    parser.classDefinition(parser.within());
+    return parser.classPositions;
+  }
+
+  /** The source code without the clause <code>within Package;</code>. */
+  static String withoutWithin(String source) {
+    List<Token> tokens = scan(source);
+    String text = source.startsWith("\uFEFF") ? source.substring(1) : source;
+    int offset = source.length() - text.length();
+    if (!tokens.get(0).is("within")) {
+      return text;
+    }
+    int i = 1;
+    while (!tokens.get(i).is(";")) {
+      i++;
+    }
+    return text.substring(0, tokens.get(0).start() - offset)
+        + text.substring(tokens.get(i).end() - offset).stripLeading();
+  }
+
+  /** Whether a name occurs in a source code. */
+  static boolean contains(String source, String name) {
+    return scan(source).stream().anyMatch(t -> t.kind() == Kind.NAME && t.text().equals(name));
+  }
+
+  /**
+   * Change the names of variables, parameters and constants in an expression, but not the ones of
+   * functions.
+   *
+   * @param names gives the new name for a name such as <code>x</code> or <code>c.x</code>
+   */
+  static String mapNames(String expression, UnaryOperator<String> names) {
+    List<Token> tokens = scan(expression);
+    StringBuilder buf = new StringBuilder();
+    int copied = 0;
+    for (int i = 0; i < tokens.size(); i++) {
+      Token token = tokens.get(i);
+      if (token.kind() != Kind.NAME || ModelicaNames.isKeyword(token.text())) {
+        continue;
+      }
+      int last = i;
+      while (tokens.get(last + 1).is(".") && tokens.get(last + 2).kind() == Kind.NAME) {
+        last += 2;
+      }
+      boolean isPart = i > 0 && tokens.get(i - 1).is(".");
+      if (!isPart && !tokens.get(last + 1).is("(")) {
+        StringBuilder name = new StringBuilder();
+        for (int k = i; k <= last; k++) {
+          name.append(tokens.get(k).text());
+        }
+        buf.append(expression, copied, token.start()).append(names.apply(name.toString()));
+        copied = tokens.get(last).end();
+      }
+      i = last;
+    }
+    return buf.append(expression, copied, expression.length()).toString();
+  }
+
+  private static SystemModel withSource(SystemModel model, String source) {
+    return model.isParsed() ? new SystemModel.Parts(model).build(source)
+        : SystemModel.unparsed(model.name(), model.specialization(), model.classes(), source);
   }
 
   // --------------------------------------------------------------------------------- tokens
@@ -260,7 +343,7 @@ final class ModelicaParser {
 
   private String identifier() {
     Token token = peek();
-    if (token.kind() != Kind.NAME || ModelicaNames.isReserved(token.text())) {
+    if (token.kind() != Kind.NAME || ModelicaNames.isKeywordOrType(token.text())) {
       throw unexpected();
     }
     return next().text();
@@ -292,83 +375,348 @@ final class ModelicaParser {
 
   // --------------------------------------------------------------------------------- models
 
-  /** The kind and the full name of the class, <code>null</code> if there is no class. */
-  private String[] header() {
-    String within = "";
-    if (accept("within")) {
-      int first = position;
-      while (!peek().is(";") && peek().kind() != Kind.END) {
-        next();
-      }
-      within = text(first);
-      if (!accept(";")) {
-        return null;
-      }
+  /** The package of the classes in a file, or the empty string. */
+  private String within() {
+    if (!accept("within")) {
+      return "";
     }
-    while (List.of("final", "encapsulated", "partial", "expandable", "pure", "impure")
-        .contains(peek().text())) {
+    int first = position;
+    while (!peek().is(";") && peek().kind() != Kind.END) {
       next();
     }
-    String kind = next().text();
-    if (!CLASSES.contains(kind) || peek().kind() != Kind.NAME
-        || ModelicaNames.isReserved(peek().text())) {
-      return null;
-    }
-    String name = next().text();
-    return new String[] {kind, within.isEmpty() ? name : within + "." + name};
+    String within = text(first);
+    expect(";");
+    return within;
   }
 
-  private SystemModel model(String kind, String name) {
-    if (!List.of("model", "block", "class").contains(kind) || isPrefixed()) {
+  private boolean isClass() {
+    int i = position;
+    while (CLASS_PREFIXES.contains(tokens.get(i).text())) {
+      i++;
+    }
+    return tokens.get(i).kind() == Kind.NAME && CLASSES.contains(tokens.get(i).text());
+  }
+
+  /**
+   * Read a class up to the semicolon after it.
+   *
+   * @param within the full name of the class or package around it
+   * @throws ArgumentTypeException if it isn't a class which is closed by its own name
+   */
+  private SystemModel classDefinition(String within) {
+    int first = position;
+    List<String> prefixes = new ArrayList<>();
+    while (CLASS_PREFIXES.contains(peek().text())) {
+      prefixes.add(next().text());
+    }
+    String kind = next().text();
+    if (!CLASSES.contains(kind)) {
       throw unexpected();
     }
-    SystemModel.Parts model = new SystemModel.Parts(name);
-    model.specialization = kind;
+    boolean isOperator = kind.equals("operator") && CLASSES.contains(peek().text());
+    if (isOperator) {
+      kind = next().text();
+    }
+    boolean isExtended = accept("extends");
+    String simpleName = identifier();
+    SystemModel.Parts parts =
+        new SystemModel.Parts(within.isEmpty() ? simpleName : within + "." + simpleName);
+    if (depth >= MAX_DEPTH) {
+      throw new ArgumentTypeException("this Modelica code is nested too deeply");
+    }
+    boolean isRead = !isOperator && !isExtended
+        && (prefixes.isEmpty() || prefixes.equals(List.of("partial")));
+    int outerDepth = depth++;
+    if (List.of("function", "operator", "record").contains(kind)) {
+      skipClass(simpleName);
+      isRead = false;
+    } else if (accept("=")) {
+      isRead &= shortDefinition(parts);
+    } else {
+      isRead &= model(parts, simpleName);
+    }
+    depth = outerDepth;
+    parts.specialization = kind;
+    parts.isPartial = !prefixes.isEmpty();
+    String text = sourceOf(within, first);
+    classPositions.put(parts.name,
+        new int[] {tokens.get(first).start(), tokens.get(position - 1).end()});
+    return isRead ? parts.build(text)
+        : SystemModel.unparsed(parts.name, kind, parts.classes, text);
+  }
+
+  /**
+   * The source code of the class which starts at a token. The names which a class around it imports
+   * are written as full names, because the class is a model of its own.
+   */
+  private String sourceOf(String within, int first) {
+    StringBuilder buf = new StringBuilder(within.isEmpty() ? "" : "within " + within + ";\n");
+    int copied = tokens.get(first).start();
+    if (depth > 0) {
+      for (int i = first; i < position; i++) {
+        Token token = tokens.get(i);
+        boolean isInFullName = token.start() == tokens.get(i + 1).start()
+            || i > first && token.start() == tokens.get(i - 1).start();
+        if (!isInFullName && source.startsWith(token.text(), token.start())
+            && token.end() - token.start() == token.text().length()) {
+          continue;
+        }
+        if (token.start() >= copied) {
+          buf.append(source, copied, token.start());
+          copied = token.end();
+        }
+        buf.append(token.text());
+      }
+    }
+    return buf.append(source, copied, tokens.get(position - 1).end()).append('\n').toString();
+  }
+
+  /** Go to the token after the end of a class. */
+  private void skipClass(String simpleName) {
+    if (peek().is("=")) {
+      while (!accept(";")) {
+        if (next().kind() == Kind.END) {
+          isTruncated = true;
+          throw unexpected();
+        }
+      }
+      return;
+    }
+    position = endOf(simpleName);
+    expect(";");
+  }
+
+  /** The position after <code>end simpleName</code>. */
+  private int endOf(String simpleName) {
+    for (int i = position; i + 1 < tokens.size(); i++) {
+      if (tokens.get(i).is("end") && tokens.get(i + 1).text().equals(simpleName)) {
+        return i + 2;
+      }
+    }
+    throw new ArgumentTypeException("this Modelica class isn't closed: " + simpleName);
+  }
+
+  /**
+   * The class <code>A = B(x = 1)</code>, which is one that extends <code>B</code>.
+   *
+   * @return whether it could be read
+   */
+  private boolean shortDefinition(SystemModel.Parts model) {
+    int first = position - 1;
+    int outerDepth = depth;
+    try {
+      String base = typeName();
+      model.extendsModels.add(new SystemModel.Extension(base, modifiers()));
+      if (peek().kind() == Kind.STRING) {
+        model.description = unquote(next().text());
+      }
+      comment();
+      expect(";");
+      return true;
+    } catch (ArgumentTypeException unsupported) {
+      depth = outerDepth;
+      position = first;
+      skipClass("");
+      return false;
+    }
+  }
+
+  /**
+   * Read the elements of a class.
+   *
+   * @return whether all of them could be read; the classes inside of it are always read
+   */
+  private boolean model(SystemModel.Parts model, String simpleName) {
     if (peek().kind() == Kind.STRING) {
       model.description = unquote(next().text());
     }
-    while (!isStartOfSection()) {
-      if (accept("extends")) {
-        String base = qualifiedName();
-        model.extendsModels.add(new SystemModel.Extension(base, modifiers()));
-        expect(";");
-      } else if (peek().is("annotation")) {
-        annotation(model);
-        expect(";");
-      } else {
-        declaration(model);
-      }
-    }
-    while (!accept("end")) {
-      boolean initial = accept("initial");
-      expect("equation");
-      while (!isStartOfSection()) {
-        if (peek().is("annotation")) {
-          annotation(model);
-        } else {
-          equation(model, initial);
-          comment();
+    boolean isRead = true;
+    Section section = Section.PUBLIC;
+    while (!isEnd(simpleName)) {
+      int first = position;
+      int outerDepth = depth;
+      try {
+        section = element(model, section, simpleName);
+      } catch (ArgumentTypeException unsupported) {
+        if (isTruncated || peek().kind() == Kind.END) {
+          isTruncated = true;
+          throw unsupported;
         }
-        expect(";");
+        isRead = false;
+        depth = outerDepth;
+        position = first;
+        skipElement(model, simpleName);
       }
     }
-    expect(name.substring(name.lastIndexOf('.') + 1));
+    position += 2;
     expect(";");
-    if (peek().kind() != Kind.END) {
-      throw unexpected();
+    return isRead;
+  }
+
+  private boolean isEnd(String simpleName) {
+    return peek().is("end") && tokens.get(position + 1).text().equals(simpleName);
+  }
+
+  /** The parts of a class. */
+  private enum Section {
+    PUBLIC, PROTECTED, EQUATION, INITIAL_EQUATION
+  }
+
+  /**
+   * Read an element of a class, or the start of a section.
+   *
+   * @return the section of the next element
+   */
+  private Section element(SystemModel.Parts model, Section section, String simpleName) {
+    if (accept("public")) {
+      return Section.PUBLIC;
     }
-    return model.build(source);
+    if (accept("protected")) {
+      return Section.PROTECTED;
+    }
+    if (accept("equation")) {
+      return Section.EQUATION;
+    }
+    if (accept("initial")) {
+      expect("equation");
+      return Section.INITIAL_EQUATION;
+    }
+    if (peek().is("annotation")) {
+      annotation(model);
+      expect(";");
+    } else if (section == Section.EQUATION || section == Section.INITIAL_EQUATION) {
+      equation(model, section == Section.INITIAL_EQUATION);
+      comment();
+      expect(";");
+    } else if (accept("extends")) {
+      String base = typeName();
+      model.extendsModels.add(new SystemModel.Extension(base, modifiers()));
+      comment();
+      expect(";");
+    } else if (accept("import")) {
+      importNames(simpleName);
+    } else if (isClass()) {
+      model.classes.add(classDefinition(model.name));
+    } else {
+      declaration(model, section == Section.PROTECTED);
+    }
+    return section;
   }
 
-  /** A partial or encapsulated class would be written without this prefix after a change. */
-  private boolean isPrefixed() {
-    return tokens.stream().limit(position).anyMatch(t -> t.is("partial") || t.is("encapsulated"));
+  /** Go to the token after an element which can't be read. */
+  private void skipElement(SystemModel.Parts model, String simpleName) {
+    int first = position;
+    while (List.of("replaceable", "redeclare", "inner", "outer", "final").contains(peek().text())) {
+      next();
+    }
+    if (position > first && isClass()) {
+      try {
+        model.classes.add(classDefinition(model.name));
+        return;
+      } catch (ArgumentTypeException noClass) {
+        if (isTruncated) {
+          throw noClass;
+        }
+      }
+    }
+    position = first;
+    while (!isEnd(simpleName) && !accept(";")) {
+      if (next().kind() == Kind.END) {
+        isTruncated = true;
+        throw unexpected();
+      }
+    }
   }
 
-  private boolean isStartOfSection() {
-    Token token = peek();
-    return token.is("end") || token.is("equation") || token.is("initial")
-        || token.kind() == Kind.END;
+  /**
+   * Read the names which are imported, and write the full ones in their place in the rest of the
+   * class.
+   */
+  private void importNames(String simpleName) {
+    Map<String, String> imported = new LinkedHashMap<>();
+    int first = position;
+    if (tokens.get(position + 1).is("=")) {
+      String alias = identifier();
+      next();
+      imported.put(alias, qualifiedName());
+    } else {
+      do {
+        if (peek().is("{")) {
+          String scope = text(first);
+          do {
+            next();
+            String name = identifier();
+            imported.put(name, scope + name);
+          } while (peek().is(","));
+          expect("}");
+          break;
+        }
+        if (!accept("Modelica")) {
+          identifier();
+        }
+      } while (accept("."));
+      if (imported.isEmpty()) {
+        imported.put(tokens.get(position - 1).text(), text(first));
+      }
+    }
+    comment();
+    expect(";");
+    replaceNames(imported, endOf(simpleName));
+  }
+
+  /**
+   * The files of the standard library use the units by a short name which is imported in the packages
+   * around them, and these are other files.
+   */
+  private void importUnits(String within) {
+    if (within.equals("Modelica") || within.startsWith("Modelica.")) {
+      try {
+        replaceNames(Map.of("SI", "Modelica.Units.SI"), tokens.size());
+      } catch (ArgumentTypeException otherElement) {
+        // the name stands for something else in this file
+        return;
+      }
+    }
+  }
+
+  /** Write the full names of the imported ones from the current token up to another one. */
+  private void replaceNames(Map<String, String> imported, int end) {
+    List<Token> changed = new ArrayList<>(tokens.subList(0, position));
+    for (int i = position; i < tokens.size(); i++) {
+      Token token = tokens.get(i);
+      Token previous = tokens.get(Math.max(0, i - 1));
+      String fullName = i < end && token.kind() == Kind.NAME && !previous.is(".")
+          && !previous.is("end") && !previous.is("import") ? imported.get(token.text()) : null;
+      if (fullName == null || tokens.get(i + 1).is("=")
+          && (previous.is("(") || previous.is(","))) {
+        changed.add(token);
+        continue;
+      }
+      boolean isElement = CLASSES.contains(previous.text()) || previous.kind() == Kind.NAME
+          && !ModelicaNames.isKeyword(previous.text()) && !isClassName(i - 1);
+      if (isElement) {
+        // another element has this name
+        throw new ArgumentTypeException("this name is imported: " + token.text());
+      }
+      String[] names = fullName.split("\\.");
+      for (int k = 0; k < names.length; k++) {
+        if (k > 0) {
+          changed.add(new Token(Kind.SYMBOL, ".", token.start(), token.end()));
+        }
+        changed.add(new Token(Kind.NAME, names[k], token.start(), token.end()));
+      }
+    }
+    tokens = changed;
+  }
+
+  /** Whether a token is the name in the first line of a class, after which its elements start. */
+  private boolean isClassName(int i) {
+    return i > 0 && (CLASSES.contains(tokens.get(i - 1).text())
+        || i > 1 && tokens.get(i - 1).is("extends") && CLASSES.contains(tokens.get(i - 2).text()));
+  }
+
+  private String typeName() {
+    return PREDEFINED_TYPES.contains(peek().text()) ? next().text() : qualifiedName();
   }
 
   private String qualifiedName() {
@@ -381,15 +729,14 @@ final class ModelicaParser {
     return text(first);
   }
 
-  private void declaration(SystemModel.Parts model) {
+  private void declaration(SystemModel.Parts model, boolean isProtected) {
+    boolean isFinal = accept("final");
     String prefix = "";
-    if (List.of("parameter", "constant", "discrete", "input", "output")
+    if (List.of("parameter", "constant", "discrete", "input", "output", "flow")
         .contains(peek().text())) {
       prefix = next().text();
     }
-    String type = List.of("Real", "Integer", "Boolean", "String").contains(peek().text())
-        ? next().text()
-        : qualifiedName();
+    String type = typeName();
     do {
       int first = position;
       identifier();
@@ -398,11 +745,12 @@ final class ModelicaParser {
       Map<String, String> modifiers = modifiers();
       String value = accept("=") ? expressionText() : null;
       comment();
-      Declaration declaration = new Declaration(prefix, type, name, modifiers, value);
+      Declaration declaration =
+          new Declaration(isProtected, isFinal, prefix, type, name, modifiers, value);
       if (prefix.equals("parameter") || prefix.equals("constant")) {
         model.parameters.add(declaration);
-      } else if (value != null) {
-        // the declaration equation of a variable
+      } else if (value != null && (declaration.isInput() || name.endsWith("]"))) {
+        // the value of an input or an array
         throw unexpected();
       } else if (SystemModel.isVariableType(type)) {
         model.variables.add(declaration);
@@ -413,11 +761,22 @@ final class ModelicaParser {
     expect(";");
   }
 
-  /** The modifiers <code>(name = value, ...)</code>, if there are any. */
+  /**
+   * The modifiers <code>(name = value, ...)</code>, if there are any. The modifiers of a part,
+   * <code>x(start = 1)</code>, have the name <code>x.start</code>.
+   */
   private Map<String, String> modifiers() {
     Map<String, String> modifiers = new LinkedHashMap<>();
-    if (accept("(")) {
+    modifiers(modifiers, "");
+    return modifiers;
+  }
+
+  private void modifiers(Map<String, String> modifiers, String scope) {
+    if (accept("(") && !accept(")")) {
       do {
+        while (peek().is("final") || peek().is("each")) {
+          next();
+        }
         int attribute = position;
         do {
           // the attributes min and max have the names of functions
@@ -425,13 +784,19 @@ final class ModelicaParser {
             identifier();
           }
         } while (accept("."));
-        String attributeName = text(attribute);
-        expect("=");
-        modifiers.put(attributeName, expressionText());
+        String attributeName = scope + text(attribute);
+        boolean hasParts = peek().is("(");
+        modifiers(modifiers, attributeName + ".");
+        if (!hasParts || peek().is("=")) {
+          expect("=");
+          modifiers.put(attributeName, expressionText());
+        }
+        if (peek().kind() == Kind.STRING) {
+          next();
+        }
       } while (accept(","));
       expect(")");
     }
-    return modifiers;
   }
 
   /** Skip a description string and an annotation, which have no meaning for the equations. */
@@ -542,8 +907,90 @@ final class ModelicaParser {
       model.connections.add(new Connection(from, componentReference()));
       expect(")");
     } else {
-      (initial ? model.initialEquations : model.equations).add(simpleEquation());
+      equations(initial ? model.initialEquations : model.equations);
     }
+  }
+
+  /** Read an equation, or the ones in an <code>if</code> equation. */
+  private void equations(List<Equation> equations) {
+    if (!accept("if")) {
+      equations.add(simpleEquation());
+      return;
+    }
+    if (++depth > MAX_DEPTH) {
+      throw new ArgumentTypeException("this Modelica code is nested too deeply");
+    }
+    List<String> conditions = new ArrayList<>();
+    List<List<Equation>> branches = new ArrayList<>();
+    boolean isLast = false;
+    while (!accept("end")) {
+      if (!isLast) {
+        conditions.add(expressionText());
+        expect("then");
+      }
+      List<Equation> branch = new ArrayList<>();
+      while (!peek().is("elseif") && !peek().is("else") && !peek().is("end")) {
+        equations(branch);
+        comment();
+        expect(";");
+      }
+      branches.add(branch);
+      if (!isLast && !accept("elseif")) {
+        isLast = accept("else");
+      }
+    }
+    expect("if");
+    depth--;
+    if (!isLast) {
+      branches.add(List.of());
+    }
+    equations.addAll(joined(conditions, branches));
+  }
+
+  /**
+   * The equations of an <code>if</code> equation as equations which hold at any time. The equations
+   * of the branches with the same left-hand side belong together; the other ones are written as
+   * <code>0 = if c then lhs1 - rhs1 else lhs2 - rhs2</code>.
+   */
+  private static List<Equation> joined(List<String> conditions, List<List<Equation>> branches) {
+    int count = branches.get(0).size();
+    if (branches.stream().anyMatch(branch -> branch.size() != count)) {
+      throw new ArgumentTypeException("the branches have different numbers of equations");
+    }
+    List<Equation> result = new ArrayList<>();
+    List<List<Equation>> rest = new ArrayList<>();
+    branches.forEach(branch -> rest.add(new ArrayList<>(branch)));
+    for (Equation equation : branches.get(0)) {
+      List<Equation> same = new ArrayList<>();
+      for (List<Equation> branch : rest) {
+        branch.stream().filter(e -> e.lhs().equals(equation.lhs())).findFirst()
+            .ifPresent(same::add);
+      }
+      if (same.size() == rest.size()) {
+        for (int i = 0; i < same.size(); i++) {
+          rest.get(i).remove(same.get(i));
+        }
+        result.add(new Equation(equation.lhs(),
+            conditional(conditions, same.stream().map(Equation::rhs).toList())));
+      }
+    }
+    for (int i = 0; i < rest.get(0).size(); i++) {
+      List<String> residuals = new ArrayList<>();
+      for (List<Equation> branch : rest) {
+        residuals.add(branch.get(i).lhs() + " - (" + branch.get(i).rhs() + ")");
+      }
+      result.add(new Equation("0", conditional(conditions, residuals)));
+    }
+    return result;
+  }
+
+  private static String conditional(List<String> conditions, List<String> values) {
+    StringBuilder buf = new StringBuilder();
+    for (int i = 0; i < conditions.size(); i++) {
+      buf.append(i == 0 ? "if " : " elseif ").append(conditions.get(i)).append(" then ")
+          .append(values.get(i));
+    }
+    return buf.append(" else ").append(values.get(values.size() - 1)).toString();
   }
 
   private Equation simpleEquation() {
