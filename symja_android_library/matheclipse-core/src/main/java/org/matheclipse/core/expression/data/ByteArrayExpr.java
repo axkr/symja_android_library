@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.ObjectInput;
 import java.io.ObjectOutput;
 import java.util.Arrays;
+import java.util.Base64;
 import org.matheclipse.core.expression.DataExpr;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -79,6 +80,16 @@ public class ByteArrayExpr extends DataExpr<byte[]> implements Externalizable {
       return Arrays.equals(fData, ((ByteArrayExpr) obj).fData);
     }
     return false;
+  }
+
+  /**
+   * <code>ByteArray("...")</code> with the bytes as a Base64 string, or <code>ByteArray("")</code>
+   * without bytes.
+   */
+  @Override
+  public IAST fullForm() {
+    return F.unaryAST1(S.ByteArray,
+        fData.length == 0 ? F.CEmptyString : F.stringx(Base64.getEncoder().encodeToString(fData)));
   }
 
   /** {@inheritDoc} */

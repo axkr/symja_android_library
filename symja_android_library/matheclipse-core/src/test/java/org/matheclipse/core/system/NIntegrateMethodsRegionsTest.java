@@ -285,4 +285,10 @@ public class NIntegrateMethodsRegionsTest extends ExprEvaluatorTestCase {
         "1.75");
   }
 
+  /** Without a denominator there is no search for poles at each point of the outer integral. */
+  @Test
+  public void testNIntegrateManyTermsInThreeVariables() {
+    check("NIntegrate(x*Exp(y)+x^2*y/E^z+x^3*y*z-Exp(x)*z*Sin(y)-y*Sin(x)*Sin(z),{x,1,3},{y,-1,1},{z,-2,0})", //
+        "18.80322");
+  }
 }

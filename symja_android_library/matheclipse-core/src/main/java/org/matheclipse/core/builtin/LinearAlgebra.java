@@ -2707,8 +2707,10 @@ public final class LinearAlgebra {
         return new IAST[] {valueList, vectors};
       }
       if (!hasZeroEigenvector(ced, count)) {
-        return new IAST[] {valueList, zeroDependentEigenvectors(valueList, F.mapRange(0, count,
-            j -> S.Normalize.of(engine, Convert.complexVector2List(ced.getEigenvector(j)))))};
+        vectors = F.mapRange(0, count,
+            j -> S.Normalize.of(engine, Convert.complexVector2List(ced.getEigenvector(j))));
+        return new IAST[] {valueList, zeroDependentEigenvectors(valueList,
+            independentEigenvectors(matrix, values, vectors))};
       }
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
@@ -2732,6 +2734,163 @@ public final class LinearAlgebra {
     return new IAST[] {valueList, zeroDependentEigenvectors(valueList,
         F.mapRange(0, valueList.argSize(), j -> S.Normalize.of(engine,
             Convert.complexVector2List(edns.getEigenvector(order[j])))))};
+  }
+
+  /** The smallest singular value of the unit eigenvectors of one eigenvalue which are kept. */
+  private static final double ILL_CONDITIONED_EIGENVECTORS = 1.0e-3;
+
+  /** The relative size of a singular value or of a difference which is rounding noise. */
+  private static final double EIGENSPACE_NOISE = 1.0e-10;
+
+  /** The size of an eigenvalue relative to the norm of the matrix which is rounding noise. */
+  private static final double ZERO_EIGENVALUE = 1.0e-14;
+
+  /**
+   * The unit <code>vectors</code> of the ordered eigenvalues <code>values</code> of a real matrix,
+   * where the ones of a repeated real eigenvalue are replaced by an orthonormal basis of its
+   * eigenspace if they are dependent or nearly so: the decomposition finds each of them from
+   * another start vector, which gives three vectors of a plane for the eigenvalue 0 of
+   * <code>{{1,1,0},{1,1,0},{0,0,0}}</code> with one more row and column of zeros. An eigenvalue with
+   * a smaller eigenspace than its multiplicity keeps its vectors, and so do different eigenvalues
+   * which are only close to each other compared with the norm of the matrix.
+   */
+  private static IAST independentEigenvectors(RealMatrix matrix, Complex[] values, IAST vectors) {
+    final int n = matrix.getRowDimension();
+    final int count = vectors.argSize();
+    final double scale = matrix.getNorm1();
+    if (count < 2 || !(scale > 0.0) || Double.isInfinite(scale)) {
+      return vectors;
+    }
+    IASTMutable result = F.NIL;
+    int start = 0;
+    while (start < values.length) {
+      int end = start + 1;
+      while (end < values.length && values[end].getImaginary() == 0.0
+          && values[start].getImaginary() == 0.0
+          && isSameEigenvalue(values[start].getReal(), values[end].getReal(), n * scale)) {
+        end++;
+      }
+      final int stop = Math.min(end, count);
+      if (stop - start > 1 && isIllConditioned(vectors, start, stop, n)) {
+        final RealMatrix shifted = matrix.copy();
+        double mean = 0.0;
+        for (int i = start; i < end; i++) {
+          mean += values[i].getReal() / (end - start);
+        }
+        for (int i = 0; i < n; i++) {
+          shifted.addToEntry(i, i, -mean);
+        }
+        final org.hipparchus.linear.SingularValueDecomposition svd =
+            new org.hipparchus.linear.SingularValueDecomposition(shifted);
+        final double[] singularValues = svd.getSingularValues();
+        if (singularValues[n - (end - start)] <= n * EIGENSPACE_NOISE * scale) {
+          final double[][] basis = new double[stop - start][];
+          boolean accurate = true;
+          for (int i = start; i < stop && accurate; i++) {
+            basis[i - start] = svd.getV().getColumn(n - 1 - (i - start));
+            // an eigenvalue which is 0 up to rounding errors is no measure for a row of zeros
+            final double value = values[i].getReal();
+            accurate = isEigenvector(matrix,
+                isSameEigenvalue(value, 0.0, n * scale) ? 0.0 : value, basis[i - start],
+                ((IAST) vectors.get(i + 1)).toDoubleVector());
+          }
+          if (accurate) {
+            if (result.isNIL()) {
+              result = vectors.copy();
+            }
+            for (int i = start; i < stop; i++) {
+              result.set(i + 1, largestPositive(basis[i - start]));
+            }
+          }
+        }
+      }
+      start = end;
+    }
+    return result.orElse(vectors);
+  }
+
+  /**
+   * Whether two eigenvalues are one up to rounding errors: relative to their own size, or because
+   * both are <code>0</code> compared with <code>scale</code>.
+   */
+  private static boolean isSameEigenvalue(double a, double b, double scale) {
+    final double size = Math.max(Math.abs(a), Math.abs(b));
+    return Math.abs(a - b) <= EIGENSPACE_NOISE * size || size <= ZERO_EIGENVALUE * scale;
+  }
+
+  /**
+   * Whether the unit vector <code>candidate</code> is an eigenvector of <code>value</code> as good
+   * as the one it replaces, up to the rounding errors of each row of the matrix. The norm of the
+   * whole matrix is no measure: a row may be much smaller than another one.
+   */
+  private static boolean isEigenvector(RealMatrix matrix, double value, double[] candidate,
+      double[] replaced) {
+    final int n = candidate.length;
+    final double[] residual = new double[n];
+    final double[] rounding = new double[n];
+    double replacedResidual = 0.0;
+    for (int i = 0; i < n; i++) {
+      double replacedSum = -value * replaced[i];
+      double products = Math.abs(value * candidate[i]);
+      double row = Math.abs(value);
+      residual[i] = -value * candidate[i];
+      for (int j = 0; j < n; j++) {
+        final double entry = matrix.getEntry(i, j);
+        residual[i] += entry * candidate[j];
+        replacedSum += entry * replaced[j];
+        products += Math.abs(entry * candidate[j]);
+        row += Math.abs(entry);
+      }
+      rounding[i] = Math.max(EIGENVECTOR_RESIDUAL * products, 8.0 * n * Math.ulp(row));
+      replacedResidual = Math.hypot(replacedResidual, replacedSum);
+    }
+    for (int i = 0; i < n; i++) {
+      if (!(Math.abs(residual[i]) <= Math.max(replacedResidual, rounding[i]))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The relative size of the residual of an eigenvector which is rounding noise. */
+  private static final double EIGENVECTOR_RESIDUAL = 1.0e-12;
+
+  /**
+   * Whether the unit vectors at the positions <code>start</code> (inclusive) to <code>stop</code>
+   * (exclusive), counted from 0, are real and dependent, or nearly so.
+   */
+  private static boolean isIllConditioned(IAST vectors, int start, int stop, int n) {
+    final double[][] rows = new double[stop - start][];
+    for (int i = start; i < stop; i++) {
+      final IExpr vector = vectors.get(i + 1);
+      rows[i - start] = vector.isList() && ((IAST) vector).forAll(x -> x.isReal()) //
+          ? ((IAST) vector).toDoubleVector()
+          : null;
+      if (rows[i - start] == null || rows[i - start].length != n) {
+        return false;
+      }
+    }
+    final double[] singularValues = new org.hipparchus.linear.SingularValueDecomposition(
+        MatrixUtils.createRealMatrix(rows)).getSingularValues();
+    return singularValues[singularValues.length - 1] < ILL_CONDITIONED_EIGENVECTORS;
+  }
+
+  /** The vector or its negative, so that the first component of the largest size is positive. */
+  private static IAST largestPositive(double[] vector) {
+    double largest = 0.0;
+    for (double x : vector) {
+      largest = Math.max(largest, Math.abs(x));
+    }
+    double sign = 1.0;
+    for (double x : vector) {
+      if (Math.abs(x) >= largest * (1.0 - EIGENVALUE_CLUSTER)) {
+        sign = Math.signum(x);
+        break;
+      }
+    }
+    final double factor = sign;
+    return F.mapRange(0, vector.length,
+        i -> F.num(F.isZero(vector[i], EIGENVECTOR_CHOP) ? 0.0 : factor * vector[i]));
   }
 
   /**
@@ -7793,7 +7952,7 @@ public final class LinearAlgebra {
                 && m.forAll(row -> ((IAST) row).forAll(x -> x.isNumericFunction(true))) ? F.N(norm)
                     : norm;
           }
-          if (ast.isAST1()) {
+          if (matrixNorm == F.C2) {
             // a symbolic matrix may have no singular values; that is no error of Norm
             IExpr singularValueList = engine.evalQuiet(F.SingularValueList(arg1));
             if (singularValueList.isList() && singularValueList.argSize() > 0) {

@@ -8,6 +8,7 @@ import java.io.ObjectOutput;
 import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Objects;
 import org.hipparchus.complex.Complex;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -832,28 +833,17 @@ public class NumericArrayExpr extends DataExpr<Object> implements INumericArray,
     }
     if (obj instanceof NumericArrayExpr) {
       NumericArrayExpr numericArray = (NumericArrayExpr) obj;
-      if (fType == numericArray.fType) {
-        switch (fType) {
-          case Integer8:
-            return Arrays.equals((byte[]) fData, (byte[]) numericArray.fData);
-          case Integer16:
-            return Arrays.equals((short[]) fData, (short[]) numericArray.fData);
-          case Integer32:
-            return Arrays.equals((int[]) fData, (int[]) numericArray.fData);
-          case Integer64:
-            return Arrays.equals((long[]) fData, (long[]) numericArray.fData);
-          case Real32:
-            return Arrays.equals((float[]) fData, (float[]) numericArray.fData);
-          case Real64:
-            return Arrays.equals((double[]) fData, (double[]) numericArray.fData);
-          case ComplexReal32:
-            return Arrays.equals((float[]) fData, (float[]) numericArray.fData);
-          case ComplexReal64:
-            return Arrays.equals((double[]) fData, (double[]) numericArray.fData);
-        }
-      }
+      // the type fixes the class of the array
+      return fType == numericArray.fType && Arrays.equals(fDimension, numericArray.fDimension)
+          && Objects.deepEquals(fData, numericArray.fData);
     }
     return false;
+  }
+
+  /** <code>NumericArray(list, "type")</code> */
+  @Override
+  public IAST fullForm() {
+    return F.binaryAST2(S.NumericArray, normal(false), F.stringx(getStringType()));
   }
 
   @Override

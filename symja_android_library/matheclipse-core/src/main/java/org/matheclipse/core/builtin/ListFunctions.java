@@ -14,7 +14,6 @@ import java.util.NoSuchElementException;
 import java.util.Set;
 import org.apache.commons.text.similarity.LevenshteinDistance;
 import java.util.SortedSet;
-import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
@@ -56,7 +55,6 @@ import org.matheclipse.core.eval.util.positions.DeletePositions;
 import org.matheclipse.core.eval.util.positions.InsertPositions;
 import org.matheclipse.core.expression.ASTRealVector;
 import org.matheclipse.core.expression.ASTSeriesData;
-import org.matheclipse.core.expression.DefaultDict;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -5000,34 +4998,47 @@ public final class ListFunctions {
    */
   private static final class Gather extends AbstractEvaluator {
 
+    /**
+     * Gather the elements into groups. An element belongs to the first group for whose first
+     * element <code>sameTest</code> is <code>True</code>; the test needs no relation to the order
+     * of the elements, as <code>Abs(#1)==Abs(#2)&amp;</code> has none.
+     */
+    private static IAST gather(IAST list, BiPredicate<IExpr, IExpr> sameTest, EvalEngine engine) {
+      final List<IASTAppendable> groups = new ArrayList<IASTAppendable>();
+      for (int i = 1; i < list.size(); i++) {
+        engine.checkTimeLimit();
+        final IExpr element = list.get(i);
+        IASTAppendable group = null;
+        for (IASTAppendable candidate : groups) {
+          if (sameTest.test(candidate.arg1(), element)) {
+            group = candidate;
+            break;
+          }
+        }
+        if (group == null) {
+          group = F.ListAlloc();
+          groups.add(group);
+        }
+        group.append(element);
+      }
+      return F.mapRange(0, groups.size(), groups::get);
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       int size = ast.size();
       if (ast.arg1().isAST() && !ast.arg1().isDirectedInfinity()) {
         IAST arg1AST = (IAST) ast.arg1();
-        final DefaultDict<IASTAppendable> defaultdict;
-        if (size > 2) {
-          IExpr arg2 = ast.arg2();
-          defaultdict = new DefaultDict<IASTAppendable>(
-              new TreeMap<IExpr, IExpr>(Comparators.binaryPredicateComparator(arg2)),
-              () -> F.ListAlloc());
-        } else {
-          SameQGroups groups = new SameQGroups(arg1AST.size());
-          for (int i = 1; i < arg1AST.size(); i++) {
-            groups.add(arg1AST.get(i), arg1AST.get(i));
-          }
-          return groups.result;
+        if (size > 2 && ast.arg2() != S.SameQ) {
+          final BiPredicate<IExpr, IExpr> sameTest = Predicates.isBinaryTrue(ast.arg2());
+          return ast.arg2() == S.Equal ? EqualGroups.gather(arg1AST, sameTest, engine)
+              : gather(arg1AST, sameTest, engine);
         }
-        IASTAppendable result = F.ListAlloc(arg1AST.size());
+        SameQGroups groups = new SameQGroups(arg1AST.size());
         for (int i = 1; i < arg1AST.size(); i++) {
-          IExpr arg = arg1AST.get(i);
-          IASTAppendable subResult = defaultdict.getValue(arg);
-          if (subResult.isEmpty()) {
-            result.append(subResult);
-          }
-          subResult.append(arg);
+          groups.add(arg1AST.get(i), arg1AST.get(i));
         }
-        return result;
+        return groups.result;
       }
       if (ast.arg1().isSparseArray()) {
         return F.NIL;
@@ -12051,6 +12062,161 @@ public final class ListFunctions {
         result.append(group);
       }
       group.append(element);
+    }
+  }
+
+  /**
+   * Groups of elements for the test <code>Equal</code>. An element belongs to the first group whose
+   * first element is equal to it, as for every other test, but most groups are excluded without an
+   * evaluation: a real number is compared only with the ones close to it, and two different
+   * literals, such as strings, symbols and lists of them, are never equal.
+   */
+  private static final class EqualGroups {
+    /** More than the relative tolerance of <code>Equal</code> for machine numbers. */
+    private static final double NEIGHBOURHOOD = 0x1.0p-44;
+
+    private final BiPredicate<IExpr, IExpr> equal;
+    private final EvalEngine engine;
+    private final List<IASTAppendable> groups = new ArrayList<IASTAppendable>();
+    /** The groups by their first elements. */
+    private final java.util.Map<IExpr, Integer> first = new HashMap<IExpr, Integer>();
+    /** The groups of real numbers by their machine values. */
+    private final java.util.TreeMap<Double, List<Integer>> reals =
+        new java.util.TreeMap<Double, List<Integer>>();
+    /** The groups whose first element is neither in the range of machine numbers nor a literal. */
+    private final List<Integer> others = new ArrayList<Integer>();
+
+    private EqualGroups(BiPredicate<IExpr, IExpr> equal, EvalEngine engine) {
+      this.equal = equal;
+      this.engine = engine;
+    }
+
+    static IAST gather(IAST list, BiPredicate<IExpr, IExpr> equal, EvalEngine engine) {
+      final EqualGroups result = new EqualGroups(equal, engine);
+      for (int i = 1; i < list.size(); i++) {
+        engine.checkTimeLimit();
+        result.add(list.get(i));
+      }
+      return F.mapRange(0, result.groups.size(), result.groups::get);
+    }
+
+    private void add(IExpr element) {
+      final double value = machineValue(element);
+      final boolean isReal = !Double.isNaN(value);
+      final boolean isLiteral = !isReal && !element.isRational() && isLiteral(element);
+      int group = find(element, value, isReal, isLiteral);
+      if (group < 0) {
+        group = groups.size();
+        groups.add(F.ListAlloc());
+        first.putIfAbsent(element, group);
+        if (isReal) {
+          reals.computeIfAbsent(value, x -> new ArrayList<Integer>()).add(group);
+        } else if (!isLiteral) {
+          others.add(group);
+        }
+      }
+      groups.get(group).append(element);
+    }
+
+    /** The position of the first group for <code>element</code>, or <code>-1</code>. */
+    private int find(IExpr element, double value, boolean isReal, boolean isLiteral) {
+      final Integer same = first.get(element);
+      if (same != null && isEqual(same, element)) {
+        // the groups before were compared with the first element of this one
+        return same;
+      }
+      if (!isReal && !isLiteral) {
+        for (int i = 0; i < groups.size(); i++) {
+          if (isEqual(i, element)) {
+            return i;
+          }
+        }
+        return -1;
+      }
+      int result = Integer.MAX_VALUE;
+      if (isReal) {
+        final double distance = Math.abs(value) * NEIGHBOURHOOD;
+        for (List<Integer> positions : reals.subMap(value - distance, true, value + distance, true)
+            .values()) {
+          for (int i : positions) {
+            if (i < result && isEqual(i, element)) {
+              result = i;
+            }
+          }
+        }
+      }
+      for (int i : others) {
+        if (i >= result) {
+          break;
+        }
+        if (isEqual(i, element)) {
+          return i;
+        }
+      }
+      return result == Integer.MAX_VALUE ? -1 : result;
+    }
+
+    private boolean isEqual(int group, IExpr element) {
+      engine.checkTimeLimit();
+      final IExpr key = groups.get(group).arg1();
+      return !isDifferent(key, element) && equal.test(key, element);
+    }
+
+    /** Whether two numbers, or two numbers at the same position of two lists, are different. */
+    private static boolean isDifferent(IExpr a, IExpr b) {
+      if (a.isRational() && b.isRational()) {
+        return !a.equals(b);
+      }
+      if (a.isReal() && b.isReal()) {
+        return !Double.isNaN(machineValue(a)) && !Double.isNaN(machineValue(b))
+            && RealNumberComparison.compareWithTolerance((IReal) a, (IReal) b) != 0;
+      }
+      if (a.isList() && b.isList()) {
+        if (a.size() != b.size()) {
+          return true;
+        }
+        for (int i = 1; i < a.size(); i++) {
+          if (isDifferent(((IAST) a).get(i), ((IAST) b).get(i))) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    /**
+     * The machine value of a rational number or an inexact real number whose tolerance is not larger
+     * than the one of a machine number.
+     *
+     * @return <code>NaN</code> for all other expressions and beyond the range of machine numbers
+     */
+    private static double machineValue(IExpr x) {
+      if (!(x instanceof Num) && !x.isRational()
+          && !(x instanceof INum && ((INum) x).precision() >= 18)) {
+        return Double.NaN;
+      }
+      final double value = ((IReal) x).doubleValue();
+      if (value == 0.0) {
+        // no difference between the signs of zero
+        return x.isZero() ? 0.0 : Double.NaN;
+      }
+      return Math.abs(value) >= Double.MIN_NORMAL && Math.abs(value) <= Double.MAX_VALUE ? value
+          : Double.NaN;
+    }
+
+    /**
+     * Whether <code>x</code> is equal to no other literal and to no real number: an exact number, a
+     * string, a symbol without a meaning of its own, or a list of them.
+     */
+    private boolean isLiteral(IExpr x) {
+      if (x.isExactNumber() || x.isString()) {
+        return true;
+      }
+      if (x.isSymbol()) {
+        return x.isVariable() && ((ISymbol) x).getRulesData() == null
+            && engine.getAssumptions() == null;
+      }
+      return x.isList() && ((IAST) x).forAll(this::isLiteral);
     }
   }
 

@@ -278,4 +278,28 @@ public class NumericArrayTest extends ExprEvaluatorTestCase {
     // super.tearDown();
     Config.SHORTEN_STRING_LENGTH = 80;
   }
+
+  /** Two arrays are the same if type, dimensions and values are. */
+  @Test
+  public void testNumericArraySameQ() {
+    check("NumericArray({1,2,3,4},\"Integer8\")===NumericArray({{1,2},{3,4}},\"Integer8\")", //
+        "False");
+    check("NumericArray({1,255},\"UnsignedInteger8\")===NumericArray({1,255},\"UnsignedInteger8\")", //
+        "True");
+    check("NumericArray({1,2},\"UnsignedInteger8\")===NumericArray({1,2},\"Integer8\")", //
+        "False");
+  }
+
+  /** The arrays keep their type in a compressed string, and <code>FullForm</code> has the values. */
+  @Test
+  public void testNumericArrayCompress() {
+    check("Uncompress(Compress({ByteArray({1,2,250}),NumericArray({{1,2},{3,4}},\"UnsignedInteger8\")}))==={ByteArray({1,2,250}),NumericArray({{1,2},{3,4}},\"UnsignedInteger8\")}", //
+        "True");
+    check("Uncompress(Compress(ByteArray({})))", //
+        "ByteArray[0 Bytes]");
+    check("FullForm(NumericArray({{1,2}},\"Integer8\"))", //
+        "NumericArray(List(List(1, 2)), \"Integer8\")");
+    check("FullForm(ByteArray({1,2,3}))", //
+        "ByteArray(\"AQID\")");
+  }
 }

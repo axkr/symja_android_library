@@ -11,8 +11,12 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.SortedMap;
 import java.util.function.Predicate;
+import org.apfloat.ApcomplexMath;
+import org.apfloat.Apfloat;
+import org.apfloat.ApfloatMath;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.JASConvert;
@@ -25,7 +29,9 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.steps.StepLevel;
 import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.AbstractFractionSym;
+import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.EvalFlags.Flag;
 import org.matheclipse.core.interfaces.IAST;
@@ -36,6 +42,7 @@ import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
@@ -1614,6 +1621,231 @@ public class AlgebraUtil {
   }
 
   /**
+   * The greatest common divisor of two polynomials one of which is a single term: the smallest
+   * exponent of each variable. The coefficients are inexact, so that they have no common content.
+   *
+   * @return <code>null</code> if both polynomials have more than one term
+   */
+  private static GenPolynomial<IExpr> monomialGCD(GenPolynomial<IExpr> p1,
+      GenPolynomial<IExpr> p2) {
+    if (p1.length() != 1 && p2.length() != 1) {
+      return null;
+    }
+    if (p1.isZERO() || p2.isZERO()) {
+      return null;
+    }
+    ExpVector exponents = p1.leadingExpVector();
+    for (ExpVector e : p1.getMap().keySet()) {
+      exponents = exponents.gcd(e);
+    }
+    for (ExpVector e : p2.getMap().keySet()) {
+      exponents = exponents.gcd(e);
+    }
+    return new GenPolynomial<IExpr>(p1.ring, p1.ring.coFac.getONE(), exponents);
+  }
+
+  /**
+   * The greatest common divisor over inexact coefficients, where the terms of a remainder sequence
+   * swell with the number of variables, by way of the common variables: a divisor of
+   * <code>p2</code> has no other variables than <code>p2</code>, so that it divides <code>p1</code>
+   * only if it divides each coefficient of <code>p1</code> as a polynomial in its remaining
+   * variables. The coefficients are much smaller than <code>p1</code>, and the first one coprime to
+   * <code>p2</code> ends the loop.
+   */
+  private static GenPolynomial<IExpr> inexactCoefficientGCD(GenPolynomial<IExpr> p1,
+      GenPolynomial<IExpr> p2, GreatestCommonDivisor<IExpr> gcdEngine) {
+    if (p1.isZERO() || p2.isZERO()) {
+      return gcdEngine.gcd(p1, p2);
+    }
+    final GenPolynomial<IExpr> common = monomialGCD(p1, p2);
+    if (common != null) {
+      return common;
+    }
+    final List<GenPolynomial<IExpr>> parts = new ArrayList<GenPolynomial<IExpr>>();
+    coefficients(p1, usedVariables(p2), parts);
+    coefficients(p2, usedVariables(p1), parts);
+    if (parts.size() == 2) {
+      return remainderSequenceGCD(p1, p2, gcdEngine);
+    }
+    parts.sort((a, b) -> Integer.compare(a.length(), b.length()));
+    GenPolynomial<IExpr> gcd = parts.get(0).monic();
+    final EvalEngine engine = EvalEngine.get();
+    for (int i = 1; i < parts.size() && !gcd.isConstant(); i++) {
+      engine.checkTimeLimit();
+      if (gcd.length() > 1 && inexactQuotient(parts.get(i), gcd) != null) {
+        // a remainder sequence would take the rounding error for a remainder
+        continue;
+      }
+      final GenPolynomial<IExpr> monomial = monomialGCD(gcd, parts.get(i));
+      gcd = monomial != null ? monomial : remainderSequenceGCD(gcd, parts.get(i), gcdEngine);
+    }
+    return gcd.isConstant() ? p1.ring.getONE() : gcd;
+  }
+
+  /** The decimal logarithm of coefficients whose products stay in the range of machine numbers. */
+  private static final double MAX_COEFFICIENT_MAGNITUDE = 30.0;
+
+  /**
+   * The greatest common divisor from the remainder sequence. The products of very large or very
+   * small coefficients are beyond the range of machine numbers, so these polynomials are divided by
+   * their leading coefficients.
+   */
+  private static GenPolynomial<IExpr> remainderSequenceGCD(GenPolynomial<IExpr> p1,
+      GenPolynomial<IExpr> p2, GreatestCommonDivisor<IExpr> gcdEngine) {
+    return isExtreme(p1) || isExtreme(p2) ? gcdEngine.gcd(p1.monic(), p2.monic())
+        : gcdEngine.gcd(p1, p2);
+  }
+
+  private static boolean isExtreme(GenPolynomial<IExpr> p) {
+    for (IExpr coefficient : p.getMap().values()) {
+      if (!coefficient.isZero()
+          && Math.abs(magnitude(coefficient)) > MAX_COEFFICIENT_MAGNITUDE) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The quotient of polynomials with inexact coefficients. A coefficient which cancels up to the
+   * rounding error is <code>0</code>: the division of JAS stops at the first leading term which is
+   * no multiple of the one of the divisor, and would lose the terms after such a residue.
+   *
+   * @return <code>null</code> if <code>divisor</code> is no divisor of <code>p</code>
+   */
+  private static GenPolynomial<IExpr> inexactQuotient(GenPolynomial<IExpr> p,
+      GenPolynomial<IExpr> divisor) {
+    final ExpVector leading = divisor.leadingExpVector();
+    final IExpr leadingCoefficient = divisor.leadingBaseCoefficient();
+    final double epsilon = Math.max(roundingError(p), roundingError(divisor));
+    final TreeMap<ExpVector, IExpr> remainder =
+        new TreeMap<ExpVector, IExpr>(p.ring.tord.getDescendComparator());
+    remainder.putAll(p.getMap());
+    // the decimal logarithm of the largest number which was added to a coefficient
+    final Map<ExpVector, Double> sizes = new HashMap<ExpVector, Double>();
+    p.getMap().forEach((e, c) -> sizes.put(e, magnitude(c)));
+    final GenPolynomial<IExpr> quotient = new GenPolynomial<IExpr>(p.ring);
+    final EvalEngine engine = EvalEngine.get();
+    while (!remainder.isEmpty()) {
+      engine.checkTimeLimit();
+      final Map.Entry<ExpVector, IExpr> term = remainder.firstEntry();
+      if (!term.getKey().multipleOf(leading)) {
+        return null;
+      }
+      final ExpVector exponents = term.getKey().subtract(leading);
+      final IExpr factor = term.getValue().divide(leadingCoefficient);
+      quotient.doPutToMap(exponents, factor);
+      remainder.remove(term.getKey());
+      for (Map.Entry<ExpVector, IExpr> other : divisor.getMap().entrySet()) {
+        if (other.getKey().equals(leading)) {
+          continue;
+        }
+        final ExpVector e = other.getKey().sum(exponents);
+        final IExpr product = other.getValue().times(factor);
+        final double size =
+            Math.max(sizes.getOrDefault(e, Double.NEGATIVE_INFINITY), magnitude(product));
+        if (size == Double.POSITIVE_INFINITY || Double.isNaN(size)) {
+          // the product is beyond the range of its numbers
+          return null;
+        }
+        final IExpr difference = remainder.getOrDefault(e, F.C0).subtract(product);
+        sizes.put(e, size);
+        if (magnitude(difference) <= epsilon + size) {
+          remainder.remove(e);
+        } else {
+          remainder.put(e, difference);
+        }
+      }
+    }
+    return quotient;
+  }
+
+  /**
+   * The decimal logarithm of the absolute value, which is finite for every number except
+   * <code>0</code>: a coefficient like <code>10.0`30^400</code> is beyond the range of machine
+   * numbers.
+   */
+  private static double magnitude(IExpr number) {
+    if (number.isZero()) {
+      return Double.NEGATIVE_INFINITY;
+    }
+    final double value = ((INumber) number).complexNumValue().dabs();
+    if ((value >= Double.MIN_NORMAL && value <= Double.MAX_VALUE) || number instanceof Num
+        || number instanceof ComplexNum) {
+      return Math.log10(value);
+    }
+    final Apfloat size =
+        ApcomplexMath.abs(((INumber) number).apcomplexNumValue().apcomplexValue());
+    if (size.signum() == 0) {
+      return Double.NEGATIVE_INFINITY;
+    }
+    // the mantissa is between 0.1 and 1
+    return size.scale() + Math.log10(ApfloatMath.scale(size, -size.scale()).doubleValue());
+  }
+
+  /**
+   * The decimal logarithm of the relative error a coefficient of <code>p</code> may have after some
+   * operations.
+   */
+  private static double roundingError(GenPolynomial<IExpr> p) {
+    long digits = Long.MAX_VALUE;
+    for (IExpr coefficient : p.getMap().values()) {
+      if (coefficient.isInexactNumber()) {
+        digits = Math.min(digits, coefficient instanceof INum ? ((INum) coefficient).precision()
+            : ((INumber) coefficient).determinePrecision(false));
+      }
+    }
+    return digits == Long.MAX_VALUE ? Double.NEGATIVE_INFINITY
+        : digits <= ParserConfig.MACHINE_PRECISION ? -14.0 : 3.0 - digits;
+  }
+
+  /** Whether a coefficient of <code>p</code> is an inexact number. */
+  private static boolean hasInexactCoefficient(GenPolynomial<IExpr> p) {
+    for (IExpr coefficient : p.getMap().values()) {
+      if (coefficient.isInexactNumber()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether the position of an exponent vector is the one of a variable of <code>p</code>. */
+  private static boolean[] usedVariables(GenPolynomial<IExpr> p) {
+    final boolean[] used = new boolean[p.ring.nvar];
+    for (ExpVector e : p.getMap().keySet()) {
+      for (int i = 0; i < used.length; i++) {
+        used[i] |= e.getVal(i) > 0L;
+      }
+    }
+    return used;
+  }
+
+  /**
+   * Add the coefficients of <code>p</code> as a polynomial in the variables which are not
+   * <code>kept</code>.
+   */
+  private static void coefficients(GenPolynomial<IExpr> p, boolean[] kept,
+      List<GenPolynomial<IExpr>> parts) {
+    final Map<ExpVector, GenPolynomial<IExpr>> result =
+        new LinkedHashMap<ExpVector, GenPolynomial<IExpr>>();
+    for (Map.Entry<ExpVector, IExpr> term : p.getMap().entrySet()) {
+      ExpVector inner = term.getKey();
+      ExpVector outer = term.getKey();
+      for (int i = 0; i < kept.length; i++) {
+        if (kept[i]) {
+          outer = outer.subst(i, 0L);
+        } else {
+          inner = inner.subst(i, 0L);
+        }
+      }
+      final ExpVector exponents = inner;
+      result.merge(outer, new GenPolynomial<IExpr>(p.ring, term.getValue(), exponents),
+          (a, b) -> a.sum(b));
+    }
+    parts.addAll(result.values());
+  }
+
+  /**
    * The polynomial part of {@link #cancelGCD(IExpr, IExpr)}, which must run with
    * {@link EvalEngine#isExpandCoefficientsMode()} enabled.
    *
@@ -1721,6 +1953,20 @@ public class AlgebraUtil {
         if (gcd == null) {
           GreatestCommonDivisor<IExpr> engine =
               GCDFactory.getImplementation(ExprRingFactory.CONST);
+          if (numberCoefficients && (hasInexactCoefficient(p1) || hasInexactCoefficient(p2))) {
+            gcd = inexactCoefficientGCD(p1, p2, engine);
+            if (gcd.isONE()) {
+              return Optional.empty();
+            }
+            final GenPolynomial<IExpr> q1 = inexactQuotient(p1, gcd);
+            final GenPolynomial<IExpr> q2 = q1 == null ? null : inexactQuotient(p2, gcd);
+            if (q2 == null) {
+              return Optional.empty();
+            }
+            return Optional
+                .of(new IExpr[] {F.C1, substitutions.replaceBackward(F.eval(jas.exprPoly2Expr(q1))),
+                    substitutions.replaceBackward(F.eval(jas.exprPoly2Expr(q2)))});
+          }
           gcd = engine.gcd(p1, p2);
         }
         IExpr[] result = new IExpr[3];

@@ -4938,4 +4938,31 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("MatrixRank(Table(1/(x^i+y^j+i*p-j*q),{i,7},{j,8}))", //
         "7");
   }
+
+  /** A repeated eigenvalue of a machine matrix has independent eigenvectors, if the matrix is diagonalizable. */
+  @Test
+  public void testEigenvectorsRepeatedMachineEigenvalue() {
+    check("Min(SingularValueList(Eigenvectors(N({{25,0,-5,-5},{0,0,0,0},{-5,0,1,1},{-5,0,1,1}}/27))))>0.5", //
+        "True");
+    check("MatrixRank(Eigenvectors(N({{1/3,-1/3,1/3,0},{-1/3,1/3,-1/3,0},{1/3,-1/3,1/3,0},{0,0,0,0}})))", //
+        "4");
+    check("Chop(MatrixFunction(Cos,N({{1,1,0},{1,1,0},{0,0,2}}))-MatrixFunction(Cos,{{1,1,0},{1,1,0},{0,0,2}}))==ConstantArray(0,{3,3})", //
+        "True");
+  }
+
+  /** <code>Norm(m,2)</code> is the largest singular value as <code>Norm(m)</code> is. */
+  @Test
+  public void testNormTwoComplexMatrix() {
+    check("Norm({{1.0+I,2},{3*I,4}},2)", //
+        "5.50825");
+    check("Norm({{1.0+I,2},{3*I,4}},2)==Norm({{1.0+I,2},{3*I,4}})", //
+        "True");
+  }
+
+  /** Eigenvalues which are close only compared with the norm of the matrix keep their own eigenvectors. */
+  @Test
+  public void testEigenvectorsLargeNorm() {
+    check("With({m={{2.0*10^12,1,0},{0.25,3,1},{0.5,0,3.001}}},Max(Abs(Table(m.v-(v.m.v)*v,{v,Rest(Eigenvectors(m))})))<10^-3)", //
+        "True");
+  }
 }

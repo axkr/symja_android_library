@@ -17,6 +17,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.LimitException;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.data.ByteArrayExpr;
+import org.matheclipse.core.expression.data.NumericArrayExpr;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -229,12 +230,11 @@ public class WMACompress {
       return writeAST(F.binaryAST2(S.Complex, complex.re(), complex.im()), out);
     }
     if (expr instanceof ByteArrayExpr) {
-      byte[] bytes = ((ByteArrayExpr) expr).toData();
-      out.write('b');
-      writeInt(1, out);
-      writeInt(bytes.length, out);
-      out.write(bytes, 0, bytes.length);
-      return true;
+      // a packed array of bytes would be read back as a list of integers
+      return writeAST(((ByteArrayExpr) expr).fullForm(), out);
+    }
+    if (expr instanceof NumericArrayExpr) {
+      return writeAST(((NumericArrayExpr) expr).fullForm(), out);
     }
     if (expr instanceof SparseArrayExpr) {
       return writeAST(((SparseArrayExpr) expr).toCSRAST(), out);

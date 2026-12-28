@@ -2740,4 +2740,25 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
         "4");
   }
 
+  /** The area of a polygon which lies in a plane of a space with more than 3 dimensions. */
+  @Test
+  public void testAreaInFourDimensions() {
+    check("Area(Triangle({{0,0,0,0},{1,0,0,1},{0,1,1,0}}))", //
+        "1");
+    check("Area(Polygon({{0,0,0,0},{1,0,0,0},{1,1,0,0},{0,1,0,0}}))", //
+        "1");
+    check("Area(Polygon({{0,0,0,0},{1,0,0,0},{1,1,0,0},{0,1,0,1}}))", //
+        "Area(Polygon({{0,0,0,0},{1,0,0,0},{1,1,0,0},{0,1,0,1}}))");
+  }
+
+  /** The parts of a polygon which crosses itself do not cancel in a space with more than 3 dimensions. */
+  @Test
+  public void testAreaOfCrossingPolygonInFourDimensions() {
+    check("Area(Polygon({{0,0,0,0},{3,3,0,0},{3,0,0,0},{0,3,0,0}}))", //
+        "9/2");
+    check("Area(Polygon({{0,0,0,0},{1,1,1,1},{1,0,1,0},{0,1,0,1}}))", //
+        "1");
+    check("Area(Polygon({{0.0,0,0,0},{1,1,1,1},{1,0,1,0},{0,1,0,1}}))", //
+        "1.0");
+  }
 }

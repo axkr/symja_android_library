@@ -157,9 +157,14 @@ public final class IntegralTransformFunctions {
           // no closed integral of an undefined function, unless a DiracDelta picks out a value
           return linear;
         }
-        kernel = closedIntegral(F.Integrate(F.Times(f, F.Exp(F.Times(F.CI, omega, t))),
-            F.list(t, F.CNInfinity, F.CInfinity),
-            F.Rule(S.Assumptions, F.Element(omega, S.Reals))), engine);
+        try {
+          kernel = shiftedKernel(f, t, omega, engine);
+        } catch (Divergent dex) {
+          return linear;
+        }
+        if (kernel.isNIL()) {
+          kernel = integratedKernel(f, t, omega, engine);
+        }
         if (kernel.isNIL()) {
           return linear;
         }
@@ -174,6 +179,49 @@ public final class IntegralTransformFunctions {
       // the table gives the pairs in a form which still has to be simplified
       IExpr simplified = engine.evalQuiet(F.Simplify(transform));
       return simplified.leafCount() <= transform.leafCount() ? simplified : transform;
+    }
+
+    /** The kernel <code>Integrate(f*E^(I*w*t), {t, -Infinity, Infinity})</code>, if it is closed. */
+    private static @AllowNIL IExpr integratedKernel(IExpr f, IExpr t, IExpr w, EvalEngine engine) {
+      return closedIntegral(
+          F.Integrate(F.Times(f, F.Exp(F.Times(F.CI, w, t))),
+              F.list(t, F.CNInfinity, F.CInfinity), F.Rule(S.Assumptions, F.Element(w, S.Reals))),
+          engine);
+    }
+
+    /**
+     * The kernel of a function of <code>c0+c1*t</code> with a real <code>c0</code>, like
+     * <code>Sech(5/2-t)</code>: the one of the function of <code>c1*t</code> times
+     * <code>E^(-I*w*c0/c1)</code>.
+     *
+     * @return {@link F#NIL} if <code>f</code> depends on <code>t</code> in another way, or the
+     *         function without the shift has no closed kernel
+     */
+    private static @AllowNIL IExpr shiftedKernel(IExpr f, IExpr t, IExpr w, EvalEngine engine) {
+      final IExpr[] shift = new IExpr[1];
+      f.has(x -> {
+        if (shift[0] == null && x.isPlus() && !x.isFree(t, true)) {
+          final IAST c = coefficients(x, t, engine);
+          if (c != null && c.argSize() == 2 && !c.arg1().isZero() && isRealOrSymbolic(c.arg1())
+              && c.arg2().isRealResult()) {
+            shift[0] = engine.evaluate(F.Times(F.CN1, c.arg1(), F.Power(c.arg2(), F.CN1)));
+          }
+        }
+        return shift[0] != null;
+      }, false);
+      if (shift[0] == null) {
+        return F.NIL;
+      }
+      final IExpr centered =
+          engine.evaluate(F.ExpandAll(F.subst(f, t, F.Plus(t, shift[0]))));
+      if (centered.leafCount() >= f.leafCount()) {
+        return F.NIL;
+      }
+      IExpr k = kernel(centered, t, w, engine, 0);
+      if (k.isNIL()) {
+        k = integratedKernel(centered, t, w, engine);
+      }
+      return k.isNIL() ? F.NIL : F.Times(F.Exp(F.Times(F.CI, w, shift[0])), k);
     }
 
     /**

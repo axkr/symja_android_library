@@ -47349,4 +47349,89 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "p&&q");
   }
 
+  /** The test compares with the first element of each group, in the order of the groups. */
+  @Test
+  public void testGatherPairwise() {
+    check("Gather({-8,-3,4,-4,8,8},Abs(#1)==Abs(#2)&)", //
+        "{{-8,8,8},{-3},{4,-4}}");
+    check("Gather({1,2,3,4,5,6,8},Abs(#1-#2)<=1&)", //
+        "{{1,2},{3,4},{5,6},{8}}");
+    check("Gather({5,1,7,2},#1<#2&)", //
+        "{{5,7},{1,2}}");
+    check("Gather({},#1==#2&)", //
+        "{}");
+  }
+
+  /** Over a prime field the greatest common divisor is monic. */
+  @Test
+  public void testPolynomialExtendedGCDModulusMonic() {
+    check("PolynomialExtendedGCD(5*x^2+3,2*x+3,x,Modulus->7)", //
+        "{1,{4,1+4*x}}");
+    check("PolynomialExtendedGCD(3*x^2-3,2*x+2,x,Modulus->7)", //
+        "{1+x,{0,4}}");
+  }
+
+  /** A variable of the outer sum stays outside of the scope of an inner one over the same variable. */
+  @Test
+  public void testSumOfFunctionWithInnerSum() {
+    check("Sum(Function(m,Sum(g(k,m),{k,1,m}))[k],{k,1,2})", //
+        "g(1,1)+g(1,2)+g(2,2)");
+    check("Product(Function(m,Product(g(k,m),{k,1,m}))[k],{k,1,2})", //
+        "g(1,1)*g(1,2)*g(2,2)");
+    check("Sum(With({m=k},Sum(g(k,m),{k,1,m})),{k,1,2})", //
+        "g(1,1)+g(1,2)+g(2,2)");
+    check("Simplify(Sum(Function(m,Sum(k*m,{k,1,m}))[k],{k,1,n})-Sum(Sum(k*m,{k,1,m}),{m,1,n}))", //
+        "0");
+  }
+
+  /** A greatest common divisor has no other variables than both polynomials, which keeps it cheap for inexact coefficients. */
+  @Test
+  public void testTogetherInexactManyVariables() {
+    check("Together(18.3551417368*y+5.264237941093*x*y/E^z+47.37814146983*x^2-72.4693834987*y*z-79.34729173*z*Sin(y)-1.498861378*y*Sin(z)+7.1234567891*E^y)", //
+        "(7.12346*E^(y+z)+47.37814*E^z*x^2+18.35514*E^z*y+5.26424*x*y-72.46938*E^z*y*z-79.34729*E^z*z*Sin(y)-1.49886*E^z*y*Sin(z))/E^z");
+    check("Together((1.5*x*(1+z)+y+y*z)/(2+3*z+z^2))", //
+        "(1.5*x+y)/(2+z)");
+    // a rounding error is no remainder: no term gets lost, and the denominator is not squared
+    check("Together(-0.32418-a/(7.6+4.0*b)+4.0*a*c^2/(7.6+4.0*b))", //
+        "(-9.85507-4.0*a-5.18688*b+16.0*a*c^2)/(30.4+16.0*b)");
+  }
+
+  /** Coefficients beyond the range of machine numbers keep all their terms. */
+  @Test
+  public void testCancelInexactLargeCoefficients() {
+    check("Cancel((3.0`30^900*x*y+3.0`30^900*x+4.0`30*3.0`30^900*y+9.0`30*3.0`30^900)/(y+1.0`30))==(3.0`30^900*x*y+3.0`30^900*x+4.0`30*3.0`30^900*y+9.0`30*3.0`30^900)/(y+1.0`30)", //
+        "True");
+    check("PolynomialQ(Cancel((3.0`30^900*x*y+3.0`30^900*x+4.0`30*3.0`30^900*y+9.0`30*3.0`30^900)/(y+1.0`30)),y)", //
+        "False");
+    check("Cancel((3.0`30^-900*x^2+7.0`30*3.0`30^-900*x+6.0`30*3.0`30^-900)/(x+6.0`30))/3.0`30^-900//Expand", //
+        "1+1*x");
+    check("Cancel((1.5*10^200*x*y-1.5*10^200*y)/(2.0*10^200*x-2.0*10^200))", //
+        "0.75*y");
+  }
+
+  /** The body of a function is no iterator, even if it is a list which starts with the variable. */
+  @Test
+  public void testSumOfFunctionWithListBody() {
+    check("Sum(Function(m,{k,Sum(g(k),{k,1,m})})[k],{k,1,3})", //
+        "{6,3*g(1)+2*g(2)+g(3)}");
+    check("Product(Function(m,{k,Sum(g(k),{k,1,m})})[k],{k,1,2})", //
+        "{2,g(1)*(g(1)+g(2))}");
+    check("Sum(Function(m,Module({t=m},{k,Sum(g(k),{k,1,t})}))[k],{k,1,2})", //
+        "{3,2*g(1)+g(2)}");
+  }
+
+  /** <code>Equal</code> as a test gathers equal numbers, and excludes different ones without an evaluation. */
+  @Test
+  public void testGatherEqual() {
+    check("Gather({3,2.5,3.0,5/2,x,\"a\",x,\"a\",{3,1},{3.0,1}},Equal)", //
+        "{{3,3.0},{2.5,5/2},{x,x},{a,a},{{3,1},{3.0,1}}}");
+    check("Gather({Sqrt(3),1.7320508075688772,0,0.0,1+I,1.0+I},Equal)", //
+        "{{Sqrt(3),1.73205},{0,0.0},{1+I,1+I*1}}");
+    check("Gather({3,3.0,3,4},SameQ)", //
+        "{{3,3},{3.0},{4}}");
+    check("Length(Gather(Range(15000),Equal))", //
+        "15000");
+    check("Length(Gather(Range(15000),SameQ))", //
+        "15000");
+  }
 }

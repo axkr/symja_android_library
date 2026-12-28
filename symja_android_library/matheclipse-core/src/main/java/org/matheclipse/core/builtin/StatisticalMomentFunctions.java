@@ -4,10 +4,13 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.util.DistributionRegion;
+import org.matheclipse.core.expression.AbstractFractionSym;
+import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
@@ -270,6 +273,42 @@ public class StatisticalMomentFunctions {
     }
     // CPD-ON
 
+    /** The milliseconds to find a central moment for the exact values of machine numbers. */
+    private static final long EXACT_MOMENT_MILLIS = 5000L;
+
+    /**
+     * The central moment of a distribution with machine numbers as parameters, computed with their
+     * exact values, if the mean is large compared with the standard deviation: the moments and the
+     * integrals for <code>UniformDistribution({1000000.0,1000001.0})</code> cancel to the last digit
+     * in machine arithmetic.
+     *
+     * @return {@link F#NIL} if the digits don't cancel or the exact central moment is not rational
+     */
+    private static @AllowNIL IExpr exactCentralMoment(IAST dist, IExpr r, IExpr mean,
+        EvalEngine engine) {
+      if (!mean.isReal() || dist.isFree(x -> x instanceof Num, false)) {
+        return F.NIL;
+      }
+      final IExpr variance = engine.evaluate(F.Variance(dist));
+      if (!variance.isReal() || !variance.isPositive()) {
+        return F.NIL;
+      }
+      final double digits = r.evalf()
+          * Math.log10(Math.abs(mean.evalf()) / Math.sqrt(variance.evalf()));
+      if (!(digits > CANCELLED_DIGITS)) {
+        return F.NIL;
+      }
+      final IExpr exact = dist.replaceAll(
+          x -> x instanceof Num ? AbstractFractionSym.valueOfExact(((Num) x).doubleValue())
+              : F.NIL);
+      final IExpr moment = exact.isNIL() ? F.NIL
+          : TimeLimits.evaluateOrNil(F.CentralMoment(exact, r), EXACT_MOMENT_MILLIS);
+      return moment.isPresent() && moment.isRational() ? engine.evalN(moment) : F.NIL;
+    }
+
+    /** The number of digits which a central moment may lose without an exact calculation. */
+    private static final double CANCELLED_DIGITS = 6.0;
+
     /** Whether the third moment is known; it is indeterminate for a distribution with one value. */
     private static boolean hasThirdMoment(IExpr dist, EvalEngine engine) {
       final IExpr moment = engine.evaluate(F.Moment(dist, F.C3));
@@ -327,6 +366,10 @@ public class StatisticalMomentFunctions {
           return engine.evaluate(F.Together(
               StandardizedMoments.scaled(ratio, variance, r.equals(F.C4) ? F.C2 : F.C3D2)));
         }
+      }
+      final IExpr exact = exactCentralMoment((IAST) dist, r, mean, engine);
+      if (exact.isPresent()) {
+        return exact;
       }
       // from the moments: Sum(Binomial(r,k)*Moment(dist,k)*(-mean)^(r-k), {k,0,r})
       int order = r.toIntDefault();

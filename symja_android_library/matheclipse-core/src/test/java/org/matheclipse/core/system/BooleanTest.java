@@ -1756,4 +1756,34 @@ public class BooleanTest extends ExprEvaluatorTestCase {
     check("BooleanMinimize(p||!p,\"NAND\")", //
         "True");
   }
+
+  /** The algebraic normal form is an <code>Xor</code> of conjunctions, with at most one outer <code>Not</code>. */
+  @Test
+  public void testBooleanConvertANF() {
+    check("BooleanConvert(p||q,\"ANF\")", //
+        "p⊻q⊻p&&q");
+    check("BooleanConvert(p&&q||!r,\"ANF\")", //
+        "!(r⊻p&&q&&r)");
+    check("BooleanConvert(!p,\"ANF\")", //
+        "!p");
+    check("BooleanConvert(p||!p,\"ANF\")", //
+        "True");
+    check("BooleanConvert(Equivalent(p,q,r),\"ANF\")", //
+        "!(p⊻q⊻r⊻p&&q⊻p&&r⊻q&&r)");
+    check("BooleanConvert(#1||#2&,\"ANF\")", //
+        "#1⊻#2⊻#1&&#2&");
+  }
+
+  /** A boolean function object is converted by way of its formula, and a pure function stays one. */
+  @Test
+  public void testBooleanConvertBooleanFunctionForms() {
+    check("BooleanConvert(BooleanFunction(6,2)[p,q],\"ANF\")", //
+        "p⊻q");
+    check("BooleanConvert(BooleanFunction(1,1)[p],\"NAND\")", //
+        "!p");
+    check("BooleanConvert(BooleanFunction(7,2),\"NAND\")", //
+        "#1⊼#2&");
+    check("BooleanConvert(#1||#2&,\"NAND\")", //
+        "!#1⊼!#2&");
+  }
 }

@@ -33,6 +33,44 @@ import org.matheclipse.core.interfaces.ISymbol;
  * </code>
  */
 public class Iterator {
+  /** The functions whose arguments from the second one on are iterators. */
+  private static final java.util.Set<IExpr> ITERATOR_HEADS = java.util.Set.of(S.Sum, S.Product,
+      S.Table, S.Do, S.NSum, S.NProduct, S.Integrate, S.NIntegrate);
+
+  /**
+   * <code>expr</code> with new names for the iterator variables of its calls of <code>Sum</code>,
+   * <code>Table</code> and the like which are elements of <code>variables</code>. The bounds of an
+   * iterator are outside of its own scope and keep the variable.
+   */
+  public static IExpr renameIterators(IExpr expr, java.util.Set<IExpr> variables) {
+    if (!expr.isAST()) {
+      return expr;
+    }
+    final IAST ast = (IAST) expr;
+    IASTMutable result = ast.setAtCopy(0, renameIterators(ast.head(), variables));
+    for (int i = 1; i < result.size(); i++) {
+      result.set(i, renameIterators(result.get(i), variables));
+    }
+    if (!ITERATOR_HEADS.contains(result.head())) {
+      // the second argument of Function, Module, With and Block is their body
+      return result;
+    }
+    for (int i = 2; i < result.size(); i++) {
+      final IExpr spec = result.get(i);
+      if (spec.isList() && spec.argSize() >= 2 && spec.first().isSymbol()
+          && variables.contains(spec.first())) {
+        final IExpr variable = spec.first();
+        final ISymbol renamed = F.Dummy(EvalEngine.uniqueName(variable.toString() + "$"));
+        result.set(1, F.subst(result.arg1(), variable, renamed));
+        result.set(i, ((IAST) spec).setAtCopy(1, renamed));
+        for (int j = i + 1; j < result.size(); j++) {
+          result.set(j, F.subst(result.get(j), variable, renamed));
+        }
+      }
+    }
+    return result;
+  }
+
   /**
    * The local value an iteration gives its variable. The value from outside is saved before the
    * limits are evaluated and put back at the end, and every element is assigned once, so that a

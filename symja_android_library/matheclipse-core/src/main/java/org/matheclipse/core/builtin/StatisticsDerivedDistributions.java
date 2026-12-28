@@ -563,8 +563,8 @@ public class StatisticsDerivedDistributions {
   /**
    * <code>MixtureDistribution({w1,...}, {dist1,...})</code> - a weighted mixture of distributions.
    */
-  public static final class MixtureDistribution extends AbstractEvaluator
-      implements ICDF, IContinuousDistribution, IDiscreteDistribution, IPDF, IStatistics {
+  public static final class MixtureDistribution extends AbstractEvaluator implements ICDF,
+      ICentralMoment, IContinuousDistribution, IDiscreteDistribution, IPDF, IStatistics {
 
     @Override
     public int kind(IAST dist) {
@@ -706,9 +706,147 @@ public class StatisticsDerivedDistributions {
     @Override
     public void setUp(final ISymbol newSymbol) {}
 
+    /**
+     * The moment of a mixture is the weighted sum of the moments of its components, for an integer
+     * order.
+     */
+    @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr n) {
+      if (!n.isInteger() || !n.isPositive() || n.toIntDefault(100) > 32) {
+        return F.NIL;
+      }
+      final EvalEngine engine = EvalEngine.get();
+      final IExpr moment = weightedSum(dist, d -> componentMoment(d, n.toIntDefault(), engine));
+      if (moment.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr result = engine.evaluate(moment);
+      return result.isFree(S.Moment) && result.isFree(S.CentralMoment) && result.isFree(S.Mean)
+          ? result
+          : F.NIL;
+    }
+
+    /** The moment of one component, from its central moments if there is no other closed form. */
+    private static IExpr componentMoment(IExpr dist, int n, EvalEngine engine) {
+      final IExpr moment = engine.evaluate(F.Moment(dist, F.ZZ(n)));
+      if (moment.isFree(S.Moment)) {
+        return moment;
+      }
+      final IExpr mean = engine.evaluate(F.Mean(dist));
+      final IASTAppendable sum = F.PlusAlloc(n + 1);
+      for (int k = 0; k <= n; k++) {
+        sum.append(F.Times(F.Binomial(F.ZZ(n), F.ZZ(k)),
+            k == 0 ? F.C1 : k == 1 ? F.C0 : F.CentralMoment(dist, F.ZZ(k)),
+            k == n ? F.C1 : F.Power(mean, F.ZZ(n - k))));
+      }
+      return sum;
+    }
+
+    /**
+     * The central moment of the integer order <code>n</code> from the central moments of the
+     * components and the differences between their means and the mean of the mixture. The moments
+     * about <code>0</code> would cancel for means which are large compared with the spread.
+     */
+    @Override
+    public @AllowNIL IExpr centralMoment(IAST dist, IExpr n, EvalEngine engine) {
+      final int order = n.isInteger() ? n.toIntDefault() : -1;
+      final IAST weights = normalizedWeights(dist);
+      if (order < 0 || order > 32 || weights == null) {
+        return F.NIL;
+      }
+      final IAST distributions = (IAST) dist.arg2();
+      final IAST means = (IAST) engine.evaluate(distributions.map(d -> F.Mean(d), 1));
+      if (!means.isList() || !means.isFree(S.Mean)) {
+        return F.NIL;
+      }
+      final IASTAppendable sum = F.PlusAlloc(weights.argSize());
+      for (int i = 1; i < weights.size(); i++) {
+        final IExpr moment = momentAbout(distributions.get(i), order,
+            meanDifference(weights, means, i, engine), engine);
+        if (moment.isNIL()) {
+          return F.NIL;
+        }
+        sum.append(F.Times(weights.get(i), moment));
+      }
+      return engine.evaluate(F.Together(sum));
+    }
+
+    /**
+     * The mean of the component <code>i</code> minus the mean of the mixture, the weighted sum of
+     * the differences between the means.
+     */
+    private static IExpr meanDifference(IAST weights, IAST means, int i, EvalEngine engine) {
+      final IASTAppendable sum = F.PlusAlloc(weights.argSize());
+      for (int j = 1; j < weights.size(); j++) {
+        if (j != i) {
+          sum.append(F.Times(weights.get(j), F.Subtract(means.get(i), means.get(j))));
+        }
+      }
+      return engine.evaluate(sum);
+    }
+
+    /** The expectation of <code>(x - Mean(dist) + shift)^order</code>. */
+    private static @AllowNIL IExpr momentAbout(IExpr dist, int order, IExpr shift,
+        EvalEngine engine) {
+      final IASTAppendable sum = F.PlusAlloc(order + 1);
+      for (int k = shift.isZero() ? order : 0; k <= order; k++) {
+        if (k == 1) {
+          // the central moment of the order 1 is 0
+          continue;
+        }
+        final IExpr moment = k == 0 ? F.C1 : componentCentralMoment(dist, k, engine);
+        if (moment.isNIL()) {
+          return F.NIL;
+        }
+        // shift^0 is 1, also for a zero shift
+        sum.append(F.Times(F.Binomial(F.ZZ(order), F.ZZ(k)), moment,
+            k == order ? F.C1 : F.Power(shift, F.ZZ(order - k))));
+      }
+      return sum;
+    }
+
+    /** The central moment of one component, from its moments if there is no other closed form. */
+    private static @AllowNIL IExpr componentCentralMoment(IExpr dist, int k, EvalEngine engine) {
+      final IExpr central =
+          engine.evaluate(k == 2 ? F.Variance(dist) : F.CentralMoment(dist, F.ZZ(k)));
+      if (isMomentFree(central)) {
+        return central;
+      }
+      final IExpr negated = engine.evaluate(F.Negate(F.Mean(dist)));
+      final IASTAppendable sum = F.PlusAlloc(k + 1);
+      for (int j = 0; j <= k; j++) {
+        sum.append(F.Times(F.Binomial(F.ZZ(k), F.ZZ(j)),
+            j == 0 ? F.C1 : F.Moment(dist, F.ZZ(j)),
+            j == k ? F.C1 : F.Power(negated, F.ZZ(k - j))));
+      }
+      final IExpr result = engine.evaluate(sum);
+      return isMomentFree(result) ? result : F.NIL;
+    }
+
+    private static boolean isMomentFree(IExpr expr) {
+      return expr.isFree(x -> x == S.Moment || x == S.CentralMoment || x == S.Variance
+          || x == S.Mean, true);
+    }
+
+    @Override
+    public @AllowNIL IExpr kurtosis(IAST dist, EvalEngine engine) {
+      return standardized(dist, F.C4, F.CN2, engine);
+    }
+
     @Override
     public @AllowNIL IExpr skewness(IAST dist) {
-      return F.NIL;
+      return standardized(dist, F.C3, F.QQ(-3, 2), EvalEngine.get());
+    }
+
+    /** The central moment of the order <code>n</code> times a power of the variance. */
+    private @AllowNIL IExpr standardized(IAST dist, IExpr n, IExpr exponent, EvalEngine engine) {
+      final IExpr moment = centralMoment(dist, n, engine);
+      if (moment.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr variance = centralMoment(dist, F.C2, engine);
+      return variance.isNIL() ? F.NIL
+          : engine.evaluate(F.Times(moment, F.Power(variance, exponent)));
     }
 
     @Override

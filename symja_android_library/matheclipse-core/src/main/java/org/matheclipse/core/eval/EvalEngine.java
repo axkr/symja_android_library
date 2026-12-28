@@ -117,6 +117,7 @@ import org.matheclipse.core.visit.VisitorReplaceEvalf;
 import org.matheclipse.external.apfloat.ApfloatFastHelper;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApfloatTolerance;
+import org.matheclipse.core.sympy.core.traversal.Traversal;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.parser.client.SyntaxError;
 import org.matheclipse.parser.client.math.MathException;
@@ -7744,6 +7745,36 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * The first argument of <code>ast</code>, with the iterator variables of inner sums and tables
+   * renamed if a symbolic iterator variable of <code>ast</code> may get into their scope: the call
+   * <code>Function(m, Sum(g(k,m), {k,1,m}))[k]</code> gives <code>Sum(g(k,k), {k,1,k})</code>, which
+   * has another value than the function called with the numbers of an outer iterator
+   * <code>{k,1,2}</code>.
+   *
+   * @param ast a call with iterators from its second argument on
+   */
+  private static IExpr withoutCapture(IAST ast) {
+    final IExpr summand = ast.arg1();
+    if (!summand.isAST()) {
+      return summand;
+    }
+    final java.util.Set<IExpr> variables = new java.util.HashSet<IExpr>();
+    for (int i = 2; i < ast.size(); i++) {
+      final IExpr spec = ast.get(i);
+      variables.add(spec.isList() && spec.argSize() >= 1 ? spec.first() : spec);
+    }
+    final Predicate<IExpr> bindsIterator =
+        x -> x.isAST() && Traversal.boundVariables((IAST) x).stream().anyMatch(variables::contains);
+    final boolean isCaptured = summand.has(x -> x.isAST()
+        && (x.head().isAST(S.Function) || x.isAST(S.With) || x.isAST(S.ReplaceAll)
+            || x.isAST(S.ReplaceRepeated))
+        && x.has(bindsIterator, true), true);
+    return isCaptured
+        ? org.matheclipse.core.eval.util.Iterator.renameIterators(summand, variables)
+        : summand;
+  }
+
+  /**
    * Pre-evaluate each argument of the <code>ast</code> by first (forward-) substituting all
    * variables with dummy variables, evaluating the new expression and (backward-) substituting all
    * dummy variables with the original variables.
@@ -7794,6 +7825,9 @@ public class EvalEngine implements Serializable {
     }
     for (int i = offset; i < ast.size(); i++) {
       IExpr arg = ast.get(i);
+      if (i == 1) {
+        arg = withoutCapture(ast);
+      }
       if (arg.isAST()) {
         arg = preevalForwardBackward((IAST) arg, iteratorVariables);
         if (i == 1 && iteratorVariables == null && arg.isPresent()

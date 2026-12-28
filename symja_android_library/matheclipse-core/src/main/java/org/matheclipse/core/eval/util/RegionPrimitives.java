@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.Function;
 import org.matheclipse.core.builtin.GeometricRegionFunctions;
 import org.matheclipse.core.builtin.MeshFunctions;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
@@ -2264,6 +2265,13 @@ public class RegionPrimitives {
       x[i] = p.arg1();
       y[i] = p.arg2();
     }
+    if (!points.isFree(c -> c.isInexactNumber(), false)) {
+      // 0 and 0.0 are one coordinate of a vertical edge
+      for (int i = 0; i < n; i++) {
+        x[i] = engine.evalN(x[i]);
+        y[i] = engine.evalN(y[i]);
+      }
+    }
     java.util.TreeSet<IExpr> stops = new java.util.TreeSet<>(
         (a, b) -> ((org.matheclipse.core.interfaces.IReal) a).compareTo((org.matheclipse.core.interfaces.IReal) b));
     for (int i = 0; i < n; i++) {
@@ -2358,6 +2366,86 @@ public class RegionPrimitives {
     return F.NIL;
   }
 
+  /** Whether the points lie in one plane of their space. */
+  private static boolean isPlanar(IAST points, EvalEngine engine) {
+    final IExpr rank = engine.evaluate(F.MatrixRank(F.mapRange(2, points.size(),
+        i -> F.Subtract(points.get(i), points.arg1()))));
+    return rank.isInteger() && rank.toIntDefault() <= 2;
+  }
+
+  /**
+   * Two directions in the plane of a polygon and two axes, such that the plane is not perpendicular
+   * to the plane of the axes, determined with machine numbers.
+   *
+   * @return the positions <code>{p, q, a, b}</code> of two points, which don't lie on a line with
+   *         the first point, and of two axes, or <code>null</code> if a coordinate is not numeric or
+   *         all points lie on a line
+   */
+  private static int[] projectionAxes(IAST points) {
+    final int n = points.argSize();
+    final int dimension = points.arg1().argSize();
+    final double[][] v = new double[n][dimension];
+    int p = 0;
+    double longest = 0.0;
+    for (int i = 0; i < n; i++) {
+      double length = 0.0;
+      for (int k = 0; k < dimension; k++) {
+        try {
+          v[i][k] = ((IAST) points.get(i + 1)).get(k + 1).evalf() - (i == 0 ? 0.0 : v[0][k]);
+        } catch (RuntimeException rex) {
+          Errors.rethrowsInterruptException(rex);
+          return null;
+        }
+        length = Math.hypot(length, v[i][k]);
+      }
+      if (i > 0 && length > longest) {
+        longest = length;
+        p = i;
+      }
+    }
+    int[] result = null;
+    double largest = 1.0e-12 * longest * longest;
+    for (int q = 1; q < n; q++) {
+      for (int a = 0; a < dimension; a++) {
+        for (int b = a + 1; b < dimension; b++) {
+          final double area = Math.abs(v[p][a] * v[q][b] - v[p][b] * v[q][a]);
+          if (area > largest) {
+            largest = area;
+            result = new int[] {p + 1, q + 1, a + 1, b + 1};
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The area of a parallelogram in the plane of <code>points</code> divided by the area of its
+   * projection onto the plane of two axes, for the result of {@link #projectionAxes(IAST)}.
+   */
+  private static IExpr projectionFactor(IAST points, int[] axes) {
+    final IAST p0 = (IAST) points.arg1();
+    final IAST p = (IAST) points.get(axes[0]);
+    final IAST q = (IAST) points.get(axes[1]);
+    final IASTAppendable projections = F.ListAlloc();
+    IExpr projection = F.C1;
+    for (int a = 1; a < p0.size(); a++) {
+      for (int b = a + 1; b < p0.size(); b++) {
+        final IExpr area = F.Subtract(
+            F.Times(F.Subtract(p.get(a), p0.get(a)), F.Subtract(q.get(b), p0.get(b))),
+            F.Times(F.Subtract(p.get(b), p0.get(b)), F.Subtract(q.get(a), p0.get(a))));
+        projections.append(area);
+        if (a == axes[2] && b == axes[3]) {
+          projection = area;
+        }
+      }
+    }
+    return F.Divide(F.Norm(projections), F.Abs(projection));
+  }
+
+  /** The largest dimension of a space in which the area of a polygon is computed. */
+  private static final int MAX_POLYGON_DIMENSION = 64;
+
   /**
    * The area of a planar polygon, which may be embedded in a space of any dimension. In the plane
    * this is the shoelace formula, in higher dimensions the norm of one half of the sum of the
@@ -2399,7 +2487,37 @@ public class RegionPrimitives {
       }
       return engine.evaluate(F.Times(F.C1D2, F.Norm(F.list(x, y, z))));
     }
-    return F.NIL;
+    if (embeddingDimension < 2 || embeddingDimension > MAX_POLYGON_DIMENSION
+        || (n > 3 && !isPlanar(points, engine))) {
+      return F.NIL;
+    }
+    final int[] axes = projectionAxes(points);
+    if (axes != null) {
+      final IAST projected = F.mapRange(1, points.size(), i -> F.list(
+          ((IAST) points.get(i)).get(axes[2]), ((IAST) points.get(i)).get(axes[3])));
+      if (selfIntersection(projected) != 0) {
+        // the signed parts of a polygon which crosses itself would cancel; its projection has the
+        // same crossings, and all areas of the plane are scaled by the same factor
+        final IExpr area = polygonArea(projected, engine);
+        return area.isNIL() ? F.NIL
+            : engine.evaluate(F.Times(area, projectionFactor(points, axes)));
+      }
+    }
+    // the areas of the projections onto the planes of two axes are the components of the area
+    final IASTAppendable projections = F.ListAlloc();
+    for (int a = 1; a <= embeddingDimension; a++) {
+      for (int b = a + 1; b <= embeddingDimension; b++) {
+        final IASTAppendable sum = F.PlusAlloc(n);
+        for (int i = 1; i <= n; i++) {
+          final IAST p1 = (IAST) points.get(i);
+          final IAST p2 = (IAST) points.get(i % n + 1);
+          sum.append(
+              F.Subtract(F.Times(p1.get(a), p2.get(b)), F.Times(p1.get(b), p2.get(a))));
+        }
+        projections.append(sum);
+      }
+    }
+    return engine.evaluate(F.Times(F.C1D2, F.Norm(projections)));
   }
 
   /**

@@ -402,4 +402,15 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
     check("FourierTransform(t^2*Sinc(t),t,w)", //
         "-Sqrt(Pi/2)*(DiracDelta'(1-w)+DiracDelta'(1+w))");
   }
+
+  /** The transform of a shifted function is a phase times the one of the function. */
+  @Test
+  public void testFourierTransformShifted() {
+    check("FourierTransform(Sech(t-2),t,w)", //
+        "E^(I*2*w)*Sqrt(Pi/2)*Sech(1/2*Pi*w)");
+    check("FourierTransform(Sech(t-a),t,w)", //
+        "E^(I*a*w)*Sqrt(Pi/2)*Sech(1/2*Pi*w)");
+    check("FourierTransform(1/((3-2*t)^2+1),t,w)", //
+        "1/2*E^(I*3/2*w-Abs(w)/2)*Sqrt(Pi/2)");
+  }
 }

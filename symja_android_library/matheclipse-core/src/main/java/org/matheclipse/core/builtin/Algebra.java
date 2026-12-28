@@ -4893,6 +4893,16 @@ public class Algebra {
       GenPolynomial<C> poly1 = jas.expr2JAS(expr1);
       GenPolynomial<C> poly2 = jas.expr2JAS(expr2);
       GenPolynomial<C>[] result = poly1.egcd(poly2);
+      if (!result[0].isZERO()) {
+        // the common divisor is monic, also if one of the polynomials is 0 for this modulus
+        final C leading = result[0].leadingBaseCoefficient();
+        if (!leading.isONE() && leading.isUnit()) {
+          final C inverse = leading.inverse();
+          for (int i = 0; i < 3; i++) {
+            result[i] = result[i].multiply(inverse);
+          }
+        }
+      }
       return F.List(jas.poly2Expr(result[0]),
           F.List(jas.poly2Expr(result[1]), jas.poly2Expr(result[2])));
     }

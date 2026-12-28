@@ -6115,6 +6115,13 @@ public final class BooleanFunctions {
         return isFunction ? F.Function(result) : result;
       }
     }
+    if (FORMULA_FORMS.contains(method) && (arg1 instanceof BDDExpr
+        || engine.evaluate(arg1.head()) instanceof BDDExpr)) {
+      // a boolean function object is first written as a formula
+      final IExpr formula = engine.evaluate(F.unaryAST1(S.BooleanConvert, ast.arg1()));
+      return formula.isAST(S.BooleanConvert) ? F.NIL
+          : booleanConvert(ast.setAtCopy(1, formula), engine);
+    }
     if (arg1 instanceof BDDExpr) {
       return booleanConvertBDDExpr((BDDExpr) arg1, isFunction, arg1, ast, engine);
     } else if (arg1.head() instanceof BDDExpr) {
@@ -6126,6 +6133,10 @@ public final class BooleanFunctions {
       }
     }
     if (ast.isAST2() && ast.arg2().isString()) {
+      if (method.equals("ANF")) {
+        final IExpr result = algebraicNormalForm(arg1, engine);
+        return isFunction ? F.Function(result) : result;
+      }
       if (method.equals("BFF") || method.equals("BooleanFunction")) {
         LogicFormula lf = new LogicFormula();
         Formula formula = lf.expr2LogicNGFormula(arg1, true);
@@ -6151,8 +6162,9 @@ public final class BooleanFunctions {
     LogicFormula lf = new LogicFormula();
     Formula formula = lf.expr2LogicNGFormula(arg1, true)
         .transform(conjunctive ? new BDDCNFTransformation() : new DNFFactorization());
-    return lf.normalForm2Expr(formula, form.equals("POS") ? "CNF" : form.equals("SOP") ? "DNF" : form,
-        conjunctive, engine);
+    final IExpr result = lf.normalForm2Expr(formula,
+        form.equals("POS") ? "CNF" : form.equals("SOP") ? "DNF" : form, conjunctive, engine);
+    return isFunction && result.isPresent() ? F.Function(result) : result;
   }
 
   /**
@@ -6160,6 +6172,96 @@ public final class BooleanFunctions {
    * its <code>And</code>/<code>Or</code> form and its <code>Implies</code> form.
    */
   private static final Set<String> DECISION_TREE_FORMS = Set.of("IF", "BDT", "IMPLIES");
+
+  /** The forms a boolean function object is converted to by way of its formula. */
+  private static final Set<String> FORMULA_FORMS =
+      Set.of("ANF", "AND", "OR", "NAND", "NOR", "IF", "BDT", "IMPLIES");
+
+  /**
+   * The algebraic normal form of a boolean expression: an <code>Xor</code> of different variables
+   * and <code>And</code>s of them, the shorter ones first, negated with <code>Not</code> if the
+   * expression is <code>True</code> where all variables are <code>False</code>. With the variables
+   * in canonical order each boolean function has exactly one such form.
+   *
+   * <p>
+   * With <code>f0</code> and <code>f1</code> for the function where the variable <code>v</code> is
+   * <code>False</code> and <code>True</code>, the form of <code>f</code> is
+   * <code>f0 Xor (v And (f0 Xor f1))</code>; common terms of <code>f0</code> and <code>f1</code>
+   * cancel.
+   */
+  private static IExpr algebraicNormalForm(IExpr expr, EvalEngine engine) {
+    final LogicFormula lf = new LogicFormula();
+    final Formula formula = lf.expr2LogicNGFormula(expr, true);
+    final IASTMutable variables = variablesInOrder(lf, formula, expr).copy();
+    if (variables.argSize() == 0) {
+      return formula instanceof CTrue ? S.True : S.False;
+    }
+    EvalAttributes.sort(variables);
+    final Map<Variable, Integer> positions = new HashMap<Variable, Integer>();
+    for (int i = 1; i < variables.size(); i++) {
+      positions.put(lf.symbol2variableMap.get(variables.get(i)), i);
+    }
+    final Set<BitSet> terms = new HashSet<BitSet>(
+        algebraicTerms(orderedBDD(lf, formula, variables).toLngBdd(), positions,
+            new HashMap<org.logicng.knowledgecompilation.bdds.datastructures.BDDNode, Set<BitSet>>(),
+            engine));
+    // the term without variables is True
+    final boolean negated = terms.remove(new BitSet());
+    final List<BitSet> sorted = new ArrayList<BitSet>(terms);
+    sorted.sort((a, b) -> {
+      if (a.cardinality() != b.cardinality()) {
+        return Integer.compare(a.cardinality(), b.cardinality());
+      }
+      final BitSet difference = (BitSet) a.clone();
+      difference.xor(b);
+      return difference.isEmpty() ? 0 : a.get(difference.nextSetBit(0)) ? -1 : 1;
+    });
+    final IASTAppendable xor = F.ast(S.Xor, sorted.size());
+    for (BitSet term : sorted) {
+      final IASTAppendable and = F.ast(S.And, term.cardinality());
+      for (int i = term.nextSetBit(0); i >= 0; i = term.nextSetBit(i + 1)) {
+        and.append(variables.get(i));
+      }
+      xor.append(and.argSize() == 1 ? and.arg1() : and);
+    }
+    final IExpr result =
+        xor.argSize() == 0 ? S.False : xor.argSize() == 1 ? xor.arg1() : xor;
+    return negated ? F.Not(result) : result;
+  }
+
+  /** The terms of the algebraic normal form of a decision diagram, each a set of variables. */
+  private static Set<BitSet> algebraicTerms(
+      org.logicng.knowledgecompilation.bdds.datastructures.BDDNode node,
+      Map<Variable, Integer> positions,
+      Map<org.logicng.knowledgecompilation.bdds.datastructures.BDDNode, Set<BitSet>> known,
+      EvalEngine engine) {
+    if (!node.isInnerNode()) {
+      return node.label() instanceof CTrue ? Set.of(new BitSet()) : Set.of();
+    }
+    Set<BitSet> terms = known.get(node);
+    if (terms == null) {
+      engine.checkTimeLimit();
+      final Set<BitSet> low = algebraicTerms(node.low(), positions, known, engine);
+      final Set<BitSet> difference = new HashSet<BitSet>(low);
+      for (BitSet term : algebraicTerms(node.high(), positions, known, engine)) {
+        if (!difference.remove(term)) {
+          difference.add(term);
+        }
+      }
+      final int position = positions.get((Variable) node.label());
+      terms = new HashSet<BitSet>(low);
+      for (BitSet term : difference) {
+        final BitSet product = (BitSet) term.clone();
+        product.set(position);
+        terms.add(product);
+      }
+      if (terms.size() > Config.MAX_AST_SIZE) {
+        throw new ASTElementLimitExceeded(terms.size());
+      }
+      known.put(node, terms);
+    }
+    return terms;
+  }
 
   /**
    * The variables of a formula as expressions, in the order they first appear in

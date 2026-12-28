@@ -17,28 +17,6 @@ import org.matheclipse.core.interfaces.IExpr.COMPARE_TERNARY;
 public final class Comparators {
 
   /**
-   * Comparator for using an internal {@link BiPredicate} from
-   * {@link Predicates#isBinaryTrue(IExpr)} as a test for equality. If not equal call the
-   * <code>compareTo()
-   * </code> method from <code>IExpr</code>.
-   */
-  static final class BinaryEqualsComparator implements Comparator<IExpr> {
-    BiPredicate<IExpr, IExpr> predicate;
-
-    public BinaryEqualsComparator(IExpr test) {
-      this.predicate = Predicates.isBinaryTrue(test);
-    }
-
-    @Override
-    public int compare(IExpr e1, IExpr e2) {
-      if (predicate.test(e1, e2)) {
-        return 0;
-      }
-      return e1.compareTo(e2);
-    }
-  }
-
-  /**
    * Compare the two {@link Complex#norm()} <code>double</code> values of the numbers in decreasing
    * order. If the <code>norm()</code> values are approximately equal (see
    * {@link Config#DEFAULT_CHOP_DELTA}), a non-real number comes before a real one and of a
@@ -371,20 +349,6 @@ public final class Comparators {
 
   public static Comparator<IExpr> reversedComparator(Comparator<IExpr> comparator) {
     return new ExprReversed(comparator);
-  }
-
-  /**
-   * Comparator for using an internal {@link BiPredicate} from
-   * {@link Predicates#isBinaryTrue(IExpr)} as a test for equality. If not equal call the
-   * <code>compareTo()
-   * </code> method from <code>IExpr</code>.
-   *
-   * @param test the test header. See for example function {@link S#Gather}
-   * @return
-   */
-  public static Comparator<IExpr> binaryPredicateComparator(IExpr test) {
-
-    return new BinaryEqualsComparator(test);
   }
 
   /**

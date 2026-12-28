@@ -3005,4 +3005,34 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("CDF(NegativeMultinomialDistribution(5,{1/4,1/2}),Infinity)", //
         "CDF(NegativeMultinomialDistribution(5,{1/4,1/2}),Infinity)");
   }
+
+  /** The moments of a mixture are the weighted sums of the moments of its components. */
+  @Test
+  public void testMixtureDistributionHigherMoments() {
+    check("Moment(MixtureDistribution({2,1},{ChiSquareDistribution(6),ChiSquareDistribution(2)}),3)", //
+        "336");
+    check("CentralMoment(MixtureDistribution({2,1},{ChiSquareDistribution(6),ChiSquareDistribution(2)}),3)", //
+        "1456/27");
+    check("Skewness(MixtureDistribution({2,1},{ChiSquareDistribution(6),ChiSquareDistribution(2)}))", //
+        "182/(29*Sqrt(29))");
+    check("Kurtosis(MixtureDistribution({2,1},{NormalDistribution(0,1),NormalDistribution(3,2)}))", //
+        "15/4");
+    check("CentralMoment(MixtureDistribution({4,7},{GeometricDistribution(3/5),GeometricDistribution(1/2)}),3)", //
+        "178402/35937");
+    check("Kurtosis(MixtureDistribution({2,1},{ChiSquareDistribution(6),CauchyDistribution(0,1)}))", //
+        "Indeterminate");
+  }
+
+  /** The central moments keep their digits for a mean which is large compared with the spread. */
+  @Test
+  public void testCentralMomentsLargeMean() {
+    check("Kurtosis(MixtureDistribution({1,2},{NormalDistribution(50000.0,1.0),NormalDistribution(50002.0,3.0)}))-N(Kurtosis(MixtureDistribution({1,2},{NormalDistribution(0,1),NormalDistribution(2,3)})))//Chop", //
+        "0");
+    check("Skewness(MixtureDistribution({1,2},{NormalDistribution(50000.0,1.0),NormalDistribution(50002.0,3.0)}))-N(Skewness(MixtureDistribution({1,2},{NormalDistribution(0,1),NormalDistribution(2,3)})))//Chop", //
+        "0");
+    check("CentralMoment(UniformDistribution({300000.0,300002.0}),4)", //
+        "0.2");
+    check("CentralMoment(TriangularDistribution({300000.0,300002.0}),3)", //
+        "0.0");
+  }
 }

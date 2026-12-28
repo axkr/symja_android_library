@@ -1611,6 +1611,12 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     if (!Double.isFinite(c) || !Double.isFinite(d) || !(c < d)) {
       return F.NIL;
     }
+    if (!integrand.has(e -> e.isPower() && !(e.exponent().isReal() && !e.exponent().isNegative())
+        && !(e.base().isFree(x) && e.base().isFree(y)), true)) {
+      // no power can bring in a denominator with a zero. The integral over an inner range is
+      // evaluated for every outer abscissa
+      return F.NIL;
+    }
     try {
       IExpr denominator = engine.evalQuiet(F.Denominator(F.Together(integrand)));
       if (denominator.isFree(y) || denominator.isFree(x)) {
