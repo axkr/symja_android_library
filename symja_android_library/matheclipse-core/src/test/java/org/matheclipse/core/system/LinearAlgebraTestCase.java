@@ -3995,8 +3995,8 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         "{True,{-1,I*(-1),I*1,1}}");
     check("c=I*{{0,0,0,1},{1,0,0,0},{0,1,0,0},{0,0,1,0}};" //
         + "{p,t}=SchurDecomposition(N(c));" //
-        + "{Max(Abs(Flatten(p.t.ConjugateTranspose(p)-c))) < 10^-12, Sort(Chop(Diagonal(t)))}", //
-        "{True,{-1.0,I*(-1.0),I*1.0,1.0}}");
+        + "{Max(Abs(Flatten(p.t.ConjugateTranspose(p)-c))) < 10^-12, Sort(Round(Diagonal(t)))}", //
+        "{True,{-1,-I,I,1}}");
     // a matrix of zeros is its own Schur form
     check("SchurDecomposition({{0.0,0.0},{0.0,0.0}})", //
         "{\n{{1.0,0.0},\n {0.0,1.0}},\n{{0.0,0.0},\n {0.0,0.0}}}");

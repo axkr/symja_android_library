@@ -490,37 +490,6 @@ public final class ApfloatMatrices {
   }
 
   /**
-   * Whether <code>p . t . ConjugateTranspose(p)</code> reproduces the machine matrix up to a
-   * relative error of <code>1e-8</code>.
-   */
-  public static boolean reconstructs(
-      org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> matrix,
-      org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> p,
-      org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> t) {
-    final int n = matrix.getRowDimension();
-    double norm = 0.0;
-    double error = 0.0;
-    final org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> pt = p.multiply(t);
-    for (int i = 0; i < n; i++) {
-      CHECKPOINT.run();
-      for (int j = 0; j < n; j++) {
-        org.hipparchus.complex.Complex sum = org.hipparchus.complex.Complex.ZERO;
-        for (int k = 0; k < n; k++) {
-          sum = sum.add(pt.getEntry(i, k).multiply(p.getEntry(j, k).conjugate()));
-        }
-        final org.hipparchus.complex.Complex entry = matrix.getEntry(i, j);
-        norm = Math.max(norm, entry.norm());
-        final double difference = sum.subtract(entry).norm();
-        if (!Double.isFinite(difference)) {
-          return false;
-        }
-        error = Math.max(error, difference);
-      }
-    }
-    return error <= 1.0e-8 * Math.max(norm, Double.MIN_NORMAL);
-  }
-
-  /**
    * The least precision of the arbitrary-precision numbers of a matrix of exact and inexact
    * complex numbers which has no machine number.
    *

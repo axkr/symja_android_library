@@ -26,7 +26,6 @@ import org.hipparchus.exception.MathIllegalStateException;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.linear.BlockFieldMatrix;
 import org.hipparchus.linear.ComplexEigenDecomposition;
-import org.hipparchus.linear.ComplexSchurTransformer;
 import org.hipparchus.linear.DecompositionSolver;
 import org.hipparchus.linear.DependentVectorsHandler;
 import org.hipparchus.linear.EigenDecompositionNonSymmetric;
@@ -105,6 +104,7 @@ import org.matheclipse.core.interfaces.ISparseArray;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.interfaces.ITensorAccess;
 import org.matheclipse.core.numerics.linalg.ApfloatMatrices;
+import org.matheclipse.core.numerics.linalg.ComplexSchurForm;
 import org.matheclipse.core.numerics.linalg.SparseLinearSolver;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
@@ -2643,7 +2643,7 @@ public final class LinearAlgebra {
    * ascending imaginary part.
    */
   private static Complex[] sortedComplexEigenvalues(FieldMatrix<Complex> matrix) {
-    Complex[] values = ComplexSchurTransformer.getEigenvalues(matrix);
+    Complex[] values = ComplexSchurForm.of(matrix).eigenvalues();
     values = reordered(values, complexEigenvalueOrder(values));
     if (Eigenvalues.isHermitian(matrix)) {
       // the eigenvalues of a Hermitian matrix are real: drop the rounding noise of the imaginary
@@ -10318,31 +10318,8 @@ public final class LinearAlgebra {
     @Override
     @SuppressWarnings("unchecked")
     protected FieldMatrix<Complex>[] decompose(FieldMatrix<Complex> matrix) {
-      FieldMatrix<Complex> p = null;
-      FieldMatrix<Complex> t = null;
-      try {
-        ComplexSchurTransformer schurTransformer = new ComplexSchurTransformer(matrix);
-        p = schurTransformer.getP();
-        t = schurTransformer.getT();
-      } catch (MathRuntimeException mre) {
-        // handled by the fallback below
-      }
-      if (p == null || !ApfloatMatrices.reconstructs(matrix, p, t)) {
-        // the machine iteration misses the matrix after an exceptional shift, or doesn't converge
-        FieldMatrix<Complex>[] pt = ApfloatMatrices.machineComplexSchur(matrix);
-        if (pt == null) {
-          throw new MathIllegalStateException(LocalizedCoreFormats.CONVERGENCE_FAILED);
-        }
-        p = pt[0];
-        t = pt[1];
-      }
-      // the rounding noise the iteration leaves below the diagonal of the triangular matrix
-      for (int i = 1; i < t.getRowDimension(); i++) {
-        for (int j = 0; j < i; j++) {
-          t.setEntry(i, j, Complex.ZERO);
-        }
-      }
-      return new FieldMatrix[] {p, t};
+      ComplexSchurForm form = ComplexSchurForm.of(matrix);
+      return new FieldMatrix[] {form.p(), form.t()};
     }
   }
 
