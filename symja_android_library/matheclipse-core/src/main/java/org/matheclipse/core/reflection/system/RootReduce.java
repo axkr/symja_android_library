@@ -50,14 +50,14 @@ public class RootReduce extends AbstractFunctionEvaluator {
       return withoutPoles;
     }
 
-    // Existing special-case: 1/(p1 + p2) where terms are sqrt-like
-    // e.g. 1/(1 + Sqrt[2]) → (1 - Sqrt[2]) / (1 - 2) = -(1 - Sqrt[2])
+    // 1/(p1 + p2) with a rational p1 and a square root p2 is a quadratic number: 1/(1+Sqrt(2)) is
+    // -1+Sqrt(2). The sum of two different square roots has degree 4 and gets its Root object below.
     if (arg1.isPowerReciprocal()) {
       IExpr base = arg1.base();
       if (base.isPlus() && base.size() == 3) {
         IExpr p1 = base.first();
         IExpr p2 = base.second();
-        if ((p1.isRational() || p1.isFactorSqrtExpr()) && p2.isFactorSqrtExpr()) {
+        if (p1.isRational() && p2.isFactorSqrtExpr()) {
           IRational denominator = (IRational) S.Subtract.of(engine, F.Sqr(p1), F.Sqr(p2));
           IAST numerator = F.Subtract(p1, p2);
           return F.Divide(numerator, denominator);

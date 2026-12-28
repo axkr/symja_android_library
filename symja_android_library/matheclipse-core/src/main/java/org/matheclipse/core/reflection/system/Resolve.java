@@ -9,6 +9,7 @@ import java.util.TreeSet;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -158,7 +159,8 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
       if (arg2 == S.Integers) {
         // the integers are decided by Cooper elimination; the strategies below reason over a
         // continuum and would answer `Exists(x, 2*x == 1)` with True
-        return IntegerReduceEngine.resolve(formula, engine);
+        final IExpr linear = IntegerReduceEngine.resolve(formula, engine);
+        return linear.isPresent() ? linear : integerInstance(formula, engine);
       }
       if (arg2 != S.Reals && arg2 != S.Complexes && arg2 != S.Booleans) {
         return F.NIL;
@@ -186,6 +188,50 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
     }
     return result;
   }
+
+  /**
+   * Decide a statement <code>Exists(vars, cond)</code> or <code>ForAll(vars, cond)</code> about
+   * integers without free variables and inner quantifiers: an instance of the condition (or of its
+   * negation) shows that there is one, and {@link S#Reduce} may prove that there is none.
+   *
+   * @return {@link F#NIL} if the statement is undecided
+   */
+  private static @AllowNIL IExpr integerInstance(IExpr formula, EvalEngine engine) {
+    final boolean forAll = formula.isAST(S.ForAll);
+    if ((!forAll && !formula.isAST(S.Exists)) || formula.argSize() < 2 || formula.argSize() > 3) {
+      return F.NIL;
+    }
+    final IAST vars = formula.first().makeList();
+    IExpr condition = formula.second();
+    if (formula.argSize() == 3) {
+      final IExpr body = ((IAST) formula).arg3();
+      condition = forAll ? F.Implies(condition, body) : F.And(condition, body);
+    }
+    if (hasQuantifier(condition) || !vars.forAll(v -> v.isVariable())
+        || !VariablesSet.getVariables(condition).forAll(v -> vars.contains(v))) {
+      return F.NIL;
+    }
+    condition = engine.evaluate(forAll ? F.unaryAST1(S.LogicalExpand, F.Not(condition)) : condition);
+    if (condition.isTrue() || condition.isFalse()) {
+      return F.booleSymbol(condition.isTrue() != forAll);
+    }
+    final IExpr goal = condition;
+    final IExpr instances = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.ternaryAST3(S.FindInstance, goal, vars, S.Integers)),
+        INTEGER_INSTANCE_LIMIT);
+    if (instances.isListOfLists() && ((IAST) instances.first()).forAll(
+        rule -> rule.isRuleAST() && rule.second().isInteger())
+        && engine.evalQuiet(F.subst(goal, (IAST) instances.first())).isTrue()) {
+      return F.booleSymbol(!forAll);
+    }
+    final IExpr reduced = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.ternaryAST3(S.Reduce, goal, vars, S.Integers)),
+        INTEGER_INSTANCE_LIMIT);
+    return reduced.isFalse() ? F.booleSymbol(forAll) : F.NIL;
+  }
+
+  /** The time limit of each step of {@link #integerInstance}, in milliseconds. */
+  private static final long INTEGER_INSTANCE_LIMIT = 5000L;
 
   /**
    * Eliminate all {@link S#ForAll} and {@link S#Exists} quantifiers from the given expression.

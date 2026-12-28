@@ -5,6 +5,7 @@ import java.util.List;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -403,7 +404,7 @@ public final class MatrixDecompositionFunctions {
             if (r <= n - mult || ranks.size() > mult + 1) {
               break;
             }
-            power = engine.evaluate(F.Dot(power, shifted));
+            power = LinearAlgebraUtil.dotTogether(engine, power, shifted);
           }
           if (ranks.get(ranks.size() - 1) != n - mult) {
             return F.NIL;
@@ -514,7 +515,7 @@ public final class MatrixDecompositionFunctions {
       int k = 0;
       while (true) {
         engine.checkTimeLimit();
-        IExpr next = engine.evaluate(F.Dot(power, m));
+        IExpr next = LinearAlgebraUtil.dotTogether(engine, power, m);
         int r = rank(next, engine);
         if (r < 0) {
           return F.NIL;
@@ -538,7 +539,7 @@ public final class MatrixDecompositionFunctions {
       if (pinv.isMatrix() == null) {
         return F.NIL;
       }
-      IExpr result = engine.evaluate(F.Dot(mk, pinv, mk));
+      IExpr result = LinearAlgebraUtil.dotTogether(engine, mk, pinv, mk);
       return result.isList() ? ((IAST) result).map(row -> row.isList()
           ? ((IAST) row).map(x -> simplify(x, engine), 1) : row, 1) : F.NIL;
     }

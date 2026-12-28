@@ -38,6 +38,9 @@ public class TimeConstrainedEvaluator extends EvalUtilities implements Runnable 
 
   @Override
   public void run() {
+    // the engine is thread local: code which asks for EvalEngine#get() must see the precision of this
+    // evaluation and not a new engine with machine precision
+    EvalEngine.set(fEvalEngine);
     final int recursionCounter = fEvalEngine.getRecursionCounter();
     final int stackSize = fEvalEngine.getEvaluationStackSize();
     try {

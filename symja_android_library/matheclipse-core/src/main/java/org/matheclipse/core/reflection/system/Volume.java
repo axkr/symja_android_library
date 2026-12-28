@@ -45,8 +45,10 @@ public class Volume extends AbstractFunctionEvaluator {
       IExpr head = reg.head();
       if (head.isBuiltInSymbol()) {
         switch (((IBuiltInSymbol) head).ordinal()) {
-          case ID.BooleanRegion:
-            return BooleanRegions.holeMeasure(reg, 3, engine);
+          case ID.BooleanRegion: {
+            final IExpr withHole = BooleanRegions.holeMeasure(reg, 3, engine);
+            return withHole.isPresent() ? withHole : Area.twoRegionMeasure(reg, S.Volume, engine);
+          }
           case ID.ImplicitRegion:
           case ID.ParametricRegion:
             final int dimension =
@@ -56,6 +58,9 @@ public class Volume extends AbstractFunctionEvaluator {
               return S.Undefined;
             }
             return IntegrateRegions.measure(reg, 3, engine);
+          case ID.EmptyRegion:
+            // also the common part of two disjoint solids
+            return RegionPrimitives.emptyRegionMeasure(reg);
           case ID.Cuboid:
             return cuboid(reg, engine);
           case ID.Prism:

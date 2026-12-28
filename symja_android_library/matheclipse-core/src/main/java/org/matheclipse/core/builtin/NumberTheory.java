@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.polynomials.SparsePolynomials;
 import org.matheclipse.core.annotation.AllowNIL;
 import static java.lang.Math.addExact;
@@ -5157,11 +5158,13 @@ public final class NumberTheory {
         rest.append(window[k - 1]);
         for (int j = 1; j < k; j++) {
           final IExpr coefficient = list1.get(j);
-          rest.append(F.Times(F.CN1, coefficient.isList() ? F.Dot(coefficient, window[k - 1 - j])
+          rest.append(F.Times(F.CN1, coefficient.isList() ?
+              LinearAlgebraUtil.dotTogether(engine, coefficient, window[k - 1 - j])
               : F.Times(coefficient, window[k - 1 - j])));
         }
         IExpr older = engine.evaluate(F.Expand(
-            last.isList() ? F.Dot(last, rest) : F.Divide(rest, last)));
+            last.isList() ? LinearAlgebraUtil.dotTogether(engine, last, rest) : F.Divide(rest,
+                last)));
         System.arraycopy(window, 0, window, 1, k - 1);
         window[0] = older;
         before[i] = older;
@@ -5246,7 +5249,8 @@ public final class NumberTheory {
           for (int i = 1; i < size1; i++) {
             // a matrix kernel entry acts on the term by Dot
             IExpr coefficient = list1.get(i);
-            plusAST.append(coefficient.isList() ? F.Dot(coefficient, result.get(k--))
+            plusAST.append(coefficient.isList() ? LinearAlgebraUtil.dotTogether(engine,
+                coefficient, result.get(k--))
                 : F.Times(coefficient, result.get(k--)));
           }
           IExpr temp = engine.evaluate(F.Expand(plusAST));

@@ -365,13 +365,13 @@ public class SequenceOperators {
       IAST list = (IAST) ast.arg1();
       final IExpr order = ast.isAST2() ? ast.arg2() : S.Order;
       for (int i = 1; i < list.size(); i++) {
-        if (!list.get(i).isAST()) {
+        if (!list.get(i).isAST() && !list.get(i).isString()) {
           return F.NIL;
         }
       }
       Comparator<IExpr> comparator = (a, b) -> {
-        IAST x = (IAST) a;
-        IAST y = (IAST) b;
+        IAST x = a.isAST() ? (IAST) a : LexicographicOrder.elements(a);
+        IAST y = b.isAST() ? (IAST) b : LexicographicOrder.elements(b);
         int n = Math.min(x.argSize(), y.argSize());
         for (int i = 1; i <= n; i++) {
           int c = compare(order, x.get(i), y.get(i), engine);

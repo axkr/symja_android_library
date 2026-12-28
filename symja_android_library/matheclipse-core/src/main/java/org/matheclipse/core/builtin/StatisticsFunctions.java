@@ -2258,6 +2258,10 @@ public class StatisticsFunctions {
               return result;
             }
           }
+          if (TransformedDistributionMoments.isTransformed(distribution)) {
+            return TransformedDistributionMoments.expectationOf(S.Expectation, xExpr, x,
+                distribution);
+          }
           if (distribution.isAST(S.CensoredDistribution)) {
             IExpr result = StatisticsDerivedDistributions.CensoredDistribution
                 .expectation((IAST) distribution, xExpr, x, engine);
@@ -2626,6 +2630,10 @@ public class StatisticsFunctions {
             if (result.isPresent()) {
               return result;
             }
+          }
+          if (TransformedDistributionMoments.isTransformed(distribution)) {
+            return TransformedDistributionMoments.expectationOf(S.NExpectation, xExpr, x,
+                distribution);
           }
           if (distribution.isAST(S.ProbabilityDistribution)
               || distribution.isAST(S.CensoredDistribution)) {

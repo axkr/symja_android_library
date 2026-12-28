@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.RegionPrimitives;
 import org.matheclipse.core.expression.F;
@@ -68,7 +69,8 @@ public class MomentOfInertia extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     // the moment around the normalized axis direction v
-    return engine.evaluate(F.Divide(F.Dot(v, F.Dot(tensor, v)), F.Dot(v, v)));
+    return engine.evaluate(F.Divide(F.Dot(v, LinearAlgebraUtil.dotTogether(engine, tensor, v)),
+        F.Dot(v, v)));
   }
 
   /**

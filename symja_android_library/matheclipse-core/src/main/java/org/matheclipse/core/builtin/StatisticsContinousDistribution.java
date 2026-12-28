@@ -19,6 +19,7 @@ import org.hipparchus.stat.descriptive.StreamingStatistics;
 import org.hipparchus.util.MathUtils;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.TimeoutException;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
@@ -4386,7 +4387,8 @@ public class StatisticsContinousDistribution {
         // Exponent term: -1/2 * (X - Mu) . Inverse(Sigma) . (X - Mu)
         IExpr diff = F.Subtract(X, mu);
         IExpr invSigma = F.Inverse(sigma);
-        IExpr exponent = F.Times(F.CN1D2, F.Dot(diff, invSigma, diff));
+        IExpr exponent = F.Times(F.CN1D2, F.Dot(LinearAlgebraUtil.dotTogether(EvalEngine.get(),
+            diff, invSigma), diff));
 
         return F.Times(preFactor, F.Exp(exponent));
       }

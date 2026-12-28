@@ -86,4 +86,20 @@ public class SubsetTestCase extends ExprEvaluatorTestCase {
         "{1,x,a,a,b,c}");
   }
 
+  /** With overlaps the elements of a found subset can be used again. */
+  @Test
+  public void testSubsetCasesOverlaps() {
+    check("SubsetCases({a,b,c,d},{_,_})", //
+        "{{a,b},{c,d}}");
+    check("SubsetCases({a,b,c,d},{_,_},Overlaps->True)", //
+        "{{a,b},{a,c},{a,d},{b,c},{b,d},{c,d}}");
+    check("SubsetCases({1,2,3,4,5},{x_,y_}/;x+y==5,Overlaps->True)", //
+        "{{1,4},{2,3}}");
+    check("SubsetCases({3,1,1,3,1},{a_,a_},Overlaps->All)", //
+        "{{3,3},{1,1},{1,1},{1,1}}");
+    check("SubsetCases({},{_,_})", //
+        "{}");
+    check("SubsetCount({},{_,_})", //
+        "0");
+  }
 }

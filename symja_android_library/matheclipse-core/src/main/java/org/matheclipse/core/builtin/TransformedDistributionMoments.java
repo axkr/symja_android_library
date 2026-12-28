@@ -294,10 +294,39 @@ final class TransformedDistributionMoments {
    * @return {@link F#NIL} if the expectation stays unevaluated or takes too long
    */
   private static @AllowNIL IExpr expectation(IExpr expr, IAST variables) {
+    return expectation(S.Expectation, expr, variables);
+  }
+
+  private static @AllowNIL IExpr expectation(IBuiltInSymbol head, IExpr expr, IAST variables) {
     IExpr value = TimeLimits.evaluateOrNil(
-        F.Expectation(expr, variables.isAST1() ? variables.arg1() : variables),
+        F.binaryAST2(head, expr, variables.isAST1() ? variables.arg1() : variables),
         EXPECTATION_MILLIS);
-    return value.isPresent() && value.isFree(S.Expectation) ? value : F.NIL;
+    return value.isPresent() && value.isFree(head) ? value : F.NIL;
+  }
+
+  /**
+   * <code>E(expr)</code> for a variable <code>y</code> with a transformed distribution: the
+   * expectation of <code>expr</code> with the transformation in place of <code>y</code>.
+   *
+   * @param head <code>Expectation</code> or <code>NExpectation</code>
+   * @return {@link F#NIL} if the expectation stays unevaluated or takes too long
+   */
+  static @AllowNIL IExpr expectationOf(IBuiltInSymbol head, IExpr expr, IExpr y,
+      IExpr transformed) {
+    IAST variables = independentVariables(transformed);
+    if (variables.isNIL() || !y.isSymbol()) {
+      return F.NIL;
+    }
+    IExpr transformation = transformed.first();
+    IASTAppendable renamed = F.ListAlloc(variables.argSize());
+    for (IExpr distributed : variables) {
+      // a random variable is local, while the same symbol may be a parameter of the expression
+      final IExpr x = F.Dummy("x");
+      transformation = F.subst(transformation, distributed.first(), x);
+      renamed.append(F.binaryAST2(S.Distributed, x, distributed.second()));
+    }
+    IExpr value = expectation(head, F.subst(expr, y, transformation), renamed);
+    return value.isPresent() && isFreeOfVariables(value, renamed) ? value : F.NIL;
   }
 
   /**

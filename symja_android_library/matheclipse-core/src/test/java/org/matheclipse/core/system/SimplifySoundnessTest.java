@@ -159,4 +159,15 @@ public class SimplifySoundnessTest extends ExprEvaluatorTestCase {
     check("FullSimplify((-3*Cot(x+y)*Sin(x)+Tan(2*x))*(Sin(3*x)-4*Tan(x-y))*Tan(y))", //
         "(-3*Cot(x+y)*Sin(x)+Tan(2*x))*(Sin(3*x)-4*Tan(x-y))*Tan(y)");
   }
+
+  /** A rational number times a sum with a trigonometric function stays a sum. */
+  @Test
+  public void testNumberTimesSumIsNoProduct() {
+    check("FullSimplify(-(1+x)*(2+x)/2-Cos(x)^4+Sin(x)^4)", //
+        "1/2*(-4-x*(3+x)+4*Sin(x)^2)");
+    check("Simplify((3*x+x^2+2*Sin(x))/2)", //
+        "1/2*(x*(3+x)+2*Sin(x))");
+    check("Simplify((-3*x-x^2-2*Cos(2*x)-2)/2)", //
+        "-3/2*x-x^2/2-2*Cos(x)^2");
+  }
 }

@@ -2761,4 +2761,65 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
     check("Area(Polygon({{0.0,0,0,0},{1,1,1,1},{1,0,1,0},{0,1,0,1}}))", //
         "1.0");
   }
+
+  /** The moments of inertia of an ellipsoid, a cylinder and a cone. */
+  @Test
+  public void testMomentsOfEllipsoidCylinderCone() {
+    check("MomentOfInertia(Ellipsoid({0,0,0},{1,2,3}))", //
+        "{{104/5*Pi,0,0},{0,16*Pi,0},{0,0,8*Pi}}");
+    check("MomentOfInertia(Cylinder({{0,0,-1},{0,0,1}},2))", //
+        "{{32/3*Pi,0,0},{0,32/3*Pi,0},{0,0,16*Pi}}");
+    check("MomentOfInertia(Cone({{0,0,0},{0,0,4}},2))", //
+        "{{32/5*Pi,0,0},{0,32/5*Pi,0},{0,0,32/5*Pi}}");
+    check("RegionMoment(Ellipsoid({0,0},{2,3}),{2,0})", //
+        "6*Pi");
+  }
+
+  /** The measure of the common part, the union and the difference of two convex regions. */
+  @Test
+  public void testMeasureOfTwoRegions() {
+    check("Area(RegionIntersection(Rectangle({0,0},{3,2}),Rectangle({1,1},{5,5})))", //
+        "2");
+    check("Area(RegionUnion(Rectangle({0,0},{3,2}),Rectangle({1,1},{5,5})))", //
+        "20");
+    check("Area(RegionIntersection(Triangle({{0,0},{4,0},{0,4}}),Rectangle({0,0},{3,3})))", //
+        "7");
+    check("Volume(RegionIntersection(Ball({0,0,0},2),Ball({2,0,0},2)))", //
+        "10/3*Pi");
+    check("RegionMeasure(RegionIntersection(Cuboid({0,0,0},{2,2,2}),Cuboid({1,1,1},{3,4,5})))", //
+        "1");
+    check("RegionMeasure(RegionDifference(Cuboid({0,0,0},{2,2,2}),Cuboid({1,1,1},{3,4,5})))", //
+        "7");
+  }
+
+  /** Two regions without a common part, and one region inside of the other. */
+  @Test
+  public void testMeasureOfDisjointAndNestedRegions() {
+    check("Area(RegionIntersection(Disk({0,0},2),Disk({5,0},1)))", //
+        "0");
+    check("Area(RegionDifference(Disk({0,0},1),Disk({0,0},3)))", //
+        "0");
+    check("Volume(RegionIntersection(Ball({0,0,0},1),Ball({9,0,0},2)))", //
+        "0");
+    check("Volume(RegionUnion(Ball({0,0,0},1),Ball({9,0,0},2)))", //
+        "12*Pi");
+    check("Volume(EmptyRegion(3))", //
+        "0");
+  }
+
+  /**
+   * A convex region lies in another one if its corners do; a disk needs the distance of the
+   * centers.
+   */
+  @Test
+  public void testRegionWithinConvex() {
+    check("RegionWithin(Disk({0,0},3),Disk({1,0},2))", //
+        "True");
+    check("RegionWithin(Disk({0,0},3),Disk({1,0},5/2))", //
+        "False");
+    check("RegionWithin(Ball({0,0,0},4),Cuboid({0,0,0},{2,2,2}))", //
+        "True");
+    check("RegionWithin(Rectangle({0,0},{4,4}),Triangle({{1,1},{3,1},{2,3}}))", //
+        "True");
+  }
 }

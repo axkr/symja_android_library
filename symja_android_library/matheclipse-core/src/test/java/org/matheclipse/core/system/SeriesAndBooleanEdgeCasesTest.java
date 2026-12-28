@@ -92,7 +92,7 @@ public class SeriesAndBooleanEdgeCasesTest extends ExprEvaluatorTestCase {
     check("CentralMoment(ExponentialDistribution(s),3)", //
         "2/s^3");
     check("CentralMoment(UniformDistribution({a,b}),4)", //
-        "1/80*(a^4-4*a^3*b+6*a^2*b^2-4*a*b^3+b^4)");
+        "(a-b)^4/80");
   }
 
   @Test

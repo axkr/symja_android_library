@@ -288,6 +288,13 @@ public class Derivative extends AbstractFunctionEvaluator {
         return derived;
       }
     }
+    if (functions.arg1() == S.HeavisideTheta && derivativeHead.isAST1()
+        && derivativeHead.arg1().isInteger() && derivativeHead.arg1().greaterThan(F.C1).isTrue()) {
+      // the first derivative of the step is DiracDelta
+      final IExpr derived = F.unaryAST1(
+          F.unaryAST1(S.Derivative, derivativeHead.arg1().subtract(F.C1)), S.DiracDelta);
+      return derivativeAST[2] != null ? derivativeAST[2].setAtCopy(0, derived) : derived;
+    }
     IExpr extremum = maxMinDerivative(derivativeHead, functions.arg1(), derivativeAST[2]);
     if (extremum.isPresent()) {
       return extremum;

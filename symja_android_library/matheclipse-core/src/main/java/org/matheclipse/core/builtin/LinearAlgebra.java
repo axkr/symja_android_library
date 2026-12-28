@@ -1009,7 +1009,14 @@ public final class LinearAlgebra {
             }
             if (arg1.isList() && dimension[0] <= MAX_EXACT_CHOLESKY
                 && arg1.isFree(IExpr::isInexactNumber, false) && arg1.isNumericFunction(true)) {
-              return exactCholesky((IAST) arg1, dimension[0], ast, engine);
+              return recursiveCholesky((IAST) arg1, dimension[0], true, ast, engine);
+            }
+            if (arg1.isList() && arg1.isNumericFunction(true)
+                && (!arg1.isFree(IExpr::isArbitraryPrecisionNumber, false)
+                    || !arg1.isFree(IExpr::isComplexNumeric, false))
+                && S.HermitianMatrixQ.ofQ(engine, arg1)) {
+              // the decomposition below knows real machine numbers only
+              return recursiveCholesky((IAST) arg1, dimension[0], false, ast, engine);
             }
             RealMatrix matrix = arg1.toRealMatrix();
             if (matrix != null) {
@@ -1038,13 +1045,15 @@ public final class LinearAlgebra {
 
     /**
      * The upper triangular <code>U</code> with <code>ConjugateTranspose(U).U == matrix</code> of an
-     * exact Hermitian matrix, computed row by row:
+     * Hermitian matrix, computed row by row:
      * <code>U[i,i] = Sqrt(a[i,i] - Sum(|U[k,i]|^2, k&lt;i))</code> and
      * <code>U[i,j] = (a[i,j] - Sum(Conjugate(U[k,i]) U[k,j], k&lt;i))/U[i,i]</code>.
      *
+     * @param exact <code>false</code> for a matrix with inexact numbers
      * @return the decomposition, or the message <code>npdef</code> if a pivot is not positive
      */
-    private static IExpr exactCholesky(IAST matrix, int n, IAST ast, EvalEngine engine) {
+    private static IExpr recursiveCholesky(IAST matrix, int n, boolean exact, IAST ast,
+        EvalEngine engine) {
       IExpr[][] u = new IExpr[n][n];
       for (int i = 0; i < n; i++) {
         engine.checkTimeLimit();
@@ -1053,7 +1062,8 @@ public final class LinearAlgebra {
         for (int k = 0; k < i; k++) {
           pivot.append(F.Times(F.CN1, u[k][i], F.Conjugate(u[k][i])));
         }
-        IExpr square = engine.evaluate(F.Together(pivot));
+        // the diagonal is real, except for the rounding of inexact numbers
+        IExpr square = engine.evaluate(exact ? F.Together(pivot) : F.Re(pivot));
         if (!square.isPositiveResult()) {
           // The matrix `1` is not positive definite.
           return Errors.printMessage(ast.topHead(), "npdef", F.List(matrix), engine);
@@ -1065,7 +1075,8 @@ public final class LinearAlgebra {
           for (int k = 0; k < i; k++) {
             sum.append(F.Times(F.CN1, F.Conjugate(u[k][i]), u[k][j]));
           }
-          u[i][j] = engine.evaluate(F.Together(F.Divide(sum, u[i][i])));
+          final IExpr quotient = F.Divide(sum, u[i][i]);
+          u[i][j] = engine.evaluate(exact ? F.Together(quotient) : quotient);
         }
         for (int j = 0; j < i; j++) {
           u[i][j] = F.C0;
@@ -1867,9 +1878,9 @@ public final class LinearAlgebra {
         return F.NIL;
       }
 
-      EvalEngine engine = EvalEngine.get();
-      boolean togetherMode = engine.isTogetherMode();
-      engine.setTogetherMode(true);
+      // the entries are sums of products: {{a+b,c}}.{{d},{x}} is {{(a+b)*d+c*x}}, while an algorithm
+      // which needs one fraction per entry calls LinearAlgebraUtil#dotTogether
+      final EvalEngine engine = EvalEngine.get();
       try {
         if (arg1.isAST(S.TransformationFunction, 2) && arg2.isAST(S.TransformationFunction, 2)) {
           // Dot(TransformationFunction(a_), TransformationFunction(b_)) := TransformationFunction(
@@ -1949,8 +1960,6 @@ public final class LinearAlgebra {
                 } else if (dims2Size == 1) {
                   FieldVector<IExpr> vector1 = Convert.list2Vector(arg2);
                   if (vector1 != null) {
-                    // a sum of products: {(a+b)*c}.{d} stays (a+b)*c*d
-                    engine.setTogetherMode(togetherMode);
                     return vector0.dotProduct(vector1);
                   }
                 }
@@ -1972,8 +1981,6 @@ public final class LinearAlgebra {
         return Errors.printMessage(ast.topHead(), "rect", F.list(ast), engine);
       } catch (final RuntimeException e) {
         return Errors.printMessage(ast.topHead(), e, engine);
-      } finally {
-        engine.setTogetherMode(togetherMode);
       }
     }
 
@@ -2230,7 +2237,8 @@ public final class LinearAlgebra {
           || !isInvertibleNumber(engine.evaluate(F.Det(pencil.arg1())))) {
         return F.NIL;
       }
-      IExpr system = engine.evaluate(F.Eigensystem(F.Dot(F.Inverse(pencil.arg1()), pencil.arg2())));
+      IExpr system = engine.evaluate(F.Eigensystem(LinearAlgebraUtil.dotTogether(engine,
+          F.Inverse(pencil.arg1()), pencil.arg2())));
       if (!system.isList2() || !system.first().isList() || !system.second().isList()) {
         return F.NIL;
       }
@@ -2279,6 +2287,15 @@ public final class LinearAlgebra {
         return engine.evaluate(ast.setAtCopy(1, arg1.first()));
       }
       IAST pencil = pencil(arg1);
+      if (ast.isAST2() && ast.arg2().isAST(S.UpTo, 2) && (pencil != null || isSquareMatrix(arg1))) {
+        // at most as many as the matrix has rows
+        final IExpr count = ast.arg2().first();
+        final int size = pencil != null ? pencil.arg1().argSize() : arg1.argSize();
+        if (count.isInfinity() || (count.isInteger() && !count.isNegative())) {
+          final int n = count.isInfinity() ? size : count.toIntDefault(size);
+          return engine.evaluate(ast.setAtCopy(2, F.ZZ(Math.min(n, size))));
+        }
+      }
       if (ast.isAST2() && (pencil != null || !ast.arg2().isInteger()
           || (ast.arg2().isNegative() && ast.topHead() != S.Eigenvalues))) {
         if (pencil == null && !isSquareMatrix(arg1)) {
@@ -2299,7 +2316,8 @@ public final class LinearAlgebra {
       }
       IExpr det = engine.evaluate(F.Det(pencil.arg2()));
       if (isInvertibleNumber(det)) {
-        IExpr product = engine.evaluate(F.Dot(F.Inverse(pencil.arg2()), pencil.arg1()));
+        IExpr product = LinearAlgebraUtil.dotTogether(engine, F.Inverse(pencil.arg2()),
+            pencil.arg1());
         return product.isMatrix(false) == null ? F.NIL : engine.evaluate(ast.setAtCopy(1, product));
       }
       return singularPencil(pencil, engine);
@@ -5908,8 +5926,8 @@ public final class LinearAlgebra {
                 return F.NIL;
               }
               // several right hand sides as the columns of a matrix, or complex numbers
-              IExpr solution = engine.evaluate(F.Dot(
-                  F.PseudoInverse(matrix.isNumericMode() ? matrix : engine.evalN(matrix)), vector));
+              IExpr solution = LinearAlgebraUtil.dotTogether(engine,
+                  F.PseudoInverse(matrix.isNumericMode() ? matrix : engine.evalN(matrix)), vector);
               return solution.isFree(S.PseudoInverse) && solution.isFree(S.Dot) ? solution : F.NIL;
             }
           } catch (MathIllegalArgumentException miae) {
@@ -5926,8 +5944,9 @@ public final class LinearAlgebra {
           try {
             IAST matrixTransposed = (IAST) S.ConjugateTranspose.of(engine, matrix);
             IExpr normalMatrix =
-                engine.evaluate(F.ConjugateTranspose(F.Dot(matrixTransposed, matrix)));
-            IExpr right = engine.evaluate(F.Dot(matrixTransposed, vector));
+                engine.evaluate(F.ConjugateTranspose(LinearAlgebraUtil.dotTogether(engine,
+                    matrixTransposed, matrix)));
+            IExpr right = LinearAlgebraUtil.dotTogether(engine, matrixTransposed, vector);
             IExpr solution = engine.evaluate(F.Expand(F.LinearSolve(normalMatrix, right)));
             if (columns && !solution.isFree(S.LinearSolve)) {
               // a singular matrix has solutions for each single column
@@ -6729,7 +6748,8 @@ public final class LinearAlgebra {
             return leastSquares;
           }
           IExpr minimalNorm =
-              engine.evalQuiet(F.Dot(F.unaryAST1(S.PseudoInverse, Convert.matrix2List(matrix)),
+              engine.evalQuiet(LinearAlgebraUtil.dotTogether(engine,
+                  F.unaryAST1(S.PseudoInverse, Convert.matrix2List(matrix)),
                   Convert.vector2List(vector)));
           if (minimalNorm.isList() && minimalNorm.argSize() == solution.argSize()) {
             return minimalNorm;
@@ -7085,7 +7105,7 @@ public final class LinearAlgebra {
           qu = (IAST) S.NullSpace.of(engine, F.Transpose(mnm));
           n++;
         }
-        return S.Dot.of(engine, qu.arg1(),
+        return LinearAlgebraUtil.dotTogether(engine, qu.arg1(),
             F.Table(F.Power(variable, i), F.list(i, F.C0, F.ZZ(--n))));
       }
       // Argument `1` at position `2` is not a non-empty square matrix.
@@ -7276,7 +7296,7 @@ public final class LinearAlgebra {
         return F.NIL;
       }
       if (ast.isAST3()) {
-        return engine.evaluate(F.Dot(power, ast.arg3()));
+        return LinearAlgebraUtil.dotTogether(engine, power, ast.arg3());
       }
       return power;
     }
@@ -7295,7 +7315,7 @@ public final class LinearAlgebra {
       final IExpr arg3 = ast.arg3();
       if (arg3.isMatrix(false) != null) {
         IExpr power = engine.evaluate(F.MatrixPower(ast.arg1(), ast.arg2()));
-        return power.isList() ? F.Dot(power, arg3) : F.NIL;
+        return power.isList() ? LinearAlgebraUtil.dotTogether(engine, power, arg3) : F.NIL;
       }
       FieldVector<IExpr> vector = Convert.list2Vector(arg3);
       if (vector == null || vector.getDimension() != matrix.getColumnDimension()) {
@@ -9159,7 +9179,8 @@ public final class LinearAlgebra {
         // the columns are linearly dependent
         return F.NIL;
       }
-      IExpr r = engine.evaluate(F.Map(F.Function(F.Map(S.Simplify, F.Slot1)), F.Dot(q, m)));
+      IExpr r = engine.evaluate(F.Map(F.Function(F.Map(S.Simplify, F.Slot1)),
+          LinearAlgebraUtil.dotTogether(engine, q, m)));
       IExpr complement = engine.evaluate(F.Orthogonalize(F.NullSpace(transposed)));
       if (!r.isList() || !complement.isList() || dim[1] + complement.argSize() != dim[0]) {
         return F.NIL;
@@ -9419,8 +9440,8 @@ public final class LinearAlgebra {
         EvalEngine engine) {
       int n = numeric.getRowDimension();
       IExpr a = list1.arg1();
-      IExpr g = engine.evaluate(F.Dot(list1.arg2(), F.Inverse(list2.arg2()),
-          F.Transpose(list1.arg2())));
+      IExpr g = LinearAlgebraUtil.dotTogether(engine, list1.arg2(), F.Inverse(list2.arg2()),
+          F.Transpose(list1.arg2()));
       IExpr h = engine.evaluate(F.unaryAST1(S.ArrayFlatten, F.list(F.list(a, F.Negate(g)),
           F.list(F.Negate(list2.arg1()), F.Negate(F.Transpose(a))))));
       IExpr eigen = engine.evaluate(F.Eigensystem(h));
@@ -9449,7 +9470,7 @@ public final class LinearAlgebra {
       if (k != n) {
         return null;
       }
-      IExpr x = engine.evaluate(F.Dot(toList(v2), F.Inverse(toList(v1))));
+      IExpr x = LinearAlgebraUtil.dotTogether(engine, toList(v2), F.Inverse(toList(v1)));
       if (x.isMatrix(false) == null) {
         return null;
       }
@@ -9846,7 +9867,8 @@ public final class LinearAlgebra {
       }
 
       public IAST svd() {
-        IAST aTa = (IAST) engine.evaluate(F.Dot(F.ConjugateTranspose(matrix), matrix));
+        IAST aTa = (IAST) LinearAlgebraUtil.dotTogether(engine, F.ConjugateTranspose(matrix),
+            matrix);
         IExpr eigenSystemaTa = engine.evaluate(F.Eigensystem(aTa));
         if (!eigenSystemaTa.isList() || ((IAST) eigenSystemaTa).argSize() != 2) {
           return F.NIL;
@@ -9904,7 +9926,8 @@ public final class LinearAlgebra {
               missingUIndices.add(i);
             } else {
               IExpr v_i = sortedVRows.get(i);
-              IExpr u_i = engine.evaluate(F.Divide(F.Dot(matrix, v_i), sigma));
+              IExpr u_i = engine.evaluate(F.Divide(LinearAlgebraUtil.dotTogether(engine, matrix,
+                  v_i), sigma));
               if (!u_i.isList() || u_i.has(S.Indeterminate) || u_i.has(S.DirectedInfinity)
                   || u_i.has(S.ComplexInfinity)) {
                 missingUIndices.add(i);
@@ -10116,7 +10139,8 @@ public final class LinearAlgebra {
         // the eigenvalues of a large exact product take too long or lose the small singular values
         // to rounding
         IExpr singularValueList = Math.min(dim[0], dim[1]) > MAX_EXACT_EIGENVALUES ? F.NIL
-            : engine.evaluate(F.Sqrt(F.Eigenvalues(F.Dot(F.ConjugateTranspose(m), m))));
+            : engine.evaluate(F.Sqrt(F.Eigenvalues(LinearAlgebraUtil.dotTogether(engine,
+                F.ConjugateTranspose(m), m))));
         if (singularValueList.isNIL()
             || !singularValueList.isFree(x -> x.isInexactNumber(), false)) {
           IAST exact = rationalSingularValues((IAST) m.normal(false), engine);
@@ -10127,7 +10151,8 @@ public final class LinearAlgebra {
           }
           if (singularValueList.isNIL()) {
             singularValueList =
-                engine.evaluate(F.Sqrt(F.Eigenvalues(F.Dot(F.ConjugateTranspose(m), m))));
+                engine.evaluate(F.Sqrt(F.Eigenvalues(LinearAlgebraUtil.dotTogether(engine,
+                    F.ConjugateTranspose(m), m))));
           }
         }
         int vectorLength = singularValueList.isVector();

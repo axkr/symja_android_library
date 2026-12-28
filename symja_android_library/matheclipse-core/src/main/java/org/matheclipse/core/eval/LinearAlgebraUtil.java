@@ -120,6 +120,29 @@ public class LinearAlgebraUtil {
   }
 
   /**
+   * The product of matrices and vectors with every entry multiplied out as one fraction, the form
+   * in which a step of an algorithm sees that an entry is <code>0</code> and in which the entries
+   * don't grow in a chain of products. {@link S#Dot} itself leaves the sums of products.
+   *
+   * @param engine the evaluation engine
+   * @param factors two or more matrices or vectors
+   * @return the evaluated product
+   */
+  public static IExpr dotTogether(EvalEngine engine, IExpr... factors) {
+    final IASTAppendable dot = F.ast(S.Dot, factors.length);
+    for (IExpr factor : factors) {
+      dot.append(engine.evaluate(factor));
+    }
+    final boolean togetherMode = engine.isTogetherMode();
+    engine.setTogetherMode(true);
+    try {
+      return engine.evaluate(dot);
+    } finally {
+      engine.setTogetherMode(togetherMode);
+    }
+  }
+
+  /**
    * Validate <code>intOrListOf2Ints</code> to get the dimension parameters.
    * 
    * @param intOrListOf2Ints

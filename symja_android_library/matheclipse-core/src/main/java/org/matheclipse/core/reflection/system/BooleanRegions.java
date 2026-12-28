@@ -10,6 +10,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 
@@ -153,6 +154,32 @@ public final class BooleanRegions {
     }
     return RegionDimension.getRegionDimension(parts[0]) == dimension ? holeMeasure(parts, engine)
         : S.Undefined;
+  }
+
+  /**
+   * The measure of a combination of regions in the plane with an area, or of regions in space with a
+   * volume.
+   *
+   * @return {@link F#NIL} if the area or volume is unknown, or if that of an intersection is
+   *         <code>0</code>: then the regions have a point or a curve in common, or nothing at all
+   */
+  static @AllowNIL IExpr measure(IAST region, EvalEngine engine) {
+    final IExpr withHole = holeMeasure(region, engine);
+    if (withHole.isPresent() || !isBooleanRegion(region)) {
+      return withHole;
+    }
+    final IAST parts = (IAST) region.arg2();
+    final int dimension = RegionEmbeddingDimension.getEmbeddingDimension(parts.arg1());
+    if ((dimension != 2 && dimension != 3)
+        || !parts.forAll(part -> RegionDimension.getRegionDimension(part) == dimension
+            && RegionEmbeddingDimension.getEmbeddingDimension(part) == dimension)) {
+      return F.NIL;
+    }
+    final IBuiltInSymbol head = dimension == 2 ? S.Area : S.Volume;
+    final IExpr size = engine.evaluate(F.unaryAST1(head, region));
+    final boolean intersection = region.arg1().first().equals(F.And(F.Slot1, F.Slot2));
+    return size.isFree(head) && size != S.Undefined && !(intersection && size.isZero()) ? size
+        : F.NIL;
   }
 
   /** The measure of a region with a hole in its own dimension. */

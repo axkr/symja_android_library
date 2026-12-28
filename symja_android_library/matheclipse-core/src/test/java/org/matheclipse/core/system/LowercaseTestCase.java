@@ -32087,10 +32087,8 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "");
     check("s1 = Inverse(s);", //
         "");
-    check("s.j.s1", //
-        "{{-2,-2,4},\n" //
-            + " {-1,-3,7},\n" //
-            + " {2,4,6}}");
+    check("s.j.s1 // Simplify", //
+        "{{-2,-2,4},{-1,-3,7},{2,4,6}}");
     check(
         "(529944115939767556068257065958983640547328-67852391143724744330116623333929624535040*Sqrt(61))/((203833064-26073320*Sqrt(61))*(-650282536985455220412264441675776+83260147110523554988992408780800*Sqrt(61))) // Together", //
         "-2");
@@ -47433,5 +47431,21 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "15000");
     check("Length(Gather(Range(15000),SameQ))", //
         "15000");
+  }
+
+  /** An order above the degree gives 0, also at machine numbers. */
+  @Test
+  public void testSphericalHarmonicYOrderAboveDegree() {
+    check("SphericalHarmonicY(2,3,0.4,1.0)", //
+        "0");
+    check("SphericalHarmonicY(2,3,x,y)", //
+        "0");
+  }
+
+  /** The polynomials of order 0 at 1 and -1. */
+  @Test
+  public void testGegenbauerCOrderZeroAtEnds() {
+    check("{GegenbauerC(0,3,-1),GegenbauerC(0,-2,1),GegenbauerC(0,5/2,-1)}", //
+        "{1,1,1}");
   }
 }

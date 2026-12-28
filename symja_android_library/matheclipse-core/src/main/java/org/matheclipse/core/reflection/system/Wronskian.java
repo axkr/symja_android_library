@@ -4,6 +4,7 @@ import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.dsolve.LinearODEForm;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -276,7 +277,7 @@ public class Wronskian extends AbstractFunctionEvaluator {
     if (!inverse.isList()) {
       return F.NIL;
     }
-    IExpr matrixA = engine.evaluate(F.Dot(F.Times(F.CN1, inverse), system[1]));
+    IExpr matrixA = LinearAlgebraUtil.dotTogether(engine, F.Times(F.CN1, inverse), system[1]);
     IExpr trace = engine.evaluate(F.Tr(matrixA));
     if (trace.isZero()) {
       return F.C1;

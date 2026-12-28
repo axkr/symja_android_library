@@ -5,6 +5,7 @@ import org.hipparchus.random.RandomDataGenerator;
 import org.matheclipse.core.builtin.RandomFunctions;
 import org.matheclipse.core.builtin.StatisticsContinousDistribution;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -177,7 +178,7 @@ public class MultivariateTDistribution extends AbstractEvaluator implements ICon
       // [1 + 1/nu * (X - mu)^T * Inverse(Sigma) * (X - mu)]^(-(nu + p)/2)
       IExpr diff = F.Subtract(X, mu);
       IExpr invSigma = F.Inverse(sigma);
-      IExpr quadForm = F.Dot(diff, invSigma, diff);
+      IExpr quadForm = F.Dot(LinearAlgebraUtil.dotTogether(EvalEngine.get(), diff, invSigma), diff);
 
       IExpr base = F.Plus(F.C1, F.Times(F.Power(nu, F.CN1), quadForm));
       IExpr exponent = F.Negate(nuPlusPOver2);

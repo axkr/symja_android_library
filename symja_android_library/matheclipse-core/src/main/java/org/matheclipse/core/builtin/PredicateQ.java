@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -1337,8 +1338,8 @@ public class PredicateQ {
       if (isSquareMatrix(expr)) {
         IExpr conjugateTransposeD = engine.evaluate(F.ConjugateTranspose(expr));
         if (isSquareMatrix(conjugateTransposeD)) {
-          IExpr lhs = engine.evaluate(F.Dot(expr, conjugateTransposeD));
-          IExpr rhs = engine.evaluate(F.Dot(conjugateTransposeD, expr));
+          IExpr lhs = LinearAlgebraUtil.dotTogether(engine, expr, conjugateTransposeD);
+          IExpr rhs = LinearAlgebraUtil.dotTogether(engine, conjugateTransposeD, expr);
           if (lhs.equals(rhs)) {
             return S.True;
           }
@@ -1503,14 +1504,14 @@ public class PredicateQ {
       int[] identityMatrixDims = null;
       IExpr transposed = engine.evaluate(F.Transpose(arg1));
       if (dims[0] >= dims[1]) {
-        identityMatrix = S.Dot.of(engine, transposed, arg1);
+        identityMatrix = LinearAlgebraUtil.dotTogether(engine, transposed, arg1);
         identityMatrixDims = identityMatrix.isMatrix();
         if (identityMatrixDims == null || identityMatrixDims[0] != dims[1]
             || identityMatrixDims[1] != dims[1]) {
           return S.False;
         }
       } else {
-        identityMatrix = S.Dot.of(engine, arg1, transposed);
+        identityMatrix = LinearAlgebraUtil.dotTogether(engine, arg1, transposed);
         identityMatrixDims = identityMatrix.isMatrix();
         if (identityMatrixDims == null || identityMatrixDims[0] != dims[0]
             || identityMatrixDims[1] != dims[0]) {
@@ -2099,20 +2100,22 @@ public class PredicateQ {
       int q = dims[1];
       final IAST matrix = (IAST) arg1.normal(false);
       if (!options.isDefault() || !options.isNormalized()) {
-        IExpr id = engine.evaluate(p >= q ? F.Dot(F.ConjugateTranspose(matrix), matrix)
-            : F.Dot(matrix, F.ConjugateTranspose(matrix)));
+        IExpr id = engine.evaluate(p >= q ? LinearAlgebraUtil.dotTogether(engine,
+            F.ConjugateTranspose(matrix), matrix)
+            : LinearAlgebraUtil.dotTogether(engine, matrix, F.ConjugateTranspose(matrix)));
         return F.booleSymbol(options.isNormalized() ? options.isIdentity(id, Math.min(p, q), engine)
             : options.isDiagonal(id, Math.min(p, q), engine));
       }
       if (dims[0] >= dims[1]) {
-        IExpr id = engine.evaluate(F.Simplify(F.Dot(F.ConjugateTranspose(matrix), matrix)));
+        IExpr id = engine.evaluate(F.Simplify(LinearAlgebraUtil.dotTogether(engine,
+            F.ConjugateTranspose(matrix), matrix)));
         dims = id.isMatrix();
         if (dims != null && dims[0] == q && dims[1] == q) {
           return identityMatrixQ(dims, id, roundingError(matrix), engine);
         }
       } else {
         if (dims[0] <= dims[1]) {
-          IExpr id = engine.evaluate(F.Dot(matrix, F.ConjugateTranspose(matrix)));
+          IExpr id = LinearAlgebraUtil.dotTogether(engine, matrix, F.ConjugateTranspose(matrix));
           dims = id.isMatrix();
           if (dims != null && dims[0] == p && dims[1] == p) {
             return identityMatrixQ(dims, id, roundingError(matrix), engine);

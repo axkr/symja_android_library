@@ -5,6 +5,7 @@ import java.util.List;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.util.RegionPrimitives;
 import org.matheclipse.core.expression.F;
@@ -504,7 +505,8 @@ final class NIntegrateRegions {
     }
     // |det E| for a full simplex, Sqrt(det(E.E^T)) for a lower dimensional one
     IExpr volume = m == n ? engine.evaluate(F.Abs(F.Det(edges)))
-        : engine.evaluate(F.Sqrt(F.Det(F.Dot(edges, F.Transpose(edges)))));
+        : engine.evaluate(F.Sqrt(F.Det(LinearAlgebraUtil.dotTogether(engine, edges,
+            F.Transpose(edges)))));
     if (!volume.isNumericFunction(true) || engine.evalN(volume).isZero()) {
       return null;
     }
@@ -716,7 +718,7 @@ final class NIntegrateRegions {
       jacobian.append(row);
     }
     IExpr element = m == n ? F.Abs(F.Det(jacobian))
-        : F.Sqrt(F.Det(F.Dot(F.Transpose(jacobian), jacobian)));
+        : F.Sqrt(F.Det(LinearAlgebraUtil.dotTogether(engine, F.Transpose(jacobian), jacobian)));
     element = engine.evaluate(element);
     IExpr[] substituted = new IExpr[n];
     for (int i = 0; i < n; i++) {

@@ -55,6 +55,14 @@ public class RegionWithin extends AbstractFunctionEvaluator {
         // an axis parallel segment as a flat box
         r1 = RegionPrimitives.axisBox(r1).orElse(r1);
       }
+      if (r1.isAST(S.Interval) && r2.isAST(S.Interval)) {
+        return intervalWithin(r1, r2, engine);
+      }
+      if ((r2.isAST(S.Circle) || r2.isAST(S.Sphere)) && r2.argSize() <= 2
+          && (r1.isAST(S.Disk) || r1.isAST(S.Ball) || isBox(r1.head()))) {
+        // a convex region contains a circle exactly when it contains the disk
+        r2 = r2.setAtCopy(0, r2.isAST(S.Circle) ? S.Disk : S.Ball);
+      }
       IExpr h1 = r1.head();
       IExpr h2 = r2.head();
 
@@ -75,8 +83,16 @@ public class RegionWithin extends AbstractFunctionEvaluator {
           return boxWithin(r1, bounds, engine);
       }
 
-      if (isCornerTestable(h1) && hasVertices(h2)) {
-        IAST vertices = RegionPrimitives.vertices(r2);
+      if (isCornerTestable(h1) && (hasVertices(h2) || isBox(h2))) {
+        IAST vertices;
+        if (isBox(h2)) {
+          IAST box = RegionPrimitives.boxCorners(r2);
+          vertices = box.isPresent() && box.arg1().argSize() <= 3 && hasPoint(r2, engine)
+              ? RegionPrimitives.boxVertices(box)
+              : F.NIL;
+        } else {
+          vertices = RegionPrimitives.vertices(r2);
+        }
         if (vertices.isPresent()) {
           boolean undecided = false;
           for (int i = 1; i <= vertices.argSize(); i++) {
@@ -87,7 +103,7 @@ public class RegionWithin extends AbstractFunctionEvaluator {
               undecided = true;
           }
           // the corners decide only for a convex region that everything between them belongs to it
-          return undecided || !isConvex(r1) ? F.NIL : S.True;
+          return undecided || !isConvex(r1, engine) ? F.NIL : S.True;
         }
       }
     }
@@ -165,11 +181,15 @@ public class RegionWithin extends AbstractFunctionEvaluator {
 
   private static boolean isCornerTestable(IExpr head) {
     return head == S.Disk || head == S.Ball || head == S.Rectangle || head == S.Cuboid
-        || head == S.Triangle || head == S.Simplex || head == S.Line || head == S.Point;
+        || head == S.Triangle || head == S.Simplex || head == S.Line || head == S.Point
+        || head == S.Polygon;
   }
 
   /** A sector, a polyline and a set of several points aren't convex in general. */
-  private static boolean isConvex(IAST reg) {
+  private static boolean isConvex(IAST reg, EvalEngine engine) {
+    if (reg.isAST(S.Polygon)) {
+      return RegionPrimitives.convexCorners(reg, engine).isPresent();
+    }
     return !reg.isAST(S.Disk, 4) && !(reg.isAST(S.Line, 2) && reg.first().argSize() != 2)
         && !(reg.isAST(S.Point) && RegionPrimitives.multiPoints(reg).argSize() > 1);
   }
@@ -197,6 +217,30 @@ public class RegionWithin extends AbstractFunctionEvaluator {
       return r2.argSize() == 3 && !within.isTrue() ? F.NIL : within;
     }
     return F.NIL;
+  }
+
+  /** Whether each part <code>{a, b}</code> of <code>r2</code> lies in a part of <code>r1</code>. */
+  private static @AllowNIL IExpr intervalWithin(IAST r1, IAST r2, EvalEngine engine) {
+    boolean undecided = false;
+    for (IExpr part2 : r2) {
+      boolean inside = false;
+      boolean outside = true;
+      for (IExpr part1 : r1) {
+        if (!part1.isList2() || !part2.isList2()) {
+          return F.NIL;
+        }
+        final IExpr within =
+            engine.evaluate(F.And(F.LessEqual(part1.first(), part2.first()),
+                F.LessEqual(part2.second(), part1.second())));
+        inside |= within.isTrue();
+        outside &= within.isFalse();
+      }
+      if (outside) {
+        return S.False;
+      }
+      undecided |= !inside;
+    }
+    return undecided ? F.NIL : S.True;
   }
 
   /** The box <code>Cuboid(c - r, c + r)</code> around a ball. */

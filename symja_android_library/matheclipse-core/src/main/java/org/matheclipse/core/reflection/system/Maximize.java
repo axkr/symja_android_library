@@ -5259,6 +5259,9 @@ public class Maximize extends AbstractFunctionEvaluator {
     return new QuotientExtremum(engine.evaluate(F.Times(s, limit)), limitPoint, false, false);
   }
 
+  /** The time limit for the simplified form of an extremum. */
+  private static final long SIMPLIFY_MILLIS = 2000;
+
   /**
    * Simplify the value of the objective (or the point) at a critical point, e.g.
    * <code>(-1+Sqrt(3)+(2-Sqrt(3))^2)/(-1+(2-Sqrt(3))^2)</code> to <code>-Sqrt(3)/2</code>. The
@@ -5268,7 +5271,9 @@ public class Maximize extends AbstractFunctionEvaluator {
     if (value.isNumber() || !value.isAST() || !value.isFree(S.Root, true)) {
       return value;
     }
-    IExpr simplified = engine.evalQuiet(F.Simplify(value));
+    // the common denominator of the radicals of a quartic root may take minutes
+    IExpr simplified =
+        TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.Simplify(value)), SIMPLIFY_MILLIS);
     if (simplified.isPresent() && simplified.leafCount() <= value.leafCount()) {
       return simplified;
     }

@@ -155,11 +155,11 @@ public final class GeometricRegionFunctions {
     }
 
     IExpr apply(IExpr p, EvalEngine engine) {
-      return engine.evaluate(F.Plus(F.Dot(a, p), b));
+      return engine.evaluate(F.Plus(LinearAlgebraUtil.dotTogether(engine, a, p), b));
     }
 
     IExpr linear(IExpr v, EvalEngine engine) {
-      return engine.evaluate(F.Dot(a, v));
+      return LinearAlgebraUtil.dotTogether(engine, a, v);
     }
 
     boolean isDiagonal() {
@@ -532,7 +532,7 @@ public final class GeometricRegionFunctions {
         .forAll(row -> row.isAST() && ((IAST) row).forAll(x -> x.isNumericFunction(true)))) {
       return F.NIL;
     }
-    IExpr image = engine.evaluate(F.Dot(t.a, sigma, F.Transpose(t.a)));
+    IExpr image = LinearAlgebraUtil.dotTogether(engine, t.a, sigma, F.Transpose(t.a));
     return F.binaryAST2(S.Ellipsoid, t.apply(center, engine), image);
   }
 
@@ -540,7 +540,8 @@ public final class GeometricRegionFunctions {
    * The factor <code>s</code> if the linear part is <code>s</code> times an orthogonal matrix.
    */
   private static @AllowNIL IExpr similarityScale(Affine t, EvalEngine engine) {
-    IExpr ata = engine.evaluate(F.Simplify(F.Dot(F.Transpose(t.a), t.a)));
+    IExpr ata = engine.evaluate(F.Simplify(LinearAlgebraUtil.dotTogether(engine,
+        F.Transpose(t.a), t.a)));
     if (!ata.isList()) {
       return F.NIL;
     }
@@ -568,7 +569,7 @@ public final class GeometricRegionFunctions {
     if (det.isZero() || !det.isNumericFunction(true)) {
       return F.NIL;
     }
-    IExpr normal = engine.evaluate(F.Dot(F.Transpose(F.Inverse(t.a)), reg.arg1()));
+    IExpr normal = LinearAlgebraUtil.dotTogether(engine, F.Transpose(F.Inverse(t.a)), reg.arg1());
     if (reg.argSize() == 1) {
       return F.binaryAST2(reg.head(), normal, engine.evaluate(F.Dot(normal, t.b)));
     }
@@ -765,8 +766,8 @@ public final class GeometricRegionFunctions {
         return F.NIL;
       }
       IAST vars = formalVariables(n);
-      IExpr coefficients = engine.evaluate(
-          F.Dot(F.Inverse(F.Transpose(generators)), F.Subtract(vars, apex)));
+      IExpr coefficients = LinearAlgebraUtil.dotTogether(engine,
+          F.Inverse(F.Transpose(generators)), F.Subtract(vars, apex));
       if (!coefficients.isList()) {
         return F.NIL;
       }
@@ -794,7 +795,7 @@ public final class GeometricRegionFunctions {
       return F.NIL;
     }
     IAST vars = formalVariables(t.n);
-    IExpr preimage = engine.evaluate(F.Dot(F.Inverse(t.a), F.Subtract(vars, t.b)));
+    IExpr preimage = LinearAlgebraUtil.dotTogether(engine, F.Inverse(t.a), F.Subtract(vars, t.b));
     IExpr condition = engine.evaluate(F.RegionMember(tr.arg1(), preimage));
     if (condition.isAST(S.RegionMember) || condition.has(S.RegionMember, true)) {
       return F.NIL;
@@ -3057,7 +3058,7 @@ public final class GeometricRegionFunctions {
       final IAST cycle = F.mapRange(1, rank + 1, k -> F.ZZ(k == 1 ? rank : k - 1));
       IExpr result = tensor;
       for (int i = 0; i < rank; i++) {
-        result = engine.evaluate(F.Dot(matrix, result));
+        result = LinearAlgebraUtil.dotTogether(engine, matrix, result);
         if (rank > 1) {
           result = engine.evaluate(F.Transpose(result, cycle));
         }

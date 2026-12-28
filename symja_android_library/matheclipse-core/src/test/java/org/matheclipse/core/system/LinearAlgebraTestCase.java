@@ -1248,6 +1248,32 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         "12");
   }
 
+  /** The entries of a product are the sums of products, for matrices the same as for vectors. */
+  @Test
+  public void testDotSumsOfProducts() {
+    check("{{x+1,2}}.{{x-1},{x}}", //
+        "{{2*x+(-1+x)*(1+x)}}");
+    check("{x+1,2}.{x-1,x}", //
+        "2*x+(-1+x)*(1+x)");
+    check("{{x+1,2},{a/b,c/d}}.{x-1,x/y}", //
+        "{(-1+x)*(1+x)+(2*x)/y,(a*(-1+x))/b+(c*x)/(d*y)}");
+    check("{x-1,x/y}.{{x+1,a/b},{2,c/d}}", //
+        "{(-1+x)*(1+x)+(2*x)/y,(a*(-1+x))/b+(c*x)/(d*y)}");
+    check("{{a/b,c/d}}.{{x/y},{z/w}}", //
+        "{{(a*x)/(b*y)+(c*z)/(d*w)}}");
+    check("With({p={{x+1,2},{a/b,c/d}}, q={{x-1,y},{x,1/y}}}, p.q===Inner(Times,p,q,Plus))", //
+        "True");
+    // a zero which is hidden in roots needs Simplify
+    check("{{1+Sqrt(2),1}}.{{1-Sqrt(2)},{1}}", //
+        "{{1+(1-Sqrt(2))*(1+Sqrt(2))}}");
+    check("{{1+Sqrt(2),1}}.{{1-Sqrt(2)},{1}} // Simplify", //
+        "{{0}}");
+    // a power multiplies its entries out
+    check("MatrixPower({{x+1,1},{x,2}},2)", //
+        "{{1+3*x+x^2,3+x},\n" //
+            + " {3*x+x^2,4+x}}");
+  }
+
   @Test
   public void testDotIssue932() {
     // issue #932 StackOverflowError
@@ -1979,8 +2005,10 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         "Inverse(\n" //
             + "{{1,2},\n" + " {1,2}})");
     check("m = {{a, b}, {c, d}};Inverse(m).m ", //
-        "{{1,0},\n" //
-            + " {0,1}}");
+        "{{(-b*c)/(-b*c+a*d)+(a*d)/(-b*c+a*d),0},\n" //
+            + " {0,(-b*c)/(-b*c+a*d)+(a*d)/(-b*c+a*d)}}");
+    check("Inverse(m).m // Together", //
+        "{{1,0},{0,1}}");
   }
 
   @Test
@@ -4964,5 +4992,36 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   public void testEigenvectorsLargeNorm() {
     check("With({m={{2.0*10^12,1,0},{0.25,3,1},{0.5,0,3.001}}},Max(Abs(Table(m.v-(v.m.v)*v,{v,Rest(Eigenvectors(m))})))<10^-3)", //
         "True");
+  }
+
+  /** At most the given number of eigenvalues and eigenvectors. */
+  @Test
+  public void testEigenvaluesUpTo() {
+    check("Eigenvalues({{4,0,0},{0,-7,0},{0,0,2}},UpTo(2))", //
+        "{-7,4}");
+    check("Eigenvalues({{4,0,0},{0,-7,0},{0,0,2}},UpTo(9))", //
+        "{-7,4,2}");
+    check("Eigenvectors({{4,0,0},{0,-7,0},{0,0,2}},UpTo(1))", //
+        "{{0,1,0}}");
+    check("Eigensystem({{4,0,0},{0,-7,0},{0,0,2}},UpTo(2))", //
+        "{{-7,4},{{0,1,0},{1,0,0}}}");
+  }
+
+  /**
+   * Hermitian matrices of every size with machine numbers, and more digits than a machine number
+   * has.
+   */
+  @Test
+  public void testCholeskyComplexAndArbitraryPrecision() {
+    check("CholeskyDecomposition({{4.0,2.0*I},{-2.0*I,5.0}})", //
+        "{{2.0,I*1.0},\n {0,2.0}}");
+    check("CholeskyDecomposition({{9.0+0.0*I}})", //
+        "{{3.0}}");
+    check("With({m={{4.0,1.0*I,0,1},{-1.0*I,5,2.0-I,0},{0,2.0+I,7,1},{1,0,1,6}}},With({u=CholeskyDecomposition(m)},Max(Abs(ConjugateTranspose(u).u-m))<10^-12))", //
+        "True");
+    check("With({m=N({{4,1,0,1},{1,5,2,0},{0,2,7,1},{1,0,1,6}},30)},With({u=CholeskyDecomposition(m)},{Precision(u)>=28,Max(Abs(Transpose(u).u-m))<10^-27}))", //
+        "{True,True}");
+    check("CholeskyDecomposition({{1.0,2.0*I},{2.0*I,1.0}})", //
+        "CholeskyDecomposition({{1.0,I*2.0},{I*2.0,1.0}})");
   }
 }

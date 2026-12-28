@@ -2480,4 +2480,22 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     check("Resolve(Exists(y,0<y<=2&&x*y>1),Reals)", //
         "x>1/2");
   }
+
+  /** The sign of a polynomial without real zeros of odd order decides an inequality. */
+  @Test
+  public void testInequalityByDefiniteSign() {
+    check("Reduce(x^6+x^2+1>0,x,Reals)", //
+        "True");
+    check("Reduce(x^4-3*x+5<=0,x,Reals)", //
+        "False");
+    check("Reduce(x^2>0||x>=0,x,Reals)", //
+        "True");
+  }
+
+  /** A quartic with two real zeros, whose minimum has no short closed form. */
+  @Test
+  public void testQuarticInequality() {
+    check("Reduce(-2*x+2*x^4-5*x^3+3<0,x,Reals)", //
+        "x>Root(3-2*#1-5*#1^3+2*#1^4&,1,0)&&x<Root(3-2*#1-5*#1^3+2*#1^4&,2,0)");
+  }
 }

@@ -413,4 +413,30 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
     check("FourierTransform(1/((3-2*t)^2+1),t,w)", //
         "1/2*E^(I*3/2*w-Abs(w)/2)*Sqrt(Pi/2)");
   }
+
+  /** The delta function of a polynomial gives the value at each zero over the slope there. */
+  @Test
+  public void testDiracDeltaOfPolynomial() {
+    check("Integrate(Cos(x)*DiracDelta(2*x-Pi),{x,0,5})", //
+        "0");
+    check("Integrate(x^2*DiracDelta(x^2-9),{x,-5,5})", //
+        "3");
+    check("Integrate(Exp(x)*DiracDelta(3*x-6),{x,0,5})", //
+        "E^2/3");
+    check("Integrate(f(x)*DiracDelta(-4*x+8),{x,-Infinity,Infinity})", //
+        "f(2)/4");
+  }
+
+  /** The derivatives of the step function are the ones of the delta function. */
+  @Test
+  public void testHigherDerivativesOfHeavisideTheta() {
+    check("D(HeavisideTheta(x-2),{x,2})", //
+        "DiracDelta'(-2+x)");
+    check("D(HeavisideTheta(x-2),{x,3})", //
+        "DiracDelta''(-2+x)");
+    check("Derivative(4)[HeavisideTheta]", //
+        "Derivative(3)[DiracDelta]");
+    check("Integrate(Exp(2*x)*D(HeavisideTheta(x-3),{x,2}),{x,2,5})", //
+        "-2*E^6");
+  }
 }

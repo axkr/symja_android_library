@@ -109,6 +109,13 @@ public class FindInstance extends Solve {
           // Warning: `1` is not a valid domain specification.
           Errors.printMessage(ast.topHead(), "bdomv", F.List(ast.arg3()), engine);
         } else {
+          if (ast.arg1().isTrue() && isNumberDomain(ast.arg3())
+              && vars.forAll(v -> v.isVariable())) {
+            // no condition besides the domain
+            final boolean primes = ast.arg3() == S.Primes;
+            return F.mapRange(0, maxChoices, i -> vars
+                .map(v -> F.Rule(v, primes ? F.Prime(F.ZZ(i + 1)) : freeValue(i))));
+          }
           if (ast.arg3() == S.Booleans || formula) {
             return BooleanFunctions.solveInstances(ast.arg1(), vars, maxChoices);
           } else if (ast.arg3() == S.Integers || ast.arg3() == S.Primes) {
@@ -159,11 +166,28 @@ public class FindInstance extends Solve {
         if (instance.isPresent()) {
           return instance;
         }
+        instance = realInstances(ast.arg1(), vars, maxChoices, engine);
+        if (instance.isPresent()) {
+          return instance;
+        }
+      } else if (ast.arg1().isOr()) {
+        final IExpr solutions = engine.evalQuiet(F.Solve(ast.arg1(), vars, domain));
+        return solutions.isListOfLists() ? firstInstances((IAST) solutions, maxChoices) : F.NIL;
       }
 
       IASTMutable termsEqualZeroList = Validate.checkEquations(ast, 1);
       SolveData solveData =
           new Solve.SolveData(SolveOptions.of(SolveOptions.FIND_INSTANCE_KEYS, options));
+      if (domain == S.Reals) {
+        // some of the solutions may be complex numbers
+        final IExpr solutions = solveData.solveEquations(termsEqualZeroList, F.List(), vars,
+            Integer.MAX_VALUE, false, engine);
+        if (!solutions.isListOfLists() || solutions.isEmptyList()) {
+          return solutions;
+        }
+        final IAST real = ((IAST) solutions).select(x -> !hasNonRealValue(x, engine));
+        return real.isEmpty() ? F.NIL : firstInstances(real, maxChoices);
+      }
       return solveData.solveEquations(termsEqualZeroList, F.List(), vars, maxChoices, false,
           engine);
     } catch (final ValidateException ve) {
@@ -259,6 +283,115 @@ public class FindInstance extends Solve {
       }
     }
     return F.NIL;
+  }
+
+  private static boolean isNumberDomain(IExpr domain) {
+    return domain == S.Integers || domain == S.Primes || domain == S.Rationals || domain == S.Reals
+        || domain == S.Algebraics || domain == S.Complexes;
+  }
+
+  /** The value number <code>i</code> of a variable without a condition: 0, 1, -1, 2, -2, ... */
+  private static IExpr freeValue(int i) {
+    return F.ZZ((i % 2 == 0 ? -1 : 1) * ((i + 1) / 2));
+  }
+
+  private static IAST firstInstances(IAST instances, int maxChoices) {
+    return instances.argSize() > maxChoices ? instances.copyUntil(maxChoices + 1) : instances;
+  }
+
+  /** Whether a value of the solution is a number with an imaginary part. */
+  private static boolean hasNonRealValue(IExpr solution, EvalEngine engine) {
+    return solution.isList() && ((IAST) solution).exists(rule -> {
+      if (!rule.isRuleAST() || !rule.second().isNumericFunction() || rule.second().isRealResult()) {
+        return false;
+      }
+      final IExpr value = engine.evalN(rule.second());
+      return value.isComplexNumeric() && Math.abs(value.im().evalf()) > 1.0e-8
+          * (1.0 + Math.abs(value.re().evalf()));
+    });
+  }
+
+  /**
+   * Instances with real values from the real solutions. A condition on the variables without a
+   * value, as <code>-1 &lt;= x &lt;= 1</code> for <code>y -&gt; Sqrt(1-x^2)</code>, is fulfilled by
+   * one of its own instances, and the constants of a periodic solution are <code>0</code>.
+   *
+   * @return the empty list if there are no real solutions, {@link F#NIL} if no instance is found
+   */
+  private static @AllowNIL IExpr realInstances(IExpr arg1, IAST vars, int maxChoices,
+      EvalEngine engine) {
+    if (engine.getOptimizeExpressionDepth() != 0 || !vars.forAll(v -> v.isVariable())) {
+      return F.NIL;
+    }
+    final IExpr condition = arg1.isList() ? ((IAST) arg1).apply(S.And) : arg1;
+    final IExpr solutions = engine.evalQuiet(F.Solve(condition, vars, S.Reals));
+    if (solutions.isEmptyList()) {
+      return solutions;
+    }
+    if (!solutions.isListOfLists()) {
+      return F.NIL;
+    }
+    final IASTAppendable instances = F.ListAlloc(((IAST) solutions).argSize());
+    for (IExpr solution : (IAST) solutions) {
+      if (!((IAST) solution).forAll(rule -> rule.isRuleAST())) {
+        return F.NIL;
+      }
+      appendInstances((IAST) solution, condition, vars, maxChoices, instances, engine);
+      if (instances.argSize() >= maxChoices) {
+        break;
+      }
+    }
+    return instances.isEmpty() ? F.NIL : instances;
+  }
+
+  /**
+   * Append the instances of one real solution, see {@link #realInstances}.
+   */
+  private static void appendInstances(IAST solution, IExpr condition, IAST vars, int maxChoices,
+      IASTAppendable instances, EvalEngine engine) {
+    final IASTAppendable conditions = F.ast(S.And);
+    final IASTAppendable values = F.ListAlloc(solution.argSize());
+    for (IExpr rule : solution) {
+      IExpr value = F.subst(rule.second(), x -> x.isAST(S.C, 2) ? F.C0 : F.NIL);
+      if (value.isAST(S.ConditionalExpression, 3)) {
+        conditions.append(value.second());
+        value = value.first();
+      }
+      values.append(F.Rule(rule.first(), value));
+    }
+    final IAST free = vars.select(v -> !solution.exists(rule -> rule.first().equals(v)));
+    final IExpr restriction = engine.evalQuiet(conditions);
+    if (!restriction.isTrue() && (free.isEmpty()
+        || !VariablesSet.getVariables(restriction).forAll(v -> free.contains(v)))) {
+      return;
+    }
+    if (free.isEmpty()) {
+      instances.append(engine.evalQuiet(values));
+      return;
+    }
+    IExpr points;
+    if (restriction.isTrue()) {
+      // no restriction: 0, 1, -1, 2, ... for all of the free variables; a few of them may be a pole
+      points = F.mapRange(0, maxChoices + 4,
+          i -> free.map(v -> F.Rule(v, freeValue(i))));
+    } else {
+      points = engine
+          .evalQuiet(F.quaternary(S.FindInstance, restriction, free, S.Reals, F.ZZ(maxChoices)));
+    }
+    if (!points.isListOfLists()) {
+      return;
+    }
+    for (IExpr point : (IAST) points) {
+      final IExpr instance = engine.evalQuiet(vars.map(v -> F.Rule(v,
+          F.subst(F.subst(v, values), (IAST) point))));
+      if (instance.isList() && ((IAST) instance).forAll(rule -> rule.isRuleAST())
+          && engine.evalQuiet(F.subst(condition, (IAST) instance)).isTrue()) {
+        instances.append(instance);
+        if (instances.argSize() >= maxChoices) {
+          return;
+        }
+      }
+    }
   }
 
   private static boolean hasRationalValues(IExpr instances) {

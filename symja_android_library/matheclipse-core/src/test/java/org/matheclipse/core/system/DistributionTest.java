@@ -3035,4 +3035,37 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("CentralMoment(TriangularDistribution({300000.0,300002.0}),3)", //
         "0.0");
   }
+
+  /**
+   * The expectation over a transformed random variable is the one over the variables it is made
+   * of.
+   */
+  @Test
+  public void testExpectationOfTransformedDistribution() {
+    check("Expectation(3*y+1,y\\[Distributed]TransformedDistribution(2*u+5,u\\[Distributed]PoissonDistribution(4)))", //
+        "40");
+    check("Expectation(y^2,y\\[Distributed]TransformedDistribution(u+v,{u\\[Distributed]NormalDistribution(1,2),v\\[Distributed]ExponentialDistribution(3)}))", //
+        "53/9");
+    check("NExpectation(y^2,y\\[Distributed]TransformedDistribution(3*u,u\\[Distributed]NormalDistribution(1,2)))", //
+        "45.0");
+  }
+
+  /** The kurtosis of the common distributions with parameters. */
+  @Test
+  public void testKurtosisClosedForms() {
+    check("Kurtosis(PoissonDistribution(k))", //
+        "3+1/k");
+    check("Kurtosis(LaplaceDistribution(m,b))", //
+        "6");
+    check("Kurtosis(ExtremeValueDistribution(a,b))", //
+        "27/5");
+    check("Kurtosis(UniformDistribution({a,b}))", //
+        "9/5");
+    check("Kurtosis(RayleighDistribution(s))", //
+        "(32-3*Pi^2)/(4-Pi)^2");
+    check("Kurtosis(NegativeBinomialDistribution(n,p))", //
+        "3+(6+p^2/(1-p))/n");
+    check("Kurtosis(BetaDistribution(2,3))", //
+        "33/14");
+  }
 }

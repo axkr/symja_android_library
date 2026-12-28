@@ -10,6 +10,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.ASTRealMatrix;
@@ -147,7 +148,8 @@ public class MatrixExp extends AbstractFunctionEvaluator {
           }
           fD.append(row);
         }
-        IExpr result = engine.evaluate(F.Dot(P, F.Dot(fD, Pinv)));
+        IExpr result = LinearAlgebraUtil.dotTogether(engine, P,
+            LinearAlgebraUtil.dotTogether(engine, fD, Pinv));
         if (result.isList()) {
           // the product is built with the raw field operations, so normalize the entries
           return Convert.simplifyMatrixEntries(result, engine);
@@ -623,7 +625,7 @@ public class MatrixExp extends AbstractFunctionEvaluator {
         // the optional `Dot`, so that the vector product is built from normalized entries.
         expMat = numericEntries(arg1, Convert.simplifyMatrixEntries(expMat, engine), engine);
         if (v != null) {
-          return engine.evaluate(F.Dot(expMat, v));
+          return LinearAlgebraUtil.dotTogether(engine, expMat, v);
         }
         if (arg1.isSparseArray() && !expMat.isFree(IExpr::isInexactNumber, false)) {
           // the exponential of a machine number sparse array is a sparse array
@@ -638,7 +640,7 @@ public class MatrixExp extends AbstractFunctionEvaluator {
           numericEntries(arg1, engine.evaluate(F.MatrixFunction(S.Exp, arg1)), engine);
       if (fallback.isPresent() && !fallback.isAST(S.MatrixFunction)) {
         if (v != null) {
-          return engine.evaluate(F.Dot(fallback, v));
+          return LinearAlgebraUtil.dotTogether(engine, fallback, v);
         }
         return fallback;
       }

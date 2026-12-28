@@ -1337,11 +1337,10 @@ public class TrigSimplifyFu extends AbstractFunctionEvaluator {
           IExpr rv = ExprTools.gcdTerms(F.Divide(newn, newd));
           if (rv.isTimes() && rv.first().isRational() && rv.argSize() == 2
               && rv.second().isPlus()) {
-            Pair asCoeffMul = rv.asCoeffMul();
-            IASTAppendable result = F.TimesAlloc(3);
-            result.append(asCoeffMul.first());
-            result.appendArgs((IAST) asCoeffMul.second());
-            return result;
+            // the rational number goes into the sum
+            IExpr coefficient = rv.first();
+            return engine
+                .evaluate(((IAST) rv.second()).map(summand -> F.Times(coefficient, summand)));
           }
           return rv;
         }

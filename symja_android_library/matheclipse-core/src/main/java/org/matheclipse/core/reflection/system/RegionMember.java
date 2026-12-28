@@ -4,6 +4,7 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
 import org.matheclipse.core.builtin.MeshFunctions;
 import org.matheclipse.core.eval.CompareUtil;
@@ -692,7 +693,8 @@ public class RegionMember extends AbstractFunctionEvaluator {
         return F.NIL;
       }
       IExpr d = F.Subtract(p, center);
-      return F.LessEqual(F.Dot(d, F.Inverse(matrix), d), F.C1);
+      return F.LessEqual(F.Dot(LinearAlgebraUtil.dotTogether(engine, d, F.Inverse(matrix)), d),
+          F.C1);
     }
     if (reg.arg2().isVector() != n) {
       return F.NIL;
@@ -854,8 +856,9 @@ public class RegionMember extends AbstractFunctionEvaluator {
       solution = engine.evaluate(F.LinearSolve(F.Transpose(vectors), F.Subtract(point, base)));
     } else {
       // the foot of the perpendicular has to be the point itself
-      solution = engine.evaluate(F.LinearSolve(F.Dot(vectors, F.Transpose(vectors)),
-          F.Dot(vectors, F.Subtract(point, base))));
+      solution = engine.evaluate(F.LinearSolve(LinearAlgebraUtil.dotTogether(engine, vectors,
+          F.Transpose(vectors)),
+          LinearAlgebraUtil.dotTogether(engine, vectors, F.Subtract(point, base))));
       if (solution.isList()) {
         IExpr rest = engine.evaluate(
             F.Expand(F.Subtract(F.Subtract(point, base), F.Dot(solution, vectors))));

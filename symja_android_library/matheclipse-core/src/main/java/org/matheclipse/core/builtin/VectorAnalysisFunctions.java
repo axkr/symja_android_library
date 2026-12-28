@@ -1405,7 +1405,8 @@ public class VectorAnalysisFunctions {
         return F.NIL;
       }
       IAST list = (IAST) angles.normal(false);
-      return F.Dot(axisRotation(axes[0], list.arg1()), axisRotation(axes[1], list.arg2()),
+      return LinearAlgebraUtil.dotTogether(engine, axisRotation(axes[0], list.arg1()),
+          axisRotation(axes[1], list.arg2()),
           axisRotation(axes[2], list.arg3()));
     }
 
@@ -1767,7 +1768,7 @@ public class VectorAnalysisFunctions {
         return F.NIL;
       }
       final IExpr rotation = engine.evaluate(CoordinateCharts
-          .arcTanQuotients(engine.evaluate(F.Dot(F.Transpose(fromFrame), toFrame))));
+          .arcTanQuotients(LinearAlgebraUtil.dotTogether(engine, F.Transpose(fromFrame), toFrame)));
       return engine.evaluate(F.Simplify(rotation));
     }
 

@@ -3312,8 +3312,8 @@ public class TensorFunctions {
         if (!squares.isList() || squares.argSize() != n || squares.exists(IExpr::isList)) {
           return F.NIL;
         }
-        final IExpr matrix = engine.evaluate(F.Dot(linear,
-            F.DiagonalMatrix(((IAST) squares).map(r -> F.Sqr(r), 1)), F.Transpose(linear)));
+        final IExpr matrix = LinearAlgebraUtil.dotTogether(engine, linear,
+            F.DiagonalMatrix(((IAST) squares).map(r -> F.Sqr(r), 1)), F.Transpose(linear));
         if (!matrix.isList()) {
           return F.NIL;
         }
@@ -3407,7 +3407,7 @@ public class TensorFunctions {
      * @return {@link F#NIL} if the linear part distorts angles or is singular
      */
     private static @AllowNIL IExpr similaritySquare(IAST linear, int n, EvalEngine engine) {
-      final IExpr gram = engine.evaluate(F.Dot(F.Transpose(linear), linear));
+      final IExpr gram = LinearAlgebraUtil.dotTogether(engine, F.Transpose(linear), linear);
       if (gram.isMatrix(false) == null) {
         return F.NIL;
       }

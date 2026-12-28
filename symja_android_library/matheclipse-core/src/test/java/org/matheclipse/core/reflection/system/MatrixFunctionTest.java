@@ -31,8 +31,10 @@ public class MatrixFunctionTest extends ExprEvaluatorTestCase {
     check("m=MatrixFunction(Sqrt, {{a, 1}, {0, b}})", //
         "{{Sqrt(a),1/(Sqrt(a)+Sqrt(b))},\n" + " {0,Sqrt(b)}}");
     check("m.m", //
-        "{{a,1},\n" //
+        "{{a,Sqrt(a)/(Sqrt(a)+Sqrt(b))+Sqrt(b)/(Sqrt(a)+Sqrt(b))},\n" //
             + " {0,b}}");
+    check("m.m // Together", //
+        "{{a,1},{0,b}}");
   }
 
   @Test

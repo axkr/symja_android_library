@@ -77,24 +77,26 @@ public class SubsetFunctions {
    * <a href="SubsetReplace.md">SubsetReplace</a>, <a href="SubsetQ.md">SubsetQ</a>
    * </p>
    */
-  private static final class SubsetCases extends AbstractEvaluator {
+  private static final class SubsetCases extends AbstractFunctionOptionEvaluator {
 
     @Override
-    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
-      if (ast.argSize() >= 2 && ast.argSize() <= 3 && ast.arg1().isAST()) {
+    public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] option, EvalEngine engine,
+        IAST originalAST) {
+      if (argSize >= 2 && argSize <= 3 && ast.arg1().isAST()) {
         try {
           int maxNumberOfResults = Integer.MAX_VALUE;
           IAST arg1 = (IAST) ast.arg1();
-          if (arg1.argSize() == 0) {
+          IExpr rules = ast.arg2();
+          if (arg1.argSize() == 0 && subsetPattern(rules).isNIL()) {
             return F.NIL;
           }
-          IExpr rules = ast.arg2();
-          if (ast.isAST3()) {
+          if (argSize == 3) {
             IExpr arg3 = engine.evaluate(ast.arg3());
             if (arg3.isReal()) {
               maxNumberOfResults = ((IReal) arg3).toInt();
             }
           }
+          final boolean overlaps = !option[0].isFalse();
           IExpr pattern = subsetPattern(rules);
           if (pattern.isPresent()) {
             // a subset is found by trying the combinations, so a condition which depends on more
@@ -111,9 +113,12 @@ public class SubsetFunctions {
                 return rule.apply(candidate);
               }
               return matcher.test(candidate, engine) ? candidate : F.NIL;
-            }, false, maxNumberOfResults, engine);
+            }, overlaps, maxNumberOfResults, engine);
             search.subsets(1, 0);
             return search.results;
+          }
+          if (overlaps) {
+            return F.NIL;
           }
           IASTAppendable resultList = F.ListAlloc(8);
           SubsetMatchManager subsetCounter = new SubsetMatchManager(maxNumberOfResults, resultList);
@@ -158,6 +163,11 @@ public class SubsetFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, S.Overlaps, S.False);
     }
 
   }

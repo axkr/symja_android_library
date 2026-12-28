@@ -3,6 +3,7 @@ package org.matheclipse.core.reflection.system;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -90,7 +91,8 @@ public class MatrixFunction extends AbstractFunctionEvaluator {
           // Compute f(M) = S . f(D) . S^(-1)
           // the product is built with the raw field operations, so normalize the entries
           return Convert.simplifyMatrixEntries(
-              engine.evaluate(F.Dot(sMatrix, F.Dot(diagonalMatrix, sInverse))), engine);
+              LinearAlgebraUtil.dotTogether(engine, sMatrix,
+                  LinearAlgebraUtil.dotTogether(engine, diagonalMatrix, sInverse)), engine);
         }
       }
     }
@@ -161,7 +163,8 @@ public class MatrixFunction extends AbstractFunctionEvaluator {
         if (sInverse.isList()) {
           // the product is built with the raw field operations, so normalize the entries
           return Convert.simplifyMatrixEntries(
-              engine.evaluate(F.Dot(s, F.Dot(resultJ, sInverse))), engine);
+              LinearAlgebraUtil.dotTogether(engine, s, LinearAlgebraUtil.dotTogether(engine,
+                  resultJ, sInverse)), engine);
         }
       }
     }

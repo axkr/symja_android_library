@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.hipparchus.complex.Complex;
 import org.matheclipse.core.eval.Errors;
@@ -558,7 +559,8 @@ public class ControlSystems {
     if (!resolvent.isList()) {
       return F.NIL;
     }
-    IExpr g = engine.evaluate(F.Plus(F.Dot(ss.c, resolvent, ss.b), ss.d));
+    IExpr g = engine.evaluate(F.Plus(LinearAlgebraUtil.dotTogether(engine, ss.c, resolvent,
+        ss.b), ss.d));
     if (g.isMatrix(false) == null) {
       return F.NIL;
     }
@@ -609,11 +611,11 @@ public class ControlSystems {
     det.append(F.Power(var, F.ZZ(n)));
     final IExpr[] gains = new IExpr[n];
     for (int k = 1; k <= n; k++) {
-      gains[k - 1] = engine.evaluate(F.Dot(ss.c, m, ss.b));
+      gains[k - 1] = LinearAlgebraUtil.dotTogether(engine, ss.c, m, ss.b);
       if (gains[k - 1].isMatrix(false) == null) {
         return F.NIL;
       }
-      IExpr am = engine.evaluate(F.Dot(ss.a, m));
+      IExpr am = LinearAlgebraUtil.dotTogether(engine, ss.a, m);
       IExpr p = engine.evaluate(F.Times(F.QQ(-1L, k), F.Tr(am)));
       det.append(F.Times(p, F.Power(var, F.ZZ(n - k))));
       m = engine.evaluate(F.Plus(am, F.Times(p, one)));
@@ -861,7 +863,8 @@ public class ControlSystems {
       IAST[] blocks = new IAST[n];
       for (int k = 0; k < n; k++) {
         if (k > 0) {
-          block = engine.evaluate(controllability ? F.Dot(a, block) : F.Dot(block, a));
+          block = engine.evaluate(controllability ? LinearAlgebraUtil.dotTogether(engine, a,
+              block) : LinearAlgebraUtil.dotTogether(engine, block, a));
         }
         if (block.isMatrix(false) == null) {
           return F.NIL;
@@ -1540,8 +1543,9 @@ public class ControlSystems {
         IExpr d = ss.d;
         if (method == FIRST_ORDER_HOLD) {
           IExpr ramp = part(exp, n, n + m + 1, n + 2 * m, engine);
-          b = engine.evaluate(F.Plus(gamma, F.Times(F.CN1, ramp), F.Dot(phi, ramp)));
-          d = engine.evaluate(F.Plus(d, F.Dot(ss.c, ramp)));
+          b = engine.evaluate(F.Plus(gamma, F.Times(F.CN1, ramp),
+              LinearAlgebraUtil.dotTogether(engine, phi, ramp)));
+          d = engine.evaluate(F.Plus(d, LinearAlgebraUtil.dotTogether(engine, ss.c, ramp)));
         }
         discrete = F.List(phi, b, ss.c, d);
       }
@@ -1636,11 +1640,12 @@ public class ControlSystems {
       if (m.isMatrix(false) == null) {
         return F.NIL;
       }
-      IExpr mb = engine.evaluate(F.Dot(m, ss.b));
-      IExpr cm = engine.evaluate(F.Dot(ss.c, m));
-      IExpr d = F.Plus(F.Times(t, F.Dot(ss.c, mb)), ss.d);
+      IExpr mb = LinearAlgebraUtil.dotTogether(engine, m, ss.b);
+      IExpr cm = LinearAlgebraUtil.dotTogether(engine, ss.c, m);
+      IExpr d = F.Plus(F.Times(t, LinearAlgebraUtil.dotTogether(engine, ss.c, mb)), ss.d);
       return engine.evaluate(bilinear
-          ? F.List(F.Dot(m, F.Plus(one, F.Times(t, ss.a))), mb, F.Times(period, cm), d)
+          ? F.List(LinearAlgebraUtil.dotTogether(engine, m, F.Plus(one, F.Times(t, ss.a))), mb,
+              F.Times(period, cm), d)
           : F.List(m, F.Times(period, mb), cm, d));
     }
 
@@ -1679,10 +1684,12 @@ public class ControlSystems {
       }
       final IExpr factor = bilinear ? F.Times(F.C2, rate) : rate;
       result.set(1, engine.evaluate(F.List( //
-          F.Times(factor, bilinear ? F.Dot(m, F.Subtract(ss.a, one)) : F.Subtract(one, m)),
-          F.Times(bilinear ? F.C2 : rate, F.Dot(m, ss.b)), //
-          bilinear ? F.Times(factor, F.Dot(ss.c, m)) : F.Dot(ss.c, m),
-          F.Subtract(ss.d, F.Dot(ss.c, m, ss.b)))));
+          F.Times(factor, bilinear ? LinearAlgebraUtil.dotTogether(engine, m, F.Subtract(ss.a,
+              one)) : F.Subtract(one, m)),
+          F.Times(bilinear ? F.C2 : rate, LinearAlgebraUtil.dotTogether(engine, m, ss.b)), //
+          bilinear ? F.Times(factor, LinearAlgebraUtil.dotTogether(engine, ss.c, m)) :
+              LinearAlgebraUtil.dotTogether(engine, ss.c, m),
+          F.Subtract(ss.d, LinearAlgebraUtil.dotTogether(engine, ss.c, m, ss.b)))));
       return result;
     }
 
@@ -2354,7 +2361,7 @@ public class ControlSystems {
           if (d2[1] != d1[0]) {
             return F.NIL;
           }
-          result = F.Dot(g2, g1);
+          result = LinearAlgebraUtil.dotTogether(engine, g2, g1);
           break;
         case PARALLEL:
           if (d1[0] != d2[0] || d1[1] != d2[1]) {
@@ -2368,11 +2375,12 @@ public class ControlSystems {
             return F.NIL;
           }
           IExpr inverse =
-              engine.evaluate(F.Inverse(F.Plus(identity(d1[0]), F.Dot(g1, g2))));
+              engine.evaluate(F.Inverse(F.Plus(identity(d1[0]),
+                  LinearAlgebraUtil.dotTogether(engine, g1, g2))));
           if (inverse.isMatrix(false) == null) {
             return F.NIL;
           }
-          result = F.Dot(inverse, g1);
+          result = LinearAlgebraUtil.dotTogether(engine, inverse, g1);
           break;
       }
       IExpr matrix = engine.evaluate(result);

@@ -4,6 +4,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.GeometricRegionFunctions;
 import org.matheclipse.core.builtin.MeshFunctions;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.ParametricMeasure;
 import org.matheclipse.core.eval.util.RegionPrimitives;
@@ -115,7 +116,7 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
       if (head.isBuiltInSymbol()) {
         switch (((IBuiltInSymbol) head).ordinal()) {
           case ID.BooleanRegion:
-            return BooleanRegions.holeMeasure(reg, engine);
+            return BooleanRegions.measure(reg, engine);
           case ID.Point:
             return pointMeasure(reg, engine);
           case ID.Line:
@@ -364,7 +365,8 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
           }
           // a simplex of a lower dimension than its space: the Gram determinant of its edges
           return engine.evaluate(
-              F.Divide(F.Sqrt(F.Det(F.Dot(mat, F.Transpose(mat)))), fact));
+              F.Divide(F.Sqrt(F.Det(LinearAlgebraUtil.dotTogether(engine, mat,
+                  F.Transpose(mat)))), fact));
         }
         IExpr det = engine.evaluate(F.Det(mat));
         return engine.evaluate(F.Divide(F.Abs(det), fact));
@@ -420,7 +422,8 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
       IAST vecs = (IAST) reg.arg2();
       if (vecs.argSize() > 0 && vecs.argSize() < vecs.arg1().argSize()) {
         // fewer edges than coordinates: the root of the Gram determinant
-        return engine.evaluate(F.Sqrt(F.Det(F.Dot(vecs, F.Transpose(vecs)))));
+        return engine.evaluate(F.Sqrt(F.Det(LinearAlgebraUtil.dotTogether(engine, vecs,
+            F.Transpose(vecs)))));
       }
       IExpr det = engine.evaluate(F.Det(vecs));
       return engine.evaluate(F.Abs(det));

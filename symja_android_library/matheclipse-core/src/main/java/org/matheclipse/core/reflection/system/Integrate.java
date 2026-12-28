@@ -1489,7 +1489,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           IAST[] derivative = arg1.isDerivative();
           if (derivative != null && derivative[2] != null && derivative[2].isAST1()
               && derivative[2].first().equals(xList.arg1()) //
-              && derivative[1].isAST1() && derivative[1].first().isSymbol()) {
+              && derivative[1].isAST1() && derivative[1].first().isSymbol()
+              && derivative[1].first() != S.DiracDelta) {
             return F.NIL;
           }
           if (isInertTransform(arg1, xList.arg1())) {
@@ -4511,7 +4512,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       EvalEngine engine) {
     IExpr[] sifting = siftingPoint(integrand, x, engine);
     if (sifting == null) {
-      return F.NIL;
+      return integrateGeneralDelta(integrand, x, lower, upper, engine);
     }
     IExpr root = sifting[0];
     IExpr value = sifting[1];
@@ -4535,6 +4536,114 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       return F.C0;
     }
     return F.NIL;
+  }
+
+  /** The largest degree of the polynomial <code>h</code> in <code>DiracDelta(h(x))</code>. */
+  private static final int MAX_DELTA_DEGREE = 8;
+
+  /**
+   * <code>Integrate(f(x)*DiracDelta(h(x)), {x, lower, upper})</code> for a polynomial <code>h</code>
+   * with numeric coefficients is the sum of <code>f(r)/Abs(h'(r))</code> over the real roots
+   * <code>r</code> between the limits, and
+   * <code>Integrate(f(x)*Derivative(n)[DiracDelta][c1*x+c0], {x, lower, upper})</code> is
+   * <code>(-1/c1)^n*Derivative(n)[f][r]/Abs(c1)</code> for a root <code>r = -c0/c1</code> between
+   * the limits.
+   *
+   * @return {@link F#NIL} for another integrand, a multiple root, or a root on a limit
+   */
+  private static @AllowNIL IExpr integrateGeneralDelta(IExpr integrand, IExpr x, IExpr lower,
+      IExpr upper, EvalEngine engine) {
+    if (integrand.isFree(S.DiracDelta, true) || !x.isVariable()
+        || !engine.evaluate(F.Less(lower, upper)).isTrue()) {
+      return F.NIL;
+    }
+    if (integrand.isPlus()) {
+      // term by term; the terms without a delta together
+      final IASTAppendable sum = F.PlusAlloc(integrand.argSize());
+      final IASTAppendable smooth = F.PlusAlloc(integrand.argSize());
+      for (IExpr term : (IAST) integrand) {
+        if (term.isFree(S.DiracDelta, true)) {
+          smooth.append(term);
+        } else {
+          final IExpr value = integrateDiracDelta(term, x, lower, upper, engine);
+          if (value.isNIL()) {
+            return F.NIL;
+          }
+          sum.append(value);
+        }
+      }
+      if (!smooth.isEmpty()) {
+        final IExpr rest =
+            engine.evaluate(F.Integrate(smooth.oneIdentity0(), F.list(x, lower, upper)));
+        if (!rest.isFree(S.Integrate, true)) {
+          return F.NIL;
+        }
+        sum.append(rest);
+      }
+      return engine.evaluate(sum);
+    }
+    final IAST factors = integrand.isTimes() ? (IAST) integrand : F.Times(integrand);
+    IExpr argument = F.NIL;
+    int order = 0;
+    final IASTAppendable cofactor = F.TimesAlloc(factors.size());
+    for (IExpr factor : factors) {
+      if (factor.isFree(S.DiracDelta, true)) {
+        cofactor.append(factor);
+        continue;
+      }
+      if (argument.isPresent()) {
+        return F.NIL;
+      }
+      final IAST[] derivative = factor.isDerivativeAST1();
+      if (factor.isAST(S.DiracDelta, 2)) {
+        argument = factor.first();
+      } else if (derivative != null && derivative[2] != null
+          && derivative[1].first() == S.DiracDelta) {
+        argument = derivative[2].first();
+        order = derivative[0].first().toIntDefault(-1);
+      }
+      if (argument.isNIL() || order < 0) {
+        return F.NIL;
+      }
+    }
+    if (!engine.evaluate(F.PolynomialQ(argument, x)).isTrue()) {
+      return F.NIL;
+    }
+    final int degree = engine.evaluate(F.Exponent(argument, x)).toIntDefault(-1);
+    final IExpr slope = engine.evaluate(F.D(argument, x));
+    final IExpr numeric = F.subst(argument, x, F.C1);
+    if (degree < 1 || degree > MAX_DELTA_DEGREE || (order > 0 && degree > 1)
+        || !numeric.isNumericFunction()) {
+      return F.NIL;
+    }
+    final IExpr roots = engine.evalQuiet(F.Solve(F.Equal(argument, F.C0), F.list(x), S.Reals));
+    if (!roots.isList()) {
+      return F.NIL;
+    }
+    final IExpr function =
+        order == 0 ? cofactor : engine.evaluate(F.D(cofactor.oneIdentity1(), F.list(x, F.ZZ(order))));
+    final IASTAppendable sum = F.PlusAlloc(roots.argSize());
+    for (IExpr solution : (IAST) roots) {
+      if (!solution.isList1() || !solution.first().isRuleAST()
+          || !solution.first().second().isRealResult()) {
+        return F.NIL;
+      }
+      final IExpr root = solution.first().second();
+      final IExpr slopeAtRoot = engine.evaluate(F.subst(slope, x, root));
+      if (engine.evaluate(F.PossibleZeroQ(slopeAtRoot)).isTrue()) {
+        return F.NIL;
+      }
+      final IExpr inside = engine.evaluate(F.Less(lower, root, upper));
+      if (inside.isTrue()) {
+        sum.append(F.Times(F.Power(F.Divide(F.CN1, slopeAtRoot), F.ZZ(order)),
+            F.Power(F.Abs(slopeAtRoot), F.CN1), F.subst(function, x, root)));
+      } else if (!inside.isFalse() || engine.evaluate(F.Equal(root, lower)).isTrue()
+          || engine.evaluate(F.Equal(root, upper)).isTrue()) {
+        return F.NIL;
+      }
+    }
+    final IExpr result = engine.evaluate(sum);
+    return result.isFree(x, true) && !result.isIndeterminate() ? result : F.NIL;
   }
 
   /**

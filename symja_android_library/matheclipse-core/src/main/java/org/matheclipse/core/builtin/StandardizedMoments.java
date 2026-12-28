@@ -47,6 +47,39 @@ final class StandardizedMoments {
     if (dist.isAST(S.MoyalDistribution)) {
       return F.C7;
     }
+    if (dist.isAST(S.PoissonDistribution, 2)) {
+      return F.Plus(F.C3, F.Power(dist.arg1(), F.CN1));
+    }
+    if (dist.isAST(S.LaplaceDistribution)) {
+      return F.C6;
+    }
+    if (dist.isAST(S.ExtremeValueDistribution)) {
+      return F.QQ(27, 5);
+    }
+    if (dist.isAST(S.UniformDistribution, 2) && dist.arg1().isList2()
+        && !dist.arg1().first().isList()) {
+      return F.QQ(9, 5);
+    }
+    if (dist.isAST(S.RayleighDistribution)) {
+      // (32-3*Pi^2)/(4-Pi)^2
+      return F.Times(F.Plus(F.ZZ(32), F.Times(F.CN3, F.Sqr(S.Pi))),
+          F.Power(F.Subtract(F.C4, S.Pi), F.CN2));
+    }
+    if (dist.isAST(S.NegativeBinomialDistribution, 3)) {
+      // 3+(6+p^2/(1-p))/n
+      final IExpr p = dist.arg2();
+      return F.Plus(F.C3, F.Divide(F.Plus(F.C6, F.Divide(F.Sqr(p), F.Subtract(F.C1, p))),
+          dist.arg1()));
+    }
+    if (dist.isAST(S.BetaDistribution, 3)) {
+      final IExpr a = dist.arg1();
+      final IExpr b = dist.arg2();
+      final IExpr sum = F.Plus(a, b);
+      // 3*(1+a+b)*(a*b*(a+b-6)+2*(a+b)^2)/(a*b*(2+a+b)*(3+a+b))
+      return F.Times(F.C3, F.Plus(F.C1, a, b),
+          F.Plus(F.Times(a, b, F.Plus(F.ZZ(-6), a, b)), F.Times(F.C2, F.Sqr(sum))),
+          F.Power(F.Times(a, b, F.Plus(F.C2, a, b), F.Plus(F.C3, a, b)), F.CN1));
+    }
     if (dist.isAST(S.JohnsonDistribution) && dist.arg1().isString("SN")) {
       return F.C3;
     }

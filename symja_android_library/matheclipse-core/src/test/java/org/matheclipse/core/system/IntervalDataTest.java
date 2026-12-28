@@ -1379,4 +1379,11 @@ public class IntervalDataTest extends ExprEvaluatorTestCase {
     check("Round(IntervalData({1/2,LessEqual,LessEqual,3/2}))", //
         "IntervalData({0,LessEqual,LessEqual,2})");
   }
+
+  /** A closed end closes the gap between two open ones. */
+  @Test
+  public void testUnionClosedEndFirst() {
+    check("IntervalUnion(IntervalData({-Infinity,Less,Less,0}),IntervalData({0,Less,Less,Infinity}),IntervalData({0,LessEqual,Less,Infinity}))", //
+        "IntervalData({-Infinity,Less,Less,Infinity})");
+  }
 }

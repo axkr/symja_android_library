@@ -3,6 +3,7 @@ package org.matheclipse.core.builtin;
 import java.util.Random;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -215,7 +216,8 @@ public final class ProcessDistributions {
       IExpr vector = nullSpace.first();
       IExpr weight = F.Total(part(chain.alpha, states));
       if (transients.length > 0) {
-        weight = F.Plus(weight, F.Dot(part(chain.alpha, transients), fundamental,
+        weight = F.Plus(weight, LinearAlgebraUtil.dotTogether(engine, part(chain.alpha,
+            transients), fundamental,
             chain.rowSums(transients, states)));
       }
       IExpr scale = engine.evaluate(F.Divide(weight, F.Total(vector)));
@@ -231,7 +233,7 @@ public final class ProcessDistributions {
   static IExpr[] slice(Markov chain, int t, EvalEngine engine) {
     IExpr distribution = chain.alpha;
     for (int step = 0; step < t; step++) {
-      distribution = engine.evaluate(F.Dot(distribution, chain.matrix));
+      distribution = LinearAlgebraUtil.dotTogether(engine, distribution, chain.matrix);
       engine.checkTimeLimit();
     }
     if (!distribution.isList()) {
@@ -553,7 +555,7 @@ public final class ProcessDistributions {
         return null;
       }
       int n = chain.n;
-      IExpr beta = engine.evaluate(F.Dot(chain.alpha, chain.matrix));
+      IExpr beta = LinearAlgebraUtil.dotTogether(engine, chain.alpha, chain.matrix);
       if (!beta.isList()) {
         return null;
       }
@@ -631,7 +633,7 @@ public final class ProcessDistributions {
     private static IExpr power(IExpr[] parts, int steps, EvalEngine engine) {
       IExpr vector = parts[0];
       for (int i = 0; i < steps && vector.argSize() > 0; i++) {
-        vector = engine.evaluate(F.Dot(vector, parts[1]));
+        vector = LinearAlgebraUtil.dotTogether(engine, vector, parts[1]);
         engine.checkTimeLimit();
       }
       return vector;
@@ -659,7 +661,8 @@ public final class ProcessDistributions {
       IExpr probability = parts[3];
       if (k > 1) {
         IExpr vector = power(parts, k - 2, engine);
-        probability = vector.argSize() == 0 ? F.C0 : engine.evaluate(F.Dot(vector, parts[2]));
+        probability = vector.argSize() == 0 ? F.C0 : LinearAlgebraUtil.dotTogether(engine,
+            vector, parts[2]);
       }
       return ClosedFormDistributions.numeric(probability, x, engine);
     }
@@ -747,9 +750,9 @@ public final class ProcessDistributions {
         return null;
       }
       IAST ones = ones(parts[0].argSize());
-      IExpr times = engine.evaluate(F.Dot(parts[0], fundamental));
-      return new IExpr[] {engine.evaluate(F.Dot(times, ones)),
-          engine.evaluate(F.Dot(times, fundamental, ones))};
+      IExpr times = LinearAlgebraUtil.dotTogether(engine, parts[0], fundamental);
+      return new IExpr[] {LinearAlgebraUtil.dotTogether(engine, times, ones),
+          LinearAlgebraUtil.dotTogether(engine, times, fundamental, ones)};
     }
 
     @Override

@@ -1,6 +1,7 @@
 package org.matheclipse.core.dsolve;
 
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -176,7 +177,8 @@ final class DSolveSystemVarCoeff {
     for (int i = 1; i <= n; i++) {
       constants.append(ctx.nextConstant());
     }
-    IExpr solution = engine.evaluate(F.Expand(F.Dot(fundamental, constants)));
+    IExpr solution = engine.evaluate(F.Expand(LinearAlgebraUtil.dotTogether(engine, fundamental,
+        constants)));
 
     boolean forced = false;
     for (int i = 1; i <= n; i++) {
@@ -190,12 +192,14 @@ final class DSolveSystemVarCoeff {
       if (!inverse.isList()) {
         return F.NIL;
       }
-      IExpr integrand = engine.evaluate(F.Expand(F.Dot(inverse, vectorB)));
+      IExpr integrand = engine.evaluate(F.Expand(LinearAlgebraUtil.dotTogether(engine, inverse,
+          vectorB)));
       IExpr integral = ctx.integrate(integrand, xVar);
       if (integral.isNIL()) {
         return F.NIL;
       }
-      IExpr particular = engine.evaluate(F.Expand(F.Dot(fundamental, integral)));
+      IExpr particular = engine.evaluate(F.Expand(LinearAlgebraUtil.dotTogether(engine,
+          fundamental, integral)));
       solution = engine.evaluate(F.Expand(F.Plus(solution, particular)));
     }
     return solution.isList() ? solution : F.NIL;

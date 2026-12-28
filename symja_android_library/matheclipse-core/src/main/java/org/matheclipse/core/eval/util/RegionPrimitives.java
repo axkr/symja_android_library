@@ -1,5 +1,6 @@
 package org.matheclipse.core.eval.util;
 
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
 import java.util.List;
@@ -539,7 +540,7 @@ public class RegionPrimitives {
       return engine.evaluate(F.Abs(F.Det(v)));
     }
     // Sqrt(Det(v.Transpose(v)))
-    return engine.evaluate(F.Sqrt(F.Det(F.Dot(v, F.Transpose(v)))));
+    return engine.evaluate(F.Sqrt(F.Det(LinearAlgebraUtil.dotTogether(engine, v, F.Transpose(v)))));
   }
 
   // ---------------------------------------------------------------- SphericalShell
@@ -1002,8 +1003,101 @@ public class RegionPrimitives {
         return simplexRegionMoment(reg, exponents, engine);
       case ID.BoundaryMeshRegion:
         return boundaryMeshMoment(reg, exponents, engine);
+      case ID.Ellipsoid:
+        return ellipsoidMoment(reg, exponents, engine);
+      case ID.Cylinder:
+      case ID.Cone:
+        return cylinderMoment(reg, exponents, engine);
     }
     return F.NIL;
+  }
+
+  /**
+   * The moment of <code>Ellipsoid(c, {r1, ..., rn})</code>, or a moment up to the second degree of
+   * <code>Ellipsoid(c, matrix)</code> with the central moments <code>volume*matrix/(n+2)</code>.
+   */
+  private static @AllowNIL IExpr ellipsoidMoment(IAST reg, int[] exponents, EvalEngine engine) {
+    final int n = exponents.length;
+    if (reg.argSize() != 2 || !reg.arg1().isList() || reg.arg1().argSize() != n) {
+      return F.NIL;
+    }
+    if (reg.arg2().isVector() == n) {
+      return ballMoment(reg, exponents, engine);
+    }
+    final IExpr matrix = ellipsoidMatrix(reg.arg2(), n, engine);
+    if (matrix.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr volume = engine
+        .evaluate(F.Times(unitBallMoment(new int[n], engine), F.Sqrt(F.Det(matrix))));
+    return secondDegreeMoment(exponents, volume, (IAST) reg.arg1(),
+        F.Times(F.QQ(1, n + 2), matrix), engine);
+  }
+
+  /**
+   * A moment up to the second degree of a <code>Cylinder</code> or <code>Cone</code>. With the axis
+   * <code>w</code> and the radius <code>r</code> the second central moments divided by the volume are
+   * <code>a*w.w^T + b*r^2*(1 - w.w^T/|w|^2)</code> with <code>a=1/12, b=1/4</code> for a cylinder and
+   * <code>a=3/80, b=3/20</code> for a cone, whose centroid lies at a quarter of its height.
+   */
+  private static @AllowNIL IExpr cylinderMoment(IAST reg, int[] exponents, EvalEngine engine) {
+    if (exponents.length != 3 || reg.argSize() > 2
+        || (reg.argSize() == 2 && reg.arg2().isNegativeResult())) {
+      return F.NIL;
+    }
+    final boolean cone = reg.isAST(S.Cone);
+    final IAST points =
+        reg.argSize() == 0 ? F.list(F.List(F.C0, F.C0, F.CN1), F.List(F.C0, F.C0, F.C1))
+            : reg.arg1().isList2() ? (IAST) reg.arg1() : F.NIL;
+    if (points.isNIL() || points.arg1().isVector() != 3 || points.arg2().isVector() != 3) {
+      return F.NIL;
+    }
+    final IExpr radius = reg.argSize() == 2 ? reg.arg2() : F.C1;
+    final IExpr axis = engine.evaluate(F.Subtract(points.arg2(), points.arg1()));
+    final IExpr length2 = engine.evaluate(F.Dot(axis, axis));
+    if (length2.isZero()) {
+      return F.NIL;
+    }
+    final IExpr volume = F.Times(cone ? F.C1D3 : F.C1, cylinderVolume(reg, engine));
+    final IExpr centroid = engine.evaluate(
+        F.Plus(points.arg1(), F.Times(cone ? F.C1D4 : F.C1D2, axis)));
+    if (!centroid.isList3()) {
+      return F.NIL;
+    }
+    final IExpr outer = F.ternaryAST3(S.Outer, S.Times, axis, axis);
+    final IExpr central = F.Plus(F.Times(cone ? F.QQ(3, 80) : F.QQ(1, 12), outer),
+        F.Times(cone ? F.QQ(3, 20) : F.C1D4, F.Sqr(radius),
+            F.Subtract(F.IdentityMatrix(F.C3), F.Divide(outer, length2))));
+    return secondDegreeMoment(exponents, volume, (IAST) centroid, central, engine);
+  }
+
+  /**
+   * The moment up to the second degree of a body from its volume, its centroid and the matrix
+   * <code>central</code> of its second central moments divided by the volume.
+   *
+   * @return {@link F#NIL} for a moment of a higher degree
+   */
+  private static @AllowNIL IExpr secondDegreeMoment(int[] exponents, IExpr volume, IAST centroid,
+      IExpr central, EvalEngine engine) {
+    final int[] factors = new int[2];
+    int degree = 0;
+    for (int i = 0; i < exponents.length; i++) {
+      for (int j = 0; j < exponents[i]; j++) {
+        if (degree == 2) {
+          return F.NIL;
+        }
+        factors[degree++] = i + 1;
+      }
+    }
+    if (degree == 0) {
+      return engine.evaluate(volume);
+    }
+    final IExpr first = centroid.get(factors[0]);
+    if (degree == 1) {
+      return engine.evaluate(F.Times(volume, first));
+    }
+    return engine.evaluate(F.Times(volume, F.Plus(F.Times(first, centroid.get(factors[1])),
+        F.Part(central, F.ZZ(factors[0]), F.ZZ(factors[1])))));
   }
 
   /** The moment of a point, a triangle in the plane or a tetrahedron in space. */
@@ -2616,6 +2710,148 @@ public class RegionPrimitives {
       return F.list(F.CListC0C0, F.List(F.C1, F.C0), F.List(F.C0, F.C1));
     }
     return F.NIL;
+  }
+
+  /**
+   * The corners of a convex region in the plane which is given by its corners: a
+   * <code>Triangle</code>, a <code>Rectangle</code>, a <code>Parallelogram</code> or a convex
+   * <code>Polygon</code> with numeric coordinates.
+   *
+   * @return the corners counter-clockwise or {@link F#NIL} for another region, or if the corners lie
+   *         on a line
+   */
+  public static @AllowNIL IAST convexCorners(IExpr region, EvalEngine engine) {
+    IAST corners = F.NIL;
+    if (region.isAST(S.Triangle) || region.isAST(S.Polygon, 2)) {
+      corners = vertices((IAST) region);
+    } else if (region.isAST(S.Rectangle)) {
+      final IAST box = boxCorners((IAST) region);
+      if (box.isPresent() && box.arg1().isList2() && box.arg2().isList2()) {
+        corners = boxVertices(box);
+      }
+    } else if (region.isAST(S.Parallelogram)) {
+      final ParallelogramSpec spec = parseParallelogram((IAST) region);
+      if (spec != null && spec.vectors.argSize() == 2) {
+        final IExpr p = spec.base;
+        final IExpr u = spec.vectors.arg1();
+        final IExpr v = spec.vectors.arg2();
+        corners = (IAST) engine.evaluate(F.List(p, F.Plus(p, u), F.Plus(p, u, v), F.Plus(p, v)));
+      }
+    }
+    if (corners.argSize() < 3 || !corners
+        .forAll(p -> p.isList2() && p.first().isRealResult() && p.second().isRealResult())) {
+      return F.NIL;
+    }
+    final int n = corners.argSize();
+    int orientation = 0;
+    int turns = 0;
+    for (int i = 1; i <= n; i++) {
+      final int sign = turn(corners.get(i), corners.get(i % n + 1), corners.get((i + 1) % n + 1), engine);
+      if (sign == Integer.MIN_VALUE || (sign != 0 && orientation == -sign)) {
+        return F.NIL;
+      }
+      if (sign != 0) {
+        orientation = sign;
+      }
+      // the direction of the edges changes its half plane twice in one round
+      final int from = upperHalfPlane(corners.get(i), corners.get(i % n + 1), engine);
+      final int to = upperHalfPlane(corners.get(i % n + 1), corners.get((i + 1) % n + 1), engine);
+      if (from < 0 || to < 0) {
+        return F.NIL;
+      }
+      if (from != to) {
+        turns++;
+      }
+    }
+    if (orientation == 0 || turns != 2) {
+      return F.NIL;
+    }
+    return orientation > 0 ? corners : corners.reverse(F.ListAlloc(n));
+  }
+
+  /**
+   * <code>1</code> if the direction from <code>p</code> to <code>q</code> has an angle in
+   * <code>[0, Pi)</code>, <code>0</code> for an angle in <code>[Pi, 2*Pi)</code>, <code>-1</code> if
+   * the points are equal or undecided.
+   */
+  private static int upperHalfPlane(IExpr p, IExpr q, EvalEngine engine) {
+    final int dy = sign(F.Subtract(q.second(), p.second()), engine);
+    final int direction = dy == 0 ? sign(F.Subtract(q.first(), p.first()), engine) : dy;
+    return direction == 1 ? 1 : direction == -1 ? 0 : -1;
+  }
+
+  /** The corners of a box in the plane or in space from its lower and its upper corner. */
+  public static IAST boxVertices(IAST box) {
+    final IAST lower = (IAST) box.arg1();
+    final IAST upper = (IAST) box.arg2();
+    if (lower.argSize() == 2) {
+      return F.List(lower, F.List(upper.arg1(), lower.arg2()), upper,
+          F.List(lower.arg1(), upper.arg2()));
+    }
+    final int n = lower.argSize();
+    return F.mapRange(0, 1 << n,
+        k -> F.mapRange(1, n + 1, i -> (k >> (i - 1) & 1) == 0 ? lower.get(i) : upper.get(i)));
+  }
+
+  /**
+   * <code>1</code> if the points <code>p, q, r</code> turn to the left, <code>-1</code> if they turn
+   * to the right, <code>0</code> if they lie on a line, {@link Integer#MIN_VALUE} if undecided.
+   */
+  public static int turn(IExpr p, IExpr q, IExpr r, EvalEngine engine) {
+    return sign(cross(p, q, r), engine);
+  }
+
+  private static int sign(IExpr expr, EvalEngine engine) {
+    final IExpr value = engine.evaluate(expr);
+    return value.isZero() ? 0
+        : value.isPositiveResult() ? 1 : value.isNegativeResult() ? -1 : Integer.MIN_VALUE;
+  }
+
+  private static IExpr cross(IExpr p, IExpr q, IExpr r) {
+    return F.Subtract(
+        F.Times(F.Subtract(q.first(), p.first()), F.Subtract(r.second(), p.second())),
+        F.Times(F.Subtract(q.second(), p.second()), F.Subtract(r.first(), p.first())));
+  }
+
+  /**
+   * The area of the intersection of two convex regions given by their corners: the corners of the
+   * first one are cut off along the edges of the second one.
+   *
+   * @return {@link F#NIL} if a region isn't of this form, see {@link #convexCorners}
+   */
+  public static @AllowNIL IExpr convexIntersectionArea(IExpr r1, IExpr r2, EvalEngine engine) {
+    IAST corners = convexCorners(r1, engine);
+    final IAST cut = corners.isPresent() ? convexCorners(r2, engine) : F.NIL;
+    if (cut.isNIL()) {
+      return F.NIL;
+    }
+    for (int i = 1; i <= cut.argSize(); i++) {
+      final IExpr a = cut.get(i);
+      final IExpr b = cut.get(i % cut.argSize() + 1);
+      final int n = corners.argSize();
+      final IASTAppendable rest = F.ListAlloc(n + 1);
+      for (int j = 1; j <= n; j++) {
+        final IExpr p = corners.get(j);
+        final IExpr q = corners.get(j % n + 1);
+        final int side1 = turn(a, b, p, engine);
+        final int side2 = turn(a, b, q, engine);
+        if (side1 == Integer.MIN_VALUE || side2 == Integer.MIN_VALUE) {
+          return F.NIL;
+        }
+        if (side1 >= 0) {
+          rest.append(p);
+        }
+        if (side1 * side2 < 0) {
+          final IExpr t = F.Divide(cross(a, b, p), F.Subtract(cross(a, b, p), cross(a, b, q)));
+          rest.append(engine.evaluate(F.Plus(p, F.Times(t, F.Subtract(q, p)))));
+        }
+      }
+      if (rest.argSize() < 3) {
+        return F.C0;
+      }
+      corners = rest;
+    }
+    return shoelaceArea(corners, engine);
   }
 
   /** Whether the three corners of a triangle in the plane lie on one line. */

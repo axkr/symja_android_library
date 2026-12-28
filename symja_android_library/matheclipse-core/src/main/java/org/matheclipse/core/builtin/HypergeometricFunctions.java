@@ -924,7 +924,7 @@ public class HypergeometricFunctions {
             return F.GegenbauerC(F.Negate(F.Plus(n, l2)), l, z);
           }
         }
-        if (l.isNumber() && n.isInteger() && n.isPositive()) {
+        if (l.isNumber() && n.isInteger() && !n.isNegative() && !(n.isZero() && l.isZero())) {
           // the values of the polynomial, without the poles of the Gamma functions below
           if (z.isZero()) {
             if (((IInteger) n).isOdd()) {

@@ -14,6 +14,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.graphics.Vec3;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 
@@ -151,6 +152,16 @@ public class Area extends AbstractFunctionOptionEvaluator {
    * @return {@link F#NIL} if the region has another form or an area stays unevaluated
    */
   private static IExpr twoRegionArea(IAST region, EvalEngine engine) {
+    return twoRegionMeasure(region, S.Area, engine);
+  }
+
+  /**
+   * The area or the volume of the union, the difference, the symmetric difference or the
+   * intersection of two regions, see {@link #twoRegionArea}.
+   *
+   * @param measure {@link S#Area} or {@link S#Volume}
+   */
+  static @AllowNIL IExpr twoRegionMeasure(IAST region, IBuiltInSymbol measure, EvalEngine engine) {
     if (!region.isAST(S.BooleanRegion, 3) || !region.second().isList()
         || region.second().argSize() != 2 || !region.first().isAST(S.Function, 2)) {
       return F.NIL;
@@ -161,14 +172,18 @@ public class Area extends AbstractFunctionOptionEvaluator {
     boolean union = body.equals(F.Or(F.Slot1, F.Slot2));
     boolean difference = body.equals(F.And(F.Slot1, F.Not(F.Slot2)));
     if (body.equals(F.And(F.Slot1, F.Slot2))) {
-      return lensArea(r1, r2, engine);
+      if (measure == S.Volume) {
+        return lensMeasure(r1, r2, true, engine);
+      }
+      final IExpr lens = lensMeasure(r1, r2, false, engine);
+      return lens.isPresent() ? lens : RegionPrimitives.convexIntersectionArea(r1, r2, engine);
     }
     boolean symmetric = body.equals(F.binaryAST2(S.Xor, F.Slot1, F.Slot2));
     if (!union && !difference && !symmetric) {
       return F.NIL;
     }
-    boolean flat1 = r1.isAST() && isFlat((IAST) r1, engine);
-    boolean flat2 = r2.isAST() && isFlat((IAST) r2, engine);
+    boolean flat1 = measure == S.Area && r1.isAST() && isFlat((IAST) r1, engine);
+    boolean flat2 = measure == S.Area && r2.isAST() && isFlat((IAST) r2, engine);
     if (flat1 && (flat2 || difference)) {
       return S.Undefined;
     }
@@ -177,15 +192,19 @@ public class Area extends AbstractFunctionOptionEvaluator {
       IExpr area = engine.evaluate(F.Area(flat1 ? r2 : r1));
       return area.isFree(S.Area) && area != S.Undefined ? area : F.NIL;
     }
-    IExpr a1 = engine.evaluate(F.Area(r1));
-    IExpr a2 = difference ? F.C0 : engine.evaluate(F.Area(r2));
-    IExpr common = engine.evaluate(F.Area(F.binaryAST2(S.RegionIntersection, r1, r2)));
+    IExpr a1 = engine.evaluate(F.unaryAST1(measure, r1));
+    IExpr a2 = difference ? F.C0 : engine.evaluate(F.unaryAST1(measure, r2));
+    if (!a1.isFree(measure) || a1 == S.Undefined || !a2.isFree(measure) || a2 == S.Undefined) {
+      return F.NIL;
+    }
+    final IExpr intersection = engine.evaluate(F.binaryAST2(S.RegionIntersection, r1, r2));
+    IExpr common = intersection.isAST(S.EmptyRegion) ? F.C0
+        : engine.evaluate(F.unaryAST1(measure, intersection));
     if (common == S.Undefined) {
       // the regions only touch
       common = F.C0;
     }
-    if (!a1.isFree(S.Area) || !a2.isFree(S.Area) || !common.isFree(S.Area)
-        || a1 == S.Undefined || a2 == S.Undefined) {
+    if (!common.isFree(measure)) {
       return F.NIL;
     }
     IExpr sum = engine.evaluate(F.Plus(a1, a2));
@@ -194,25 +213,28 @@ public class Area extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * The area of the intersection of two disks with radii <code>r1, r2</code> and centers at the
-   * distance <code>d</code>: <code>0</code> if they don't overlap, the smaller disk if it lies in
-   * the larger one, else the lens
-   * <code>r1^2*ArcCos((d^2+r1^2-r2^2)/(2*d*r1)) + r2^2*ArcCos((d^2+r2^2-r1^2)/(2*d*r2))
-   * - Sqrt((r1+r2-d)*(d+r1-r2)*(d-r1+r2)*(d+r1+r2))/2</code>.
+   * The measure of the intersection of two disks in the plane or of two balls in space with radii
+   * <code>a, b</code> and centers at the distance <code>d</code>: <code>0</code> if they don't
+   * overlap, the smaller one if it lies in the larger one, else the lens
+   * <code>a^2*ArcCos((d^2+a^2-b^2)/(2*d*a)) + b^2*ArcCos((d^2+b^2-a^2)/(2*d*b))
+   * - Sqrt((a+b-d)*(d+a-b)*(d-a+b)*(d+a+b))/2</code> or
+   * <code>Pi*(a+b-d)^2*(d^2+2*d*(a+b)-3*(a-b)^2)/(12*d)</code>.
    *
-   * @return {@link F#NIL} unless both regions are round disks with numeric data in the plane
+   * @param space <code>true</code> for balls in space, <code>false</code> for disks in the plane
+   * @return {@link F#NIL} unless both regions are round with numeric data in that dimension
    */
-  private static IExpr lensArea(IExpr r1, IExpr r2, EvalEngine engine) {
-    IExpr[] disk1 = roundDisk(r1);
-    IExpr[] disk2 = roundDisk(r2);
-    if (disk1 == null || disk2 == null) {
+  private static @AllowNIL IExpr lensMeasure(IExpr r1, IExpr r2, boolean space,
+      EvalEngine engine) {
+    final IExpr[] ball1 = roundBall(r1);
+    final IExpr[] ball2 = roundBall(r2);
+    final int dimension = space ? 3 : 2;
+    if (ball1 == null || ball2 == null || ball1[0].argSize() != dimension
+        || ball2[0].argSize() != dimension) {
       return F.NIL;
     }
-    IExpr c1 = disk1[0];
-    IExpr c2 = disk2[0];
-    IExpr a = disk1[1];
-    IExpr b = disk2[1];
-    IExpr d = engine.evaluate(F.Sqrt(F.Total(F.Sqr(F.Subtract(c1, c2)))));
+    final IExpr a = ball1[1];
+    final IExpr b = ball2[1];
+    final IExpr d = engine.evaluate(F.Sqrt(F.Total(F.Sqr(F.Subtract(ball1[0], ball2[0])))));
     if (!d.isRealResult() || !a.isRealResult() || !b.isRealResult()) {
       return F.NIL;
     }
@@ -220,33 +242,35 @@ public class Area extends AbstractFunctionOptionEvaluator {
       return F.C0;
     }
     if (engine.evalTrue(F.LessEqual(d, F.Abs(F.Subtract(a, b))))) {
-      return engine.evaluate(F.Times(S.Pi, F.Sqr(F.Min(a, b))));
+      return engine.evaluate(space ? F.Times(F.QQ(4, 3), S.Pi, F.Power(F.Min(a, b), F.C3))
+          : F.Times(S.Pi, F.Sqr(F.Min(a, b))));
+    }
+    if (space) {
+      return engine.evaluate(F.Times(S.Pi, F.Sqr(F.Plus(a, b, F.Negate(d))),
+          F.Plus(F.Sqr(d), F.Times(F.C2, d, F.Plus(a, b)),
+              F.Times(F.CN3, F.Sqr(F.Subtract(a, b)))),
+          F.Power(F.Times(F.ZZ(12), d), F.CN1)));
     }
     IExpr d2 = F.Sqr(d);
-    IExpr lens = F.Plus(
+    return engine.evaluate(F.Plus(
         F.Times(F.Sqr(a),
             F.ArcCos(F.Divide(F.Plus(d2, F.Sqr(a), F.Negate(F.Sqr(b))), F.Times(F.C2, d, a)))),
         F.Times(F.Sqr(b),
             F.ArcCos(F.Divide(F.Plus(d2, F.Sqr(b), F.Negate(F.Sqr(a))), F.Times(F.C2, d, b)))),
         F.Times(F.CN1D2, F.Sqrt(F.Times(F.Plus(F.Negate(d), a, b), F.Plus(d, a, F.Negate(b)),
-            F.Plus(d, F.Negate(a), b), F.Plus(d, a, b)))));
-    return engine.evaluate(lens);
+            F.Plus(d, F.Negate(a), b), F.Plus(d, a, b))))));
   }
 
-  /**
-   * The center and the radius of a round disk in the plane, <code>Disk(c, r)</code> or a
-   * two dimensional <code>Ball(c, r)</code>.
-   *
-   * @return <code>null</code> for another region
-   */
-  private static IExpr[] roundDisk(IExpr region) {
+  /** The center and the radius of a round disk or ball, <code>null</code> for another region. */
+  private static IExpr[] roundBall(IExpr region) {
     if (!region.isAST(S.Disk) && !region.isAST(S.Ball)) {
       return null;
     }
     IAST disk = (IAST) region;
-    IExpr center = disk.argSize() >= 1 ? disk.arg1() : F.List(F.C0, F.C0);
+    IExpr center = disk.argSize() >= 1 ? disk.arg1()
+        : RegionPrimitives.constantVector(F.C0, disk.isAST(S.Disk) ? 2 : 3);
     IExpr radius = disk.argSize() >= 2 ? disk.arg2() : F.C1;
-    if (!center.isList2() || radius.isList() || disk.argSize() > 2) {
+    if (!center.isList() || radius.isList() || disk.argSize() > 2) {
       return null;
     }
     return new IExpr[] {center, radius};

@@ -3,6 +3,7 @@ package org.matheclipse.core.dsolve;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
@@ -304,8 +305,8 @@ final class DSolveSystem {
       return F.NIL;
     }
 
-    IExpr matrixA = engine.evaluate(F.Dot(F.Times(F.CN1, mdInv), mvAST));
-    IExpr vectorB = engine.evaluate(F.Dot(mdInv, bAST));
+    IExpr matrixA = LinearAlgebraUtil.dotTogether(engine, F.Times(F.CN1, mdInv), mvAST);
+    IExpr vectorB = LinearAlgebraUtil.dotTogether(engine, mdInv, bAST);
 
     int savedCounter = engine.getConstantCounter();
     try {
@@ -380,7 +381,7 @@ final class DSolveSystem {
     for (int k = 1; k < n; k++) {
       IExpr shifted = engine.evaluate(
           F.Subtract(matrixA, DSolveUtil.multiplyMatrixScalar(identity, lambda.get(k), n, engine)));
-      p[k] = engine.evaluate(F.Dot(p[k - 1], shifted));
+      p[k] = LinearAlgebraUtil.dotTogether(engine, p[k - 1], shifted);
       if (!p[k].isList()) {
         return F.NIL;
       }
@@ -1065,7 +1066,8 @@ final class DSolveSystem {
     for (int i = 1; i <= n; i++) {
       cVector.append(ctx.nextConstant());
     }
-    IExpr solFinal = engine.evaluate(F.Expand(F.Dot(expA, cVector)));
+    IExpr solFinal = engine.evaluate(F.Expand(LinearAlgebraUtil.dotTogether(engine, expA,
+        cVector)));
 
     boolean hasB = false;
     for (int i = 1; i <= n; i++) {
@@ -1076,12 +1078,13 @@ final class DSolveSystem {
     }
     if (hasB) {
       IExpr expMinusA = engine.evaluate(F.subst(expA, xVar, F.Negate(xVar)));
-      IExpr integrand = engine.evaluate(F.Expand(F.Dot(expMinusA, vectorB)));
+      IExpr integrand = engine.evaluate(F.Expand(LinearAlgebraUtil.dotTogether(engine,
+          expMinusA, vectorB)));
       IExpr integral = ctx.integrate(integrand, xVar);
       if (integral.isNIL()) {
         return F.NIL;
       }
-      IExpr solP = engine.evaluate(F.Expand(F.Dot(expA, integral)));
+      IExpr solP = engine.evaluate(F.Expand(LinearAlgebraUtil.dotTogether(engine, expA, integral)));
       solFinal = engine.evaluate(F.Expand(F.Plus(solFinal, solP)));
       IExpr reduced = engine.evaluate(F.Expand(F.TrigReduce(solFinal)));
       if (reduced.isPresent() && reduced.leafCount() <= solFinal.leafCount()) {

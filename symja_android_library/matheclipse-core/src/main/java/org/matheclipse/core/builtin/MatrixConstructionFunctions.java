@@ -445,7 +445,8 @@ public final class MatrixConstructionFunctions {
           axis.append(k == axes[i] ? F.C1 : F.C0);
         }
         IExpr rotation = F.binaryAST2(S.RotationMatrix, angles.get(i + 1), axis);
-        result = result.isNIL() ? rotation : F.Dot(rotation, result);
+        result = result.isNIL() ? rotation : LinearAlgebraUtil.dotTogether(engine, rotation,
+            result);
       }
       return engine.evaluate(result);
     }

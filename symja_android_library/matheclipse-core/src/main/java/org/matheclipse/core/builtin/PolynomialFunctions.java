@@ -5987,6 +5987,10 @@ public class PolynomialFunctions {
                 sum);
             return engine.evaluate(sphericalHarmonicY);
           }
+          if (m.greater(ll).isTrue()) {
+            // no harmonic has an order above its degree
+            return F.C0;
+          }
         }
       }
       return F.NIL;

@@ -75,11 +75,12 @@ public class IntervalDataSym {
       IAST list1 = (IAST) o1;
       IAST list2 = (IAST) o2;
       if (list1.arg1().equals(list2.arg1())) {
+        if (!list1.arg2().equals(list2.arg2())) {
+          // a closed lower end comes first: the interval may touch the one before it
+          return list1.arg2().equals(S.LessEqual) ? -1 : 1;
+        }
         if (list1.arg4().equals(list2.arg4())) {
-          int cp2 = list1.arg2().compareTo(list2.arg2());
-          if (cp2 == 0) {
-            return list1.arg3().compareTo(list2.arg3());
-          }
+          return list1.arg3().compareTo(list2.arg3());
         }
         IExpr gt1 = list1.arg4().greater(list2.arg4());
         return gt1.isTrue() ? 1 : gt1.isFalse() ? -1 : list1.arg4().compareTo(list2.arg4());

@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.Arrays;
 import java.util.List;
@@ -2048,8 +2049,8 @@ public class CurveFitterFunctions {
 
           // solve the normal equations (X^T.X).a == X^T.y
           IExpr transposed = S.Transpose.of(engine, designMatrix);
-          IExpr xtx = S.Dot.of(engine, transposed, designMatrix);
-          IExpr xty = S.Dot.of(engine, transposed, responseVector);
+          IExpr xtx = LinearAlgebraUtil.dotTogether(engine, transposed, designMatrix);
+          IExpr xty = LinearAlgebraUtil.dotTogether(engine, transposed, responseVector);
           IExpr coefficients = S.LinearSolve.of(engine, xtx, xty);
           if (coefficients.isList() && coefficients.argSize() == numberOfTerms) {
             if (precision > 0 && ((IAST) coefficients).exists(x -> x.isMachineNumber())) {
@@ -2081,13 +2082,14 @@ public class CurveFitterFunctions {
       final IExpr design = NumberTheory.Rationalize.exact(designMatrix);
       final IExpr response = NumberTheory.Rationalize.exact(responseVector);
       final IExpr transposed = S.Transpose.of(engine, design);
-      final IExpr matrix = S.Dot.of(engine, transposed, design);
+      final IExpr matrix = LinearAlgebraUtil.dotTogether(engine, transposed, design);
       final IExpr z = engine.evalQuiet(
-          F.LinearSolve(F.Dot(matrix, matrix), F.Dot(transposed, response)));
+          F.LinearSolve(LinearAlgebraUtil.dotTogether(engine, matrix, matrix),
+              LinearAlgebraUtil.dotTogether(engine, transposed, response)));
       if (!z.isList() || z.argSize() != approximation.argSize()) {
         return F.NIL;
       }
-      final IExpr solution = S.Dot.of(engine, matrix, z);
+      final IExpr solution = LinearAlgebraUtil.dotTogether(engine, matrix, z);
       if (!solution.isList() || solution.argSize() != approximation.argSize()) {
         return F.NIL;
       }

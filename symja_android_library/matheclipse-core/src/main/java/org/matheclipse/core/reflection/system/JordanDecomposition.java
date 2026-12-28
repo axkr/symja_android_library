@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -317,7 +318,7 @@ public class JordanDecomposition extends AbstractFunctionEvaluator {
             IExpr curr = candidate;
             chain.add(curr);
             for (int step = 1; step < k; step++) {
-              curr = engine.evaluate(F.Dot(bMat, curr));
+              curr = LinearAlgebraUtil.dotTogether(engine, bMat, curr);
               chain.add(0, curr);
             }
             allChains.add(chain);
@@ -327,10 +328,11 @@ public class JordanDecomposition extends AbstractFunctionEvaluator {
         }
 
         for (int i = 0; i < activeTopVectors.size(); i++) {
-          activeTopVectors.set(i, engine.evaluate(F.Dot(bMat, activeTopVectors.get(i))));
+          activeTopVectors.set(i, LinearAlgebraUtil.dotTogether(engine, bMat,
+              activeTopVectors.get(i)));
         }
         for (IExpr v : newTopVectors) {
-          activeTopVectors.add(engine.evaluate(F.Dot(bMat, v)));
+          activeTopVectors.add(LinearAlgebraUtil.dotTogether(engine, bMat, v));
         }
       }
 

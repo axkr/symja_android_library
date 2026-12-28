@@ -3747,7 +3747,8 @@ public class ComputationalGeometryFunctions {
       final IASTAppendable contents = F.ListAlloc(size + 1);
       for (int i = 1; i <= size; i++) {
         final IExpr edges = engine.evaluate(edgesFrom(corners, i == 1 ? 2 : 1, i));
-        contents.append(F.Sqrt(F.Det(F.Dot(edges, F.Transpose(edges)))));
+        contents.append(F.Sqrt(F.Det(LinearAlgebraUtil.dotTogether(engine, edges,
+            F.Transpose(edges)))));
       }
       contents.append(F.Abs(determinant));
       final IAST scaled = withoutCommonFactor((IAST) engine.evaluate(contents), engine);

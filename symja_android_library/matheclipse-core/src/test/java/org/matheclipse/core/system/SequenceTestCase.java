@@ -231,4 +231,14 @@ public class SequenceTestCase extends ExprEvaluatorTestCase {
         "1001");
   }
 
+  /** Strings are compared character by character, a prefix comes first. */
+  @Test
+  public void testLexicographicSortOfStrings() {
+    check("LexicographicSort({\"pear\",\"fig\",\"apple\",\"figs\"})", //
+        "{apple,fig,figs,pear}");
+    check("LexicographicSort({\"ba\",\"b\",\"ab\",\"a\"})", //
+        "{a,ab,b,ba}");
+    check("LexicographicSort({{3,1},{2,5,7},{2,5}})", //
+        "{{2,5},{2,5,7},{3,1}}");
+  }
 }

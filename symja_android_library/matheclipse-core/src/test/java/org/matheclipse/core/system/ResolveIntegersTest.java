@@ -57,12 +57,27 @@ public class ResolveIntegersTest extends ExprEvaluatorTestCase {
         "Mod(x,2)==1");
   }
 
-  /** A nonlinear formula is outside the decidable fragment and stays unevaluated. */
+  /** A nonlinear formula with a free variable is outside the decidable fragment. */
   @Test
   public void testNonLinearStaysUnevaluated() {
-    check("Resolve(Exists(x, x^2 == 2), Integers)", //
-        "Resolve(Exists(x,x^2==2),Integers)");
     check("Resolve(Exists(x, x*y == 1), Integers)", //
         "Resolve(Exists(x,x*y==1),Integers)");
+  }
+
+  /** A quantified equation over the integers which an instance or its absence decides. */
+  @Test
+  public void testQuantifiersByInstance() {
+    check("Resolve(Exists(x,x^2==7),Integers)", //
+        "False");
+    check("Resolve(Exists(x,x^2==49),Integers)", //
+        "True");
+    check("Resolve(ForAll(x,x^2>=x),Integers)", //
+        "True");
+    check("Resolve(ForAll(x,x^2>x),Integers)", //
+        "False");
+    check("Resolve(Exists({x,y},6*x+10*y==4),Integers)", //
+        "True");
+    check("Resolve(Exists({x,y},6*x+10*y==5),Integers)", //
+        "False");
   }
 }

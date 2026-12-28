@@ -11032,6 +11032,68 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The sign of a univariate polynomial with rational coefficients on the real line, by the real
+   * roots of its square free factors.
+   *
+   * @return <code>2</code> or <code>-2</code> if the polynomial is positive or negative
+   *         everywhere, <code>1</code> or <code>-1</code> if it is zero at some points only and
+   *         positive or negative elsewhere, <code>0</code> if it takes both signs, and
+   *         {@link Integer#MIN_VALUE} if the coefficients aren't rational
+   */
+  private static int definiteSign(IExpr f, IExpr variable, EvalEngine engine) {
+    if (!f.isFree(t -> t.isNumber() && !t.isRational(), false)) {
+      return Integer.MIN_VALUE;
+    }
+    final IExpr factors = engine.evaluate(F.FactorSquareFreeList(f));
+    if (!factors.isListOfLists()) {
+      return Integer.MIN_VALUE;
+    }
+    boolean hasRoot = false;
+    for (IExpr factor : (IAST) factors) {
+      final IExpr base = factor.first();
+      if (base.isRational()) {
+        continue;
+      }
+      final IExpr roots =
+          factor.isList2() ? engine.evaluate(F.binaryAST2(S.CountRoots, base, variable)) : F.NIL;
+      if (!roots.isInteger()) {
+        return Integer.MIN_VALUE;
+      }
+      if (roots.isPositive()) {
+        if (((IInteger) factor.second()).isOdd()) {
+          return 0;
+        }
+        hasRoot = true;
+      }
+    }
+    // the sign of the leading coefficient is the sign far away from all the roots
+    final IExpr leading =
+        engine.evaluate(F.Coefficient(f, variable, F.Exponent(f, variable)));
+    if (!leading.isRational() || leading.isZero()) {
+      return Integer.MIN_VALUE;
+    }
+    return leading.isPositive() ? (hasRoot ? 1 : 2) : (hasRoot ? -1 : -2);
+  }
+
+  /** The inequality <code>f OP 0</code> for the {@link #definiteSign} of <code>f</code>. */
+  private static @AllowNIL IExpr decideByDefiniteSign(int headID, int sign, IExpr variable) {
+    if (sign == 0) {
+      return F.NIL;
+    }
+    // reflect f < 0 and f <= 0 to -f > 0 and -f >= 0
+    final boolean strict = headID == ID.Greater || headID == ID.Less;
+    final int s = headID == ID.Less || headID == ID.LessEqual ? -sign : sign;
+    if (s == 2 || s == 1 && !strict) {
+      return F.Element(variable, S.Reals);
+    }
+    if (s == -2 || s == -1 && strict) {
+      return S.False;
+    }
+    // everywhere except for the roots, or at the roots only
+    return F.NIL;
+  }
+
+  /**
    * Try to globally decide a single univariate inequality <code>lhs OP rhs</code> in
    * <code>variable</code> over the reals using the symbolic optimizers
    * {@link S#Minimize}/{@link S#Maximize}. For example <code>x^2 + 1 &gt; 0</code> holds for every
@@ -11074,6 +11136,10 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       }
       // the optimizers only handle polynomials; the range of the function decides the rest
       return decideInequalityByRange(headID, f, variable, engine);
+    }
+    final int sign = definiteSign(f, variable, engine);
+    if (sign != Integer.MIN_VALUE) {
+      return decideByDefiniteSign(headID, sign, variable);
     }
 
     final boolean quietMode = engine.isQuietMode();

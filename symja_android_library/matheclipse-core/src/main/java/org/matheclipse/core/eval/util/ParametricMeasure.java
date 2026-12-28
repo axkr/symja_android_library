@@ -2,6 +2,7 @@ package org.matheclipse.core.eval.util;
 
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -173,7 +174,8 @@ public final class ParametricMeasure {
       integrand = volumeElement(determinant, iterators, engine);
     } else {
       IExpr gram =
-          engine.evaluate(F.Simplify(F.Det(F.Dot(F.Transpose(jacobian), jacobian)), assumptions));
+          engine.evaluate(F.Simplify(F.Det(LinearAlgebraUtil.dotTogether(engine,
+              F.Transpose(jacobian), jacobian)), assumptions));
       integrand = engine.evaluate(F.Simplify(F.Sqrt(gram), assumptions));
     }
     IASTAppendable integral = F.ast(S.Integrate, k + 1);

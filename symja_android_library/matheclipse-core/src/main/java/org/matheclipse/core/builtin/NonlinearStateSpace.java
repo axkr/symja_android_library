@@ -11,6 +11,7 @@ import java.util.function.UnaryOperator;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.FormalSymbol;
@@ -208,8 +209,8 @@ final class NonlinearStateSpace {
         if (!inverse.isList()) {
           return null;
         }
-        a = (IAST) engine.evaluate(F.Dot(inverse, a));
-        b = (IAST) engine.evaluate(F.Dot(inverse, b));
+        a = (IAST) LinearAlgebraUtil.dotTogether(engine, inverse, a);
+        b = (IAST) LinearAlgebraUtil.dotTogether(engine, inverse, b);
       }
       Variables x = Variables.numbered("x", a.argSize());
       Variables u = Variables.numbered("u", matrices[3].first().argSize());
@@ -735,8 +736,8 @@ final class NonlinearStateSpace {
       return F.NIL;
     }
     IExpr forced = engine.evaluate(F.ternaryAST3(S.OutputResponse, system, input, t));
-    IExpr free = engine.evaluate(F.Dot(matrices[2],
-        F.MatrixExp(engine.evaluate(F.Times(t, matrices[0]))), start));
+    IExpr free = LinearAlgebraUtil.dotTogether(engine, matrices[2],
+        F.MatrixExp(engine.evaluate(F.Times(t, matrices[0]))), start);
     if (!forced.isList() || !free.isList() || forced.argSize() != free.argSize()) {
       return F.NIL;
     }

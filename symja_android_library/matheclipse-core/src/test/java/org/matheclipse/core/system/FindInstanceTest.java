@@ -236,4 +236,38 @@ public class FindInstanceTest extends ExprEvaluatorTestCase {
     check("FindInstance(x^2==-y&&1<y<2,{x,y})", //
         "FindInstance(x^2==-y&&1<y<2,{x,y})");
   }
+
+  /** Over the reals an instance has real values only, and all variables get a value. */
+  @Test
+  public void testRealInstances() {
+    check("FindInstance(x^2==-9,x,Reals)", //
+        "{}");
+    check("FindInstance(x^4==16,x,Reals,3)", //
+        "{{x->-2},{x->2}}");
+    check("FindInstance(Sin(x)==3,x,Reals)", //
+        "{}");
+    check("FindInstance(x^2<0,x,Reals)", //
+        "{}");
+    check("FindInstance(x+y==5,{x,y},Reals)", //
+        "{{x->0,y->5}}");
+    check("FindInstance(x^2+y^2==4,{x,y},Reals)", //
+        "{{x->0,y->-2}}");
+    check("FindInstance(x*y==2,{x,y},Reals)", //
+        "{{x->1,y->2}}");
+    check("FindInstance(x^2+4==0||x==7,x,Reals)", //
+        "{{x->7}}");
+  }
+
+  /** Without a condition every number of the domain is an instance, a truth value is none. */
+  @Test
+  public void testTrueInNumberDomain() {
+    check("FindInstance(True,x,Reals)", //
+        "{{x->0}}");
+    check("FindInstance(True,{x,y},Integers,3)", //
+        "{{x->0,y->0},{x->1,y->1},{x->-1,y->-1}}");
+    check("FindInstance(True,x,Primes,3)", //
+        "{{x->2},{x->3},{x->5}}");
+    check("FindInstance(False,x,Reals)", //
+        "{}");
+  }
 }

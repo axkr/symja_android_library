@@ -264,4 +264,14 @@ public class AlgebraicNumberTest extends ExprEvaluatorTestCase {
         "-17+14*x+13*x^2+2*x^3-4*x^4+x^6");
   }
 
+  /** The reciprocal of a sum of two different square roots has the degree 4. */
+  @Test
+  public void testRootReduceOfReciprocalSum() {
+    check("RootReduce(1/(Sqrt(11)+Sqrt(13)))", //
+        "Root(1-48*#1^2+4*#1^4&,3,0)");
+    check("RootReduce(1/(Sqrt(2)+Sqrt(3)))", //
+        "Root(1-10*#1^2+#1^4&,3,0)");
+    check("RootReduce(1/(1+Sqrt(2)))", //
+        "-1+Sqrt(2)");
+  }
 }
