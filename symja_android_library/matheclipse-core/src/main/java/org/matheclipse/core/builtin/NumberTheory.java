@@ -7999,6 +7999,11 @@ public final class NumberTheory {
                 engine);
           }
           if (arg1.isInteger()) {
+            if (gaussianIntegers.isTrue()) {
+              // 2 == -I*(1+I)^2 is square free over the integers only
+              return F.booleSymbol(
+                  GaussianInteger.isSquareFree((IInteger) arg1, (IInteger) arg1, F.C0));
+            }
             return F.booleSymbol(Primality.isSquareFree(((IInteger) arg1).toBigNumerator()));
           }
           if (arg1.isFraction()) {

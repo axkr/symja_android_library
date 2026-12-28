@@ -1160,4 +1160,18 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
         "(1+u+v+w)^20*Max(u,v)");
   }
 
+
+  @Test
+  public void testSignIntoOddPower() {
+    check("Simplify((-k^3*Sinh(s))/(Cos(t)-Cosh(s))^3)", //
+        "(k^3*Sinh(s))/(-Cos(t)+Cosh(s))^3");
+    // the first power and an even power keep the sign of the product
+    check("Simplify(-k/(Cos(t)-Cosh(s)))", //
+        "-k/(Cos(t)-Cosh(s))");
+    check("Simplify(-k/(Cos(t)-Cosh(s))^2)", //
+        "-k/(Cos(t)-Cosh(s))^2");
+    // not simpler
+    check("Simplify(-k/(-1+Sin(t))^3)", //
+        "-k/(-1+Sin(t))^3");
+  }
 }

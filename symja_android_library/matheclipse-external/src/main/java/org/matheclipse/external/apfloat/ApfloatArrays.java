@@ -1,5 +1,6 @@
 package org.matheclipse.external.apfloat;
 
+import java.math.BigDecimal;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 
@@ -19,6 +20,12 @@ public final class ApfloatArrays {
       }
     }
     return result;
+  }
+
+  /** The complex number with the exact values of two finite machine numbers, up to the digits. */
+  public static Apcomplex exactValue(double re, double im, long digits) {
+    return new Apcomplex(new Apfloat(new BigDecimal(re), digits),
+        new Apfloat(new BigDecimal(im), digits));
   }
 
   /** The identity matrix, whose entries can be replaced by complex numbers. */

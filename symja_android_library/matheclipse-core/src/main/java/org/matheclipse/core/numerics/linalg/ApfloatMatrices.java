@@ -3,6 +3,7 @@ package org.matheclipse.core.numerics.linalg;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractMatrix1Expr;
 import org.matheclipse.core.expression.ApcomplexNum;
@@ -13,14 +14,15 @@ import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IReal;
+import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.apfloat.ApfloatArrays;
+import org.matheclipse.external.apfloat.ApfloatEigensystem;
 import org.matheclipse.external.apfloat.ApfloatMatrixMath;
 import org.matheclipse.external.apfloat.ApfloatSVD;
 import org.matheclipse.external.apfloat.ApfloatSchur;
-import org.matheclipse.external.apfloat.ApfloatSymmetricEigenvalues;
 
 /**
- * Real matrices of arbitrary-precision numbers: their spectral quantities in the precision of
+ * Matrices of arbitrary-precision numbers: their spectral quantities in the precision of
  * their entries, not in machine precision.
  */
 public final class ApfloatMatrices {
@@ -40,7 +42,7 @@ public final class ApfloatMatrices {
    * @return <code>-1</code> if the matrix isn't such a matrix
    */
   public static long precision(IExpr matrix) {
-    return leastPrecision(matrix, false);
+    return leastPrecision(matrix, false, false);
   }
 
   /**
@@ -48,9 +50,11 @@ public final class ApfloatMatrices {
    * numbers, real ones or also complex ones, which has no machine number.
    *
    * @param complex whether complex entries are allowed
+   * @param constants whether exact numeric expressions like <code>Pi</code> or <code>Sqrt(2)</code>
+   *        are allowed
    * @return <code>-1</code> if the matrix isn't such a matrix
    */
-  private static long leastPrecision(IExpr matrix, boolean complex) {
+  private static long leastPrecision(IExpr matrix, boolean complex, boolean constants) {
     int[] dim = matrix.isMatrix(false);
     if (dim == null || dim[0] == 0 || dim[1] == 0
         || !AbstractMatrix1Expr.hasArbitraryPrecisionNumber(matrix)) {
@@ -62,7 +66,8 @@ public final class ApfloatMatrices {
       for (IExpr entry : (IAST) row) {
         if (entry instanceof ApfloatNum || complex && entry instanceof ApcomplexNum) {
           precision = Math.min(precision, ((INumber) entry).apcomplexValue().precision());
-        } else if (!entry.isRational() && !(complex && entry instanceof IComplex)) {
+        } else if (!entry.isRational() && !(complex && entry instanceof IComplex)
+            && !(constants && !entry.isNumber() && entry.isNumericFunction(false))) {
           return -1L;
         }
       }
@@ -151,27 +156,104 @@ public final class ApfloatMatrices {
   }
 
   /**
-   * The eigenvalues of a real symmetric matrix of arbitrary-precision numbers, sorted by decreasing
-   * absolute value, in the least precision of its entries.
-   *
-   * @return {@link F#NIL} if it isn't such a matrix
+   * Whether <code>matrix</code> is a square matrix of arbitrary-precision numbers, exact numbers
+   * and numeric constants, real or complex, with at least one arbitrary-precision number and no
+   * machine number.
    */
-  public static @AllowNIL IAST symmetricEigenvalues(IExpr matrix) {
-    long precision = precision(matrix);
-    int[] dim = matrix.isMatrix(false);
-    if (precision < 0 || dim[0] != dim[1] || !matrix.normal(false).equals(
-        EvalEngine.get().evaluate(F.Transpose(matrix.normal(false))))) {
+  public static boolean isSquareMatrix(IExpr matrix) {
+    final int[] dim = matrix.isMatrix(false);
+    return dim != null && dim[0] == dim[1] && leastPrecision(matrix, true, true) >= 0;
+  }
+
+  /**
+   * The eigenvalues and the unit eigenvectors <code>{values, vectors}</code> of a real or complex
+   * square matrix of arbitrary-precision numbers in the least precision of its entries, by
+   * decreasing absolute value, see {@link ApfloatEigensystem}.
+   *
+   * @param withVectors whether the eigenvectors are needed; without them the second list is empty
+   * @param head the symbol of the message for an iteration which doesn't converge
+   * @return {@link F#NIL} if it isn't such a matrix or the iteration doesn't converge
+   */
+  public static @AllowNIL IAST eigensystem(IExpr matrix, boolean withVectors, ISymbol head) {
+    if (!isSquareMatrix(matrix)) {
       return F.NIL;
     }
-    Apfloat[][] a = toApfloat(matrix, precision + GUARD_DIGITS);
-    if (a == null) {
+    final long precision = leastPrecision(matrix, true, true);
+    if (toApcomplex(matrix, precision) == null) {
       return F.NIL;
     }
-    Apfloat[] values = ApfloatSymmetricEigenvalues.eigenvalues(a, precision + GUARD_DIGITS, CHECKPOINT);
-    if (values == null) {
-      return F.NIL;
+    final ApfloatEigensystem.Eigensystem system = ApfloatEigensystem
+        .decompose(digits -> toApcomplex(matrix, digits), precision, withVectors, CHECKPOINT);
+    if (system == null) {
+      // The iteration for the eigenvalues of the matrix `1` did not converge.
+      return Errors.printMessage(head, "eigcnv", F.List(matrix), EvalEngine.get());
     }
-    return F.mapRange(0, values.length, i -> F.num(values[i].precision(precision)));
+    final Apcomplex[][] vectors = system.vectors();
+    return F.List(toList(system.values(), precision), vectors == null ? F.CEmptyList
+        : F.mapRange(0, vectors.length, i -> toList(vectors[i], precision)));
+  }
+
+  /** The decimal digits which represent a machine number. */
+  private static final long MACHINE_DIGITS = 17L;
+
+  /** The eigenvalues of a machine matrix and the eigenvectors in the same order. */
+  public record MachineEigensystem(org.hipparchus.complex.Complex[] values,
+      org.hipparchus.complex.Complex[][] vectors) {
+  }
+
+  /**
+   * The eigenvalues and the unit eigenvectors of a square machine matrix, computed from the exact
+   * values of its entries with more digits and rounded to machine numbers, see
+   * {@link ApfloatEigensystem}. It is the fallback for the matrices whose eigenvectors the machine
+   * iterations don't find.
+   *
+   * @return <code>null</code> if an entry is infinite or indeterminate, or if the iteration doesn't
+   *         converge
+   */
+  public static MachineEigensystem machineEigensystem(
+      org.hipparchus.complex.Complex[][] matrix) {
+    for (org.hipparchus.complex.Complex[] row : matrix) {
+      for (org.hipparchus.complex.Complex z : row) {
+        if (!Double.isFinite(z.getReal()) || !Double.isFinite(z.getImaginary())) {
+          return null;
+        }
+      }
+    }
+    final int n = matrix.length;
+    final ApfloatEigensystem.Eigensystem system = ApfloatEigensystem.decompose(digits -> {
+      final Apcomplex[][] a = new Apcomplex[n][n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          a[i][j] = ApfloatArrays.exactValue(matrix[i][j].getReal(), matrix[i][j].getImaginary(),
+              digits);
+        }
+      }
+      return a;
+    }, MACHINE_DIGITS, true, CHECKPOINT);
+    if (system == null) {
+      return null;
+    }
+    final org.hipparchus.complex.Complex[][] vectors = new org.hipparchus.complex.Complex[n][];
+    for (int i = 0; i < n; i++) {
+      vectors[i] = toComplex(system.vectors()[i]);
+    }
+    return new MachineEigensystem(toComplex(system.values()), vectors);
+  }
+
+  private static org.hipparchus.complex.Complex[] toComplex(Apcomplex[] a) {
+    final org.hipparchus.complex.Complex[] result = new org.hipparchus.complex.Complex[a.length];
+    for (int i = 0; i < a.length; i++) {
+      result[i] = new org.hipparchus.complex.Complex(a[i].real().doubleValue(),
+          a[i].imag().doubleValue());
+    }
+    return result;
+  }
+
+  /** A list of numbers in the given precision, the ones without an imaginary part as reals. */
+  private static IAST toList(Apcomplex[] a, long precision) {
+    return F.mapRange(0, a.length, i -> a[i].imag().signum() == 0 //
+        ? F.num(a[i].real().precision(precision))
+        : F.complexNum(a[i].precision(precision)));
   }
 
   /** A matrix of numbers in the given precision. */
@@ -445,7 +527,7 @@ public final class ApfloatMatrices {
    * @return <code>-1</code> if the matrix isn't such a matrix
    */
   private static long complexPrecision(IExpr matrix) {
-    return leastPrecision(matrix, true);
+    return leastPrecision(matrix, true, false);
   }
 
   /** The entries of a complex matrix, see {@link #complexPrecision(IExpr)}, with the digits. */

@@ -1,5 +1,6 @@
 package org.matheclipse.external.apfloat;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -105,5 +106,66 @@ public class ApfloatMatrixMathTest {
     assertClose(a, product(product(pt[0], pt[1], false), pt[0], true), DIGITS - 5);
     pt = ApfloatSchur.complexHessenberg(a, DIGITS, NO_CHECK);
     assertClose(a, product(product(pt[0], pt[1], false), pt[0], true), DIGITS - 5);
+  }
+
+  /** Two diagonal entries which differ in the last digits need the exact shift. */
+  @Test
+  public void testComplexSchurOfCloseDiagonal() {
+    Apcomplex[][] a = {
+        {new Apfloat("0.285714285714285714285714285714", DIGITS), new Apfloat("1e-30", DIGITS)},
+        {new Apfloat("2e-30", DIGITS), new Apfloat("0.285714285714285714285714285713", DIGITS)}};
+    Apcomplex[][][] pt = ApfloatSchur.complexSchur(a, DIGITS, NO_CHECK);
+    assertClose(a, product(product(pt[0], pt[1], false), pt[0], true), DIGITS - 5);
+  }
+
+  /** The product of a matrix with Jordan blocks of the sizes 3, 1 and 2 and a unimodular one. */
+  @Test
+  public void testEigensystemOfJordanBlocks() {
+    double[][] jordan = {{3, 1, 0, 0, 0, 0}, {0, 3, 1, 0, 0, 0}, {0, 0, 3, 0, 0, 0},
+        {0, 0, 0, 3, 0, 0}, {0, 0, 0, 0, -4, 1}, {0, 0, 0, 0, 0, -4}};
+    for (int k = 0; k < 9; k++) {
+      // add f times row v to row u, and subtract f times column u from column v
+      int u = (2 * k + 1) % 6;
+      int v = (5 * k + 3) % 6;
+      if (u == v) {
+        continue;
+      }
+      int f = k % 2 == 0 ? 1 : -2;
+      for (int j = 0; j < 6; j++) {
+        jordan[u][j] += f * jordan[v][j];
+      }
+      for (int i = 0; i < 6; i++) {
+        jordan[i][v] -= f * jordan[i][u];
+      }
+    }
+    Apcomplex[][] a = matrix(jordan);
+    ApfloatEigensystem.Eigensystem system = ApfloatEigensystem.decompose(digits -> {
+      Apcomplex[][] m = new Apcomplex[6][6];
+      for (int i = 0; i < 6; i++) {
+        for (int j = 0; j < 6; j++) {
+          m[i][j] = a[i][j].precision(digits);
+        }
+      }
+      return m;
+    }, 30, true, NO_CHECK);
+    int found = 0;
+    for (int k = 0; k < 6; k++) {
+      assertClose(new Apfloat[][] {{new Apfloat(k < 2 ? -4 : 3)}},
+          new Apcomplex[][] {{system.values()[k]}}, 29);
+      Apcomplex[][] left = new Apcomplex[6][1];
+      Apcomplex[][] right = new Apcomplex[6][1];
+      boolean zero = true;
+      for (int i = 0; i < 6; i++) {
+        left[i][0] = Apcomplex.ZERO;
+        for (int j = 0; j < 6; j++) {
+          left[i][0] = left[i][0].add(a[i][j].multiply(system.vectors()[k][j]));
+        }
+        right[i][0] = system.values()[k].multiply(system.vectors()[k][i]);
+        zero &= system.vectors()[k][i].equals(Apcomplex.ZERO);
+      }
+      assertClose(left, right, 26);
+      found += zero ? 0 : 1;
+    }
+    assertEquals(3, found);
   }
 }

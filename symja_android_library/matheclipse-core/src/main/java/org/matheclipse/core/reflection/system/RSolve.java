@@ -455,8 +455,24 @@ public class RSolve extends AbstractFunctionEvaluator {
   // ====================================================================================
   // Main Evaluate Method
   // ====================================================================================
+  /** The nesting depth of RSolve calls of the current thread. */
+  private static final ThreadLocal<int[]> DEPTH = ThreadLocal.withInitial(() -> new int[1]);
+
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    final int[] depth = DEPTH.get();
+    if (depth[0] > 0) {
+      return evaluateEquations(ast, engine);
+    }
+    depth[0]++;
+    try {
+      return GeneratedConstants.solveWithGiven(ast, S.C, engine, x -> evaluateEquations(x, engine));
+    } finally {
+      depth[0]--;
+    }
+  }
+
+  private IExpr evaluateEquations(final IAST ast, EvalEngine engine) {
 
     // an `And(...)` of equations is equivalent to a `List(...)` of equations
     final IExpr equations = SolveUtils.toEquationList(ast.arg1());
@@ -464,7 +480,7 @@ public class RSolve extends AbstractFunctionEvaluator {
     if (equations.isList() && ast.arg2().isList()) {
       if (ast.arg2().argSize() == 1) {
         // RSolve(eqns, {y(n)}, n) is RSolve(eqns, y(n), n)
-        return evaluate(ast.setAtCopy(2, ast.arg2().first()), engine);
+        return evaluateEquations(ast.setAtCopy(2, ast.arg2().first()), engine);
       }
       return solveSystem((IAST) equations, (IAST) ast.arg2(), ast.arg3(), engine);
     }

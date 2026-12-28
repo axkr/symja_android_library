@@ -930,7 +930,8 @@ public class CompareUtil {
               // E^(I*x) is 10^40 a residual of 10^25 is rounding noise
               double scale = 0.0;
               for (IExpr term : (IAST) temp) {
-                double magnitude = engine.evalQuiet(F.N(F.Abs(term))).evalfNaN();
+                // Abs of the machine value: Abs of the exact term 2^(a+I*b) takes many sign tests
+                double magnitude = engine.evalQuiet(F.Abs(F.N(term))).evalfNaN();
                 if (Double.isNaN(magnitude) || Double.isInfinite(magnitude)) {
                   setTooLarge(tooLarge);
                   return IExpr.COMPARE_TERNARY.UNDECIDABLE;
@@ -978,7 +979,7 @@ public class CompareUtil {
     double residual = Math.hypot(value.reDoubleValue(), value.imDoubleValue());
     double scale = 0.0;
     for (int i = 1; i < function.size(); i++) {
-      IExpr term = engine.evalQuiet(F.N(F.Abs(function.get(i))));
+      IExpr term = engine.evalQuiet(F.Abs(F.N(function.get(i))));
       double magnitude = term.evalfNaN();
       if (Double.isNaN(magnitude)) {
         return false;

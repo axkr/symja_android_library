@@ -27748,9 +27748,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "2351.0");
 
     check("ipf= Interpolation({{0, 0}, {0.1, .3}, {0.5, .6}, {1, -.2}, {2, 3}}); ipf(3/4) ", //
-        "0.238944");
+        "0.286458");
     check("ipf=Interpolation({{0, 0}, {0.1, .3}, {0.5, .6}, {1, -.2}, {2, 3}}); ipf(0.75) ", //
-        "0.238944");
+        "0.286458");
     check("ipf=Interpolation({{0,17},{1,3},{2,5},{3,4},{4,3},{5,0},{6,23}}); ipf(19/4) ", //
         "-19/32");
     check("ipf=Interpolation({{0, 0}, {1, 1}, {2, 3}, {3, 4}, {4, 3}, {5, 0}}); ipf(5/2) ", //
@@ -27774,7 +27774,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testInterpolatingFunction() {
     check("ipf=Interpolation({{0, 0}, {0.1, .3}, {0.5, .6}, {1, -.2}, {2, 3}}); ipf(0.75) ", //
-        "0.238944");
+        "0.286458");
     check("ipf=Interpolation({{0,17},{1,3},{2,5},{3,4},{4,3},{5,0},{6,23}}); ipf(19/4) ", //
         "-19/32");
     check("ipf=Interpolation({{0, 0}, {1, 1}, {2, 3}, {3, 4}, {4, 3}, {5, 0}}); ipf(5/2) ", //

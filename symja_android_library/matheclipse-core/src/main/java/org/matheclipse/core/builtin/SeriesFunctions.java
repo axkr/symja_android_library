@@ -363,7 +363,7 @@ public class SeriesFunctions {
         }
         matrix.append(row);
       }
-      IExpr nullSpace = engine.evaluate(F.NullSpace(matrix));
+      IExpr nullSpace = LinearAlgebra.pivotNullSpace(matrix, engine);
       if (!nullSpace.isList() || nullSpace.argSize() == 0 || !nullSpace.first().isList()
           || nullSpace.first().argSize() != n + 1) {
         return F.NIL;

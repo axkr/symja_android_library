@@ -587,7 +587,8 @@ public class Eliminate extends AbstractFunctionOptionEvaluator implements Elimin
     }
     Collections.sort(analyzerList);
 
-    return eliminateOneVariable(analyzerList, variable, multipleValues, engine);
+    return GeneratedConstants.forUnknown(variable, ast, engine,
+        () -> eliminateOneVariable(analyzerList, variable, multipleValues, engine));
   }
 
   /**

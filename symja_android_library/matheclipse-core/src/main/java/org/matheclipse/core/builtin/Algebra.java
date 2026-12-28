@@ -1229,11 +1229,18 @@ public class Algebra {
       }
       temp = cancelFractionPowers(engine, arg1);
       if (temp.isPresent()) {
-        return temp;
+        temp = engine.evaluate(temp);
+        return contentForm(temp, engine).orElse(temp);
       }
       IExpr result = cancelNIL(arg1, engine);
       if (result.isNIL()) {
         result = cancelNestedFractions(arg1, engine).orElse(arg1);
+      }
+      result = engine.evaluate(result);
+      if (!arg1.isPlus() && !result.equals(arg1) && !arg1
+          .isFree(x -> x.isPlus() && ((IAST) x).exists(Cancel::isFractionTerm), false)) {
+        // without the inner denominators the numerator and denominator can have a common factor
+        result = engine.evaluate(cancelNIL(result, engine).orElse(result));
       }
       return contentForm(result, engine).orElse(result);
       // if (temp.isPresent()) {

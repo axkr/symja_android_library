@@ -16,6 +16,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
+import org.apfloat.Apfloat;
 import org.hipparchus.complex.Complex;
 import org.hipparchus.complex.ComplexField;
 import org.hipparchus.exception.LocalizedCoreFormats;
@@ -2267,6 +2269,20 @@ public final class LinearAlgebra {
       return select(values, sortedVectors);
     }
 
+    /**
+     * Whether the second argument is a sequence specification which is taken from the complete
+     * result: all except a number of items which a single matrix has. <code>Eigenvalues</code> selects
+     * any number itself.
+     */
+    private static boolean isSequenceForm(IAST ast) {
+      if (!ast.isAST2()) {
+        return false;
+      }
+      IExpr spec = ast.arg2();
+      return !spec.isInteger() || pencil(ast.arg1()) != null || ast.topHead() != S.Eigenvalues && (spec.isNegative()
+          || isSquareMatrix(ast.arg1()) && spec.toIntDefault() > ast.arg1().argSize());
+    }
+
     /** The result of one of the forms in the description of the class, or {@link F#NIL}. */
     private @AllowNIL IExpr evaluateForms(final IAST ast, EvalEngine engine) {
       int method = optionPosition(ast, S.Method);
@@ -2296,8 +2312,7 @@ public final class LinearAlgebra {
           return engine.evaluate(ast.setAtCopy(2, F.ZZ(Math.min(n, size))));
         }
       }
-      if (ast.isAST2() && (pencil != null || !ast.arg2().isInteger()
-          || (ast.arg2().isNegative() && ast.topHead() != S.Eigenvalues))) {
+      if (isSequenceForm(ast)) {
         if (pencil == null && !isSquareMatrix(arg1)) {
           // prints the message for the first argument
           checkMatrixDimensions(arg1);
@@ -2456,12 +2471,41 @@ public final class LinearAlgebra {
         return F.NIL;
       }
       IExpr result = evaluateForms(ast, engine);
-      if (result.isPresent()) {
+      if (result.isPresent() || isSequenceForm(ast) || optionPosition(ast, S.ZeroTest) > 0) {
         return result;
       }
-      return evaluateMatrix(ast.arg1().isSparseArray() && ast.arg1().isMatrix() != null
+      final IAST call = ast.arg1().isSparseArray() && ast.arg1().isMatrix() != null
           ? ast.setAtCopy(1, ast.arg1().normal(false))
-          : ast, engine);
+          : ast;
+      return ApfloatMatrices.isSquareMatrix(call.arg1()) ? arbitraryPrecision(call, engine)
+          : evaluateMatrix(call, engine);
+    }
+
+    /**
+     * The result for a square matrix with arbitrary-precision numbers, in their precision.
+     */
+    private @AllowNIL IExpr arbitraryPrecision(IAST ast, EvalEngine engine) {
+      final int maxValues = eigenvalueCount(ast, engine);
+      if (F.isNotPresent(maxValues)) {
+        return F.NIL;
+      }
+      final boolean withVectors = ast.topHead() != S.Eigenvalues;
+      IAST system = zeroMatrixEigensystem(ast.arg1());
+      if (system.isNIL()) {
+        system = ApfloatMatrices.eigensystem(ast.arg1(), withVectors, ast.topHead());
+        if (system.isNIL()) {
+          return F.NIL;
+        }
+      }
+      IAST values = (IAST) system.arg1();
+      if (ast.argSize() < 2) {
+        return select(values, (IAST) system.arg2());
+      }
+      if (!withVectors) {
+        return Eigenvalues.takeEigenvalues(values, maxValues);
+      }
+      final int size = Math.min(maxValues, values.argSize()) + 1;
+      return select(values.subList(1, size), ((IAST) system.arg2()).subList(1, size));
     }
 
     @Override
@@ -2470,32 +2514,38 @@ public final class LinearAlgebra {
         return F.NIL;
       }
       IExpr result = evaluateForms(ast, engine);
-      if (result.isPresent()) {
+      if (result.isPresent() || isSequenceForm(ast) || optionPosition(ast, S.ZeroTest) > 0) {
         return result;
+      }
+      if (ApfloatMatrices.isSquareMatrix(ast.arg1())) {
+        return arbitraryPrecision(ast, engine);
       }
       if (engine.isArbitraryMode() && isMachineMatrix(ast.arg1())) {
         // a machine matrix in an arbitrary precision evaluation keeps its machine results
-        RealMatrix matrix = ast.arg1().toRealMatrix();
-        if (matrix != null && checkMatrixDimensions(ast.arg1()) != null) {
-          try {
+        if (checkMatrixDimensions(ast.arg1()) == null) {
+          return F.NIL;
+        }
+        try {
+          RealMatrix matrix = ast.arg1().toRealMatrix();
+          if (matrix != null) {
             return realMatrixEval(matrix, engine, ast);
-          } catch (MathRuntimeException mre) {
-            return F.NIL;
           }
+          FieldMatrix<Complex> complexMatrix = Convert.list2ComplexMatrix(ast.arg1());
+          return complexMatrix == null ? F.NIL : matrixComplexEval(complexMatrix, ast);
+        } catch (MathRuntimeException mre) {
+          return F.NIL;
         }
       }
       return super.numericEval(ast, engine);
     }
 
-    /**
-     * A list of rows with machine numbers and rational numbers, and at least one machine number.
-     */
+    /** A list of rows of numbers with at least one machine number. */
     private static boolean isMachineMatrix(IExpr arg1) {
       if (!arg1.isListOfLists()) {
         return false;
       }
       IAST rows = (IAST) arg1;
-      return rows.forAll(row -> ((IAST) row).forAll(x -> x.isMachineNumber() || x.isRational()))
+      return rows.forAll(row -> ((IAST) row).forAll(x -> x.isNumber()))
           && rows.exists(row -> ((IAST) row).exists(x -> x.isMachineNumber()));
     }
 
@@ -2594,15 +2644,7 @@ public final class LinearAlgebra {
    */
   private static Complex[] sortedComplexEigenvalues(FieldMatrix<Complex> matrix) {
     Complex[] values = ComplexSchurTransformer.getEigenvalues(matrix);
-    Arrays.sort(values, (a, b) -> Double.compare(b.norm(), a.norm()));
-    int start = 0;
-    for (int i = 1; i <= values.length; i++) {
-      if (i == values.length
-          || values[i - 1].norm() - values[i].norm() > EIGENVALUE_CLUSTER * values[start].norm()) {
-        Arrays.sort(values, start, i, Comparator.comparingDouble(Complex::getImaginary));
-        start = i;
-      }
-    }
+    values = reordered(values, complexEigenvalueOrder(values));
     if (Eigenvalues.isHermitian(matrix)) {
       // the eigenvalues of a Hermitian matrix are real: drop the rounding noise of the imaginary
       // parts
@@ -2611,6 +2653,25 @@ public final class LinearAlgebra {
       }
     }
     return values;
+  }
+
+  /**
+   * The indices of the eigenvalues of a complex matrix by descending norm; the ones of the same
+   * norm by ascending imaginary part. Equal values keep their order.
+   */
+  private static int[] complexEigenvalueOrder(Complex[] values) {
+    Integer[] order = new Integer[values.length];
+    Arrays.setAll(order, i -> i);
+    Arrays.sort(order, (a, b) -> Double.compare(values[b].norm(), values[a].norm()));
+    int start = 0;
+    for (int i = 1; i <= order.length; i++) {
+      if (i == order.length || values[order[i - 1]].norm()
+          - values[order[i]].norm() > EIGENVALUE_CLUSTER * values[order[start]].norm()) {
+        Arrays.sort(order, start, i, Comparator.comparingDouble(k -> values[k].getImaginary()));
+        start = i;
+      }
+    }
+    return Arrays.stream(order).mapToInt(Integer::intValue).toArray();
   }
 
   /** The solution of <code>solver</code> is iterated in {@link #inverseIteration}. */
@@ -2699,6 +2760,217 @@ public final class LinearAlgebra {
   }
 
   /**
+   * The rows of the largest matrix whose eigensystem is checked by {@link #checkedEigensystem}: the
+   * calculation with more digits takes up to about a second for this size.
+   */
+  private static final int MAX_CHECKED_EIGENSYSTEM = 20;
+
+  /** Eigenvalues within this distance relative to the size of the matrix may be a repeated one. */
+  private static final double REPEATED_SCATTER = 1.0e-4;
+
+  /**
+   * A unit eigenvector whose distance from the span of the earlier ones is below this size is only
+   * kept, if the matrix has no eigenvector further away.
+   */
+  private static final double CLOSE_EIGENVECTORS = 0.05;
+
+  /** The relative size of a singular value which is zero up to rounding errors. */
+  private static final double ZERO_SINGULAR_VALUE = 1.0e-14;
+
+  /**
+   * The first <code>maxValues</code> (all for a negative number) eigenvalues and eigenvectors of a
+   * real machine matrix, see {@link #checkedEigensystem}.
+   */
+  private static IAST[] machineEigensystem(RealMatrix matrix, int maxValues, EvalEngine engine) {
+    if (matrix.getRowDimension() > MAX_CHECKED_EIGENSYSTEM) {
+      return decomposedEigensystem(matrix, maxValues, engine);
+    }
+    return checkedEigensystem(complexEntries(matrix), maxValues,
+        () -> decomposedEigensystem(matrix, -1, engine), LinearAlgebra::descendingNormOrder);
+  }
+
+  /**
+   * The first <code>maxValues</code> (all for a negative number) eigenvalues and eigenvectors of a
+   * complex machine matrix, see {@link #checkedEigensystem}.
+   */
+  private static IAST[] machineEigensystem(FieldMatrix<Complex> matrix, int maxValues) {
+    if (matrix.getRowDimension() > MAX_CHECKED_EIGENSYSTEM) {
+      return decomposedEigensystem(matrix, maxValues);
+    }
+    return checkedEigensystem(matrix.getData(), maxValues,
+        () -> decomposedEigensystem(matrix, -1), LinearAlgebra::complexEigenvalueOrder);
+  }
+
+  /**
+   * The eigensystem of a machine matrix from <code>decomposition</code>, if its vectors are
+   * accurate and as many as the matrix has. The iterations behind the decomposition may not
+   * converge for a repeated eigenvalue, or give it wrong or too few vectors; then the eigensystem
+   * is computed with more digits.
+   *
+   * @param matrix the entries of the matrix
+   * @param decomposition all the eigenvalues and eigenvectors, or an exception
+   * @param order the order of the eigenvalues
+   */
+  private static IAST[] checkedEigensystem(Complex[][] matrix, int maxValues,
+      Supplier<IAST[]> decomposition, Function<Complex[], int[]> order) {
+    IAST[] system = null;
+    RuntimeException failure = null;
+    try {
+      system = decomposition.get();
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      failure = rex;
+    }
+    if (system == null || !isCompleteEigensystem(matrix, system[0], system[1])) {
+      ApfloatMatrices.MachineEigensystem accurate = ApfloatMatrices.machineEigensystem(matrix);
+      if (accurate != null) {
+        int[] positions = order.apply(accurate.values());
+        system = new IAST[] {complexToList(reordered(accurate.values(), positions), -1),
+            F.mapRange(0, positions.length,
+                i -> Convert.complexValues2List(accurate.vectors()[positions[i]]))};
+      }
+    }
+    if (system == null) {
+      throw failure;
+    }
+    if (maxValues < 0 || maxValues >= system[0].argSize()) {
+      return system;
+    }
+    return new IAST[] {system[0].subList(1, maxValues + 1), system[1].subList(1, maxValues + 1)};
+  }
+
+  /**
+   * Whether the <code>vectors</code> are eigenvectors of the eigenvalues <code>values</code> up to
+   * rounding errors, and as many independent ones as <code>matrix</code> has for each repeated
+   * eigenvalue.
+   */
+  private static boolean isCompleteEigensystem(Complex[][] matrix, IAST values, IAST vectors) {
+    final int n = matrix.length;
+    final double scale = largestEntry(matrix);
+    Complex[] eigenvalues = new Complex[n];
+    Complex[][] eigenvectors = new Complex[n][n];
+    for (int k = 0; k < n; k++) {
+      eigenvalues[k] = values.get(k + 1).evalfc();
+      for (int i = 0; i < n; i++) {
+        eigenvectors[k][i] = vectors.getPart(k + 1, i + 1).evalfc();
+      }
+      if (!(residual(matrix, eigenvalues[k], eigenvectors[k]) <= EIGENVECTOR_RESIDUAL * n * scale)) {
+        return false;
+      }
+    }
+    boolean[] checked = new boolean[n];
+    for (int k = 0; k < n; k++) {
+      if (checked[k]) {
+        continue;
+      }
+      int multiplicity = 0;
+      Complex sum = Complex.ZERO;
+      List<Complex[]> basis = new ArrayList<Complex[]>();
+      for (int i = k; i < n; i++) {
+        if (!checked[i]
+            && eigenvalues[i].subtract(eigenvalues[k]).norm() <= REPEATED_SCATTER * scale) {
+          checked[i] = true;
+          multiplicity++;
+          sum = sum.add(eigenvalues[i]);
+          projectOut(eigenvectors[i], basis);
+          if (norm(eigenvectors[i]) > CLOSE_EIGENVECTORS) {
+            basis.add(normalizeComplexVector(eigenvectors[i]));
+          }
+        }
+      }
+      if (basis.size() < multiplicity
+          && basis.size() < nullity(matrix, sum.divide(multiplicity), scale)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The largest absolute value of the entries of <code>matrix</code>. */
+  private static double largestEntry(Complex[][] matrix) {
+    double largest = 0.0;
+    for (Complex[] row : matrix) {
+      for (Complex entry : row) {
+        largest = Math.max(largest, entry.norm());
+      }
+    }
+    return largest;
+  }
+
+  /** The rounding error of the computed eigenvalues of <code>matrix</code>. */
+  private static double eigenvalueRounding(Complex[][] matrix) {
+    return matrix.length * Math.ulp(largestEntry(matrix));
+  }
+
+  /** The norm of <code>matrix.vector - value*vector</code>. */
+  private static double residual(Complex[][] matrix, Complex value, Complex[] vector) {
+    double norm = 0.0;
+    for (int i = 0; i < vector.length; i++) {
+      Complex sum = value.multiply(vector[i]).negate();
+      for (int j = 0; j < vector.length; j++) {
+        sum = sum.add(matrix[i][j].multiply(vector[j]));
+      }
+      norm = Math.hypot(norm, sum.norm());
+    }
+    return norm;
+  }
+
+  /**
+   * The dimension of the null space of <code>matrix - value*IdentityMatrix(n)</code> up to rounding
+   * errors.
+   *
+   * @param scale the size of the matrix
+   */
+  private static int nullity(Complex[][] matrix, Complex value, double scale) {
+    final int n = matrix.length;
+    // the complex matrix x+I*y as the real one {{x,-y},{y,x}}
+    RealMatrix shifted = MatrixUtils.createRealMatrix(2 * n, 2 * n);
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        Complex entry = i == j ? matrix[i][j].subtract(value) : matrix[i][j];
+        shifted.setEntry(i, j, entry.getReal());
+        shifted.setEntry(n + i, n + j, entry.getReal());
+        shifted.setEntry(n + i, j, entry.getImaginary());
+        shifted.setEntry(i, n + j, -entry.getImaginary());
+      }
+    }
+    int zeros = 0;
+    for (double x : new org.hipparchus.linear.SingularValueDecomposition(shifted)
+        .getSingularValues()) {
+      if (x <= ZERO_SINGULAR_VALUE * n * scale) {
+        zeros++;
+      }
+    }
+    return zeros / 2;
+  }
+
+  /** The Euclidean norm of <code>vector</code>. */
+  private static double norm(Complex[] vector) {
+    double norm = 0.0;
+    for (Complex c : vector) {
+      norm = Math.hypot(norm, c.norm());
+    }
+    return norm;
+  }
+
+  /**
+   * The first <code>maxValues</code> (all for a negative number) eigenvalues and eigenvectors of a
+   * complex machine matrix from the Schur form and inverse iteration, a vector which depends on the
+   * earlier ones of an identical eigenvalue replaced by a zero vector.
+   */
+  private static IAST[] decomposedEigensystem(FieldMatrix<Complex> matrix, int maxValues) {
+    Complex[][] entries = matrix.getData();
+    int[] positions = triangularDiagonalOrder(entries);
+    if (positions != null) {
+      return triangularEigensystem(entries, positions, maxValues, false);
+    }
+    Complex[] values = sortedComplexEigenvalues(matrix);
+    IAST valueList = complexToList(values, maxValues);
+    return new IAST[] {valueList, zeroDependentEigenvectors(valueList,
+        complexEigenvectorList(matrix, values, maxValues), eigenvalueRounding(entries))};
+  }
+
+  /**
    * The first <code>maxValues</code> (all for a negative number) eigenvalues and eigenvectors of a
    * real machine matrix, a vector which depends on the earlier ones of an identical eigenvalue
    * replaced by a zero vector.
@@ -2708,12 +2980,14 @@ public final class LinearAlgebra {
    * non-symmetric decomposition finds that vector, unless it rounds the close eigenvalues to one
    * number; then inverse iteration with the eigenvalues of the complex decomposition does.
    */
-  private static IAST[] machineEigensystem(RealMatrix matrix, int maxValues, EvalEngine engine) {
+  private static IAST[] decomposedEigensystem(RealMatrix matrix, int maxValues,
+      EvalEngine engine) {
     Complex[][] entries = complexEntries(matrix);
     int[] positions = triangularDiagonalOrder(entries);
     if (positions != null) {
       return triangularEigensystem(entries, positions, maxValues, true);
     }
+    final double rounding = eigenvalueRounding(entries);
     Complex[] values = null;
     try {
       ComplexEigenDecomposition ced = orderedEigenDecomposition(matrix);
@@ -2728,7 +3002,7 @@ public final class LinearAlgebra {
         vectors = F.mapRange(0, count,
             j -> S.Normalize.of(engine, Convert.complexVector2List(ced.getEigenvector(j))));
         return new IAST[] {valueList, zeroDependentEigenvectors(valueList,
-            independentEigenvectors(matrix, values, vectors))};
+            independentEigenvectors(matrix, values, vectors), rounding)};
       }
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
@@ -2745,13 +3019,13 @@ public final class LinearAlgebra {
     if (values != null && identicalPairs(ednsValues) > identicalPairs(values)) {
       IAST valueList = complexToList(values, maxValues);
       return new IAST[] {valueList, zeroDependentEigenvectors(valueList,
-          inverseIterationEigenvectors(matrix, values, valueList.argSize()))};
+          inverseIterationEigenvectors(matrix, values, valueList.argSize()), rounding)};
     }
     int[] order = descendingNormOrder(ednsValues);
     IAST valueList = complexToList(reordered(ednsValues, order), maxValues);
     return new IAST[] {valueList, zeroDependentEigenvectors(valueList,
         F.mapRange(0, valueList.argSize(), j -> S.Normalize.of(engine,
-            Convert.complexVector2List(edns.getEigenvector(order[j])))))};
+            Convert.complexVector2List(edns.getEigenvector(order[j])))), rounding)};
   }
 
   /** The smallest singular value of the unit eigenvectors of one eigenvalue which are kept. */
@@ -3107,10 +3381,10 @@ public final class LinearAlgebra {
   private static final double DEPENDENT_EIGENVECTOR = 1.0e-7;
 
   /**
-   * Whether two machine eigenvalues are the same number. Computed eigenvalues which differ, by
-   * however little, keep an eigenvector each: rounding splits a defective eigenvalue into nearly
-   * equal ones, and distinct eigenvalues of a non-normal matrix may be as close. The option
-   * <code>ZeroTest</code> groups such eigenvalues.
+   * Whether two machine eigenvalues are the same number. Eigenvalues which differ keep an
+   * eigenvector each, the ones of an iteration if they differ by more than its rounding error:
+   * rounding splits a defective eigenvalue into nearly equal ones, and distinct eigenvalues of a
+   * non-normal matrix may be as close. The option <code>ZeroTest</code> groups such eigenvalues.
    */
   private static boolean isSameMachineNumber(Complex a, Complex b) {
     return a.getReal() == b.getReal() && a.getImaginary() == b.getImaginary();
@@ -3121,8 +3395,10 @@ public final class LinearAlgebra {
    * vector replaced by a zero vector where it depends on the earlier vectors of the same
    * eigenvalue: a defective eigenvalue has fewer independent eigenvectors than its multiplicity,
    * and the decomposition fills the missing ones with copies of the others.
+   *
+   * @param rounding the rounding error of the eigenvalues, up to which two of them are the same
    */
-  private static IAST zeroDependentEigenvectors(IAST values, IAST vectors) {
+  private static IAST zeroDependentEigenvectors(IAST values, IAST vectors, double rounding) {
     final int count = Math.min(values.argSize(), vectors.argSize());
     Complex[] eigenvalues = new Complex[count];
     Complex[][] components = new Complex[count][];
@@ -3149,14 +3425,10 @@ public final class LinearAlgebra {
       List<Complex[]> basis = new ArrayList<Complex[]>();
       for (int i = 0; i < k; i++) {
         if (!zero[i] && components[i].length == components[k].length
-            && isSameMachineNumber(eigenvalues[i], eigenvalues[k])) {
+            && eigenvalues[i].subtract(eigenvalues[k]).norm() <= rounding) {
           Complex[] u = components[i].clone();
           projectOut(u, basis);
-          double norm = 0.0;
-          for (Complex c : u) {
-            norm = Math.hypot(norm, c.norm());
-          }
-          if (norm > DEPENDENT_EIGENVECTOR) {
+          if (norm(u) > DEPENDENT_EIGENVECTOR) {
             basis.add(normalizeComplexVector(u));
           }
         }
@@ -3165,16 +3437,9 @@ public final class LinearAlgebra {
         continue;
       }
       Complex[] rest = components[k].clone();
-      double length = 0.0;
-      for (Complex c : rest) {
-        length = Math.hypot(length, c.norm());
-      }
+      final double length = norm(rest);
       projectOut(rest, basis);
-      double distance = 0.0;
-      for (Complex c : rest) {
-        distance = Math.hypot(distance, c.norm());
-      }
-      if (distance <= DEPENDENT_EIGENVECTOR * length) {
+      if (norm(rest) <= DEPENDENT_EIGENVECTOR * length) {
         zero[k] = true;
         result.set(k + 1, F.constantArray(F.CD0, components[k].length));
       }
@@ -3187,10 +3452,7 @@ public final class LinearAlgebra {
 
   /** Normalize <code>vector</code> to the Euclidean norm 1 in place. */
   private static Complex[] normalizeComplexVector(Complex[] vector) {
-    double norm = 0.0;
-    for (Complex c : vector) {
-      norm = Math.hypot(norm, c.norm());
-    }
+    final double norm = norm(vector);
     for (int i = 0; i < vector.length; i++) {
       vector[i] = vector[i].divide(norm);
     }
@@ -3237,17 +3499,6 @@ public final class LinearAlgebra {
     return vector;
   }
 
-  /** The norm of <code>matrix.vector - value*vector</code>. */
-  private static double eigenResidual(FieldMatrix<Complex> matrix, Complex value,
-      Complex[] vector) {
-    Complex[] image = matrix.operate(vector);
-    double norm = 0.0;
-    for (int i = 0; i < vector.length; i++) {
-      norm = Math.hypot(norm, image[i].subtract(value.multiply(vector[i])).norm());
-    }
-    return norm;
-  }
-
   /**
    * The eigenvectors of a complex machine matrix for the given eigenvalues. The vectors of a
    * repeated eigenvalue are orthogonal to each other, if the eigenvalue isn't defective. Each
@@ -3279,7 +3530,7 @@ public final class LinearAlgebra {
           new FieldLUDecomposition<Complex>(shifted, c -> F.isZero(c), true).getSolver();
       Complex[] vector = inverseIteration(solver, n, k, cluster);
       if (!cluster.isEmpty()
-          && eigenResidual(matrix, values[k], vector) > EIGENVALUE_CLUSTER * scale) {
+          && residual(matrix.getData(), values[k], vector) > EIGENVALUE_CLUSTER * scale) {
         // a defective eigenvalue has too few independent eigenvectors
         vector = inverseIteration(solver, n, k, new ArrayList<Complex[]>());
       }
@@ -3374,15 +3625,8 @@ public final class LinearAlgebra {
       if (F.isNotPresent(maxValues)) {
         return F.NIL;
       }
-      Complex[][] entries = matrix.getData();
-      int[] positions = triangularDiagonalOrder(entries);
-      if (positions != null) {
-        IAST[] system = triangularEigensystem(entries, positions, maxValues, false);
-        return F.List(system[0], system[1]);
-      }
-      Complex[] values = sortedComplexEigenvalues(matrix);
-      return F.List(complexToList(values, maxValues),
-          complexEigenvectorList(matrix, values, maxValues));
+      IAST[] system = machineEigensystem(matrix, maxValues);
+      return F.List(system[0], system[1]);
     }
 
     @Override
@@ -3593,11 +3837,6 @@ public final class LinearAlgebra {
           return Errors.printMessage(ast.topHead(), e, engine);
         }
       }
-      IAST symmetric = ApfloatMatrices.symmetricEigenvalues(ast.arg1());
-      if (symmetric.isPresent()) {
-        // a real symmetric matrix of arbitrary-precision numbers keeps their precision
-        return numberOfEigenvalues.isPresent() ? takeEigenvalues(symmetric, maxValues) : symmetric;
-      }
       // switch to numeric calculation
       IExpr eigenValues = numericEval(ast, engine);
       if (eigenValues.isList()) {
@@ -3611,9 +3850,12 @@ public final class LinearAlgebra {
 
     @Override
     public IExpr matrixComplexEval(FieldMatrix<Complex> matrix, IAST ast) {
+      if (matrix.getRowDimension() <= MAX_CHECKED_EIGENSYSTEM) {
+        return machineEigensystem(matrix, -1)[0];
+      }
       Complex[][] entries = matrix.getData();
       int[] positions = triangularDiagonalOrder(entries);
-      if (positions != null && !isHermitian(matrix)) {
+      if (positions != null) {
         return triangularEigensystem(entries, positions, -1, false)[0];
       }
       Complex[] complexEigenvalues = sortedComplexEigenvalues(matrix);
@@ -3654,6 +3896,10 @@ public final class LinearAlgebra {
       int maxValues = eigenvalueCount(ast, engine);
       if (F.isNotPresent(maxValues)) {
         return F.NIL;
+      }
+      if (matrix.getRowDimension() <= MAX_CHECKED_EIGENSYSTEM) {
+        // the same values as the ones of the eigenvectors
+        return machineEigensystem(matrix, maxValues, engine)[0];
       }
       Complex[][] entries = complexEntries(matrix);
       int[] positions = triangularDiagonalOrder(entries);
@@ -3928,12 +4174,7 @@ public final class LinearAlgebra {
       if (F.isNotPresent(maxValues)) {
         return F.NIL;
       }
-      Complex[][] entries = matrix.getData();
-      int[] positions = triangularDiagonalOrder(entries);
-      if (positions != null) {
-        return triangularEigensystem(entries, positions, maxValues, false)[1];
-      }
-      return complexEigenvectorList(matrix, sortedComplexEigenvalues(matrix), maxValues);
+      return machineEigensystem(matrix, maxValues)[1];
     }
 
     @Override
@@ -4204,6 +4445,13 @@ public final class LinearAlgebra {
     private FieldMatrix<IExpr> nullSpaceCache;
     private int matrixRankCache;
 
+    /**
+     * The columns of the pivots which the row reduction has used, row after row, or
+     * <code>null</code> if they are read from the reduced matrix. Rounding leaves entries in the
+     * reduced inexact matrix, which look like pivots.
+     */
+    private List<Integer> pivotColumns;
+
     /** Number of rows. */
     private final int numRows;
 
@@ -4383,6 +4631,9 @@ public final class LinearAlgebra {
       if (rowReducedMatrix.getRowDimension() == 0 || rowReducedMatrix.getColumnDimension() == 0) {
         return 0;
       }
+      if (matrixRankCache < 0 && pivotColumns != null) {
+        matrixRankCache = pivotColumns.size();
+      }
       if (matrixRankCache < 0) {
         matrixRankCache = 0;
         int rows = rowReducedMatrix.getRowDimension() - 1;
@@ -4430,6 +4681,10 @@ public final class LinearAlgebra {
       int[] pivotCol = new int[rank];
       java.util.Arrays.fill(pivotCol, -1);
       for (int i = 0; i < rank; i++) {
+        if (pivotColumns != null) {
+          pivotCol[i] = pivotColumns.get(i);
+          continue;
+        }
         for (int k = 0; k < numCols; k++) {
           if (!isZero(rowReducedMatrix.getEntry(i, k))) {
             pivotCol[i] = k;
@@ -4589,6 +4844,7 @@ public final class LinearAlgebra {
       // number of rows and columns in matrix
       int numRows = rowReducedMatrix.getRowDimension();
       int numColumns = rowReducedMatrix.getColumnDimension();
+      final List<Integer> pivots = isInexactMatrix() ? new ArrayList<Integer>() : null;
 
       for (int k = 0; k < numRows; k++) {
         if (numColumns <= pivotRow) {
@@ -4607,6 +4863,14 @@ public final class LinearAlgebra {
           }
         }
 
+        if (pivots != null) {
+          final RowColIndex pivot = findPivot(new RowColIndex(k, pivotRow));
+          if (pivot == null) {
+            break;
+          }
+          i = pivot.row;
+          pivots.add(pivotRow);
+        }
         rowSwap(i, k);
 
         if (!isZero(rowReducedMatrix.getEntry(k, pivotRow))) {
@@ -4622,10 +4886,26 @@ public final class LinearAlgebra {
         }
         pivotRow++;
       }
+      pivotColumns = pivots;
 
       EvalEngine.get().addTraceStep(() -> Convert.matrix2List(originalMatrix),
           () -> Convert.matrix2List(rowReducedMatrix),
           F.list(S.RowReduce, F.$str("ReducedRowEchelonForm")));
+    }
+
+    /** Whether all the entries are numbers, at least one of them an inexact one. */
+    private boolean isInexactMatrix() {
+      boolean inexact = false;
+      for (int i = 0; i < numRows; i++) {
+        for (int j = 0; j < numCols; j++) {
+          final IExpr entry = originalMatrix.getEntry(i, j);
+          if (!entry.isNumber()) {
+            return false;
+          }
+          inexact |= entry.isInexactNumber();
+        }
+      }
+      return inexact;
     }
 
     /**
@@ -4657,7 +4937,11 @@ public final class LinearAlgebra {
         for (int i = 0; i < numRows; i++) {
           if (i != row) {
             final RowColIndex other = new RowColIndex(i, col);
-            multiplyAdd(other, top, getCoordinate(other).negate().divide(getCoordinate(top)));
+            // the pivot is one, up to rounding - or an inexact zero if its last digits were lost
+            final IExpr unit = getCoordinate(top);
+            final IExpr factor = getCoordinate(other).negate();
+            multiplyAdd(other, top,
+                unit.isInexactNumber() && unit.isZero() ? factor : factor.divide(unit));
             // a rounding error left here would grow with the scale factor of a small pivot, and
             // look like the first entry of the row
             final IExpr eliminated = getCoordinate(other);
@@ -7101,8 +7385,10 @@ public final class LinearAlgebra {
         }
         IAST qu = F.CEmptyList;
         while (qu.isEmpty()) {
+          engine.checkTimeLimit();
           ((IASTAppendable) mnm).append(engine.evaluate(F.Flatten(F.MatrixPower(matrix, F.ZZ(n)))));
-          qu = (IAST) S.NullSpace.of(engine, F.Transpose(mnm));
+          // the powers of the matrix may have very different sizes
+          qu = (IAST) pivotNullSpace(F.Transpose(mnm), engine);
           n++;
         }
         return LinearAlgebraUtil.dotTogether(engine, qu.arg1(),
@@ -7233,17 +7519,12 @@ public final class LinearAlgebra {
 
     /**
      * Test if the square matrix of dimension <code>n</code> is singular: a matrix of numbers by its
-     * rank, which is decided relative to the size of the entries, so that
-     * <code>{{1.*^-10,0},{0,1.*^-10}}</code> is regular. The rank of a symbolic matrix is tried
-     * within a short time only.
+     * number of pivots, so that <code>{{1.*^10,0},{0,1.*^-10}}</code> is regular. The rank of a
+     * symbolic matrix is tried within a short time only.
      */
     private static boolean isSingular(final IExpr matrix, final int n, EvalEngine engine) {
-      final IExpr rank = matrix.isNumericFunction(true) ? engine.evaluate(F.MatrixRank(matrix))
-          : TimeLimits.evaluateOrNil(F.MatrixRank(matrix), SINGULAR_MILLIS);
-      if (!rank.isInteger()) {
-        return false;
-      }
-      final int r = rank.toIntDefault();
+      final int r = matrix.isNumericFunction(true) ? pivotRank(matrix, engine)
+          : TimeLimits.evaluateOrNil(F.MatrixRank(matrix), SINGULAR_MILLIS).toIntDefault();
       return r >= 0 && r < n;
     }
 
@@ -7430,6 +7711,86 @@ public final class LinearAlgebra {
       return rank != null && rank.equalsInt(size);
     }
 
+    /**
+     * The rank of a matrix with inexact numbers: the number of its singular values which aren't zero
+     * and not smaller than <code>tolerance</code> times the largest one. An exact matrix has an
+     * exact rank, which no tolerance changes.
+     *
+     * @param tolerance the option <code>Tolerance</code>, by default the one of the precision of the
+     *        numbers
+     * @return <code>-1</code> if the matrix is exact or has entries which aren't finite numbers
+     */
+    private static int numericRank(IAST matrix, IExpr tolerance, EvalEngine engine) {
+      double limit = -1.0;
+      if (tolerance != S.Automatic) {
+        final IExpr value = engine.evaluate(F.N(tolerance));
+        if (!value.isReal() || value.isNegative()) {
+          return -1;
+        }
+        limit = value.evalf();
+      }
+      final IAST precise = ApfloatMatrices.singularValues(matrix, false);
+      if (precise.isPresent()) {
+        final IExpr cut = limit >= 0.0 ? F.num(limit)
+            : singularValueCut(ApfloatMatrices.precision(matrix));
+        final IExpr smallest = engine.evaluate(F.Times(precise.arg1(), cut));
+        return precise.count(s -> !s.isZero() && engine.evalTrue(F.GreaterEqual(s, smallest)));
+      }
+      final double[][] numbers = machineNumbers(matrix, engine);
+      if (numbers == null) {
+        return -1;
+      }
+      final double[] values = new org.hipparchus.linear.SingularValueDecomposition(
+          MatrixUtils.createRealMatrix(numbers)).getSingularValues();
+      final double cut = (limit >= 0.0 ? limit : MACHINE_RANK_TOLERANCE) * values[0];
+      int rank = 0;
+      while (rank < values.length && values[rank] > 0.0 && values[rank] >= cut) {
+        rank++;
+      }
+      // a complex matrix has every singular value twice in the real one
+      return numbers.length == matrix.argSize() ? rank : (rank + 1) / 2;
+    }
+
+    /**
+     * The entries of a matrix with a machine number, divided by the largest one, so that no square
+     * overflows. A complex matrix <code>B+I*C</code> is <code>{{B,-C},{C,B}}</code>.
+     *
+     * @return <code>null</code> if the matrix has no machine number, or an entry isn't a finite
+     *         number
+     */
+    private static double[][] machineNumbers(IAST matrix, EvalEngine engine) {
+      if (!matrix.exists(row -> ((IAST) row).exists(x -> x.isMachineNumber()))) {
+        return null;
+      }
+      final IExpr numbers = matrix.forAll(row -> ((IAST) row).forAll(IExpr::isNumber)) ? matrix
+          : engine.evalN(matrix);
+      if (!numbers.isList()
+          || !((IAST) numbers).forAll(row -> row.isList() && ((IAST) row).forAll(IExpr::isNumber))) {
+        return null;
+      }
+      final double[][] result = SingularValueList.realEmbedding((IAST) numbers);
+      if (result == null) {
+        return null;
+      }
+      final int rows = matrix.argSize();
+      final int columns = matrix.arg1().argSize();
+      double largest = 0.0;
+      boolean real = true;
+      for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < 2 * columns; j++) {
+          largest = Math.max(largest, Math.abs(result[i][j]));
+          real &= j < columns || result[i][j] == 0.0;
+        }
+      }
+      final double[][] scaled = new double[real ? rows : 2 * rows][real ? columns : 2 * columns];
+      for (int i = 0; i < scaled.length; i++) {
+        for (int j = 0; j < scaled[i].length; j++) {
+          scaled[i][j] = largest == 0.0 ? 0.0 : result[i][j] / largest;
+        }
+      }
+      return scaled;
+    }
+
     /** Sums, products and integer powers of rational numbers and variables. */
     private static boolean isRationalFunction(IExpr expr) {
       if (expr.isPlus() || expr.isTimes()) {
@@ -7460,9 +7821,27 @@ public final class LinearAlgebra {
             }
             return F.ZZ(pivotColumns.length);
           }
+          if (!normal.isFree(S.Indeterminate, false)) {
+            // Input matrix contains an indeterminate entry.
+            return Errors.printMessage(S.MatrixRank, "mindet", F.CEmptyList, engine);
+          }
+          if (options[1] != S.Automatic) {
+            final IExpr tolerance = engine.evaluate(F.N(options[1]));
+            if (!tolerance.isReal() || tolerance.isNegative()) {
+              // The value of the option `1` is not a non-negative real number or Automatic.
+              return Errors.printMessage(S.MatrixRank, "tol",
+                  F.list(F.Rule(S.Tolerance, options[1])), engine);
+            }
+          }
           if (options[0] == S.Automatic && options[1] == S.Automatic
               && hasFullRankAtPoint(normal, engine)) {
             return F.ZZ(Math.min(normal.argSize(), ((IAST) normal.arg1()).argSize()));
+          }
+          if (options[0] == S.Automatic) {
+            final int numericRank = numericRank(normal, options[1], engine);
+            if (numericRank >= 0) {
+              return F.ZZ(numericRank);
+            }
           }
           // the zero test depends on the numbers of the evaluated matrix
           Predicate<IExpr> zeroChecker =
@@ -8303,6 +8682,23 @@ public final class LinearAlgebra {
       }
     }
 
+    /** The basis vectors which the row reduction of <code>arg1</code> has found, or none. */
+    private static IExpr toVectors(IExpr arg1, FieldMatrix<IExpr> nullspace, EvalEngine engine) {
+      if (nullspace == null) {
+        return F.CEmptyList;
+      }
+      IASTMutable nullspaceVectors = Convert.matrix2List(nullspace);
+      if (arg1.isFree(NullSpace::isFractionalNumber, false)) {
+        // a matrix with fractions keeps the free variable 1: {{1/2,1/3}} gives {{-2/3,1}}
+        pullOutDenominators(nullspaceVectors, engine);
+      }
+
+      // the vectors come from the raw field operations of the row reduction, which leave
+      // unrationalized denominators, so normalize the entries. The rows are already ordered by
+      // descending free variable; sorting them by value here would destroy that order
+      return Convert.simplifyMatrixEntries(nullspaceVectors, engine);
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
         final EvalEngine engine, IAST originalAST) {
@@ -8331,23 +8727,27 @@ public final class LinearAlgebra {
         if (dims != null) {
           matrix = Convert.list2Matrix(ast.arg1());
           if (matrix != null) {
-            FieldMatrix<IExpr> nullspace = nullSpace(matrix, zeroChecker);
-            if (nullspace == null) {
-              return F.CEmptyList;
+            FieldMatrix<IExpr> nullspace = null;
+            RuntimeException failure = null;
+            try {
+              nullspace = nullSpace(matrix, zeroChecker);
+            } catch (final MathRuntimeException | IndexOutOfBoundsException e) {
+              // the pivots of an ill-conditioned matrix don't fit together
+              failure = e;
             }
-            IASTMutable nullspaceVectors = Convert.matrix2List(nullspace);
-            if (ast.arg1().isFree(NullSpace::isFractionalNumber, false)) {
-              // a matrix with fractions keeps the free variable 1: {{1/2,1/3}} gives {{-2/3,1}}
-              pullOutDenominators(nullspaceVectors, engine);
+            if (zeroTest == S.Automatic) {
+              final int found =
+                  failure != null ? -1 : nullspace == null ? 0 : nullspace.getRowDimension();
+              final IAST singularVectors = nullSingularVectors((IAST) ast.arg1().normal(false),
+                  tolerance, found, engine);
+              if (singularVectors.isPresent()) {
+                return singularVectors;
+              }
             }
-
-            // the vectors come from the raw field operations of the row reduction, which leave
-            // unrationalized denominators, so normalize the entries
-            IExpr simplified = Convert.simplifyMatrixEntries(nullspaceVectors, engine);
-
-            // the rows are already ordered by descending free variable; sorting them by value here
-            // would destroy that order
-            return simplified;
+            if (failure != null) {
+              throw failure;
+            }
+            return toVectors(ast.arg1(), nullspace, engine);
           }
         }
       } catch (final MathRuntimeException | ClassCastException | IndexOutOfBoundsException e) {
@@ -8358,6 +8758,137 @@ public final class LinearAlgebra {
       }
 
       return F.NIL;
+    }
+
+    /**
+     * The right singular vectors of a matrix of inexact numbers for the singular values which don't
+     * count in {@link S#MatrixRank}. The pivots of an ill-conditioned matrix like
+     * <code>N(HilbertMatrix(12))</code> aren't small enough to show them.
+     *
+     * @param found the number of vectors which the row reduction has found, <code>-1</code> if it
+     *        has failed
+     * @return {@link F#NIL} if the vectors of the row reduction are to be used
+     */
+    private static @AllowNIL IAST nullSingularVectors(IAST matrix, IExpr tolerance, int found,
+        EvalEngine engine) {
+      final int rank = MatrixRank.numericRank(matrix, tolerance, engine);
+      if (rank < 0) {
+        return F.NIL;
+      }
+      final int columns = matrix.arg1().argSize();
+      final int count = columns - rank;
+      final boolean precise = ApfloatMatrices.precision(matrix) >= 0;
+      // a pivot which has lost all of its digits counts as zero in the row reduction
+      final boolean tooMany = found > count && precise && tolerance == S.Automatic;
+      if (count <= found && !tooMany) {
+        return F.NIL;
+      }
+      if (count == 0) {
+        return F.CEmptyList;
+      }
+      if (precise) {
+        return preciseSingularVectors(matrix, rank, engine);
+      }
+      final double[][] numbers = MatrixRank.machineNumbers(matrix, engine);
+      if (numbers == null) {
+        return F.NIL;
+      }
+      // a zero row for every missing one, so that there are as many vectors as columns
+      final int size = numbers[0].length;
+      final double[][] square = new double[Math.max(numbers.length, size)][size];
+      System.arraycopy(numbers, 0, square, 0, numbers.length);
+      final RealMatrix v = new org.hipparchus.linear.SingularValueDecomposition(
+          MatrixUtils.createRealMatrix(square)).getV();
+      if (size != columns) {
+        return complexSingularVectors(v, rank, columns);
+      }
+      return F.mapRange(rank, columns, i -> {
+        final double[] vector = v.getColumn(i);
+        int last = columns - 1;
+        while (last > 0 && Math.abs(vector[last]) < MACHINE_RANK_TOLERANCE) {
+          last--;
+        }
+        final double sign = vector[last] < 0.0 ? -1.0 : 1.0;
+        return F.mapRange(0, columns, j -> F.num(vector[j] == 0.0 ? 0.0 : sign * vector[j]));
+      });
+    }
+
+    /** The last right singular vectors of a matrix with more than machine precision. */
+    private static @AllowNIL IAST preciseSingularVectors(IAST matrix, int rank, EvalEngine engine) {
+      final IAST usv = ApfloatMatrices.singularValueDecomposition(matrix);
+      if (usv.isNIL()) {
+        return F.NIL;
+      }
+      final IAST v = (IAST) engine.evaluate(F.Transpose(usv.arg3()));
+      if (v.argSize() != matrix.arg1().argSize()) {
+        return F.NIL;
+      }
+      return F.mapRange(rank + 1, v.size(), i -> {
+        final IAST vector = (IAST) v.get(i);
+        final double cut = MACHINE_RANK_TOLERANCE;
+        int last = vector.argSize();
+        while (last > 1 && Math.abs(vector.get(last).evalf()) < cut) {
+          last--;
+        }
+        return vector.get(last).isNegative() ? engine.evaluate(F.Negate(vector)) : vector;
+      });
+    }
+
+    /**
+     * Orthonormal complex vectors from the singular vectors <code>(u,w)</code> of the real matrix
+     * <code>{{B,-C},{C,B}}</code>. Each vector <code>u+I*w</code> appears there twice, also as a
+     * multiple by <code>I</code>.
+     */
+    private static IAST complexSingularVectors(RealMatrix v, int rank, int columns) {
+      final int count = columns - rank;
+      final List<Complex[]> candidates = new ArrayList<Complex[]>();
+      for (int i = 2 * rank; i < 2 * columns; i++) {
+        final Complex[] vector = new Complex[columns];
+        for (int j = 0; j < columns; j++) {
+          vector[j] = new Complex(v.getEntry(j, i), v.getEntry(j + columns, i));
+        }
+        candidates.add(vector);
+      }
+      return F.mapRange(0, count, n -> {
+        Complex[] longest = candidates.get(0);
+        for (Complex[] candidate : candidates) {
+          if (squaredNorm(candidate) > squaredNorm(longest)) {
+            longest = candidate;
+          }
+        }
+        int last = columns - 1;
+        while (last > 0 && longest[last].norm() < MACHINE_RANK_TOLERANCE) {
+          last--;
+        }
+        // the last entry is positive
+        final Complex factor = longest[last].conjugate()
+            .divide(longest[last].norm() * Math.sqrt(squaredNorm(longest)));
+        final Complex[] unit = new Complex[columns];
+        for (int j = 0; j < columns; j++) {
+          unit[j] = longest[j].multiply(factor);
+        }
+        for (Complex[] candidate : candidates) {
+          Complex product = Complex.ZERO;
+          for (int j = 0; j < columns; j++) {
+            product = product.add(unit[j].conjugate().multiply(candidate[j]));
+          }
+          for (int j = 0; j < columns; j++) {
+            candidate[j] = candidate[j].subtract(product.multiply(unit[j]));
+          }
+        }
+        final int positive = last;
+        return F.mapRange(0, columns, j -> j == positive || unit[j].getImaginary() == 0.0
+            ? F.num(unit[j].getReal() == 0.0 ? 0.0 : unit[j].getReal())
+            : F.complexNum(unit[j]));
+      });
+    }
+
+    private static double squaredNorm(Complex[] vector) {
+      double sum = 0.0;
+      for (Complex x : vector) {
+        sum += x.getReal() * x.getReal() + x.getImaginary() * x.getImaginary();
+      }
+      return sum;
     }
 
     /**
@@ -8917,8 +9448,8 @@ public final class LinearAlgebra {
    * </pre>
    */
   /**
-   * A singular value of a machine matrix which is not larger than this multiple of the largest one
-   * is zero: it is below what the rounding of the entries resolves (100 times the machine epsilon).
+   * A singular value of a machine matrix which is smaller than this multiple of the largest one is
+   * zero: it is below what the rounding of the entries resolves (100 times the machine epsilon).
    */
   private static final double MACHINE_RANK_TOLERANCE = 100.0 * Math.ulp(1.0);
 
@@ -8928,10 +9459,19 @@ public final class LinearAlgebra {
    */
   private static double[] machineSingularValues(
       org.hipparchus.linear.SingularValueDecomposition svd) {
+    return singularValuesAbove(svd, MACHINE_RANK_TOLERANCE);
+  }
+
+  /**
+   * The singular values, in decreasing order, which are larger than <code>tolerance</code> times
+   * the largest one.
+   */
+  private static double[] singularValuesAbove(
+      org.hipparchus.linear.SingularValueDecomposition svd, double tolerance) {
     double[] values = svd.getSingularValues();
     int rank = 0;
-    final double cutoff = values.length > 0 ? MACHINE_RANK_TOLERANCE * values[0] : 0.0;
-    while (rank < values.length && values[rank] > cutoff) {
+    final double cutoff = values.length > 0 ? tolerance * values[0] : 0.0;
+    while (rank < values.length && values[rank] > 0.0 && values[rank] >= cutoff) {
       rank++;
     }
     return Arrays.copyOf(values, rank);
@@ -8946,9 +9486,17 @@ public final class LinearAlgebra {
    * @return the <code>n x m</code> pseudo-inverse
    */
   public static RealMatrix machinePseudoInverse(RealMatrix matrix) {
+    return machinePseudoInverse(matrix, MACHINE_RANK_TOLERANCE);
+  }
+
+  /**
+   * The Moore-Penrose inverse without the singular values which are not larger than
+   * <code>tolerance</code> times the largest one.
+   */
+  private static RealMatrix machinePseudoInverse(RealMatrix matrix, double tolerance) {
     final org.hipparchus.linear.SingularValueDecomposition svd =
         new org.hipparchus.linear.SingularValueDecomposition(matrix);
-    final double[] values = machineSingularValues(svd);
+    final double[] values = singularValuesAbove(svd, tolerance);
     final RealMatrix u = svd.getU();
     final RealMatrix v = svd.getV();
     final int rows = matrix.getColumnDimension();
@@ -8984,10 +9532,36 @@ public final class LinearAlgebra {
       if (arg1.isMatrix() != null) {
         FieldMatrix<IExpr> matrix = Convert.list2Matrix(arg1);
         if (matrix != null && isInexactMatrix(matrix)) {
-          return numericEval(ast, engine);
+          return numericEval(originalAST, engine);
         }
       }
       return super.evaluate(ast, argSize, options, engine, originalAST);
+    }
+
+    /**
+     * The value of the option <code>Tolerance</code> is relative to the largest singular value:
+     * the smaller ones count as zero.
+     */
+    @Override
+    public @AllowNIL IExpr numericEval(final IAST ast, final EvalEngine engine) {
+      if (ast.argSize() > 1 && !engine.isArbitraryMode()) {
+        final IExpr[] options = new IExpr[2];
+        determineOptions(options, ast, ast.argSize(), expectedArgSize(ast),
+            new IBuiltInSymbol[] {S.ZeroTest, S.Tolerance}, engine);
+        final double tolerance = options[1] == S.Automatic || options[1] == null ? Double.NaN
+            : options[1].toDoubleDefault(Double.NaN);
+        if (tolerance > 0.0 && checkMatrixDimensions(ast.arg1()) != null) {
+          final RealMatrix matrix = ast.arg1().toRealMatrix();
+          if (matrix != null) {
+            return Convert.realMatrix2List(machinePseudoInverse(matrix, tolerance));
+          }
+          final FieldMatrix<Complex> complexMatrix = Convert.list2ComplexMatrix(ast.arg1());
+          if (complexMatrix != null) {
+            return Convert.complexMatrix2List(complexPseudoInverse(complexMatrix, tolerance));
+          }
+        }
+      }
+      return super.numericEval(ast, engine);
     }
 
     @Override
@@ -9002,6 +9576,11 @@ public final class LinearAlgebra {
 
     @Override
     public FieldMatrix<Complex> complexMatrixEval(FieldMatrix<Complex> matrix) {
+      return complexPseudoInverse(matrix, MACHINE_RANK_TOLERANCE);
+    }
+
+    private static FieldMatrix<Complex> complexPseudoInverse(FieldMatrix<Complex> matrix,
+        double tolerance) {
       // the pseudoinverse of the real matrix {{B,-C},{C,B}} of a matrix B+I*C has the same form
       final int rows = matrix.getRowDimension();
       final int columns = matrix.getColumnDimension();
@@ -9015,7 +9594,7 @@ public final class LinearAlgebra {
           embedding[i + rows][j + columns] = x.getReal();
         }
       }
-      final RealMatrix inverse = machinePseudoInverse(MatrixUtils.createRealMatrix(embedding));
+      final RealMatrix inverse = machinePseudoInverse(MatrixUtils.createRealMatrix(embedding), tolerance);
       final FieldMatrix<Complex> result = MatrixUtils.createFieldMatrix(matrix.getField(), columns, rows);
       for (int i = 0; i < columns; i++) {
         for (int j = 0; j < rows; j++) {
@@ -9942,7 +10521,7 @@ public final class LinearAlgebra {
 
         // Fill missing U rows using the NullSpace of A^T
         if (!missingUIndices.isEmpty()) {
-          IExpr nullSpace = engine.evaluate(F.NullSpace(F.ConjugateTranspose(matrix)));
+          IExpr nullSpace = pivotNullSpace(F.ConjugateTranspose(matrix), engine);
           if (nullSpace.isList()) {
             IAST ns = (IAST) engine.evaluate(F.Orthogonalize(nullSpace));
             int nsIdx = 1;
@@ -10114,8 +10693,9 @@ public final class LinearAlgebra {
           final IExpr largest = precise.arg1();
           final long digits = ApfloatMatrices.precision(m);
           final IExpr limit =
-              engine.evaluate(F.Times(largest, F.Power(F.C10, F.ZZ(-Math.max(1L, digits - 5L)))));
-          IAST values = precise.filter(x -> engine.evaluate(F.Greater(x, limit)).isTrue())[0];
+              engine.evaluate(F.Times(largest, singularValueCut(digits)));
+          IAST values = precise
+              .filter(x -> !x.isZero() && engine.evaluate(F.GreaterEqual(x, limit)).isTrue())[0];
           values = dropSmallValues(values, tolerance, engine);
           return ast.isAST2() ? takeValues(ast, values, Math.min(dim[0], dim[1]), F.CD0, engine)
               : values;
@@ -11315,20 +11895,24 @@ public final class LinearAlgebra {
     if (dim == null || dim[0] != dim[1] || dim[0] == 0 || !arg1.isList()) {
       return F.NIL;
     }
-    boolean inexact = false;
+    IExpr zero = F.C0;
     for (IExpr row : (IAST) arg1) {
       for (IExpr entry : (IAST) row) {
         if (!entry.isNumber() || !entry.isZero()) {
           return F.NIL;
         }
-        inexact |= entry.isInexactNumber();
+        if (entry.isInexactNumber() && !zero.isMachineNumber()) {
+          zero = entry.isMachineNumber() ? F.CD0 : ((INumber) entry).re();
+        }
       }
     }
     final int n = dim[0];
-    final IExpr zero = inexact ? F.CD0 : F.C0;
-    final IExpr one = inexact ? F.CD1 : F.C1;
+    final IExpr zeroElement = zero;
+    final IExpr one = zero.isMachineNumber() ? F.CD1
+        : zero.isExactNumber() ? F.C1
+            : F.num(new Apfloat(1, EvalEngine.get().getNumericPrecision()));
     IAST values = F.constantArray(zero, n);
-    IAST vectors = F.mapRange(0, n, i -> F.mapRange(0, n, j -> j == n - 1 - i ? one : zero));
+    IAST vectors = F.mapRange(0, n, i -> F.mapRange(0, n, j -> j == n - 1 - i ? one : zeroElement));
     return F.list(values, vectors);
   }
 
@@ -12219,6 +12803,59 @@ public final class LinearAlgebra {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The smallest singular value which counts for numbers with <code>precision</code> digits,
+   * relative to the largest one.
+   */
+  private static IExpr singularValueCut(long precision) {
+    return F.Power(F.C10, F.ZZ(-precision));
+  }
+
+  /**
+   * The null space which the pivots of a matrix show, for the matrices of {@link #pivotRank}.
+   *
+   * @return the basis vectors, or the unevaluated call of {@link S#NullSpace}
+   */
+  public static IExpr pivotNullSpace(IExpr matrix, EvalEngine engine) {
+    final IExpr rows = engine.evaluate(matrix);
+    if (rows.isMatrix() == null || rows.isFree(x -> x.isInexactNumber(), false)) {
+      return engine.evaluate(F.NullSpace(rows));
+    }
+    final boolean togetherMode = engine.isTogetherMode();
+    try {
+      engine.setTogetherMode(true);
+      final FieldMatrix<IExpr> fieldMatrix = Convert.list2Matrix(rows);
+      return fieldMatrix == null ? F.NullSpace(rows)
+          : NullSpace.toVectors(rows, nullSpace(fieldMatrix), engine);
+    } catch (final MathRuntimeException | ClassCastException | IndexOutOfBoundsException e) {
+      return F.NullSpace(rows);
+    } finally {
+      engine.setTogetherMode(togetherMode);
+    }
+  }
+
+  /**
+   * The number of pivots of a matrix. For inexact numbers this is the count of independent rows even
+   * if their sizes differ much, as in <code>{{1.*^10,0},{0,1.*^-10}}</code>, while the rank
+   * {@link S#MatrixRank} leaves out what is small compared with the largest singular value.
+   *
+   * @return a negative value if the rank isn't known
+   */
+  public static int pivotRank(IExpr matrix, EvalEngine engine) {
+    final IExpr rows = engine.evaluate(matrix);
+    if (rows.isMatrix() == null || rows.isFree(x -> x.isInexactNumber(), false)) {
+      return engine.evaluate(F.MatrixRank(rows)).toIntDefault();
+    }
+    final IAST normal = (IAST) rows.normal(false);
+    try {
+      final IInteger rank = matrixRank(normal, AbstractFunctionOptionEvaluator.buildZeroChecker(
+          F.MatrixRank(normal), new IExpr[] {S.Automatic, S.Automatic}, engine));
+      return rank == null ? -1 : rank.toIntDefault();
+    } catch (final ClassCastException | IndexOutOfBoundsException e) {
+      return -1;
+    }
   }
 
   public static IInteger matrixRank(FieldMatrix<IExpr> matrix) {

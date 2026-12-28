@@ -51,7 +51,8 @@ public class InverseFunction extends AbstractFunctionEvaluator {
       if (xFunction.isAST()) {
         IAST[] arr = InverseFunction.eliminateSlotInverseFunction(xFunction, dummy, engine);
         if (arr != null) {
-          return F.Function(F.subst(arr[1].second(), dummy, F.Slot1));
+          final IExpr inverse = principalBranch(arr[1].second(), xFunction, engine);
+          return F.Function(F.subst(inverse, dummy, F.Slot1));
         }
       }
     } else if (arg1.isBuiltInSymbol()) {
@@ -291,6 +292,23 @@ public class InverseFunction extends AbstractFunctionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The member with the constant <code>0</code> of a family of inverse values: <code>Log(y)</code>
+   * for <code>ConditionalExpression(2*I*Pi*C(1)+Log(y), C(1)∈Integers)</code>. An inverse
+   * function has one value.
+   */
+  private static IExpr principalBranch(IExpr inverse, IExpr function, EvalEngine engine) {
+    if (!inverse.isAST(S.ConditionalExpression, 3) || !function.isFree(S.C, true)) {
+      return inverse;
+    }
+    final IExpr condition = inverse.second();
+    if (!condition.isAST(S.Element, 3) || !condition.first().isAST(S.C, 2)
+        || condition.second() != S.Integers) {
+      return inverse;
+    }
+    return engine.evaluate(F.subst(inverse.first(), condition.first(), F.C0));
   }
 
   @Override

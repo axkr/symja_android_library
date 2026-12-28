@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.function.IntPredicate;
 import java.util.stream.DoubleStream;
 import org.hipparchus.complex.Complex;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
@@ -1388,6 +1389,9 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         sampleLists.add(sampleList);
       }
     }
+    if (!realDomain && !rhsValue.isNumericFunction(true)) {
+      rangeCondition = takenValueCondition(term, rhsValue, engine);
+    }
     Set<IExpr> integerConditions = new LinkedHashSet<IExpr>();
     IASTAppendable orEqualities = F.OrAlloc(branchList.size());
     for (int i = 1; i < branchList.size(); i++) {
@@ -1496,6 +1500,70 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       }
     }
     return engine.evaluate(genericPart);
+  }
+
+  /**
+   * The condition for a <code>value</code> with parameters which the function takes for a complex
+   * argument: a power, <code>Sec</code> or <code>Csc</code> is never <code>0</code>,
+   * <code>Tan</code> is never <code>I</code> or <code>-I</code>, <code>Tanh</code> never
+   * <code>1</code> or <code>-1</code>.
+   */
+  private static IExpr takenValueCondition(PeriodicTerm term, IExpr value, EvalEngine engine) {
+    IExpr nonzero = value;
+    IAST excluded = F.list(F.C0);
+    if (!term.isPower()) {
+      switch (((IBuiltInSymbol) term.head).ordinal()) {
+        case ID.Csc:
+        case ID.Sec:
+        case ID.Csch:
+        case ID.Sech:
+          break;
+        case ID.Tan:
+        case ID.Cot:
+          nonzero = F.Plus(F.C1, F.Sqr(value));
+          excluded = F.list(F.CI, F.CNI);
+          break;
+        case ID.Tanh:
+        case ID.Coth:
+          nonzero = F.Plus(F.CN1, F.Sqr(value));
+          excluded = F.list(F.C1, F.CN1);
+          break;
+        default:
+          return S.True;
+      }
+    }
+    return isNeverForIntegers(value, excluded, engine) ? S.True
+        : engine.evaluate(F.Unequal(nonzero, F.C0));
+  }
+
+  /**
+   * Whether a <code>value</code> which is linear in one constant <code>C(k)</code>, a member of the
+   * family of another unknown like <code>Log(3)+2*I*Pi*C(1)</code>, is none of the
+   * <code>excluded</code> numbers for any integer. A constant of the problem isn't an integer.
+   */
+  private static boolean isNeverForIntegers(IExpr value, IAST excluded, EvalEngine engine) {
+    final Set<IExpr> constants = new LinkedHashSet<IExpr>();
+    value.has(x -> {
+      if (isConstant(x)) {
+        constants.add(x);
+      }
+      return false;
+    }, false);
+    if (constants.size() != 1
+        || !GeneratedConstants.isGenerated(constants.iterator().next())) {
+      return false;
+    }
+    final IExpr[] linear = value.linear(constants.iterator().next());
+    if (linear == null || linear[1].isZero() || !linear[0].isNumericFunction(true)
+        || !linear[1].isNumericFunction(true)) {
+      return false;
+    }
+    return excluded.forAll(x -> {
+      final IExpr k = engine.evalN(F.Divide(F.Subtract(x, linear[0]), linear[1]));
+      final IExpr distance =
+          k.isNumber() ? engine.evalN(F.Abs(F.Subtract(k, F.Round(k)))) : F.NIL;
+      return distance.isReal() && distance.evalf() > Config.SPECIAL_FUNCTIONS_TOLERANCE;
+    });
   }
 
   /**
@@ -3564,7 +3632,8 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       parts.set(0, F.List(engine.evaluate(F.Subtract(last.arg1(), period)), last.arg2(),
           first.arg3(), first.arg4()));
     }
-    IExpr shift = F.Times(period, F.C(1));
+    final IExpr constant = F.C(engine.getConstantCounter());
+    IExpr shift = F.Times(period, constant);
     IASTAppendable or = F.OrAlloc(parts.size());
     for (IAST part : parts) {
       IExpr lower = engine.evaluate(F.Plus(part.arg1(), shift));
@@ -3578,7 +3647,7 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
               : F.Greater(variable, lower),
           part.arg3() == S.LessEqual ? F.LessEqual(variable, upper) : F.Less(variable, upper)));
     }
-    return F.And(F.Element(F.C(1), S.Integers), or.oneIdentity1());
+    return F.And(F.Element(constant, S.Integers), or.oneIdentity1());
   }
 
   /**
@@ -4102,13 +4171,14 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (values.size() * k != n) {
       return F.NIL;
     }
+    final IExpr constant = F.C(engine.getConstantCounter());
     IExpr shift =
-        engine.evaluate(F.Times(F.Divide(F.C2Pi, F.Times(F.ZZ(k), F.Abs(a))), F.C(1)));
+        engine.evaluate(F.Times(F.Divide(F.C2Pi, F.Times(F.ZZ(k), F.Abs(a))), constant));
     IASTAppendable or = F.OrAlloc(values.size());
     for (IExpr value : values) {
       or.append(F.Equal(variable, engine.evaluate(F.Plus(value, shift))));
     }
-    return engine.evaluate(F.And(F.Element(F.C(1), S.Integers), or.oneIdentity1()));
+    return engine.evaluate(F.And(F.Element(constant, S.Integers), or.oneIdentity1()));
   }
 
   /**
@@ -5740,6 +5810,18 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] options, final EvalEngine engine,
       IAST originalAST) {
+    if (ast.argSize() >= 2 && ast.arg2().makeList().exists(Reduce::isConstant)) {
+      // C(1) as a variable
+      return GeneratedConstants.solveWithGiven(ast,
+          SolveOptions.of(SolveOptions.REDUCE_KEYS, options).generatedParameters(), engine,
+          call -> reduce(call, argSize, options, engine,
+              originalAST.setAtCopy(1, call.arg1()).setAtCopy(2, call.arg2())));
+    }
+    return reduce(ast, argSize, options, engine, originalAST);
+  }
+
+  private @AllowNIL IExpr reduce(IAST ast, final int argSize, final IExpr[] options,
+      final EvalEngine engine, IAST originalAST) {
     // in a residue class ring a numeric factor can't be divided out
     final boolean tidy = SolveOptions.of(SolveOptions.REDUCE_KEYS, options).modulus().isZero();
     if (tidy && ast.argSize() >= 1) {
@@ -5749,6 +5831,19 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         ast = ast.setAtCopy(1, condition);
       }
     }
+    final IAST call = ast;
+    final IExpr head = SolveOptions.of(SolveOptions.REDUCE_KEYS, options).generatedParameters();
+    return GeneratedConstants.solve(ast.arg1(), ast.argSize() >= 2 ? ast.arg2() : F.NIL, head,
+        engine, () -> reduceStatement(call, argSize, options, tidy, engine, originalAST));
+  }
+
+  /** Whether <code>expr</code> is a constant <code>C(k)</code>. */
+  private static boolean isConstant(IExpr expr) {
+    return expr.isAST(S.C, 2) && expr.first().toIntDefault() > 0;
+  }
+
+  private @AllowNIL IExpr reduceStatement(IAST ast, final int argSize, final IExpr[] options,
+      final boolean tidy, final EvalEngine engine, IAST originalAST) {
     IExpr result = withoutNonmembers(ast, argSize, engine, originalAST);
     if (result.isPresent()) {
       return result;
@@ -6022,12 +6117,42 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     IAST conjunction = ((IAST) result).map(x -> withoutImpliedBounds(x, engine), 1);
     for (int i = 1; i <= conjunction.argSize(); i++) {
       final IExpr bound = conjunction.get(i);
-      if (isNumericBound(bound) && isImplied((IAST) bound, i, conjunction, engine)) {
+      if (isNumericBound(bound) && isImplied((IAST) bound, i, conjunction, engine)
+          || isExcludedByValues(bound, conjunction, engine)) {
         conjunction = conjunction.removeAtCopy(i);
         i--;
       }
     }
     return conjunction.oneIdentity1();
+  }
+
+  /**
+   * Whether <code>unequal</code> is a condition <code>x!=c</code> or <code>x^2!=c</code> which holds
+   * for all the values of <code>x</code> in the conjunction, like
+   * <code>x==Log(3)+2*I*Pi*C(1)</code>.
+   */
+  private static boolean isExcludedByValues(IExpr unequal, IAST conjunction, EvalEngine engine) {
+    if (!unequal.isAST(S.Unequal, 3) || !unequal.second().isNumericFunction(true)) {
+      return false;
+    }
+    final IExpr number = unequal.second();
+    IExpr variable = unequal.first();
+    IAST excluded = F.list(number);
+    if (variable.isPower() && variable.exponent().equals(F.C2)) {
+      variable = variable.base();
+      final IExpr root = engine.evaluate(F.Sqrt(number));
+      excluded = F.list(root, engine.evaluate(F.Negate(root)));
+    }
+    if (!variable.isVariable() && !isConstant(variable)) {
+      return false;
+    }
+    final IExpr unknown = variable;
+    final IAST numbers = excluded;
+    return conjunction.exists(x -> {
+      final IAST values = x.isOr() ? (IAST) x : F.list(x);
+      return values.forAll(value -> value.isEqual() && value.first().equals(unknown)
+          && isNeverForIntegers(value.second(), numbers, engine));
+    });
   }
 
   /** Whether the expression is an inequality between a symbol and a real number. */
@@ -6432,7 +6557,6 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       result = withDecidedConjuncts(result, ast.arg2().makeList(), engine);
     }
     result = withParameterDenominators(ast, result, engine);
-    result = renameGeneratedParameters(result, solveOptions.generatedParameters(), engine);
     if (precision != SolveUtils.MACHINE_PRECISION_REQUESTED) {
       // the reduction itself is exact; the requested precision is applied to its result
       result = engine.evaluate(F.N(result, F.ZZ(precision)));
@@ -6832,24 +6956,6 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     IExpr[] rootsOptions = options.rootsOptions();
     return S.Roots.ofNIL(engine, equation, variable, rootsOptions[0], rootsOptions[1],
         F.Rule(S.Multiplicity, F.C0));
-  }
-
-  /**
-   * Rename the parameters which a solution generated from {@link S#C} to the head which the
-   * {@link S#GeneratedParameters} option names, so that <code>C(1)</code> becomes
-   * <code>head(1)</code>.
-   *
-   * @param expr the reduced expression
-   * @param head the value of the {@link S#GeneratedParameters} option
-   * @param engine the evaluation engine
-   */
-  private static IExpr renameGeneratedParameters(IExpr expr, IExpr head, EvalEngine engine) {
-    if (head == S.C) {
-      return expr;
-    }
-    IExpr renamed = F.subst(expr, //
-        x -> x.isAST(S.C, 2) ? F.unaryAST1(head, x.first()) : F.NIL);
-    return renamed.isPresent() ? engine.evaluate(renamed) : expr;
   }
 
   /**

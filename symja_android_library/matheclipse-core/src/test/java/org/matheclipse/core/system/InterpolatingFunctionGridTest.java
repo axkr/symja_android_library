@@ -41,9 +41,38 @@ public class InterpolatingFunctionGridTest extends ExprEvaluatorTestCase {
         "{failed,InterpolatingFunction}");
     check("ipf = ListInterpolation({{2, 4, 5}, {7, 6, 1}}, {{0, 1}, {0, 1}}); "
         + "{InterpolatingFunctionCoordinates(ipf), ipf(1/2, 1/4)}", //
-        "{{{0,1},{0,1/2,1}},4.75}");
+        "{{{0,1},{0,1/2,1}},81/16}");
     check("ipf = ListInterpolation({{2, 4.5}, {7, 6}}); " + ACCESSORS, //
         "{{{1.0,2.0},{1.0,2.0}},{{{1.0,1.0},{1.0,2.0}},{{2.0,1.0},{2.0,2.0}}},{{2.0,4.5},{7.0,6.0}}}");
+  }
+
+  @Test
+  public void testPointsNearestToTheInterval() {
+    // the cubic between 7 and 8 goes through 6,7,8,9 and not through the point at 0
+    check("f=Interpolation({{0,3},{6,1},{7,5},{8,2},{9,4},{20,0}});"
+        + "{f(15/2),InterpolatingPolynomial({{6,1},{7,5},{8,2},{9,4}},15/2),f(7.5),f'(15/2),f'(7.5)}", //
+        "{29/8,29/8,3.625,-7/2,-3.5}");
+    // the same function in the other forms of the data
+    check("d={{0,3},{6,1},{7,5},{8,2},{9,4},{20,0}};"
+        + "{Interpolation({{#1},#2}&@@@d)[13/2],Interpolation(d)[13/2],"
+        + "ListInterpolation(Last/@d,{First/@d})[13/2],Interpolation({#1,{#2,2*#2}}&@@@d)[6.5]}", //
+        "{37/8,37/8,37/8,{4.625,9.25}}");
+    // points at the same distance: the side with fewer points, the right one first
+    check("Interpolation({{0,1},{1,4},{2,0},{3,3},{4,1},{5,6}},InterpolationOrder->2)[5/2]-"
+        + "InterpolatingPolynomial({{2,0},{3,3},{4,1}},5/2)", //
+        "0");
+    check("Interpolation({{0,3},{6,1},{7,5},{8,2},{9,4},{20,0}},InterpolationOrder->4)[15/2]-"
+        + "InterpolatingPolynomial({{0,3},{6,1},{7,5},{8,2},{9,4}},15/2)", //
+        "0");
+  }
+
+  @Test
+  public void testMatrixOfValues() {
+    // the same local polynomials as for the points of the grid
+    check("m=Table(Mod(2*i^2+j^3,5),{i,5},{j,6});"
+        + "{ListInterpolation(m)[7/2,9/4]==Interpolation(Flatten(Table({{i,j},Part(m,i,j)},{i,5},{j,6}),1))[7/2,9/4],"
+        + "ListInterpolation(Table(i^3-j^2,{i,4},{j,4}))[3/2,5/2]}", //
+        "{True,-23/8}");
   }
 
   @Test

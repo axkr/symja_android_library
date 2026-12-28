@@ -127,7 +127,7 @@ public class SeriesDataCalculusTest extends ExprEvaluatorTestCase {
     check("{Series(Ramp(x-3), {x,1,2}), Series(3*Clip(x)-Ramp(x), {x,-2,2})}", //
         "{0,-3}");
     check("Series(Clip(x)+x, {x,-4,2})", //
-        "-5+(+4+x)+O(4+x)^3");
+        "-5+(4+x)+O(4+x)^3");
   }
 
   @Test

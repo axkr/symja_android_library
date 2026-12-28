@@ -2407,7 +2407,8 @@ public class EvalEngine implements Serializable {
       // every use below needs a numeric function or a power: the test walks all nested lists, so
       // evaluating {{{...}}} level by level used to cost the square of the depth
       final boolean isNumericArgument =
-          (isNumericFunction || ast.isPower()) && ast.isNumericArgument(true);
+          (isNumericFunction || ast.isPower()) && ast.isNumericArgument(true)
+              && !(Attribute.LISTABLE.isSetIn(attributes) && hasMixedList(ast));
       if (ast.isPower()) {
         IASTMutable temp = evalPowerExactExponent(ast, isNumericArgument);
         if (temp.isPresent()) {
@@ -2520,7 +2521,8 @@ public class EvalEngine implements Serializable {
       if (isNumericFunction //
           && !isNumericArgument //
           && rlist.isNIL() //
-          && ast.isNumericArgument(true)) {
+          && ast.isNumericArgument(true)
+          && !(Attribute.LISTABLE.isSetIn(attributes) && hasMixedList(ast))) {
         // one of the arguments is a numeric value
         if (ast.isPower() && ast.base() == S.E) {
           // don't use F.Exp() here; it creates a `Power(E, exponent)` expression again
@@ -2531,6 +2533,21 @@ public class EvalEngine implements Serializable {
       return rlist;
     }
     return F.NIL;
+  }
+
+  /**
+   * Test if an argument of <code>ast</code> is a list with exact and inexact numbers. A listable
+   * function threads over such a list, and each element decides on its own: <code>-{Pi, 2.5}</code>
+   * is <code>{-Pi, -2.5}</code>, also if the list is the value of a function call.
+   */
+  private static boolean hasMixedList(final IAST ast) {
+    return ast.exists(x -> x.isList() && x.has(IExpr::isInexactNumber, false)
+        && !isInexactList((IAST) x));
+  }
+
+  private static boolean isInexactList(final IAST list) {
+    return list.isUniformAny(UniformFlags.REAL | UniformFlags.DOUBLECOMPLEX)
+        || list.forAll(x -> x.isInexactNumber() || (x.isList() && isInexactList((IAST) x)));
   }
 
   /**

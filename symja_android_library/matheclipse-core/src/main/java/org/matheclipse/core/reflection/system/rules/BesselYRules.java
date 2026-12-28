@@ -13,7 +13,7 @@ public class BesselYRules {
    * <li>index 0 - number of equal rules in <code>RULES</code></li>
 	 * </ul>
 	 */
-  final public static int[] SIZES = { 0, 7 };
+  final public static int[] SIZES = { 3, 7 };
 
   final public static IAST RULES = List(
     IInit(BesselY, SIZES),
@@ -23,6 +23,15 @@ public class BesselYRules {
     // BesselY(x_,Undefined):=Undefined
     ISetDelayed(BesselY(x_,Undefined),
       Undefined),
+    // BesselY(-1/2,0)=0
+    ISet(BesselY(CN1D2,C0),
+      C0, true),
+    // BesselY(-3/2,0)=0
+    ISet(BesselY(CN3D2,C0),
+      C0, true),
+    // BesselY(-5/2,0)=0
+    ISet(BesselY(CN5D2,C0),
+      C0, true),
     // BesselY(-1/2,z_):=(Sqrt(2/Pi)*Sin(z))/Sqrt(z)
     ISetDelayed(BesselY(CN1D2,z_),
       Times(CSqrt2DPi,Sin(z),Power(z,CN1D2))),

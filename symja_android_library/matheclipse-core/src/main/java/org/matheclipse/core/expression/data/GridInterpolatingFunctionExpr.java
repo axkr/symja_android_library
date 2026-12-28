@@ -36,6 +36,9 @@ public class GridInterpolatingFunctionExpr
 
   private static final long serialVersionUID = -2747106513338346236L;
 
+  /** Two distances whose relative difference isn't larger are the same up to rounding. */
+  private static final double SAME_DISTANCE = 64.0 * Math.ulp(1.0);
+
   /** The data of an interpolating function, shared by all its derivatives. */
   public static final class Model implements Serializable {
     private static final long serialVersionUID = 6006262245106758893L;
@@ -363,6 +366,55 @@ public class GridInterpolatingFunctionExpr
     return result;
   }
 
+  /**
+   * Whether a polynomial piece for the interval from <code>axis[interval]</code> to
+   * <code>axis[interval+1]</code>, which has all points between <code>left</code> and
+   * <code>right</code>, takes the point <code>right</code> next and not <code>left</code>: it is
+   * nearer to the middle of the interval. Of two points at the same distance, up to rounding, the
+   * one on the side with fewer points is next, the right one first.
+   *
+   * @param axis the increasing coordinates
+   * @param left the next point on the left side, <code>-1</code> if there is none
+   * @param right the next point on the right side, <code>axis.length</code> if there is none
+   */
+  private static boolean isRightNearer(double[] axis, int interval, int left, int right) {
+    if (left < 0) {
+      return true;
+    }
+    if (right >= axis.length) {
+      return false;
+    }
+    final double middle = axis[interval] + 0.5 * (axis[interval + 1] - axis[interval]);
+    final double leftDistance = middle - axis[left];
+    final double rightDistance = axis[right] - middle;
+    if (Math.abs(leftDistance - rightDistance) <= SAME_DISTANCE
+        * Math.max(leftDistance, rightDistance)) {
+      return right - interval - 1 <= interval - left;
+    }
+    return rightDistance < leftDistance;
+  }
+
+  /**
+   * The first of the <code>count</code> neighbouring points of the polynomial piece for the
+   * interval from <code>axis[interval]</code> to <code>axis[interval+1]</code>: both ends and the
+   * points nearest to the interval.
+   *
+   * @param axis the increasing coordinates, at least <code>count</code>
+   * @param count the number of points, at least <code>2</code>
+   */
+  public static int firstPoint(double[] axis, int interval, int count) {
+    int left = interval - 1;
+    int right = interval + 2;
+    while (right - left - 1 < count) {
+      if (isRightNearer(axis, interval, left, right)) {
+        right++;
+      } else {
+        left--;
+      }
+    }
+    return left + 1;
+  }
+
   /** The value of the local polynomial interpolation, or of a derivative of it, at the point. */
   private IExpr localValue(Model model, IExpr[] x, double[] xN) {
     final int dimension = model.dimension();
@@ -372,9 +424,7 @@ public class GridInterpolatingFunctionExpr
     for (int axis = 0; axis < dimension; axis++) {
       IExpr[] coordinates = model.coordinates[axis];
       int interval = findInterval(model.coordinatesN[axis], xN[axis]);
-      // the points of the piece: both ends, then whole neighbours, the one nearer to the interval
-      // first and the right one of two at the same distance - on an evenly spaced axis
-      // alternately the right and the left one
+      // the points of the piece: both ends, then whole neighbours, see isRightNearer()
       double[] axisN = model.coordinatesN[axis];
       int count = model.conditions(interval);
       int left = interval - 1;
@@ -384,18 +434,7 @@ public class GridInterpolatingFunctionExpr
         right = interval + 1;
       }
       while (count < model.orders[axis] + 1 && (left >= 0 || right < coordinates.length - 1)) {
-        boolean takeRight;
-        if (left < 0) {
-          takeRight = true;
-        } else if (right >= coordinates.length - 1) {
-          takeRight = false;
-        } else {
-          double leftDistance = axisN[interval] - axisN[left];
-          double rightDistance = axisN[right + 1] - axisN[interval + 1];
-          takeRight = rightDistance <= leftDistance
-              + 1.0e-12 * Math.max(Math.abs(leftDistance), Math.abs(rightDistance));
-        }
-        if (takeRight) {
+        if (isRightNearer(axisN, interval, left, right + 1)) {
           right++;
           count += model.conditions(right);
         } else {

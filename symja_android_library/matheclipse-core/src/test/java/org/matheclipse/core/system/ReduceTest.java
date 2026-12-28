@@ -625,7 +625,7 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "(a==0&&b==0)||(C(1)∈Integers&&a!=0&&(x==(-ArcSin(b)+2*Pi*C(1))/a||x==(Pi+ArcSin(b)+\n"
             + "2*Pi*C(1))/a))");
     check("Reduce(Tan(a*x)+b==0, x)", //
-        "(a==0&&b==0)||(C(1)∈Integers&&a!=0&&x==(-ArcTan(b)+Pi*C(1))/a)");
+        "(a==0&&b==0)||(b^2!=-1&&C(1)∈Integers&&a!=0&&x==(-ArcTan(b)+Pi*C(1))/a)");
   }
 
   @Test
@@ -2497,5 +2497,58 @@ public class ReduceTest extends ExprEvaluatorTestCase {
   public void testQuarticInequality() {
     check("Reduce(-2*x+2*x^4-5*x^3+3<0,x,Reals)", //
         "x>Root(3-2*#1-5*#1^3+2*#1^4&,1,0)&&x<Root(3-2*#1-5*#1^3+2*#1^4&,2,0)");
+  }
+
+  @Test
+  public void testValuesWhichAreNeverTaken() {
+    check("Reduce(E^x==b,x)", //
+        "b!=0&&C(1)∈Integers&&x==I*2*Pi*C(1)+Log(b)");
+    check("Reduce(3^x==b-1,x)", //
+        "b!=1&&C(1)∈Integers&&x==(I*2*Pi*C(1)+Log(-1+b))/Log(3)");
+    check("Reduce(Tan(x)==b,x)", //
+        "b^2!=-1&&C(1)∈Integers&&x==ArcTan(b)+Pi*C(1)");
+    check("Reduce(Coth(x)==b,x)", //
+        "b^2!=1&&C(1)∈Integers&&x==ArcCoth(b)+I*Pi*C(1)");
+    check("Reduce(Sec(x)==b,x)", //
+        "b!=0&&C(1)∈Integers&&(x==-ArcCos(1/b)+2*Pi*C(1)||x==ArcCos(1/b)+2*Pi*C(1))");
+    check("Reduce(Sin(x)==b,x)", //
+        "C(1)∈Integers&&(x==ArcSin(b)+2*Pi*C(1)||x==Pi-ArcSin(b)+2*Pi*C(1))");
+    check("Reduce(E^x==b&&b!=0,x)", //
+        "b!=0&&C(1)∈Integers&&x==I*2*Pi*C(1)+Log(b)");
+    // the condition is left out if the values of the other variable never violate it
+    check("Reduce(E^x==5&&E^y==x,{x,y})", //
+        "C(1)∈Integers&&C(2)∈Integers&&x==I*2*Pi*C(1)+Log(5)&&y==I*2*Pi*C(2)+Log(I*2*Pi*C(\n" //
+            + "1)+Log(5))");
+    check("Reduce(Tan(x)==0&&E^y==x,{x,y})", //
+        "C(1)∈Integers&&C(2)∈Integers&&x==Pi*C(1)&&x!=0&&y==I*2*Pi*C(2)+Log(Pi*C(1))");
+  }
+
+  @Test
+  public void testConstantsAsVariables() {
+    check("Reduce(C(1)^2==9,C(1))", //
+        "C(1)==-3||C(1)==3");
+    check("Reduce(E^C(1)==5,C(1))", //
+        "C(2)∈Integers&&C(1)==I*2*Pi*C(2)+Log(5)");
+    check("Reduce(C(1)+C(2)==3&&C(1)-C(2)==1,{C(1),C(2)})", //
+        "C(1)==2&&C(2)==1");
+  }
+
+  @Test
+  public void testGivenConstantIsNoInteger() {
+    check("Reduce(x==C(1)+1/3&&x!=0,x)", //
+        "x==1/3*(1+3*C(1))&&x!=0");
+    check("Reduce(E^x==C(1)+1/3,x)", //
+        "C(1)!=-1/3&&C(2)∈Integers&&x==I*2*Pi*C(2)+Log(1/3+C(1))");
+  }
+
+  @Test
+  public void testConstantsNextToUnknownFunction() {
+    // C is also an unknown function here
+    check("Reduce(C(1)==C(b)&&C(b)==5,{C(1),C(b)})", //
+        "Reduce(C(1)==C(b)&&C(b)==5,{C(1),C(b)})");
+    check("Reduce(C'(3)==C(1),{C(1)})", //
+        "Reduce(C'(3)==C(1),{C(1)})");
+    check("Reduce(C(1)^2==4&&k(1)==3,{C(1),k(1)},GeneratedParameters->k)", //
+        "(C(1)==-2&&k(1)==3)||(C(1)==2&&k(1)==3)");
   }
 }

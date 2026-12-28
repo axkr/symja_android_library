@@ -123,7 +123,9 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
     }
     depth[0]++;
     try {
-      return evaluateEquations(ast, argSize, options, engine, originalAST);
+      return depth[0] > 1 ? evaluateEquations(ast, argSize, options, engine, originalAST)
+          : GeneratedConstants.solveWithGiven(ast, options[GENERATED_PARAMETERS], engine,
+              x -> evaluateEquations(x, argSize, options, engine, originalAST));
     } finally {
       depth[0]--;
       if (depth[0] == 0) {

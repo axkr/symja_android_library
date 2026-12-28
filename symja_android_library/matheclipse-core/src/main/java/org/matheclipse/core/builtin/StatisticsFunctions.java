@@ -51,6 +51,7 @@ import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IEvaluator;
+import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInexactNumber;
 import org.matheclipse.core.interfaces.IInteger;
@@ -578,6 +579,11 @@ public class StatisticsFunctions {
         try {
           if (ast.arg1().isAST()) {
             IAST dist = (IAST) ast.arg1();
+            if (TransformedDistributionMoments.isTransformed(dist)) {
+              return ast.isAST2()
+                  ? TransformedDistributionMoments.inverseCDF(dist, ast.arg2(), engine)
+                  : F.NIL;
+            }
             ICDF evaluator = dist.headInstanceOf(ICDF.class);
             if (evaluator != null) {
               if (hasInvalidParameters(dist, engine)) {
@@ -781,8 +787,11 @@ public class StatisticsFunctions {
           if (ast.arg1().isAST()) {
             IAST dist = (IAST) ast.arg1();
             if (dist.isAST(S.TransformedDistribution, 3)) {
-              return RandomVariables.transformedCDF(dist, ast.isAST2() ? ast.arg2() : F.NIL,
-                  engine);
+              final IExpr cdf = RandomVariables.transformedCDF(dist,
+                  ast.isAST2() ? ast.arg2() : F.NIL, engine);
+              return cdf.isNIL() && ast.isAST2()
+                  ? TransformedDistributionMoments.cdf(dist, ast.arg2(), engine)
+                  : cdf;
             }
             ICDF evaluator = dist.headInstanceOf(ICDF.class);
             if (evaluator != null) {
@@ -3437,6 +3446,9 @@ public class StatisticsFunctions {
         if (hasInvalidParameters(dist, engine)) {
           return F.NIL;
         }
+        if (dist.isAST(S.DataDistribution)) {
+          return StatisticsDerivedDistributions.DataDistribution.kurtosis(dist);
+        }
         if (dist.head().isSymbol()) {
           ISymbol head = (ISymbol) dist.head();
           if (dist.head().isSymbol()) {
@@ -4426,6 +4438,9 @@ public class StatisticsFunctions {
         }
       }
 
+      if (TransformedDistributionMoments.isTransformed(arg1)) {
+        return TransformedDistributionMoments.median(arg1, engine);
+      }
       if (arg1.isDistribution()) {
         if (hasInvalidParameters(arg1, engine)) {
           return F.NIL;
@@ -5614,6 +5629,10 @@ public class StatisticsFunctions {
         }
       }
 
+      if (ast.isAST2() && TransformedDistributionMoments.isTransformed(arg1)) {
+        return ast.arg2().isList() ? ((IAST) ast.arg2()).mapThread(ast, 2)
+            : TransformedDistributionMoments.inverseCDF(arg1, ast.arg2(), engine);
+      }
       if (arg1.isDistribution()) {
         if (hasInvalidParameters(arg1, engine)) {
           return F.NIL;
@@ -7140,7 +7159,7 @@ public class StatisticsFunctions {
                 // the squares overflowed
                 return Covariance.realCovarianceByEvaluator(list1, list1, engine);
               }
-              return Covariance.vectorCovarianceSymbolic(list1, list1, vectorLength);
+              return complexVariance(list1, vectorLength, engine);
             }
             // The argument `1` should have at least `2` elements.
             return Errors.printMessage(S.Variance, "shlen", F.List(list1, F.stringx("two")));
@@ -7153,7 +7172,7 @@ public class StatisticsFunctions {
             if (vectorLength > 0) {
               if (vectorLength > 1) {
                 IAST list = Convert.assoc2List(assoc);
-                return Covariance.vectorCovarianceSymbolic(list, list, vectorLength);
+                return complexVariance(list, vectorLength, engine);
               }
               // The argument `1` should have at least `2` elements.
               return Errors.printMessage(S.Variance, "shlen", F.List(assoc, F.stringx("two")));
@@ -7204,6 +7223,20 @@ public class StatisticsFunctions {
       }
 
       return F.NIL;
+    }
+
+    /**
+     * The variance of data which aren't all machine numbers. The variance of complex numbers is
+     * real, the products of inexact ones leave an imaginary part of the size of the rounding error.
+     */
+    private static IExpr complexVariance(IAST data, int length, EvalEngine engine) {
+      final IExpr variance = Covariance.vectorCovarianceSymbolic(data, data, length);
+      if (!data.exists(IExpr::isInexactNumber)
+          || !data.forAll(x -> x.isNumericFunction(true))) {
+        return variance;
+      }
+      final IExpr value = engine.evaluate(variance);
+      return value instanceof IComplexNum ? ((IComplexNum) value).re() : value;
     }
 
     /**

@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.Arrays;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
@@ -79,15 +80,9 @@ public class ListInterpolation extends AbstractFunctionOptionEvaluator {
 
     int[] dims = data.isMatrix();
     if (dims != null && dims[0] >= 2 && dims[1] >= 2) {
-      double[][] values = new double[dims[0]][dims[1]];
-      for (int i = 0; i < dims[0]; i++) {
-        for (int j = 0; j < dims[1]; j++) {
-          double v = data.getAt(i + 1).getAt(j + 1).evalfNaN();
-          if (!Double.isFinite(v)) {
-            return F.NIL;
-          }
-          values[i][j] = v;
-        }
+      if (!((IAST) data).forAll(
+          row -> ((IAST) row).forAll(value -> Double.isFinite(value.evalfNaN())))) {
+        return F.NIL;
       }
       double[] xs = axis(domain, 1, dims[0]);
       double[] ys = axis(domain, 2, dims[1]);
@@ -100,19 +95,27 @@ public class ListInterpolation extends AbstractFunctionOptionEvaluator {
             F.list(F.ZZ(Math.min(order, dims[0] - 1)), F.ZZ(Math.min(order, dims[1] - 1)))),
             engine);
       }
+      IExpr[][] coordinates = {machineNumbers(xs), machineNumbers(ys)};
+      IAST matrix = (IAST) data;
       if (array.isMatrix() != null && ((IAST) array).forAll(
           row -> ((IAST) row).forAll(value -> value.isReal() && !value.isInexactNumber()))) {
-        // exact values: the grid properties give the exact grid
+        // exact values on an exact grid give exact values of the function
         IExpr exactDomain = argSize >= 2 ? engine.evaluate(ast.arg2()) : F.NIL;
         IAST exactXs = exactAxis(exactDomain, 1, dims[0], engine);
         IAST exactYs = exactAxis(exactDomain, 2, dims[1], engine);
         if (exactXs != null && exactYs != null) {
-          // a new list, without the matrix flag of the input, prints like the other properties
-          return InterpolatingFunctionExpr.newGrid(xs, ys, values, order,
-              F.list(exactXs, exactYs), F.mapList((IAST) array, row -> row));
+          coordinates[0] = Arrays.copyOfRange(exactXs.toArray(), 1, exactXs.size());
+          coordinates[1] = Arrays.copyOfRange(exactYs.toArray(), 1, exactYs.size());
+          matrix = (IAST) array;
         }
       }
-      return grid(xs, ys, values, order);
+      IExpr[][] valuesOnGrid = new IExpr[dims[0] * dims[1]][];
+      for (int i = 0; i < valuesOnGrid.length; i++) {
+        valuesOnGrid[i] =
+            new IExpr[] {matrix.getPart(i / dims[1] + 1, i % dims[1] + 1)};
+      }
+      return GridInterpolatingFunctionExpr.newLocal(coordinates, valuesOnGrid,
+          new int[] {Math.min(order, dims[0] - 1), Math.min(order, dims[1] - 1)}, engine);
     }
 
     // a list of values: the points {x_i, f_i} are what Interpolation interpolates
@@ -183,17 +186,25 @@ public class ListInterpolation extends AbstractFunctionOptionEvaluator {
       data[i] = new IExpr[] {flat.get(i + 1)};
     }
     int[] orders = new int[dims.length];
-    java.util.Arrays.fill(orders, order);
+    Arrays.fill(orders, order);
     return GridInterpolatingFunctionExpr.newLocal(coordinates, data, orders, engine);
   }
 
   /**
    * An <code>InterpolatingFunction</code> of two variables through <code>values[i][j]</code> at
-   * <code>(xs[i], ys[j])</code> - what <code>ListInterpolation</code> of a matrix answers, and what
-   * <code>NDSolve</code> of a partial differential equation hands back.
+   * <code>(xs[i], ys[j])</code>, a bicubic spline, which <code>NDSolve</code> of a partial
+   * differential equation hands back.
    */
   public static IExpr grid(double[] xs, double[] ys, double[][] values, int order) {
     return InterpolatingFunctionExpr.newGrid(xs, ys, values, order);
+  }
+
+  private static IExpr[] machineNumbers(double[] values) {
+    final IExpr[] result = new IExpr[values.length];
+    for (int i = 0; i < values.length; i++) {
+      result[i] = F.num(values[i]);
+    }
+    return result;
   }
 
   /**

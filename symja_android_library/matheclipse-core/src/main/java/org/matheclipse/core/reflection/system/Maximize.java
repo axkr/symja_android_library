@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.Function;
 import org.hipparchus.fraction.BigFraction;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.builtin.LinearAlgebra;
 import org.matheclipse.core.builtin.MinMaxFunctions;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.convert.VariablesSet;
@@ -4463,7 +4464,7 @@ public class Maximize extends AbstractFunctionEvaluator {
             }
             matrix.append(row);
           }
-          nullSpace = S.NullSpace.of(engine, matrix);
+          nullSpace = LinearAlgebra.pivotNullSpace(matrix, engine);
         }
         if (!nullSpace.isList()) {
           continue;

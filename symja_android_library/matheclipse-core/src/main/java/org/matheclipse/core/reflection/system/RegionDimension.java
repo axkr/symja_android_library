@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.builtin.LinearAlgebra;
 import org.matheclipse.core.builtin.MeshFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -203,8 +204,8 @@ public class RegionDimension extends AbstractFunctionEvaluator {
       matrix.append(row);
       extended.append(row.appendClone(constant));
     }
-    int rank = engine.evaluate(F.MatrixRank(matrix)).toIntDefault();
-    int extendedRank = engine.evaluate(F.MatrixRank(extended)).toIntDefault();
+    int rank = LinearAlgebra.pivotRank(matrix, engine);
+    int extendedRank = LinearAlgebra.pivotRank(extended, engine);
     if (rank < 0 || extendedRank < 0) {
       return -1;
     }

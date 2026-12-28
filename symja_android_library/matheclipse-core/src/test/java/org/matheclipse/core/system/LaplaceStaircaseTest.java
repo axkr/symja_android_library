@@ -25,7 +25,7 @@ public class LaplaceStaircaseTest extends ExprEvaluatorTestCase {
   @Tag(TestTags.SLOW)
   public void testPeriodicFunctions() {
     check("LaplaceTransform(Mod(t,3),t,s)", //
-        "(-1+E^(3*s)-3*s)/((-1+E^s)*(1+E^s+E^(2*s))*s^2)");
+        "(-1+E^(3*s)-3*s)/((-1+E^(3*s))*s^2)");
     check("LaplaceTransform(SquareWave(2*t),t,s)", //
         "(-1+E^(s/4))/((1+E^(s/4))*s)");
     check("LaplaceTransform(TriangleWave(t/2),t,s)", //

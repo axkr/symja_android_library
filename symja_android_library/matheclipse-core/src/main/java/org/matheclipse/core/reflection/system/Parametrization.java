@@ -2,6 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.builtin.LinearAlgebra;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -216,7 +217,6 @@ final class Parametrization {
         matrix.append(row);
       }
     }
-    return matrix.argSize() >= open.size() && engine
-        .evaluate(F.unaryAST1(S.MatrixRank, matrix)).toIntDefault() == open.size();
+    return matrix.argSize() >= open.size() && LinearAlgebra.pivotRank(matrix, engine) == open.size();
   }
 }

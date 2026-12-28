@@ -328,6 +328,10 @@ public final class GeometricRegionFunctions {
       case ID.Circle:
       case ID.Sphere:
         return transformBall(reg, t, engine);
+      case ID.CapsuleShape:
+      case ID.Cone:
+      case ID.Cylinder:
+        return transformAxisSolid(reg, t, engine);
       case ID.Ellipsoid:
         if (reg.argSize() == 2 && reg.arg1().isVector() == n && reg.arg2().isVector() == n
             && t.isDiagonal()) {
@@ -463,9 +467,33 @@ public final class GeometricRegionFunctions {
     return F.binaryAST2(n == 2 ? S.Parallelogram : S.Parallelepiped, p, edges);
   }
 
+  /**
+   * The solids <code>Cylinder({p1, p2}, r)</code>, <code>Cone({p1, p2}, r)</code> and
+   * <code>CapsuleShape({p1, p2}, r)</code> under a similarity: the end points of the axis are
+   * mapped, the radius is scaled.
+   */
+  private static @AllowNIL IExpr transformAxisSolid(IAST reg, Affine t, EvalEngine engine) {
+    if (reg.argSize() < 1 || reg.argSize() > 2 || !reg.arg1().isListOfLists()
+        || reg.arg1().argSize() != 2) {
+      return F.NIL;
+    }
+    final IExpr radius = reg.argSize() == 2 ? reg.arg2() : F.C1;
+    final IExpr scale = similarityScale(t, engine);
+    if (radius.isList() || scale.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr axis = mapPoints(reg.arg1(), t, engine);
+    return axis.isPresent()
+        ? F.binaryAST2(reg.head(), axis, engine.evaluate(F.Times(scale, radius)))
+        : F.NIL;
+  }
+
   /** Disks, balls, circles and spheres under a similarity or an axis scaling. */
   private static @AllowNIL IExpr transformBall(IAST reg, Affine t, EvalEngine engine) {
     int n = t.n;
+    if (reg.argSize() == 3 && n == 2) {
+      return transformSector(reg, t, engine);
+    }
     if (reg.argSize() > 2) {
       return F.NIL;
     }
@@ -503,6 +531,41 @@ public final class GeometricRegionFunctions {
       return transformedEllipsoid(center.normal(false), sigma, t, engine);
     }
     return F.NIL;
+  }
+
+  /**
+   * The sector <code>Disk(c, r, {t1, t2})</code> or the arc <code>Circle(c, r, {t1, t2})</code>
+   * under a similarity of the plane. A map with the first column <code>s*{Cos(a), Sin(a)}</code>
+   * sends the direction <code>t</code> to <code>a+t</code>, or to <code>a-t</code> if it reverses
+   * the orientation. Elliptic sectors are only moved and scaled by a positive factor.
+   */
+  private static @AllowNIL IExpr transformSector(IAST reg, Affine t, EvalEngine engine) {
+    IExpr center = reg.arg1();
+    IExpr radius = reg.arg2();
+    IExpr angles = reg.arg3();
+    if (!(reg.isAST(S.Disk) || reg.isAST(S.Circle)) || center.isVector() != 2
+        || !angles.isList2()) {
+      return F.NIL;
+    }
+    IExpr scale = similarityScale(t, engine);
+    if (scale.isNIL()) {
+      return F.NIL;
+    }
+    IExpr c = t.apply(center.normal(false), engine);
+    IExpr r = engine.evaluate(F.Times(scale, radius));
+    IExpr a11 = t.a.getPart(1, 1);
+    if (t.isDiagonal() && a11.equals(t.a.getPart(2, 2)) && a11.equals(scale)) {
+      return F.ternaryAST3(reg.head(), c, r, angles);
+    }
+    IExpr det = engine.evaluate(F.Simplify(t.det(engine)));
+    if (radius.isList() || !(det.isPositiveResult() || det.isNegativeResult())) {
+      return F.NIL;
+    }
+    IExpr rotation = F.ArcTan(a11, t.a.getPart(2, 1));
+    IExpr image = det.isPositiveResult()
+        ? F.list(F.Plus(rotation, angles.first()), F.Plus(rotation, angles.second()))
+        : F.list(F.Subtract(rotation, angles.second()), F.Subtract(rotation, angles.first()));
+    return F.ternaryAST3(reg.head(), c, r, engine.evaluate(image));
   }
 
   /**
@@ -690,7 +753,7 @@ public final class GeometricRegionFunctions {
     }
     IAST directions = (IAST) engine
         .evaluate(F.mapRange(2, points.size(), i -> F.Subtract(points.get(i), points.arg1())));
-    int rank = engine.evaluate(F.unaryAST1(S.MatrixRank, directions)).toIntDefault();
+    int rank = LinearAlgebra.pivotRank(directions, engine);
     if (rank < 0) {
       return F.NIL;
     }
@@ -705,7 +768,7 @@ public final class GeometricRegionFunctions {
     for (IExpr direction : directions) {
       IASTAppendable candidate = basis.copyAppendable();
       candidate.append(direction);
-      int r = engine.evaluate(F.unaryAST1(S.MatrixRank, candidate)).toIntDefault();
+      int r = LinearAlgebra.pivotRank(candidate, engine);
       if (r == candidate.argSize()) {
         basis = candidate;
         if (r == rank) {

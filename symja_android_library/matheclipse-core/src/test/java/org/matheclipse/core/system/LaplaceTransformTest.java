@@ -534,7 +534,7 @@ public class LaplaceTransformTest extends ExprEvaluatorTestCase {
     check("LaplaceTransform(3*Floor(t), t, z)", //
         "3/((-1+E^z)*z)");
     check("LaplaceTransform((t-Floor(t))^2, t, z)", //
-        "(2-2*E^z+2*z+z^2)/((1-E^z)*z^3)");
+        "(-2+2*E^z-2*z-z^2)/((-1+E^z)*z^3)");
   }
 
   @Test

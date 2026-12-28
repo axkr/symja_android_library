@@ -342,7 +342,7 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
   @Test
   public void testSolveOptions() {
     check("Options(Solve)", //
-        "{Assumptions->Automatic,GenerateConditions->True,InverseFunctions->Automatic,MaxExtraConditions->\n0,MaxRoots->Infinity,Method->Automatic,Modulus->0,VerifySolutions->Automatic}");
+        "{Assumptions->Automatic,GenerateConditions->True,GeneratedParameters->C,InverseFunctions->Automatic,MaxExtraConditions->\n0,MaxRoots->Infinity,Method->Automatic,Modulus->0,VerifySolutions->Automatic}");
   }
 
   @Test

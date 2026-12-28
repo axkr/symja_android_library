@@ -82,13 +82,23 @@ public class InverseFunctionExpander {
    * never takes gives a value which is not finite, so that the equation has no solution at all:
    * <code>Coth(x) == -1</code> gives <code>x == ArcCoth(-1) == -Infinity</code>,
    * <code>Sech(x) == 0</code> gives <code>x == ArcSech(0) == Infinity</code> and
-   * <code>E^x == 0</code> gives <code>x == Log(0) == -Infinity</code>.
+   * <code>E^x == 0</code> gives <code>x == Log(0) == -Infinity</code>. An infinite bound of a sum,
+   * a product, an integral or a limit doesn't make its value infinite.
    *
    * @param value the value of an inverse function
    */
   public static boolean isFiniteValue(IExpr value) {
-    return value.isFree(x -> x.isDirectedInfinity() || x.isIndeterminate() || x == S.Undefined,
-        true);
+    if (value.isDirectedInfinity() || value.isIndeterminate() || value == S.Undefined) {
+      return false;
+    }
+    if (!value.isAST()) {
+      return true;
+    }
+    final IAST ast = (IAST) value;
+    if (ast.argSize() > 1 && ast.isFunctionID(ID.Sum, ID.Product, ID.Integrate, ID.Limit)) {
+      return isFiniteValue(ast.arg1());
+    }
+    return isFiniteValue(ast.head()) && ast.forAll(InverseFunctionExpander::isFiniteValue);
   }
 
   /**

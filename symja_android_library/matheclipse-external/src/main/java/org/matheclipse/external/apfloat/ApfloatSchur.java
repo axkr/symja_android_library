@@ -26,8 +26,13 @@ import org.apfloat.FixedPrecisionApfloatHelper;
  */
 public final class ApfloatSchur {
 
-  /** The largest number of QR iterations for one eigenvalue. */
-  private static final int MAX_ITERATIONS = 100;
+  /**
+   * The largest number of QR iterations for one eigenvalue. The iteration for an eigenvalue with
+   * too few eigenvectors gains only a constant fraction of a digit with each step.
+   */
+  private static long maxIterations(long digits) {
+    return 100L + 4L * digits;
+  }
 
   private final FixedPrecisionApfloatHelper h;
   private final Runnable checkpoint;
@@ -211,6 +216,7 @@ public final class ApfloatSchur {
       }
     }
     final Shift shift = new Shift();
+    final long maxIterations = maxIterations(h.precision());
     int iteration = 0;
     int iu = n - 1;
     while (iu >= 0) {
@@ -259,7 +265,7 @@ public final class ApfloatSchur {
         iteration = 0;
       } else {
         computeShift(il, iu, iteration, shift);
-        if (++iteration > MAX_ITERATIONS) {
+        if (++iteration > maxIterations) {
           return false;
         }
         final Apfloat[] hVec = new Apfloat[3];
@@ -450,6 +456,7 @@ public final class ApfloatSchur {
     }
     Apcomplex shift = Apcomplex.ZERO;
     Apcomplex exShift = Apcomplex.ZERO;
+    final long maxIterations = maxIterations(digits);
     int iteration = 0;
     int iu = n - 1;
     while (iu > 0) {
@@ -472,7 +479,7 @@ public final class ApfloatSchur {
         iteration = 0;
         continue;
       }
-      if (++iteration > MAX_ITERATIONS) {
+      if (++iteration > maxIterations) {
         return null;
       }
       if (iteration == 10 || iteration == 20 || iteration == 30) {
@@ -493,15 +500,13 @@ public final class ApfloatSchur {
         final Apcomplex bb = t[iu - 1][iu];
         final Apcomplex cc = t[iu][iu - 1];
         final Apcomplex dd = t[iu][iu];
-        final Apcomplex tr = c.add(aa, dd);
-        final Apcomplex det = c.subtract(c.multiply(aa, dd), c.multiply(bb, cc));
-        final Apcomplex disc = c.sqrt(c.subtract(c.multiply(tr, tr), c.multiply(det, new Apfloat(4))));
-        final Apfloat half = new Apfloat("0.5", digits);
-        final Apcomplex root1 = c.multiply(c.add(tr, disc), half);
-        final Apcomplex root2 = c.multiply(c.subtract(tr, disc), half);
-        shift = c.abs(c.subtract(root1, dd)).real().compareTo(c.abs(c.subtract(root2, dd)).real()) < 0
-            ? root1
-            : root2;
+        // relative to dd: the square of the trace loses the difference of two close entries
+        final Apcomplex half = c.multiply(c.subtract(aa, dd), new Apfloat("0.5", digits));
+        final Apcomplex root = c.sqrt(c.add(c.multiply(half, half), c.multiply(bb, cc)));
+        final Apcomplex root1 = c.add(half, root);
+        final Apcomplex root2 = c.subtract(half, root);
+        shift = c.add(dd,
+            c.abs(root1).real().compareTo(c.abs(root2).real()) < 0 ? root1 : root2);
       }
       // one QR step with Givens rotations
       Apcomplex x = c.subtract(t[il][il], shift);

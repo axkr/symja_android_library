@@ -2949,7 +2949,64 @@ public class StatisticsDerivedDistributions {
 
     @Override
     public @AllowNIL IExpr skewness(IAST dist) {
-      return F.NIL;
+      return standardizedMoment(dist, 3);
+    }
+
+    /** The kurtosis of the distribution of a data set. */
+    static @AllowNIL IExpr kurtosis(IAST dist) {
+      return standardizedMoment(dist, 4);
+    }
+
+    /**
+     * The central moment of order <code>r</code> divided by the power <code>r/2</code> of the
+     * variance.
+     */
+    private static @AllowNIL IExpr standardizedMoment(IAST dist, int r) {
+      final IExpr moment = centralMoment(dist, r);
+      if (moment.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr variance = EvalEngine.get().evaluate(centralMoment(dist, 2));
+      return variance.isZero() ? S.Indeterminate
+          : F.Divide(moment, F.Power(variance, F.QQ(r, 2)));
+    }
+
+    /** The highest order of a moment of a data distribution. */
+    private static final int MAX_MOMENT_ORDER = 1000;
+
+    @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr r) {
+      final int order = r.toIntDefault();
+      if (order >= 0 && order <= MAX_MOMENT_ORDER) {
+        IAST[] e = empirical(dist);
+        if (e != null) {
+          return order == 0 ? F.C1 : weightedSum(e[0], e[1], order);
+        }
+        IAST[] h = histogram(dist);
+        if (h != null) {
+          return order == 0 ? F.C1 : histogramMoment(h[0], h[1], order);
+        }
+      }
+      return IStatistics.super.moment(dist, r);
+    }
+
+    /**
+     * The central moment of order <code>r</code>, from the values themselves, shifted by the mean.
+     *
+     * @return {@link F#NIL} for a kernel mixture
+     */
+    private static @AllowNIL IExpr centralMoment(IAST dist, int r) {
+      IAST[] e = empirical(dist);
+      IAST[] h = e == null ? histogram(dist) : null;
+      if (e == null && h == null) {
+        return F.NIL;
+      }
+      EvalEngine engine = EvalEngine.get();
+      IExpr mean = engine.evaluate(
+          e != null ? weightedSum(e[0], e[1], 1) : histogramMoment(h[0], h[1], 1));
+      IAST values = e != null ? e[1] : h[1];
+      IAST shifted = values.map(v -> engine.evaluate(F.Subtract(v, mean)), 1);
+      return e != null ? weightedSum(e[0], shifted, r) : histogramMoment(h[0], shifted, r);
     }
 
     @Override

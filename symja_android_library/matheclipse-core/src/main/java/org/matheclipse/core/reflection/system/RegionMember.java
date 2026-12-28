@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.builtin.LinearAlgebra;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
@@ -846,7 +847,7 @@ public class RegionMember extends AbstractFunctionEvaluator {
     int dimension = base.argSize();
     int edges = vectors.argSize();
     if (coordinates(point, dimension).isNIL() || edges > dimension
-        || engine.evaluate(F.MatrixRank(vectors)).toIntDefault() != edges) {
+        || LinearAlgebra.pivotRank(vectors, engine) != edges) {
       // with dependent edges a point has more than one set of coefficients
       return F.NIL;
     }

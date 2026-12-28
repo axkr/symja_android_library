@@ -123,7 +123,7 @@ public class SignalFunctionsTest extends ExprEvaluatorTestCase {
         "6000");
     // the rounding threshold is relative to the data
     check("DiscreteHilbertTransform({1/10^12, 0, 0, 0}) * 10^12", //
-        "{0.0,0.5,0.0,-0.5}");
+        "{0,0.5,0,-0.5}");
     check("Chop(GaborFilter({1.0*^-17, 0, 0}, 1, {1}) * 10^17 - GaborFilter({1.0, 0, 0}, 1, {1}))", //
         "{0,0,0}");
     // a matrix with one row has neighbourhoods of 2 elements

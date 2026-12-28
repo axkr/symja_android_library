@@ -573,7 +573,7 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
   /**
    * Interpolation with polynomials of the degree <code>order</code>: one through all points where
    * there are no more than <code>order+1</code>, otherwise between two neighbouring points the
-   * polynomial through the <code>order+1</code> points around them. A point where two pieces meet
+   * polynomial through the <code>order+1</code> points nearest to them. A point where two pieces meet
    * belongs to the left one, which only the derivatives show.
    */
   private static IExpr polynomialPieces(IAST matrix, int rows, int order, EvalEngine engine) {
@@ -593,12 +593,16 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
               : F.InterpolatingPolynomial(matrix, F.Slot1)),
           min, max, order);
     }
+    final double[] axis = new double[rows];
+    for (int j = 0; j < rows; j++) {
+      axis[j] = engine.evalDouble(matrix.getPart(j + 1, 1));
+    }
     IASTAppendable pieces = F.ListAlloc(rows);
     for (int j = 1; j < rows; j++) {
-      // the interval from point j to point j+1, with the order+1 points around it
-      int first = Math.max(1, Math.min(rows - order, j - (order - 1) / 2));
+      // the interval from point j to point j+1, with the order+1 points nearest to it
+      final int first = 1 + GridInterpolatingFunctionExpr.firstPoint(axis, j - 1, order + 1);
       if (j < rows - 1
-          && first == Math.max(1, Math.min(rows - order, j + 1 - (order - 1) / 2))) {
+          && first == 1 + GridInterpolatingFunctionExpr.firstPoint(axis, j, order + 1)) {
         // the next interval uses the same points: one piece for both
         continue;
       }

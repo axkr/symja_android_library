@@ -526,6 +526,7 @@ public class Errors {
       "hspec",
       "The height specification `1` is not one of the named height functions or a function that can be used to compute the heights for each bin.", //
       "ilevels", "`1` is not a valid contour specification.", //
+      "eigcnv", "The iteration for the eigenvalues of the matrix `1` did not converge.", //
       "eitr", "The iterator `1` should correspond to a nonempty set of numbers.", //
       "hdmpow2", "The order `1` in `2` is restricted to a power of 2.", //
       "heads", "Heads `1` and `2` at positions `3` and `4` are expected to be the same.", //
@@ -1215,6 +1216,7 @@ public class Errors {
       "timesys", "`1` is not a known time system.", //
       "timspc", "`1` is not a valid time specification.", //
       "toggle", "ToggleFeature `1` is disabled.", //
+      "tol", "The value of the option `1` is not a non-negative real number or Automatic.", //
       "tolnn", "Tolerance specification `1` must be a non-negative number.", //
       "tri", "`1` is not triangular.", //
       "trng", "The argument `1` is not a valid pair of strictly increasing time points.", //

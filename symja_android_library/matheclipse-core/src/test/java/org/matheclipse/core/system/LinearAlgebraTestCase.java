@@ -1322,8 +1322,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("Eigensystem({{0,t,t},{-t,0,-t},{t,-t,0}})", //
         "{{0,-t,t},{{-1,-1,1},{-1,0,1},{0,-1,1}}}");
     check("Eigensystem({{0}},{-1,-2,3})", //
-        "Eigensystem(\n" //
-            + "{{0}},{-1,-2,3})");
+        "Eigensystem({{0}},{-1,-2,3})");
 
 
     // example from https://github.com/Hipparchus-Math/hipparchus/issues/365
@@ -2373,13 +2372,66 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testMatrixRankOfInexactMatrix() {
+    // the singular values which aren't smaller than 100*$MachineEpsilon times the largest one
+    check("MatrixRank(DiagonalMatrix({5.0,#*5.0*$MachineEpsilon}))&/@{99.5,100,101}", //
+        "{1,2,2}");
+    check("Length(SingularValueList(DiagonalMatrix({5.0,#*5.0*$MachineEpsilon})))&/@{99.5,100,101}", //
+        "{1,2,2}");
+    check("MatrixRank({{2.0,6.0},{1.0,3.0+3.0*^-15}})", //
+        "1");
+    check("MatrixRank({{1.0+I,2.0},{3.0+3.0*I,6.0+1.0*^-15*I}})", //
+        "1");
+    check("MatrixRank({{1.0,Sqrt(2)},{Sqrt(2),2}})", //
+        "1");
+    check("{MatrixRank({{4.0*^250,0},{0,3.0*^250}}),MatrixRank({{0.0,0.0},{0.0,0.0}})}", //
+        "{2,0}");
+    // the tolerance is relative to the largest singular value
+    check("{MatrixRank({{5000.0,0},{0,1.0*^-7}},Tolerance->1*^-10),"
+        + "MatrixRank({{0.002,0},{0,1.0*^-7}},Tolerance->1*^-6)}", //
+        "{1,2}");
+    // an exact matrix has an exact rank
+    check("MatrixRank({{7,0},{0,1/10^30}},Tolerance->1/10)", //
+        "2");
+    // elimination loses all digits of the last rows
+    check("MatrixRank(N(HilbertMatrix(38),95))", //
+        "38");
+    check("{MatrixRank({{1`25,2},{3,6+10^-24}}),MatrixRank({{1`25,2},{3,6+10^-12}}),"
+        + "MatrixRank({{1`25,2},{3,6+10^-12}},Tolerance->10^-8)}", //
+        "{1,2,1}");
+    check("RowReduce(N(HilbertMatrix(38),95))//Dimensions", //
+        "{38,38}");
+  }
+
+  @Test
+  public void testMatrixRankOfFewDigits() {
+    check("Table(MatrixRank(SetPrecision({{5,1},{2,3}},p)),{p,1,6})", //
+        "{2,2,2,2,2,2}");
+    check("Table(MatrixRank(SetPrecision({{5,1},{10,2}},p)),{p,1,6})", //
+        "{1,1,1,1,1,1}");
+    check("MatrixRank({{4`2,0},{0,4`2}})", //
+        "2");
+  }
+
+  @Test
+  public void testRegularMatrixOfDifferentSizes() {
+    check("MatrixPower({{2.0*^10,0.0},{0.0,4.0*^-10}},-1)", //
+        "{{5.*10^-11,0.0},\n" //
+            + " {0.0,2.5*10^9}}");
+    check("RegionMember(Parallelepiped({0.0,0.0},{{3.0*^8,0.0},{0.0,2.0*^-7}}),{2.0,1.0*^-7})", //
+        "True");
+    check("MatrixPower({{1.0,3.0},{2.0,6.0}},-1)//Head", //
+        "MatrixPower");
+  }
+
+  @Test
   public void testMatrixRank() {
     // Tolrance test
     check("MatrixRank({{1.5, 4.75, -3.2}, {-1.7, 6.7, -9.3}, {4.9, -8.65, 15.4}})", //
         "2");
     check(
         "MatrixRank({{1.5, 4.75, -3.2}, {-1.7, 6.7, -9.3}, {4.9, -8.65, 15.4}}, Tolerance -> 1*^-14)", //
-        "3");
+        "2");
 
 
     check("MatrixRank({{}})", //
@@ -2642,7 +2694,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     // the tests for zero are relative to each column: a matrix times 10^-20 has the rank, the
     // pivots and, with the factors, the determinant and the inverse of the matrix
     check("{MatrixRank({{1.0*^-20,0.0},{0.0,1.0*^-20}}),MatrixRank({{1.0*^-20,0},{0,1.0}})}", //
-        "{2,2}");
+        "{2,1}");
     check("MatrixRank(1.0*^-20*{{1.0,2.0,3.0},{4.0,5.0,6.0},{7.0,8.0,9.0}})", //
         "2");
     check("{Det({{1.0*^-20,0},{0,1.0}}),Det(1.0*^-20*{{1.0,2.0},{3.0,4.0}})}", //
@@ -2659,7 +2711,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("RowReduce({{1.0,1.0*^-20}})", //
         "{{1.0,1.*10^-20}}");
     check("NullSpace({{1.0*^-20,0},{0,1.0}})", //
-        "{}");
+        "{{1.0,0.0}}");
     check("NullSpace(1.0*^-20*{{1.0,2.0},{2.0,4.0}})", //
         "{{-2.0,1}}");
     check("NullSpace({{1.0,2.0*^-20},{2.0,4.0*^-20}})", //
@@ -4695,6 +4747,62 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testEigenvectorsOfRepeatedEigenvalue() {
+    // triangular matrices with an eigenspace of two dimensions
+    check("Eigensystem({{-2.0,1.0,3.0},{0.0,-2.0,0.0},{0.0,0.0,-2.0}})", //
+        "{{-2.0,-2.0,-2.0},{{1.0,0.0,0.0},{0.0,0.948683,-0.316228},{0.0,0.0,0.0}}}");
+    check("Eigensystem({{I,2.0,3.0},{0.0,I,0.0},{0.0,0.0,I}})", //
+        "{{I*1.0,I*1.0,I*1.0},{{1.0,0.0,0.0},{0.0,0.83205,-0.5547},{0.0,0.0,0.0}}}");
+    check("Eigenvectors({{1.0,0.0,0.0},{2.0,1.0,2.0},{0.0,0.0,1.0}})", //
+        "{{0.0,1.0,0.0},{0.707107,0.0,-0.707107},{0.0,0.0,0.0}}");
+    // the iterations don't converge
+    check("Eigensystem({{-4.0,-1.0,1.0},{0.0,-6.0,1.0},{0.0,-4.0,-2.0}})", //
+        "{{-4.0,-4.0,-4.0},{{1.0,0.0,0.0},{0.0,0.0,0.0},{0.0,0.0,0.0}}}");
+    check("Eigenvalues({{3.0-I,3.0,0.0},{0.0,3.0-I,0.0},{0.0,-2.0,3.0-I}})", //
+        "{3.0+I*(-1.0),3.0+I*(-1.0),3.0+I*(-1.0)}");
+    check("Eigenvectors({{3.0-I,3.0,0.0},{0.0,3.0-I,0.0},{0.0,-2.0,3.0-I}})", //
+        "{{1.0,0.0,0.0},{0.0,0.0,1.0},{0.0,0.0,0.0}}");
+    // the computed eigenvalues differ in the last bit, the vectors don't
+    check("Eigenvectors({{2.0,-9.0},{1.0,-4.0}})", //
+        "{{0.948683,0.316228},{0.0,0.0}}");
+    check("Eigenvectors({{4.0+I,1.0},{-1.0,2.0+I}})", //
+        "{{0.707107,-0.707107},{0.0,0.0}}");
+  }
+
+  @Test
+  public void testEigensystemWithConsistentParts() {
+    // Eigenvalues, Eigenvectors and Eigensystem agree, and m.v == lambda*v
+    check("m={{3.0,1.0,0.0},{-1.0,5.0,0.0},{0.0,0.0,4.0}};" //
+        + "{l,v}=Eigensystem(m);" //
+        + "{l==Eigenvalues(m),v==Eigenvectors(m),Max(Abs(m.Transpose(v)-Transpose(l*v)))<10^-13,MatrixRank(v)}", //
+        "{True,True,True,2}");
+    // a sparse matrix: the zero is repeated, but not in the block of the other eigenvalues
+    check("m=N(Normal(SparseArray({{1,2}->1,{2,3}->1,{3,1}->1,{4,1}->1,{4,5}->1,{6,4}->1,{7,6}->2,{8,3}->1},{8,8})));" //
+        + "{l,v}=Eigensystem(m);" //
+        + "{Count(l,x_/;Abs(x)<10^-12),Max(Abs(m.Transpose(v)-Transpose(l*v)))<10^-13,MatrixRank(v),8-MatrixRank(m)}", //
+        "{5,True,5,2}");
+  }
+
+  @Test
+  public void testEigenvectorsTooManyItems() {
+    // Cannot take eigenvectors 1 through 3 out of the total of 2 eigenvectors.
+    for (String matrix : new String[] {"{{2,1},{5,3}}", "{{2.0,1.0},{5.0,3.0}}",
+        "N({{2,1},{5,3}},20)"}) {
+      for (String count : new String[] {"3", "-3", "{3}"}) {
+        check("Head/@{Eigenvectors(" + matrix + "," + count + "),Eigensystem(" + matrix + "," + count + ")}", //
+            "{Eigenvectors,Eigensystem}");
+      }
+      check("Length/@{Eigenvectors(" + matrix + ",2),Eigenvectors(" + matrix + ",UpTo(3)),Eigenvectors(" + matrix + ",-1)}", //
+          "{2,2,1}");
+    }
+    check("Head(Eigenvectors({{3.0,2.0},{0.0,3.0}},-3,ZeroTest->(Abs(#)<1/10&)))", //
+        "Eigenvectors");
+    // two matrices
+    check("Head(Eigenvectors({{{2,1},{5,3}},{{1,0},{0,2}}},3))", //
+        "Eigenvectors");
+  }
+
+  @Test
   public void testEigenvectorsZeroTestOption() {
     check("Eigenvectors({{3.0, 2.0}, {0.0, 3.00000002}}, ZeroTest->(Abs(#)<10^-6&))", //
         "{{1.0,0.0},{0.0,0.0}}");
@@ -5023,5 +5131,79 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         "{True,True}");
     check("CholeskyDecomposition({{1.0,2.0*I},{2.0*I,1.0}})", //
         "CholeskyDecomposition({{1.0,I*2.0},{I*2.0,1.0}})");
+  }
+
+  @Test
+  public void testMatrixRankCutOfDigits() {
+    // singular values down to 10^(-precision) of the largest one count
+    check("Table(MatrixRank({{SetPrecision(3,20),0},{0,3*10^(-k)}}),{k,17,23})", //
+        "{2,2,2,2,1,1,1}");
+    check("Table(Length(SingularValueList({{SetPrecision(3,20),0},{0,3*10^(-k)}})),{k,17,23})", //
+        "{2,2,2,2,1,1,1}");
+    check("Table(MatrixRank(N({{1,2,3},{4,5,6},{7,8,9}}/11,p)),{p,18,42,6})", //
+        "{2,2,2,2,2}");
+  }
+
+  @Test
+  public void testMatrixRankInvalidInput() {
+    check("MatrixRank({{2.0,Indeterminate},{1.0,5.0}})", //
+        "MatrixRank(\n" //
+            + "{{2.0,Indeterminate},\n" //
+            + " {1.0,5.0}})");
+    check("MatrixRank({{2.0,1.0},{1.0,5.0}},Tolerance->-2)", //
+        "MatrixRank(\n" //
+            + "{{2.0,1.0},\n" //
+            + " {1.0,5.0}},Tolerance->-2)");
+    check("MatrixRank({{2.0,1.0},{1.0,5.0}},Tolerance->w)", //
+        "MatrixRank(\n" //
+            + "{{2.0,1.0},\n" //
+            + " {1.0,5.0}},Tolerance->w)");
+  }
+
+  @Test
+  public void testNullSpaceAgreesWithRank() {
+    check("Module({m=N(HilbertMatrix(13)),v},v=NullSpace(m);{Length(v)+MatrixRank(m),Max(Abs(m.Transpose(v)))<10^-12})", //
+        "{13,True}");
+    check("NullSpace({{3.0,1.0},{1.0,2.0}},Tolerance->0.5)", //
+        "{{-0.525731,0.850651}}");
+    check("NullSpace({{3.0,1.0},{1.0,2.0}})", //
+        "{}");
+  }
+
+  @Test
+  public void testMatrixMinimalPolynomialOfDifferentSizes() {
+    // the entries of the powers are up to 10^18 times larger than those of the identity matrix
+    check("Exponent(MatrixMinimalPolynomial(N(DiagonalMatrix({90,210,330,440,520,650,780})),x),x)", //
+        "7");
+    check("MatrixMinimalPolynomial(10.0^7*{{2.0,1.0},{1.0,3.0}},x)", //
+        "5.*10^14-5.*10^7*x+x^2");
+  }
+
+  @Test
+  public void testNullSpaceOfPreciseMatrix() {
+    check("With({m=N({{1,0},{0,10^-30}},20)},{MatrixRank(m),Length(NullSpace(m))})", //
+        "{1,1}");
+    check(
+        "Module({m=N(HilbertMatrix(18),20),v},v=NullSpace(m);{Length(v)+MatrixRank(m),Max(Abs(m.Transpose(v)))<10^-15})", //
+        "{18,True}");
+  }
+
+  @Test
+  public void testNullSpaceOfComplexMatrix() {
+    check("With({m={{2.0+I,0},{0,3.0*^-17}}},{MatrixRank(m),NullSpace(m)})", //
+        "{1,{{0.0,1.0}}}");
+    check(
+        "Module({m=N(HilbertMatrix(13))*(1-2*I),v},v=NullSpace(m);{Length(v)+MatrixRank(m),Max(Abs(m.Transpose(v)))<10^-12})", //
+        "{13,True}");
+  }
+
+  @Test
+  public void testNullSpaceOfWideMatrix() {
+    check(
+        "Module({m=Table(1.0/(i+j-1),{i,12},{j,15}),v},v=NullSpace(m);{Length(v)+MatrixRank(m),Max(Abs(m.Transpose(v)))<10^-12})", //
+        "{15,True}");
+    check(
+        "Module({m=Table(1.0/(i+j-1+I*i*j/5),{i,8},{j,13}),v},v=NullSpace(m);{Length(v)+MatrixRank(m),Max(Abs(m.Transpose(v)))<10^-12})", //
+        "{13,True}");
   }
 }

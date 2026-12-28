@@ -3,6 +3,7 @@ package org.matheclipse.core.builtin;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
@@ -13,6 +14,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.statistics.IDistribution;
 
 /**
@@ -598,4 +600,85 @@ final class TransformedDistributionMoments {
   }
 
   private TransformedDistributionMoments() {}
+
+  /**
+   * The <code>q</code>-quantile of <code>shift + c*x</code> for a random variable <code>x</code>:
+   * <code>shift + c*InverseCDF(dist, q)</code> for a positive <code>c</code> and
+   * <code>shift + c*InverseCDF(dist, 1-q)</code> for a negative one, whose distribution function is
+   * reversed.
+   *
+   * @return {@link F#NIL} if the transformation isn't linear in one random variable, if the sign of
+   *         the coefficient isn't known, if a distribution which isn't continuous is reversed or if
+   *         the quantile of <code>x</code> isn't found
+   */
+  static @AllowNIL IExpr inverseCDF(IExpr transformed, IExpr q, EvalEngine engine) {
+    if (q.isReal() && (((IReal) q).isLT(F.C0) || ((IReal) q).isGT(F.C1))) {
+      return F.NIL;
+    }
+    return scaled(transformed, engine, (dist, increasing) -> engine
+        .evaluate(F.InverseCDF(dist, increasing ? q : F.Subtract(F.C1, q))));
+  }
+
+  /**
+   * The distribution function of <code>shift + c*x</code> for a random variable <code>x</code> at
+   * <code>y</code>: the one of <code>x</code> at <code>(y-shift)/c</code> for a positive
+   * <code>c</code>, and what is left of 1 for a negative one and a continuous distribution.
+   *
+   * @return {@link F#NIL} if the transformation isn't linear in one random variable, if the sign of
+   *         the coefficient isn't known, if a distribution which isn't continuous is reversed or if
+   *         the distribution function of <code>x</code> isn't found
+   */
+  static @AllowNIL IExpr cdf(IExpr transformed, IExpr y, EvalEngine engine) {
+    final LinearCombination linear = linearCombination(transformed, engine);
+    final int direction = direction(linear, engine);
+    if (direction == 0 || y.isList()) {
+      return F.NIL;
+    }
+    final IExpr x = engine.evaluate(F.Divide(F.Subtract(y, linear.shift), linear.coefficients[0]));
+    final IExpr value = engine.evaluate(F.CDF(linear.distributions[0], x));
+    if (!value.isFree(S.CDF, true) || !value.isSpecialsFree()) {
+      return F.NIL;
+    }
+    return direction > 0 ? value : engine.evaluate(F.Subtract(F.C1, value));
+  }
+
+  /**
+   * <code>1</code> if <code>shift + c*x</code> increases with its random variable <code>x</code>,
+   * <code>-1</code> if it decreases with a continuous one, and <code>0</code> if the sign of
+   * <code>c</code> isn't known or if there isn't exactly one random variable.
+   */
+  private static int direction(LinearCombination linear, EvalEngine engine) {
+    if (linear == null || linear.coefficients.length != 1) {
+      return 0;
+    }
+    final IExpr c = linear.coefficients[0];
+    if (engine.evaluate(F.Greater(c, F.C0)).isTrue()) {
+      return 1;
+    }
+    return linear.distributions[0].isContinuousDistribution()
+        && engine.evaluate(F.Less(c, F.C0)).isTrue() ? -1 : 0;
+  }
+
+  /** The median of <code>shift + c*x</code> for a random variable <code>x</code>. */
+  static @AllowNIL IExpr median(IExpr transformed, EvalEngine engine) {
+    return scaled(transformed, engine, (dist, increasing) -> engine.evaluate(F.Median(dist)));
+  }
+
+  /**
+   * <code>shift + c*quantile(dist, c > 0)</code> for the transformation <code>shift + c*x</code> of
+   * one random variable with the distribution <code>dist</code>.
+   */
+  private static @AllowNIL IExpr scaled(IExpr transformed, EvalEngine engine,
+      BiFunction<IExpr, Boolean, IExpr> quantile) {
+    final LinearCombination linear = linearCombination(transformed, engine);
+    final int direction = direction(linear, engine);
+    if (direction == 0) {
+      return F.NIL;
+    }
+    final IExpr value = quantile.apply(linear.distributions[0], direction > 0);
+    return value.isFree(x -> x == S.InverseCDF || x == S.Quantile || x == S.Median, true)
+        && value.isSpecialsFree() || value.isDirectedInfinity()
+            ? engine.evaluate(F.Plus(linear.shift, F.Times(linear.coefficients[0], value)))
+            : F.NIL;
+  }
 }

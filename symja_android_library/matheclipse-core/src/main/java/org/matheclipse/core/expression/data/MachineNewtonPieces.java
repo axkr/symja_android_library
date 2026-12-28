@@ -7,7 +7,7 @@ import org.matheclipse.core.interfaces.IExpr;
 /**
  * The polynomial pieces through the points <code>{{x1, y1}, {x2, y2}, ...}</code> in Newton form
  * with machine number coefficients: between two neighbouring points the polynomial of the degree
- * <code>order</code> through the <code>order+1</code> points around them. The coefficients are
+ * <code>order</code> through the <code>order+1</code> points nearest to them. The coefficients are
  * calculated once, so a value costs a binary search and one Horner scheme however many points
  * there are.
  */
@@ -26,10 +26,17 @@ final class MachineNewtonPieces implements Serializable {
    */
   private final double[] coefficients;
 
+  /** The first of the <code>order+1</code> points of the piece for each interval. */
+  private final int[] firstPoints;
+
   private MachineNewtonPieces(double[] xs, int order, double[] coefficients) {
     this.xs = xs;
     this.order = order;
     this.coefficients = coefficients;
+    this.firstPoints = new int[xs.length - 1];
+    for (int i = 0; i < firstPoints.length; i++) {
+      firstPoints[i] = GridInterpolatingFunctionExpr.firstPoint(xs, i, order + 1);
+    }
   }
 
   /**
@@ -94,7 +101,7 @@ final class MachineNewtonPieces implements Serializable {
         high = middle - 1;
       }
     }
-    final int first = Math.max(0, Math.min(xs.length - order - 1, low - (order - 1) / 2));
+    final int first = firstPoints[low];
     final int offset = first * (order + 1);
     if (n == 0) {
       double value = coefficients[offset + order];

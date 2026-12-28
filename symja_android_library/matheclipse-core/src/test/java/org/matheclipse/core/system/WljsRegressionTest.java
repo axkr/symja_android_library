@@ -1864,7 +1864,7 @@ public class WljsRegressionTest extends ExprEvaluatorTestCase {
     check("g = ListInterpolation[{1, 4, 9, 16, 25, 36}]; {g[2], Abs[g[2.5] - 6.25] < 10^-9}", //
         "{4,True}");
     check("ToString[ListInterpolation[Table[i + j, {i, 5}, {j, 5}]]]", //
-        "InterpolatingFunction({{1.0,5.0},{1.0,5.0}},<>)");
+        "InterpolatingFunction({{1,5},{1,5}},<>)");
   }
 
   /**

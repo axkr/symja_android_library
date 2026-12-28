@@ -213,6 +213,33 @@ public class SimplifyFunctions {
     }
 
     /**
+     * The negative number of a product goes into the odd power of a sum with values of functions, if
+     * at least half of the terms of the sum are negative: <code>-a/(Cos(b)-Cos(c))^3</code> is
+     * <code>a/(-Cos(b)+Cos(c))^3</code>. A polynomial gets its sign from <code>Together</code>.
+     */
+    private static @AllowNIL IExpr signIntoOddPower(IExpr expr) {
+      if (!expr.isTimes() || !expr.first().isNegative()) {
+        return F.NIL;
+      }
+      final IAST times = (IAST) expr;
+      for (int i = 2; i < times.size(); i++) {
+        final IExpr base = times.get(i).base();
+        final IExpr exponent = times.get(i).exponent();
+        if (base.isPlus() && exponent.isInteger() && exponent.isOdd()
+            && Math.abs(exponent.toIntDefault(1)) >= 3
+            && !base.isPolynomialShape(x -> x.isSymbol() || x.isNumber())) {
+          final long negative =
+              ((IAST) base).count(term -> term.isNegative() || term.first().isNegative());
+          if (2 * negative >= base.argSize()) {
+            final IExpr sum = ((IAST) base).map(term -> F.Negate(term), 1);
+            return times.setAtCopy(1, times.first().negate()).setAtCopy(i, F.Power(sum, exponent));
+          }
+        }
+      }
+      return F.NIL;
+    }
+
+    /**
      * The integer factor of an exponent moved into an integer base, <code>3^(2*k)</code> is
      * <code>9^k</code> and <code>10^(3*x)</code> is <code>1000^x</code>, or into a base with a
      * positive integer factor, <code>(3*t)^(2*k)</code> is <code>9^k*t^(2*k)</code>; or
@@ -643,6 +670,14 @@ public class SimplifyFunctions {
         if (powers.isPresent()
             && complexityFunction.apply(powers) <= complexityFunction.apply(best)) {
           temp = powers;
+        }
+        best = temp.orElse(defaultResult);
+        IExpr signs = best.replaceAll(x -> signIntoOddPower(x));
+        if (signs.isPresent()) {
+          signs = engine.evaluate(signs);
+          if (complexityFunction.apply(signs) < complexityFunction.apply(best)) {
+            temp = signs;
+          }
         }
 
         if (assumptionExpr.isPresent() && engine.getAssumptions() != null) {

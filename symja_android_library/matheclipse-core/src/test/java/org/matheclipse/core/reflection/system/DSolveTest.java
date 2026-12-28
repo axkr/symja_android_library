@@ -47,6 +47,39 @@ public class DSolveTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testDSolveKeepsGivenConstants() {
+    check("DSolve(y'(x)==3*C(1)*y(x),y(x),x)", //
+        "{{y(x)->E^(3*x*C(1))*C(2)}}");
+    check("DSolve(y''(x)==4*C(2)^2,y(x),x)", //
+        "{{y(x)->2*x^2*C(2)^2+C(3)+x*C(4)}}");
+    check("DSolveValue(y'(x)==5*x*C(1),y(x),x)", //
+        "5/2*x^2*C(1)+C(2)");
+    check("DSolve({y'(x)==2*y(x),y(0)==C(1)},y(x),x)", //
+        "{{y(x)->E^(2*x)*C(1)}}");
+    check("DSolve(y'(x)==3*k(1)*y(x),y(x),x,GeneratedParameters->k)", //
+        "{{y(x)->E^(3*x*k(1))*k(2)}}");
+  }
+
+  @Test
+  public void testDSolveUnknownFunctionC() {
+    // C(1)==5 is an initial condition, not a given constant
+    check("DSolve({C'(x)==C(x),C(1)==5},C(x),x)", //
+        "{{C(x)->5/E^(1-x)}}");
+    check("DSolve({y'(x)==y(x),y(1)==5},y(x),x,GeneratedParameters->y)", //
+        "{{y(x)->5/E^(1-x)}}");
+  }
+
+  @Test
+  public void testDSolveAssumptionsAboutGivenConstants() {
+    check("Assuming(C(2)>0,DSolve({y'(x)==3*Abs(C(2))*y(x),y(0)==1},y(x),x))", //
+        "{{y(x)->E^(3*x*C(2))}}");
+    check("Assuming(C(1)>0,DSolve(y'(x)==4*Sign(C(1))*y(x),y(x),x))", //
+        "{{y(x)->E^(4*x)*C(2)}}");
+    check("$Assumptions", //
+        "True");
+  }
+
+  @Test
   @Tag(TestTags.SLOW)
   public void testDSolveUnevaluated() {
     // DSolve: For some branches of the general solution, unable to solve for the conditions
@@ -2540,7 +2573,7 @@ public class DSolveTest extends ExprEvaluatorTestCase {
         "{{y(x)->Sqrt(a)*Cosh(x+C(1))}}");
     // with a generated constant as the parameter FullSimplify leaves the logarithms alone
     check("DSolve(y'(x) == Sqrt(y(x)^2 + C(3)), y(x), x)", //
-        "{{y(x)->Sqrt(C(3))*Sinh(x+C(1))}}");
+        "{{y(x)->Sqrt(C(3))*Sinh(x+C(4))}}");
   }
 
   /**

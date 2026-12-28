@@ -13,7 +13,7 @@ public class BesselJRules {
    * <li>index 0 - number of equal rules in <code>RULES</code></li>
 	 * </ul>
 	 */
-  final public static int[] SIZES = { 2, 3 };
+  final public static int[] SIZES = { 3, 3 };
 
   final public static IAST RULES = List(
     IInit(BesselJ, SIZES),
@@ -23,6 +23,9 @@ public class BesselJRules {
     // BesselJ(x_,Undefined):=Undefined
     ISetDelayed(BesselJ(x_,Undefined),
       Undefined),
+    // BesselJ(1/2,0)=0
+    ISet(BesselJ(C1D2,C0),
+      C0, true),
     // BesselJ(-1/2,z_):=(Sqrt(2/Pi)*Cos(z))/Sqrt(z)
     ISetDelayed(BesselJ(CN1D2,z_),
       Times(CSqrt2DPi,Cos(z),Power(z,CN1D2))),

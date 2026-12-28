@@ -22,6 +22,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.polynomials.BartonZippelDecomposition;
+import org.matheclipse.core.polynomials.SparsePolynomials;
 import edu.jas.arith.BigRational;
 import edu.jas.arith.ModInteger;
 import edu.jas.arith.ModIntegerRing;
@@ -144,18 +145,9 @@ public class Decompose extends AbstractFunctionOptionEvaluator {
     // the coefficients of the exponents which occur; an exponent can be very large
     final Map<IInteger, IASTAppendable> coefficients = new TreeMap<>();
     for (IExpr term : polynomial.isPlus() ? (IAST) polynomial : F.Plus(polynomial)) {
-      IInteger exponent = F.C0;
       final IASTAppendable coefficient = F.TimesAlloc(4);
-      for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
-        if (factor.isFree(x)) {
-          coefficient.append(factor);
-        } else if (factor.equals(x)) {
-          exponent = exponent.add(F.C1);
-        } else if (factor.isPower() && factor.base().equals(x) && factor.exponent().isInteger()) {
-          exponent = exponent.add((IInteger) factor.exponent());
-        } else {
-          return F.NIL;
-        }
+      if (!(SparsePolynomials.monomialExponent(term, x, coefficient) instanceof IInteger exponent)) {
+        return F.NIL;
       }
       coefficients.computeIfAbsent(exponent, key -> F.PlusAlloc(2)).append(coefficient);
     }

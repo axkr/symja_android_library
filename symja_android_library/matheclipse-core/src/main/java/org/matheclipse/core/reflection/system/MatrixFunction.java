@@ -1,16 +1,26 @@
 package org.matheclipse.core.reflection.system;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import org.apfloat.Apfloat;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.AbstractMatrix1Expr;
+import org.matheclipse.core.expression.ApcomplexNum;
+import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.parser.client.ParserConfig;
 
 /**
  * <pre>
@@ -44,8 +54,92 @@ public class MatrixFunction extends AbstractFunctionEvaluator {
     }
   }
 
+  /** Numbers with a larger decimal exponent have no fraction of a reasonable size. */
+  private static final long MAX_DECIMAL_EXPONENT = 10_000L;
+
+  /** The time limit in milliseconds for the function of an exact matrix. */
+  private static final long EXACT_MATRIX_MILLIS = 10_000L;
+
+  /**
+   * The function of a matrix with numbers of more than machine precision: the numbers have an exact
+   * decimal value, and the result for them is rounded to the least precision of the numbers. A
+   * machine number among them makes all of them machine numbers.
+   */
+  private static @AllowNIL IExpr arbitraryPrecision(IExpr f, IExpr m, EvalEngine engine) {
+    final IExpr matrix = m.normal(false);
+    if (!matrix.isFree(x -> isMachineNumber(x), false)) {
+      final IExpr machineMatrix = matrix.replaceAll(MatrixFunction::machineValue).orElse(matrix);
+      if (!machineMatrix.isFree(x -> x.isInexactNumber() && !isMachineNumber(x), false)) {
+        return F.NIL;
+      }
+      final long oldPrecision = engine.getNumericPrecision();
+      try {
+        engine.setNumericPrecision(ParserConfig.MACHINE_PRECISION - 1L);
+        final IExpr result = engine.evaluate(F.binaryAST2(S.MatrixFunction, f, machineMatrix));
+        return result.isList() ? result : F.NIL;
+      } finally {
+        engine.setNumericPrecision(oldPrecision);
+      }
+    }
+    final long[] precision = {Long.MAX_VALUE};
+    final IExpr exact = matrix.replaceAll(x -> {
+      if (!hasDecimalValue(x)) {
+        return F.NIL;
+      }
+      if (x instanceof ApfloatNum) {
+        precision[0] = Math.min(precision[0], ((ApfloatNum) x).precision());
+        return decimalValue(((ApfloatNum) x).apfloatValue());
+      }
+      final ApcomplexNum z = (ApcomplexNum) x;
+      precision[0] = Math.min(precision[0], z.precision());
+      return F.CC(decimalValue(z.apcomplexValue().real()), decimalValue(z.apcomplexValue().imag()))
+          .normalize();
+    });
+    if (exact.isNIL() || !exact.isFree(IExpr::isInexactNumber, false)) {
+      return F.NIL;
+    }
+    final IExpr result = TimeLimits.evaluateOrNil(
+        F.N(F.binaryAST2(S.MatrixFunction, f, exact), F.ZZ(precision[0])), EXACT_MATRIX_MILLIS);
+    return result.isList() ? result : F.NIL;
+  }
+
+  private static boolean isMachineNumber(IExpr x) {
+    return x.isInexactNumber() && !(x instanceof ApfloatNum) && !(x instanceof ApcomplexNum);
+  }
+
+  /** The machine number for an arbitrary precision number. */
+  private static @AllowNIL IExpr machineValue(IExpr x) {
+    if (x instanceof ApfloatNum) {
+      return F.num(((ApfloatNum) x).doubleValue());
+    }
+    if (x instanceof ApcomplexNum) {
+      return F.complexNum(((ApcomplexNum) x).evalfc());
+    }
+    return F.NIL;
+  }
+
+  /** Is <code>x</code> an arbitrary precision number with a fraction of a reasonable size? */
+  private static boolean hasDecimalValue(IExpr x) {
+    if (x instanceof ApfloatNum) {
+      return Math.abs(((ApfloatNum) x).apfloatValue().scale()) <= MAX_DECIMAL_EXPONENT
+          || x.isZero();
+    }
+    return x instanceof ApcomplexNum
+        && Math.abs(((ApcomplexNum) x).apcomplexValue().scale()) <= MAX_DECIMAL_EXPONENT;
+  }
+
+  /** The exact rational value of the decimal digits of <code>x</code>. */
+  private static IRational decimalValue(Apfloat x) {
+    return fraction(new BigDecimal(x.toString()));
+  }
+
+  private static IRational fraction(BigDecimal decimal) {
+    return decimal.scale() <= 0 ? F.QQ(decimal.toBigIntegerExact(), BigInteger.ONE)
+        : F.QQ(decimal.unscaledValue(), BigInteger.TEN.pow(decimal.scale()));
+  }
+
   @Override
-  public IExpr evaluate(final IAST ast, EvalEngine engine) {
+  public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
     IExpr f = ast.arg1();
     if (!f.isFunction() && !f.isSymbol()) {
       // `1` is not a univariate pure function.
@@ -59,6 +153,10 @@ public class MatrixFunction extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     int n = dims[0];
+    if (AbstractMatrix1Expr.hasArbitraryPrecisionNumber(m)
+        || (engine.isArbitraryMode() && !m.isFree(IExpr::isInexactNumber, false))) {
+      return arbitraryPrecision(f, m, engine);
+    }
 
     // Diagonalization approach using Eigensystem(m) -> {eigenvalues, eigenvectors}
     IExpr eigenResult = engine.evaluate(F.Eigensystem(m));

@@ -1512,7 +1512,8 @@ public class MinMaxFunctions {
 
     private static boolean isRelationsWithConstants(IExpr expr, IExpr x, boolean families) {
       if (expr.isTrue() || expr.isFalse()
-          || (families && expr.equals(F.Element(F.C(1), S.Integers)))) {
+          || (families && expr.isAST(S.Element, 3) && expr.first().isAST(S.C, 2)
+              && expr.second() == S.Integers)) {
         return true;
       }
       if (expr.isAnd() || expr.isOr()) {

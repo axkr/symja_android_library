@@ -3865,43 +3865,43 @@ public class SolveTest extends ExprEvaluatorTestCase {
     // kernel soln s=Sin(x)=1/2, t=Sin(y)=1 -> x=Pi/6 (& 5Pi/6), y=Pi/2
     check("Solve({3*Sin(x)+2*Sin(y)==7/2, 2*Sin(x)-3*Sin(y)==-2},{x,y})", //
         "{{x->ConditionalExpression(Pi/6+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
-            + "2+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
-            + "2+2*Pi*C(1),C(1)∈Integers)}}");
+            + "2+2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
+            + "2+2*Pi*C(2),C(2)∈Integers)}}");
     // kernel soln Cos(x)=1/2, Cos(y)=-1/2 -> x=Pi/3 (&-Pi/3), y=2Pi/3 (&-2Pi/3)
     check("Solve({Cos(x)+Cos(y)==0, Cos(x)-Cos(y)==1},{x,y})", //
         "{{x->ConditionalExpression(-Pi/3+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(-\n" //
-            + "2/3*Pi+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(-Pi/3+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(\n" //
-            + "2/3*Pi+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(Pi/3+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(-\n" //
-            + "2/3*Pi+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(Pi/3+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(\n" //
-            + "2/3*Pi+2*Pi*C(1),C(1)∈Integers)}}");
+            + "2/3*Pi+2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(-Pi/3+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(\n" //
+            + "2/3*Pi+2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(Pi/3+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(-\n" //
+            + "2/3*Pi+2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(Pi/3+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(\n" //
+            + "2/3*Pi+2*Pi*C(2),C(2)∈Integers)}}");
     // kernel soln Tan(x)=1, Tan(y)=-1 -> x=Pi/4, y=-Pi/4 (period Pi, one family each)
     check("Solve({Tan(x)+Tan(y)==0, 2*Tan(x)+Tan(y)==1},{x,y})", //
         "{{x->ConditionalExpression(Pi/4+Pi*C(1),C(1)∈Integers),y->ConditionalExpression(-Pi/\n" //
-            + "4+Pi*C(1),C(1)∈Integers)}}");
+            + "4+Pi*C(2),C(2)∈Integers)}}");
     // mixed heads: Sin(x)=1/2, Cos(y)=1/2 -> x=Pi/6, y=Pi/3
     check("Solve({2*Sin(x)+2*Cos(y)==2, 4*Sin(x)-2*Cos(y)==1},{x,y})", //
         "{{x->ConditionalExpression(Pi/6+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(-Pi/\n" //
-            + "3+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(Pi/6+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
-            + "3+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(-Pi/\n" //
-            + "3+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
-            + "3+2*Pi*C(1),C(1)∈Integers)}}");
+            + "3+2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(Pi/6+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
+            + "3+2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(-Pi/\n" //
+            + "3+2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
+            + "3+2*Pi*C(2),C(2)∈Integers)}}");
     // three variables: Sin(x)=1/2, Sin(y)=1, Sin(z)=-1/2 -> x=Pi/6, y=Pi/2, z=-Pi/6
     check(
         "Solve({Sin(x)+Sin(y)+Sin(z)==1, Sin(x)-Sin(y)+Sin(z)==-1, Sin(x)+Sin(y)-Sin(z)==2},{x,y,z})", //
         "{{x->ConditionalExpression(Pi/6+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
-            + "2+2*Pi*C(1),C(1)∈Integers),z->ConditionalExpression(-Pi/6+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(Pi/\n" //
-            + "6+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/2+2*Pi*C(1),C(1)∈Integers),z->ConditionalExpression(\n" //
-            + "7/6*Pi+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
-            + "2+2*Pi*C(1),C(1)∈Integers),z->ConditionalExpression(-Pi/6+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(\n" //
-            + "5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/2+2*Pi*C(1),C(1)∈Integers),z->ConditionalExpression(\n" //
-            + "7/6*Pi+2*Pi*C(1),C(1)∈Integers)}}");
+            + "2+2*Pi*C(2),C(2)∈Integers),z->ConditionalExpression(-Pi/6+2*Pi*C(3),C(3)∈Integers)},{x->ConditionalExpression(Pi/\n" //
+            + "6+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/2+2*Pi*C(2),C(2)∈Integers),z->ConditionalExpression(\n" //
+            + "7/6*Pi+2*Pi*C(3),C(3)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
+            + "2+2*Pi*C(2),C(2)∈Integers),z->ConditionalExpression(-Pi/6+2*Pi*C(3),C(3)∈Integers)},{x->ConditionalExpression(\n" //
+            + "5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/2+2*Pi*C(2),C(2)∈Integers),z->ConditionalExpression(\n" //
+            + "7/6*Pi+2*Pi*C(3),C(3)∈Integers)}}");
     // nonlinear in the kernels (product): double root Sin(x)=Sin(y)=1/2 -> x,y = Pi/6 (& 5Pi/6)
     check("Solve({Sin(x)*Sin(y)==1/4, Sin(x)+Sin(y)==1},{x,y})", //
         "{{x->ConditionalExpression(Pi/6+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
-            + "6+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(Pi/6+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(\n" //
-            + "5/6*Pi+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
-            + "6+2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(\n" //
-            + "5/6*Pi+2*Pi*C(1),C(1)∈Integers)}}");
+            + "6+2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(Pi/6+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(\n" //
+            + "5/6*Pi+2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(Pi/\n" //
+            + "6+2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(5/6*Pi+2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(\n" //
+            + "5/6*Pi+2*Pi*C(2),C(2)∈Integers)}}");
   }
 
   @Test
@@ -3909,23 +3909,132 @@ public class SolveTest extends ExprEvaluatorTestCase {
     // Sinh(x)=3/4 -> x=Log(2); Sinh(y)=4/3 -> y=Log(3) (ArcSinh[3/4]=Log2, ArcSinh[4/3]=Log3)
     check("Solve({4*Sinh(x)+3*Sinh(y)==7, 4*Sinh(x)-3*Sinh(y)==-1},{x,y})", //
         "{{x->ConditionalExpression(I*Pi-ArcSinh(3/4)+I*2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(I*Pi-ArcSinh(\n" //
-            + "4/3)+I*2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(I*Pi-ArcSinh(3/4)+I*2*Pi*C(\n" //
-            + "1),C(1)∈Integers),y->ConditionalExpression(ArcSinh(4/3)+I*2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(ArcSinh(\n" //
+            + "4/3)+I*2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(I*Pi-ArcSinh(3/4)+I*2*Pi*C(\n" //
+            + "1),C(1)∈Integers),y->ConditionalExpression(ArcSinh(4/3)+I*2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(ArcSinh(\n" //
             + "3/4)+I*2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(I*Pi-ArcSinh(4/3)+I*2*Pi*C(\n" //
-            + "1),C(1)∈Integers)},{x->ConditionalExpression(ArcSinh(3/4)+I*2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(ArcSinh(\n" //
-            + "4/3)+I*2*Pi*C(1),C(1)∈Integers)}}");
+            + "2),C(2)∈Integers)},{x->ConditionalExpression(ArcSinh(3/4)+I*2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(ArcSinh(\n" //
+            + "4/3)+I*2*Pi*C(2),C(2)∈Integers)}}");
     // Cosh(x)=5/4 -> x=+-Log(2); Cosh(y)=5/3 -> y=+-Log(3) (Cosh even -> +- branches)
     check("Solve({4*Cosh(x)+4*Cosh(y)==17, 4*Cosh(x)-4*Cosh(y)==7},{x,y})", //
         "{{x->ConditionalExpression(-ArcCosh(3)+I*2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(-ArcCosh(\n" //
-            + "5/4)+I*2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(-ArcCosh(3)+I*2*Pi*C(\n" //
-            + "1),C(1)∈Integers),y->ConditionalExpression(ArcCosh(5/4)+I*2*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(ArcCosh(\n" //
-            + "3)+I*2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(-ArcCosh(5/4)+I*2*Pi*C(1),C(\n" //
-            + "1)∈Integers)},{x->ConditionalExpression(ArcCosh(3)+I*2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(ArcCosh(\n" //
-            + "5/4)+I*2*Pi*C(1),C(1)∈Integers)}}");
+            + "5/4)+I*2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(-ArcCosh(3)+I*2*Pi*C(\n" //
+            + "1),C(1)∈Integers),y->ConditionalExpression(ArcCosh(5/4)+I*2*Pi*C(2),C(2)∈Integers)},{x->ConditionalExpression(ArcCosh(\n" //
+            + "3)+I*2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(-ArcCosh(5/4)+I*2*Pi*C(2),C(\n" //
+            + "2)∈Integers)},{x->ConditionalExpression(ArcCosh(3)+I*2*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(ArcCosh(\n" //
+            + "5/4)+I*2*Pi*C(2),C(2)∈Integers)}}");
     // Tanh(x)=3/5 -> x=Log(2); Tanh(y)=4/5 -> y=Log(3) (ArcTanh[3/5]=Log2, ArcTanh[4/5]=Log3)
     check("Solve({5*Tanh(x)+5*Tanh(y)==7, 5*Tanh(x)-5*Tanh(y)==-1},{x,y})", //
         "{{x->ConditionalExpression(ArcTanh(3/5)+I*Pi*C(1),C(1)∈Integers),y->ConditionalExpression(ArcTanh(\n" //
-            + "4/5)+I*Pi*C(1),C(1)∈Integers)}}");
+            + "4/5)+I*Pi*C(2),C(2)∈Integers)}}");
+  }
+
+  @Test
+  public void testGeneratedConstantsOfSeveralUnknowns() {
+    // the families of two unknowns are independent of each other
+    check("Solve(Tan(x)==2&&E^y==7,{x,y})", //
+        "{{x->ConditionalExpression(ArcTan(2)+Pi*C(1),C(1)∈Integers),y->ConditionalExpression(\n"
+            + "I*2*Pi*C(2)+Log(7),C(2)∈Integers)}}");
+    check("Solve({E^u==4,E^v==9,E^w==11},{u,v,w})/.ConditionalExpression(a_,_):>a", //
+        "{{u->I*2*Pi*C(1)+Log(4),v->I*2*Pi*C(2)+Log(9),w->I*2*Pi*C(3)+Log(11)}}");
+    // a value which follows from another one keeps its constant
+    check("Solve({Tan(x)==2,y==3*x},{x,y})/.ConditionalExpression(a_,_):>a", //
+        "{{x->ArcTan(2)+Pi*C(1),y->3*ArcTan(2)+3*Pi*C(1)}}");
+    check("SolveValues({Tan(x)==2,Tan(y)==5},{y,x})/.ConditionalExpression(a_,_):>a", //
+        "{{ArcTan(5)+Pi*C(1),ArcTan(2)+Pi*C(2)}}");
+    check("Reduce(Tan(x)==2&&Tan(y)==5,{x,y},Reals)//FreeQ(#,C(2))&", //
+        "False");
+  }
+
+  @Test
+  public void testFamilyInsertedInOtherEquations() {
+    check("Solve({E^x==5,E^y==x},{x,y})", //
+        "{{x->ConditionalExpression(I*2*Pi*C(1)+Log(5),C(1)∈Integers),y->ConditionalExpression(\n"
+            + "I*2*Pi*C(2)+Log(I*2*Pi*C(1)+Log(5)),C(1)∈Integers&&C(2)∈Integers)}}");
+    // E^x has one value for the whole family
+    check("Solve({E^x==5,y==E^(2*x)+1},{x,y})", //
+        "{{x->ConditionalExpression(I*2*Pi*C(1)+Log(5),C(1)∈Integers),y->26}}");
+    check("SolveValues({E^x==5,y^2==x+2},{x,y})[[All,2,1]]", //
+        "{-Sqrt(2+I*2*Pi*C(1)+Log(5)),Sqrt(2+I*2*Pi*C(1)+Log(5))}");
+    // all values of x, not only ArcTan(4)
+    check("Solve({Tan(x)==4,E^y==x},{x,y})/.ConditionalExpression(a_,_):>a", //
+        "{{x->ArcTan(4)+Pi*C(1),y->I*2*Pi*C(2)+Log(ArcTan(4)+Pi*C(1))}}");
+  }
+
+  @Test
+  public void testIntegersWithParameters() {
+    check("SolveValues(3*x+5*y==c,{x,y},Integers)[[1,All,1]]", //
+        "{2*C(1)+5*C(2),-C(1)-3*C(2)}");
+    check("SolveValues(3*x+5*y==c,{x,y},Integers)[[1,1,2]]", //
+        "(C(1)|C(2))∈Integers&&c==C(1)");
+    check("SolveValues(3*x+5*y==C(1),{x,y},Integers)[[1,1]]", //
+        "ConditionalExpression(2*C(2)+5*C(3),(C(2)|C(3))∈Integers&&C(1)==C(2))");
+    check("Solve(3*x==2*c,x,Integers)", //
+        "{{x->ConditionalExpression(2*C(1),C(1)∈Integers&&c==3*C(1))}}");
+    // the left side is even for all integers
+    check("Solve(4*x+6*y==2*c+1,{x,y},Integers)", //
+        "{}");
+    // not linear
+    check("Solve(a*x==2,x,Integers)", //
+        "Solve(a*x==2,x,Integers)");
+  }
+
+  @Test
+  public void testGeneratedConstantsAvoidGivenOnes() {
+    check("Solve(5*E^C(1)==20,C(1))", //
+        "{{C(1)->ConditionalExpression(I*2*Pi*C(2)+Log(4),C(2)∈Integers)}}");
+    check("Solve(Tan(x)==C(1)+C(3),x)", //
+        "{{x->ConditionalExpression(ArcTan(C(1)+C(3))+Pi*C(2),C(2)∈Integers)}}");
+    check("Solve(Tan(x)==C(4),x)", //
+        "{{x->ConditionalExpression(ArcTan(C(4))+Pi*C(1),C(1)∈Integers)}}");
+    check("Solve({Tan(x)==C(2),E^y==C(1)},{x,y})/.ConditionalExpression(a_,_):>a", //
+        "{{x->ArcTan(C(2))+Pi*C(3),y->I*2*Pi*C(4)+Log(C(1))}}");
+    check("Reduce(Tan(x)==C(1),x)//FreeQ(#,Element(C(1),_))&", //
+        "True");
+  }
+
+  @Test
+  public void testGeneratedParametersOption() {
+    check("Solve(E^x==9,x,GeneratedParameters->k)", //
+        "{{x->ConditionalExpression(I*2*Pi*k(1)+Log(9),k(1)∈Integers)}}");
+    check("Solve(Tan(k(1))==4,k(1),GeneratedParameters->k)", //
+        "{{k(1)->ConditionalExpression(ArcTan(4)+Pi*k(2),k(2)∈Integers)}}");
+    check("SolveValues(4*x+7*y==2,{x,y},Integers,GeneratedParameters->k)//FreeQ(#,C)&", //
+        "True");
+  }
+
+  @Test
+  public void testInverseFunctionsOfSums() {
+    check("Solve({Tan(x+3*y)==2,x-y==4},{x,y})/.ConditionalExpression(a_,_):>a", //
+        "{{x->3+ArcTan(2)/4+1/4*Pi*C(1),y->-1+ArcTan(2)/4+1/4*Pi*C(1)}}");
+    // both branches of the inverse sine
+    check("Solve({Sin(x+y)==1/3,x-y==2},{x,y})//Length", //
+        "2");
+    check("Solve({Log(x+y)==3,x-y==0},{x,y})", //
+        "{{x->E^3/2,y->E^3/2}}");
+  }
+
+  @Test
+  public void testCompoundParametersOverReals() {
+    check("Solve(E^(2*x)==g(1),x,Reals)", //
+        "{{x->ConditionalExpression(Log(g(1))/2,g(1)>0)}}");
+    check("Solve(E^x==g(1)+p0,x,Reals)", //
+        "{{x->ConditionalExpression(Log(p0+g(1)),p0>-g(1))}}");
+    check("Solve(x^2==5*C(1),x,Reals)", //
+        "{{x->ConditionalExpression(-Sqrt(5)*Sqrt(C(1)),C(1)>=0)},{x->ConditionalExpression(Sqrt(\n"
+            + "5)*Sqrt(C(1)),C(1)>=0)}}");
+    check("Reduce(3^x==C(1),x,Reals)//FreeQ(#,DirectedInfinity)&", //
+        "True");
+  }
+
+  @Test
+  public void testBoundVariablesOverReals() {
+    // g(t) isn't one value where t is bound
+    check("Solve(Integrate(g(t),{t,0,x})==5,x,Reals)", //
+        "Solve(Integrate(g(t),{t,0,x})==5,x,Reals)");
+    check("Solve(x==4*Sum(g(k),{k,1,n}),x,Reals)//FreeQ(#,Sum)&", //
+        "False");
+    check("Solve(x==g(t)+Limit(g(t),t->0),x,Reals)//FreeQ(#,Limit)&", //
+        "False");
   }
 
   @Test
@@ -4906,5 +5015,76 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{x->-(7/Pi)^(1/4)},{x->-I*(7/Pi)^(1/4)},{x->I*(7/Pi)^(1/4)},{x->(7/Pi)^(1/4)}}");
     check("Solve(7/x^4==Pi&&x>0,x,Reals)", //
         "{{x->(7/Pi)^(1/4)}}");
+  }
+
+  @Test
+  public void testExponentialOfSeveralUnknowns() {
+    check("Solve({E^(x+2*y)==5,x-y==3},{x,y})", //
+        "{{x->ConditionalExpression(1/3*(6+I*2*Pi*C(1)+Log(5)),C(1)∈Integers),y->ConditionalExpression(\n" //
+            + "1/3*(-3+I*2*Pi*C(1)+Log(5)),C(1)∈Integers)}}");
+    check("Solve({E^(x+y)==0,x-y==3},{x,y})", //
+        "{}");
+    check("Solve({E^(x+y)==5,x+y==3},{x,y})", //
+        "{}");
+  }
+
+  @Test
+  public void testScopedValuesOverReals() {
+    // a sum or an integral without the unknown is one real parameter
+    check("Solve(2*x==Sum(h(k),{k,1,m}),x,Reals)", //
+        "{{x->Sum(h(k),{k,1,m})/2}}");
+    check("Solve(E^x==Integrate(h(t),{t,0,2}),x,Reals)", //
+        "{{x->ConditionalExpression(Log(Integrate(h(t),{t,0,2})),Integrate(h(t),{t,0,2})>\n" //
+            + "0)}}");
+    check("Solve(E^x==h({1,2}),x,Reals)", //
+        "{{x->ConditionalExpression(Log(h({1,2})),h({1,2})>0)}}");
+  }
+
+  @Test
+  public void testGeneratedParametersNextToGivenConstants() {
+    // the numbers of the constants C(k) don't matter for constants with another head
+    check("Solve(Cot(x)==C(1),x,GeneratedParameters->k)", //
+        "{{x->ConditionalExpression(ArcCot(C(1))+Pi*k(1),k(1)∈Integers)}}");
+    check("Solve(Cot(x)==k(1)+C(2),x,GeneratedParameters->k)", //
+        "{{x->ConditionalExpression(ArcCot(C(2)+k(1))+Pi*k(2),k(2)∈Integers)}}");
+  }
+
+  @Test
+  public void testPowerWithUnknownBase() {
+    check("Solve({x^y==9,y==2},{x,y})", //
+        "{{x->-3,y->2},{x->3,y->2}}");
+    check("Solve({x^y==27,x==3},{x,y})", //
+        "{{x->3,y->ConditionalExpression(3+(I*2*Pi*C(1))/Log(3),C(1)∈Integers)}}");
+  }
+
+  @Test
+  public void testSingleMembersOfFamily() {
+    // only the member C(1)==0 fits
+    check("Solve({3^(x+y)==81,x+y==4},{x,y})", //
+        "{{y->4-x}}");
+    check("Solve({E^(x-y)==1,x==y},{x,y})", //
+        "{{y->x}}");
+    // no member fits
+    check("Solve({E^(x+y)==7,x+y==2},{x,y})", //
+        "{}");
+    // a member with more solutions than the family
+    check("Solve({E^x==1,x*(y^2-3)==0},{x,y})", //
+        "{{x->ConditionalExpression(I*2*Pi*C(1),C(1)∈Integers),y->-Sqrt(3)},{x->ConditionalExpression(\n" //
+            + "I*2*Pi*C(1),C(1)∈Integers),y->Sqrt(3)},{x->0}}");
+    check("Solve({E^(x*y)==1,x==0},{x,y})", //
+        "{{x->0}}");
+    check("Solve({E^(x+y)==1,x+y==b},{x,y})", //
+        "Solve({E^(x+y)==1,x+y==b},{x,y})");
+  }
+
+  @Test
+  public void testInfiniteSumOverReals() {
+    check("Solve(x==Sum(1/(n^4+Sqrt(n)),{n,1,Infinity}),x,Reals)", //
+        "{{x->Sum(1/(Sqrt(n)+n^4),{n,1,Infinity})}}");
+    check("Solve(E^x==Sum(1/(n^4+Sqrt(n)),{n,1,Infinity}),x,Reals)", //
+        "{{x->ConditionalExpression(Log(Sum(1/(Sqrt(n)+n^4),{n,1,Infinity})),Sum(1/(Sqrt(n)+n^\n" //
+            + "4),{n,1,Infinity})>0)}}");
+    check("Solve(x==Product(1+1/(n^4+Sqrt(n)),{n,1,Infinity}),x,Reals)", //
+        "{{x->Product(1+1/(Sqrt(n)+n^4),{n,1,Infinity})}}");
   }
 }

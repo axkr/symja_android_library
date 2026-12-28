@@ -80,6 +80,7 @@ import org.matheclipse.core.reduce.IntegerSolveResult;
 import org.matheclipse.core.reduce.IntegerSystem;
 import org.matheclipse.core.reduce.LinearFactors;
 import org.matheclipse.core.reduce.QuadraticDiophantine;
+import org.matheclipse.core.sympy.core.traversal.Traversal;
 
 /**
  *
@@ -416,7 +417,11 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     private IAST solveOneVariableEquation(ExprAnalyzer exprAnalyzer, boolean numericFlag,
         EvalEngine engine) {
       final IExpr original = exprAnalyzer.getOriginalExpr();
-      final IAST listOfRules = rulesOfOneVariableEquation(exprAnalyzer, numericFlag, engine);
+      final Set<IExpr> unknowns = exprAnalyzer.getVariableSet();
+      final IAST listOfRules = unknowns.size() == 1
+          ? GeneratedConstants.forUnknown(unknowns.iterator().next(), exprAnalyzer.getNumerator(),
+              engine, () -> rulesOfOneVariableEquation(exprAnalyzer, numericFlag, engine))
+          : rulesOfOneVariableEquation(exprAnalyzer, numericFlag, engine);
       if (!numericFlag && listOfRules.isListOfRules(false) && original != null
           && exprAnalyzer.getVariableSet().size() == 1) {
         final IExpr variable = exprAnalyzer.getVariableSet().iterator().next();
@@ -812,7 +817,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       IASTAppendable newListOfRules = F.ListAlloc(listOfRules.size() + 4);
       for (int i = 1; i < listOfRules.size(); i++) {
         IAST rule = (IAST) listOfRules.get(i);
-        IExpr rhs = F.subst(rule.arg2(), SolveUtils::substitute$InverseFunction);
+        IExpr rhs = GeneratedConstants.forUnknown(rule.arg1(), rule.arg2(), engine,
+            () -> F.subst(rule.arg2(), SolveUtils::substitute$InverseFunction));
         rhs = engine.evaluate(rhs);
         if (rhs.isList()) {
           IAST rhsList = (IAST) rhs;
@@ -935,6 +941,11 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             return powerSumRoots;
           }
 
+          if (hasOtherParameters(originalExpr, variable, engine)) {
+            // no numeric search can evaluate the expression
+            continue;
+          }
+
           // heuristic to find roots: find maximum/minimum and search for roots around these values.
           // Guard against deep mutual recursion: the (N)Maximize/(N)Minimize optimizers may call
           // Solve again, which would re-enter this heuristic. Only run it at optimizer reentrancy
@@ -946,14 +957,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
               // prefer the exact symbolic optimizers Maximize/Minimize (they may yield exact
               // roots),
               // fall back to the numeric NMaximize/NMinimize only if nothing was found.
-              IExpr maximum = engine.evaluate(F.Maximize(originalExpr, variable));
+              IExpr maximum = engine.evalQuiet(F.Maximize(originalExpr, variable));
               findRootsFromExtremum(maximum, originalExpr, variable, solutionSet, engine);
-              IExpr minimum = engine.evaluate(F.Minimize(originalExpr, variable));
+              IExpr minimum = engine.evalQuiet(F.Minimize(originalExpr, variable));
               findRootsFromExtremum(minimum, originalExpr, variable, solutionSet, engine);
               if (solutionSet.isEmpty()) {
-                maximum = engine.evaluate(F.NMaximize(originalExpr, variable));
+                maximum = engine.evalQuiet(F.NMaximize(originalExpr, variable));
                 findRootsFromExtremum(maximum, originalExpr, variable, solutionSet, engine);
-                minimum = engine.evaluate(F.NMinimize(originalExpr, variable));
+                minimum = engine.evalQuiet(F.NMinimize(originalExpr, variable));
                 findRootsFromExtremum(minimum, originalExpr, variable, solutionSet, engine);
               }
               if (!solutionSet.isEmpty()) {
@@ -973,6 +984,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         }
       }
       return F.NIL;
+    }
+
+    /**
+     * Whether <code>expr</code> has no numeric value for a number in place of
+     * <code>variable</code>, as another symbol or a value <code>g(1)</code> is left.
+     */
+    private static boolean hasOtherParameters(IExpr expr, IExpr variable, EvalEngine engine) {
+      return engine.evalQuiet(F.N(F.subst(expr, variable, F.num(0.7390851332151607))))
+          .has(x -> x.isVariable() || (x.isAST() && x.head().isSymbol()
+              && (x.head() == S.C || !x.head().isBuiltInSymbol())), true);
     }
 
     /** The largest degree of the polynomial in {@link #powerSumRoots}. */
@@ -2307,6 +2328,284 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         combinations = next;
       }
       return solveNumeric(combinations, numericFlag, engine);
+    }
+
+    /**
+     * Solve a system in which one equation has a single variable, and this variable in an
+     * exponential, trigonometric or hyperbolic function: the family of its values is inserted in
+     * the other equations. In <code>{E^x==3, E^y==x}</code> the elimination of <code>x</code> would
+     * have to invert <code>E^x</code> while <code>x</code> is also a variable of a polynomial.
+     *
+     * @return {@link F#NIL} if there is no such equation, or if a part of the system isn't solved
+     */
+    private static @AllowNIL IExpr solveFamilyFirst(IAST termsEqualZeroList, IAST variables,
+        EvalEngine engine) {
+      if (variables.argSize() < 2 || termsEqualZeroList.argSize() != variables.argSize()
+          || isDecoupled(termsEqualZeroList, variables)) {
+        return F.NIL;
+      }
+      for (int i = 1; i < termsEqualZeroList.size(); i++) {
+        final IExpr term = termsEqualZeroList.get(i);
+        final IAST inTerm = variables.select(v -> !term.isFree(v, true));
+        final IExpr exponent = inTerm.argSize() < 2 ? F.NIL : onlyExponent(term, variables);
+        if (exponent.isPresent()) {
+          final IExpr result = solveExponentFirst(term, exponent, termsEqualZeroList.removeAtCopy(i),
+              variables, engine);
+          if (result.isPresent()) {
+            return result;
+          }
+          continue;
+        }
+        if (inTerm.argSize() != 1 || !hasPeriodicFunction(term, inTerm.arg1())) {
+          continue;
+        }
+        final IExpr variable = inTerm.arg1();
+        final IExpr values =
+            engine.evalQuiet(F.SolveDistinct(F.list(F.Equal(term, F.C0)), F.list(variable)));
+        if (values.isEmptyList()) {
+          return values;
+        }
+        if (!values.isListOfLists()) {
+          return F.NIL;
+        }
+        final IAST others = termsEqualZeroList.removeAtCopy(i);
+        final IAST otherVariables = variables.select(v -> !v.equals(variable));
+        if (!others.forAll(other -> !other.isFree(v -> otherVariables.indexOf(v) > 0, true))) {
+          // a second equation for the same variable
+          return F.NIL;
+        }
+        final IASTAppendable result = F.ListAlloc();
+        for (IExpr value : (IAST) values) {
+          if (value.argSize() != 1 || !value.first().isRuleAST()
+              || !insertFamily((IAST) value.first(), others, otherVariables, variables, result,
+                  engine)) {
+            return F.NIL;
+          }
+        }
+        return result;
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The exponent <code>x+y</code> of a term like <code>E^(x+y)-2</code>, which has the variables
+     * only there.
+     */
+    private static @AllowNIL IExpr onlyExponent(IExpr term, IAST variables) {
+      final Predicate<IExpr> hasVariables = x -> !x.isFree(v -> variables.indexOf(v) > 0, true);
+      final Set<IExpr> exponents = new HashSet<IExpr>();
+      term.has(x -> {
+        if (x.isPower() && hasVariables.test(x.exponent())) {
+          exponents.add(x.exponent());
+        }
+        return false;
+      }, false);
+      if (exponents.size() != 1) {
+        return F.NIL;
+      }
+      final IExpr exponent = exponents.iterator().next();
+      // a variable in the base, as in x^y, stays
+      final IExpr rest = F.subst(term,
+          x -> x.isPower() && x.exponent().equals(exponent) && !hasVariables.test(x.base()) ? F.C1
+              : F.NIL);
+      return hasVariables.test(rest) ? F.NIL : exponent;
+    }
+
+    /**
+     * Solve a system with an equation for the exponent of a power: <code>E^(x+y)==2</code> is
+     * <code>x+y==Log(2)+2*I*Pi*C(1)</code>.
+     *
+     * @return {@link F#NIL} if a part of the system isn't solved
+     */
+    private static @AllowNIL IExpr solveExponentFirst(IExpr term, IExpr exponent, IAST others,
+        IAST variables, EvalEngine engine) {
+      final ISymbol unknown = F.Dummy(EvalEngine.uniqueOrderedName("u$"));
+      final IExpr values = engine.evalQuiet(F.SolveDistinct(
+          F.list(F.Equal(F.subst(term,
+              x -> x.isPower() && x.exponent().equals(exponent) ? F.Power(x.base(), unknown)
+                  : F.NIL),
+              F.C0)),
+          F.list(unknown)));
+      if (values.isEmptyList()) {
+        return values;
+      }
+      if (!values.isListOfLists()) {
+        return F.NIL;
+      }
+      final IASTAppendable result = F.ListAlloc();
+      for (IExpr value : (IAST) values) {
+        if (value.argSize() != 1 || !value.first().isRuleAST()
+            || !insertFamily((IAST) value.first(),
+                others.appendClone(F.Subtract(exponent, unknown)), variables, variables, result,
+                engine)) {
+          return F.NIL;
+        }
+      }
+      return result;
+    }
+
+    /**
+     * Appends the solutions of the <code>equations</code> for one family of values of a variable,
+     * and those which exist only for single members of the family: <code>x*y==0</code> has the
+     * solution <code>y->0</code> for <code>x->2*I*Pi*C(1)</code>, and every <code>y</code> for
+     * <code>x->0</code>.
+     *
+     * @param rule <code>variable -> value</code> or
+     *        <code>variable -> ConditionalExpression(value, condition)</code>
+     * @return <code>false</code> if the equations aren't solved
+     */
+    private static boolean insertFamily(IAST rule, IAST equations, IAST otherVariables,
+        IAST variables, IASTAppendable result, EvalEngine engine) {
+      final IExpr variable = rule.first();
+      final boolean conditional = rule.second().isConditionalExpression();
+      final IExpr value = conditional ? rule.second().first() : rule.second();
+      final IExpr condition = conditional ? rule.second().second() : S.True;
+      // E^(2*I*Pi*C(1)) is 1
+      final IAST inserted = equations.map(
+          term -> engine.evaluate(F.Refine(F.subst(term, F.Rule(variable, value)), condition)), 1);
+      final IExpr rest = solveTerms(inserted, otherVariables, engine);
+      final boolean solved = rest.isListOfLists();
+      final Set<IExpr> constants = new HashSet<IExpr>();
+      condition.has(x -> {
+        if (x.isAST(S.C, 2)) {
+          constants.add(x);
+        }
+        return false;
+      }, false);
+      for (IExpr solution : solved ? (IAST) rest : F.CEmptyList) {
+        final IASTAppendable rules = F.ListAlloc(variables.argSize());
+        if (variables.contains(variable)) {
+          rules.append(rule);
+        }
+        for (IExpr other : (IAST) solution) {
+          rules.append(other.second().has(constants::contains, false)
+              ? F.Rule(other.first(),
+                  engine.evaluate(F.ConditionalExpression(other.second(), condition)))
+              : other);
+        }
+        result.append(sortByVariables(rules, variables));
+      }
+      final Set<IExpr> used = new HashSet<IExpr>();
+      for (IExpr constant : constants) {
+        if (!inserted.isFree(constant, true)) {
+          used.add(constant);
+        }
+      }
+      if (used.size() != 1) {
+        return solved || (used.isEmpty() && rest.isEmptyList());
+      }
+      final IExpr constant = used.iterator().next();
+      final Set<IExpr> members =
+          singleMembers(inserted, constant, otherVariables, !solved, engine);
+      if (members == null) {
+        return false;
+      }
+      for (IExpr member : members) {
+        final IExpr memberValue = engine.evaluate(F.subst(value, F.Rule(constant, member)));
+        final IExpr solutions = solveTerms(
+            equations.map(
+                term -> engine.evaluate(F.subst(term, F.Rule(variable, memberValue))), 1),
+            otherVariables, engine);
+        if (!solutions.isListOfLists() && !solutions.isEmptyList()) {
+          return false;
+        }
+        for (IExpr solution : (IAST) solutions) {
+          final IASTAppendable rules = F.ListAlloc(variables.argSize());
+          if (variables.contains(variable)) {
+            rules.append(F.Rule(variable, memberValue));
+          }
+          rules.appendArgs((IAST) solution);
+          final IExpr sorted = sortByVariables(rules, variables);
+          if (result.indexOf(sorted) <= 0) {
+            result.append(sorted);
+          }
+        }
+      }
+      return true;
+    }
+
+    /** Solves the equations <code>term==0</code> without messages. */
+    private static IExpr solveTerms(IAST terms, IAST variables, EvalEngine engine) {
+      return engine
+          .evalQuiet(F.SolveDistinct(terms.map(term -> F.Equal(term, F.C0), 1), variables));
+    }
+
+    /** The limit in milliseconds for the factors of an equation with an inserted family. */
+    private static final long FAMILY_FACTOR_LIMIT = 1000L;
+
+    /**
+     * The integers for the constant <code>C(k)</code> of a family for which the equations have more
+     * solutions than for a general <code>C(k)</code>.
+     *
+     * @param terms the terms which are zero, with the family inserted
+     * @param unsolvable whether no solution is found for a general <code>C(k)</code>; then these
+     *        are all the integers with a solution
+     * @return <code>null</code> if no solution is found for a general <code>C(k)</code>, and it
+     *         isn't known whether there is one for an integer
+     */
+    private static Set<IExpr> singleMembers(IAST terms, IExpr constant, IAST variables,
+        boolean unsolvable, EvalEngine engine) {
+      final ISymbol k = F.Dummy(EvalEngine.uniqueOrderedName("k$"));
+      final IAST equations = (IAST) F.subst(terms, F.Rule(constant, k));
+      final Set<IExpr> result = new LinkedHashSet<IExpr>();
+      for (IExpr equation : equations) {
+        // a factor without another variable: every value of the others solves the equation
+        final IExpr product =
+            TimeLimits.evaluateOrNil(F.Factor(equation), FAMILY_FACTOR_LIMIT).orElse(equation);
+        for (IExpr factor : product.isTimes() ? (IAST) product : F.list(product)) {
+          if (!factor.isFree(k, true)
+              && factor.isFree(v -> variables.indexOf(v) > 0, true)
+              && !addIntegers(solveTerms(F.list(factor), F.list(k), engine), k, result, engine)
+              && unsolvable) {
+            return null;
+          }
+        }
+      }
+      return !unsolvable
+          || addIntegers(solveTerms(equations, variables.appendClone(k), engine), k, result, engine)
+              ? result
+              : null;
+    }
+
+    /**
+     * Adds the integers which the <code>solutions</code> have for <code>k</code>.
+     *
+     * @return <code>false</code> if it isn't known for a value whether it is an integer
+     */
+    private static boolean addIntegers(IExpr solutions, IExpr k, Set<IExpr> integers,
+        EvalEngine engine) {
+      if (!solutions.isListOfLists() && !solutions.isEmptyList()) {
+        return false;
+      }
+      for (IExpr solution : (IAST) solutions) {
+        final int index = ((IAST) solution).indexOf(rule -> rule.first().equals(k));
+        if (index <= 0) {
+          return false;
+        }
+        final IExpr value = engine.evalQuiet(F.Simplify(solution.getAt(index).second()));
+        if (value.isInteger()) {
+          integers.add(value);
+          continue;
+        }
+        final IExpr number = value.isNumericFunction(true) ? engine.evalN(value) : F.NIL;
+        if (!number.isNumber()) {
+          return false;
+        }
+        final double re = ((INumber) number).reDoubleValue();
+        final double im = ((INumber) number).imDoubleValue();
+        if (!(Math.abs(im) + Math.abs(re - Math.rint(re)) > Config.SPECIAL_FUNCTIONS_TOLERANCE)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** Whether <code>variable</code> is in an exponent, or in the argument of such a function. */
+    private static boolean hasPeriodicFunction(IExpr term, IExpr variable) {
+      return term.has(x -> (x.isPower() && !x.exponent().isFree(variable, true))
+          || (x.isAST1() && (x.isTrigFunction() || x.isHyperbolicFunction())
+              && !x.first().isFree(variable, true)),
+          false);
     }
 
     /**
@@ -3734,6 +4033,146 @@ public class Solve extends AbstractFunctionOptionEvaluator {
      */
     public IExpr of(IAST ast, final boolean numeric, final boolean bareExpressionsAreEquations,
         EvalEngine engine) {
+      return GeneratedConstants.solve(ast.arg1(), ast.argSize() >= 2 ? ast.arg2() : F.NIL,
+          options.generatedParameters(), engine, () -> {
+            final Map<IExpr, IExpr> symbols = realParameterSymbols(ast, engine);
+            if (symbols.isEmpty()) {
+              return solveSystem(ast, numeric, bareExpressionsAreEquations, engine);
+            }
+            final IExpr solutions =
+                solveSystem((IAST) GeneratedConstants.replaceAll(ast, symbols), numeric,
+                    bareExpressionsAreEquations, engine);
+            final Map<IExpr, IExpr> parameters = new HashMap<IExpr, IExpr>();
+            symbols.forEach((parameter, symbol) -> parameters.put(symbol, parameter));
+            return solutions.isPresent()
+                ? engine.evaluate(GeneratedConstants.replaceAll(solutions, parameters))
+                : solutions;
+          });
+    }
+
+    /**
+     * New symbols for the parameters <code>g(1)</code> or <code>C(1)</code> of a problem over the
+     * {@link S#Reals}. The conditions for real solutions, like <code>a&gt;0</code> for
+     * <code>E^x==a</code>, are derived for parameters which are symbols.
+     *
+     * @return an empty map if there are no such parameters, or if an assumption is about one
+     */
+    private Map<IExpr, IExpr> realParameterSymbols(IAST ast, EvalEngine engine) {
+      if (ast.argSize() != 3 || ast.arg3() != S.Reals) {
+        return Collections.emptyMap();
+      }
+      final IAST unknowns = ast.arg2().makeList();
+      final Map<IExpr, IExpr> symbols = new HashMap<IExpr, IExpr>();
+      final Set<IExpr> scoped = new HashSet<IExpr>();
+      collectParameters(ast.arg1(), unknowns, symbols, scoped);
+      // f(t) in Integrate(f(t),{t,0,1}) isn't one value
+      symbols.keySet().removeIf(parameter -> parameter.has(scoped::contains, true));
+      if (!symbols.isEmpty()) {
+        final Predicate<IExpr> isParameter = symbols::containsKey;
+        final IExpr assumptions = engine.evaluate(S.$Assumptions);
+        if (assumptions.has(isParameter, true) || options.assumptions().has(isParameter, true)) {
+          return Collections.emptyMap();
+        }
+      }
+      return symbols;
+    }
+
+    /**
+     * Collects the calls <code>g(1)</code> without an unknown.
+     *
+     * @param scoped gets the variables which a function like {@link S#Integrate} or {@link S#Limit}
+     *        may bind in its arguments
+     */
+    private static void collectParameters(IExpr expr, IAST unknowns, Map<IExpr, IExpr> symbols,
+        Set<IExpr> scoped) {
+      if (!expr.isAST() || symbols.containsKey(expr) || unknowns.contains(expr)) {
+        return;
+      }
+      final IAST ast = (IAST) expr;
+      if (ast.argSize() > 0 && ast.head().isSymbol()
+          && (ast.head() == S.C || !ast.head().isBuiltInSymbol())
+          && ast.isFree(x -> unknowns.indexOf(x) > 0, true)) {
+        symbols.put(ast, F.Dummy(EvalEngine.uniqueOrderedName("p$")));
+        return;
+      }
+      if (ast.head().isBuiltInSymbol() && !isFreeOfScopes((IBuiltInSymbol) ast.head())) {
+        if (ast.isFunctionID(ID.Integrate, ID.Sum, ID.Product, ID.Limit)
+            && ast.isFree(x -> unknowns.indexOf(x) > 0, true)) {
+          // the value is one parameter
+          symbols.put(ast, F.Dummy(EvalEngine.uniqueOrderedName("p$")));
+          return;
+        }
+        final List<IExpr> bound = Traversal.boundVariables(ast);
+        if (bound.isEmpty()) {
+          // it isn't known which variables are bound
+          ast.has(x -> {
+            if (x.isVariable()) {
+              scoped.add(x);
+            }
+            return false;
+          }, true);
+          return;
+        }
+        scoped.addAll(bound);
+      }
+      ast.forEach(x -> collectParameters(x, unknowns, symbols, scoped));
+    }
+
+    /** Whether a call of the function binds none of the variables in its arguments. */
+    private static boolean isFreeOfScopes(IBuiltInSymbol head) {
+      return head.hasNumericFunctionAttribute() || head == S.List || head == S.And
+          || head == S.Or || head == S.Not || head == S.Element || head == S.NotElement
+          || head == S.Inequality || head == S.Equal || head == S.Unequal || head == S.Less
+          || head == S.LessEqual || head == S.Greater || head == S.GreaterEqual || head == S.C
+          || head == S.Subscript;
+    }
+
+    /**
+     * The solutions with the inverse functions which a system in kernels like
+     * <code>Sin(x+y)</code> has left in the values. Every kernel gets all of its branches, the same
+     * one in all values of a solution, and constants of its own.
+     *
+     * @return <code>solutions</code> if they have no such inverse functions
+     */
+    private static IExpr withInverseFunctions(IExpr solutions, EvalEngine engine) {
+      final Predicate<IExpr> isKernel =
+          x -> x.isAST2() && x.head() == ExprAnalyzer.$InverseFunction;
+      if (!solutions.isListOfLists() || solutions.isFree(isKernel, true)) {
+        return solutions;
+      }
+      final IASTAppendable result = F.ListAlloc(solutions.argSize());
+      for (IExpr solution : (IAST) solutions) {
+        final Set<IExpr> kernels = new LinkedHashSet<IExpr>();
+        solution.has(x -> {
+          if (isKernel.test(x)) {
+            kernels.add(x);
+          }
+          return false;
+        }, true);
+        IAST branches = F.list(solution);
+        for (IExpr kernel : kernels) {
+          final IExpr inverse = engine.evaluate(GeneratedConstants.forUnknown(kernel, kernel,
+              engine, () -> SolveUtils.substitute$InverseFunction(kernel)));
+          if (inverse.isNIL()) {
+            return solutions;
+          }
+          final IASTAppendable next = F.ListAlloc();
+          for (IExpr branch : branches) {
+            for (IExpr value : inverse.makeList()) {
+              if (InverseFunctionExpander.isFiniteValue(value)) {
+                next.append(F.subst(branch, x -> x.equals(kernel) ? value : F.NIL));
+              }
+            }
+          }
+          branches = next;
+        }
+        branches.forEach(branch -> result.append(engine.evaluate(branch)));
+      }
+      return result;
+    }
+
+    private IExpr solveSystem(IAST ast, final boolean numeric,
+        final boolean bareExpressionsAreEquations, EvalEngine engine) {
       ast = withDomainOnly(ast);
       // Solve with machine numbers solves for the last variables as with exact numbers; only the
       // numerical solver NSolve, which reads bare expressions as equations, keeps the first ones
@@ -4072,8 +4511,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             }
             families = result.isPresent();
           }
+          if (result.isNIL() && !numericFlag && domain == S.Complexes && inequationsList.isEmpty()
+              && intervalDataMap.isEmpty()) {
+            result = solveFamilyFirst(termsEqualZeroList, variables, engine);
+          }
           if (result.isNIL()) {
-            result = solveRecursive(termsEqualZeroList, lists[1], numericFlag, variables, engine);
+            result = withInverseFunctions(
+                solveRecursive(termsEqualZeroList, lists[1], numericFlag, variables, engine),
+                engine);
           }
           if (unsolvedFactor) {
             // The system cannot be solved with the methods available to Solve.
@@ -5822,10 +6267,18 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     return new IExpr[] {a, b};
   }
 
-  /** The symbols of a value other than the integer parameters <code>C(k)</code>. */
+  /**
+   * The symbols of a value other than the integer parameters <code>C(k)</code> and the variables
+   * which a function like {@link S#Sum} binds.
+   */
   private static IAST parametersOf(IExpr value) {
+    final Set<IExpr> free = new HashSet<IExpr>();
+    free.add(value);
+    for (IExpr x : Traversal.iterFreeArgs(value)) {
+      free.add(x);
+    }
     VariablesSet set = new VariablesSet(value);
-    return (IAST) set.getVarList().select(v -> v.isSymbol());
+    return (IAST) set.getVarList().select(v -> v.isSymbol() && free.contains(v));
   }
 
   /**
@@ -8214,12 +8667,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     final IExpr solutions = solveIntegersBySearch(ast, equationVariables, userDefinedVariables,
         maximumNumberOfResults, domain, allowParametricSolution, method, engine);
     if (solutions.isNIL() && allowParametricSolution && domain == S.Integers
-        && ast.topHead() == S.Solve && userDefinedVariables.forAll(v -> v.isVariable())
-        && equationVariables
-            .forAll(v -> !v.isVariable() || userDefinedVariables.contains(v))) {
+        && (ast.topHead() == S.Solve || ast.topHead() == S.SolveValues)
+        && userDefinedVariables.forAll(v -> v.isVariable())) {
       final IExpr statement = ast.arg1().isList() //
           ? ((IAST) ast.arg1()).setAtCopy(0, S.And)
           : ast.arg1();
+      if (!equationVariables.forAll(v -> !v.isVariable() || userDefinedVariables.contains(v))) {
+        return parametricLatticeRules(statement, equationVariables, userDefinedVariables, engine);
+      }
       final IExpr reduced = TimeLimits.evaluateOrNil(
           F.Reduce(statement, userDefinedVariables, S.Integers), INTEGER_REDUCE_LIMIT);
       if (reduced.isPresent() && reduced.isFree(S.Reduce)) {
@@ -8227,6 +8682,43 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
     }
     return solutions;
+  }
+
+  /**
+   * The integer solutions of linear equations with parameters. The condition of a solution also has
+   * the values of the parameters: <code>4*x+7*y==c</code> has the solutions
+   * <code>x -> 2*C(1)+7*C(2), y -> -C(1)-4*C(2)</code> for <code>c==C(1)</code>.
+   *
+   * @return {@link F#NIL} if the system isn't of this kind
+   */
+  private static @AllowNIL IExpr parametricLatticeRules(IExpr statement, IAST equationVariables,
+      IAST variables, EvalEngine engine) {
+    final IAST equations = statement.isAnd() ? (IAST) statement : F.list(statement);
+    if (!equations.forAll(equation -> equation.isEqual()
+        && equation.isAST2()
+        && isRationalLinear(F.Subtract(equation.first(), equation.second()), equationVariables,
+            engine))) {
+      return F.NIL;
+    }
+    return GeneratedConstants.solveWithGiven(F.binaryAST2(S.Solve, statement, variables), S.C,
+        engine, problem -> {
+          final IExpr reduced = TimeLimits.evaluateOrNil(
+              F.Reduce(problem.arg1(), problem.arg2(), S.Integers), INTEGER_REDUCE_LIMIT);
+          return reduced.isPresent() && reduced.isFree(S.Reduce)
+              ? IntegerSystem.toRules(reduced, (IAST) problem.arg2(), engine)
+              : F.NIL;
+        });
+  }
+
+  /** Whether <code>expr</code> is linear in the variables, with rational coefficients. */
+  private static boolean isRationalLinear(IExpr expr, IAST variables, EvalEngine engine) {
+    final IExpr sum = engine.evaluate(F.Expand(expr));
+    return (sum.isPlus() ? (IAST) sum : F.list(sum)).forAll(term -> {
+      final IExpr monomial = term.isTimes() && term.first().isRational() //
+          ? ((IAST) term).rest().oneIdentity1()
+          : term;
+      return monomial.isRational() || variables.contains(monomial);
+    });
   }
 
   /** The limit in milliseconds for the reduction of a system over the integers. */
@@ -8415,8 +8907,11 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] options, final EvalEngine engine,
       IAST originalAST) {
+    final IExpr head =
+        SolveOptions.of(SolveOptions.SOLVE_KEYS, options).generatedParameters();
     final IExpr result = OptionArgs.withOptionAsGlobal(options[0],
-        () -> solutions(ast, argSize, options, engine, originalAST));
+        () -> GeneratedConstants.solve(ast.arg1(), ast.argSize() >= 2 ? ast.arg2() : F.NIL, head,
+            engine, () -> solutions(ast, argSize, options, engine, originalAST)));
     if (!result.isListOfLists()) {
       return result;
     }

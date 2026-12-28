@@ -431,6 +431,11 @@ public class AlgebraUtil {
           }
         }
         IExpr powerAST = F.Power(parts[1], F.CN1);
+        if (evaled && keepPolynomialDenominators && (parts[1].isPower()
+            || (parts[1].isTimes() && parts[1].exists(x -> x.isPower() && x.base().isPlus())))) {
+          // ((x-y)^3)^(-1) is (x-y)^(-3), whose base isn't multiplied out later
+          powerAST = engine.evaluate(powerAST);
+        }
         if (distributePlus && parts[0].isPlus()) {
           IAST mappedAST =
               ((IAST) parts[0]).mapThreadEvaled(EvalEngine.get(), F.Times(null, powerAST), 1);
@@ -700,7 +705,8 @@ public class AlgebraUtil {
         IAST plusAST = (IAST) base;
         if (exp < 0) {
           if (expandNegativePowers
-              && !(keepPolynomialDenominators && isPolynomialInItsVariables(plusAST))) {
+              && !(keepPolynomialDenominators
+                  && (isPolynomialInItsVariables(plusAST) || isPolynomialInFunctions(plusAST)))) {
             IExpr expanded = expandPower(plusAST, -exp);
             if (expanded.isPresent()) {
               return F.Power(expanded, F.CN1);
@@ -1429,8 +1435,9 @@ public class AlgebraUtil {
             }
 
             // equal numbers alone are no cancellation: they combine in the product anyway, and the
-            // factored sides would replace the forms of the fraction
-            if (!t0Args[i].isNumber() || t0Args[i].isReal()) {
+            // factored sides would replace the forms of the fraction. A sign on both sides comes
+            // from the normal form of their sums.
+            if (!t0Args[i].isNumber() || (t0Args[i].isReal() && !t0Args[i].isMinusOne())) {
               evaled = true;
             }
             t0Args[i] = null;
@@ -5919,7 +5926,7 @@ public class AlgebraUtil {
     IAST denominatorFactors = denominator.isTimes() ? (IAST) denominator : F.Times(denominator);
     for (int i = 1; i <= denominatorFactors.argSize(); i++) {
       IExpr factor = denominatorFactors.get(i);
-      IExpr base = factor.isPower() ? factor.base() : factor;
+      IExpr base = multiplyOutTerms(factor.isPower() ? factor.base() : factor);
       IExpr exponent = factor.isPower() ? factor.exponent() : F.C1;
       if (!base.isPlus()) {
         result.append(F.Power(factor, F.CN1));
@@ -5942,7 +5949,7 @@ public class AlgebraUtil {
     }
     IAST numeratorFactors = numerator.isTimes() ? (IAST) numerator : F.Times(numerator);
     for (int i = 1; i <= numeratorFactors.argSize(); i++) {
-      IExpr factor = numeratorFactors.get(i);
+      IExpr factor = multiplyOutTerms(numeratorFactors.get(i));
       if (factor.isPlus()) {
         IExpr[] normal = primitiveWithPositiveLead((IAST) factor, engine);
         if (normal != null) {
@@ -5975,6 +5982,19 @@ public class AlgebraUtil {
     // which is left goes back into one of its sums
     IExpr value = engine.evaluate(result);
     return content.isOne() ? value : engine.evaluate(F.Times(content, value));
+  }
+
+  /**
+   * Multiply out the terms of a sum: <code>1+4*(x^2-2*x*y+y^2)</code> is
+   * <code>1+4*x^2-8*x*y+4*y^2</code>. Every other expression is returned as it is.
+   */
+  private static IExpr multiplyOutTerms(IExpr factor) {
+    if (factor.isPlus() && ((IAST) factor).exists(term -> term.isTimes()
+        ? ((IAST) term).exists(x -> x.isPlus() || (x.isPower() && x.base().isPlus()))
+        : term.isPower() && term.base().isPlus())) {
+      return F.evalExpand(factor);
+    }
+    return factor;
   }
 
   /**
@@ -6136,6 +6156,16 @@ public class AlgebraUtil {
    */
   private static final Predicate<IExpr> FRACTION_FREE_ATOM =
       x -> x.isSymbol() || x.isInteger() || x.isComplex();
+
+  /**
+   * The atoms of a denominator which isn't multiplied out: the ones of a fraction free expression
+   * and the values of functions like <code>Log(x)</code>, roots like <code>Sqrt(x)</code> and
+   * exponentials like <code>2^x</code>.
+   */
+  private static final Predicate<IExpr> DENOMINATOR_ATOM = x -> FRACTION_FREE_ATOM.test(x)
+      || (x.isAST() && x.head().isSymbol() && !x.isPlusTimesPower() && !x.isList()
+          && x.isFree(IExpr::isInexactNumber, false))
+      || isRadicalOrExponential(x);
 
   /**
    * Calls <code>Together</code> for each argument of the <code>ast</code>.
@@ -6483,16 +6513,34 @@ public class AlgebraUtil {
         continue;
       }
       if (factor.isPower()) {
+        if (factor.base().isInteger() || factor.base() == S.E) {
+          // 2^x and E^x can't be multiplied out
+          continue;
+        }
         if (!factor.exponent().isInteger() || !factor.exponent().isPositive()) {
           return false;
         }
         base = factor.base();
       }
-      if (!base.isSymbol() && !isPolynomialInItsVariables(base)) {
+      if (!base.isSymbol() && !isPolynomialInItsVariables(base) && !isPolynomialInFunctions(base)) {
         return false;
       }
     }
     return true;
+  }
+
+  /**
+   * Test if <code>expr</code> is a sum which is a polynomial in symbols and in the values of
+   * functions, like <code>1+x*Sin(x)</code>.
+   */
+  private static boolean isPolynomialInFunctions(IExpr expr) {
+    return expr.isPlus() && !expr.isNumericFunction(true) && expr.isPolynomialShape(DENOMINATOR_ATOM);
+  }
+
+  /** Is <code>x</code> a root of a symbol or an exponential with a numeric base? */
+  private static boolean isRadicalOrExponential(IExpr x) {
+    return x.isPower() && ((x.base().isSymbol() && x.exponent().isFraction() && x.exponent().isPositive())
+        || ((x.base().isInteger() || x.base() == S.E) && !x.exponent().isNumericFunction(true)));
   }
 
   /**

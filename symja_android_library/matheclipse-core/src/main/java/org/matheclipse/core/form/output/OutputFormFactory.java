@@ -3401,7 +3401,7 @@ public class OutputFormFactory {
           append(buf, fInputForm ? " + " : "+");
         }
         append(buf, "(");
-        convertPlusArgument(buf, pow, call);
+        convertPlusArgument(buf, pow, NO_PLUS_CALL);
         append(buf, ")");
         call = PLUS_CALL;
         return call;

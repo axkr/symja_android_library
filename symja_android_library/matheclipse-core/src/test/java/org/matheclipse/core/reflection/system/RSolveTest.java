@@ -30,6 +30,23 @@ public class RSolveTest {
   }
 
   @Test
+  public void testRSolveUnknownFunctionC() {
+    check("RSolve({C(n+1)==3*C(n),C(1)==4},C(n),n)/.n->3", //
+        "{{C(3)->36}}");
+  }
+
+  @Test
+  public void testRSolveKeepsGivenConstants() {
+    check("RSolve(y(n+1)==y(n)+3*C(1),y(n),n)", //
+        "{{y(n)->3*n*C(1)+C(2)}}");
+    check("RSolveValue({y(n+1)==C(1)*y(n),y(0)==C(3)},y(n),n)", //
+        "C(1)^n*C(3)");
+    // the generated constants come after the given one
+    check("RSolve(y(n+1)==2*y(n)+C(3),y(n),n)//Function(t,{FreeQ(t,C(1)),FreeQ(t,C(4))})", //
+        "{True,False}");
+  }
+
+  @Test
   public void testFirstOrderConstantCoefficients() {
     check("RSolve(a(n+1) - 2*a(n) == 1, a(n), n)", //
         "{{a(n)->2^n*(1-1/2^n)+C(1)/2^(1-n)}}");

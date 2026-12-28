@@ -26,12 +26,14 @@ public class SolveOptionsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void solveKeysBindByName() {
-    // {Assumptions, GenerateConditions, InverseFunctions, MaxExtraConditions, MaxRoots, Method,
-    // Modulus}
+    // {Assumptions, GenerateConditions, GeneratedParameters, InverseFunctions,
+    // MaxExtraConditions, MaxRoots, Method, Modulus}
     SolveOptions options = SolveOptions.of(SolveOptions.SOLVE_KEYS, new IExpr[] {
-        F.Greater(F.a, F.C0), S.False, S.False, F.C2, F.ZZ(7), F.stringx("ORTools"), F.ZZ(13)});
+        F.Greater(F.a, F.C0), S.False, F.k, S.False, F.C2, F.ZZ(7), F.stringx("ORTools"),
+        F.ZZ(13)});
     assertEquals(F.Greater(F.a, F.C0), options.assumptions());
     assertSame(S.False, options.generateConditions());
+    assertEquals(F.k, options.generatedParameters());
     assertEquals(EvalEngine.INVERSE_FUNCTIONS_FALSE, options.inverseFunctionsMode());
     assertEquals(2, options.maxExtraConditions());
     assertEquals(F.ZZ(7), options.maxRoots());
@@ -61,9 +63,9 @@ public class SolveOptionsTest extends ExprEvaluatorTestCase {
     IExpr[] values = new IExpr[] {S.True, F.C1000, F.ZZ(8)};
     SolveOptions solve = SolveOptions.of(SolveOptions.SOLVE_KEYS, values);
     SolveOptions nsolve = SolveOptions.of(SolveOptions.NSOLVE_KEYS, values);
-    // for NSolve the third value is the working precision, for Solve it is the InverseFunctions
+    // for NSolve the third value is the working precision, for Solve it is the GeneratedParameters
     assertEquals(F.ZZ(8), nsolve.workingPrecision());
-    assertEquals(EvalEngine.INVERSE_FUNCTIONS_AUTOMATIC, solve.inverseFunctionsMode());
+    assertEquals(F.ZZ(8), solve.generatedParameters());
     assertSame(S.Automatic, solve.workingPrecision());
     // and the first value is the Assumptions of Solve but the GenerateConditions of NSolve
     assertSame(S.True, solve.assumptions());
