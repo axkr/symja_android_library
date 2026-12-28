@@ -88,6 +88,36 @@ final class LocalModel {
     startValues();
   }
 
+  /** The values of the parameters of a simulation, also the ones of whole arrays. */
+  static Map<IExpr, IExpr> parameterValues(SimulationDataExpr simulation) {
+    Map<IExpr, IExpr> values = new LinkedHashMap<>();
+    Map<String, IExpr> elements = new LinkedHashMap<>();
+    for (IExpr rule : simulation.parameters()) {
+      String name = rule.first().toString();
+      values.put(rule.first(), rule.second());
+      elements.put(name, rule.second());
+      if (name.endsWith("[1]") || name.endsWith(",1]")) {
+        values.put(F.stringx(name.substring(0, name.lastIndexOf('['))), S.None);
+      }
+    }
+    values.replaceAll(
+        (key, value) -> value.equals(S.None) ? array(key + "[", elements) : value);
+    return values;
+  }
+
+  /** The list of the elements whose names start with <code>k[</code> or <code>k[1,</code>. */
+  private static IExpr array(String start, Map<String, IExpr> elements) {
+    IASTAppendable list = F.ListAlloc();
+    for (int i = 1;; i++) {
+      IExpr element = elements.get(start + i + "]");
+      String row = start + i + ",";
+      if (element == null && elements.keySet().stream().noneMatch(name -> name.startsWith(row))) {
+        return list;
+      }
+      list.append(element == null ? array(row, elements) : element);
+    }
+  }
+
   /** The values of the parameters of a simulation, as far as a model has these parameters. */
   static Simulation.Settings settings(Supplier<FlatModel> flat, SimulationDataExpr simulation) {
     Simulation.Settings settings = new Simulation.Settings();

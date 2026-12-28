@@ -4,60 +4,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import java.io.ByteArrayOutputStream;
-import java.io.PrintStream;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.eval.ExprEvaluator;
-import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
-import org.matheclipse.core.interfaces.IExpr;
 
 /** Physical connectors, the components of the library, packages and <code>if</code> equations. */
-public class SystemModelLibraryTest {
-
-  static {
-    F.initSymja();
-    ModelInit.init();
-  }
-
-  private final ExprEvaluator evaluator = new ExprEvaluator(true, (short) 100);
+public class SystemModelLibraryTest extends ModelicaTestCase {
 
   private static final String ANALOG = "Modelica.Electrical.Analog.";
   private static final String ROTATIONAL = "Modelica.Mechanics.Rotational.";
   private static final String TRANSLATIONAL = "Modelica.Mechanics.Translational.";
   private static final String THERMAL = "Modelica.Thermal.HeatTransfer.";
-
-  private void check(String input, String expected) {
-    assertEquals(expected, evaluator.eval(input).toString());
-  }
-
-  /** Load Modelica source code in which <code>'</code> stands for <code>"</code>. */
-  private IExpr load(String source) {
-    return evaluator.eval(F.binaryAST2(S.ImportString,
-        F.stringx(source.replace('\'', '"')), F.stringx("MO")));
-  }
-
-  /** Check the values of variables at a time in a simulation up to the time 3. */
-  private void checkValues(String model, String variables, String time, String expected) {
-    IExpr actual = evaluator.eval("N(SystemModelSimulate(\"" + model + "\", 3)[{\""
-        + variables.replace(",", "\",\"") + "\"}, " + time + "])");
-    double[] values = actual.toDoubleVector();
-    assertTrue(values != null, actual.toString());
-    double[] exact = evaluator.eval("N({" + expected + "})").toDoubleVector();
-    assertEquals(exact.length, values.length);
-    for (int i = 0; i < values.length; i++) {
-      assertEquals(exact[i], values[i], 1.0e-5 * Math.max(1.0, Math.abs(exact[i])),
-          variables.split(",")[i]);
-    }
-  }
-
-  /** Check a part of the message for a model which can't be simulated. */
-  private void checkError(String expected, String model) {
-    ByteArrayOutputStream out = new ByteArrayOutputStream();
-    evaluator.getEvalEngine().setErrorPrintStream(new PrintStream(out, true));
-    check("SystemModelSimulate(\"" + model + "\", 1)", "SystemModelSimulate(" + model + ",1)");
-    assertTrue(out.toString().contains(expected), out.toString());
-  }
 
   @Test
   public void testAllLibraryModelsAreRead() {
@@ -219,7 +175,7 @@ public class SystemModelLibraryTest {
     checkValues("Branches", "x,y,z", "2.5", "1, 1, 2");
     // the branches need the same number of equations
     load("model Unequal Real x; equation if time > 1 then x = 1; end if; end Unequal;");
-    checkError("can't be simulated", "Unequal");
+    checkError("different numbers of equations", "Unequal");
   }
 
   @Test
@@ -251,8 +207,8 @@ public class SystemModelLibraryTest {
           der(h) = -k*h;
         end M;
         """);
-    assertFalse(ModelicaParser.parseModels("function f input Real x; algorithm x := 1; end f;")
-        .get(0).isParsed());
+    assertFalse(ModelicaParser.parseModels("function f input Real x; external; end f;").get(0)
+        .isParsed());
   }
 
   @Test

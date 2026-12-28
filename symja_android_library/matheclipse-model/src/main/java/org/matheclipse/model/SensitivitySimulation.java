@@ -160,10 +160,10 @@ final class SensitivitySimulation {
         definitions.put(p.symbol, p.value);
       }
     });
-    settings.parameterValues.forEach((key, value) -> {
-      String name = Simulation.nameOf(key, model.parameters.keySet(), engine);
-      if (name != null) {
-        definitions.put(model.parameters.get(name).symbol, value);
+    settings.parameterValues.forEach((key, given) -> {
+      Map<String, IExpr> values = model.elements(key, given, model.parameters.keySet());
+      if (values != null) {
+        values.forEach((name, value) -> definitions.put(model.parameters.get(name).symbol, value));
       }
     });
     return definitions;

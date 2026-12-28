@@ -92,14 +92,15 @@ final class SimulationFunctions {
     }
 
     /**
-     * The settings, or one for each value of a parameter or start value which is a list.
+     * The settings, or one for each value of a parameter or start value which is a list. A list for an
+     * array is a single value.
      *
      * @param model <code>null</code> for a surrogate, which needs no method
      */
     List<Simulation.Settings> settings(SystemModel model, EvalEngine engine) {
       int[] count = {-1};
       forEachValue((kind, key, value) -> {
-        if (value.isList() && !kind.equals("Inputs")) {
+        if (isList(kind, key, value, model, engine)) {
           if (count[0] >= 0 && count[0] != value.argSize()) {
             throw new ArgumentTypeException("not lists of the same length: " + specification);
           }
@@ -116,8 +117,10 @@ final class SimulationFunctions {
         settings.options = options;
         forEachValue((kind, key, value) -> {
           switch (kind) {
-            case "ParameterValues" -> settings.parameterValues.put(key, element(value, index));
-            case "InitialValues" -> settings.initialValues.put(key, element(value, index));
+            case "ParameterValues" -> settings.parameterValues.put(key,
+                isList(kind, key, value, model, engine) ? ((IAST) value).get(index) : value);
+            case "InitialValues" -> settings.initialValues.put(key,
+                isList(kind, key, value, model, engine) ? ((IAST) value).get(index) : value);
             default -> settings.inputs.put(key, value);
           }
         });
@@ -126,15 +129,25 @@ final class SimulationFunctions {
       return list;
     }
 
-    private static IExpr element(IExpr value, int index) {
-      return value.isList() ? ((IAST) value).get(index) : value;
+    /** Whether a value is a list with one value for each simulation, and not the one of an array. */
+    private static boolean isList(String kind, IExpr key, IExpr value, SystemModel model,
+        EvalEngine engine) {
+      if (!value.isList() || kind.equals("Inputs")) {
+        return false;
+      }
+      return model == null || ModelicaArrays.dimensions(value).length > SystemModelRegistry
+          .of(engine).countDimensions(model, key, engine);
     }
 
-    /** Whether there is a list of simulations, which may have only one element. */
-    boolean isSweep() {
+    /**
+     * Whether there is a list of simulations, which may have only one element.
+     *
+     * @param model <code>null</code> for a surrogate
+     */
+    boolean isSweep(SystemModel model, EvalEngine engine) {
       boolean[] result = new boolean[1];
       forEachValue(
-          (kind, key, value) -> result[0] |= value.isList() && !kind.equals("Inputs"));
+          (kind, key, value) -> result[0] |= isList(kind, key, value, model, engine));
       return result[0];
     }
 
@@ -267,14 +280,14 @@ final class SimulationFunctions {
       for (Simulation.Settings settings : arguments.settings(null, engine)) {
         simulations.append(surrogate.simulate(settings, engine));
       }
-      return arguments.isSweep() ? simulations : simulations.arg1();
+      return arguments.isSweep(null, engine) ? simulations : simulations.arg1();
     }
     SystemModel model = model(ast.arg1(), engine);
     SystemModelRegistry registry = SystemModelRegistry.of(engine);
     IASTAppendable results = F.ListAlloc();
     for (Simulation.Settings settings : arguments.settings(model, engine)) {
       // the settings are written into the flat model
-      FlatModel flat = new FlatModel(model, registry, engine);
+      FlatModel flat = new FlatModel(model, registry, settings.parameterValues, engine);
       Simulation simulation = new Simulation(flat, settings, List.of(), engine);
       IExpr result = simulation.run(arguments.variables);
       if (result.isNIL()) {
@@ -285,7 +298,7 @@ final class SimulationFunctions {
       }
       results.append(result);
     }
-    return arguments.isSweep() ? results : results.arg1();
+    return arguments.isSweep(model, engine) ? results : results.arg1();
   }
 
   /**
@@ -349,15 +362,17 @@ final class SimulationFunctions {
       IExpr parameters = isRangeFirst ? ast.arg4() : ast.arg3();
       IAST rest = isRangeFirst ? ast.removeAtCopy(4) : ast.removeAtCopy(3);
       Arguments arguments = new Arguments(rest, 3);
-      if (arguments.isSweep()) {
+      if (arguments.isSweep(model, engine)) {
         throw new ArgumentTypeException("a list of values isn't supported here: " + ast);
       }
       List<IExpr> names = new ArrayList<>();
       for (IExpr parameter : parameters.makeList()) {
         names.add(parameter);
       }
-      FlatModel flat = new FlatModel(model, SystemModelRegistry.of(engine), engine);
-      return new Simulation(flat, arguments.settings(model, engine).get(0), names, engine)
+      Simulation.Settings settings = arguments.settings(model, engine).get(0);
+      FlatModel flat =
+          new FlatModel(model, SystemModelRegistry.of(engine), settings.parameterValues, engine);
+      return new Simulation(flat, settings, names, engine)
           .parametric(ast.arg2());
     }
 

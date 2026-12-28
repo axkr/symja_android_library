@@ -4183,8 +4183,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     for (ODEEventDetector detector : method.eventDetectors(system, true, engine)) {
       if (detector instanceof WhenEventDetector) {
         WhenEventDetector whenEvent = (WhenEventDetector) detector;
-        if (whenEvent.fBecomesTrue
-            || !(Math.abs(whenEvent.g(state)) <= WhenEventDetector.SAME_EVENT)) {
+        if (whenEvent.fBecomesTrue || !whenEvent.reachesZero(state)) {
           continue;
         }
         if (whenEvent.act(state, true) == Action.RESET_STATE) {
@@ -4213,14 +4212,13 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       final WhenEventDetector whenEvent = (WhenEventDetector) detector;
       final ODEStateAndDerivative state = model.getInterpolatedState(end);
-      final double value = whenEvent.g(state);
-      if (whenEvent.fBecomesTrue) {
-        // the function goes on to positive values from an exact zero
-        if (last || value != 0.0
-            || !(whenEvent.g(model.getInterpolatedState(end - 1.0e-6)) < 0.0)) {
+      if (!whenEvent.fBecomesTrue) {
+        if (!whenEvent.reachesZero(state)) {
           continue;
         }
-      } else if (!(Math.abs(value) <= WhenEventDetector.SAME_EVENT)) {
+      } else if (whenEvent.fIsEquation || last || whenEvent.value(state) != 0.0
+          || !(whenEvent.value(model.getInterpolatedState(end - 1.0e-6)) < 0.0)) {
+        // the function goes on to positive values from an exact zero
         continue;
       }
       if (whenEvent.act(state, true) == Action.RESET_STATE) {
@@ -5619,6 +5617,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       result.addAll(whenEventDetectors);
       for (int i = 0; i < events.length; i++) {
         IExpr event = events[i];
+        IExpr logical = F.NIL;
         if (event.isAST() && !event.isFree(x -> x.equals(system.timeVar)
             || (x.isSymbol() && java.util.Arrays.asList(system.functions).contains(x)), true)
             && !WhenEventDetector.isRealValued(event, system)) {
@@ -5628,10 +5627,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           IExpr function = event.isEqual() && event.argSize() == 2
               ? WhenEventDetector.equationFunction(event.first(), event.second(), system.timeVar)
               : WhenEventDetector.inequalityFunction(event);
+          logical = event.isEqual() ? F.NIL : event;
           event = function.isPresent() ? function : F.If(event, F.C1, F.CN1);
         }
-        ODEEventDetector detector = new EventLocator(system, engine, event, eventCondition,
-            eventAction, createSolver(), eventCheckInterval, eventMaxIterations);
+        ODEEventDetector detector = new EventLocator(system, engine, event, logical,
+            eventCondition, eventAction, createSolver(), eventCheckInterval, eventMaxIterations);
         if (direction != 0) {
           detector = new EventSlopeFilter<>(detector, direction > 0 //
               ? FilterType.TRIGGER_ONLY_INCREASING_EVENTS
@@ -5695,6 +5695,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private final FirstOrderSystem fSystem;
     private final EvalEngine fEngine;
     private final IExpr fEvent;
+    /** The inequality or other logical event the function is made of, or {@link F#NIL}. */
+    private final IExpr fLogical;
     private final IExpr fCondition;
     private final IExpr fAction;
     private final BracketedUnivariateSolver<UnivariateFunction> fSolver;
@@ -5715,12 +5717,16 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     private double fAwayFromZero = Double.POSITIVE_INFINITY;
 
-    EventLocator(FirstOrderSystem system, EvalEngine engine, IExpr event, IExpr condition,
-        IExpr action, BracketedUnivariateSolver<UnivariateFunction> solver, double maxCheck,
+    /** Closer to the start, a function which is zero may only have rounding errors. */
+    private static final double START_DISTANCE = 1.0e-6;
+
+    EventLocator(FirstOrderSystem system, EvalEngine engine, IExpr event, IExpr logical,
+        IExpr condition, IExpr action, BracketedUnivariateSolver<UnivariateFunction> solver, double maxCheck,
         int maxIterations) {
       this.fSystem = system;
       this.fEngine = engine;
       this.fEvent = event;
+      this.fLogical = logical;
       this.fCondition = condition;
       this.fAction = action;
       this.fSolver = solver;
@@ -5735,11 +5741,34 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     @Override
     public double g(ODEStateAndDerivative state) {
-      double value = substituted(fEvent, state).evalfNaN();
+      final double value = value(state);
+      final double distance = Math.abs(state.getTime() - fSystem.t0);
       if (Math.abs(value) > fZeroThreshold) {
-        fAwayFromZero = Math.min(fAwayFromZero, Math.abs(state.getTime() - fSystem.t0));
+        fAwayFromZero = Math.min(fAwayFromZero, distance);
       }
-      return value;
+      if (value != 0.0) {
+        return value;
+      }
+      final double h =
+          WhenEventDetector.SAME_CROSSING * Math.max(1.0, Math.abs(state.getTime()));
+      if (value(WhenEventDetector.shifted(state, -h)) != 0.0
+          && value(WhenEventDetector.shifted(state, h)) != 0.0) {
+        return value;
+      }
+      // the integrator goes past a zero in tiny steps, so a function which stays there needs a sign
+      if (fLogical.isNIL()) {
+        return -WhenEventDetector.NEARLY_ZERO;
+      }
+      if (distance > START_DISTANCE) {
+        // the truth value is known, so the event is where it changes
+        fAwayFromZero = Math.min(fAwayFromZero, distance);
+      }
+      return substituted(fLogical, state).isTrue() ? WhenEventDetector.NEARLY_ZERO
+          : -WhenEventDetector.NEARLY_ZERO;
+    }
+
+    private double value(ODEStateAndDerivative state) {
+      return substituted(fEvent, state).evalfNaN();
     }
 
     @Override
@@ -5792,10 +5821,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    * One detector of a <code>WhenEvent(cond, action)</code> entry of the equations.
    *
    * <p>
-   * The condition is turned into a continuous function which crosses zero where the event is:
+   * The condition is turned into a function which crosses zero where the event is:
    * <code>f - g</code> for an equation <code>f == g</code>, which triggers in either direction, and
    * for an inequality <code>f &gt; g</code> the same difference, which triggers only when it
-   * becomes positive, that is when the inequality becomes true. <code>Or</code> and
+   * becomes positive, that is when the inequality becomes true. An equation has a second detector,
+   * which triggers where the difference becomes zero and stays there. <code>Or</code> and
    * <code>And</code> of inequalities are the maximum and the minimum of the differences. An
    * <code>Or</code> of anything else is one detector per alternative, an <code>And</code> with
    * equations one detector per equation which acts only if the rest of the condition holds there.
@@ -5829,8 +5859,17 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     private static final int MAX_CHATTER = 10_000;
 
-    /** The most values in a row which are zero, before the function counts as constant. */
+    /**
+     * The most values which are zero at the start of an integration, before the function counts as
+     * constant there.
+     */
     private static final int MAX_ZEROS = 1000;
+
+    /**
+     * The value which stands for a zero with a sign. The root search compares signs by a product, so
+     * its square may not underflow.
+     */
+    private static final double NEARLY_ZERO = 1.0e-100;
 
     /** The most rounds of events which set off each other at one point of time. */
     private static final int MAX_EVENT_ROUNDS = 1000;
@@ -5843,6 +5882,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private final MachineExpression fMachine;
     /** <code>true</code> if the event is only the zero where the function becomes positive. */
     private final boolean fBecomesTrue;
+    /**
+     * <code>true</code> if the event is a zero of the function. The detector which finds the zeros
+     * where the function stays has {@link #fBecomesTrue}, too.
+     */
+    private final boolean fIsEquation;
     /** The condition the function is made of. */
     private final IExpr fCondition;
     /**
@@ -5857,15 +5901,24 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private final MethodSettings fSettings;
     private final BracketedUnivariateSolver<UnivariateFunction> fSolver;
 
-    /** The time of the last event this detector acted on. */
-    private double fLastEvent = Double.NaN;
+    /** What the two detectors of an equation have in common. */
+    private static final class Occurrence {
+      /** The time of the last event the detector acted on. */
+      double fTime = Double.NaN;
+      /** Set by the action <code>"RemoveEvent"</code>. */
+      boolean fRemoved = false;
+      /** Whether the function stays at the zero which it reached last. */
+      boolean fIsZero = false;
+    }
+
+    private final Occurrence fLast;
     /** The start of the time in which the zeros are counted, and their number since then. */
     private double fChatterStart = Double.NaN;
     private int fChatter = 0;
-    /** The number of the last values of the function which were zero. */
+    /** The number of the values of the function at the start of the integration which were zero. */
     private int fZeros = 0;
-    /** Set by the action <code>"RemoveEvent"</code>. */
-    private boolean fRemoved = false;
+    /** Whether the function has left the zero at the start of the integration. */
+    private boolean fIsStarted = false;
     /** The state the integration restarts from after a reset. */
     private double[] fResetState = null;
     /** All detectors of the equations. */
@@ -5876,14 +5929,16 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private int fRank = 0;
 
     private WhenEventDetector(FirstOrderSystem system, EvalEngine engine, IExpr condition,
-        IExpr function, boolean becomesTrue, IExpr guard, IExpr action, boolean forward,
-        MethodSettings settings) {
+        IExpr function, boolean becomesTrue, boolean isEquation, Occurrence last, IExpr guard,
+        IExpr action, boolean forward, MethodSettings settings) {
       this.fSystem = system;
       this.fEngine = engine;
       this.fCondition = condition;
       this.fIsDiscrete = system.isDiscrete(condition);
       this.fFunction = function;
       this.fBecomesTrue = becomesTrue;
+      this.fIsEquation = isEquation;
+      this.fLast = last;
       this.fGuard = guard;
       this.fAction = action;
       this.fForward = forward;
@@ -5902,15 +5957,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         EvalEngine engine, boolean forward, MethodSettings settings,
         java.util.List<WhenEventDetector> detectors) {
       if (condition.isEqual() && condition.argSize() == 2) {
-        detectors.add(new WhenEventDetector(system, engine, condition,
-            equationFunction(condition.first(), condition.second(), system.timeVar), false, guard,
-            action, forward, settings));
+        addEquation(condition,
+            equationFunction(condition.first(), condition.second(), system.timeVar), guard, action,
+            system, engine, forward, settings, detectors);
         return;
       }
       IExpr function = inequalityFunction(condition);
       if (function.isPresent()) {
-        detectors.add(new WhenEventDetector(system, engine, condition, function, true, guard,
-            action, forward, settings));
+        detectors.add(new WhenEventDetector(system, engine, condition, function, true, false,
+            new Occurrence(), guard, action, forward, settings));
         return;
       }
       if (condition.isOr() || condition.isList()) {
@@ -5932,13 +5987,25 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       if (isRealValued(condition, system)) {
         // a real valued expression: the event is where it changes its sign, in either direction
-        detectors.add(new WhenEventDetector(system, engine, condition, condition, false, guard,
-            action, forward, settings));
+        addEquation(condition, condition, guard, action, system, engine, forward, settings,
+            detectors);
         return;
       }
       // any other condition: the event is where its truth value turns from false to true
       detectors.add(new WhenEventDetector(system, engine, condition,
-          F.If(condition, F.C1, F.CN1), true, guard, action, forward, settings));
+          F.If(condition, F.C1, F.CN1), true, false, new Occurrence(), guard, action, forward,
+          settings));
+    }
+
+    /** Add the detectors of the zeros which a function crosses, and of the ones where it stays. */
+    private static void addEquation(IExpr condition, IExpr function, IExpr guard, IExpr action,
+        FirstOrderSystem system, EvalEngine engine, boolean forward, MethodSettings settings,
+        java.util.List<WhenEventDetector> detectors) {
+      final Occurrence last = new Occurrence();
+      detectors.add(new WhenEventDetector(system, engine, condition, function, false, true, last,
+          guard, action, forward, settings));
+      detectors.add(new WhenEventDetector(system, engine, condition, function, true, true, last,
+          guard, action, forward, settings));
     }
 
     /**
@@ -6038,7 +6105,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       final double t = state.getTime();
       for (WhenEventDetector detector : fAll) {
-        if (detector.isBefore(this) && !detector.fRemoved
+        if (detector.isBefore(this) && !detector.fLast.fRemoved
             && (detector.isLastEvent(t) || detector.crosses(state))) {
           return true;
         }
@@ -6047,7 +6114,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
 
     private boolean isLastEvent(double t) {
-      return Math.abs(t - fLastEvent) <= SAME_CROSSING * Math.max(1.0, Math.abs(t));
+      return Math.abs(t - fLast.fTime) <= SAME_CROSSING * Math.max(1.0, Math.abs(t));
     }
 
     /** Whether the event happens at this state, on the line the state moves on. */
@@ -6082,9 +6149,19 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           state.getPrimaryDerivative());
     }
 
+    @Override
+    public void init(ODEStateAndDerivative initialState, double finalTime) {
+      fZeros = 0;
+      fIsStarted = false;
+      fLast.fIsZero = false;
+      ODEEventDetector.super.init(initialState, finalTime);
+    }
+
     /**
      * The value of the function. The integrator goes past a zero in tiny steps, so a function which
-     * stays at zero gets a sign: an inequality doesn't hold there.
+     * stays at zero gets a sign there: the one which it has where the condition holds or doesn't
+     * hold, and a negative one for an equation. At the start the function may leave its zero
+     * without an event.
      */
     @Override
     public double g(ODEStateAndDerivative state) {
@@ -6092,11 +6169,42 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         return 1.0;
       }
       final double value = value(state);
+      if (fIsEquation && fBecomesTrue) {
+        return value == 0.0 && staysAtZero(state) ? 1.0 : -1.0;
+      }
       if (value != 0.0) {
-        fZeros = 0;
+        fIsStarted = true;
         return value;
       }
-      return fZeros >= MAX_ZEROS || ++fZeros >= MAX_ZEROS ? -Double.MIN_NORMAL : value;
+      if (!fIsStarted) {
+        if (++fZeros < MAX_ZEROS) {
+          return value;
+        }
+        fIsStarted = true;
+        fLast.fIsZero = true;
+      }
+      if (!staysAtZero(state)) {
+        return value;
+      }
+      final boolean holds = !fIsEquation
+          && fEngine.evalN(F.subst(fCondition, substitutions(state))).isTrue();
+      return holds ? NEARLY_ZERO : -NEARLY_ZERO;
+    }
+
+    /** Whether the function is zero just before or just after a zero, too. */
+    private boolean staysAtZero(ODEStateAndDerivative state) {
+      return isZeroBeside(state, -1.0) || isZeroBeside(state, 1.0);
+    }
+
+    /** Whether the function is zero just before a state, or just after it. */
+    private boolean isZeroBeside(ODEStateAndDerivative state, double direction) {
+      return value(shifted(state,
+          direction * SAME_CROSSING * Math.max(1.0, Math.abs(state.getTime())))) == 0.0;
+    }
+
+    /** Whether the function is zero at a state, but not already before it. */
+    private boolean reachesZero(ODEStateAndDerivative state) {
+      return Math.abs(value(state)) <= SAME_EVENT && !isZeroBeside(state, fForward ? -1.0 : 1.0);
     }
 
     private double value(ODEStateAndDerivative state) {
@@ -6150,15 +6258,26 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private Action act(ODEStateAndDerivative state, boolean increasing) {
       final double t = state.getTime();
       checkChatter(t);
-      if (fRemoved || (fBecomesTrue && increasing != fForward)
-          || Math.abs(t - fLastEvent) <= SAME_EVENT * Math.max(1.0, Math.abs(t))) {
+      if (fBecomesTrue && increasing != fForward) {
+        return Action.CONTINUE;
+      }
+      if (fIsEquation) {
+        if (fLast.fIsZero && !fBecomesTrue && isZeroBeside(state, fForward ? -1.0 : 1.0)) {
+          // the function leaves the zero
+          fLast.fIsZero = false;
+          return Action.CONTINUE;
+        }
+        fLast.fIsZero = isZeroBeside(state, fForward ? 1.0 : -1.0);
+      }
+      if (fLast.fRemoved
+          || Math.abs(t - fLast.fTime) <= SAME_EVENT * Math.max(1.0, Math.abs(t))) {
         return Action.CONTINUE;
       }
       IAST rules = substitutions(state);
       if (!isGuardTrue(rules) || isBeaten(state)) {
         return Action.CONTINUE;
       }
-      fLastEvent = t;
+      fLast.fTime = t;
       fSettings.lastEventTime = t;
       double[] newState = state.getPrimaryState().clone();
       boolean[] stop = new boolean[1];
@@ -6217,8 +6336,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           // may be a rounding error away from its zero; the same is true for an alternative which
           // this event wins over
           final boolean happened = round == 0
-              && (detector == this || (isBefore(detector) && detector.crosses(before)));
-          if (!happened && !detector.fRemoved
+              && (detector.fLast == fLast || (isBefore(detector) && detector.crosses(before)));
+          if (!happened && !detector.fLast.fRemoved
               && detector.becomesTrue(previousRules, currentRules)) {
             triggered.add(detector);
           }
@@ -6229,8 +6348,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           for (WhenEventDetector other : triggered) {
             beaten |= other.isBefore(detector);
           }
-          if (!beaten && !detector.fRemoved) {
-            detector.fLastEvent = t;
+          if (!beaten && !detector.fLast.fRemoved) {
+            detector.fLast.fTime = t;
             changed |= detector.run(detector.fAction, currentRules, current, newState, stop);
           }
         }
@@ -6267,7 +6386,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     /** Whether the condition holds with the second rules, but not with the first ones. */
     private boolean becomesTrue(IAST previousRules, IAST currentRules) {
-      if (!fBecomesTrue && !(fIsDiscrete && fCondition.isEqual())) {
+      if (fIsEquation && !(fIsDiscrete && fCondition.isEqual() && !fBecomesTrue)) {
+        // only one of the two detectors of an equation acts
         return false;
       }
       final IExpr condition =
@@ -6299,7 +6419,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         if (STOP_INTEGRATION.equals(name)) {
           stop[0] = true;
         } else if ("RemoveEvent".equals(name)) {
-          fRemoved = true;
+          fLast.fRemoved = true;
         }
         return false;
       }

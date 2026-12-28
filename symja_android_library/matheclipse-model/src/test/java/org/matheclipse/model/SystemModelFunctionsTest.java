@@ -329,12 +329,12 @@ public class SystemModelFunctionsTest {
 
   @Test
   public void testImportUnsupportedElements() {
-    String source = "model B Real x; algorithm x := 1; end B;";
+    String source = "model B replaceable Real x; equation x = 1; end B;";
     checkImport(source, "ModelicaString", source);
     check("imported[\"SystemEquations\"]", "Missing(NotAvailable)");
     check("imported[\"Balanced\"]", "Missing(NotAvailable)");
     check("ExportString(imported, \"MO\") === src", "True");
-    // the algorithm would be lost
+    // the word would be lost
     check("SetSystemModel(imported, \"Description\"->\"b\")", //
         "SetSystemModel(SystemModel(B),Description->b)");
     checkImport("package P model V end V; end P;", "Specialization", "package");

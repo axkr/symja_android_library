@@ -359,4 +359,58 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
         + "n(t)->n(t)+1)},{x(3),n(2.5)},{t,0,3},DiscreteVariables->{n})", //
         "{2,1}");
   }
+
+  /** The number of the events before the times 1/2, 3/2, 5/2, 7/2. */
+  private void checkEvents(String condition, String numbers) {
+    check("NDSolveValue({x'(t)==1, x(0)==0, n(0)==0, WhenEvent(" + condition
+        + ", n(t)->n(t)+1)}, {n(1/2), n(3/2), n(5/2), n(7/2)}, {t, 0, 4}, "
+        + "DiscreteVariables->{n})", numbers);
+  }
+
+  /** The function of the event stays at zero until it jumps, or it jumps to zero. */
+  @Test
+  public void testEventFunctionStaysAtZero() {
+    checkEvents("If(t>1,1,0)>0", "{0.0,1.0,1.0,1.0}");
+    checkEvents("If(t>1,-1,0)<0", "{0.0,1.0,1.0,1.0}");
+    checkEvents("If(t>1,1.0,0.0)*0.3>0", "{0.0,1.0,1.0,1.0}");
+    checkEvents("If(Mod(t,1)>0.4,1,0)>0", "{1.0,2.0,3.0,4.0}");
+    checkEvents("If(t<1,-1,If(t<2,0,1))>0", "{0.0,0.0,1.0,1.0}");
+    checkEvents("x(t)>0&&UnitStep(x(t)-1)>0", "{0.0,1.0,1.0,1.0}");
+    checkEvents("Max(x(t)-2,0)>0", "{0.0,0.0,1.0,1.0}");
+    // the condition holds where the function is zero
+    checkEvents("If(t<1,-1,If(t<2,0,1))>=0", "{0.0,1.0,1.0,1.0}");
+    checkEvents("If(t>1,1,0)>=0", "{0.0,0.0,0.0,0.0}");
+    checkEvents("If(t>1,0,1)>=0", "{0.0,0.0,0.0,0.0}");
+  }
+
+  /** An equation becomes true where its difference jumps to zero, not where it leaves zero. */
+  @Test
+  public void testEquationStaysTrue() {
+    checkEvents("If(t>1,0,1)==0", "{0.0,1.0,1.0,1.0}");
+    checkEvents("If(t>1,1,0)==1", "{0.0,1.0,1.0,1.0}");
+    checkEvents("If(t>1,1,0)==0", "{0.0,0.0,0.0,0.0}");
+    checkEvents("UnitStep(t-1)*UnitStep(2-t)==0", "{0.0,0.0,1.0,1.0}");
+    checkEvents("UnitStep(t-1)*UnitStep(3-t)==1", "{0.0,1.0,1.0,1.0}");
+    checkEvents("Max(1-x(t),0)==0", "{0.0,1.0,1.0,1.0}");
+    checkEvents("x(t)*(x(t)-3)==-2", "{0.0,1.0,2.0,2.0}");
+  }
+
+  @Test
+  public void testEventFunctionStaysAtZeroBackward() {
+    check("NDSolveValue({x'(t)==1, x(4)==4, n(4)==0, WhenEvent(If(t>1,0,1)>0, n(t)->n(t)+1)}, "
+        + "{n(1/2), n(3/2)}, {t, 4, 0}, DiscreteVariables->{n})", "{1.0,0.0}");
+  }
+
+  /** A condition which holds from the start has no event there. */
+  @Test
+  public void testConditionHoldsAtStart() {
+    check("NDSolveValue({x''(t)==-x(t), x(0)==1, x'(0)==0, n(0)==0, "
+        + "WhenEvent(x(t)<=1, n(t)->n(t)+1)}, n(2), {t, 0, 2}, DiscreteVariables->{n})", "0.0");
+  }
+
+  @Test
+  public void testEventLocatorStaysAtZero() {
+    check("Reap(NDSolve({x'(t)==1, x(0)==0}, x, {t, 0, 3}, Method->{\"EventLocator\", "
+        + "\"Event\"->If(t>1,1,0)>0, \"EventAction\":>Sow(t)}))[[2]]", "{{1.0}}");
+  }
 }

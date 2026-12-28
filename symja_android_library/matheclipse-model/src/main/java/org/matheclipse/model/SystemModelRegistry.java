@@ -17,6 +17,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.Symbol;
+import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.model.SystemModel.Declaration;
 
@@ -291,9 +292,11 @@ final class SystemModelRegistry {
   /** The constant of a class, which it may have inherited, or <code>null</code>. */
   synchronized Constant constantOf(SystemModel model, String name) {
     for (SystemModel base : withBases(model)) {
-      for (Declaration parameter : base.parameters()) {
-        if (parameter.name().equals(name) && parameter.prefix().equals("constant")) {
-          return new Constant(model.name() + "." + name, base, parameter);
+      for (List<Declaration> list : List.of(base.parameters(), base.variables())) {
+        for (Declaration parameter : list) {
+          if (parameter.baseName().equals(name) && parameter.prefix().equals("constant")) {
+            return new Constant(model.name() + "." + name, base, parameter);
+          }
         }
       }
     }
@@ -336,14 +339,60 @@ final class SystemModelRegistry {
       type = base.model();
       scope = alias;
     }
-    return new Declaration(component.isProtected(), component.isFinal(), component.prefix(), type,
-        component.name(), modifiers, component.value());
+    return component.withType(type, modifiers);
+  }
+
+  /**
+   * The number of the dimensions of an element of a model.
+   *
+   * @param key the name as a symbol or a string such as <code>"c.x"</code>
+   * @return zero for a single value and for a name which the model doesn't have
+   */
+  int countDimensions(SystemModel model, IExpr key, EvalEngine engine) {
+    Set<String> names = new HashSet<>();
+    withBases(model).forEach(base -> declarations(base).forEach(d -> names.add(d.baseName())));
+    String name = key.isString() ? key.toString() : Simulation.nameOf(key, names, engine);
+    if (name == null || name.endsWith("]")) {
+      return 0;
+    }
+    SystemModel scope = model;
+    String[] path = name.replaceAll("\\[[^\\]]*\\]", "").split("\\.");
+    for (int i = 0; scope != null; i++) {
+      String id = path[i];
+      SystemModel next = null;
+      for (SystemModel base : withBases(scope)) {
+        for (Declaration element : declarations(base)) {
+          if (element.baseName().equals(id) && i == path.length - 1) {
+            return element.size() == null ? 0 : ModelicaParser.countDimensions(element.size());
+          }
+          if (element.baseName().equals(id)) {
+            next = find(element.type(), base);
+          }
+        }
+      }
+      scope = next;
+    }
+    return 0;
+  }
+
+  private static List<Declaration> declarations(SystemModel model) {
+    return Stream.of(model.parameters(), model.variables(), model.components())
+        .flatMap(List::stream).toList();
   }
 
   /** The model with the elements which are {@link #variable variables} among the variables. */
   synchronized SystemModel withVariables(SystemModel model) {
     SystemModel.Parts parts = new SystemModel.Parts(model);
     parts.components.clear();
+    if (SystemModel.isOrdered(model.specialization())) {
+      parts.variables.clear();
+      for (Declaration element : elements(model)) {
+        (element.prefix().equals("parameter") || element.isConstant() ? parts.parameters
+            : SystemModel.isVariableType(element.type()) ? parts.variables : parts.components)
+                .add(element);
+      }
+      return parts.build();
+    }
     for (Declaration component : model.components()) {
       Declaration variable = variable(component, model);
       if (variable == null) {
@@ -355,6 +404,14 @@ final class SystemModelRegistry {
     return parts.components.size() == model.components().size() ? model : parts.build();
   }
 
+  /** The variables of a function or record in their order, with the predefined types. */
+  synchronized List<Declaration> elements(SystemModel model) {
+    return model.variables().stream().map(element -> {
+      Declaration variable = variable(element, model);
+      return variable == null ? element : variable;
+    }).toList();
+  }
+
   /** The names of a model and of all loaded models it is made of. */
   Set<String> parts(SystemModel model) {
     Set<String> names = new HashSet<>();
@@ -362,7 +419,9 @@ final class SystemModelRegistry {
     while (!open.isEmpty()) {
       SystemModel part = open.pop();
       if (names.add(part.name())) {
-        Stream.concat(part.components().stream().map(Declaration::type),
+        Stream.concat(
+            Stream.concat(part.components().stream(), part.variables().stream())
+                .map(Declaration::type).filter(type -> !SystemModel.isVariableType(type)),
             part.extendsModels().stream().map(SystemModel.Extension::model))
             .map(type -> find(type, part)).filter(Objects::nonNull).forEach(open::push);
       }

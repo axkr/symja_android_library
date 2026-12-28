@@ -109,8 +109,13 @@ final class ModelicaExpressionWriter {
     return write(expr, EXPRESSION);
   }
 
-  /** The value of a parameter, which may be a string. */
+  /** The value of a parameter, which may be a string, or an array of values. */
   String writeValue(IExpr value) {
+    if (value.isList() && value.argSize() > 0) {
+      List<String> elements = new ArrayList<>();
+      ((IAST) value).forEach(x -> elements.add(writeValue(x)));
+      return "{" + String.join(", ", elements) + "}";
+    }
     return value.isString() ? SystemModel.quote(value.toString()) : write(value);
   }
 

@@ -32,8 +32,14 @@ final class AnalysisFunctions {
 
   /** Gives new copies of the flat model, because the settings are written into it. */
   static Supplier<FlatModel> flat(SystemModel model, EvalEngine engine) {
+    return flat(model, Map.of(), engine);
+  }
+
+  /** @param given the values of parameters on which the equations may depend */
+  private static Supplier<FlatModel> flat(SystemModel model, Map<IExpr, IExpr> given,
+      EvalEngine engine) {
     SystemModelRegistry registry = SystemModelRegistry.of(engine);
-    return () -> new FlatModel(model, registry, engine);
+    return () -> new FlatModel(model, registry, given, engine);
   }
 
   /** The arguments without the options at the end, which may only be the given ones. */
@@ -138,8 +144,10 @@ final class AnalysisFunctions {
       IExpr point =
           arguments.argSize() == 2 ? arguments.arg2() : F.stringx("EquilibriumValues");
       IExpr first = point.isList() && point.argSize() > 0 ? point.first() : point;
-      Supplier<FlatModel> flat =
-          flat(SimulationFunctions.model(ast.arg1(), engine), engine);
+      Supplier<FlatModel> flat = flat(SimulationFunctions.model(ast.arg1(), engine),
+          first instanceof SimulationDataExpr simulation ? LocalModel.parameterValues(simulation)
+              : Map.of(),
+          engine);
       LocalModel local = new LocalModel(flat,
           first instanceof SimulationDataExpr simulation ? LocalModel.settings(flat, simulation)
               : new Simulation.Settings(),
@@ -216,14 +224,14 @@ final class AnalysisFunctions {
       Arguments arguments = new Arguments(ast.removeAtCopy(position), 2);
       IASTAppendable results = F.ListAlloc();
       for (Simulation.Settings settings : arguments.settings(model, engine)) {
-        IExpr result = new SensitivitySimulation(flat(model, engine), settings, parameters, engine)
-            .run(arguments.variables);
+        IExpr result = new SensitivitySimulation(flat(model, settings.parameterValues, engine),
+            settings, parameters, engine).run(arguments.variables);
         if (result.isNIL()) {
           return F.NIL;
         }
         results.append(result);
       }
-      return arguments.isSweep() ? results : results.arg1();
+      return arguments.isSweep(model, engine) ? results : results.arg1();
     }
 
     @Override

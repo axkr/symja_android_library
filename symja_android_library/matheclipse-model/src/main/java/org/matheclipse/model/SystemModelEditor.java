@@ -119,8 +119,17 @@ final class SystemModelEditor {
 
   private static Set<String> names(List<Declaration> declarations) {
     Set<String> names = new LinkedHashSet<>();
-    declarations.forEach(d -> names.add(d.name()));
+    declarations.forEach(d -> names.add(d.baseName()));
     return names;
+  }
+
+  /** Check that a list isn't the value of a single number. */
+  private void checkArray(Declaration element, IExpr value) {
+    boolean isNumber = SystemModel.isVariableType(element.type())
+        || registry().variable(element, original) != null;
+    if (value.isList() && element.size() == null && isNumber) {
+      throw new ArgumentTypeException("not an array: " + element.name());
+    }
   }
 
   private String text(IExpr value) {
@@ -133,7 +142,7 @@ final class SystemModelEditor {
 
   private static int indexOf(List<Declaration> declarations, String name) {
     for (int i = 0; i < declarations.size(); i++) {
-      if (declarations.get(i).name().equals(name)) {
+      if (declarations.get(i).baseName().equals(name)) {
         return i;
       }
     }
@@ -146,6 +155,7 @@ final class SystemModelEditor {
       if (model.parameters.get(i).isConstant()) {
         throw new ArgumentTypeException("not a parameter but a constant: " + name);
       }
+      checkArray(model.parameters.get(i), value);
       model.parameters.set(i, model.parameters.get(i).withValue(text(value)));
       return true;
     }
@@ -161,7 +171,14 @@ final class SystemModelEditor {
   private boolean setInitialValue(String name, IExpr value) {
     int i = indexOf(model.variables, name);
     if (i >= 0) {
-      model.variables.set(i, model.variables.get(i).withModifier("start", text(value)));
+      Declaration variable = model.variables.get(i);
+      if (variable.isConstant()) {
+        throw new ArgumentTypeException("not a parameter but a constant: " + name);
+      }
+      checkArray(variable, value);
+      // the parameters of a record are among its variables
+      model.variables.set(i, variable.prefix().equals("parameter") ? variable.withValue(text(value))
+          : withModifier(variable, "start", value));
       return true;
     }
     int k = indexOf(model.components, name);
@@ -169,7 +186,7 @@ final class SystemModelEditor {
       // only a variable has a start value; the type of this one may be a loaded one
       boolean isVariable = registry().variable(model.components.get(k), original) != null;
       if (isVariable) {
-        model.components.set(k, model.components.get(k).withModifier("start", text(value)));
+        model.components.set(k, withModifier(model.components.get(k), "start", value));
       }
       return isVariable;
     }
@@ -226,8 +243,14 @@ final class SystemModelEditor {
     if (i < 0) {
       return setInherited(path, attribute, value, base -> indexOf(base.components(), id) >= 0);
     }
-    model.components.set(i, model.components.get(i).withModifier(name + attribute, text(value)));
+    model.components.set(i, withModifier(model.components.get(i), name + attribute, value));
     return true;
+  }
+
+  /** A value which isn't a list is the one of each element of an array. */
+  private Declaration withModifier(Declaration element, String attribute, IExpr value) {
+    boolean isEach = element.size() != null && !value.isList();
+    return element.withModifier(attribute, (isEach ? Declaration.EACH : "") + text(value));
   }
 
   /** The experiment settings by the names <code>"SimulationSettings"</code> has for them. */

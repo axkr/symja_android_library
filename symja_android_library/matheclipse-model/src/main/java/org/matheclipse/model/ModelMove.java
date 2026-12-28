@@ -1,20 +1,30 @@
 package org.matheclipse.model;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
+import org.matheclipse.model.SystemModel.Algorithm;
+import org.matheclipse.model.SystemModel.Block;
+import org.matheclipse.model.SystemModel.BlockKind;
 import org.matheclipse.model.SystemModel.Branch;
+import org.matheclipse.model.SystemModel.Connection;
 import org.matheclipse.model.SystemModel.Declaration;
 import org.matheclipse.model.SystemModel.Equation;
 import org.matheclipse.model.SystemModel.Event;
 import org.matheclipse.model.SystemModel.Extension;
+import org.matheclipse.model.SystemModel.Part;
+import org.matheclipse.model.SystemModel.Statement;
+import org.matheclipse.model.SystemModel.StatementBranch;
+import org.matheclipse.model.SystemModel.StatementKind;
 
 /**
  * Gives a model another full name, or makes a copy with another name.
@@ -120,10 +130,10 @@ final class ModelMove {
     Set<String> elements = new HashSet<>();
     for (SystemModel base : registry.withBases(model)) {
       List.of(base.parameters(), base.variables(), base.components())
-          .forEach(list -> list.forEach(d -> elements.add(d.name().split("\\[", 2)[0])));
+          .forEach(list -> list.forEach(d -> elements.add(d.baseName())));
     }
     Predicate<String> isElement = text -> elements.contains(text.split("\\.", 2)[0]);
-    UnaryOperator<String> constant = text -> {
+    BiFunction<String, Set<String>, String> constant = (text, iterators) -> {
       SystemModelRegistry.Constant target =
           isElement.test(text) ? null : registry.constant(text, model);
       if (target == null) {
@@ -131,14 +141,25 @@ final class ModelMove {
       }
       String fullName = nameOf(SystemModel.enclosing(target.name())) + "." + simpleName(text);
       return shortest(fullName, name, text,
-          shorter -> isElement.test(shorter) ? null : constantOf(shorter, name));
+          shorter -> isElement.test(shorter) || iterators.contains(shorter.split("\\.", 2)[0]) ? null
+              : constantOf(shorter, name));
     };
-    UnaryOperator<String> expression =
-        text -> text == null ? null : ModelicaParser.mapNames(text, constant);
+    Function<Set<String>, UnaryOperator<String>> inLoops = loopVariables -> text -> {
+      if (text == null) {
+        return null;
+      }
+      Set<String> iterators = with(loopVariables, ModelicaParser.iteratorNames(text));
+      return ModelicaParser.mapNames(text,
+          id -> loopVariables.contains(id.split("\\.", 2)[0]) ? id : constant.apply(id, iterators),
+          function -> ModelicaParser.isPredefined(function) ? function : type.apply(function));
+    };
+    UnaryOperator<String> expression = inLoops.apply(Set.of());
     for (List<Declaration> list : List.of(parts.parameters, parts.variables, parts.components)) {
-      list.replaceAll(d -> new Declaration(d.isProtected(), d.isFinal(), d.prefix(),
-          type.apply(d.type()), d.name(), map(d.modifiers(), expression),
-          expression.apply(d.value())));
+      list.replaceAll(d -> new Declaration(d.isProtected(), d.isFinal(), d.scoping(), d.prefix(),
+          type.apply(d.type()), d.size() == null ? d.name()
+              : d.baseName() + "[" + expression.apply(d.size()) + "]",
+          map(d.modifiers(), expression), expression.apply(d.value()),
+          expression.apply(d.condition())));
     }
     parts.extendsModels
         .replaceAll(e -> new Extension(type.apply(e.model()), map(e.modifiers(), expression)));
@@ -149,6 +170,64 @@ final class ModelMove {
             b.assignments().stream().map(e -> map(e, expression)).toList(),
             b.reinits().stream().map(e -> map(e, expression)).toList(), b.terminate()))
         .toList()));
+    parts.connections.replaceAll(c -> map(c, expression));
+    parts.blocks.replaceAll(b -> map(b, Set.of(), inLoops));
+    parts.algorithms.replaceAll(a -> new Algorithm(a.isInitial(), map(a.statements(), Set.of(), inLoops)));
+  }
+
+  private static Set<String> with(Set<String> names, Collection<String> more) {
+    Set<String> all = new HashSet<>(names);
+    all.addAll(more);
+    return all;
+  }
+
+  /**
+   * Change the header of a loop. The range of a variable may only contain the variables before it.
+   *
+   * @param names the variables of the loops around it, to which the ones of this loop are added
+   */
+  private static String header(String header, Set<String> names,
+      Function<Set<String>, UnaryOperator<String>> expression) {
+    List<String> loops = new ArrayList<>();
+    for (String loop : ModelicaParser.loops(header)) {
+      loops.add(expression.apply(Set.copyOf(names)).apply(loop));
+      names.add(ModelicaParser.loopVariable(loop));
+    }
+    return String.join(",", loops);
+  }
+
+  private static Connection map(Connection connection, UnaryOperator<String> expression) {
+    return new Connection(expression.apply(connection.from()), expression.apply(connection.to()));
+  }
+
+  /** @param names the variables of the loops around the block */
+  private static Block map(Block block, Set<String> names,
+      Function<Set<String>, UnaryOperator<String>> inLoops) {
+    return new Block(block.kind(), block.isInitial(), block.parts().stream().map(part -> {
+      Set<String> inside = new HashSet<>(names);
+      String header = block.kind() == BlockKind.FOR ? header(part.header(), inside, inLoops)
+          : inLoops.apply(names).apply(part.header());
+      UnaryOperator<String> expression = inLoops.apply(inside);
+      return new Part(header, part.equations().stream().map(e -> map(e, expression)).toList(),
+          part.connections().stream().map(c -> map(c, expression)).toList(),
+          part.blocks().stream().map(b -> map(b, inside, inLoops)).toList());
+    }).toList());
+  }
+
+  /** @param names the variables of the loops around the statements */
+  private static List<Statement> map(List<Statement> statements, Set<String> names,
+      Function<Set<String>, UnaryOperator<String>> inLoops) {
+    UnaryOperator<String> expression = inLoops.apply(names);
+    return statements.stream()
+        .map(s -> new Statement(s.kind(), s.targets().stream().map(expression).toList(),
+            expression.apply(s.value()), s.branches().stream().map(b -> {
+              Set<String> inside = new HashSet<>(names);
+              String header =
+                  s.kind() == StatementKind.FOR ? header(b.header(), inside, inLoops)
+                      : expression.apply(b.header());
+              return new StatementBranch(header, map(b.statements(), inside, inLoops));
+            }).toList()))
+        .toList();
   }
 
   private static Map<String, String> map(Map<String, String> modifiers,

@@ -59,7 +59,11 @@ The classes in `org.matheclipse.model`:
   names of the library and reduced to their equations. A loaded model with the same name is preferred.
 - `FlatModel`: a model with its base models, components, connections and tables as one list of
   equations between Symja expressions. Connected potentials are one variable; for each set of connected flows
-  there is an equation that their sum is zero.
+  there is an equation that their sum is zero. Each element of an array is a variable of its own, and loops are
+  written out.
+- `ModelicaArrays`: the operators and functions for arrays, which are lists of expressions.
+- `Procedure`: executes the statements of a function or an algorithm with expressions as values, so a call is
+  replaced by the expressions of the results.
 - `TableSignal`: the interpolated signal of a table component.
 - `Simulation`: finds the values of the parameters, uses the equations which define a variable, finds linear
   constraints between states and the initial values, and runs `NDSolve` with a `WhenEvent` for each branch of a `when` equation.
@@ -86,20 +90,20 @@ The classes in `org.matheclipse.model`:
 - `ExampleModels`: the source code of the examples.
 - `SystemModelFunctions`, `SimulationFunctions`, `AnalysisFunctions`, `DesignFunctions`: the evaluators.
 
-Not translated yet: `"ExtendsModels"`, `Indexed` arrays, connector variables such as `p.v`,
-functions, records, discrete-time systems, and `WhenEvent(x(t)==c, ...)`, whose direction of
+Not translated by `CreateSystemModel` yet: `"ExtendsModels"`, `Indexed` arrays, connector variables such as
+`p.v`, functions, records, discrete-time systems, and `WhenEvent(x(t)==c, ...)`, whose direction of
 crossing isn't known (write `x(t)<=c`).
 
-Packages, nested classes, imports of names, `partial`, `protected`, `final` and `if` equations whose branches
-have the same number of equations are read completely. Imported names are replaced by the full ones. A model can
+Packages, nested classes, imports of names, arrays, loops, `if` equations, functions, algorithms, records,
+conditional components, `inner` and `outer` are read completely. Imported names are replaced by the full ones. A model can
 use the constants of the packages around it, or of another package by its name. Each class
 of a package is a model of its own; if one is changed, only its definition is written again in the source code of
 the package.
 
-Source code with algorithms, functions, records, `for` equations, imports with `.*`, conditional components,
-`replaceable` or `inner` is loaded and written unchanged, but its contents aren't
-available as properties, and it can't be simulated. The models of a package with such an element are still read. A
-model can't get another name if a class that uses it has such an element.
+Source code with imports with `.*`, `replaceable`, `redeclare`, `external` functions or `stream` connectors is
+loaded and written unchanged, but its contents aren't available as properties, and it can't be simulated. The
+models of a package with such an element are still read. A model can't get another name if a class that uses it
+has such an element.
 
 ## What can be simulated
 
@@ -114,10 +118,36 @@ Models of Symja, and `.mo` files which are read completely. The components are l
 They have no heat ports, supports and kinds of initialization (`initType`). A message names what is missing:
 
 - other components of the Modelica Standard Library
-- `stream` connectors, arrays of flow variables, `inner` and `outer`
-- arrays of components, arrays with more than one dimension, arrays as parameters
+- enumerations, `delay`, strings as variables
 
 Things to know:
+
+- The size of an array, the range of a loop, the condition of a component and the one of an `if` equation whose
+  branches have different numbers of equations are calculated before the simulation. The equations are made for
+  the values of the parameters in them, also of the ones in `"ParameterValues"`. They are the same for all
+  values of the parameters of `SystemModelParametricSimulate` and `SystemModelSimulateSensitivity`, so these
+  can't be such parameters. A branch whose condition only contains parameters may use elements of an array
+  which don't exist if the condition is false; the equations are then made for its value, too.
+- A function is replaced by the expression of its result. The number of the steps of a `while` loop and the
+  depth of a recursion may not depend on variables, and neither may a `return` or `break`.
+  A function which searches the largest of many variables with an `if` in a loop gets too long an expression;
+  `max(v)` has no such limit.
+- `assert` is checked if its condition is known before the simulation. Otherwise, and in a branch whose own
+  condition isn't known, it is ignored.
+- An Integer or Boolean variable which an algorithm sets only under a condition keeps its last value. The values
+  which it gets there have to be constants. The statements can use the last value.
+- `edge` and `change` may be conditions of a `when` equation, also in a list or with `or` between them, but not
+  with other conditions. `pre`, `edge` and `change` aren't possible in the equations outside of events.
+  A jump of an Integer which isn't set by an event isn't seen by `change` if it is a multiple of 65536.
+- The branches of an `if` equation whose condition changes may contain loops and other `if` equations, but no
+  `connect`.
+- The values of a whole array of parameters are given as a list, `"p" -> {3, 4}`. A list of such lists gives a
+  list of simulations.
+- `size(a, 2)` of an argument `a` of a function without rows isn't known.
+- `"SystemEquations"` and `"Balanced"` aren't available for a model with loops or algorithms, the equations
+  also if they contain single elements of an array, and `"Connections"`
+  isn't if there are some in loops or branches.
+- An array has at most 100,000 elements.
 
 - `"Events"` counts the `when` equations. The jumps of `if` expressions and tables are found by
   `NDSolve` itself and aren't listed.

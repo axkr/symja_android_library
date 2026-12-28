@@ -286,18 +286,32 @@ final class Simulation {
 
   /** Use the given values in place of the ones in the model. */
   private void overwrite(List<IExpr> parametric) {
-    settings.parameterValues.forEach((key, value) -> {
-      String name = nameOf(key, model.parameters.keySet(), engine);
-      if (name == null || model.parameters.get(name).isConstant) {
+    settings.parameterValues.forEach((key, given) -> {
+      Map<String, IExpr> values = model.elements(key, given, model.parameters.keySet());
+      if (values == null || values.keySet().stream()
+          .anyMatch(name -> model.parameters.get(name).isConstant)) {
         throw FlatModel.unsupported("the model " + model.name + " has no parameter " + key);
       }
-      model.parameters.get(name).value = value;
+      values.forEach((name, value) -> {
+        Parameter parameter = model.parameters.get(name);
+        checkOpen(parameter, value);
+        parameter.value = value;
+      });
     });
-    settings.initialValues.forEach((key, value) -> start(variable(key), value));
+    settings.initialValues.forEach((key, given) -> {
+      Map<String, IExpr> values =
+          given.isList() ? model.elements(key, given, model.variables.keySet()) : null;
+      if (values == null) {
+        start(variable(key), given);
+      } else {
+        values.forEach((name, value) -> start(model.variables.get(name), value));
+      }
+    });
     for (IExpr key : parametric) {
       String name = nameOf(key, model.parameters.keySet(), engine);
       if (name != null && !model.parameters.get(name).isConstant) {
         Parameter parameter = model.parameters.get(name);
+        checkOpen(parameter, parameter.symbol);
         parameter.value = parameter.symbol;
         symbolic.append(parameter.symbol);
       } else {
@@ -306,6 +320,15 @@ final class Simulation {
         start(variable, symbol);
         symbolic.append(symbol);
       }
+    }
+  }
+
+  /** Check that the equations weren't made for another value of a parameter. */
+  private void checkOpen(Parameter parameter, IExpr value) {
+    if (parameter.known != null
+        && !engine.evalTrue(F.Equal(parameter.known, engine.evaluate(value)))) {
+      throw FlatModel.unsupported("the equations of " + model.name + " depend on the parameter "
+          + parameter.name + ", which can only be changed in the model");
     }
   }
 
@@ -380,6 +403,42 @@ final class Simulation {
 
   // ------------------------------------------------------------------------- the equations
 
+  /**
+   * The conditions one of which becomes true when an integer changes, for
+   * {@link FlatModel#CHANGE}; another condition stays as it is.
+   *
+   * @param last gets the variable with the value of the integer at the last event, which needs an
+   *        assignment in each branch
+   */
+  private List<IExpr> jumps(IExpr trigger, Map<IExpr, IExpr> last) {
+    if (!trigger.isAST(FlatModel.CHANGE, 2)) {
+      return List.of(trigger);
+    }
+    IExpr value = trigger.first();
+    if (byValue.containsKey(value) && discrete.contains(byValue.get(value))) {
+      return List.of(F.Unequal(value, last.computeIfAbsent(value, this::lastValue)));
+    }
+    // An event sees the value of an equation before its jump. One of the binary digits changes.
+    List<IExpr> conditions = new ArrayList<>();
+    for (int digit = 0; digit < DIGITS; digit++) {
+      IExpr rest = F.Mod(value, F.ZZ(1L << digit + 1));
+      IExpr bound = F.QQ((1L << digit + 1) - 1, 2);
+      conditions.add(F.Greater(rest, bound));
+      conditions.add(F.Less(rest, bound));
+    }
+    return conditions;
+  }
+
+  /** A new discrete variable, which has the value of an integer at the start and after events. */
+  private IExpr lastValue(IExpr value) {
+    Variable last = new Variable("last", "Integer", false, false);
+    IExpr before = model.valueOf(last);
+    byValue.put(before, last);
+    discrete.add(last);
+    conditions.add(new Relation(before, value));
+    return before;
+  }
+
   private void prepare() {
     for (Variable variable : model.variables.values()) {
       byValue.put(model.valueOf(variable), variable);
@@ -396,13 +455,7 @@ final class Simulation {
           .add(new Relation(withParameters(condition.lhs()), withParameters(condition.rhs())));
     }
     for (List<Reaction> branches : model.reactions) {
-      List<Reaction> list = new ArrayList<>();
       for (Reaction reaction : branches) {
-        Reaction branch = map(reaction, this::withParameters);
-        // each condition of when {a, b} triggers on its own
-        for (IExpr trigger : branch.condition().makeList()) {
-          list.add(withCondition(branch, comparedAsIntegers(trigger)));
-        }
         for (Relation assignment : reaction.assignments()) {
           Variable variable = byValue.get(assignment.lhs());
           if (variable == null) {
@@ -411,6 +464,28 @@ final class Simulation {
           }
           discrete.add(variable);
         }
+      }
+    }
+    for (List<Reaction> branches : model.reactions) {
+      List<Reaction> list = new ArrayList<>();
+      // the values of the integers at the last event of these branches
+      Map<IExpr, IExpr> last = new LinkedHashMap<>();
+      for (Reaction reaction : branches) {
+        Reaction branch = map(reaction, this::withParameters);
+        // each condition of when {a, b} triggers on its own
+        for (IExpr trigger : branch.condition().makeList()) {
+          for (IExpr condition : jumps(trigger, last)) {
+            list.add(withCondition(branch, comparedAsIntegers(condition)));
+          }
+        }
+      }
+      if (!last.isEmpty()) {
+        list.replaceAll(branch -> {
+          List<Relation> assignments = new ArrayList<>(branch.assignments());
+          last.forEach((value, before) -> assignments.add(new Relation(before, value)));
+          return new Reaction(branch.condition(), assignments, branch.reinits(),
+              branch.isTerminated());
+        });
       }
       reactions.add(list);
     }
@@ -427,10 +502,26 @@ final class Simulation {
   /**
    * Write the relation <code>n == 3</code> between integers in a condition as an inequality, which
    * holds in the neighbourhood of the integer: an event triggers when the whole condition becomes
-   * true, not at the zero of the difference.
+   * true, not at the zero of the difference. An inequality like <code>n > 0</code> gets a bound
+   * between two integers, so that the difference can't stay at zero until it jumps.
    */
   private IExpr comparedAsIntegers(IExpr condition) {
     return F.subst(condition, x -> {
+      if (x.isAST2() && isIntegral(x.first()) && isIntegral(x.second())) {
+        IExpr difference = F.Subtract(x.first(), x.second());
+        if (x.isAST(S.Greater, 3)) {
+          return F.Greater(difference, F.C1D2);
+        }
+        if (x.isAST(S.GreaterEqual, 3)) {
+          return F.Greater(difference, F.CN1D2);
+        }
+        if (x.isAST(S.Less, 3)) {
+          return F.Less(difference, F.CN1D2);
+        }
+        if (x.isAST(S.LessEqual, 3)) {
+          return F.Less(difference, F.C1D2);
+        }
+      }
       boolean isEqual = x.isAST(S.Equal, 3);
       if (!isEqual && !x.isAST(S.Unequal, 3)
           || !x.isFree(e -> byValue.containsKey(e) && !byValue.get(e).isInteger(), false)
@@ -440,6 +531,21 @@ final class Simulation {
       IExpr distance = F.Abs(F.Subtract(x.first(), x.second()));
       return isEqual ? F.Less(distance, F.C1D2) : F.Greater(distance, F.C1D2);
     });
+  }
+
+  /** Whether the value of an expression is always an integer. */
+  private boolean isIntegral(IExpr expr) {
+    if (expr.isAST(S.If, 4)) {
+      return isIntegral(((IAST) expr).arg2()) && isIntegral(((IAST) expr).arg3());
+    }
+    if (expr.isAST(S.Piecewise, 3) && expr.first().isList()) {
+      return isIntegral(expr.second())
+          && ((IAST) expr.first()).forAll(choice -> isIntegral(choice.first()));
+    }
+    if (expr.isPlus() || expr.isTimes()) {
+      return ((IAST) expr).forAll(this::isIntegral);
+    }
+    return expr.isInteger() || byValue.containsKey(expr) && byValue.get(expr).isInteger();
   }
 
   private static Reaction withCondition(Reaction reaction, IExpr condition) {
@@ -903,6 +1009,14 @@ final class Simulation {
     List<Relation> open = new ArrayList<>();
     Set<Variable> known = new HashSet<>();
     for (Relation condition : conditions) {
+      if (condition.lhs().isAST(FlatModel.START, 2)) {
+        // a branch of an algorithm may set the variable at the start
+        Variable variable = byValue.get(condition.lhs().first());
+        known.add(variable);
+        initial.put(variable, atStart(F.subst(condition.rhs(), condition.lhs(),
+            variable.start != null ? variable.start : F.C0)));
+        continue;
+      }
       // the value before the first event is the initial one
       Variable variable = byValue.get(withoutPre(condition.lhs()));
       IExpr value = condition.rhs();
@@ -932,6 +1046,8 @@ final class Simulation {
         initial.put(variable, variable.start != null ? variable.start : F.C0);
       }
     }
+    // a discrete variable may depend on states whose values weren't known yet
+    initial.replaceAll((variable, value) -> isNumber(value) ? value : atStart(value));
     initial.forEach((variable, value) -> {
       if (!isNumber(value)) {
         throw FlatModel.unsupported(
@@ -1026,6 +1142,9 @@ final class Simulation {
 
   /** The most different <code>sample</code> conditions in the condition of one branch. */
   private static final int MAX_SAMPLES = 6;
+
+  /** The binary digits of an integer whose changes trigger an event. */
+  private static final int DIGITS = 16;
 
   /** The times <code>first + i*interval</code>, none of which is before the start. */
   private record Times(IExpr first, IExpr interval) {
