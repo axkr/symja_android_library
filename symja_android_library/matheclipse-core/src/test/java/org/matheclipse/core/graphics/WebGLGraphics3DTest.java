@@ -884,6 +884,16 @@ public class WebGLGraphics3DTest {
     assertTrue(script.length() > 10000, "the renderer looks truncated: " + script.length());
   }
 
+  /** A browser that refuses WebGL still has to show the graphic. */
+  @Test
+  public void theRendererScriptDoesNotDependOnWebGL() {
+    String script = WebGLGraphics3D.rendererScript();
+    assertTrue(script.contains("var renderer = createRenderer();"),
+        "a scene has to ask for whichever renderer the browser allows");
+    assertTrue(script.contains("return new SoftwareRenderer();"),
+        "the fallback without WebGL is missing");
+  }
+
   // --------------------------------------------------------------- outline
 
   /**
