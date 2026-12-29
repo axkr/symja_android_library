@@ -12,6 +12,7 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -276,6 +277,12 @@ public class AstroGeophysicsFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_5;
+    }
+
+    @Override
+    public int status() {
+      // the property "Potential" is not supported
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 

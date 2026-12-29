@@ -1162,6 +1162,9 @@ public class EvalEngine implements Serializable {
    */
   private transient Map<Class<?>, Object> fSessionObjects;
 
+  /** What is done after the current input, see {@link #afterInput(Runnable)}, or null. */
+  private transient List<Runnable> fAfterInput = null;
+
   /**
    * The object of the given type which belongs to this session, for a feature module whose state
    * must not be seen by the other sessions of a server.
@@ -2219,6 +2222,48 @@ public class EvalEngine implements Serializable {
       return c;
     }
     return null;
+  }
+
+  /**
+   * Do something after the evaluation of the current input, which is what the user has entered or an
+   * expression in a file: a change which that evaluation must not see.
+   */
+  public void afterInput(Runnable change) {
+    if (fAfterInput == null) {
+      fAfterInput = new ArrayList<Runnable>();
+    }
+    fAfterInput.add(change);
+  }
+
+  /** An input was evaluated: make the changes of {@link #afterInput(Runnable)}. */
+  public void inputEvaluated() {
+    if (fAfterInput != null) {
+      final List<Runnable> changes = fAfterInput;
+      fAfterInput = null;
+      changes.forEach(Runnable::run);
+    }
+  }
+
+  /** The number of contexts which were begun and haven't ended yet. */
+  public int openContexts() {
+    return fContextPathStack.size();
+  }
+
+  /**
+   * End the contexts which a file has begun, because the evaluation of the file was stopped. What
+   * they are nested in is as before; a package which was begun doesn't count as loaded.
+   *
+   * @param openContexts the number of contexts which were open before, see {@link #openContexts()}
+   * @param loadedPackages tells whether a package was already loaded before
+   */
+  public void abandonContexts(int openContexts, Predicate<String> loadedPackages) {
+    while (fContextPathStack.size() > openContexts) {
+      final String contextName = fContextPath.currentContext().completeContextName();
+      fContextPath = fContextPathStack.pop();
+      if (!loadedPackages.test(contextName)) {
+        fContextPath.removePackage(contextName);
+      }
+    }
   }
 
   /**
@@ -7982,6 +8027,7 @@ public class EvalEngine implements Serializable {
    */
   private void reset() {
     initInstance();
+    inputEvaluated();
     // a new top-level input starts without the messages of earlier inputs
     fLineMessages = null;
     fAbortProtectDepth = 0;

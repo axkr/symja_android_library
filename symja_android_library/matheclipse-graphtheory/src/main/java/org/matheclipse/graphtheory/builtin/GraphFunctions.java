@@ -1572,6 +1572,12 @@ public class GraphFunctions {
   private static class AnnotationValue extends AbstractEvaluator {
 
     @Override
+    public int status() {
+      // for a whole graph only EdgeWeight and VertexWeight are supported
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
     public IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       IExpr name = ast.arg2();

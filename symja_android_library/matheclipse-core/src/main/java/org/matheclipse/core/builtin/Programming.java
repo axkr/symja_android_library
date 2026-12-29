@@ -1994,6 +1994,12 @@ public final class Programming {
   private static final class Monitor extends AbstractCoreFunctionEvaluator {
 
     @Override
+    public int status() {
+      // the monitored expression is not displayed
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST2()) {
         return engine.evaluate(ast.arg1());

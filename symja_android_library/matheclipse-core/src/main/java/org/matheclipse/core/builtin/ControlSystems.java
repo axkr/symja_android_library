@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.builtin.FilterPrototype.Family;
 import org.hipparchus.complex.Complex;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -64,12 +65,17 @@ public class ControlSystems {
       S.NyquistPlot.setEvaluator(new FrequencyResponsePlot(NYQUIST));
       S.NicholsPlot.setEvaluator(new FrequencyResponsePlot(NICHOLS));
       S.RootLocusPlot.setEvaluator(new RootLocusPlot());
-      S.ButterworthFilterModel.setEvaluator(new FilterDesign.ButterworthFilterModel());
+      S.ButterworthFilterModel.setEvaluator(new FilterDesign.FilterModel(Family.BUTTERWORTH));
+      S.Chebyshev1FilterModel.setEvaluator(new FilterDesign.FilterModel(Family.CHEBYSHEV1));
+      S.Chebyshev2FilterModel.setEvaluator(new FilterDesign.FilterModel(Family.CHEBYSHEV2));
+      S.EllipticFilterModel.setEvaluator(new FilterDesign.FilterModel(Family.ELLIPTIC));
+      S.BesselFilterModel.setEvaluator(new FilterDesign.FilterModel(Family.BESSEL));
       S.RecurrenceFilter.setEvaluator(new FilterDesign.RecurrenceFilter());
       S.SystemsModelSeriesConnect.setEvaluator(new Connect(SERIES));
       S.SystemsModelParallelConnect.setEvaluator(new Connect(PARALLEL));
       S.SystemsModelFeedbackConnect.setEvaluator(new Connect(FEEDBACK));
       S.SystemsModelSimplify.setEvaluator(new SystemsModelSimplify());
+      FilterKernels.initialize();
       ControlDesign.initialize();
       StabilityMargins.initialize();
       NonlinearStateSpace.initialize();

@@ -6,6 +6,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -21,9 +22,11 @@ import org.matheclipse.core.interfaces.IExpr;
  * <ul>
  * <li><b>expression</b> - the expression in WXF, which is what nearly everything is;
  * <li><b>text</b> - the expression written out, for the rare one WXF has no encoding for;
- * <li><b>interrupt</b> - an abort, which the reader acts on rather than queues;
+ * <li><b>interrupt</b> - an abort, which the reader acts on rather than queues. It may carry the
+ * number of the expression whose evaluation isn't needed any more;
  * <li><b>hello</b> - the first frame each end sends, which is how <code>LinkActivate</code> knows
- * the other end is there;
+ * the other end is there. One byte in it tells a kernel that it is a parallel kernel of the other
+ * end;
  * <li><b>close</b> - said once, before the link goes.
  * </ul>
  *
@@ -100,6 +103,23 @@ public final class LinkCodec {
   /** Write a frame which carries nothing but its kind. */
   public static synchronized void writeSignal(DataOutputStream out, byte type) throws IOException {
     writeFrame(out, type, new byte[0]);
+  }
+
+  /** Write the interrupt of the expression with this number, counted from <code>1</code>. */
+  public static synchronized void writeInterrupt(DataOutputStream out, long number)
+      throws IOException {
+    writeFrame(out, FRAME_INTERRUPT, ByteBuffer.allocate(Long.BYTES).putLong(number).array());
+  }
+
+  /** The number of the expression an interrupt is for, or <code>0</code> if it names none. */
+  static long interruptedNumber(Frame frame) {
+    return frame.payload().length == Long.BYTES ? ByteBuffer.wrap(frame.payload()).getLong() : 0L;
+  }
+
+  /** Write the first frame, and in it whether the other end is a parallel kernel of this one. */
+  static synchronized void writeHello(DataOutputStream out, boolean parallelKernel)
+      throws IOException {
+    writeFrame(out, FRAME_HELLO, parallelKernel ? new byte[] {1} : new byte[0]);
   }
 
   private static void writeFrame(DataOutputStream out, byte type, byte[] payload)

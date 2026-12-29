@@ -7,8 +7,10 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import org.matheclipse.core.builtin.LinkFunctions;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.eval.exception.AbortException;
 import org.matheclipse.core.eval.exception.ExitException;
+import org.matheclipse.core.eval.exception.ReturnException;
 import org.matheclipse.core.eval.tasks.EventLoop;
 import org.matheclipse.core.eval.util.AwtSupport;
 import org.matheclipse.core.eval.Errors;
@@ -74,7 +76,8 @@ public final class KernelLinkServer {
           continue;
         }
         try {
-          IExpr answer = answer(packet, engine);
+          IExpr answer = parent.beginEvaluation() ? answer(packet, engine)
+              : F.unaryAST1(S.ReturnPacket, S.$Aborted);
           if (answer.isPresent()) {
             write(parent, answer);
           }
@@ -94,10 +97,13 @@ public final class KernelLinkServer {
           }
           Errors.printMessage(S.General, "noawt", F.List(S.General), engine);
           write(parent, F.unaryAST1(S.ReturnPacket, S.$Failed));
+        } finally {
+          parent.endEvaluation();
         }
       }
     } finally {
       LinkFunctions.setParentLink(null);
+      parent.setInterruptTarget(null);
       LinkRegistry.close(parent.uuid());
     }
     return 0;
@@ -113,20 +119,29 @@ public final class KernelLinkServer {
     // evaluation before (the numbers of DSolve's constants, the recursion depth) start afresh
     EvalEngine.setReset(engine);
     if (packet.isAST(S.EvaluatePacket, 2)) {
-      return F.unaryAST1(S.ReturnPacket, engine.evaluate(packet.first()));
+      return F.unaryAST1(S.ReturnPacket, evaluate(packet.first(), engine));
     }
     if (packet.isAST(S.EnterTextPacket, 2) && packet.first().isString()) {
       IExpr parsed = engine.parse(packet.first().toString());
-      IExpr result = engine.evaluate(parsed);
+      IExpr result = evaluate(parsed, engine);
       // as in a text session, an input whose result is Null shows no output
       return result == S.Null ? F.NIL
           : F.unaryAST1(S.ReturnTextPacket, F.stringx(result.toString()));
     }
     if (packet.isAST(S.EnterExpressionPacket, 2)) {
-      return F.unaryAST1(S.ReturnExpressionPacket, engine.evaluate(packet.first()));
+      return F.unaryAST1(S.ReturnExpressionPacket, evaluate(packet.first(), engine));
     }
     // a bare expression, which is what LinkWrite[link, Unevaluated[expr]] sends
-    return F.unaryAST1(S.ReturnPacket, engine.evaluate(packet));
+    return F.unaryAST1(S.ReturnPacket, evaluate(packet, engine));
+  }
+
+  /** The value at the top level, where a <code>Throw</code> isn't caught any more. */
+  private static IExpr evaluate(IExpr expr, EvalEngine engine) {
+    try {
+      return ExprEvaluator.evalUncaught(expr, expr, engine);
+    } catch (ReturnException rex) {
+      return F.Return(rex.getValue());
+    }
   }
 
   private static void write(LinkEntry link, IExpr expr) {

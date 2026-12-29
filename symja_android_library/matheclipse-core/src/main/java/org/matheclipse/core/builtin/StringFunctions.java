@@ -1080,6 +1080,13 @@ public final class StringFunctions {
     }
 
     @Override
+    public int status() {
+      // the option IgnoreCase is not supported
+      return positions ? ImplementationStatus.PARTIAL_SUPPORT //
+          : ImplementationStatus.FULL_SUPPORT;
+    }
+
+    @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr a = BioSequenceStrings.lettersOrSelf(ast.arg1());
       IExpr b = BioSequenceStrings.lettersOrSelf(ast.arg2());

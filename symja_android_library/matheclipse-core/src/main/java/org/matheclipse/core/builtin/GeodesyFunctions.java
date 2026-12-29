@@ -312,6 +312,12 @@ public class GeodesyFunctions {
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
     }
+
+    @Override
+    public int status() {
+      // only one datum is supported
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
   }
 
   /**

@@ -70,6 +70,7 @@ import org.matheclipse.core.interfaces.statistics.IRandomVariate;
 import org.matheclipse.core.interfaces.statistics.IStatistics;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.reflection.system.BinLists;
+import org.matheclipse.core.reflection.system.LearnedDistribution;
 import org.matheclipse.core.reflection.system.NSum;
 import org.matheclipse.core.reflection.system.TemporalData;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
@@ -2291,6 +2292,9 @@ public class StatisticsFunctions {
               return result;
             }
           }
+          if (LearnedDistribution.isTable(distribution)) {
+            return LearnedDistribution.expectation((IAST) distribution, xExpr, x, engine);
+          }
           if (TransformedDistributionMoments.isTransformed(distribution)) {
             return TransformedDistributionMoments.expectationOf(S.Expectation, xExpr, x,
                 distribution);
@@ -2664,6 +2668,10 @@ public class StatisticsFunctions {
               return result;
             }
           }
+          if (LearnedDistribution.isTable(distribution)) {
+            return LearnedDistribution.expectation((IAST) distribution, xExpr, x, engine)
+                .ifPresent(engine::evalN);
+          }
           if (TransformedDistributionMoments.isTransformed(distribution)) {
             return TransformedDistributionMoments.expectationOf(S.NExpectation, xExpr, x,
                 distribution);
@@ -2937,6 +2945,9 @@ public class StatisticsFunctions {
             if (result.isPresent()) {
               return result;
             }
+          }
+          if (LearnedDistribution.isTable(distribution)) {
+            return LearnedDistribution.probability((IAST) distribution, predicate, x, engine);
           }
           IAST region = DistributionRegion.regionFromPredicate(predicate, x);
           if (region.isNIL()) {
@@ -4714,6 +4725,9 @@ public class StatisticsFunctions {
             }
             return F.NIL;
           }
+          if (LearnedDistribution.isTable(distribution)) {
+            return LearnedDistribution.probability((IAST) distribution, predicate, x, engine);
+          }
           IExpr byDistributionFunction =
               RandomVariables.symbolicBound(predicate, x, distribution, engine);
           if (byDistributionFunction.isPresent()) {
@@ -5061,7 +5075,8 @@ public class StatisticsFunctions {
               }
               dist = pdf.checkParameters(dist);
               if (dist.isPresent()) {
-                if (xArg.isString()) {
+                if (xArg.isString() && !dist.isAST(S.LearnedDistribution)) {
+                  // only a learned distribution may have strings as its values
                   return F.NIL;
                 }
                 if (pdf instanceof IIntegerDistribution && xArg.isPresent()

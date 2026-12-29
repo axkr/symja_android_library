@@ -6,6 +6,7 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.ByteArrayExpr;
 import org.matheclipse.core.expression.data.NumericArrayExpr;
@@ -69,6 +70,12 @@ public class NumericArrayFunctions {
     public int[] expectedArgSize(IAST ast) {
       // the application to the input arrays is checked in evaluate()
       return ast.head().isAST() ? null : ARGS_0_INFINITY;
+    }
+
+    @Override
+    public int status() {
+      // there are no neural nets, only the sum of numeric arrays
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 

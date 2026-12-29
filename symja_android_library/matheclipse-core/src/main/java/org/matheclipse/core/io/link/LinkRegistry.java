@@ -60,11 +60,16 @@ public final class LinkRegistry {
   /** Register a link over a pair of streams. */
   public static LinkEntry register(String name, InputStream in, OutputStream out,
       Process process) {
+    return register(name, in, out, process, false);
+  }
+
+  private static LinkEntry register(String name, InputStream in, OutputStream out, Process process,
+      boolean parallelKernel) {
     DataInputStream input = LinkCodec.input(in);
     DataOutputStream output = LinkCodec.output(out);
     LinkEntry entry = new LinkEntry(newUuid(), name, input, output, process);
     LINKS.put(entry.uuid(), entry);
-    entry.start();
+    entry.start(parallelKernel);
     return entry;
   }
 
@@ -75,13 +80,36 @@ public final class LinkRegistry {
    * @return the link, or <code>null</code> if the process would not start
    */
   public static LinkEntry launch(List<String> command) {
+    return launch(command, false);
+  }
+
+  /** The launched processes end with this one. */
+  private static final class ExitHook {
+    static {
+      Runtime.getRuntime().addShutdownHook(new Thread(LinkRegistry::closeAll, "symja-links-exit"));
+    }
+
+    static void install() {
+      // the class is initialized once
+    }
+  }
+
+  /**
+   * Launch a process and talk to it over its standard input and output.
+   *
+   * @param command the command and its arguments, already split
+   * @param parallelKernel whether the process is a parallel kernel, which it is told
+   * @return the link, or <code>null</code> if the process would not start
+   */
+  public static LinkEntry launch(List<String> command, boolean parallelKernel) {
     try {
+      ExitHook.install();
       ProcessBuilder builder = new ProcessBuilder(command);
       // the child's own diagnostics stay on this process's error output, where a person sees them
       builder.redirectError(ProcessBuilder.Redirect.INHERIT);
       Process process = builder.start();
       return register(String.join(" ", command), process.getInputStream(),
-          process.getOutputStream(), process);
+          process.getOutputStream(), process, parallelKernel);
     } catch (IOException ioe) {
       return null;
     }

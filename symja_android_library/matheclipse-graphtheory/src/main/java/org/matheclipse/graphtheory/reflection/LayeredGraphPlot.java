@@ -3,6 +3,7 @@ package org.matheclipse.graphtheory.reflection;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -24,6 +25,12 @@ import org.matheclipse.graphtheory.graphics.GraphLayouts;
 public final class LayeredGraphPlot extends AbstractCoreFunctionEvaluator {
 
   public LayeredGraphPlot() {}
+
+  @Override
+  public int status() {
+    // the direction of the layers can't be given as a second argument
+    return ImplementationStatus.PARTIAL_SUPPORT;
+  }
 
   @Override
   public IExpr evaluate(IAST ast, EvalEngine engine) {

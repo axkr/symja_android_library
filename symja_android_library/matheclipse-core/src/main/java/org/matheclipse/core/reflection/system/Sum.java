@@ -6201,8 +6201,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
   /**
    * Polynomial antidifference using Newton forward differences in the falling-factorial basis (no
-   * Bernoulli numbers). For a polynomial <code>p(var)</code> of degree <code>d</code> the
-   * antidifference is <code>Sum_{m=0..d} (Delta^m p)(0)/(m+1) * FactorialPower(var, m+1)</code>.
+   * Bernoulli numbers). A polynomial <code>p(var)</code> of degree <code>d</code> is
+   * <code>Sum_{m=0..d} (Delta^m p)(0)/m! * FactorialPower(var, m)</code>, so its antidifference is
+   * <code>Sum_{m=0..d} (Delta^m p)(0)/(m+1)! * FactorialPower(var, m+1)</code>.
    */
   private static IExpr polynomialAntidifference(IExpr term, ISymbol var, EvalEngine engine) {
     if (!engine.evalTrue(F.PolynomialQ(term, var))) {
@@ -6224,7 +6225,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (cmValue.isZero()) {
         continue;
       }
-      result.append(F.Times(F.Times(cmValue, F.Power(F.ZZ(m + 1), F.CN1)),
+      result.append(F.Times(F.Times(cmValue, F.Power(F.Factorial(F.ZZ(m + 1)), F.CN1)),
           F.FactorialPower(var, F.ZZ(m + 1))));
     }
     return engine.evaluate(result);

@@ -64,6 +64,8 @@ public class EllipticIntegrals {
       S.EllipticTheta.setEvaluator(new EllipticTheta());
       S.EllipticThetaPrime.setEvaluator(new EllipticThetaPrime());
 
+      S.SiegelTheta.setEvaluator(new org.matheclipse.core.reflection.system.SiegelTheta());
+
       S.InverseWeierstrassP.setEvaluator(new InverseWeierstrassP());
       S.InverseJacobiCD.setEvaluator(new InverseJacobiCD());
       S.InverseJacobiCN.setEvaluator(new InverseJacobiCN());
@@ -1761,7 +1763,7 @@ public class EllipticIntegrals {
         return F.NIL;
       }
       final boolean arbitrary = isArbitraryTheta(z, q, engine);
-      final int digits = WorkingPrecision.digits(arbitrary, engine);
+      final int digits = WorkingPrecision.digits(arbitrary, engine, z, q);
       try {
         Apcomplex argument = WorkingPrecision.apcomplex(z, digits);
         Apcomplex value = ApcomplexThetaMath.ellipticTheta(a, argument,

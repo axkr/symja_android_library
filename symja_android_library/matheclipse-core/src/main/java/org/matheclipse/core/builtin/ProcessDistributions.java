@@ -6,6 +6,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -827,6 +828,12 @@ public final class ProcessDistributions {
 
     @Override
     public void setUp(final ISymbol newSymbol) {}
+
+    @Override
+    public int status() {
+      // Quantile is missing
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
   }
 
   /** <code>DiscreteMarkovProcess(i0, m)[t]</code> is the slice at the time <code>t</code>. */

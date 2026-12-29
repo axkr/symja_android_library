@@ -19,6 +19,7 @@ import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.graphics.CurvePrimitives;
 import org.matheclipse.core.interfaces.IAST;
@@ -687,6 +688,12 @@ public class BioSequenceFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_3;
+    }
+
+    @Override
+    public int status() {
+      // only biomolecular sequences are supported
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 

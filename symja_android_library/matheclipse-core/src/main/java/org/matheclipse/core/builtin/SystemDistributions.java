@@ -855,6 +855,12 @@ public final class SystemDistributions {
 
     @Override
     public void setUp(final ISymbol newSymbol) {}
+
+    @Override
+    public int status() {
+      // the switching probability is not supported
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
   }
 
   /**

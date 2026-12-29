@@ -10,6 +10,7 @@ import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFastFunctionEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -637,6 +638,12 @@ public final class ConfirmFunctions {
 
     FailureObject(IBuiltInSymbol head) {
       this.head = head;
+    }
+
+    @Override
+    public int status() {
+      // named message parameters are not inserted into the message
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
 
     @Override
