@@ -329,7 +329,7 @@ public class SystemModelFunctionsTest {
 
   @Test
   public void testImportUnsupportedElements() {
-    String source = "model B replaceable Real x; equation x = 1; end B;";
+    String source = "model B stream Real x; equation x = 1; end B;";
     checkImport(source, "ModelicaString", source);
     check("imported[\"SystemEquations\"]", "Missing(NotAvailable)");
     check("imported[\"Balanced\"]", "Missing(NotAvailable)");

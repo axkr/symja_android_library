@@ -177,6 +177,16 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
         "1-3/2");
   }
 
+  /** The bound of the inner branch is a distance <code>Abs(v(t))</code>. */
+  @Test
+  public void testConditionWithAbs() {
+    checkValue("NDSolveValue({v'(t)==1-If(Abs(v(t))>=1/10,Sign(v(t))/2,0),v(0)==0},v(1),{t,0,3})", //
+        "11/20");
+    checkValue(
+        "NDSolveValue({v'(t)==1-If(Abs(v(t))>=1/10,Sign(v(t))/2,5*v(t)),v(0)==0},v(1),{t,0,3})", //
+        "1/10+(1-Log(2)/5)/2");
+  }
+
   @Test
   public void testEventWhichSetsOffAnother() {
     // n counts the seconds; nothing passes a zero when it becomes 3

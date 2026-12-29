@@ -94,16 +94,30 @@ Not translated by `CreateSystemModel` yet: `"ExtendsModels"`, `Indexed` arrays, 
 `p.v`, functions, records, discrete-time systems, and `WhenEvent(x(t)==c, ...)`, whose direction of
 crossing isn't known (write `x(t)<=c`).
 
-Packages, nested classes, imports of names, arrays, loops, `if` equations, functions, algorithms, records,
-conditional components, `inner` and `outer` are read completely. Imported names are replaced by the full ones. A model can
-use the constants of the packages around it, or of another package by its name. Each class
+Packages, nested classes, imports, arrays, loops, `if` equations, functions, algorithms, records, enumerations,
+conditional components, `inner` and `outer`, `replaceable`, `redeclare` and `constrainedby` are read completely. A model can
+use the constants of the packages around it, or of another package by its name. The modifiers of a package, such as
+`redeclare package Medium = Water(k = 7)`, also change the constants which its functions and models use. Each class
 of a package is a model of its own; if one is changed, only its definition is written again in the source code of
 the package.
 
-Source code with imports with `.*`, `replaceable`, `redeclare`, `external` functions or `stream` connectors is
+Source code with `external` functions, `stream` or `expandable` connectors or `operator` records is
 loaded and written unchanged, but its contents aren't available as properties, and it can't be simulated. The
 models of a package with such an element are still read. A model can't get another name if a class that uses it
 has such an element.
+
+`Import` of the file `package.mo` of a package which is stored as a folder loads all files of the folder. The
+classes in them belong to the package: `Export` writes them into one file, and they are renamed, copied and deleted with it.
+Nothing is loaded if one of the files can't be read, or if the session would have more than 10,000 models. The
+Modelica Standard Library is loaded in about a second:
+
+```
+Import("/path/to/ModelicaStandardLibrary/Modelica/package.mo")
+SystemModelSimulate("Modelica.Mechanics.Rotational.Examples.First", 1)
+```
+
+Its classes replace the ones with the same name in Symja. `Complex.mo` and `ModelicaServices/package.mo` are files of
+their own.
 
 ## What can be simulated
 
@@ -115,10 +129,17 @@ Models of Symja, and `.mo` files which are read completely. The components are l
 - `Modelica.Mechanics.Rotational` and `Translational`: `Components`, `Sources`, `Sensors`
 - `Modelica.Thermal.HeatTransfer`: `Components`, `Sources`, `Sensors`
 
-They have no heat ports, supports and kinds of initialization (`initType`). A message names what is missing:
+They have no heat ports, supports and kinds of initialization (`initType`); the ones of the imported library do.
 
-- other components of the Modelica Standard Library
-- enumerations, `delay`, strings as variables
+About a third of the 295 examples of the version 4.2 in `Blocks`, `StateGraph`, `Thermal`, `Mechanics.Rotational`,
+`Mechanics.Translational`, `Magnetic.FluxTubes` and `Electrical` can be simulated. Of 99 which were compared with
+OpenModelica 85 have the same results. Not possible, or not reliable, are:
+
+- circuits with ideal diodes, thyristors and switches: the algebraic variables aren't solved for anew when such an element
+  switches, so there may be no solution, or a wrong one (`ThyristorCenterTap2Pulse_R`)
+- friction with sticking, as in `Clutch` and `Brake`
+- `Complex` numbers, expandable connectors, `Connections.root` and similar functions, media and fluids
+- `delay`, random numbers, strings as variables, `external` functions other than the ones for tables
 
 Things to know:
 
@@ -137,7 +158,12 @@ Things to know:
 - An Integer or Boolean variable which an algorithm sets only under a condition keeps its last value. The values
   which it gets there have to be constants. The statements can use the last value.
 - `edge` and `change` may be conditions of a `when` equation, also in a list or with `or` between them, but not
-  with other conditions. `pre`, `edge` and `change` aren't possible in the equations outside of events.
+  with other conditions, and they aren't possible in the equations outside of events. A discrete variable whose
+  equation contains its own last value `pre(x)`, also by way of other variables, keeps its value until the equation
+  gives another one. Such a variable is checked just behind the other events at the same time.
+- A subscript which changes during the simulation, `v[i]`, is a `Piecewise` expression with a branch for each element.
+- Values at the start which `initial equation` or `fixed = false` parameters need are searched near the start
+  values. If the equations have several solutions, this may be another one than in other tools.
   A jump of an Integer which isn't set by an event isn't seen by `change` if it is a multiple of 65536.
 - The branches of an `if` equation whose condition changes may contain loops and other `if` equations, but no
   `connect`.
@@ -154,6 +180,9 @@ Things to know:
 - Of the branches of one `when` equation whose conditions become true at the same time only the first one
   runs. `NDSolve` gets such branches with a third argument, `WhenEvent(cond, action, "Alternative" ->
   {group, rank})`. The property `"SystemEquations"` has one independent `WhenEvent` for each branch.
+- If several `when` equations act at the same time, each one uses the new values of the variables which the others set,
+  and `pre(b)` is the value before all of them. `NDSolve` then gets `"Alternative" -> {group, rank, late, {s -> b(t)}}`,
+  where the symbol `s` stands for the old value.
 - `CreateSystemModel` writes events which set the same variable as branches of one `when` equation. If they
   have the same condition, are periodic or happen at a given time, there is another branch for the times
   at which they happen together. That two other conditions, such as `x(t)>1` and `y(t)>2`, become true at

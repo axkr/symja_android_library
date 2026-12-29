@@ -3,12 +3,17 @@ package org.matheclipse.model;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.matheclipse.core.eval.exception.ArgumentTypeException;
 
 /**
  * A Modelica model: its declarations, equations and events, and the Modelica source code of them.
@@ -22,6 +27,9 @@ import java.util.Optional;
  *        in the package <code>PackageA</code>
  * @param specialization the kind of class: <code>"model", "block", "package", ...</code>
  * @param description the description string, <code>""</code> without one
+ * @param imports the imported names <code>"a = P.a"</code>, and <code>"P.*"</code> for all names of a
+ *        package. In this source code the first ones are already replaced by the full names, but the
+ *        class may contain other ones which come from files of their own.
  * @param extendsModels the models this one builds on
  * @param parameters the parameters, in the order of their declaration
  * @param variables the variables which the equations determine, and the inputs and outputs
@@ -37,7 +45,9 @@ import java.util.Optional;
  * @param classes the classes which are declared inside of this one, such as the models of a package;
  *        each of them is a model of its own with its full name, and {@link SystemModelRegistry} puts
  *        a changed version of it also here
- * @param isPartial whether the model is only meant to be extended
+ * @param prefixes the words before the kind, such as <code>partial</code> for a model which is only
+ *        meant to be extended
+ * @param variation whether a model which uses the class around this one may replace it
  * @param experiment the settings of the <code>experiment</code> annotation
  * @param reliability the distributions of the lifetime of the components by their names, and the one
  *        of the model by {@link Reliability#MODEL}
@@ -46,14 +56,31 @@ import java.util.Optional;
  * @param isParsed <code>false</code> if the source code uses more of the language than
  *        {@link ModelicaParser} reads: then only the name, the kind, the classes and the source code
  *        are known
+ * @param isSpread whether some of the classes were read from other files, and so aren't in the
+ *        source code of this one; {@link #toModelica()} puts them into it
  */
 public record SystemModel(String name, String specialization, String description,
-    List<Extension> extendsModels, List<Declaration> parameters, List<Declaration> variables,
+    List<String> imports, List<Extension> extendsModels, List<Declaration> parameters, List<Declaration> variables,
     List<Declaration> components, List<Equation> initialEquations, List<Equation> equations,
     List<Event> events, List<Connection> connections, List<Block> blocks,
-    List<Algorithm> algorithms, List<SystemModel> classes, boolean isPartial,
+    List<Algorithm> algorithms, List<SystemModel> classes, List<String> prefixes, Variation variation,
     Map<String, String> experiment, Map<String, String> reliability, String source,
-    boolean isParsed) {
+    boolean isParsed, boolean isSpread) {
+
+  /**
+   * Whether a class or an element can be replaced by another one, or replaces an inherited one.
+   *
+   * @param constraint the type which the other one has to have, with its modifiers, or
+   *        <code>null</code>
+   */
+  public record Variation(boolean isRedeclared, boolean isReplaceable, String constraint) {
+    static final Variation NONE = new Variation(false, false, null);
+
+    /** The end of the declaration, or the empty string. */
+    String suffix() {
+      return constraint == null ? "" : " constrainedby " + constraint;
+    }
+  }
 
   /**
    * The declaration of a parameter, a variable or a component.
@@ -72,9 +99,11 @@ public record SystemModel(String name, String specialization, String description
    *        <code>null</code> if there is none
    * @param condition the condition <code>c</code> of the component <code>A a if c</code>, which
    *        exists only if it is true, or <code>null</code>
+   * @param variation whether another type may be chosen
    */
   public record Declaration(boolean isProtected, boolean isFinal, String scoping, String prefix,
-      String type, String name, Map<String, String> modifiers, String value, String condition) {
+      String type, String name, Map<String, String> modifiers, String value, String condition,
+      Variation variation) {
 
     /** The start of the value of a modifier which is written <code>each x = value</code>. */
     static final String EACH = "each ";
@@ -86,7 +115,7 @@ public record SystemModel(String name, String specialization, String description
     /** An element which always exists. */
     public Declaration(boolean isProtected, boolean isFinal, String prefix, String type,
         String name, Map<String, String> modifiers, String value) {
-      this(isProtected, isFinal, "", prefix, type, name, modifiers, value, null);
+      this(isProtected, isFinal, "", prefix, type, name, modifiers, value, null, Variation.NONE);
     }
 
     /** A public element. */
@@ -105,9 +134,9 @@ public record SystemModel(String name, String specialization, String description
       return isFinal || prefix.equals("constant");
     }
 
-    /** Whether the variable is given from outside of the model. */
+    /** Whether the variable is given from outside of the model. An input may have a value of its own. */
     boolean isInput() {
-      return prefix.equals("input") || type.endsWith("Input");
+      return value == null && (prefix.equals("input") || type.endsWith("Input"));
     }
 
     boolean isOutput() {
@@ -133,19 +162,25 @@ public record SystemModel(String name, String specialization, String description
 
     Declaration withValue(String newValue) {
       return new Declaration(isProtected, isFinal, scoping, prefix, type, name, modifiers, newValue,
-          condition);
+          condition, variation);
     }
 
     /** The same element as a parameter, for the elements of a record with this prefix. */
     Declaration asParameter(String newPrefix) {
       return new Declaration(isProtected, isFinal, scoping,
-          prefix.equals("constant") ? prefix : newPrefix, type, name, modifiers, value, condition);
+          prefix.equals("constant") ? prefix : newPrefix, type, name, modifiers, value, condition,
+          variation);
     }
 
     /** The same element with another type and other attributes. */
     Declaration withType(String newType, Map<String, String> newModifiers) {
-      return new Declaration(isProtected, isFinal, scoping, prefix, newType, name, newModifiers,
-          value, condition);
+      return withType(prefix, newType, name, newModifiers);
+    }
+
+    Declaration withType(String newPrefix, String newType, String newName,
+        Map<String, String> newModifiers) {
+      return new Declaration(isProtected, isFinal, scoping, newPrefix, newType, newName,
+          newModifiers, value, condition, variation);
     }
 
     Declaration withModifier(String attribute, String newValue) {
@@ -155,12 +190,15 @@ public record SystemModel(String name, String specialization, String description
     }
 
     String toModelica() {
-      StringBuilder buf = new StringBuilder();
+      StringBuilder buf = new StringBuilder(variation.isRedeclared() ? "redeclare " : "");
       if (isFinal) {
         buf.append("final ");
       }
       if (!scoping.isEmpty()) {
         buf.append(scoping).append(' ');
+      }
+      if (variation.isReplaceable()) {
+        buf.append("replaceable ");
       }
       if (!prefix.isEmpty()) {
         buf.append(prefix).append(' ');
@@ -175,26 +213,41 @@ public record SystemModel(String name, String specialization, String description
       if (condition != null) {
         buf.append(" if ").append(condition);
       }
-      return buf.append(';').toString();
+      return buf.append(variation.suffix()).append(';').toString();
     }
   }
+
+  /** The base of an enumeration, whose literals are integer constants. */
+  static final String ENUMERATION = "enumeration";
+
+  /** The start of the name of a modifier which replaces an element or a class. */
+  static final String REDECLARE = "redeclare ";
 
   /**
    * The clause <code>extends model(modifiers)</code>.
    *
+   * @param prefix the word <code>input</code> or <code>output</code> in
+   *        <code>connector A = input Real</code>, or the empty string
+   * @param size the size in <code>type A = Real[3]</code>, or <code>null</code>
    * @param modifiers the values of inherited elements, such as <code>a</code> or
-   *        <code>x.start</code>
+   *        <code>x.start</code>. The modifier <code>redeclare B b(x = 1)</code> has the name
+   *        <code>redeclare b</code> and the value <code>B b(x = 1)</code>.
    */
-  public record Extension(String model, Map<String, String> modifiers) {
+  public record Extension(String prefix, String model, String size,
+      Map<String, String> modifiers) {
 
     public Extension {
       modifiers = Collections.unmodifiableMap(new LinkedHashMap<>(modifiers));
     }
 
+    public Extension(String model, Map<String, String> modifiers) {
+      this("", model, null, modifiers);
+    }
+
     Extension withModifier(String name, String newValue) {
       Map<String, String> changed = new LinkedHashMap<>(modifiers);
       changed.put(name, newValue);
-      return new Extension(model, changed);
+      return new Extension(prefix, model, size, changed);
     }
 
     String toModelica() {
@@ -223,9 +276,15 @@ public record SystemModel(String name, String specialization, String description
    * @param reinits the new values of states
    * @param terminate the message of the end of the simulation, a Modelica string, or
    *        <code>null</code> if it goes on
+   * @param blocks the loops and <code>if</code> equations in the branch
    */
   public record Branch(String condition, List<Equation> assignments, List<Equation> reinits,
-      String terminate) {
+      String terminate, List<Block> blocks) {
+
+    public Branch(String condition, List<Equation> assignments, List<Equation> reinits,
+        String terminate) {
+      this(condition, assignments, reinits, terminate, List.of());
+    }
   }
 
   /**
@@ -237,15 +296,16 @@ public record SystemModel(String name, String specialization, String description
 
   /** The kinds of a {@link Block}. */
   public enum BlockKind {
-    FOR, IF, ASSERT
+    FOR, IF, ASSERT, CALL
   }
 
   /**
    * Equations which are repeated or depend on a condition.
    *
    * @param isInitial whether the equations hold only at the start
-   * @param parts the equations of a loop, the branches of an <code>if</code> equation, or the
-   *        arguments of <code>assert</code> without equations
+   * @param parts the equations of a loop, the branches of an <code>if</code> equation, or as the header
+   *        of a part without equations the arguments of <code>assert</code> or the whole call of a
+   *        function whose value isn't used
    */
   public record Block(BlockKind kind, boolean isInitial, List<Part> parts) {
     public Block {
@@ -260,11 +320,17 @@ public record SystemModel(String name, String specialization, String description
    *        <code>null</code> for <code>else</code>
    */
   public record Part(String header, List<Equation> equations, List<Connection> connections,
-      List<Block> blocks) {
+      List<Block> blocks, List<Event> events) {
     public Part {
       equations = List.copyOf(equations);
       connections = List.copyOf(connections);
       blocks = List.copyOf(blocks);
+      events = List.copyOf(events);
+    }
+
+    /** A part without equations. */
+    Part(String header) {
+      this(header, List.of(), List.of(), List.of(), List.of());
     }
   }
 
@@ -274,14 +340,15 @@ public record SystemModel(String name, String specialization, String description
 
   /** The kinds of a {@link Statement}. */
   public enum StatementKind {
-    ASSIGN, IF, FOR, WHILE, WHEN, RETURN, BREAK, ASSERT
+    ASSIGN, IF, FOR, WHILE, WHEN, RETURN, BREAK, ASSERT, CALL
   }
 
   /**
    * A statement of an algorithm.
    *
    * @param targets the variables which get the values; one which isn't needed is the empty string
-   * @param value the expression of the values, or the arguments of <code>assert</code>
+   * @param value the expression of the values, the arguments of <code>assert</code>, or the call of a
+   *        function whose value isn't used
    * @param branches the parts of a statement which contains other ones
    */
   public record Statement(StatementKind kind, List<String> targets, String value,
@@ -297,6 +364,8 @@ public record SystemModel(String name, String specialization, String description
   }
 
   public SystemModel {
+    imports = List.copyOf(imports);
+    prefixes = List.copyOf(prefixes);
     extendsModels = List.copyOf(extendsModels);
     parameters = List.copyOf(parameters);
     variables = List.copyOf(variables);
@@ -318,7 +387,10 @@ public record SystemModel(String name, String specialization, String description
     String name;
     String specialization = "model";
     String description = "";
-    boolean isPartial = false;
+    Variation variation = Variation.NONE;
+    boolean isSpread = false;
+    final List<String> prefixes = new ArrayList<>();
+    final List<String> imports = new ArrayList<>();
     final List<Extension> extendsModels = new ArrayList<>();
     final List<Declaration> parameters = new ArrayList<>();
     final List<Declaration> variables = new ArrayList<>();
@@ -341,7 +413,10 @@ public record SystemModel(String name, String specialization, String description
       name = model.name;
       specialization = model.specialization;
       description = model.description;
-      isPartial = model.isPartial;
+      variation = model.variation;
+      isSpread = model.isSpread;
+      prefixes.addAll(model.prefixes);
+      imports.addAll(model.imports);
       extendsModels.addAll(model.extendsModels);
       parameters.addAll(model.parameters);
       variables.addAll(model.variables);
@@ -362,18 +437,29 @@ public record SystemModel(String name, String specialization, String description
     }
 
     SystemModel build(String source) {
-      return new SystemModel(name, specialization, description, extendsModels, parameters,
+      return new SystemModel(name, specialization, description, imports, extendsModels, parameters,
           variables, components, initialEquations, equations, events, connections, blocks,
-          algorithms, classes, isPartial, experiment, reliability, source, true);
+          algorithms, classes, prefixes, variation, experiment, reliability, source, true,
+          isSpread && source != null);
     }
   }
 
   /** The model in a source code which {@link ModelicaParser} can't read completely. */
   static SystemModel unparsed(String name, String specialization, List<SystemModel> classes,
-      String source) {
+      Variation variation, String source, boolean isSpread) {
     return new SystemModel(name, specialization, "", List.of(), List.of(), List.of(), List.of(),
-        List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), classes, false, Map.of(), Map.of(), source,
-        false);
+        List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), classes,
+        List.of(), variation, Map.of(), Map.of(), source, false, isSpread);
+  }
+
+  /** Whether the model is only meant to be extended. */
+  public boolean isPartial() {
+    return prefixes.contains("partial");
+  }
+
+  /** Whether the class is a list of names, whose values are the numbers from one on. */
+  boolean isEnumeration() {
+    return extendsModels.size() == 1 && extendsModels.get(0).model().equals(ENUMERATION);
   }
 
   /** The name of the class or package around the one with this full name, or the empty string. */
@@ -404,7 +490,7 @@ public record SystemModel(String name, String specialization, String description
       text = within(newName) + ModelicaParser.withoutWithin(text);
     }
     if (!isParsed) {
-      return unparsed(newName, specialization, newClasses, text);
+      return unparsed(newName, specialization, newClasses, variation, text, isSpread);
     }
     Parts parts = new Parts(this);
     parts.name = newName;
@@ -413,41 +499,99 @@ public record SystemModel(String name, String specialization, String description
     return parts.build(text);
   }
 
+  /** The package with more classes, which were read from other files. */
+  SystemModel withOtherFiles(List<SystemModel> others) {
+    if (others.isEmpty()) {
+      return this;
+    }
+    Set<String> names = others.stream().map(SystemModel::name).collect(Collectors.toSet());
+    Map<String, SystemModel> declaredTwice = new HashMap<>();
+    classes.stream().filter(c -> names.contains(c.name))
+        .forEach(c -> declaredTwice.put(c.name, null));
+    SystemModel model = withClasses(name, declaredTwice);
+    List<SystemModel> all = new ArrayList<>(model.classes);
+    all.addAll(others);
+    if (!isParsed) {
+      return unparsed(name, specialization, all, variation, model.source, true);
+    }
+    Parts parts = new Parts(model);
+    parts.classes.clear();
+    parts.classes.addAll(all);
+    parts.isSpread = true;
+    return parts.build(model.source);
+  }
+
+  /** The source code with the classes which were read from other files. */
+  private String wholeSource() {
+    if (!isSpread) {
+      return source;
+    }
+    Map<String, ModelicaParser.ClassPosition> positions = ModelicaParser.classPositions(source);
+    int body = positions.get(name).body();
+    if (body < 0) {
+      throw new ArgumentTypeException(
+          "the definition of " + name + " has no place for the classes in the other files");
+    }
+    StringBuilder buf = new StringBuilder(source.substring(0, body));
+    for (SystemModel inner : classes) {
+      if (!positions.containsKey(inner.name)) {
+        String text = inner.definition().strip();
+        buf.append("\n  ").append(inner.source == null ? text.replace("\n", "\n  ") : text);
+      }
+    }
+    return buf.append('\n').append(source.substring(body)).toString();
+  }
+
   /** The source code with the definitions of the changed classes in the place of the old ones. */
   private String sourceWith(Map<String, SystemModel> changes) {
+    // a class in another file isn't a part of this source code
+    Set<String> inside = isSpread ? ModelicaParser.classPositions(source).keySet() : null;
     List<SystemModel> changed = classes.stream().filter(c -> changes.containsKey(c.name))
+        .filter(c -> inside == null || inside.contains(c.name))
         .filter(c -> changes.get(c.name) == null
-            || !changes.get(c.name).definition().equals(c.definition()))
+            || !changes.get(c.name).definition().equals(c.definition())
+            || !changes.get(c.name).variation.suffix().equals(c.variation.suffix()))
         .toList();
     if (changed.isEmpty()) {
       return source;
     }
-    Map<String, int[]> positions = ModelicaParser.classPositions(source);
+    Map<String, ModelicaParser.ClassPosition> positions = ModelicaParser.classPositions(source);
     StringBuilder buf = new StringBuilder(source);
     // from the end, so that the other positions stay valid
-    changed.stream().sorted(Comparator.comparingInt(c -> -positions.get(c.name)[0])).forEach(c -> {
-      int[] position = positions.get(c.name);
-      int line = source.lastIndexOf('\n', position[0] - 1) + 1;
-      boolean isFirst = source.substring(line, position[0]).isBlank();
+    changed.stream().sorted(Comparator.comparingInt(c -> -positions.get(c.name).start())).forEach(c -> {
+      ModelicaParser.ClassPosition position = positions.get(c.name);
+      int line = source.lastIndexOf('\n', position.first() - 1) + 1;
+      boolean isFirst = source.substring(line, position.first()).isBlank();
       SystemModel replacement = changes.get(c.name);
       if (replacement == null) {
-        int next = source.indexOf('\n', position[1]);
+        int next = source.indexOf('\n', position.last());
         boolean isAlone =
-            isFirst && next >= 0 && source.substring(position[1], next).isBlank();
-        buf.delete(isAlone ? line : position[0], isAlone ? next + 1 : position[1]);
+            isFirst && next >= 0 && source.substring(position.last(), next).isBlank();
+        buf.delete(isAlone ? line : position.first(), isAlone ? next + 1 : position.last());
         return;
       }
+      if (position.constraint() > position.end()) {
+        buf.replace(position.end(), position.constraint(), replacement.variation.suffix());
+      }
       String text = replacement.definition().strip();
+      if (source.charAt(position.end() - 1) != ';') {
+        // the class is replaceable, and its constraint follows
+        text = withoutSemicolon(text);
+      }
       if (replacement.source == null && isFirst) {
-        text = text.replace("\n", "\n" + source.substring(line, position[0]));
+        text = text.replace("\n", "\n" + source.substring(line, position.first()));
       }
       if (text.lastIndexOf("//") > text.lastIndexOf('\n')) {
         // a comment at the end of a file
         text += "\n";
       }
-      buf.replace(position[0], position[1], text);
+      buf.replace(position.start(), position.end(), text);
     });
     return buf.toString();
+  }
+
+  private static String withoutSemicolon(String text) {
+    return text.endsWith(";") ? text.substring(0, text.length() - 1) : text;
   }
 
   boolean isFunction() {
@@ -535,7 +679,7 @@ public record SystemModel(String name, String specialization, String description
   /** The source code of the model, as it is written to a <code>.mo</code> file. */
   public String toModelica() {
     if (source != null) {
-      return source;
+      return wholeSource();
     }
     return within(name) + definition();
   }
@@ -543,19 +687,28 @@ public record SystemModel(String name, String specialization, String description
   /** The source code without the package. */
   private String definition() {
     if (source != null) {
-      return ModelicaParser.withoutWithin(source);
+      return ModelicaParser.withoutWithin(wholeSource());
     }
     String simpleName = name.substring(name.lastIndexOf('.') + 1);
     StringBuilder buf = new StringBuilder();
-    if (isPartial) {
-      buf.append("partial ");
-    }
+    prefixes.forEach(prefix -> buf.append(prefix).append(' '));
     buf.append(specialization).append(' ').append(simpleName);
-    if (!description.isEmpty()) {
-      buf.append(' ').append(quote(description));
+    String comment = description.isEmpty() ? "" : " " + quote(description);
+    Extension base = extendsModels.size() == 1 ? extendsModels.get(0) : null;
+    if (isEnumeration()) {
+      return buf.append(" = enumeration(")
+          .append(parameters.stream().map(Declaration::name).collect(Collectors.joining(", ")))
+          .append(')').append(comment).append(";\n").toString();
     }
-    buf.append('\n');
-    classes.forEach(c -> c.definition().strip().lines().forEach(s -> line(buf, 1, s)));
+    if (base != null && (!base.prefix().isEmpty() || base.size() != null)) {
+      return buf.append(" = ").append(base.prefix().isEmpty() ? "" : base.prefix() + " ")
+          .append(base.model()).append(base.size() == null ? "" : "[" + base.size() + "]")
+          .append(base.modifiers().isEmpty() ? "" : argumentList(base.modifiers()))
+          .append(comment).append(";\n").toString();
+    }
+    buf.append(comment).append('\n');
+    imports.forEach(name -> line(buf, 1, "import " + name + ";"));
+    classes.forEach(c -> c.element().lines().forEach(s -> line(buf, 1, s)));
     extendsModels.forEach(e -> line(buf, 1, e.toModelica()));
     List<Declaration> declarations = new ArrayList<>(parameters);
     declarations.addAll(variables);
@@ -576,7 +729,7 @@ public record SystemModel(String name, String specialization, String description
         && blocks.stream().allMatch(Block::isInitial))) {
       buf.append("equation\n");
       equations.forEach(e -> line(buf, 1, e.toModelica()));
-      events.forEach(e -> event(buf, e));
+      events.forEach(e -> event(buf, 1, e));
       connections.forEach(c -> line(buf, 1, c.toModelica()));
       blocks.stream().filter(b -> !b.isInitial()).forEach(b -> block(buf, 1, b));
     }
@@ -597,6 +750,14 @@ public record SystemModel(String name, String specialization, String description
     return buf.append("end ").append(simpleName).append(";\n").toString();
   }
 
+  /** The source code of a class inside of another one. */
+  private String element() {
+    String text = (variation.isRedeclared() ? "redeclare " : "")
+        + (variation.isReplaceable() ? "replaceable " : "") + definition().strip();
+    return variation.constraint() == null ? text
+        : withoutSemicolon(text) + variation.suffix() + ";";
+  }
+
   /** Other tools ignore an annotation with the name of a vendor. */
   private String reliabilityAnnotation() {
     Map<String, String> components = new LinkedHashMap<>();
@@ -615,24 +776,29 @@ public record SystemModel(String name, String specialization, String description
     return "__Symja(" + String.join(", ", parts) + ")";
   }
 
-  private static void event(StringBuilder buf, Event event) {
+  private static void event(StringBuilder buf, int indent, Event event) {
     String keyword = "when ";
     for (Branch branch : event.branches()) {
-      line(buf, 1, keyword + branch.condition() + " then");
-      branch.assignments().forEach(a -> line(buf, 2, a.toModelica()));
+      line(buf, indent, keyword + branch.condition() + " then");
+      branch.assignments().forEach(a -> line(buf, indent + 1, a.toModelica()));
       branch.reinits()
-          .forEach(r -> line(buf, 2, "reinit(" + r.lhs() + ", " + r.rhs() + ");"));
+          .forEach(r -> line(buf, indent + 1, "reinit(" + r.lhs() + ", " + r.rhs() + ");"));
+      branch.blocks().forEach(b -> block(buf, indent + 1, b));
       if (branch.terminate() != null) {
-        line(buf, 2, "terminate(" + branch.terminate() + ");");
+        line(buf, indent + 1, "terminate(" + branch.terminate() + ");");
       }
       keyword = "elsewhen ";
     }
-    line(buf, 1, "end when;");
+    line(buf, indent, "end when;");
   }
 
   private static void block(StringBuilder buf, int indent, Block block) {
     if (block.kind() == BlockKind.ASSERT) {
       line(buf, indent, "assert(" + block.parts().get(0).header() + ");");
+      return;
+    }
+    if (block.kind() == BlockKind.CALL) {
+      line(buf, indent, block.parts().get(0).header() + ";");
       return;
     }
     boolean isLoop = block.kind() == BlockKind.FOR;
@@ -644,6 +810,7 @@ public record SystemModel(String name, String specialization, String description
       part.equations().forEach(e -> line(buf, indent + 1, e.toModelica()));
       part.connections().forEach(c -> line(buf, indent + 1, c.toModelica()));
       part.blocks().forEach(b -> block(buf, indent + 1, b));
+      part.events().forEach(e -> event(buf, indent + 1, e));
     }
     line(buf, indent, isLoop ? "end for;" : "end if;");
   }
@@ -658,6 +825,7 @@ public record SystemModel(String name, String specialization, String description
     switch (statement.kind()) {
       case RETURN, BREAK -> line(buf, indent, keyword + ";");
       case ASSERT -> line(buf, indent, "assert(" + statement.value() + ");");
+      case CALL -> line(buf, indent, statement.value() + ";");
       case ASSIGN -> {
         List<String> targets = statement.targets();
         line(buf, indent, (targets.size() == 1 ? targets.get(0)
@@ -677,6 +845,11 @@ public record SystemModel(String name, String specialization, String description
     }
   }
 
+  private static String firstName(String modifier) {
+    int dot = modifier.indexOf('.');
+    return dot < 0 ? modifier : modifier.substring(0, dot);
+  }
+
   /** A string of the Modelica language. */
   static String quote(String text) {
     return '"' + text.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
@@ -686,11 +859,38 @@ public record SystemModel(String name, String specialization, String description
     buf.append("  ".repeat(indent)).append(text).append('\n');
   }
 
-  private static String argumentList(Map<String, String> arguments) {
+  /**
+   * The arguments in brackets. The name <code>a.redeclare b</code> is a modifier inside of the one of
+   * <code>a</code>: all the modifiers of such an element are written together.
+   */
+  static String argumentList(Map<String, String> arguments) {
+    Set<String> groups = arguments.keySet().stream().filter(key -> key.indexOf(REDECLARE) > 0)
+        .map(SystemModel::firstName).collect(Collectors.toCollection(LinkedHashSet::new));
     StringBuilder buf = new StringBuilder("(");
     arguments.forEach((key, value) -> {
+      String element = firstName(key);
+      if (groups.contains(element)) {
+        String first = arguments.keySet().stream().filter(k -> firstName(k).equals(element))
+            .findFirst().orElse(key);
+        if (key.equals(first)) {
+          Map<String, String> inside = new LinkedHashMap<>();
+          arguments.forEach((k, v) -> {
+            if (k.startsWith(element + ".")) {
+              inside.put(k.substring(element.length() + 1), v);
+            }
+          });
+          String own = arguments.get(element);
+          buf.append(buf.length() > 1 ? ", " : "").append(element).append(argumentList(inside))
+              .append(own == null ? "" : " = " + own);
+        }
+        return;
+      }
       if (buf.length() > 1) {
         buf.append(", ");
+      }
+      if (key.startsWith(REDECLARE)) {
+        buf.append(REDECLARE).append(value);
+        return;
       }
       boolean isEach = value.startsWith(Declaration.EACH);
       buf.append(isEach ? Declaration.EACH : "").append(key).append(" = ")

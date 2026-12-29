@@ -7,10 +7,12 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.matheclipse.core.eval.EvalEngine;
@@ -30,6 +32,9 @@ final class SystemModelRegistry {
   /** The most models of a session. */
   private static final int MAX_MODELS = 10_000;
 
+  /** The most models which aren't loaded and about which something is remembered. */
+  private static final int MAX_TEMPORARY = 256;
+
   private final Map<String, SystemModel> models = new LinkedHashMap<>();
 
   /** The new name of each renamed model by its old one. */
@@ -42,6 +47,24 @@ final class SystemModelRegistry {
   private final Map<String, ISymbol> symbols = new HashMap<>();
 
   private int counter = 0;
+
+  /** What the names in a model mean, until a model changes. The models are compared by identity. */
+  private final Map<SystemModel, Map<String, Optional<SystemModel>>> meanings =
+      new IdentityHashMap<>();
+
+  private final Map<SystemModel, List<SystemModel>> bases = new IdentityHashMap<>();
+
+  private final Map<SystemModel, SystemModel> withVariables = new IdentityHashMap<>();
+
+  /** The models in {@link #withVariables} which were made from loaded ones. */
+  private final Set<SystemModel> resolvedModels =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /** The models in the maps above which aren't loaded, because a simulation made them for itself. */
+  private final Set<SystemModel> temporary = Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /** The models whose bases are looked up at the moment. */
+  private final Set<String> open = new HashSet<>();
 
   static SystemModelRegistry of(EvalEngine engine) {
     return engine.sessionObject(SystemModelRegistry.class, SystemModelRegistry::new);
@@ -75,9 +98,34 @@ final class SystemModelRegistry {
    * which were inside of it.
    */
   synchronized void put(SystemModel model) {
-    if (models.size() >= MAX_MODELS && !models.containsKey(model.name())) {
-      throw new ArgumentTypeException("too many models, DeleteObject removes a model");
+    putAll(List.of(model));
+  }
+
+  /** Add models like {@link #put(SystemModel)}. None is added if there are too many of them. */
+  synchronized void putAll(List<SystemModel> newModels) {
+    Set<String> added = new HashSet<>();
+    newModels.forEach(model -> addNames(model, added));
+    if (models.size() + added.size() > MAX_MODELS) {
+      Set<String> all = new HashSet<>(models.keySet());
+      Set<String> replaced = new HashSet<>();
+      newModels.stream().map(model -> models.get(model.name())).filter(Objects::nonNull)
+          .forEach(model -> addNames(model, replaced));
+      all.removeAll(replaced);
+      all.addAll(added);
+      if (all.size() > MAX_MODELS) {
+        throw new ArgumentTypeException("too many models, DeleteObject removes a model");
+      }
     }
+    newModels.forEach(this::replaceOrAdd);
+    changed();
+  }
+
+  private static void addNames(SystemModel model, Set<String> names) {
+    names.add(model.name());
+    model.classes().forEach(inner -> addNames(inner, names));
+  }
+
+  private void replaceOrAdd(SystemModel model) {
     List<SystemModel> around = around(model.name(), model);
     SystemModel old = models.get(model.name());
     if (old != null) {
@@ -85,7 +133,6 @@ final class SystemModelRegistry {
     }
     add(model);
     around.forEach(outer -> models.put(outer.name(), outer));
-    changed();
   }
 
   /** Add a model and the ones which are declared inside of it. */
@@ -130,8 +177,47 @@ final class SystemModelRegistry {
    * An expression <code>SystemModel("name")</code> which is already evaluated may have another
    * value now.
    */
-  private static void changed() {
+  private void changed() {
     EvalEngine.incEpoch();
+    forget();
+  }
+
+  private void forget() {
+    meanings.clear();
+    bases.clear();
+    withVariables.clear();
+    resolvedModels.clear();
+    temporary.clear();
+  }
+
+  private boolean isLoaded(SystemModel model) {
+    return models.get(model.name()) == model || resolvedModels.contains(model)
+        || LibraryModels.get(model.name()) == model;
+  }
+
+  /** Keep the number of the models in the maps small which aren't loaded. */
+  private void remember(SystemModel model) {
+    if (isLoaded(model) || temporary.contains(model)) {
+      return;
+    }
+    if (temporary.size() >= MAX_TEMPORARY) {
+      for (SystemModel old : temporary) {
+        meanings.remove(old);
+        bases.remove(old);
+        withVariables.remove(old);
+      }
+      temporary.clear();
+    }
+    temporary.add(model);
+  }
+
+  /** The number of the models about which something is remembered. */
+  synchronized int countRemembered() {
+    Set<SystemModel> all = Collections.newSetFromMap(new IdentityHashMap<>());
+    all.addAll(meanings.keySet());
+    all.addAll(bases.keySet());
+    all.addAll(withVariables.keySet());
+    return all.size();
   }
 
   /**
@@ -238,24 +324,97 @@ final class SystemModelRegistry {
       model = ExampleModels.load(fullName);
       if (model != null) {
         models.put(fullName, model);
+        forget();
       }
     }
     return model;
   }
 
   /**
-   * The model which a name in another model means: it is looked up in the enclosing packages first.
+   * The model which a name in another model means: it is looked up in the model, in the enclosing
+   * packages and in the ones they import, also among the inherited classes.
    *
    * @return <code>null</code> if there is no such model
    */
   synchronized SystemModel find(String type, SystemModel enclosing) {
+    Optional<SystemModel> known =
+        meanings.getOrDefault(enclosing, Map.of()).get(type);
+    if (known == null) {
+      known = Optional.ofNullable(lookUp(type, enclosing));
+      if (open.isEmpty()) {
+        remember(enclosing);
+        meanings.computeIfAbsent(enclosing, x -> new HashMap<>()).put(type, known);
+      }
+    }
+    return known.orElse(null);
+  }
+
+  private SystemModel lookUp(String type, SystemModel enclosing) {
     for (String scope = enclosing.name(); !scope.isEmpty(); scope = SystemModel.enclosing(scope)) {
       SystemModel model = findExactly(scope + "." + type);
       if (model != null) {
         return model;
       }
+      SystemModel outer = scope.equals(enclosing.name()) ? enclosing : findExactly(scope);
+      model = outer == null ? null : member(outer, type);
+      for (int i = 0; outer != null && model == null && i < outer.imports().size(); i++) {
+        model = imported(outer.imports().get(i), type);
+      }
+      if (model != null) {
+        return model;
+      }
     }
-    return find(type);
+    SystemModel model = byFullName(type);
+    return model != null ? model : find(type);
+  }
+
+  /**
+   * The class which a name means because of an import.
+   *
+   * @param declaration <code>"a = P.a"</code> or <code>"P.*"</code>
+   */
+  private SystemModel imported(String declaration, String type) {
+    if (declaration.endsWith(".*")) {
+      SystemModel outer = findExactly(declaration.substring(0, declaration.length() - 2));
+      return outer == null ? null : member(outer, type);
+    }
+    String[] names = declaration.split(" = ");
+    if (!type.equals(names[0]) && !type.startsWith(names[0] + ".")) {
+      return null;
+    }
+    SystemModel model = byFullName(names[1]);
+    return model == null || type.equals(names[0]) ? model
+        : member(model, type.substring(names[0].length() + 1));
+  }
+
+  /** The class with a full name, which may be the one of an inherited class. */
+  private SystemModel byFullName(String type) {
+    SystemModel model = findExactly(type);
+    int dot = type.indexOf('.');
+    if (model == null && dot > 0) {
+      SystemModel outer = findExactly(type.substring(0, dot));
+      model = outer == null ? null : member(outer, type.substring(dot + 1));
+    }
+    return model;
+  }
+
+  /** The class with a name such as <code>A.B</code> in a model, which may have inherited it. */
+  synchronized SystemModel member(SystemModel model, String type) {
+    int dot = type.indexOf('.');
+    String first = dot < 0 ? type : type.substring(0, dot);
+    for (SystemModel base : withBases(model)) {
+      SystemModel member = findExactly(base.name() + "." + first);
+      if (member != null) {
+        return dot < 0 ? member : member(member, type.substring(dot + 1));
+      }
+    }
+    return null;
+  }
+
+  /** The literals of the enumeration which a class stands for, or <code>null</code>. */
+  synchronized List<Declaration> literals(SystemModel type) {
+    return withBases(type).stream().filter(SystemModel::isEnumeration).findFirst()
+        .map(SystemModel::parameters).orElse(null);
   }
 
   /**
@@ -282,11 +441,25 @@ final class SystemModelRegistry {
     for (String scope = enclosing.name(); !scope.isEmpty(); scope = SystemModel.enclosing(scope)) {
       SystemModel model = findExactly(scope);
       Constant constant = model == null ? null : constantOf(model, name);
+      for (int i = 0; model != null && constant == null && i < model.imports().size(); i++) {
+        constant = importedConstant(model.imports().get(i), name);
+      }
       if (constant != null) {
         return constant;
       }
     }
     return null;
+  }
+
+  private Constant importedConstant(String declaration, String name) {
+    boolean isPackage = declaration.endsWith(".*");
+    if (!isPackage && !declaration.startsWith(name + " = ")) {
+      return null;
+    }
+    String fullName = declaration.substring(declaration.indexOf('=') + 1).trim();
+    SystemModel outer = byFullName(SystemModel.enclosing(fullName));
+    return outer == null ? null
+        : constantOf(outer, isPackage ? name : fullName.substring(fullName.lastIndexOf('.') + 1));
   }
 
   /** The constant of a class, which it may have inherited, or <code>null</code>. */
@@ -305,16 +478,38 @@ final class SystemModelRegistry {
 
   /** A model and all loaded models which it extends, directly or not. */
   synchronized Collection<SystemModel> withBases(SystemModel model) {
-    Map<String, SystemModel> bases = new LinkedHashMap<>();
-    Deque<SystemModel> open = new ArrayDeque<>(List.of(model));
-    while (!open.isEmpty()) {
-      SystemModel base = open.pop();
-      if (bases.putIfAbsent(base.name(), base) == null) {
-        base.extendsModels().stream().map(e -> find(e.model(), base)).filter(Objects::nonNull)
-            .forEach(open::add);
-      }
+    List<SystemModel> known = bases.get(model);
+    if (known != null) {
+      return known;
     }
-    return bases.values();
+    if (model.extendsModels().isEmpty() || !open.add(model.name())) {
+      // the name of a base can't be an inherited one
+      return List.of(model);
+    }
+    Map<String, SystemModel> all = new LinkedHashMap<>();
+    Deque<SystemModel> next = new ArrayDeque<>(List.of(model));
+    Set<String> added = new HashSet<>();
+    try {
+      while (!next.isEmpty()) {
+        SystemModel base = next.pop();
+        if (all.putIfAbsent(base.name(), base) == null) {
+          if (open.add(base.name())) {
+            added.add(base.name());
+          }
+          base.extendsModels().stream().map(e -> find(e.model(), base)).filter(Objects::nonNull)
+              .forEach(next::add);
+        }
+      }
+    } finally {
+      open.removeAll(added);
+      open.remove(model.name());
+    }
+    List<SystemModel> result = List.copyOf(all.values());
+    if (open.isEmpty()) {
+      remember(model);
+      bases.put(model, result);
+    }
+    return result;
   }
 
   /**
@@ -326,20 +521,28 @@ final class SystemModelRegistry {
   synchronized Declaration variable(Declaration component, SystemModel enclosing) {
     Map<String, String> modifiers = new LinkedHashMap<>(component.modifiers());
     String type = component.type();
+    String prefix = component.prefix();
+    String size = component.size();
     SystemModel scope = enclosing;
     Set<String> aliases = new HashSet<>();
     while (!SystemModel.isVariableType(type)) {
       SystemModel alias = TableSignal.isTable(type) ? null : find(type, scope);
-      if (alias == null || !alias.specialization().equals("type")
-          || alias.extendsModels().size() != 1 || !aliases.add(alias.name())) {
+      if (alias == null || !List.of("type", "connector").contains(alias.specialization())
+          || alias.extendsModels().size() != 1 || !alias.components().isEmpty()
+          || !alias.variables().isEmpty() || !aliases.add(alias.name())) {
         return null;
       }
       SystemModel.Extension base = alias.extendsModels().get(0);
       base.modifiers().forEach(modifiers::putIfAbsent);
-      type = base.model();
+      prefix = prefix.isEmpty() ? base.prefix() : prefix;
+      if (base.size() != null) {
+        size = size == null ? base.size() : size + ", " + base.size();
+      }
+      type = alias.isEnumeration() ? "Integer" : base.model();
       scope = alias;
     }
-    return component.withType(type, modifiers);
+    return component.withType(prefix, type,
+        size == null ? component.name() : component.baseName() + "[" + size + "]", modifiers);
   }
 
   /**
@@ -382,6 +585,21 @@ final class SystemModelRegistry {
 
   /** The model with the elements which are {@link #variable variables} among the variables. */
   synchronized SystemModel withVariables(SystemModel model) {
+    SystemModel known = withVariables.get(model);
+    if (known == null) {
+      known = resolved(model);
+      if (isLoaded(model)) {
+        resolvedModels.add(known);
+      }
+      remember(model);
+      remember(known);
+      withVariables.put(model, known);
+      withVariables.put(known, known);
+    }
+    return known;
+  }
+
+  private SystemModel resolved(SystemModel model) {
     SystemModel.Parts parts = new SystemModel.Parts(model);
     parts.components.clear();
     if (SystemModel.isOrdered(model.specialization())) {
@@ -401,7 +619,12 @@ final class SystemModelRegistry {
         parts.variables.add(variable);
       }
     }
-    return parts.components.size() == model.components().size() ? model : parts.build();
+    parts.parameters.replaceAll(parameter -> {
+      Declaration variable = variable(parameter, model);
+      return variable == null ? parameter : variable;
+    });
+    return parts.components.size() == model.components().size()
+        && parts.parameters.equals(model.parameters()) ? model : parts.build();
   }
 
   /** The variables of a function or record in their order, with the predefined types. */

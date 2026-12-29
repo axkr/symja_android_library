@@ -1,5 +1,7 @@
 package org.matheclipse.core.io;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.interfaces.IExpr;
@@ -25,6 +27,16 @@ public interface SystemModelFormat {
    */
   @AllowNIL
   IExpr importModel(String source, EvalEngine engine);
+
+  /**
+   * Load the model in a <code>.mo</code> file. The file <code>package.mo</code> stands for the whole
+   * folder it is in, with the packages in folders below it.
+   *
+   * @return the <code>SystemModel(name)</code> object, or
+   *         {@link org.matheclipse.core.expression.F#NIL} if the file holds no model
+   */
+  @AllowNIL
+  IExpr importFile(Path file, EvalEngine engine) throws IOException;
 
   /**
    * The source text of a model.
@@ -53,6 +65,13 @@ public interface SystemModelFormat {
     SystemModelFormat format = get();
     return format == null ? org.matheclipse.core.expression.F.NIL
         : format.importModel(source, engine);
+  }
+
+  /** {@link #importFile(Path, EvalEngine)} of the installed implementation. */
+  static @AllowNIL IExpr read(Path file, EvalEngine engine) throws IOException {
+    SystemModelFormat format = get();
+    return format == null ? org.matheclipse.core.expression.F.NIL
+        : format.importFile(file, engine);
   }
 
   /** {@link #exportModel(IExpr, String, EvalEngine)} of the installed implementation. */

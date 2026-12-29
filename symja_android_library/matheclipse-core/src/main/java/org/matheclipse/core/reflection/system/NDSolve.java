@@ -1366,12 +1366,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
   /**
    * <code>WhenEvent(cond, action)</code>, or one of several alternative events
-   * <code>WhenEvent(cond, action, "Alternative" -> {group, rank})</code>.
+   * <code>WhenEvent(cond, action, "Alternative" -> {group, rank})</code>, or an event
+   * <code>"Alternative" -> {group, rank, 1}</code> which other events at the same time precede. A
+   * fourth element <code>{s -> x(t), ...}</code> lists the symbols for values before the events.
    */
   private static boolean isWhenEvent(IExpr expr) {
     return expr.isAST(S.WhenEvent, 3) || (expr.isAST(S.WhenEvent, 4)
         && ((IAST) expr).arg3().isRuleAST() && ((IAST) expr).arg3().first().isString("Alternative")
-        && ((IAST) expr).arg3().second().isList2());
+        && ((IAST) expr).arg3().second().isList() && ((IAST) expr).arg3().second().argSize() >= 2
+        && ((IAST) expr).arg3().second().argSize() <= 4);
   }
 
   private static void separateEquations(IExpr expr, IASTAppendable result,
@@ -4758,9 +4761,21 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           // not one step was taken, so there is nothing to hand back
           throw mre;
         }
+        final double reached = whole.getFinalTime();
+        if (Math.abs(reached - target) <= 1.0e-10 * Math.max(1.0, Math.abs(target))) {
+          // an event changed the state at the target, and no step fits into the rest of the way
+          stretch.evaluations = evaluations + integrator.getEvaluations();
+          final ODEStateAndDerivative end = recorder.lastState;
+          if (end != null) {
+            stretch.last = method.lastResetTime == end.getTime() && method.lastResetState != null
+                ? new ODEStateAndDerivative(end.getTime(), method.lastResetState.clone(),
+                    end.getPrimaryDerivative())
+                : end;
+          }
+          return whole;
+        }
         // At `1` == `2`, step size is effectively zero; singularity or stiff system suspected.
-        Errors.printMessage(head, "ndsz", F.list(system.timeVar, F.num(whole.getFinalTime())),
-            engine);
+        Errors.printMessage(head, "ndsz", F.list(system.timeVar, F.num(reached)), engine);
         return whole;
       }
       whole = join(whole, model);
@@ -4877,6 +4892,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       final int n = y.length;
       final double root = Math.sqrt(Math.ulp(1.0));
       final double[][] jacobian = new double[n][n];
+      boolean isZero = true;
       for (int j = 0; j < n; j++) {
         double[] shifted = y.clone();
         double delta = root * Math.max(1.0e-5, Math.abs(y[j]));
@@ -4887,7 +4903,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           if (!Double.isFinite(jacobian[i][j])) {
             return 0.0;
           }
+          isZero &= jacobian[i][j] == 0.0;
         }
+      }
+      if (isZero) {
+        // constant rates; the decomposition of the zero matrix fails
+        return 0.0;
       }
       try {
         double rate = 0.0;
@@ -5907,11 +5928,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       double fTime = Double.NaN;
       /** Set by the action <code>"RemoveEvent"</code>. */
       boolean fRemoved = false;
+      /** The time of the last event which ran the action together with its own one. */
+      double fTimeOfOther = Double.NaN;
       /** Whether the function stays at the zero which it reached last. */
       boolean fIsZero = false;
     }
 
     private final Occurrence fLast;
+    /** The longest time between two looks at the function. */
+    private final double fCheckInterval;
     /** The start of the time in which the zeros are counted, and their number since then. */
     private double fChatterStart = Double.NaN;
     private int fChatter = 0;
@@ -5925,8 +5950,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private java.util.List<WhenEventDetector> fAll = java.util.Collections.singletonList(this);
     /** The alternative events this one belongs to, or {@link F#NIL}. */
     private IExpr fAlternatives = F.NIL;
+    /** Whether the other events which a jump of the state sets off come before this one. */
+    private boolean fIsLate = false;
     /** The position among the alternative events, the first one of which wins. */
     private int fRank = 0;
+    /** The symbols in the action which stand for values before the events, or {@link F#NIL}. */
+    private IExpr fBefore = F.NIL;
 
     private WhenEventDetector(FirstOrderSystem system, EvalEngine engine, IExpr condition,
         IExpr function, boolean becomesTrue, boolean isEquation, Occurrence last, IExpr guard,
@@ -5945,6 +5974,16 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       this.fSettings = settings;
       this.fSolver = settings.createSolver();
       this.fMachine = system.layout == null ? system.machineExpression(function, engine) : null;
+      double interval = settings.eventCheckInterval;
+      if (condition.isEqual() && condition.first().isAST(S.Mod, 3)
+          && condition.first().first().equals(system.timeVar)) {
+        // two zeros between two looks would cancel each other
+        final double period = engine.evalN(condition.first().second()).evalfNaN();
+        if (period > 0.0) {
+          interval = Math.min(interval, 0.5 * period);
+        }
+      }
+      this.fCheckInterval = interval;
     }
 
     /**
@@ -6083,12 +6122,23 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     /**
      * Read the third argument <code>"Alternative" -> {group, rank}</code> of a
      * <code>WhenEvent</code>: of the events with the same <code>group</code> which happen at the
-     * same time, only the one with the lowest rank runs its action.
+     * same time, only the one with the lowest rank runs its action. The events of different groups
+     * which happen at the same time act in the order of the list of equations, and each one sees the
+     * changes of the ones before it.
+     *
+     * <p>
+     * With <code>{group, rank, 1}</code> the condition holds only until the action has run, and after
+     * a jump of the state it is looked at when no other event is left. In
+     * <code>{group, rank, late, {s -> x(t), ...}}</code> each symbol <code>s</code> stands for the
+     * value of <code>x(t)</code> before all the events at this time.
      */
     private void setAlternative(IAST whenEvent) {
       if (whenEvent.argSize() == 3) {
-        fAlternatives = whenEvent.arg3().second().first();
-        fRank = whenEvent.arg3().second().second().toIntDefault(0);
+        IAST alternative = (IAST) whenEvent.arg3().second();
+        fAlternatives = alternative.arg1();
+        fRank = alternative.arg2().toIntDefault(0);
+        fIsLate = alternative.argSize() > 2 && alternative.arg3().isOne();
+        fBefore = alternative.argSize() > 3 ? alternative.arg4() : F.NIL;
       }
     }
 
@@ -6221,7 +6271,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     @Override
     public AdaptableInterval getMaxCheckInterval() {
-      return AdaptableInterval.of(fSettings.eventCheckInterval);
+      return AdaptableInterval.of(fCheckInterval);
     }
 
     @Override
@@ -6270,7 +6320,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         fLast.fIsZero = isZeroBeside(state, fForward ? 1.0 : -1.0);
       }
       if (fLast.fRemoved
-          || Math.abs(t - fLast.fTime) <= SAME_EVENT * Math.max(1.0, Math.abs(t))) {
+          || Math.abs(t - fLast.fTime) <= SAME_EVENT * Math.max(1.0, Math.abs(t))
+          || Math.abs(t - fLast.fTimeOfOther) <= SAME_CROSSING * Math.max(1.0, Math.abs(t))) {
         return Action.CONTINUE;
       }
       IAST rules = substitutions(state);
@@ -6281,7 +6332,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       fSettings.lastEventTime = t;
       double[] newState = state.getPrimaryState().clone();
       boolean[] stop = new boolean[1];
-      boolean reset = run(fAction, rules, state.getPrimaryState(), newState, stop);
+      boolean reset;
+      if (fAlternatives.isPresent()) {
+        reset = runSimultaneous(state, rules, newState, stop);
+      } else {
+        reset = run(fAction, rules, state.getPrimaryState(), newState, stop);
+        if (reset) {
+          runSimultaneous(state, rules, newState, stop);
+        }
+      }
       if (reset) {
         setOff(state, newState, stop);
       }
@@ -6297,6 +6356,67 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         return Action.RESET_STATE;
       }
       return Action.CONTINUE;
+    }
+
+    /**
+     * Run the actions of the other events at the same time. After this event has changed the state,
+     * the integration starts anew behind their zeros, so nobody would find them. An event sees the
+     * changes of the ones before it.
+     *
+     * <p>
+     * With an <code>"Alternative"</code> this event is one of them: all of them act in their order in
+     * the list, the late ones at last.
+     *
+     * @param before the state before this event
+     * @param rules the time and that state
+     * @param newState the state after this event; receives the new values
+     * @param stop receives <code>true</code> at index 0 if the integration should stop
+     * @return <code>true</code> if <code>newState</code> was changed
+     */
+    private boolean runSimultaneous(ODEStateAndDerivative before, IAST rules, double[] newState,
+        boolean[] stop) {
+      final double t = before.getTime();
+      final java.util.List<WhenEventDetector> events = new java.util.ArrayList<WhenEventDetector>();
+      for (WhenEventDetector detector : fAll) {
+        if (detector == this) {
+          if (fAlternatives.isPresent()) {
+            events.add(this);
+          }
+        } else if (detector.fLast != fLast && !detector.fLast.fRemoved && !detector.isLastEvent(t)
+            && (fIsLate || !detector.fIsLate) && detector.crosses(before)
+            && !detector.isBeaten(before)) {
+          events.add(detector);
+        }
+      }
+      events.sort(java.util.Comparator.comparing(detector -> detector.fIsLate));
+      boolean reset = false;
+      for (WhenEventDetector detector : events) {
+        if (stop[0]) {
+          break;
+        }
+        if (detector != this) {
+          detector.fLast.fTime = t;
+          detector.fLast.fTimeOfOther = t;
+        }
+        reset |= detector.runAfterOthers(before, before.getPrimaryState(), rules, newState, stop);
+      }
+      return reset;
+    }
+
+    /**
+     * Run the action after the ones of other events at the same time.
+     *
+     * @param state the state before all these events, and <code>rules</code> the time and that state
+     * @param newState the state after the other events; receives the new values
+     */
+    private boolean runAfterOthers(ODEStateAndDerivative before, double[] state, IAST rules,
+        double[] newState, boolean[] stop) {
+      final double[] current = newState.clone();
+      final IAST currentRules = java.util.Arrays.equals(state, current) ? rules
+          : fSystem.substitutions(before.getTime(), current, rates(before, current));
+      final IExpr action =
+          fBefore.isPresent() ? F.subst(fAction, (IAST) F.subst(fBefore, rules)) : fAction;
+      return run(action, currentRules, current, newState, stop);
     }
 
     /**
@@ -6335,11 +6455,23 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           // the condition of the event which causes the jump holds already, although its function
           // may be a rounding error away from its zero; the same is true for an alternative which
           // this event wins over
-          final boolean happened = round == 0
-              && (detector.fLast == fLast || (isBefore(detector) && detector.crosses(before)));
-          if (!happened && !detector.fLast.fRemoved
+          final boolean happened = round == 0 && (detector.fLast == fLast
+              || detector.fLast.fTimeOfOther == t
+              || (isBefore(detector) && detector.crosses(before)));
+          if (!happened && !detector.fIsLate && !detector.fLast.fRemoved
               && detector.becomesTrue(previousRules, currentRules)) {
             triggered.add(detector);
+          }
+        }
+        if (triggered.isEmpty()) {
+          // the time of the event may be a rounding error before the zero of its function
+          final double h = (fForward ? SAME_CROSSING : -SAME_CROSSING) * Math.max(1.0, Math.abs(t));
+          final IAST nextRules = substitutions(shifted(
+              new ODEStateAndDerivative(t, current, rates(before, current)), h));
+          for (WhenEventDetector detector : fAll) {
+            if (detector.fIsLate && !detector.fLast.fRemoved && detector.holds(nextRules)) {
+              triggered.add(detector);
+            }
           }
         }
         boolean changed = false;
@@ -6350,7 +6482,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           }
           if (!beaten && !detector.fLast.fRemoved) {
             detector.fLast.fTime = t;
-            changed |= detector.run(detector.fAction, currentRules, current, newState, stop);
+            changed |= detector.fAlternatives.isPresent()
+                ? detector.runAfterOthers(before, current, currentRules, newState, stop)
+                : detector.run(detector.fAction, currentRules, current, newState, stop);
           }
         }
         if (!changed) {
@@ -6390,10 +6524,16 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         // only one of the two detectors of an equation acts
         return false;
       }
-      final IExpr condition =
-          fGuard.isPresent() ? F.And(fGuard, fCondition) : fCondition;
-      return fEngine.evalN(F.subst(condition, currentRules)).isTrue()
-          && fEngine.evalN(F.subst(condition, previousRules)).isFalse();
+      return holds(currentRules)
+          && fEngine.evalN(F.subst(guardedCondition(), previousRules)).isFalse();
+    }
+
+    private boolean holds(IAST rules) {
+      return fEngine.evalN(F.subst(guardedCondition(), rules)).isTrue();
+    }
+
+    private IExpr guardedCondition() {
+      return fGuard.isPresent() ? F.And(fGuard, fCondition) : fCondition;
     }
 
     /**

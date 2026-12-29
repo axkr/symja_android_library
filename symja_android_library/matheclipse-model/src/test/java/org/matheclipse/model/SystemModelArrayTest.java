@@ -350,4 +350,48 @@ public class SystemModelArrayTest extends ModelicaTestCase {
     String written = new SystemModel.Parts(function).build().toModelica();
     assertEquals(source.replaceAll("\\s", ""), written.replaceAll("\\s", ""));
   }
+
+  /** The branches of an <code>if</code> statement are joined if its condition may change. */
+  @Test
+  public void testVariedParameterInAnIfStatement() {
+    load("""
+        package Vai
+          function sg
+            input Real x;
+            input Real k;
+            output Real y;
+          algorithm
+            if k > 0 then
+              y := x;
+            else
+              y := -x;
+            end if;
+          end sg;
+          model F
+            parameter Real k = 1;
+            Real x(start = 0, fixed = true);
+          equation
+            der(x) = sg(k^2, k);
+          end F;
+          model A
+            parameter Real k = 1;
+            Real y;
+            Real x(start = 0, fixed = true);
+          equation
+            der(x) = y;
+          algorithm
+            if k > 0 then
+              y := k;
+            else
+              y := -3*k;
+            end if;
+          end A;
+        end Vai;
+        """);
+    checkParametric("Vai.F", "x", "2", "1", "4");
+    checkParametric("Vai.F", "x", "-2", "1", "-4");
+    checkParametric("Vai.A", "x", "2", "1", "2");
+    checkParametric("Vai.A", "x", "-2", "1", "6");
+    checkValue("SystemModelSimulateSensitivity(\"Vai.F\", 1, {\"k\"})[{{\"x\", \"k\"}}, 1]", "2");
+  }
 }

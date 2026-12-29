@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
@@ -23,10 +25,12 @@ import org.matheclipse.model.SystemModel.Connection;
 import org.matheclipse.model.SystemModel.Declaration;
 import org.matheclipse.model.SystemModel.Equation;
 import org.matheclipse.model.SystemModel.Event;
+import org.matheclipse.model.SystemModel.Extension;
 import org.matheclipse.model.SystemModel.Part;
 import org.matheclipse.model.SystemModel.Statement;
 import org.matheclipse.model.SystemModel.StatementBranch;
 import org.matheclipse.model.SystemModel.StatementKind;
+import org.matheclipse.model.SystemModel.Variation;
 
 /**
  * Reads Modelica source code.
@@ -131,6 +135,25 @@ final class ModelicaParser {
       return expr;
     }
 
+    /** <code>True</code> or <code>False</code> if a condition should be decided now, or the condition. */
+    default IExpr decided(IExpr condition) {
+      return condition;
+    }
+
+    /** The value of a subscript, or the expression for one which changes during the simulation. */
+    default IExpr subscript(IExpr expr) {
+      try {
+        return known(expr);
+      } catch (ArgumentTypeException changing) {
+        return expr;
+      }
+    }
+
+    /** The number of connections of a connector. */
+    default int cardinality(String connector) {
+      throw new ArgumentTypeException("cardinality is only possible in a simulation");
+    }
+
     /** Whether a condition is true at any time, <code>null</code> if that isn't known. */
     default Boolean decide(IExpr condition) {
       return null;
@@ -156,6 +179,11 @@ final class ModelicaParser {
     /** Whether the current expression or statement is perhaps never reached. */
     default boolean isInBranch() {
       return false;
+    }
+
+    /** The value of <code>initial()</code>, which is only true at the start. */
+    default IExpr initial() {
+      throw new ArgumentTypeException("initial() is only possible in a simulation");
     }
 
     /** The condition which is true at the times <code>start + i*interval</code>. */
@@ -190,8 +218,25 @@ final class ModelicaParser {
    */
   private boolean isSyntaxOnly = false;
 
-  /** The start and the end of the class definitions in the source code by their full names. */
-  private final Map<String, int[]> classPositions = new HashMap<>();
+  /**
+   * The position of the definition of a class in the source code.
+   *
+   * @param first the start of the element, which may be the word <code>replaceable</code>
+   * @param start the start of the class
+   * @param end the end of the class, after which <code>constrainedby</code> may follow
+   * @param constraint the end of the type after <code>constrainedby</code>, <code>end</code> without
+   *        one
+   * @param last the end of the element
+   * @param body the start of the elements of the class, <code>-1</code> for a short definition
+   */
+  record ClassPosition(int first, int start, int end, int constraint, int last, int body) {
+  }
+
+  /** The positions of the class definitions in the source code by their full names. */
+  private final Map<String, ClassPosition> classPositions = new HashMap<>();
+
+  /** The positions where the elements of the classes start by the full names of the classes. */
+  private final Map<String, Integer> bodies = new HashMap<>();
 
   /** Whether the end of the source code was found inside of a class. */
   private boolean isTruncated = false;
@@ -371,7 +416,7 @@ final class ModelicaParser {
     ModelicaParser parser = new ModelicaParser(size, time, names);
     List<Integer> sizes = new ArrayList<>();
     do {
-      sizes.add(parser.accept(":") ? -1 : parser.integer(parser.expression()));
+      sizes.add(parser.accept(":") ? -1 : parser.extent());
     } while (parser.accept(","));
     if (parser.peek().kind() != Kind.END) {
       throw parser.unexpected();
@@ -386,21 +431,30 @@ final class ModelicaParser {
    */
   static List<SystemModel> parseModels(String source) {
     try {
-      ModelicaParser parser = ofSyntax(source);
-      String within = parser.within();
-      parser.importUnits(within);
-      List<SystemModel> models = new ArrayList<>();
-      while (parser.peek().kind() != Kind.END) {
-        int start = models.isEmpty() ? 0 : parser.peek().start();
-        SystemModel model = parser.classDefinition(within);
-        boolean isOnly = start == 0 && parser.peek().kind() == Kind.END;
-        // the source code of a single class keeps its comments
-        models.add(isOnly ? withSource(model, source) : model);
-      }
-      return models;
+      return readModels(source);
     } catch (ArgumentTypeException notModelica) {
       return List.of();
     }
+  }
+
+  /**
+   * Read the classes in the source code of a <code>.mo</code> file.
+   *
+   * @throws ArgumentTypeException if there is something else in the source code
+   */
+  static List<SystemModel> readModels(String source) {
+    ModelicaParser parser = ofSyntax(source);
+    String within = parser.within();
+    parser.importUnits(within);
+    List<SystemModel> models = new ArrayList<>();
+    while (parser.peek().kind() != Kind.END) {
+      int start = models.isEmpty() ? 0 : parser.peek().start();
+      SystemModel model = parser.classDefinition(within);
+      boolean isOnly = start == 0 && parser.peek().kind() == Kind.END;
+      // the source code of a single class keeps its comments
+      models.add(isOnly ? withSource(model, source) : model);
+    }
+    return models;
   }
 
   private static ModelicaParser ofSyntax(String source) {
@@ -410,11 +464,8 @@ final class ModelicaParser {
     return parser;
   }
 
-  /**
-   * The start and the end of the definitions of all classes inside of the class in a source code, by
-   * their full names.
-   */
-  static Map<String, int[]> classPositions(String source) {
+  /** The definitions of all classes inside of the class in a source code, by their full names. */
+  static Map<String, ClassPosition> classPositions(String source) {
     ModelicaParser parser = ofSyntax(source);
     parser.classDefinition(parser.within());
     return parser.classPositions;
@@ -557,7 +608,8 @@ final class ModelicaParser {
 
   private static SystemModel withSource(SystemModel model, String source) {
     return model.isParsed() ? new SystemModel.Parts(model).build(source)
-        : SystemModel.unparsed(model.name(), model.specialization(), model.classes(), source);
+        : SystemModel.unparsed(model.name(), model.specialization(), model.classes(),
+            model.variation(), source, false);
   }
 
   // --------------------------------------------------------------------------------- tokens
@@ -734,6 +786,12 @@ final class ModelicaParser {
    * @throws ArgumentTypeException if it isn't a class which is closed by its own name
    */
   private SystemModel classDefinition(String within) {
+    return classDefinition(within, position, false, false);
+  }
+
+  /** @param element the position of the first token of the element, where the class may start later */
+  private SystemModel classDefinition(String within, int element, boolean isRedeclared,
+      boolean isReplaceable) {
     int first = position;
     List<String> prefixes = new ArrayList<>();
     while (CLASS_PREFIXES.contains(peek().text())) {
@@ -748,14 +806,15 @@ final class ModelicaParser {
       kind = next().text();
     }
     boolean isExtended = accept("extends");
-    String simpleName = identifier();
+    // only the standard library itself has this name
+    String simpleName = within.isEmpty() && depth == 0 && kind.equals("package")
+        && accept("Modelica") ? "Modelica" : identifier();
     SystemModel.Parts parts =
         new SystemModel.Parts(within.isEmpty() ? simpleName : within + "." + simpleName);
     if (depth >= MAX_DEPTH) {
       throw new ArgumentTypeException("this Modelica code is nested too deeply");
     }
-    boolean isRead = !isOperator && !isExtended
-        && (prefixes.isEmpty() || List.of(List.of("partial"), List.of("pure")).contains(prefixes));
+    boolean isRead = !isOperator && !isExtended && !prefixes.contains("expandable");
     int outerDepth = depth++;
     parts.specialization = kind;
     if (kind.equals("operator") || isOperator) {
@@ -767,12 +826,34 @@ final class ModelicaParser {
       isRead &= model(parts, simpleName);
     }
     depth = outerDepth;
-    parts.isPartial = prefixes.contains("partial");
+    parts.prefixes.addAll(prefixes);
     String text = sourceOf(within, first);
-    classPositions.put(parts.name,
-        new int[] {tokens.get(first).start(), tokens.get(position - 1).end()});
+    int end = tokens.get(position - 1).end();
+    parts.variation = new Variation(isRedeclared, isReplaceable, constraint());
+    int constraint = tokens.get(position - 1).end();
+    if (parts.variation.constraint() != null) {
+      text = text.stripTrailing() + ";\n";
+      comment();
+    }
+    expect(";");
+    int last = tokens.get(position - 1).end();
+    classPositions.put(parts.name, new ClassPosition(tokens.get(element).start(),
+        tokens.get(first).start(), parts.variation.constraint() == null ? last : end,
+        parts.variation.constraint() == null ? last : constraint, last,
+        bodies.getOrDefault(parts.name, -1)));
     return isRead ? parts.build(text)
-        : SystemModel.unparsed(parts.name, kind, parts.classes, text);
+        : SystemModel.unparsed(parts.name, kind, parts.classes, parts.variation, text, false);
+  }
+
+  /** Read the type and its modifiers after <code>constrainedby</code>, <code>null</code> without one. */
+  private String constraint() {
+    if (!accept("constrainedby")) {
+      return null;
+    }
+    int first = position;
+    typeName();
+    modifiers();
+    return text(first);
   }
 
   /**
@@ -798,13 +879,14 @@ final class ModelicaParser {
         buf.append(token.text());
       }
     }
-    return buf.append(source, copied, tokens.get(position - 1).end()).append('\n').toString();
+    buf.append(source, copied, tokens.get(position - 1).end());
+    return buf.append(peek().is(";") ? ";\n" : "\n").toString();
   }
 
-  /** Go to the token after the end of a class. */
+  /** Go to the semicolon at the end of a class. */
   private void skipClass(String simpleName) {
     if (peek().is("=")) {
-      while (!accept(";")) {
+      while (!peek().is(";") && !peek().is("constrainedby")) {
         if (next().kind() == Kind.END) {
           isTruncated = true;
           throw unexpected();
@@ -813,7 +895,6 @@ final class ModelicaParser {
       return;
     }
     position = endOf(simpleName);
-    expect(";");
   }
 
   /** The position after <code>end simpleName</code>. */
@@ -827,7 +908,7 @@ final class ModelicaParser {
   }
 
   /**
-   * The class <code>A = B(x = 1)</code>, which is one that extends <code>B</code>.
+   * The class <code>A = B(x = 1)</code>, which is one that extends <code>B</code>, or an enumeration.
    *
    * @return whether it could be read
    */
@@ -835,13 +916,23 @@ final class ModelicaParser {
     int first = position - 1;
     int outerDepth = depth;
     try {
-      String base = typeName();
-      model.extendsModels.add(new SystemModel.Extension(base, modifiers()));
+      if (accept(SystemModel.ENUMERATION)) {
+        model.extendsModels.add(new Extension(SystemModel.ENUMERATION, Map.of()));
+        literals(model);
+      } else {
+        String prefix = peek().is("input") || peek().is("output") ? next().text() : "";
+        String base = typeName();
+        String size = size();
+        model.extendsModels
+            .add(new Extension(prefix, base, size.isEmpty() ? null : size, modifiers()));
+      }
       if (peek().kind() == Kind.STRING) {
         model.description = unquote(next().text());
       }
       comment();
-      expect(";");
+      if (!peek().is(";") && !peek().is("constrainedby")) {
+        throw unexpected();
+      }
       return true;
     } catch (ArgumentTypeException unsupported) {
       depth = outerDepth;
@@ -849,6 +940,18 @@ final class ModelicaParser {
       skipClass("");
       return false;
     }
+  }
+
+  /** Read the names of an enumeration, which are constants with the numbers from one on. */
+  private void literals(SystemModel.Parts model) {
+    expect("(");
+    do {
+      String name = identifier();
+      comment();
+      model.parameters.add(new Declaration("constant", "Integer", name, Map.of(),
+          Integer.toString(model.parameters.size() + 1)));
+    } while (accept(","));
+    expect(")");
   }
 
   /**
@@ -860,6 +963,7 @@ final class ModelicaParser {
     if (peek().kind() == Kind.STRING) {
       model.description = unquote(next().text());
     }
+    bodies.put(model.name, tokens.get(position - 1).end());
     boolean isRead = true;
     Section section = Section.PUBLIC;
     while (!isEnd(simpleName)) {
@@ -879,7 +983,6 @@ final class ModelicaParser {
       }
     }
     position += 2;
-    expect(";");
     return isRead;
   }
 
@@ -927,15 +1030,23 @@ final class ModelicaParser {
       model.algorithms.get(model.algorithms.size() - 1).statements().add(statement());
     } else if (accept("extends")) {
       String base = typeName();
-      model.extendsModels.add(new SystemModel.Extension(base, modifiers()));
+      model.extendsModels.add(new Extension(base, modifiers()));
       comment();
       expect(";");
     } else if (accept("import")) {
-      importNames(simpleName);
-    } else if (isClass()) {
-      model.classes.add(classDefinition(model.name));
+      importNames(model, simpleName);
     } else {
-      declaration(model, section == Section.PROTECTED);
+      int first = position;
+      boolean isRedeclared = accept("redeclare");
+      boolean isFinal = !isClass() && accept("final");
+      String scoping = peek().is("inner") || peek().is("outer") ? next().text() : "";
+      boolean isReplaceable = accept("replaceable");
+      if (isClass() && scoping.isEmpty()) {
+        model.classes.add(classDefinition(model.name, first, isRedeclared, isReplaceable));
+      } else {
+        declaration(model, section == Section.PROTECTED, isRedeclared, isFinal, scoping,
+            isReplaceable);
+      }
     }
     return section;
   }
@@ -943,12 +1054,16 @@ final class ModelicaParser {
   /** Go to the token after an element which can't be read. */
   private void skipElement(SystemModel.Parts model, String simpleName) {
     int first = position;
+    boolean isRedeclared = false;
+    boolean isReplaceable = false;
     while (List.of("replaceable", "redeclare", "inner", "outer", "final").contains(peek().text())) {
-      next();
+      String word = next().text();
+      isRedeclared |= word.equals("redeclare");
+      isReplaceable |= word.equals("replaceable");
     }
     if (position > first && isClass()) {
       try {
-        model.classes.add(classDefinition(model.name));
+        model.classes.add(classDefinition(model.name, first, isRedeclared, isReplaceable));
         return;
       } catch (ArgumentTypeException noClass) {
         if (isTruncated) {
@@ -969,7 +1084,7 @@ final class ModelicaParser {
    * Read the names which are imported, and write the full ones in their place in the rest of the
    * class.
    */
-  private void importNames(String simpleName) {
+  private void importNames(SystemModel.Parts model, String simpleName) {
     Map<String, String> imported = new LinkedHashMap<>();
     int first = position;
     if (tokens.get(position + 1).is("=")) {
@@ -992,12 +1107,19 @@ final class ModelicaParser {
           identifier();
         }
       } while (accept("."));
+      if (peek().is(".*")) {
+        model.imports.add(text(first) + next().text());
+        comment();
+        expect(";");
+        return;
+      }
       if (imported.isEmpty()) {
         imported.put(tokens.get(position - 1).text(), text(first));
       }
     }
     comment();
     expect(";");
+    imported.forEach((alias, name) -> model.imports.add(alias + " = " + name));
     replaceNames(imported, endOf(simpleName));
   }
 
@@ -1057,6 +1179,8 @@ final class ModelicaParser {
   }
 
   private String qualifiedName() {
+    // the name is looked up from the outermost level
+    accept(".");
     int first = position;
     do {
       if (!accept("Modelica")) {
@@ -1066,17 +1190,12 @@ final class ModelicaParser {
     return text(first);
   }
 
-  private void declaration(SystemModel.Parts model, boolean isProtected) {
-    boolean isFinal = accept("final");
-    String scoping = peek().is("inner") || peek().is("outer") ? next().text() : "";
+  private void declaration(SystemModel.Parts model, boolean isProtected, boolean isRedeclared,
+      boolean isFinal, String scoping, boolean isReplaceable) {
     if (peek().is("inner") || peek().is("outer")) {
       throw unexpected();
     }
-    String prefix = "";
-    if (List.of("parameter", "constant", "discrete", "input", "output", "flow")
-        .contains(peek().text())) {
-      prefix = next().text();
-    }
+    String prefix = prefix();
     String type = typeName();
     // Real[3] x[2] is the array x[2, 3]
     String typeSize = size();
@@ -1092,21 +1211,116 @@ final class ModelicaParser {
       String condition = accept("if") ? expressionText() : null;
       comment();
       Declaration declaration = new Declaration(isProtected, isFinal, scoping, prefix, type, name,
-          modifiers, value, condition);
+          modifiers, value, condition,
+          isRedeclared || isReplaceable
+              ? new Variation(isRedeclared, isReplaceable, laterConstraint()) : Variation.NONE);
       if (SystemModel.isOrdered(model.specialization)) {
         model.variables.add(declaration);
       } else if (prefix.equals("parameter") || prefix.equals("constant")) {
         model.parameters.add(declaration);
-      } else if (value != null && declaration.isInput() && !isInFunction) {
-        // the value of an input
-        throw unexpected();
       } else if (SystemModel.isVariableType(type)) {
         model.variables.add(declaration);
       } else {
         model.components.add(declaration);
       }
     } while (accept(","));
+    constraint();
+    comment();
     expect(";");
+  }
+
+  /** The {@link #constraint()} at the end of the declaration, of which another name may follow. */
+  private String laterConstraint() {
+    int first = position;
+    int open = 0;
+    while (open > 0 || !peek().is(";") && !peek().is("constrainedby")) {
+      if (peek().kind() == Kind.END) {
+        throw unexpected();
+      }
+      open += bracket(next());
+    }
+    String constraint = constraint();
+    position = first;
+    return constraint;
+  }
+
+  private String prefix() {
+    return List.of("parameter", "constant", "discrete", "input", "output", "flow")
+        .contains(peek().text()) ? next().text() : "";
+  }
+
+  /**
+   * The new declaration of an element or class in a modifier.
+   *
+   * @param kind the kind of a class, whose base has the type, prefix, size and modifiers of the
+   *        declaration; the empty string for an element
+   * @param declaration its variation says whether the new class or element is replaceable, too
+   */
+  record Redeclaration(String kind, Declaration declaration) {
+    String toModelica() {
+      String text = declaration.toModelica();
+      if (kind.isEmpty()) {
+        return text.substring(0, text.length() - 1);
+      }
+      return (declaration.variation().isReplaceable() ? "replaceable " : "") + kind + " "
+          + declaration.baseName() + " = "
+          + (declaration.prefix().isEmpty() ? "" : declaration.prefix() + " ") + declaration.type()
+          + (declaration.size() == null ? "" : "[" + declaration.size() + "]")
+          + (declaration.modifiers().isEmpty() ? ""
+              : SystemModel.argumentList(declaration.modifiers()))
+          + declaration.variation().suffix();
+    }
+  }
+
+  static Redeclaration parseRedeclaration(String source) {
+    ModelicaParser parser = ofSyntax(source);
+    Redeclaration result = parser.redeclaration(parser.accept("replaceable"));
+    if (parser.peek().kind() != Kind.END) {
+      throw parser.unexpected();
+    }
+    return result;
+  }
+
+  /** Read what follows after <code>redeclare replaceable</code> in a modifier. */
+  private Redeclaration redeclaration(boolean isReplaceable) {
+    if (isClass()) {
+      while (CLASS_PREFIXES.contains(peek().text())) {
+        next();
+      }
+      String kind = next().text();
+      String name = identifier();
+      expect("=");
+      String prefix = prefix();
+      String type = typeName();
+      String size = size();
+      return redeclaration(kind, prefix, type, size.isEmpty() ? name : name + "[" + size + "]",
+          modifiers(), null, isReplaceable);
+    }
+    String prefix = prefix();
+    String type = typeName();
+    String typeSize = size();
+    String name = identifier();
+    String size = Stream.of(size(), typeSize).filter(s -> !s.isEmpty())
+        .collect(Collectors.joining(", "));
+    Map<String, String> modifiers = modifiers();
+    return redeclaration("", prefix, type, size.isEmpty() ? name : name + "[" + size + "]",
+        modifiers, accept("=") ? expressionText() : null, isReplaceable);
+  }
+
+  /** Read the end of a redeclaration, which may have a constraint. */
+  private Redeclaration redeclaration(String kind, String prefix, String type, String name,
+      Map<String, String> modifiers, String value, boolean isReplaceable) {
+    comment();
+    String constraint = constraint();
+    comment();
+    return new Redeclaration(kind, new Declaration(false, false, "", prefix, type, name, modifiers,
+        value, null, new Variation(false, isReplaceable, constraint)));
+  }
+
+  /** The type and the modifiers in the text of a constraint. */
+  static Extension parseConstraint(String source) {
+    ModelicaParser parser = ofSyntax(source);
+    return new Extension(parser.typeName(), parser.modifiers());
   }
 
   /** The text of the size of an array without the brackets, or the empty string. */
@@ -1136,8 +1350,19 @@ final class ModelicaParser {
     if (accept("(") && !accept(")")) {
       do {
         boolean isEach = false;
-        while (peek().is("final") || peek().is("each")) {
-          isEach |= next().is("each");
+        boolean isRedeclared = false;
+        boolean isReplaceable = false;
+        while (List.of("final", "each", "redeclare", "replaceable").contains(peek().text())) {
+          String word = next().text();
+          isEach |= word.equals("each");
+          isReplaceable |= word.equals("replaceable");
+          isRedeclared |= word.equals("redeclare") || isReplaceable;
+        }
+        if (isRedeclared) {
+          Redeclaration element = redeclaration(isReplaceable);
+          modifiers.put(scope + SystemModel.REDECLARE + element.declaration().baseName(),
+              element.toModelica());
+          continue;
         }
         int attribute = position;
         do {
@@ -1267,23 +1492,19 @@ final class ModelicaParser {
 
   /** The equations of a class, a loop or a branch while they are read. */
   private record Body(List<Equation> equations, List<Connection> connections,
-      List<Block> blocks) {
+      List<Block> blocks, List<Event> events) {
     Body() {
-      this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+      this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
     }
 
     Part part(String header) {
-      return new Part(header, equations, connections, blocks);
+      return new Part(header, equations, connections, blocks, events);
     }
   }
 
   private void equation(SystemModel.Parts model, boolean initial) {
-    if (!initial && accept("when")) {
-      event(model);
-    } else {
-      equation(new Body(initial ? model.initialEquations : model.equations, model.connections,
-          model.blocks), initial);
-    }
+    equation(new Body(initial ? model.initialEquations : model.equations, model.connections,
+        model.blocks, model.events), initial);
   }
 
   private void equation(Body body, boolean initial) {
@@ -1293,7 +1514,16 @@ final class ModelicaParser {
       expect(",");
       body.connections().add(new Connection(from, componentReference()));
       expect(")");
-    } else if (accept("for")) {
+    } else if (!initial && accept("when")) {
+      event(body);
+    } else {
+      block(body, initial);
+    }
+  }
+
+  /** Read an equation which may also be in a <code>when</code> equation. */
+  private void block(Body body, boolean initial) {
+    if (accept("for")) {
       String header = header("loop");
       Body loop = body(initial);
       expect("end");
@@ -1302,11 +1532,32 @@ final class ModelicaParser {
     } else if (accept("if")) {
       choice(body, initial);
     } else if (accept("assert")) {
-      Part arguments = new Part(argumentsText(), List.of(), List.of(), List.of());
-      body.blocks().add(new Block(BlockKind.ASSERT, initial, List.of(arguments)));
+      body.blocks()
+          .add(new Block(BlockKind.ASSERT, initial, List.of(new Part(argumentsText()))));
+    } else if (isCall()) {
+      body.blocks()
+          .add(new Block(BlockKind.CALL, initial, List.of(new Part(expressionText()))));
     } else {
       body.equations().add(simpleEquation());
     }
+  }
+
+  /** Whether the next equation or statement is the call of a function whose value isn't used. */
+  private boolean isCall() {
+    int i = position;
+    while (tokens.get(i).kind() == Kind.NAME && tokens.get(i + 1).is(".")) {
+      i += 2;
+    }
+    if (tokens.get(i).kind() != Kind.NAME || !tokens.get(i + 1).is("(")
+        || ModelicaNames.isReserved(tokens.get(i).text()) && i == position) {
+      return false;
+    }
+    int open = 0;
+    do {
+      open += bracket(tokens.get(++i));
+    } while (open > 0 && tokens.get(i).kind() != Kind.END);
+    Token next = tokens.get(Math.min(i + 1, tokens.size() - 1));
+    return next.is(";") || next.is("annotation") || next.kind() == Kind.STRING;
   }
 
   /** Read the equations up to the end of a loop or a branch. */
@@ -1383,7 +1634,8 @@ final class ModelicaParser {
     int count = parts.get(0).equations().size();
     return block.kind() == BlockKind.IF && parts.get(parts.size() - 1).header() == null
         && parts.stream().allMatch(branch -> branch.blocks().isEmpty()
-            && branch.connections().isEmpty() && branch.equations().size() == count);
+            && branch.connections().isEmpty() && branch.events().isEmpty()
+            && branch.equations().size() == count);
   }
 
   /** Whether the branches have the same left-hand sides, each of which has a single value. */
@@ -1479,12 +1731,12 @@ final class ModelicaParser {
     return false;
   }
 
-  private void event(SystemModel.Parts model) {
+  private void event(Body model) {
     List<Branch> branches = new ArrayList<>();
     do {
       String condition = expressionText();
       expect("then");
-      List<Equation> assignments = new ArrayList<>();
+      Body body = new Body();
       List<Equation> reinits = new ArrayList<>();
       String terminate = null;
       while (!peek().is("elsewhen") && !peek().is("end")) {
@@ -1502,16 +1754,16 @@ final class ModelicaParser {
           terminate = next().text();
           expect(")");
         } else {
-          assignments.add(simpleEquation());
+          block(body, false);
         }
         comment();
         expect(";");
       }
-      branches.add(new Branch(condition, assignments, reinits, terminate));
+      branches.add(new Branch(condition, body.equations(), reinits, terminate, body.blocks()));
     } while (accept("elsewhen"));
     expect("end");
     expect("when");
-    model.events.add(new Event(branches));
+    model.events().add(new Event(branches));
   }
 
   /** Read a statement of an algorithm with the semicolon after it. */
@@ -1543,6 +1795,9 @@ final class ModelicaParser {
     } else if (accept("assert")) {
       kind = StatementKind.ASSERT;
       value = argumentsText();
+    } else if (isCall()) {
+      kind = StatementKind.CALL;
+      value = expressionText();
     } else {
       kind = StatementKind.ASSIGN;
       if (accept("(")) {
@@ -1853,6 +2108,12 @@ final class ModelicaParser {
     return value;
   }
 
+  /** The size of an array, which may be an enumeration with an element for each of its names. */
+  private int extent() {
+    IExpr size = expression();
+    return size.isList() ? size.argSize() : integer(size);
+  }
+
   /** The sizes of the arrays aren't known while only the syntax is checked. */
   private IExpr operand() {
     IExpr value = primary();
@@ -1860,6 +2121,10 @@ final class ModelicaParser {
   }
 
   private IExpr primary() {
+    if (peek().is(".") && tokens.get(position + 1).kind() == Kind.NAME) {
+      // the name is looked up from the outermost level
+      next();
+    }
     Token token = peek();
     if (lastSubscript >= 0 && accept("end")) {
       return F.ZZ(lastSubscript);
@@ -1990,16 +2255,28 @@ final class ModelicaParser {
     for (String operator : List.of("der", "pre", "edge", "change")) {
       if (peek().is(operator) && tokens.get(position + 1).is("(")) {
         position += 2;
+        if (operator.equals("der") && !isReferenceUpTo(")")) {
+          IExpr expr = expression();
+          expect(")");
+          return isSkipping() ? S.None
+              : ModelicaArrays.map(expr, x -> EvalEngine.get().evaluate(F.D(x, time)));
+        }
         IExpr value = reference(operator.equals("der") ? 1 : operator.equals("pre") ? Names.PRE : 0,
             operator);
         expect(")");
         return value;
       }
     }
-    if (isSkipping() && accept("initial")) {
+    if (peek().is("cardinality") && tokens.get(position + 1).is("(")) {
+      position += 2;
+      String connector = isSkipping() ? componentReference() : elementNames().toString();
+      expect(")");
+      return isSkipping() ? S.None : F.ZZ(names.cardinality(connector));
+    }
+    if (accept("initial")) {
       expect("(");
       expect(")");
-      return S.None;
+      return isSkipping() ? S.None : names.initial();
     }
     int first = position;
     int last = position;
@@ -2017,14 +2294,41 @@ final class ModelicaParser {
     if (peek().is("Modelica")) {
       position = last + 1;
       String name = text(first);
-      return switch (name) {
-        case "Modelica.Constants.pi" -> S.Pi;
-        case "Modelica.Constants.e" -> S.E;
-        case "Modelica.Constants.inf" -> F.CInfinity;
-        default -> isSkipping() ? S.None : names.apply(name, 0);
-      };
+      if (isSkipping()) {
+        subscripts();
+        return S.None;
+      }
+      IExpr value = constant(name);
+      if (value == null) {
+        value = names.apply(name, 0);
+      }
+      return peek().is("[") ? part(name, value) : value;
     }
     return reference(0, "");
+  }
+
+  /** The exact value of a constant of the standard library, or <code>null</code>. */
+  static IExpr constant(String fullName) {
+    return switch (fullName) {
+      case "Modelica.Constants.pi" -> S.Pi;
+      case "Modelica.Constants.e" -> S.E;
+      case "Modelica.Constants.inf" -> F.CInfinity;
+      default -> null;
+    };
+  }
+
+  /** Whether the tokens up to the next one with this text are only a name with subscripts. */
+  private boolean isReferenceUpTo(String end) {
+    int open = 0;
+    for (int i = position; !(open == 0 && tokens.get(i).is(end)); i++) {
+      Token token = tokens.get(i);
+      if (token.kind() == Kind.END
+          || open == 0 && token.kind() != Kind.NAME && !token.is(".") && !token.is("[")) {
+        return false;
+      }
+      open += bracket(token);
+    }
+    return true;
   }
 
   /**
@@ -2041,9 +2345,13 @@ final class ModelicaParser {
     // the derivative and the value before an event belong to the variable of the model
     IExpr local = order == 0 && operator.isEmpty() ? local(peek().text()) : null;
     if (local != null) {
-      return ModelicaArrays.part(local, localSubscripts(identifier(), local));
+      return part(identifier(), local);
     }
-    return ModelicaArrays.map(elementNames(), name -> {
+    boolean outer = isValueRead;
+    isValueRead = true;
+    IExpr elements = elementNames();
+    isValueRead = outer;
+    return ModelicaArrays.selected(ModelicaArrays.map(elements, name -> {
       IExpr value = names.apply(name.toString(), order);
       if (operator.equals("edge")) {
         return F.And(value, F.Not(names.apply(name.toString(), Names.PRE)));
@@ -2051,7 +2359,16 @@ final class ModelicaParser {
       return operator.equals("change")
           ? F.Unequal(value, names.apply(name.toString(), Names.PRE))
           : value;
-    });
+    }));
+  }
+
+  /** The part of a value which the next subscripts mean. */
+  private IExpr part(String name, IExpr value) {
+    boolean outer = isValueRead;
+    isValueRead = true;
+    List<IExpr> subscripts = localSubscripts(name, value);
+    isValueRead = outer;
+    return ModelicaArrays.selected(ModelicaArrays.part(value, subscripts));
   }
 
   private IExpr local(String name) {
@@ -2072,7 +2389,7 @@ final class ModelicaParser {
         continue;
       }
       List<IExpr> subscripts = subscripts(dimensions);
-      elements = ModelicaArrays.map(elements, e -> ModelicaArrays.elementNames(e, subscripts));
+      elements = ModelicaArrays.map(elements, e -> ModelicaArrays.elementNames(e, subscripts, dimensions));
     } while (accept("."));
     return elements;
   }
@@ -2122,6 +2439,9 @@ final class ModelicaParser {
   }
 
   /** The subscripts in the source code, which may be fewer than the array has. */
+  /** Whether the elements of an array are read, and not only their names. */
+  private boolean isValueRead;
+
   private List<IExpr> writtenSubscripts(int[] dimensions) {
     List<IExpr> subscripts = new ArrayList<>();
     if (accept("[")) {
@@ -2139,12 +2459,18 @@ final class ModelicaParser {
         }
         int outer = lastSubscript;
         lastSubscript = dimensions == null ? -1 : dimensions[i];
-        IExpr subscript = names.known(expression());
+        boolean isChangeable = isValueRead && dimensions != null;
+        IExpr index = expression();
+        IExpr subscript = isChangeable ? names.subscript(index) : names.known(index);
         lastSubscript = outer;
-        for (IExpr index : subscript.makeList()) {
-          int k = index.toIntDefault();
+        if (isChangeable && ModelicaArrays.isUnknown(subscript)) {
+          subscripts.add(subscript);
+          continue;
+        }
+        for (IExpr number : subscript.makeList()) {
+          int k = number.toIntDefault();
           if (F.isNotPresent(k)) {
-            throw new ArgumentTypeException("not the number of an element: " + index);
+            throw new ArgumentTypeException("not the number of an element: " + number);
           }
           if (dimensions != null && (k < 1 || k > dimensions[i])) {
             throw new ArgumentTypeException(
@@ -2196,11 +2522,10 @@ final class ModelicaParser {
     if (dimensions != null && named.isEmpty()) {
       return ModelicaArrays.size(name, dimensions, arguments, this::integer);
     }
-    if (name.startsWith("Modelica.Math.")) {
-      name = name.substring("Modelica.Math.".length());
-    }
     if (named.isEmpty()) {
-      IExpr value = predefined(name, arguments);
+      IExpr value = predefined(name.startsWith("Modelica.Math.")
+          ? name.substring("Modelica.Math.".length())
+          : name, arguments);
       if (value != null) {
         return value;
       }
@@ -2247,12 +2572,17 @@ final class ModelicaParser {
       }
     }
     int count = arguments.size();
+    if (count == 0 && name.equals("terminal")) {
+      // nothing happens after the last time
+      return S.False;
+    }
     IExpr x = count == 0 ? F.NIL : arguments.get(0);
     if (count == 1) {
       IExpr function = switch (name) {
         case "exp", "sqrt" -> S.None;
         // the value is the same, only the events are different
-        case "noEvent" -> S.Identity;
+        // the number of a literal of an enumeration
+        case "noEvent", "Integer" -> S.Identity;
         case "integer" -> S.Floor;
         default -> FUNCTIONS.get(name);
       };
@@ -2268,8 +2598,8 @@ final class ModelicaParser {
       IExpr y = arguments.get(1);
       return switch (name) {
         case "atan2" -> F.ArcTan(y, x);
-        case "max" -> F.Max(x, y);
-        case "min" -> F.Min(x, y);
+        case "max" -> F.binaryAST2(ModelicaArrays.greatest(List.of(x, y)), x, y);
+        case "min" -> F.binaryAST2(ModelicaArrays.least(List.of(x, y)), x, y);
         case "mod" -> F.Mod(x, y);
         // rounded towards zero
         case "div" -> F.IntegerPart(F.Divide(x, y));

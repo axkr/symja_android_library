@@ -2,17 +2,21 @@ package org.matheclipse.model;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
@@ -84,6 +88,10 @@ final class Simulation {
   private final List<Relation> conditions = new ArrayList<>();
   /** The branches of each <code>when</code> equation; only the first one which triggers runs. */
   private final List<List<Reaction>> reactions = new ArrayList<>();
+  /** The branches which run at the start if their condition is true. */
+  private final List<Reaction> starts = new ArrayList<>();
+  /** The symbols for the values <code>x(t)</code> before the events at the same time. */
+  private final Map<IExpr, ISymbol> before = new LinkedHashMap<>();
   /** The variables which only events change. */
   private final Set<Variable> discrete = new LinkedHashSet<>();
   /** The variables which are left after the definitions, without the discrete ones. */
@@ -439,6 +447,36 @@ final class Simulation {
     return before;
   }
 
+  /**
+   * Use the values of the parameters which the initial equations give directly, as in
+   * <code>t0 = time</code>. The times of a sample may depend on them.
+   *
+   * @param open the initial equations; the ones which are used are removed
+   */
+  private void holdValues(List<Relation> open) {
+    boolean isChanged = true;
+    while (isChanged) {
+      isChanged = open.removeIf(condition -> {
+        for (int i = 0; i < 2; i++) {
+          IExpr symbol = i == 0 ? condition.lhs() : condition.rhs();
+          Variable variable = byValue.get(symbol);
+          if (variable != null && variable.isHeld && !variable.isFixed) {
+            IExpr value = engine.evaluate(F.subst(
+                F.subst(i == 0 ? condition.rhs() : condition.lhs(), parameterRules),
+                x -> x.equals(model.time) ? from : F.NIL));
+            if (isNumber(value)) {
+              variable.start = value;
+              variable.isFixed = true;
+              parameterRules.append(F.Rule(symbol, value));
+              return true;
+            }
+          }
+        }
+        return false;
+      });
+    }
+  }
+
   private void prepare() {
     for (Variable variable : model.variables.values()) {
       byValue.put(model.valueOf(variable), variable);
@@ -447,10 +485,13 @@ final class Simulation {
             FlatModel.zeroOrOne(engine.evaluate(F.subst(variable.start, parameterRules)));
       }
     }
+    model.variables.values().stream().filter(v -> v.isHeld).forEach(discrete::add);
+    List<Relation> initialEquations = new ArrayList<>(model.initialEquations);
+    holdValues(initialEquations);
     for (Relation equation : model.equations) {
       equations.add(new Relation(withParameters(equation.lhs()), withParameters(equation.rhs())));
     }
-    for (Relation condition : model.initialEquations) {
+    for (Relation condition : initialEquations) {
       conditions
           .add(new Relation(withParameters(condition.lhs()), withParameters(condition.rhs())));
     }
@@ -474,8 +515,21 @@ final class Simulation {
         Reaction branch = map(reaction, this::withParameters);
         // each condition of when {a, b} triggers on its own
         for (IExpr trigger : branch.condition().makeList()) {
+          if (!trigger.isFree(FlatModel.INITIAL)) {
+            IExpr atStart = engine.evaluate(F.subst(trigger, FlatModel.INITIAL, S.True));
+            starts.add(withCondition(withInitial(branch, S.True), atStart));
+            trigger = engine.evaluate(F.subst(trigger, FlatModel.INITIAL, S.False));
+          }
+          if (trigger.isFalse()) {
+            continue;
+          }
+          if (trigger.isAST(FlatModel.LATCH, 2)) {
+            IExpr condition = strict(comparedAsIntegers(trigger.first()), false);
+            list.add(withCondition(withInitial(branch, S.False), engine.evaluate(condition)));
+            continue;
+          }
           for (IExpr condition : jumps(trigger, last)) {
-            list.add(withCondition(branch, comparedAsIntegers(condition)));
+            list.add(withCondition(withInitial(branch, S.False), comparedAsIntegers(condition)));
           }
         }
       }
@@ -484,10 +538,12 @@ final class Simulation {
           List<Relation> assignments = new ArrayList<>(branch.assignments());
           last.forEach((value, before) -> assignments.add(new Relation(before, value)));
           return new Reaction(branch.condition(), assignments, branch.reinits(),
-              branch.isTerminated());
+              branch.isTerminated(), branch.isLatch());
         });
       }
-      reactions.add(list);
+      if (!list.isEmpty()) {
+        reactions.add(list);
+      }
     }
     if (!isOpen) {
       inputs();
@@ -505,6 +561,23 @@ final class Simulation {
    * true, not at the zero of the difference. An inequality like <code>n > 0</code> gets a bound
    * between two integers, so that the difference can't stay at zero until it jumps.
    */
+  /** The condition or its opposite, where the comparisons are false for equal values. */
+  private static IExpr strict(IExpr condition, boolean isOpposite) {
+    if (condition.isNot()) {
+      return strict(condition.first(), !isOpposite);
+    }
+    if (condition.isAnd() || condition.isOr()) {
+      return ((IAST) condition).map(x -> strict(x, isOpposite))
+          .apply(condition.isAnd() != isOpposite ? S.And : S.Or);
+    }
+    boolean isGreater = condition.isAST(S.Greater, 3) || condition.isAST(S.GreaterEqual, 3);
+    if (isGreater || condition.isAST(S.Less, 3) || condition.isAST(S.LessEqual, 3)) {
+      return F.binaryAST2(isGreater != isOpposite ? S.Greater : S.Less, condition.first(),
+          condition.second());
+    }
+    return isOpposite ? F.Not(condition) : condition;
+  }
+
   private IExpr comparedAsIntegers(IExpr condition) {
     return F.subst(condition, x -> {
       if (x.isAST2() && isIntegral(x.first()) && isIntegral(x.second())) {
@@ -548,14 +621,21 @@ final class Simulation {
     return expr.isInteger() || byValue.containsKey(expr) && byValue.get(expr).isInteger();
   }
 
-  private static Reaction withCondition(Reaction reaction, IExpr condition) {
-    return new Reaction(condition, reaction.assignments(), reaction.reinits(),
-        reaction.isTerminated());
+  /** The branch with a value for <code>initial()</code> in its equations. */
+  private Reaction withInitial(Reaction reaction, IExpr isInitial) {
+    return map(reaction,
+        e -> e.isFree(FlatModel.INITIAL) ? e
+            : engine.evaluate(F.subst(e, FlatModel.INITIAL, isInitial)));
   }
 
-  private static Reaction map(Reaction reaction, UnaryOperator<IExpr> f) {
+  private static Reaction withCondition(Reaction reaction, IExpr condition) {
+    return new Reaction(condition, reaction.assignments(), reaction.reinits(),
+        reaction.isTerminated(), reaction.isLatch());
+  }
+
+  static Reaction map(Reaction reaction, UnaryOperator<IExpr> f) {
     return new Reaction(f.apply(reaction.condition()), map(reaction.assignments(), f),
-        map(reaction.reinits(), f), reaction.isTerminated());
+        map(reaction.reinits(), f), reaction.isTerminated(), reaction.isLatch());
   }
 
   private static boolean contains(Reaction reaction, IExpr expr) {
@@ -601,7 +681,8 @@ final class Simulation {
     boolean isDifferentiated = Stream.of(equations, conditions)
         .flatMap(List::stream)
         .anyMatch(e -> !e.lhs().isFree(derivative) || !e.rhs().isFree(derivative))
-        || reactions.stream().flatMap(List::stream).anyMatch(r -> contains(r, derivative));
+        || Stream.concat(starts.stream(), reactions.stream().flatMap(List::stream))
+            .anyMatch(r -> contains(r, derivative));
     if (isDifferentiated) {
       rules.append(F.Rule(derivative, differentiate(expr)));
     }
@@ -613,6 +694,7 @@ final class Simulation {
     conditions.replaceAll(e -> new Relation(replace(e.lhs(), rules), replace(e.rhs(), rules)));
     reactions.replaceAll(
         branches -> branches.stream().map(r -> map(r, e -> replace(e, rules))).toList());
+    starts.replaceAll(r -> map(r, e -> replace(e, rules)));
     definitions.put(value, expr);
   }
 
@@ -644,7 +726,11 @@ final class Simulation {
   }
 
   private IExpr differentiate(IExpr expr) {
-    IExpr result = engine.evaluate(F.D(expr, model.time));
+    IExpr result = F.subst(engine.evaluate(F.D(expr, model.time)),
+        x -> x.isAST1() && x.head().isAST1() && x.head().first().equals(S.Abs)
+            && x.head().head().isAST(S.Derivative, 2) && x.head().head().first().isOne()
+                ? F.Sign(x.first())
+                : F.NIL);
     // a discrete variable doesn't change between the events
     IASTAppendable zeros = F.ListAlloc(discrete.size());
     discrete.forEach(d -> zeros.append(F.Rule(derivative(model.valueOf(d)), F.C0)));
@@ -972,25 +1058,50 @@ final class Simulation {
     return rules;
   }
 
-  /** The expression with <code>x</code> in place of <code>pre(x)</code>. */
-  private static IExpr withoutPre(IExpr expr) {
-    return F.subst(expr, x -> x.isAST(FlatModel.PRE, 2) ? x.first() : F.NIL);
+  /** The value of an expression at the start, as far as the initial values are known. */
+  /** The expression without derivatives of a higher order. */
+  private IExpr withRates(IExpr expr) {
+    return F.subst(expr, x -> {
+      if (!x.isAST1() || !x.head().isAST1() || !x.head().head().isAST(S.Derivative, 2)) {
+        return F.NIL;
+      }
+      int order = x.head().head().first().toIntDefault();
+      IExpr value = F.unaryAST1(x.head().first(), x.first());
+      if (order < 2 || !byValue.containsKey(value)) {
+        return F.NIL;
+      }
+      IExpr result = definitions.getOrDefault(value, value);
+      for (int i = 0; i < order; i++) {
+        result = F.subst(engine.evaluate(F.D(result, model.time)), rates);
+      }
+      return result;
+    });
   }
 
-  /** The value of an expression at the start, as far as the initial values are known. */
   private IExpr atStart(IExpr expr) {
-    IExpr result = F.subst(F.subst(withoutPre(expr), rates), atStart());
+    IExpr result =
+        F.subst(F.subst(withRates(FlatModel.withoutPre(expr)), rates), atStart());
     // the other variables stay x(t)
     return engine.evaluate(F.subst(result, x -> byValue.containsKey(x) ? x
         : x.equals(model.time) ? from : F.NIL));
   }
 
+  /** The variable whose initial value a side of a condition is, or <code>null</code>. */
+  private Variable variableAtStart(IExpr side) {
+    IExpr value = FlatModel.withoutPre(side);
+    return byValue.get(definitions.getOrDefault(value, value));
+  }
+
   private void initialValues() {
+    List<Variable> free = new ArrayList<>();
     for (Variable variable : discrete) {
-      initial.put(variable, variable.start != null ? variable.start : F.C0);
+      if (variable.isHeld && !variable.isFixed) {
+        free.add(variable);
+      } else {
+        initial.put(variable, variable.start != null ? variable.start : F.C0);
+      }
     }
     Set<IExpr> states = states();
-    List<Variable> free = new ArrayList<>();
     for (Variable variable : unknowns) {
       if (states.contains(model.valueOf(variable))) {
         if (variable.isFixed) {
@@ -1008,25 +1119,29 @@ final class Simulation {
     });
     List<Relation> open = new ArrayList<>();
     Set<Variable> known = new HashSet<>();
-    for (Relation condition : conditions) {
+    List<Relation> sorted = new ArrayList<>(conditions);
+    // the value before the start of a variable which follows from the others is never used
+    sorted.removeIf(c -> c.lhs().isAST(FlatModel.PRE, 2)
+        && (!byValue.containsKey(c.lhs().first()) || !states.contains(c.lhs().first())
+            && unknowns.contains(byValue.get(c.lhs().first()))));
+    // a variable gets its number before the ones which are equal to it
+    sorted.sort(Comparator.comparing(c -> !isNumber(c.lhs()) && !isNumber(c.rhs())));
+    List<Relation> first = new ArrayList<>();
+    for (Relation condition : sorted) {
       if (condition.lhs().isAST(FlatModel.START, 2)) {
-        // a branch of an algorithm may set the variable at the start
-        Variable variable = byValue.get(condition.lhs().first());
-        known.add(variable);
-        initial.put(variable, atStart(F.subst(condition.rhs(), condition.lhs(),
-            variable.start != null ? variable.start : F.C0)));
+        first.add(condition);
         continue;
       }
       // the value before the first event is the initial one
-      Variable variable = byValue.get(withoutPre(condition.lhs()));
+      Variable variable = variableAtStart(condition.lhs());
       IExpr value = condition.rhs();
-      if (isNumber(condition.lhs())) {
-        variable = byValue.get(withoutPre(condition.rhs()));
+      if (isNumber(condition.lhs()) || variable != null && known.contains(variable)) {
+        variable = variableAtStart(condition.rhs());
         value = condition.lhs();
       }
       if (variable != null && discrete.contains(variable) && !variable.isFixed
-          && known.add(variable)) {
-        initial.put(variable, atStart(value));
+          && !variable.isHeld && known.add(variable)) {
+        initial.put(variable, FlatModel.zeroOrOne(atStart(value)));
       } else {
         open.add(condition);
       }
@@ -1040,6 +1155,7 @@ final class Simulation {
       }
       return difference.isNumber();
     });
+    startValues(first);
     solveConditions(open, free);
     for (Variable variable : free) {
       if (!initial.containsKey(variable) && openConditions.isEmpty()) {
@@ -1047,7 +1163,8 @@ final class Simulation {
       }
     }
     // a discrete variable may depend on states whose values weren't known yet
-    initial.replaceAll((variable, value) -> isNumber(value) ? value : atStart(value));
+    initial.replaceAll((variable, value) -> isNumber(value) ? value
+        : FlatModel.zeroOrOne(atStart(value)));
     initial.forEach((variable, value) -> {
       if (!isNumber(value)) {
         throw FlatModel.unsupported(
@@ -1055,6 +1172,37 @@ final class Simulation {
       }
     });
     startSamples();
+  }
+
+  /**
+   * The equation of a variable may set it at the start, and so may a branch of an algorithm. All of
+   * them see the same values before the start.
+   */
+  private void startValues(List<Relation> first) {
+    Map<IExpr, IExpr> before = new HashMap<>();
+    first.forEach(c -> before.put(c.lhs().first(), initial.get(byValue.get(c.lhs().first()))));
+    for (Relation condition : first) {
+      IExpr value = F.subst(condition.rhs(), x -> x.isAST(FlatModel.PRE, 2)
+          || x.isAST(FlatModel.START, 2) ? before.getOrDefault(x.first(), F.NIL) : F.NIL);
+      initial.put(byValue.get(condition.lhs().first()), atStart(value));
+    }
+  }
+
+  /** The number of choices of variables for the initial equations which are tried. */
+  private static final int MAX_CHOICES = 12;
+
+  /** The derivatives in a relation. */
+  private static Set<IExpr> rateSymbols(Relation relation) {
+    Set<IExpr> rates = new LinkedHashSet<>();
+    for (IExpr side : List.of(relation.lhs(), relation.rhs())) {
+      F.subst(side, x -> {
+        if (x.isAST1() && x.head().isAST1() && x.head().head().isAST(S.Derivative)) {
+          rates.add(x);
+        }
+        return F.NIL;
+      });
+    }
+    return rates;
   }
 
   /**
@@ -1071,26 +1219,27 @@ final class Simulation {
     candidates.removeIf(v -> open.stream()
         .allMatch(c -> c.lhs().isFree(v.symbol) && c.rhs().isFree(v.symbol)));
     // the states without a start value come first
-    candidates.sort(Comparator.comparing(v -> v.start != null));
+    Comparator<Variable> order =
+        Comparator.<Variable, Boolean>comparing(v -> !v.isHeld).thenComparing(v -> v.start != null);
+    candidates.sort(order);
     // the values of the implicit variables follow from their equations
     Set<IExpr> states = states();
     List<Variable> implicit = new ArrayList<>(unknowns);
     implicit.removeIf(v -> states.contains(model.valueOf(v)));
     boolean isImplicit = implicit.stream().anyMatch(v -> open.stream()
         .anyMatch(c -> !c.lhs().isFree(v.symbol) || !c.rhs().isFree(v.symbol)));
-    if (isImplicit) {
+    // the conditions may contain derivatives which only follow from all equations
+    boolean hasRates = open.stream().anyMatch(c -> !rateSymbols(c).isEmpty());
+    if (isImplicit || hasRates) {
       candidates = new ArrayList<>(free);
-      candidates.sort(Comparator.comparing(v -> v.start != null));
+      candidates.sort(order);
     }
     if (open.size() > candidates.size()) {
       throw FlatModel.unsupported("the model " + model.name
           + " has more initial conditions than variables they determine");
     }
-    for (Variable variable : candidates.subList(open.size(), candidates.size())) {
-      initial.put(variable, variable.start != null ? variable.start : F.C0);
-    }
-    List<Variable> searched = new ArrayList<>(candidates.subList(0, open.size()));
     if (!symbolic.isEmpty()) {
+      List<Variable> searched = candidates.subList(0, open.size());
       for (Variable variable : free) {
         if (!searched.contains(variable)) {
           initial.put(variable, variable.start != null ? variable.start : F.C0);
@@ -1099,10 +1248,37 @@ final class Simulation {
       openConditions.addAll(open);
       return;
     }
+    // not each choice of the variables can satisfy the conditions
+    int choices = Math.min(MAX_CHOICES, open.size() == candidates.size() ? 1 : candidates.size());
+    for (int i = 0; i < choices; i++) {
+      Collections.rotate(candidates, i == 0 ? 0 : -1);
+      if (isSolved(open, candidates, free, isImplicit || hasRates ? implicit : null, hasRates,
+          i == choices - 1)) {
+        return;
+      }
+    }
+    throw FlatModel.unsupported("the initial equations of " + model.name + " have no solution");
+  }
+
+  /**
+   * Search the values of the first candidates, while the other ones have their start values.
+   *
+   * @param implicit the other variables which the equations determine, <code>null</code> if they aren't
+   *        needed
+   * @param isLast whether the messages of the search are shown
+   */
+  private boolean isSolved(List<Relation> open, List<Variable> candidates, List<Variable> free,
+      List<Variable> implicit, boolean hasRates, boolean isLast) {
+    for (Variable variable : candidates.subList(open.size(), candidates.size())) {
+      initial.put(variable, variable.start != null ? variable.start : F.C0);
+    }
+    List<Variable> searched = new ArrayList<>(candidates.subList(0, open.size()));
+    searched.forEach(initial::remove);
     List<Relation> system = new ArrayList<>(open);
-    if (isImplicit) {
+    if (implicit != null) {
       searched.addAll(implicit);
-      equations.stream().filter(e -> !hasDerivative(e.lhs()) && !hasDerivative(e.rhs()))
+      equations.stream()
+          .filter(e -> hasRates || !hasDerivative(e.lhs()) && !hasDerivative(e.rhs()))
           .forEach(system::add);
     }
     IASTAppendable rules = F.ListAlloc();
@@ -1112,25 +1288,60 @@ final class Simulation {
       rules.append(F.Rule(model.valueOf(variable), z));
       guesses.append(F.List(z, variable.start != null ? variable.start : F.C0));
     }
+    Map<IExpr, ISymbol> openRates = new LinkedHashMap<>();
     IASTAppendable equal = F.ListAlloc();
     for (Relation condition : system) {
-      equal.append(F.Equal(F.subst(atStart(condition.lhs()), rules),
-          F.subst(atStart(condition.rhs()), rules)));
+      Relation atStart = new Relation(atStart(condition.lhs()), atStart(condition.rhs()));
+      for (IExpr rate : rateSymbols(atStart)) {
+        openRates.computeIfAbsent(rate, x -> {
+          ISymbol z = FlatModel.newSymbol("rate");
+          rules.append(F.Rule(x, z));
+          guesses.append(F.List(z, F.C0));
+          return z;
+        });
+      }
+      IExpr equation = engine.evaluate(F.Equal(F.subst(atStart.lhs(), rules),
+          F.subst(atStart.rhs(), rules)));
+      if (!equation.isTrue()) {
+        equal.append(equation);
+      }
     }
-    IExpr solution = engine.evalQuiet(F.FindRoot(equal, guesses));
-    if (!isSolution(solution, searched.size())) {
+    // a variable whose equation says nothing at the start keeps its start value
+    IAST needed = guesses.select(g -> !equal.isFree(g.first()));
+    IExpr solution = engine.evalQuiet(F.FindRoot(equal, needed));
+    if (!isSolution(solution, needed.argSize()) || !isSatisfied(equal, solution)) {
       // a guess where the equations have no slope
-      IAST others = guesses.map(g -> F.List(g.first(), F.Plus(g.second(), F.C1)));
-      solution = engine.evaluate(F.FindRoot(equal, others));
+      IAST others = needed.map(g -> F.List(g.first(), F.Plus(g.second(), F.C1)));
+      IAST search = F.FindRoot(equal, others);
+      solution = isLast ? engine.evaluate(search) : engine.evalQuiet(search);
     }
-    if (!isSolution(solution, searched.size())) {
-      throw FlatModel.unsupported("the initial equations of " + model.name + " have no solution");
+    if (!isSolution(solution, needed.argSize()) || !isSatisfied(equal, solution)) {
+      return false;
     }
     for (int i = 0; i < searched.size(); i++) {
       if (free.contains(searched.get(i))) {
-        initial.put(searched.get(i), ((IAST) solution).get(i + 1).second());
+        IExpr z = ((IAST) guesses.get(i + 1)).arg1();
+        IExpr found = F.subst(z, (IAST) solution);
+        initial.put(searched.get(i),
+            found.equals(z) ? ((IAST) guesses.get(i + 1)).arg2() : found);
       }
     }
+    return true;
+  }
+
+  /** The greatest difference of the sides of an equation which holds, relative to their size. */
+  private static final double MAX_DIFFERENCE = 1.0e-5;
+
+  /** Whether the equations hold for the numbers which a search ended with. */
+  private boolean isSatisfied(IAST equations, IExpr solution) {
+    return equations.forAll(equation -> {
+      if (!equation.isEqual()) {
+        return true;
+      }
+      double lhs = engine.evalN(F.subst(equation.first(), (IAST) solution)).evalfNaN();
+      double rhs = engine.evalN(F.subst(equation.second(), (IAST) solution)).evalfNaN();
+      return Math.abs(lhs - rhs) <= MAX_DIFFERENCE * Math.max(1.0, Math.max(Math.abs(lhs), Math.abs(rhs)));
+    });
   }
 
   private static boolean isSolution(IExpr solution, int size) {
@@ -1155,24 +1366,26 @@ final class Simulation {
    * first sample may be at the start, before the integration: its changes are made here.
    */
   private void startSamples() {
-    List<Relation> changes = new ArrayList<>();
+    List<Reaction> now = new ArrayList<>(
+        starts.stream().filter(reaction -> atStart(reaction.condition()).isTrue()).toList());
     for (List<Reaction> branches : reactions) {
-      for (Reaction reaction : branches) {
-        if (triggersAtStart(reaction.condition())) {
-          for (Relation change : changes(reaction)) {
-            changes.add(new Relation(change.lhs(), atStart(change.rhs())));
-          }
-          break;
-        }
-      }
+      branches.stream().filter(reaction -> triggersAtStart(reaction.condition())).findFirst()
+          .ifPresent(now::add);
     }
+    Changed changed = Changed.by(now);
+    Map<Reaction, List<Relation>> changes = new IdentityHashMap<>();
+    now.forEach(reaction -> changes.put(reaction, changes(reaction, changed)));
+    Map<IExpr, IExpr> last = new HashMap<>();
+    before.forEach((value, symbol) -> last.put(symbol, atStart(value)));
     reactions.replaceAll(branches -> {
       List<Reaction> list = new ArrayList<>();
       branches.forEach(branch -> addAlternatives(branch, list));
       return list;
     });
-    for (Relation change : changes) {
-      initial.put(byValue.get(change.lhs()), change.rhs());
+    for (Reaction reaction : ordered(now, changes::get)) {
+      List<Relation> values = changes.get(reaction).stream()
+          .map(c -> new Relation(c.lhs(), atStart(F.subst(c.rhs(), last)))).toList();
+      values.forEach(c -> initial.put(byValue.get(c.lhs()), c.rhs()));
     }
   }
 
@@ -1217,7 +1430,7 @@ final class Simulation {
    * first one that triggers has the samples which happen at this time.
    */
   private void addAlternatives(Reaction reaction, List<Reaction> branches) {
-    IExpr condition = withoutPre(reaction.condition());
+    IExpr condition = FlatModel.withoutPre(reaction.condition());
     List<IExpr> samples = samples(condition);
     if (samples.isEmpty()) {
       branches.add(reaction);
@@ -1328,8 +1541,11 @@ final class Simulation {
   /**
    * The new values which a <code>when</code> branch gives to the variables, in terms of the values
    * before the event. A variable which isn't in <code>pre(...)</code> means its new value.
+   *
+   * @param others what other events at the same time may change; the values before them get the
+   *        symbols {@link #before(IExpr)}
    */
-  List<Relation> changes(Reaction reaction) {
+  private List<Relation> changes(Reaction reaction, Changed others) {
     IASTAppendable assigned = F.ListAlloc();
     reaction.assignments().forEach(a -> assigned.append(F.Rule(a.lhs(), a.rhs())));
     List<Relation> all = new ArrayList<>(reaction.assignments());
@@ -1356,10 +1572,78 @@ final class Simulation {
         }
         value = next;
       }
-      value = evaluate(withoutPre(value));
+      value = evaluate(marked(value, others));
       if (!value.equals(change.lhs())) {
         result.add(new Relation(change.lhs(), value));
       }
+    }
+    return result;
+  }
+
+  /** The values <code>x(t)</code> which the events of a list assign, and the ones they reset. */
+  private record Changed(Set<IExpr> assigned, Set<IExpr> reset) {
+    static Changed by(List<Reaction> branches) {
+      Changed changed = new Changed(new HashSet<>(), new HashSet<>());
+      for (Reaction branch : branches) {
+        branch.assignments().forEach(a -> changed.assigned.add(a.lhs()));
+        branch.reinits().forEach(a -> changed.reset.add(a.lhs()));
+      }
+      return changed;
+    }
+  }
+
+  /** The symbol for the value of <code>x(t)</code> before the events at the same time. */
+  ISymbol before(IExpr value) {
+    return before.computeIfAbsent(value, x -> FlatModel.newSymbol("before"));
+  }
+
+  /** The value <code>x(t)</code> which a symbol stands for, or <code>null</code>. */
+  IExpr valueBefore(IExpr symbol) {
+    return before.entrySet().stream().filter(entry -> entry.getValue().equals(symbol))
+        .map(Map.Entry::getKey).findFirst().orElse(null);
+  }
+
+  /**
+   * An expression without <code>pre</code>. Other events at the same time may change a variable
+   * <code>x</code>: then <code>pre(x)</code> is the value before them, and <code>x</code> the one
+   * after them. A state gets the value of <code>reinit</code> only after all events.
+   */
+  private IExpr marked(IExpr expr, Changed others) {
+    IExpr result = F.subst(expr, x -> x.isAST(FlatModel.PRE, 2)
+        ? F.subst(FlatModel.withoutPre(x.first()),
+            y -> others.assigned().contains(y) ? before(y) : F.NIL)
+        : F.NIL);
+    return others.reset().isEmpty() ? result
+        : F.subst(result, x -> others.reset().contains(x) ? before(x) : F.NIL);
+  }
+
+  /**
+   * Bring events into an order in which each one comes after the ones that set a variable it uses.
+   *
+   * @param changes gives the changes of an event, in which the values before the events are marked
+   */
+  private static <T> List<T> ordered(List<T> events, Function<T, List<Relation>> changes) {
+    int size = events.size();
+    List<Set<Integer>> needs = new ArrayList<>();
+    for (int i = 0; i < size; i++) {
+      Set<Integer> earlier = new HashSet<>();
+      for (int j = 0; j < size; j++) {
+        List<Relation> others = changes.apply(events.get(j));
+        if (i != j && changes.apply(events.get(i)).stream().anyMatch(
+            change -> others.stream().anyMatch(other -> !change.rhs().isFree(other.lhs())))) {
+          earlier.add(j);
+        }
+      }
+      needs.add(earlier);
+    }
+    List<Integer> open = new ArrayList<>(IntStream.range(0, size).boxed().toList());
+    List<T> result = new ArrayList<>();
+    while (!open.isEmpty()) {
+      // the values of events which need each other have no order
+      Integer next = open.stream().filter(i -> Collections.disjoint(needs.get(i), open)).findFirst()
+          .orElse(open.get(0));
+      result.add(events.get(next));
+      open.remove(next);
     }
     return result;
   }
@@ -1369,10 +1653,10 @@ final class Simulation {
   /**
    * The equations, conditions and events for <code>NDSolve</code>.
    *
-   * @param more the changes to make at an event besides the ones of the model
+   * @param more gives the changes to make at an event besides the ones of the model
    */
   IASTAppendable system(List<ISymbol> functions, IExpr eventTag,
-      Function<Reaction, List<Relation>> more) {
+      BiFunction<Reaction, List<Relation>, List<Relation>> more) {
     IASTAppendable system = F.ListAlloc();
     equations.forEach(e -> system.append(F.Equal(e.lhs(), e.rhs())));
     unknowns.forEach(v -> functions.add(v.symbol));
@@ -1387,15 +1671,26 @@ final class Simulation {
       system.append(F.Equal(F.unaryAST1(clock, from), from));
       functions.add(clock);
     }
-    for (int i = 0; i < reactions.size(); i++) {
-      List<Reaction> branches = reactions.get(i);
+    Map<List<Reaction>, List<List<Relation>>> changes = new IdentityHashMap<>();
+    for (List<Reaction> branches : reactions) {
+      Changed others = Changed.by(reactions.stream().filter(other -> other != branches)
+          .flatMap(List::stream).toList());
+      changes.put(branches, branches.stream().map(branch -> changes(branch, others)).toList());
+    }
+    List<List<Reaction>> ordered = ordered(reactions,
+        branches -> changes.get(branches).stream().flatMap(List::stream).toList());
+    for (int i = 0; i < ordered.size(); i++) {
+      List<Reaction> branches = ordered.get(i);
       for (int rank = 0; rank < branches.size(); rank++) {
         Reaction reaction = branches.get(rank);
-        IASTAppendable actions = F.ListAlloc();
-        for (Relation change : changes(reaction)) {
-          actions.append(F.Rule(change.lhs(), change.rhs()));
+        IExpr condition = engine.evaluate(FlatModel.withoutPre(reaction.condition()));
+        if (condition.isFalse()) {
+          continue;
         }
-        more.apply(reaction).forEach(c -> actions.append(F.Rule(c.lhs(), c.rhs())));
+        IASTAppendable actions = F.ListAlloc();
+        List<Relation> own = changes.get(branches).get(rank);
+        own.forEach(c -> actions.append(F.Rule(c.lhs(), c.rhs())));
+        more.apply(reaction, own).forEach(c -> actions.append(F.Rule(c.lhs(), c.rhs())));
         if (reaction.isTerminated()) {
           actions.append(F.stringx("StopIntegration"));
         }
@@ -1405,10 +1700,18 @@ final class Simulation {
           actions.append(F.binaryAST2(S.Sow, mark, eventTag));
         }
         IASTAppendable event = F.ast(S.WhenEvent, 3);
-        event.append(engine.evaluate(withoutPre(reaction.condition())));
+        event.append(condition);
         event.append(actions);
-        if (branches.size() > 1) {
-          event.append(F.Rule(F.stringx("Alternative"), F.List(F.ZZ(i), F.ZZ(rank))));
+        if (branches.size() > 1 || reactions.size() > 1) {
+          IASTAppendable last = F.ListAlloc();
+          before.forEach((value, symbol) -> {
+            if (!actions.isFree(symbol)) {
+              last.append(F.Rule(symbol, value));
+            }
+          });
+          event.append(F.Rule(F.stringx("Alternative"),
+              F.List(F.ZZ(i), F.ZZ(rank), reaction.isLatch() ? F.C1 : F.C0,
+                  last)));
         }
         system.append(event);
       }
@@ -1464,7 +1767,7 @@ final class Simulation {
   IExpr run(@AllowNIL IExpr variables) {
     ISymbol tag = FlatModel.newSymbol("event");
     List<ISymbol> symbols = new ArrayList<>();
-    IAST system = isStatic() ? F.CEmptyList : system(symbols, tag, r -> List.of());
+    IAST system = isStatic() ? F.CEmptyList : system(symbols, tag, (reaction, changes) -> List.of());
     Solution solution = solve(system, symbols, tag, F.CEmptyList);
     return solution == null ? F.NIL : data(selected(variables), solution, F.CEmptyList);
   }
@@ -1604,7 +1907,7 @@ final class Simulation {
    */
   IExpr parametric(IExpr variables) {
     List<ISymbol> symbols = new ArrayList<>();
-    IASTAppendable system = system(symbols, F.NIL, r -> List.of());
+    IASTAppendable system = system(symbols, F.NIL, (reaction, changes) -> List.of());
     Map<ISymbol, IExpr> functions = new HashMap<>();
     symbols.forEach(s -> functions.put(s, s));
     IExpr target = variables.isList()

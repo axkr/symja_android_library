@@ -34,6 +34,9 @@ final class Procedure {
   /** The largest size of the expression of a value. */
   private static final int MAX_SIZE = 50_000;
 
+  /** The function which ends a simulation with a message. The other ones only show something. */
+  private static final String ERROR = "Modelica.Utilities.Streams.error";
+
   private enum End {
     NORMAL, BREAK, RETURN
   }
@@ -100,6 +103,11 @@ final class Procedure {
     }
 
     @Override
+    public IExpr decided(IExpr condition) {
+      return outer.decided(condition);
+    }
+
+    @Override
     public Boolean decide(IExpr condition) {
       return outer.decide(condition);
     }
@@ -107,6 +115,16 @@ final class Procedure {
     @Override
     public List<IExpr> call(String function, List<IExpr> arguments, Map<String, IExpr> named) {
       return outer.call(function, arguments, named);
+    }
+
+    @Override
+    public IExpr initial() {
+      return outer.initial();
+    }
+
+    @Override
+    public int cardinality(String connector) {
+      return outer.cardinality(connector);
     }
 
     @Override
@@ -249,6 +267,13 @@ final class Procedure {
           FlatModel.check(statement.value(), time, names);
           yield End.NORMAL;
         }
+        case CALL -> {
+          if (statement.value().startsWith(ERROR) && !names.isInBranch()) {
+            throw unsupported("it ends with an error: "
+                + statement.value().substring(ERROR.length()));
+          }
+          yield End.NORMAL;
+        }
         case WHEN -> throw unsupported("a when statement is only possible outside of other ones");
       };
       if (end != End.NORMAL) {
@@ -331,7 +356,8 @@ final class Procedure {
       return run(branch.statements());
     }
     List<StatementBranch> others = branches.subList(1, branches.size());
-    IExpr condition = evaluate(branch.header());
+    // the results of all the branches would soon be too large
+    IExpr condition = outer.decided(evaluate(branch.header()));
     if (condition.isTrue()) {
       return run(branch.statements());
     }

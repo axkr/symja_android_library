@@ -1,7 +1,10 @@
 package org.matheclipse.model;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -13,6 +16,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
@@ -23,6 +27,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.visit.VisitorReplaceAll;
+import org.matheclipse.model.ModelicaParser.Redeclaration;
 import org.matheclipse.model.SystemModel.Algorithm;
 import org.matheclipse.model.SystemModel.Block;
 import org.matheclipse.model.SystemModel.Branch;
@@ -34,6 +39,7 @@ import org.matheclipse.model.SystemModel.Extension;
 import org.matheclipse.model.SystemModel.Part;
 import org.matheclipse.model.SystemModel.Statement;
 import org.matheclipse.model.SystemModel.StatementBranch;
+import org.matheclipse.model.SystemModel.Variation;
 
 /**
  * All variables, parameters and equations of a model and of its components, as expressions.
@@ -74,6 +80,29 @@ final class FlatModel {
   /** The head of a value which each element of an array has. */
   private static final ISymbol EACH = F.Dummy("each");
 
+  /** The condition of an event which happens at the start. */
+  static final ISymbol INITIAL = F.Dummy("initial");
+
+  /**
+   * The head of the condition of an event which sets a variable as an equation of it says. The opposite
+   * event has the opposite condition, so nothing happens where a comparison is just an equality.
+   */
+  static final ISymbol LATCH = F.Dummy("latch");
+
+  /** The head of a value of a modifier which isn't read yet, with its number. */
+  private static final ISymbol DEFERRED = F.Dummy("deferred");
+
+  /** The head of the value of a modifier which replaces an element or a class, with its number. */
+  private static final ISymbol REDECLARE = F.Dummy("redeclare");
+
+  /** The predefined enumerations, and the ones which tables use when the library isn't loaded. */
+  private static final Map<String, List<String>> ENUMERATIONS =
+      Map.of("StateSelect", List.of("never", "avoid", "default", "prefer", "always"),
+          "AssertionLevel", List.of("warning", "error"), "Modelica.Blocks.Types.Smoothness",
+          List.of("LinearSegments", "ContinuousDerivative", "ConstantSegments"),
+          "Modelica.Blocks.Types.Extrapolation",
+          List.of("HoldLastPoint", "LastTwoPoints", "Periodic", "NoExtrapolation"));
+
   /** The head of the condition <code>sample(start, interval)</code>. */
   static final ISymbol SAMPLE = F.Dummy("sample");
 
@@ -87,6 +116,8 @@ final class FlatModel {
     final boolean isOutput;
     /** Whether the values of connected variables add up to zero. */
     boolean isFlow = false;
+    /** Whether the variable has its initial value at any time. */
+    boolean isHeld = false;
     /** The start value, <code>null</code> without one. */
     IExpr start;
     /** Whether the start value holds, or is only a guess. */
@@ -158,9 +189,18 @@ final class FlatModel {
   record Relation(IExpr lhs, IExpr rhs) {
   }
 
-  /** One branch of a <code>when</code> equation. */
+  /**
+   * One branch of a <code>when</code> equation.
+   *
+   * @param isLatch whether the event comes from an equation outside of <code>when</code>: it uses the
+   *        values which the <code>when</code> equations set at the same time
+   */
   record Reaction(IExpr condition, List<Relation> assignments, List<Relation> reinits,
-      boolean isTerminated) {
+      boolean isTerminated, boolean isLatch) {
+    Reaction(IExpr condition, List<Relation> assignments, List<Relation> reinits,
+        boolean isTerminated) {
+      this(condition, assignments, reinits, isTerminated, false);
+    }
   }
 
   final String name;
@@ -179,6 +219,9 @@ final class FlatModel {
 
   /** The values of parameters which count in place of the ones in the model. */
   private final Map<IExpr, IExpr> given;
+
+  /** The symbols or names of the parameters which stay symbols, as far as possible. */
+  private final List<IExpr> varied;
 
   /** The values of the constants of packages; one which is just read has the value null. */
   private final Map<String, IExpr> constants = new HashMap<>();
@@ -204,9 +247,31 @@ final class FlatModel {
   /** The full names of the elements which the <code>outer</code> ones stand for. */
   private final Map<String, String> aliases = new LinkedHashMap<>();
 
+  /** The steps which add the connections. */
+  private final List<Runnable> connecting = new ArrayList<>();
+  /** The steps which add the equations, and need the number of the connections. */
+  private final List<Runnable> equating = new ArrayList<>();
+  /** The number of connections by the full names of the connectors. */
+  private final Map<String, Integer> cardinalities = new HashMap<>();
+  private boolean isConnected = false;
+
+  /** The values of modifiers which may use elements that are declared later. */
+  private final List<Supplier<IExpr>> deferred = new ArrayList<>();
+
+  /**
+   * The value of <code>initial()</code> in the current equation: {@link #INITIAL} in the ones of an
+   * event.
+   */
+  private IExpr initial = S.False;
+
+  /** The declarations which modifiers give, and the names which are known there. */
+  private final List<Replacement> replacements = new ArrayList<>();
+
   private final Map<IExpr, Variable> byValue = new HashMap<>();
   private final Map<IExpr, Parameter> bySymbol = new HashMap<>();
   private int calls = 0;
+  /** Whether a component uses another class for a name than the one which is declared. */
+  private boolean hasReplacedClasses = false;
 
   /** The number of the branches around the current expression whose condition isn't known. */
   private int branches = 0;
@@ -248,23 +313,220 @@ final class FlatModel {
    */
   FlatModel(SystemModel model, SystemModelRegistry registry, Map<IExpr, IExpr> given,
       EvalEngine engine) {
+    this(model, registry, given, List.of(), engine);
+  }
+
+  /**
+   * @param varied the symbols or names of the parameters which should stay symbols in the equations
+   */
+  FlatModel(SystemModel model, SystemModelRegistry registry, Map<IExpr, IExpr> given,
+      List<IExpr> varied, EvalEngine engine) {
     this.name = model.name();
     this.experiment = model.experiment();
     this.registry = registry;
     this.given = given;
+    this.varied = varied;
     this.engine = engine;
-    add(model, "", new HashMap<>(), 0);
+    add(new Type(model, Map.of(), null, null), "", new HashMap<>(), 0);
+    connecting.forEach(Runnable::run);
+    isConnected = true;
+    equating.forEach(Runnable::run);
     // reading a value may find another array of a constant
     parameters.values().forEach(Parameter::value);
     balanceFlows();
     determined.forEach(input -> variables.get(input).isInput = false);
     determineInputs();
-    for (Relation equation : equations) {
-      if (!equation.lhs().isFree(PRE) || !equation.rhs().isFree(PRE)) {
-        throw unsupported("pre, edge and change are only possible in the events of " + name
-            + ", not in its other equations");
+    sampleVariables();
+    discreteEquations();
+  }
+
+  /**
+   * Use the condition <code>sample(...)</code> in place of a Boolean variable that has it as its value.
+   * The variable is only true at single times.
+   */
+  private void sampleVariables() {
+    for (int i = 0; i < equations.size(); i++) {
+      Relation equation = equations.get(i);
+      Variable variable = byValue.get(equation.lhs());
+      if (variable == null || !variable.isBoolean() || equation.rhs().isFree(SAMPLE)
+          || !equation.rhs().isAST(S.Boole, 2) || !equation.rhs().isFree(variable.symbol)) {
+        continue;
+      }
+      equations.set(i, new Relation(equation.lhs(), F.C0));
+      IExpr isTrue = F.Greater(equation.lhs(), F.C1D2);
+      UnaryOperator<IExpr> definition = x -> F.subst(F.subst(x, isTrue, equation.rhs().first()),
+          equation.lhs(), equation.rhs());
+      equations.replaceAll(e -> e.lhs().equals(equation.lhs()) ? e
+          : new Relation(definition.apply(e.lhs()), definition.apply(e.rhs())));
+      reactions.forEach(branches -> branches.replaceAll(r -> Simulation.map(r, definition)));
+      // another variable may have got this value
+      i = -1;
+    }
+  }
+
+  /**
+   * Use the equations of Integer and Boolean variables which contain values before an event. Between
+   * two events, and when nothing changes any more after an event, <code>pre(x)</code> is
+   * <code>x</code>. So <code>b = c or pre(b) and d</code> sets <code>b</code> whenever the right side,
+   * with the current value of <code>b</code>, gets another value.
+   */
+  private void discreteEquations() {
+    lastValues();
+    Map<Relation, Variable> loops = loops();
+    for (Relation equation : List.copyOf(equations)) {
+      Variable latched = loops.get(equation);
+      if (latched == null && equation.lhs().isFree(PRE) && equation.rhs().isFree(PRE)) {
+        continue;
+      }
+      for (IExpr side : List.of(equation.lhs(), equation.rhs())) {
+        if (!side.isFree(x -> x.isAST() && instant(x) != null, false)) {
+          throw unsupported("edge and change are only possible in the events of " + name
+              + ", not in its other equations");
+        }
+      }
+      equations.remove(equation);
+      if (latched != null) {
+        latch(latched, equation.lhs().equals(valueOf(latched)) ? equation.rhs() : equation.lhs());
+        continue;
+      }
+      IExpr lhs = withoutPre(equation.lhs());
+      IExpr rhs = withoutPre(equation.rhs());
+      boolean isSwapped = !byValue.containsKey(lhs);
+      Variable variable = byValue.get(isSwapped ? rhs : lhs);
+      IExpr value = isSwapped ? lhs : rhs;
+      if (variable == null || value.isFree(variable.symbol)) {
+        equations.add(new Relation(lhs, rhs));
+      } else if (variable.isInteger()) {
+        latch(variable, isSwapped ? equation.lhs() : equation.rhs());
+      } else {
+        throw unsupported("an equation of " + name + " keeps the last value of "
+            + variable.name + ", which isn't an Integer or Boolean");
       }
     }
+  }
+
+  /**
+   * The equations of the Integer and Boolean variables <code>x</code> whose value <code>pre(x)</code>
+   * they depend on through other equations, with the variable each one determines. Without
+   * <code>pre</code> such a loop would have to hold at one time.
+   */
+  private Map<Relation, Variable> loops() {
+    // connected variables are equal
+    Map<IExpr, IExpr> same = new HashMap<>();
+    UnaryOperator<IExpr> root = x -> {
+      IExpr result = x;
+      while (same.containsKey(result)) {
+        result = same.get(result);
+      }
+      return result;
+    };
+    Map<Relation, Variable> determined = new LinkedHashMap<>();
+    // the equations with a variable alone on one side
+    Map<IExpr, Set<Relation>> alone = new HashMap<>();
+    for (Relation equation : equations) {
+      Variable lhs = byValue.get(equation.lhs());
+      Variable rhs = byValue.get(equation.rhs());
+      for (IExpr side : List.of(equation.lhs(), equation.rhs())) {
+        alone.computeIfAbsent(side, x -> new HashSet<>()).add(equation);
+      }
+      if (lhs != null && rhs != null) {
+        IExpr a = root.apply(equation.lhs());
+        IExpr b = root.apply(equation.rhs());
+        if (!a.equals(b)) {
+          same.put(a, b);
+        }
+      } else if (lhs != null && lhs.isInteger() || lhs == null && rhs != null && rhs.isInteger()) {
+        determined.put(equation, lhs != null ? lhs : rhs);
+      }
+    }
+    reactions.forEach(branches -> branches.forEach(branch -> branch.assignments().forEach(
+        a -> alone.computeIfAbsent(a.lhs(), x -> new HashSet<>()).add(a))));
+    // 2*y = k determines y if no other equation does
+    determined.entrySet().removeIf(entry -> {
+      Relation equation = entry.getKey();
+      IExpr value = valueOf(entry.getValue());
+      IExpr other = equation.lhs().equals(value) ? equation.rhs() : equation.lhs();
+      return alone.get(value).size() > 1 && (!other.isFree(S.Derivative, true)
+          || used(other).stream().anyMatch(x -> !x.equals(value) && !byValue.get(x).isInput
+              && alone.getOrDefault(x, Set.of()).stream().allMatch(e -> e == equation)));
+    });
+    Map<IExpr, Set<IExpr>> needs = new HashMap<>();
+    Set<IExpr> last = new HashSet<>();
+    determined.forEach((equation, variable) -> {
+      IExpr value = valueOf(variable);
+      IExpr other = equation.lhs().equals(value) ? equation.rhs() : equation.lhs();
+      Set<IExpr> used = needs.computeIfAbsent(root.apply(value), x -> new HashSet<>());
+      used(withoutPre(other)).forEach(x -> used.add(root.apply(x)));
+      F.subst(other, x -> {
+        if (x.isAST(PRE, 2)) {
+          used(x.first()).forEach(y -> last.add(root.apply(y)));
+        }
+        return F.NIL;
+      });
+    });
+    determined.entrySet().removeIf(entry -> {
+      IExpr start = root.apply(valueOf(entry.getValue()));
+      Set<IExpr> reached = new HashSet<>();
+      Deque<IExpr> open = new ArrayDeque<>(needs.get(start));
+      while (!open.isEmpty()) {
+        IExpr next = open.pop();
+        if (reached.add(next)) {
+          open.addAll(needs.getOrDefault(next, Set.of()));
+        }
+      }
+      return !last.contains(start) || !reached.contains(start);
+    });
+    return determined;
+  }
+
+  /** The variables <code>x(t)</code> in an expression which aren't in <code>pre(...)</code>. */
+  private Set<IExpr> used(IExpr expr) {
+    Set<IExpr> used = new LinkedHashSet<>();
+    F.subst(expr, x -> {
+      if (byValue.containsKey(x)) {
+        used.add(x);
+      }
+      // the inside of pre isn't looked at
+      return x.isAST(PRE, 2) ? x : F.NIL;
+    });
+    return used;
+  }
+
+  /** Use <code>pre(y)</code> in the other equations in place of <code>x = pre(y)</code>. */
+  private void lastValues() {
+    for (int i = 0; i < equations.size(); i++) {
+      Relation equation = equations.get(i);
+      if (byValue.containsKey(equation.lhs()) && equation.rhs().isAST(PRE, 2)
+          && !equation.rhs().first().equals(equation.lhs())) {
+        equations.replaceAll(e -> e == equation ? e
+            : new Relation(F.subst(e.lhs(), equation.lhs(), equation.rhs()),
+                F.subst(e.rhs(), equation.lhs(), equation.rhs())));
+      }
+    }
+  }
+
+  static IExpr withoutPre(IExpr expr) {
+    return F.subst(expr, x -> x.isAST(PRE, 2) ? withoutPre(x.first()) : F.NIL);
+  }
+
+  /** The events which set a variable to the value of an expression that contains it. */
+  private void latch(Variable variable, IExpr valueWithPre) {
+    IExpr value = withoutPre(valueWithPre);
+    IExpr current = valueOf(variable);
+    // the variable itself is always its last value
+    initialEquations.add(new Relation(F.unaryAST1(START, current),
+        F.subst(valueWithPre, x -> x.isAST(PRE, 2) ? x
+            : x.equals(current) ? F.unaryAST1(PRE, current) : F.NIL)));
+    if (!variable.isBoolean()) {
+      addChanges(variable, value, List.of(), null, name);
+      return;
+    }
+    IExpr condition = value.isAST(S.Boole, 2) ? value.first() : F.Greater(value, F.C1D2);
+    IExpr isTrue = lastOf(variable);
+    reactions.add(List.of(new Reaction(F.unaryAST1(LATCH, F.And(condition, F.Not(isTrue))),
+        List.of(new Relation(current, F.C1)), List.of(), false, true)));
+    reactions.add(List.of(new Reaction(F.unaryAST1(LATCH, F.And(F.Not(condition), isTrue)),
+        List.of(new Relation(current, F.C0)), List.of(), false, true)));
   }
 
   /**
@@ -276,7 +538,7 @@ final class FlatModel {
     reactions.forEach(branches -> branches
         .forEach(branch -> branch.assignments().forEach(a -> discrete.add(a.lhs()))));
     long unknowns = variables.values().stream()
-        .filter(v -> !v.isInput && !discrete.contains(valueOf(v))).count();
+        .filter(v -> !v.isInput && !v.isHeld && !discrete.contains(valueOf(v))).count();
     long excess = equations.size() - unknowns;
     for (String input : mentioned) {
       if (excess > 0 && variables.get(input).isInput) {
@@ -325,6 +587,56 @@ final class FlatModel {
     }
   }
 
+  /** The new declaration of an element or class. */
+  private record Replacement(Redeclaration element, ModelNames scope) {
+  }
+
+  /** The classes and elements of a component, which all the models it extends share. */
+  private static final class Instance {
+    /** The replaced classes by their names. */
+    final Map<String, Type> types = new HashMap<>();
+    /** The full names of the class of the component and the ones which it extends. */
+    final Set<String> classes = new HashSet<>();
+    final Map<String, Declaration> elements = new HashMap<>();
+    /** The names of the models which are extended. */
+    final Set<String> bases = new HashSet<>();
+  }
+
+  /** A class with what the place where it was found says about the names in it. */
+  private static final class Type {
+    final SystemModel model;
+    /** The values which the modifiers in its definition set. */
+    final Map<String, IExpr> values;
+    /** The package through which it was reached, if this one changes something inherited. */
+    final Type around;
+    /** The component in which the name was looked up, or <code>null</code>. */
+    final Scope outer;
+    /** The values of the constants with these modifiers. */
+    final Map<String, IExpr> constants = new HashMap<>();
+    /** The classes in it. */
+    final Map<String, Type> members = new HashMap<>();
+
+    Type(SystemModel model, Map<String, IExpr> values, Type around, Scope outer) {
+      this.model = model;
+      this.values = values;
+      this.around = around;
+      this.outer = outer;
+    }
+
+    /** The same class with other values or in another version. */
+    Type with(SystemModel newModel, Map<String, IExpr> newValues) {
+      return new Type(newModel, newValues, around, outer);
+    }
+
+    SystemModel model() {
+      return model;
+    }
+
+    Map<String, IExpr> values() {
+      return values;
+    }
+  }
+
   /** A component, and the model in which it is declared. */
   private record LayerPart(Layer layer, Declaration component) {
   }
@@ -338,25 +650,29 @@ final class FlatModel {
    * @param modifiers the values which the enclosing models set, by the names in this model; the
    *        ones which are used are removed
    */
-  private void add(SystemModel model, String prefix, Map<String, IExpr> modifiers, int depth) {
+  private void add(Type model, String prefix, Map<String, IExpr> modifiers, int depth) {
     List<Layer> layers = new ArrayList<>();
-    addLayers(layers, model, prefix, modifiers, Set.of(), null, depth);
+    addLayers(layers, model, prefix, modifiers, Set.of(), null, depth, new Instance());
     records(layers);
     for (Layer layer : layers) {
       layer.variables = layer.model.variables().stream()
           .filter(variable -> exists(variable, layer.scope, layer.modifiers)).toList();
       layer.variables.forEach(variable -> declare(variable, layer.scope));
     }
+    List<Runnable> starts = new ArrayList<>();
     for (Layer layer : layers) {
       for (Declaration variable : layer.variables) {
-        IExpr binding = take(layer.modifiers, variable.baseName());
+        String id = variable.baseName();
+        IExpr binding = layer.modifiers.remove(id);
         if (binding != null && variable.isFinal()) {
           throw unsupported("the value of " + prefix + variable.name() + " can't be changed");
         }
         if (binding != null) {
-          layer.bindings.put(variable.baseName(), binding);
+          layer.bindings.put(id, binding);
         }
-        start(variable, layer.scope, layer.modifiers);
+        IExpr start = layer.modifiers.remove(id + ".start");
+        IExpr fixed = layer.modifiers.remove(id + ".fixed");
+        starts.add(() -> start(variable, layer.scope, unwrapped(start), unwrapped(fixed)));
       }
     }
     List<LayerPart> parts = new ArrayList<>();
@@ -368,7 +684,20 @@ final class FlatModel {
       addPart(part.layer(), part.component());
     }
     layers.forEach(FlatModel::checkModifiers);
-    layers.forEach(this::addEquations);
+    postpone(connecting, () -> layers.forEach(this::addConnections));
+    postpone(equating, () -> {
+      starts.forEach(Runnable::run);
+      layers.forEach(this::addEquations);
+    });
+  }
+
+  /** Do something with the current <code>inner</code> elements when all elements are known. */
+  private void postpone(List<Runnable> steps, Runnable step) {
+    Map<String, String> known = inner;
+    steps.add(() -> {
+      inner = known;
+      step.run();
+    });
   }
 
   /**
@@ -376,19 +705,28 @@ final class FlatModel {
    *
    * @param layers gets these models, the ones which are extended first
    */
-  private void addLayers(List<Layer> layers, SystemModel declared, String prefix,
-      Map<String, IExpr> modifiers, Set<String> changed, Layer derived, int depth) {
+  private void addLayers(List<Layer> layers, Type type, String prefix,
+      Map<String, IExpr> modifiers, Set<String> changed, Layer derived, int depth,
+      Instance instance) {
+    SystemModel original = type.model();
     engine.checkTimeLimit();
     if (depth > MAX_DEPTH) {
       throw unsupported("the components of " + name + " are nested too deeply");
     }
-    // the variables whose type is a loaded one belong to the other variables
-    SystemModel model = registry.withVariables(declared);
-    if (!model.isParsed()) {
-      throw unsupported("the source code of " + model.name()
+    if (!original.isParsed()) {
+      throw unsupported("the source code of " + original.name()
           + " has elements which can't be simulated");
     }
-    Scope scope = new Scope(prefix, model, Map.of());
+    // the variables whose type is a loaded one belong to the other variables
+    instance.classes.add(original.name());
+    Scope outer = new Scope(prefix, original, Map.of(), instance, type);
+    replaceClasses(outer, modifiers);
+    List<Declaration> redeclared = new ArrayList<>();
+    SystemModel model = withoutKnown(
+        registry.withVariables(replaceElements(original, outer, modifiers, redeclared)), modifiers,
+        instance);
+    model = withOpenParameters(model, modifiers);
+    Scope scope = new Scope(prefix, model, Map.of(), instance, type);
     Layer layer = new Layer(model, scope, modifiers, changed, derived, depth);
     // the modifiers of the inherited elements may use the parameters
     for (Declaration parameter : model.parameters()) {
@@ -400,15 +738,200 @@ final class FlatModel {
       }
     }
     for (Extension extension : model.extendsModels()) {
-      SystemModel base =
-          find(extension.model(), model, "the model " + extension.model() + " isn't loaded");
-      Map<String, IExpr> values = values(extension.modifiers(), scope);
+      Type base = scope.type(extension.model());
+      if (base == null) {
+        throw unsupported("the model " + extension.model() + " isn't loaded");
+      }
+      if (!instance.bases.add(base.model().name())) {
+        // the elements of a model which is extended twice are the same ones
+        continue;
+      }
+      Map<String, IExpr> values = new HashMap<>(base.values());
+      values.putAll(deferredValues(extension.modifiers(), scope));
+      for (Declaration element : redeclared) {
+        if (declares(base.model(), element.baseName())) {
+          values.put(SystemModel.REDECLARE + element.baseName(),
+              replacement(new Redeclaration("", element), scope));
+        }
+      }
       Set<String> own = Set.copyOf(values.keySet());
       // the values of an outer model win
       values.putAll(modifiers);
-      addLayers(layers, base, prefix, values, own, layer, depth + 1);
+      addLayers(layers, base, prefix, values, own, layer, depth + 1, instance);
     }
     layers.add(layer);
+  }
+
+  /**
+   * The model with the parameters whose attribute <code>fixed</code> is false among the variables: the
+   * initial equations determine them.
+   */
+  private SystemModel withOpenParameters(SystemModel model, Map<String, IExpr> modifiers) {
+    SystemModel.Parts parts = new SystemModel.Parts(model);
+    boolean isChanged = parts.parameters.removeIf(parameter -> {
+      IExpr fixed = modifiers.get(parameter.baseName() + ".fixed");
+      boolean isOpen = fixed == null ? "false".equals(parameter.modifiers().get("fixed"))
+          : ifKnown(fixed).isFalse();
+      if (isOpen) {
+        modifiers.remove(parameter.baseName() + ".fixed");
+        parts.variables.add(parameter);
+      }
+      return isOpen;
+    });
+    return isChanged ? parts.build() : model;
+  }
+
+  /** The model without the elements which another base of the same component has declared, too. */
+  private static SystemModel withoutKnown(SystemModel model, Map<String, IExpr> modifiers,
+      Instance instance) {
+    SystemModel.Parts parts = new SystemModel.Parts(model);
+    boolean isChanged = false;
+    for (List<Declaration> elements : List.of(parts.parameters, parts.variables,
+        parts.components)) {
+      isChanged |= elements.removeIf(element -> {
+        String id = element.baseName();
+        Declaration known = instance.elements.putIfAbsent(id, element);
+        boolean isSame = known != null && known.type().equals(element.type())
+            && known.name().equals(element.name()) && known.prefix().equals(element.prefix());
+        if (isSame) {
+          modifiers.keySet().removeIf(key -> key.equals(id) || key.startsWith(id + "."));
+        }
+        return isSame;
+      });
+    }
+    return isChanged ? parts.build() : model;
+  }
+
+  /** Whether a model has an element, which it may have inherited. */
+  private boolean declares(SystemModel model, String id) {
+    return registry.withBases(model).stream()
+        .flatMap(
+            base -> Stream.of(base.parameters(), base.variables(), base.components()))
+        .flatMap(List::stream).anyMatch(d -> d.baseName().equals(id));
+  }
+
+  private IExpr replacement(Redeclaration element, ModelNames scope) {
+    replacements.add(new Replacement(element, scope));
+    return F.unaryAST1(REDECLARE, F.ZZ(replacements.size() - 1));
+  }
+
+  private Replacement replacement(IExpr value) {
+    return replacements.get(value.first().toIntDefault());
+  }
+
+  /** Use the classes which the modifiers give in the place of the ones of a model. */
+  private void replaceClasses(Scope scope, Map<String, IExpr> modifiers) {
+    SystemModel model = scope.model;
+    Map<String, Type> types = scope.instance.types;
+    for (String key : List.copyOf(modifiers.keySet())) {
+      if (!key.startsWith(SystemModel.REDECLARE)) {
+        continue;
+      }
+      Replacement replacement = replacement(modifiers.get(key));
+      String id = key.substring(SystemModel.REDECLARE.length());
+      SystemModel old = replacement.element().kind().isEmpty() ? null : registry.member(model, id);
+      if (old != null) {
+        modifiers.remove(key);
+        types.putIfAbsent(id, newType(replacement, old, scope));
+        hasReplacedClasses = true;
+      }
+    }
+    // a class which this model redeclares may be replaced again
+    for (SystemModel type : model.classes()) {
+      if (type.variation().isRedeclared()) {
+        String id = type.name().substring(model.name().length() + 1);
+        types.putIfAbsent(id, new Type(type, Map.of(), scope.self.around, scope));
+        hasReplacedClasses = true;
+      }
+    }
+  }
+
+  /**
+   * The class which a modifier gives in the place of another one.
+   *
+   * @param scope the names which are known where the old class is declared
+   */
+  private Type newType(Replacement replacement, SystemModel old, ModelNames scope) {
+    checkReplaceable(old.variation(), old.name());
+    Declaration element = replacement.element().declaration();
+    Type type = replacement.scope().type(element.type());
+    if (type == null) {
+      throw unsupported("the model " + element.type() + " isn't loaded");
+    }
+    Map<String, IExpr> values = new HashMap<>(type.values());
+    if (old.variation().constraint() != null) {
+      values.putAll(deferredValues(
+          ModelicaParser.parseConstraint(old.variation().constraint()).modifiers(), scope));
+    }
+    values.putAll(deferredValues(element.modifiers(), replacement.scope()));
+    return type.with(type.model(), values);
+  }
+
+  private static void checkReplaceable(Variation variation, String fullName) {
+    if (!variation.isReplaceable()) {
+      throw unsupported(fullName + " isn't replaceable");
+    }
+  }
+
+  /**
+   * A model with the declarations which the modifiers give in the place of its own ones.
+   *
+   * @param redeclared gets the elements which replace inherited ones; they aren't in the result
+   */
+  private SystemModel replaceElements(SystemModel model, Scope scope,
+      Map<String, IExpr> modifiers, List<Declaration> redeclared) {
+    SystemModel.Parts parts = new SystemModel.Parts(model);
+    boolean isChanged = false;
+    for (List<Declaration> elements : List.of(parts.parameters, parts.variables,
+        parts.components)) {
+      for (int i = elements.size() - 1; i >= 0; i--) {
+        Declaration element = elements.get(i);
+        IExpr value = modifiers.remove(SystemModel.REDECLARE + element.baseName());
+        if (value != null) {
+          checkReplaceable(element.variation(), scope.prefix + element.baseName());
+          element = replaced(element, replacement(value), scope, modifiers);
+          elements.set(i, element);
+          isChanged = true;
+        }
+        if (element.variation().isRedeclared()) {
+          redeclared.add(0, elements.remove(i));
+          isChanged = true;
+        }
+      }
+    }
+    return isChanged ? parts.build() : model;
+  }
+
+  /** The new declaration of an element. The values of its modifiers are added to the other ones. */
+  private Declaration replaced(Declaration old, Replacement replacement, Scope scope,
+      Map<String, IExpr> modifiers) {
+    Declaration element = replacement.element().declaration();
+    String id = old.baseName();
+    ModelNames outer = replacement.scope();
+    String typeName = element.type();
+    if (!SystemModel.isVariableType(typeName) && !TableSignal.isTable(typeName)) {
+      Type type = outer.type(typeName);
+      if (type == null) {
+        throw unsupported("the component " + scope.prefix + id + " is a " + typeName
+            + ", which isn't a loaded model");
+      }
+      typeName = type.model().name();
+      type.values().forEach((key, x) -> modifiers.putIfAbsent(id + "." + key, x));
+    }
+    deferredValues(element.modifiers(), outer)
+        .forEach((key, x) -> modifiers.putIfAbsent(id + "." + key, x));
+    if (element.value() != null) {
+      modifiers.putIfAbsent(id, defer(() -> expression(element.value(), outer)));
+    }
+    String size = old.size();
+    if (element.size() != null) {
+      size = Arrays.stream(ModelicaParser.parseSize(element.size(), time, outer))
+          .mapToObj(n -> n < 0 ? ":" : Integer.toString(n)).collect(Collectors.joining(", "));
+    }
+    String constraint = old.variation().constraint();
+    return old.withType(element.prefix().isEmpty() ? old.prefix() : element.prefix(), typeName,
+        size == null ? id : id + "[" + size + "]", constraint == null ? old.modifiers()
+            : ModelicaParser.parseConstraint(constraint).modifiers());
   }
 
   /** Add the records of parameters, and bring the parameters into the order of the models. */
@@ -449,11 +972,30 @@ final class FlatModel {
     }
   }
 
+  private void addConnections(Layer layer) {
+    layer.model.connections().forEach(connection -> connect(connection, layer.scope));
+    for (Block block : layer.model.blocks()) {
+      if (SystemModelProperties.hasConnections(block)) {
+        block(block, layer.scope);
+      }
+    }
+  }
+
+  private void block(Block block, Scope scope) {
+    references.clear();
+    initial = F.booleSymbol(block.isInitial());
+    block(block, scope, block.isInitial() ? initialEquations : equations);
+    if (!block.isInitial()) {
+      mention(scope);
+    }
+    initial = S.False;
+  }
+
   private void addEquations(Layer layer) {
     SystemModel model = layer.model;
     Scope scope = layer.scope;
     for (Declaration variable : layer.variables) {
-      IExpr binding = layer.bindings.get(variable.baseName());
+      IExpr binding = unwrapped(layer.bindings.get(variable.baseName()));
       if (binding != null) {
         IExpr value = scope.valueOf(variable.baseName());
         for (Variable element : elements(scope.prefix + variable.baseName())) {
@@ -466,29 +1008,35 @@ final class FlatModel {
       }
     }
     model.equations().forEach(equation -> equation(equation, scope));
-    model.connections().forEach(connection -> connect(connection, scope));
+    initial = S.True;
     for (Equation equation : model.initialEquations()) {
       equation(equation, scope, initialEquations);
     }
     for (Block block : model.blocks()) {
-      references.clear();
-      block(block, scope, block.isInitial() ? initialEquations : equations);
-      if (!block.isInitial()) {
-        mention(scope);
+      if (!SystemModelProperties.hasConnections(block)) {
+        block(block, scope);
       }
     }
-    for (Event event : model.events()) {
-      List<Reaction> branches = new ArrayList<>();
-      for (Branch branch : event.branches()) {
-        branches.add(new Reaction(triggers(expression(branch.condition(), scope)),
-            relations(branch.assignments(), scope), relations(branch.reinits(), scope),
-            branch.terminate() != null));
-      }
-      reactions.add(branches);
-    }
+    model.events().forEach(event -> event(event, scope));
     for (Algorithm algorithm : model.algorithms()) {
+      initial = F.booleSymbol(algorithm.isInitial());
       algorithm(algorithm, scope);
     }
+    initial = S.False;
+  }
+
+  private void event(Event event, Scope scope) {
+    IExpr outer = initial;
+    initial = INITIAL;
+    List<Reaction> branches = new ArrayList<>();
+    for (Branch branch : event.branches()) {
+      List<Relation> assignments = relations(branch.assignments(), scope);
+      branch.blocks().forEach(block -> block(block, scope, assignments));
+      branches.add(new Reaction(triggers(expression(branch.condition(), scope)), assignments,
+          relations(branch.reinits(), scope), branch.terminate() != null));
+    }
+    reactions.add(branches);
+    initial = outer;
   }
 
   // --------------------------------------------------------------------------------- elements
@@ -536,18 +1084,30 @@ final class FlatModel {
     return condition.isTrue();
   }
 
-  /** Remove the value of a modifier and return it. */
-  private static IExpr take(Map<String, IExpr> modifiers, String key) {
-    IExpr value = modifiers.remove(key);
+  /** The value of a modifier, or the one which it gives to each element of an array. */
+  private IExpr unwrapped(IExpr modifier) {
+    IExpr value = resolved(modifier);
     return value != null && value.isAST(EACH, 2) ? value.first() : value;
+  }
+
+  private IExpr defer(Supplier<IExpr> value) {
+    deferred.add(value);
+    return F.unaryAST1(DEFERRED, F.ZZ(deferred.size() - 1));
+  }
+
+  /** The value of a modifier, for which all elements of the models around it are declared now. */
+  private IExpr resolved(IExpr value) {
+    return value != null && value.isAST(DEFERRED, 2)
+        ? resolved(deferred.get(value.first().toIntDefault()).get())
+        : value;
   }
 
   private void declareParameter(Declaration parameter, Scope scope,
       Map<String, IExpr> modifiers) {
     String id = parameter.baseName();
     String fullName = scope.prefix + id;
-    IExpr value = take(modifiers, id);
-    IExpr start = take(modifiers, id + ".start");
+    IExpr value = modifiers.remove(id);
+    IExpr start = modifiers.remove(id + ".start");
     if (value != null && parameter.isFinal()) {
       throw unsupported("the value of " + fullName + " can't be changed");
     }
@@ -555,10 +1115,11 @@ final class FlatModel {
     IExpr modifier = parameter.value() == null && value == null ? start : value;
     String text = parameter.value() != null ? parameter.value()
         : parameter.modifiers().get("start");
-    Supplier<IExpr> definition =
-        text == null ? null : () -> outsideOfBranches(() -> expression(text, scope));
+    Supplier<IExpr> definition = modifier != null
+        ? () -> outsideOfBranches(() -> unwrapped(modifier))
+        : text == null ? null : () -> outsideOfBranches(() -> expression(text, scope));
     if (parameter.size() == null) {
-      add(new Parameter(fullName, parameter.isConstant(), modifier, definition));
+      add(new Parameter(fullName, parameter.isConstant(), null, definition));
       return;
     }
     if (parameters.containsKey(fullName) || !components.add(fullName)) {
@@ -566,8 +1127,7 @@ final class FlatModel {
     }
     openArrays.put(fullName, () -> {
       IExpr changed = parameter.isConstant() ? null : givenArray(fullName);
-      IExpr values = changed != null ? changed
-          : modifier != null ? modifier : definition == null ? null : definition.get();
+      IExpr values = changed != null ? changed : definition == null ? null : definition.get();
       int[] dimensions = ModelicaParser.parseSize(parameter.size(), time, scope);
       int[] given = values == null ? null : ModelicaArrays.dimensions(values);
       for (int i = 0; i < dimensions.length; i++) {
@@ -657,7 +1217,7 @@ final class FlatModel {
     for (int dimension : dimensions) {
       subscripts.add(ModelicaArrays.numbers(dimension));
     }
-    return ModelicaArrays.elementNames(F.stringx(id), subscripts);
+    return ModelicaArrays.elementNames(F.stringx(id), subscripts, dimensions);
   }
 
   /** The name of the element which an <code>outer</code> one stands for, or the name itself. */
@@ -687,10 +1247,10 @@ final class FlatModel {
   }
 
   /** The start values of a variable or of the elements of an array. */
-  private void start(Declaration variable, Scope scope, Map<String, IExpr> modifiers) {
+  private void start(Declaration variable, Scope scope, IExpr newStart, IExpr newFixed) {
     String id = variable.baseName();
-    IExpr start = take(modifiers, id + ".start");
-    IExpr fixed = take(modifiers, id + ".fixed");
+    IExpr start = newStart;
+    IExpr fixed = newFixed;
     if (start == null && variable.modifiers().containsKey("start")) {
       start = expression(variable.modifiers().get("start"), scope);
     }
@@ -717,9 +1277,13 @@ final class FlatModel {
   }
 
   /** The values of modifiers; an attribute like the unit may have one without a Symja form. */
-  private Map<String, IExpr> values(Map<String, String> modifiers, Scope scope) {
+  private Map<String, IExpr> values(Map<String, String> modifiers, ModelNames scope) {
     Map<String, IExpr> values = new HashMap<>();
     modifiers.forEach((key, value) -> {
+      if (key.contains(SystemModel.REDECLARE)) {
+        values.put(key, replacement(ModelicaParser.parseRedeclaration(value), scope));
+        return;
+      }
       try {
         IExpr expr = expression(value, scope);
         values.put(key, value.startsWith(Declaration.EACH) ? F.unaryAST1(EACH, expr) : expr);
@@ -732,17 +1296,44 @@ final class FlatModel {
     return values;
   }
 
+  /**
+   * The values of modifiers which may use elements that are declared later, such as the inherited ones
+   * in <code>extends A(b(k = k))</code>.
+   */
+  private Map<String, IExpr> deferredValues(Map<String, String> modifiers, ModelNames scope) {
+    Map<String, IExpr> values = new HashMap<>();
+    modifiers.forEach((key, value) -> {
+      if (key.contains(SystemModel.REDECLARE)) {
+        values.putAll(values(Map.of(key, value), scope));
+      } else {
+        values.put(key, defer(() -> {
+          IExpr expr = expression(value, scope);
+          return value.startsWith(Declaration.EACH) ? F.unaryAST1(EACH, expr) : expr;
+        }));
+      }
+    });
+    return values;
+  }
+
   private static boolean isAttribute(String modifier) {
     int dot = modifier.lastIndexOf('.');
     return dot > 0 && ATTRIBUTES.contains(modifier.substring(dot + 1));
   }
 
-  private SystemModel find(String type, SystemModel enclosing, String message) {
-    SystemModel model = registry.find(type, enclosing);
-    if (model == null) {
-      throw unsupported(message);
+  /** The predefined enumerations, and the ones of the models. */
+  private IExpr enumeration(String reference, ModelNames scope) {
+    List<String> literals = ENUMERATIONS.get(reference);
+    if (literals == null && ENUMERATIONS.containsKey(SystemModel.enclosing(reference))) {
+      int literal = ENUMERATIONS.get(SystemModel.enclosing(reference))
+          .indexOf(reference.substring(reference.lastIndexOf('.') + 1));
+      return literal < 0 ? null : F.ZZ(literal + 1);
     }
-    return model;
+    if (literals == null) {
+      Type type = scope.type(reference);
+      List<Declaration> constants = type == null ? null : registry.literals(type.model());
+      return constants == null ? null : ModelicaArrays.numbers(constants.size());
+    }
+    return ModelicaArrays.numbers(literals.size());
   }
 
   /** The elements of an array of variables, or the variable itself. */
@@ -755,14 +1346,18 @@ final class FlatModel {
     if (variable.type().equals("String")) {
       throw unsupported("not a numeric variable: " + fullName);
     }
+    // a model can't leave the value of its own protected input open
+    boolean isInput = variable.isInput() && !variable.isProtected();
     if (variable.size() == null) {
-      declare(fullName, variable.type(), variable.isInput(), variable.isOutput());
+      declare(fullName, variable.type(), isInput, variable.isOutput());
     } else {
       int[] dimensions = ModelicaParser.parseSize(variable.size(), time, scope);
-      declareArray(fullName, dimensions, variable.type(), variable.isInput(),
-          variable.isOutput());
+      declareArray(fullName, dimensions, variable.type(), isInput, variable.isOutput());
     }
-    elements(fullName).forEach(element -> element.isFlow = variable.isFlow());
+    elements(fullName).forEach(element -> {
+      element.isFlow = variable.isFlow();
+      element.isHeld = variable.prefix().equals("parameter");
+    });
   }
 
   private void declareArray(String fullName, int[] dimensions, String type, boolean isInput,
@@ -797,15 +1392,26 @@ final class FlatModel {
     if (!components.add(fullName)) {
       throw unsupported("the name is declared twice: " + fullName);
     }
-    if (TableSignal.isTable(component.type())) {
+    Type typeWithValues = scope.type(component.type());
+    String table = typeWithValues == null ? component.type() : typeWithValues.model().name();
+    if (TableSignal.isTable(table)) {
       if (component.size() != null) {
         throw unsupported("an array of tables can't be simulated: " + fullName);
       }
-      table(component, scope.prefix);
+      Map<String, IExpr> settings = deferredValues(component.modifiers(), scope);
+      for (String key : List.copyOf(modifiers.keySet())) {
+        if (key.startsWith(id + ".")) {
+          settings.put(key.substring(id.length() + 1), modifiers.remove(key));
+        }
+      }
+      table(fullName, table, settings);
       return;
     }
-    SystemModel type = find(component.type(), model, "the component " + fullName + " is a "
-        + component.type() + ", which isn't a loaded model");
+    if (typeWithValues == null) {
+      throw unsupported("the component " + fullName + " is a " + component.type()
+          + ", which isn't a loaded model");
+    }
+    SystemModel type = typeWithValues.model();
     boolean isConnector = type.specialization().equals("connector");
     boolean isElement = type.isModel() && !type.isPartial() || isConnector || type.isRecord();
     if (!isElement) {
@@ -813,7 +1419,8 @@ final class FlatModel {
           + (type.isPartial() ? "partial " : "") + type.specialization()
           + ", only models and blocks can be simulated");
     }
-    Map<String, IExpr> values = values(component.modifiers(), scope);
+    Map<String, IExpr> values = new HashMap<>(typeWithValues.values());
+    values.putAll(deferredValues(component.modifiers(), scope));
     // the values of an outer model win
     for (String key : List.copyOf(modifiers.keySet())) {
       if (key.startsWith(id + ".")) {
@@ -822,7 +1429,7 @@ final class FlatModel {
     }
     IExpr value = modifiers.remove(id);
     if (value == null && component.value() != null) {
-      value = expression(component.value(), scope);
+      value = defer(() -> expression(component.value(), scope));
     }
     if (value != null && !type.isRecord()) {
       throw unsupported("the component " + fullName + " can't have a value");
@@ -832,9 +1439,11 @@ final class FlatModel {
       type = withParameters(type, component.prefix());
     }
     if (component.size() == null) {
-      instance(type, fullName, values, value, depth);
+      instance(typeWithValues.with(type, Map.of()), fullName, values, value, depth);
       return;
     }
+    values.replaceAll((key, x) -> isAttribute(key) ? x : ifKnown(x));
+    value = ifKnown(value);
     int[] dimensions = componentSize(component, fullName, values, value, scope);
     arrays.put(fullName, dimensions);
     for (String element : names(fullName, dimensions)) {
@@ -845,7 +1454,16 @@ final class FlatModel {
       }
       Map<String, IExpr> own = new HashMap<>();
       values.forEach((key, v) -> own.put(key, elementOf(v, subscripts)));
-      instance(type, element, own, value == null ? null : elementOf(value, subscripts), depth);
+      instance(typeWithValues.with(type, Map.of()), element, own, value == null ? null : elementOf(value, subscripts), depth);
+    }
+  }
+
+  /** The value of a modifier, which stays deferred if it uses an element that is declared later. */
+  private IExpr ifKnown(IExpr value) {
+    try {
+      return resolved(value);
+    } catch (ArgumentTypeException declaredLater) {
+      return value;
     }
   }
 
@@ -884,8 +1502,8 @@ final class FlatModel {
   }
 
   /** The value of a modifier for an element of an array of components. */
-  private static IExpr elementOf(IExpr value, List<IExpr> subscripts) {
-    return value.isAST(EACH, 2) ? value.first()
+  private IExpr elementOf(IExpr value, List<IExpr> subscripts) {
+    return value.isAST(DEFERRED, 2) ? defer(() -> elementOf(resolved(value), subscripts)) : value.isAST(EACH, 2) ? value.first()
         : value.isList() ? ModelicaArrays.part(value, subscripts) : value;
   }
 
@@ -906,18 +1524,26 @@ final class FlatModel {
    *
    * @param value the value of a record, <code>null</code> without one
    */
-  private void instance(SystemModel type, String fullName, Map<String, IExpr> values,
+  private void instance(Type found, String fullName, Map<String, IExpr> values,
       IExpr value, int depth) {
+    SystemModel type = found.model();
     if (type.isRecord()) {
       List<String> names = memberNames(type);
       records.put(fullName, names);
       if (value != null) {
-        IExpr list = value.isAST(EACH, 2) ? value.first() : value;
-        if (!list.isList() || list.argSize() != names.size()) {
-          throw unsupported("not a value of the record " + fullName + ": " + list);
-        }
-        for (int i = 0; i < names.size(); i++) {
-          values.putIfAbsent(names.get(i), ((IAST) list).get(i + 1));
+        Supplier<IAST> list = () -> {
+          IExpr elements = unwrapped(value);
+          if (!elements.isList() || elements.argSize() != names.size()) {
+            throw unsupported("not a value of the record " + fullName + ": " + elements);
+          }
+          return (IAST) elements;
+        };
+        Map<String, Member> members = members(found);
+        for (int i = 1; i <= names.size(); i++) {
+          int k = i;
+          if (!members.get(names.get(i - 1)).declaration().isConstant()) {
+            values.putIfAbsent(names.get(i - 1), defer(() -> list.get().get(k)));
+          }
         }
       }
     }
@@ -926,7 +1552,7 @@ final class FlatModel {
     Set<String> others = isConnector ? Set.copyOf(variables.keySet()) : Set.of();
     Map<String, String> outer = inner;
     inner = new HashMap<>(outer);
-    add(type, prefix, values, depth + 1);
+    add(found, prefix, values, depth + 1);
     inner = outer;
     if (isConnector) {
       List<String> names = variables.keySet().stream().filter(name -> !others.contains(name))
@@ -937,28 +1563,36 @@ final class FlatModel {
     }
     values.keySet().removeIf(FlatModel::isAttribute);
     if (!values.isEmpty()) {
-      throw unsupported("the model " + type.name() + " has no parameter "
-          + values.keySet().iterator().next());
+      String key = values.keySet().iterator().next();
+      throw unsupported("the model " + type.name() + " has no "
+          + (key.startsWith(SystemModel.REDECLARE)
+              ? "element or class " + key.substring(SystemModel.REDECLARE.length())
+              : "parameter " + key));
     }
   }
 
   /** The names of the elements of a record, with the ones of the records which it extends first. */
   private List<String> memberNames(SystemModel record) {
-    return members(record).keySet().stream().toList();
+    return members(new Type(record, Map.of(), null, null)).keySet().stream().toList();
   }
 
-  private void table(Declaration component, String prefix) {
-    String id = prefix + component.name();
-    TableSignal table = new TableSignal(component, engine);
-    IExpr argument = time;
-    if (table.hasInput()) {
+  private void table(String id, String type, Map<String, IExpr> settings) {
+    Map<String, IExpr> values = new HashMap<>();
+    settings.forEach((key, value) -> values.put(key, knownValue(unwrapped(value))));
+    TableSignal table = new TableSignal(id, type, values, engine);
+    boolean isVector = type.equals(TableSignal.VECTOR_TABLE);
+    int[] size = {table.signals()};
+    if (isVector) {
+      declareArray(id + ".u", size, "Real", true, false);
+    } else if (table.hasInput()) {
       declare(id + ".u", "Real", true, false);
-      argument = valueOf(variables.get(id + ".u"));
     }
-    declareArray(id + ".y", new int[] {table.signals()}, "Real", false, true);
-    int signal = 0;
-    for (Variable output : elements(id + ".y")) {
-      equations.add(new Relation(valueOf(output), table.signal(signal++, argument)));
+    declareArray(id + ".y", size, "Real", false, true);
+    List<Variable> outputs = elements(id + ".y");
+    for (int i = 0; i < outputs.size(); i++) {
+      IExpr argument = isVector ? valueOf(variables.get(id + ".u[" + (i + 1) + "]"))
+          : table.hasInput() ? valueOf(variables.get(id + ".u")) : time;
+      equations.add(new Relation(valueOf(outputs.get(i)), table.signal(i, argument)));
     }
   }
 
@@ -1113,6 +1747,13 @@ final class FlatModel {
         references.clear();
         references.addAll(before);
       }
+      case CALL -> {
+        // a function without a result doesn't change the variables
+        if (block.parts().get(0).header().startsWith("Connections.")) {
+          throw unsupported("the connectors of " + scope.model.name()
+              + " are overdetermined ones, which can't be simulated");
+        }
+      }
       case FOR -> repeat(block.parts().get(0).header(), block.parts().get(0), scope, list);
       case IF -> choose(block, scope, list);
     }
@@ -1250,7 +1891,7 @@ final class FlatModel {
       engine.checkTimeLimit();
       Map<String, IExpr> locals = new HashMap<>(scope.locals);
       locals.put(iterator.name(), value);
-      repeat(iterator.rest(), loop, new Scope(scope.prefix, scope.model, locals), list);
+      repeat(iterator.rest(), loop, new Scope(scope.prefix, scope.model, locals, scope.instance, scope.self), list);
     }
   }
 
@@ -1262,6 +1903,11 @@ final class FlatModel {
     }
     part.connections().forEach(connection -> connect(connection, scope));
     part.blocks().forEach(block -> block(block, scope, list));
+    if (!part.events().isEmpty() && list != equations) {
+      throw unsupported("an event of " + scope.model.name()
+          + " is in a branch whose condition can change");
+    }
+    part.events().forEach(event -> event(event, scope));
   }
 
   /** Check the condition of <code>assert(condition, message)</code> if it is known. */
@@ -1320,6 +1966,8 @@ final class FlatModel {
   }
 
   private void connect(String from, String to, String prefix) {
+    cardinalities.merge(canonical(prefix + from), 1, Integer::sum);
+    cardinalities.merge(canonical(prefix + to), 1, Integer::sum);
     boolean isFirstInside = isInside(from, prefix);
     boolean isSecondInside = isInside(to, prefix);
     String first = canonical(prefix + from);
@@ -1440,7 +2088,23 @@ final class FlatModel {
    */
   private IExpr triggers(IExpr condition) {
     IASTAppendable triggers = F.ListAlloc();
-    for (IExpr part : condition.makeList()) {
+    for (IExpr trigger : condition.makeList()) {
+      IExpr part = trigger;
+      if (!trigger.isFree(INITIAL)) {
+        // nothing changes at the start
+        IExpr atStart = engine.evaluate(withoutPre(F.subst(trigger, INITIAL, S.True)));
+        if (!atStart.isFalse()) {
+          triggers.append(atStart.isTrue() ? INITIAL : F.And(INITIAL, atStart));
+        }
+        part = engine.evaluate(F.subst(trigger, INITIAL, S.False));
+      }
+      if (part.isAnd()) {
+        // a part which only depends on parameters doesn't trigger
+        part = engine.evaluate(((IAST) part).map(this::decided));
+      }
+      if (part.isFalse()) {
+        continue;
+      }
       List<IExpr> instants = new ArrayList<>();
       addInstants(instants, part);
       if (instants.stream().allMatch(Objects::nonNull)) {
@@ -1453,6 +2117,36 @@ final class FlatModel {
       }
     }
     return triggers.argSize() == 1 ? triggers.arg1() : triggers;
+  }
+
+  /**
+   * The value of a condition which only depends on parameters, or the condition. The parameters of a
+   * parametric simulation have no value here.
+   */
+  private IExpr decided(IExpr condition) {
+    if (condition.isTrue() || condition.isFalse()
+        || !isClosed(replace(condition, x -> bySymbol.containsKey(x) ? F.C0 : F.NIL))) {
+      return condition;
+    }
+    try {
+      IExpr value = isVaried(condition, new HashSet<>()) ? condition : knownValue(condition);
+      return value.isTrue() || value.isFalse() ? value : condition;
+    } catch (ArgumentTypeException mayChange) {
+      return condition;
+    }
+  }
+
+  /** Whether an expression depends on a parameter which should stay a symbol. */
+  private boolean isVaried(IExpr expr, Set<Parameter> seen) {
+    return !varied.isEmpty() && !expr.isFree(x -> {
+      Parameter parameter = bySymbol.get(x);
+      if (parameter == null || !seen.add(parameter)) {
+        return false;
+      }
+      return varied.stream()
+          .anyMatch(key -> Simulation.nameOf(key, Set.of(parameter.name), engine) != null)
+          || parameter.value() != null && isVaried(parameter.value(), seen);
+    }, false);
   }
 
   private void addInstants(List<IExpr> instants, IExpr condition) {
@@ -1539,6 +2233,7 @@ final class FlatModel {
         }
       }
     }
+    initial = INITIAL;
     for (Statement when : whens) {
       List<Reaction> branches = new ArrayList<>();
       for (StatementBranch branch : when.branches()) {
@@ -1586,7 +2281,7 @@ final class FlatModel {
       IExpr last = variable.isBoolean() ? F.Greater(start, F.C1D2) : start;
       initialEquations.add(new Relation(start, number(
           replace(value, x -> isLast(variable, x, procedure) ? last : F.NIL))));
-      addChanges(variable, value, List.of(), procedure, scope);
+      addChanges(variable, value, List.of(), procedure, scope.model.name());
     }
   }
 
@@ -1602,11 +2297,12 @@ final class FlatModel {
 
   /** Whether an expression stands for the last value of a variable. */
   private boolean isLast(Variable variable, IExpr expr, Procedure procedure) {
-    return procedure.isOpen(expr) || expr.equals(lastOf(variable));
+    return procedure != null && procedure.isOpen(expr) || expr.equals(lastOf(variable));
   }
 
+  /** @param procedure the statements which set the variable, <code>null</code> for an equation */
   private void addChanges(Variable variable, IExpr value, List<IExpr> conditions,
-      Procedure procedure, Scope scope) {
+      Procedure procedure, String modelName) {
     if (isLast(variable, value, procedure)) {
       return;
     }
@@ -1617,26 +2313,33 @@ final class FlatModel {
       for (int i = cases.argSize(); i > 0; i--) {
         choices = F.If(cases.get(i).second(), cases.get(i).first(), choices);
       }
-      addChanges(variable, choices, conditions, procedure, scope);
+      addChanges(variable, choices, conditions, procedure, modelName);
       return;
     }
     if (value.isAST(S.If, 4)) {
       IAST choice = (IAST) value;
       List<IExpr> first = new ArrayList<>(conditions);
       first.add(choice.arg1());
-      addChanges(variable, choice.arg2(), first, procedure, scope);
+      addChanges(variable, choice.arg2(), first, procedure, modelName);
       List<IExpr> second = new ArrayList<>(conditions);
       second.add(F.Not(choice.arg1()));
-      addChanges(variable, choice.arg3(), second, procedure, scope);
+      addChanges(variable, choice.arg3(), second, procedure, modelName);
       return;
     }
     if (!value.isFree(byValue::containsKey, false) || !value.isFree(time)) {
-      throw unsupported("an algorithm of " + scope.model.name() + " may keep the last value of "
+      throw unsupported((procedure == null ? "an equation of " : "an algorithm of ") + modelName
+          + " may keep the last value of "
           + variable.name + ", so its other values have to be constant: " + value);
     }
-    IASTAppendable condition = F.ast(S.And, conditions.size());
+    IASTAppendable condition = F.ast(S.And, conditions.size() + 1);
     conditions.forEach(condition::append);
-    reactions.add(List.of(new Reaction(triggers(condition.oneIdentity0()),
+    if (procedure == null) {
+      condition.append(F.Unequal(valueOf(variable), value));
+    }
+    IExpr triggers = triggers(condition.oneIdentity0());
+    boolean isInstant = triggers.isList() || !triggers.isFree(x -> x.isAST(CHANGE), false)
+        || !triggers.isFree(SAMPLE);
+    reactions.add(List.of(new Reaction(isInstant ? triggers : F.unaryAST1(LATCH, triggers),
         List.of(relation(valueOf(variable), value)), List.of(), false)));
   }
 
@@ -1694,13 +2397,14 @@ final class FlatModel {
   }
 
   /** The elements of a function or record by their names, the inherited ones first. */
-  private Map<String, Member> members(SystemModel function) {
+  private Map<String, Member> members(Type function) {
     Map<String, Member> members = new LinkedHashMap<>();
     addMembers(members, function, 0);
     return members;
   }
 
-  private void addMembers(Map<String, Member> members, SystemModel function, int depth) {
+  private void addMembers(Map<String, Member> members, Type type, int depth) {
+    SystemModel function = type.model();
     if (!function.isParsed()) {
       throw unsupported("the source code of " + function.name()
           + " has elements which can't be simulated");
@@ -1708,11 +2412,13 @@ final class FlatModel {
     if (depth > MAX_DEPTH) {
       throw unsupported("the model " + function.name() + " extends itself");
     }
-    SystemModel model = function;
-    ModelNames scope = new ModelNames(model);
-    for (Extension extension : model.extendsModels()) {
-      addMembers(members, find(extension.model(), model,
-          "the model " + extension.model() + " isn't loaded"), depth + 1);
+    ModelNames scope = new ModelNames(function, type);
+    for (Extension extension : function.extendsModels()) {
+      Type base = scope.type(extension.model());
+      if (base == null) {
+        throw unsupported("the model " + extension.model() + " isn't loaded");
+      }
+      addMembers(members, base, depth + 1);
       extension.modifiers().forEach((key, value) -> {
         Member member = members.get(key);
         if (member != null) {
@@ -1722,19 +2428,21 @@ final class FlatModel {
       });
     }
     // the ones of a record whose elements are parameters
-    model.parameters().forEach(d -> members.put(d.baseName(), new Member(d, scope, scope)));
-    registry.elements(model).forEach(d -> members.put(d.baseName(), new Member(d, scope, scope)));
+    function.parameters().forEach(d -> members.put(d.baseName(), new Member(d, scope, scope)));
+    registry.elements(function).forEach(d -> members.put(d.baseName(), new Member(d, scope, scope)));
   }
 
   /** The algorithm of a function or of one which it extends, <code>null</code> without one. */
-  private Body body(SystemModel function, int depth) {
+  private Body body(Type type, int depth) {
+    SystemModel function = type.model();
+    ModelNames scope = new ModelNames(function, type);
     if (!function.algorithms().isEmpty()) {
       return new Body(
           function.algorithms().stream().flatMap(a -> a.statements().stream()).toList(),
-          new ModelNames(function));
+          scope);
     }
     for (Extension extension : function.extendsModels()) {
-      SystemModel base = depth > MAX_DEPTH ? null : registry.find(extension.model(), function);
+      Type base = depth > MAX_DEPTH ? null : scope.type(extension.model());
       Body body = base == null ? null : body(base, depth + 1);
       if (body != null) {
         return body;
@@ -1749,8 +2457,14 @@ final class FlatModel {
    * @return <code>null</code> if there is no such function
    */
   private List<IExpr> call(String functionName, List<IExpr> arguments, Map<String, IExpr> named,
-      SystemModel scope) {
-    SystemModel function = registry.find(functionName, scope);
+      ModelNames scope) {
+    Type type = scope.type(functionName);
+    SystemModel function = type == null ? null : type.model();
+    String externalName = function == null ? functionName : function.name();
+    if (ExternalFunctions.isExternal(externalName)) {
+      return List.of(
+          ExternalFunctions.call(externalName, arguments, named, this::knownValue, engine));
+    }
     if (function == null || !function.isFunction() && !function.isRecord()) {
       return null;
     }
@@ -1760,15 +2474,15 @@ final class FlatModel {
     engine.checkTimeLimit();
     calls++;
     try {
-      return call(function, arguments, named);
+      return call(type, arguments, named);
     } finally {
       calls--;
     }
   }
 
-  private List<IExpr> call(SystemModel function, List<IExpr> arguments,
-      Map<String, IExpr> named) {
-    Map<String, Member> members = members(function);
+  private List<IExpr> call(Type type, List<IExpr> arguments, Map<String, IExpr> named) {
+    SystemModel function = type.model();
+    Map<String, Member> members = members(type);
     List<Member> inputs = members.values().stream()
         .filter(m -> function.isRecord() || m.declaration().prefix().equals("input")).toList();
     if (arguments.size() > inputs.size()) {
@@ -1788,11 +2502,11 @@ final class FlatModel {
       boolean isVectorized = value != null && value.isList() && input.declaration().size() == null
           && SystemModel.isVariableType(input.declaration().type());
       if (isVectorized) {
-        return elementwise(function, inputs, values, value.argSize());
+        return elementwise(type, inputs, values, value.argSize());
       }
     }
     Procedure procedure = new Procedure("the function " + function.name(),
-        new ModelNames(function), time, this::comparedAsTruthValues, engine);
+        new ModelNames(function, type), time, this::comparedAsTruthValues, engine);
     List<String> open = new ArrayList<>(members.keySet());
     for (Member input : inputs) {
       Declaration declaration = input.declaration();
@@ -1836,7 +2550,7 @@ final class FlatModel {
     for (String id : open) {
       declareLocal(members.get(id), procedure);
     }
-    Body body = body(function, 0);
+    Body body = body(type, 0);
     if (body == null) {
       throw unsupported("the function " + function.name() + " has no algorithm");
     }
@@ -1898,8 +2612,8 @@ final class FlatModel {
     if (SystemModel.isVariableType(variable.type())) {
       return procedure.openValue(variable.baseName(), null);
     }
-    SystemModel record = registry.find(variable.type(), local.scope().model);
-    if (record == null || !record.isRecord() || depth > MAX_DEPTH) {
+    Type record = local.scope().type(variable.type());
+    if (record == null || !record.model().isRecord() || depth > MAX_DEPTH) {
       throw unsupported("a variable of a function can't be a " + variable.type() + ": "
           + variable.baseName());
     }
@@ -1927,7 +2641,7 @@ final class FlatModel {
     SystemModel record = SystemModel.isVariableType(variable.type()) ? null
         : registry.find(variable.type(), scope);
     if (record != null && record.isRecord() && depth <= MAX_DEPTH) {
-      Map<String, Member> members = members(record);
+      Map<String, Member> members = members(new Type(record, Map.of(), null, null));
       String array = path + (variable.size() == null ? "" : "[]");
       procedure.setMembers(array, List.copyOf(members.keySet()));
       members.forEach((id, member) -> addMembers(procedure, array + "." + id,
@@ -1936,8 +2650,9 @@ final class FlatModel {
   }
 
   /** Apply a function of single values to each element of its arguments. */
-  private List<IExpr> elementwise(SystemModel function, List<Member> inputs,
+  private List<IExpr> elementwise(Type type, List<Member> inputs,
       Map<String, IExpr> arguments, int size) {
+    SystemModel function = type.model();
     IASTAppendable result = F.ListAlloc(size);
     for (int i = 1; i <= size; i++) {
       Map<String, IExpr> values = new HashMap<>(arguments);
@@ -1951,7 +2666,7 @@ final class FlatModel {
           values.put(id, ((IAST) value).get(i));
         }
       }
-      List<IExpr> results = call(function, List.of(), values);
+      List<IExpr> results = call(type, List.of(), values);
       if (results.size() > 1) {
         throw unsupported("the function " + function.name() + " needs single values");
       }
@@ -1965,14 +2680,17 @@ final class FlatModel {
   /** The names in a class which is no part of the model: constants and functions. */
   private class ModelNames implements ModelicaParser.Names {
     final SystemModel model;
+    /** How the class was reached. */
+    final Type self;
 
-    ModelNames(SystemModel model) {
+    ModelNames(SystemModel model, Type self) {
       this.model = model;
+      this.self = self;
     }
 
     @Override
     public IExpr apply(String reference, int order) {
-      IExpr constant = order > 0 ? null : constant(reference, model);
+      IExpr constant = order > 0 ? null : constant(reference, this);
       if (constant == null) {
         throw unsupported(model.name() + " needs the value of " + reference
             + ", which isn't a constant");
@@ -1982,13 +2700,19 @@ final class FlatModel {
 
     @Override
     public IExpr local(String id) {
-      IExpr constant = constant(id, model);
+      IExpr constant = ENUMERATIONS.containsKey(id) || registry.constant(id, model) == null ? null
+          : constant(id, this);
       return constant != null && constant.isList() ? constant : null;
     }
 
     @Override
     public IExpr known(IExpr expr) {
       return knownValue(expr);
+    }
+
+    @Override
+    public IExpr decided(IExpr condition) {
+      return FlatModel.this.decided(condition);
     }
 
     @Override
@@ -2011,7 +2735,79 @@ final class FlatModel {
 
     @Override
     public List<IExpr> call(String function, List<IExpr> arguments, Map<String, IExpr> named) {
-      return FlatModel.this.call(function, arguments, named, model);
+      return FlatModel.this.call(function, arguments, named, this);
+    }
+
+    /** The class which a name means, or <code>null</code>. */
+    Type type(String reference) {
+      int dot = reference.lastIndexOf('.');
+      SystemModel found = registry.find(reference, model);
+      Type type;
+      if (dot < 0) {
+        type = replaced(reference);
+        if (type != null || found == null) {
+          return type;
+        }
+        Type around = around(SystemModel.enclosing(found.name()));
+        type = around == null ? null : member(around, reference);
+      } else {
+        Type outer = type(reference.substring(0, dot));
+        type = outer == null || !isChanged(outer) ? null
+            : member(outer, reference.substring(dot + 1));
+        if (type == null && replaced(reference.substring(0, reference.indexOf('.'))) != null) {
+          return null;
+        }
+      }
+      return type != null || found == null ? type
+          : new Type(found, Map.of(), null, innermost());
+    }
+
+    /** The innermost component around the class. */
+    Scope innermost() {
+      return self.outer;
+    }
+
+    /**
+     * The package through which this class was reached, if it is or extends a class.
+     *
+     * @return <code>null</code> if there is none
+     */
+    Type around(String fullName) {
+      for (Type type = self.around; type != null; type = type.around) {
+        if (registry.withBases(type.model()).stream()
+            .anyMatch(base -> base.name().equals(fullName))) {
+          return type;
+        }
+      }
+      return null;
+    }
+
+    /**
+     * The class which a component gives in the place of the one with this name, which is declared
+     * in this class or in one around it; otherwise <code>null</code>.
+     */
+    private Type replaced(String id) {
+      if (!hasReplacedClasses) {
+        return null;
+      }
+      Scope component = innermost();
+      for (String name = model.name(); !name.isEmpty(); name = SystemModel.enclosing(name)) {
+        Scope next = component;
+        while (next != null && !next.instance.classes.contains(name)) {
+          next = next.self.outer;
+        }
+        component = next != null ? next : component;
+        SystemModel type = name.equals(model.name()) ? model : registry.get(name);
+        if (type != null && registry.member(type, id) != null) {
+          return next == null ? null : next.instance.types.get(id);
+        }
+      }
+      return null;
+    }
+
+    @Override
+    public IExpr initial() {
+      return initial;
     }
 
     @Override
@@ -2026,11 +2822,27 @@ final class FlatModel {
     private final String prefix;
     /** The values of the variables of the loops. */
     private final Map<String, IExpr> locals;
+    private final Instance instance;
 
-    Scope(String prefix, SystemModel model, Map<String, IExpr> locals) {
-      super(model);
+    Scope(String prefix, SystemModel model, Map<String, IExpr> locals, Instance instance,
+        Type self) {
+      super(model, self);
       this.prefix = prefix;
       this.locals = locals;
+      this.instance = instance;
+    }
+
+    @Override
+    Scope innermost() {
+      return this;
+    }
+
+    @Override
+    public int cardinality(String connector) {
+      if (!isConnected) {
+        throw unsupported("the number of connections of " + connector + " isn't known");
+      }
+      return cardinalities.getOrDefault(canonical(prefix + connector), 0);
     }
 
     @Override
@@ -2074,7 +2886,7 @@ final class FlatModel {
           }
           return record;
         }
-        IExpr constant = parameter == null && order <= 0 ? constant(reference, model) : null;
+        IExpr constant = parameter == null && order <= 0 ? constant(reference, this) : null;
         if (constant == null) {
           throw unsupported("the model " + name + " has no variable " + fullName);
         }
@@ -2152,7 +2964,11 @@ final class FlatModel {
         throw unsupported("the parameter " + parameter.name + " depends on itself");
       }
       parameter.isRead = true;
-      parameter.known = knownValue(value);
+      try {
+        parameter.known = knownValue(value);
+      } finally {
+        parameter.isRead = false;
+      }
     }
     return parameter.known;
   }
@@ -2163,7 +2979,7 @@ final class FlatModel {
    * @param reference the name, which may have numbers as subscripts at the end
    * @return <code>null</code> if there is no such constant
    */
-  private IExpr constant(String reference, SystemModel scope) {
+  private IExpr constant(String reference, ModelNames scope) {
     if (reference.endsWith("]")) {
       int bracket = reference.lastIndexOf('[');
       IExpr array = constant(reference.substring(0, bracket), scope);
@@ -2174,29 +2990,126 @@ final class FlatModel {
       }
       return array == null ? null : ModelicaArrays.part(array, subscripts);
     }
-    SystemModelRegistry.Constant constant = registry.constant(reference, scope);
-    if (constant == null) {
-      return null;
+    String id = reference.substring(reference.lastIndexOf('.') + 1);
+    SystemModelRegistry.Constant constant;
+    Type type;
+    if (reference.indexOf('.') < 0) {
+      constant = registry.constant(reference, scope.model);
+      String owner = constant == null ? "" : SystemModel.enclosing(constant.name());
+      type = constant == null ? null : scope.around(owner);
+      if (type == null && constant != null) {
+        type = new Type(registry.get(owner), Map.of(), null, null);
+      }
+    } else {
+      type = scope.type(SystemModel.enclosing(reference));
+      constant = type == null ? null : registry.constantOf(type.model(), id);
     }
-    if (constants.containsKey(constant.name())) {
-      IExpr value = constants.get(constant.name());
+    if (constant == null) {
+      return enumeration(reference, scope);
+    }
+    IExpr exact = ModelicaParser.constant(constant.name());
+    if (exact != null) {
+      return exact;
+    }
+    Map<String, IExpr> known = type.values().isEmpty() && type.around == null ? constants
+        : type.constants;
+    String fullName = type.model().name() + "." + id;
+    if (known.containsKey(fullName)) {
+      IExpr value = known.get(fullName);
       if (value == null) {
-        throw unsupported("the constant " + constant.name() + " depends on itself");
+        throw unsupported("the constant " + fullName + " depends on itself");
       }
       return value;
     }
-    String text = constant.declaration().value();
-    if (text == null) {
-      throw unsupported("the constant " + constant.name() + " has no value");
-    }
-    constants.put(constant.name(), null);
-    IExpr value = outsideOfBranches(() -> comparedAsTruthValues(
-        ModelicaParser.parseExpression(text, time, new ModelNames(constant.model()))));
-    constants.put(constant.name(), value);
+    known.put(fullName, null);
+    Type owner = type;
+    IExpr value = outsideOfBranches(() -> constantOf(owner, owner.model(), id));
+    known.put(fullName, value);
     return value;
   }
 
-  private IExpr expression(String text, Scope scope) {
+  /**
+   * The value of a constant in a package.
+   *
+   * @param type the package with its modifiers
+   * @param model the package or one which it extends
+   */
+  private IExpr constantOf(Type type, SystemModel model, String id) {
+    if (type.values().containsKey(id)) {
+      return unwrapped(type.values().get(id));
+    }
+    ModelNames names = names(type, model);
+    for (List<Declaration> list : List.of(model.parameters(), model.variables())) {
+      for (Declaration element : list) {
+        if (element.baseName().equals(id) && element.prefix().equals("constant")) {
+          if (element.value() == null) {
+            throw unsupported("the constant " + type.model().name() + "." + id + " has no value");
+          }
+          return expression(element.value(), names);
+        }
+      }
+    }
+    for (Extension extension : model.extendsModels()) {
+      SystemModel base = registry.find(extension.model(), model);
+      if (base != null && registry.constantOf(base, id) != null) {
+        String value = extension.modifiers().get(id);
+        return value != null ? expression(value, names) : constantOf(type, base, id);
+      }
+    }
+    throw unsupported("the constant " + type.model().name() + "." + id + " has no value");
+  }
+
+  /** Whether the names in a package mean something else than in the classes it extends. */
+  private boolean isChanged(Type type) {
+    return !type.values().isEmpty() || type.around != null
+        || registry.withBases(type.model()).stream()
+            .anyMatch(base -> base != type.model() && !base.parameters().isEmpty()
+                || base.extendsModels().stream().anyMatch(e -> !e.modifiers().isEmpty()));
+  }
+
+  /** The names in a package or in one which it extends. */
+  private ModelNames names(Type type, SystemModel model) {
+    return new ModelNames(model, new Type(model, Map.of(), type, type.outer));
+  }
+
+  /**
+   * The class which an <code>extends</code> clause of a package gives in the place of an inherited one,
+   * or <code>null</code>.
+   */
+  private Replacement replacement(Type type, SystemModel model, String id) {
+    if (model.classes().stream().anyMatch(c -> c.name().equals(model.name() + "." + id))) {
+      return null;
+    }
+    for (Extension extension : model.extendsModels()) {
+      SystemModel base = registry.find(extension.model(), model);
+      if (base != null && registry.member(base, id) != null) {
+        String element = extension.modifiers().get(SystemModel.REDECLARE + id);
+        return element == null ? replacement(type, base, id)
+            : new Replacement(ModelicaParser.parseRedeclaration(element), names(type, model));
+      }
+    }
+    return null;
+  }
+
+  /** The class with this name in a package, or <code>null</code>. */
+  private Type member(Type type, String id) {
+    SystemModel model = registry.member(type.model(), id);
+    if (model == null) {
+      return null;
+    }
+    Type known = type.members.get(id);
+    if (known == null) {
+      IExpr value = type.values().get(SystemModel.REDECLARE + id);
+      Replacement replacement = value != null ? replacement(value)
+          : replacement(type, type.model(), id);
+      known = replacement != null ? newType(replacement, model, names(type, type.model()))
+          : new Type(model, Map.of(), type, type.outer);
+      type.members.put(id, known);
+    }
+    return known;
+  }
+
+  private IExpr expression(String text, ModelNames scope) {
     return comparedAsTruthValues(ModelicaParser.parseExpression(stripped(text), time, scope));
   }
 
@@ -2223,7 +3136,7 @@ final class FlatModel {
 
   /** Whether an expression stands for a truth value. */
   static boolean isTruthValue(IExpr expr) {
-    return expr.isTrue() || expr.isFalse() || expr.isAnd() || expr.isOr() || expr.isNot()
+    return expr.isTrue() || expr.isFalse() || expr == INITIAL || expr.isAnd() || expr.isOr() || expr.isNot()
         || expr.isAST(S.Greater) || expr.isAST(S.GreaterEqual) || expr.isAST(S.Less)
         || expr.isAST(S.LessEqual) || expr.isAST(S.Equal) || expr.isAST(S.Unequal)
         || expr.isAST(S.Inequality) || expr.isAST(SAMPLE)

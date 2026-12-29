@@ -371,7 +371,8 @@ final class SimulationFunctions {
       }
       Simulation.Settings settings = arguments.settings(model, engine).get(0);
       FlatModel flat =
-          new FlatModel(model, SystemModelRegistry.of(engine), settings.parameterValues, engine);
+          new FlatModel(model, SystemModelRegistry.of(engine), settings.parameterValues, names,
+              engine);
       return new Simulation(flat, settings, names, engine)
           .parametric(ast.arg2());
     }

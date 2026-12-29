@@ -1,0 +1,528 @@
+package org.matheclipse.model;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
+
+/** Enumerations, replaceable elements, imports and the values at the start. */
+public class SystemModelRedeclareTest extends ModelicaTestCase {
+
+  @Test
+  public void testEnumeration() {
+    load("""
+        package Enu
+          type Mode = enumeration(off 'no', slow, fast);
+          model A
+            parameter Mode m = Mode.slow;
+            Real x(start = 0, fixed = true);
+          equation
+            der(x) = if m == Mode.off then 0 elseif m == Mode.slow then 1 else 5;
+          end A;
+          model B
+            A a(m = Mode.fast);
+            Integer n = Integer(Mode.fast);
+          end B;
+        end Enu;
+        """);
+    checkValues("Enu.A", "x", "2", "2");
+    checkValues("Enu.B", "a.x,n", "2", "10, 3");
+  }
+
+  private void loadLaws() {
+    load("""
+        package Red
+          partial model Law
+            Real u;
+            Real y;
+          end Law;
+          model Linear
+            extends Law;
+          equation
+            y = 2*u;
+          end Linear;
+          model Square
+            extends Law;
+          equation
+            y = u^2;
+          end Square;
+          model Plant
+            replaceable Linear law constrainedby Law;
+            Real x(start = 1, fixed = true);
+          equation
+            law.u = x;
+            der(x) = -law.y;
+          end Plant;
+          model Other
+            extends Plant(redeclare Square law);
+          end Other;
+          model Outer
+            Plant p(redeclare Square law);
+            Plant q;
+          end Outer;
+        end Red;
+        """);
+  }
+
+  @Test
+  public void testRedeclaredComponent() {
+    loadLaws();
+    checkValues("Red.Plant", "x", "1", "Exp(-2)");
+    // x' == -x^2
+    checkValues("Red.Other", "x", "1", "1/2");
+    checkValues("Red.Outer", "p.x,q.x", "1", "1/2, Exp(-2)");
+  }
+
+  @Test
+  public void testCopyWithReplaceableComponent() {
+    loadLaws();
+    check("m = SystemModel(SystemModel(\"Red.Outer\"), <|\"Description\"->\"copy\"|>); m[\"Description\"]",
+        "copy");
+    checkValue("SystemModelSimulate(m, 1)[\"p.x\", 1]", "1/2");
+  }
+
+  @Test
+  public void testRedeclaredClass() {
+    load("""
+        package Cls
+          model Slow
+            Real k = 1;
+          end Slow;
+          model Fast
+            Real k = 3;
+          end Fast;
+          model Use
+            replaceable model Kind = Slow;
+            Kind c;
+            Real x(start = 0, fixed = true);
+          equation
+            der(x) = c.k;
+          end Use;
+          model Use2
+            extends Use(redeclare model Kind = Fast);
+          end Use2;
+        end Cls;
+        """);
+    checkValues("Cls.Use", "x", "2", "2");
+    checkValues("Cls.Use2", "x", "2", "6");
+  }
+
+  @Test
+  public void testRedeclaredFunction() {
+    load("""
+        package Fun
+          partial function shape
+            input Real u;
+            output Real y;
+          end shape;
+          function twice
+            extends shape;
+          algorithm
+            y := 2*u;
+          end twice;
+          function cube
+            extends shape;
+          algorithm
+            y := u^3;
+          end cube;
+          model M
+            replaceable function f = twice constrainedby shape;
+            Real y = f(3);
+          end M;
+          model N
+            extends M(redeclare function f = cube);
+          end N;
+        end Fun;
+        """);
+    checkValues("Fun.M", "y", "1", "6");
+    checkValues("Fun.N", "y", "1", "27");
+  }
+
+  @Test
+  public void testImports() {
+    load("""
+        package Imp
+          package Tools
+            constant Real k = 4;
+            function half
+              input Real u;
+              output Real y;
+            algorithm
+              y := u/2;
+            end half;
+          end Tools;
+          model A
+            import Imp.Tools;
+            Real y = Tools.k + Tools.half(3);
+          end A;
+          model B
+            import T = Imp.Tools;
+            Real y = T.k;
+          end B;
+          model C
+            import Imp.Tools.*;
+            Real y = half(k);
+          end C;
+          model D
+            import Imp.Tools.{k, half};
+            Real y = half(2*k);
+          end D;
+        end Imp;
+        """);
+    checkValues("Imp.A", "y", "1", "11/2");
+    checkValues("Imp.B", "y", "1", "4");
+    checkValues("Imp.C", "y", "1", "2");
+    checkValues("Imp.D", "y", "1", "4");
+  }
+
+  @Test
+  public void testWhenAtStart() {
+    load("""
+        model Ini
+          Real a(start = 0, fixed = true);
+          Real b(start = 0, fixed = true);
+        equation
+          when {initial(), time > 1} then
+            a = time + 5;
+          end when;
+          when time > 1 then
+            b = 7;
+          end when;
+        end Ini;
+        """);
+    checkValues("Ini", "a,b", "1/2", "5, 0");
+    checkValues("Ini", "a,b", "3/2", "6, 7");
+  }
+
+  @Test
+  public void testParameterFromInitialEquation() {
+    load("""
+        model Fix
+          parameter Real k(fixed = false, start = 1);
+          Real x(start = 2, fixed = true);
+        initial equation
+          der(x) = -6;
+        equation
+          der(x) = -k*x;
+        end Fix;
+        """);
+    checkValues("Fix", "k,x", "1", "3, 2*Exp(-3)");
+  }
+
+  /** The search ends somewhere, but the equation doesn't hold there. */
+  @Test
+  public void testInitialEquationWithoutSolution() {
+    load("""
+        model Bad
+          parameter Real k(fixed = false, start = 1);
+          Real x(start = 2, fixed = true);
+        initial equation
+          k^2 = -1;
+        equation
+          der(x) = -k*x;
+        end Bad;
+        """);
+    checkError("the initial equations of Bad have no solution", "Bad");
+  }
+
+  @Test
+  public void testVariableSubscript() {
+    load("""
+        model Pick
+          parameter Real v[3] = {5, 6, 7};
+          Integer i(start = 1, fixed = true);
+          Real y = v[i];
+        equation
+          when sample(1, 1) then
+            i = pre(i) + 1;
+          end when;
+        end Pick;
+        """);
+    check("SystemModelSimulate(\"Pick\", 2.5)[\"y\", {0.5, 1.5, 2.4}]", "{5,6,7}");
+  }
+
+  @Test
+  public void testTableExtrapolation() {
+    load("""
+        model Tab
+          Modelica.Blocks.Sources.CombiTimeTable t(table = {{0, 0}, {1, 2}, {2, 0}},
+            extrapolation = Modelica.Blocks.Types.Extrapolation.Periodic, offset = {1});
+          Modelica.Blocks.Sources.CombiTimeTable h(table = {{0, 0}, {1, 2}, {2, 3}},
+            extrapolation = Modelica.Blocks.Types.Extrapolation.HoldLastPoint);
+          Modelica.Blocks.Sources.CombiTimeTable l(table = {{0, 0}, {1, 2}, {2, 3}},
+            extrapolation = Modelica.Blocks.Types.Extrapolation.LastTwoPoints);
+        end Tab;
+        """);
+    checkValues("Tab", "t.y[1],h.y[1],l.y[1]", "1/2", "2, 1, 1");
+    checkValues("Tab", "t.y[1],h.y[1],l.y[1]", "5/2", "2, 3, 7/2");
+  }
+
+  /** The smallest one of truth values is true if all of them are. */
+  @Test
+  public void testMinOfTruthValues() {
+    load("""
+        model All
+          Boolean b[2] = {time > 1, time > 2};
+          Real y = if min(b) then 1 else 0;
+          Real z = if max(b) then 1 else 0;
+        end All;
+        """);
+    checkValues("All", "y,z", "3/2", "0, 1");
+    checkValues("All", "y,z", "5/2", "1, 1");
+  }
+
+  @Test
+  public void testStandardLibraryName() {
+    assertEquals(1, ModelicaParser.parseModels("package Modelica end Modelica;").size());
+    assertEquals(0, ModelicaParser.parseModels("model Modelica end Modelica;").size());
+  }
+
+  private void loadKinds() {
+    load("""
+        package Kin
+          partial model Law
+            Real y;
+          end Law;
+          model Slow
+            extends Law;
+            parameter Real k = 1;
+          equation
+            y = k;
+          end Slow;
+          model Fast
+            extends Law;
+            parameter Real k = 3;
+          equation
+            y = k;
+          end Fast;
+          model Huge
+            extends Fast(k = 10);
+          end Huge;
+          model A
+            replaceable model Kind = Slow constrainedby Law;
+            Kind c;
+            replaceable Slow e constrainedby Law;
+            parameter Real g = 2;
+          end A;
+          model B
+            extends A;
+            redeclare replaceable model Kind = Fast;
+          end B;
+          model Final
+            extends A;
+            redeclare model Kind = Fast;
+          end Final;
+          model FromOutside
+            B b(redeclare model Kind = Huge);
+          end FromOutside;
+          model Extended
+            extends B(redeclare model Kind = Huge);
+          end Extended;
+          model NotAllowed
+            Final f(redeclare model Kind = Huge);
+          end NotAllowed;
+          model W
+            extends A(redeclare replaceable model Kind = Fast(k = 4) constrainedby Slow,
+              redeclare replaceable Fast e(k = 8) constrainedby Law, g = 5);
+          end W;
+          model V
+            A m(redeclare model Kind = Slow, redeclare Slow e(k = 6), g = 9);
+          end V;
+          model U
+            V v(m(redeclare model Kind = Fast, redeclare Fast e, g = 7));
+          end U;
+        end Kin;
+        """);
+  }
+
+  /** The modifier from outside is stronger than the class which the model redeclares itself. */
+  @Test
+  public void testClassRedeclaredTwice() {
+    loadKinds();
+    checkValues("Kin.B", "c.y", "1", "3");
+    checkValues("Kin.FromOutside", "b.c.y", "1", "10");
+    checkValues("Kin.Extended", "c.y", "1", "10");
+    checkValues("Kin.Final", "c.y", "1", "3");
+    checkError("Kin.Final.Kind isn't replaceable", "Kin.NotAllowed");
+  }
+
+  /** The classes inside of a model use its replaced classes and functions, too. */
+  @Test
+  public void testReplacedClassInANestedClass() {
+    load("""
+        package Nes
+          model Slow
+            Real k = 1;
+          end Slow;
+          model Fast
+            Real k = 3;
+          end Fast;
+          function one
+            input Real u;
+            output Real y;
+          algorithm
+            y := u;
+          end one;
+          function two
+            input Real u;
+            output Real y;
+          algorithm
+            y := 2*u;
+          end two;
+          model A
+            replaceable model Kind = Slow;
+            replaceable function f = one;
+            function g
+              input Real u;
+              output Real y;
+            algorithm
+              y := f(u) + 1;
+            end g;
+            model In
+              model Deep
+                Kind e;
+              end Deep;
+              Kind c;
+              Deep p;
+              Real z = g(5);
+            end In;
+            In i;
+            Kind d;
+          end A;
+          model B
+            extends A(redeclare model Kind = Fast, redeclare function f = two);
+          end B;
+          model C
+            B b;
+            A a;
+          end C;
+        end Nes;
+        """);
+    checkValues("Nes.A", "i.c.k,i.p.e.k,d.k,i.z", "1", "1, 1, 1, 6");
+    checkValues("Nes.B", "i.c.k,i.p.e.k,d.k,i.z", "1", "3, 3, 3, 11");
+    checkValues("Nes.C", "b.i.c.k,b.i.p.e.k,b.i.z,a.i.c.k,a.i.z", "1", "3, 3, 11, 1, 6");
+  }
+
+  /** The modifiers of a package change its constants, also for the functions and models in it. */
+  @Test
+  public void testConstantOfAChangedPackage() {
+    load("""
+        package Med
+          package Water
+            constant Real k = 4;
+            constant Real twice = 2*k;
+            function f
+              input Real u;
+              output Real y;
+            algorithm
+              y := k*u;
+            end f;
+            model Props
+              Real w = twice + 1;
+            end Props;
+          end Water;
+          package Hot = Water(k = 5);
+          package Cold
+            extends Water(k = 6);
+            constant Real extra = twice;
+          end Cold;
+          model M
+            replaceable package Medium = Water;
+            Real a = Medium.k;
+            Real b = Medium.twice;
+            Real c = Medium.f(2);
+            Medium.Props p;
+          end M;
+          model N
+            M m(redeclare package Medium = Water(k = 7));
+            M h(redeclare package Medium = Hot);
+            M c(redeclare package Medium = Cold);
+            M w;
+            Real e = Cold.extra;
+            Real f = Hot.f(2);
+          end N;
+        end Med;
+        """);
+    checkValues("Med.N", "m.a,m.b,m.c,m.p.w", "1", "7, 14, 14, 15");
+    checkValues("Med.N", "h.a,h.b,h.c,h.p.w", "1", "5, 10, 10, 11");
+    checkValues("Med.N", "c.a,c.b,c.c,c.p.w", "1", "6, 12, 12, 13");
+    checkValues("Med.N", "w.a,w.b,w.c,w.p.w", "1", "4, 8, 8, 9");
+    checkValues("Med.N", "e,f", "1", "12, 10");
+  }
+
+  private String source(String model) {
+    return evaluator.eval("SystemModel(\"" + model + "\")[\"ModelicaString\"]").toString();
+  }
+
+  /** The words of the modifiers aren't lost if the source code is written again. */
+  @Test
+  public void testWrittenRedeclarations() {
+    loadKinds();
+    evaluator.eval("SetSystemModel(\"Kin.W\", {\"Description\"->\"new\"})");
+    evaluator.eval("SetSystemModel(\"Kin.U\", {\"Description\"->\"new\"})");
+    assertEquals("""
+        within Kin;
+        model W "new"
+          extends A(redeclare replaceable model Kind = Fast(k = 4) constrainedby Slow, \
+        redeclare replaceable Fast e(k = 8) constrainedby Law, g = 5);
+        end W;
+        """, source("Kin.W"));
+    assertEquals("""
+        within Kin;
+        model U "new"
+          V v(m(redeclare model Kind = Fast, redeclare Fast e, g = 7));
+        end U;
+        """, source("Kin.U"));
+    checkValues("Kin.W", "c.y,e.y,g", "1", "4, 8, 5");
+    checkValues("Kin.U", "v.m.c.y,v.m.e.y,v.m.g", "1", "3, 3, 7");
+    // the type after constrainedby gets the new name, too
+    evaluator.eval("SetSystemModel(\"Kin.Slow\", {\"ModelName\"->\"Kin.Calm\"})");
+    assertTrue(source("Kin.W").contains("Fast(k = 4) constrainedby Calm,"), source("Kin.W"));
+  }
+
+  /** An enumeration is also a size and the range of a loop. */
+  @Test
+  public void testRenamedEnumeration() {
+    load("""
+        package Enn
+          type Mode = enumeration(a, b, c);
+          model A
+            Real w[Mode] = {1, 2, 3};
+            Real u = sum(w[e] for e in Mode);
+            Real s;
+          algorithm
+            s := 0;
+            for e in Mode loop
+              s := s + w[e]*Integer(e);
+            end for;
+          end A;
+          model B
+            A a;
+            Real z = a.w[Mode.b];
+          end B;
+        end Enn;
+        """);
+    checkValues("Enn.B", "a.s,a.u,z", "1", "14, 6, 2");
+    evaluator.eval("SetSystemModel(\"Enn.Mode\", {\"ModelName\"->\"Enn.Speed\"})");
+    String source = source("Enn.A");
+    assertTrue(source.contains("Real w[Speed]") && source.contains("for e in Speed loop")
+        && source.contains("for e in Speed)") && !source.contains("Mode"), source);
+    evaluator.eval("SetSystemModel(\"Enn\", {\"ModelName\"->\"Eno\"})");
+    checkValues("Eno.B", "a.s,a.u,z", "1", "14, 6, 2");
+  }
+
+  /** The models which a simulation makes for itself aren't remembered for ever. */
+  @Test
+  public void testRememberedModels() {
+    loadKinds();
+    SystemModelRegistry registry = SystemModelRegistry.of(evaluator.getEvalEngine());
+    checkValues("Kin.Extended", "c.y", "1", "10");
+    int before = registry.countRemembered();
+    for (int i = 0; i < 2000; i++) {
+      SystemModel.Parts parts = new SystemModel.Parts(registry.get("Kin.Extended"));
+      registry.withBases(registry.withVariables(parts.build()));
+    }
+    int count = registry.countRemembered() - before;
+    assertTrue(count > 0 && count <= 256, String.valueOf(count));
+    checkValues("Kin.Extended", "c.y", "1", "10");
+  }
+}

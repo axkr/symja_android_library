@@ -22,6 +22,7 @@ import org.matheclipse.core.convert.JSONConvert;
 import org.matheclipse.io.convert.matlab.Mat5Symja;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -221,10 +222,15 @@ public class Import extends AbstractEvaluator {
             return S.$Failed;
           }
         case MO:
-          IExpr model = SystemModelFormat.read(java.nio.file.Files.readString(file.toPath(),
-              java.nio.charset.StandardCharsets.UTF_8), engine);
-          if (model.isPresent()) {
-            return model;
+          try {
+            IExpr model = SystemModelFormat.read(file.toPath(), engine);
+            if (model.isPresent()) {
+              return model;
+            }
+          } catch (ArgumentTypeException ex) {
+            // the message names the file of a package which can't be read
+            Errors.printMessage(S.Import, ex, engine);
+            return S.$Failed;
           }
           // Cannot import data as `1` format.
           Errors.printMessage(S.Import, "fmterr", F.list(F.stringx("MO")), engine);

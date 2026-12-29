@@ -64,4 +64,11 @@ abstract class ModelicaTestCase {
     evaluator.eval(input);
     assertTrue(out.toString().contains(expected), out.toString());
   }
+
+  /** Check a variable in a simulation up to the time 3 for a value of the parameter <code>k</code>. */
+  protected void checkParametric(String model, String variable, String parameter, String time,
+      String expected) {
+    checkValue("SystemModelParametricSimulate(\"" + model + "\", {\"" + variable
+        + "\"}, 3, {\"k\"})[" + parameter + "][[1]][" + time + "]", expected);
+  }
 }

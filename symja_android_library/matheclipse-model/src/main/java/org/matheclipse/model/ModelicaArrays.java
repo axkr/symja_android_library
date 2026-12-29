@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BinaryOperator;
+import java.util.function.IntFunction;
 import java.util.function.ToIntFunction;
 import java.util.function.UnaryOperator;
 import org.matheclipse.core.eval.EvalEngine;
@@ -14,6 +15,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISymbol;
 
 /**
  * The arrays of the Modelica language as nested lists of scalar expressions. The operators are
@@ -25,6 +27,9 @@ final class ModelicaArrays {
   static final int MAX_ELEMENTS = 100_000;
 
   /** The functions which make an array or have one as argument. */
+  /** The head of the elements of an array, with a subscript that isn't known as the first one. */
+  private static final ISymbol SELECTION = F.Dummy("selection");
+
   static final Set<String> FUNCTIONS = Set.of("size", "ndims", "zeros", "ones", "fill", "identity",
       "diagonal", "linspace", "sum", "product", "max", "min", "transpose", "cross", "scalar",
       "vector", "outerProduct", "symmetric", "skew");
@@ -129,11 +134,11 @@ final class ModelicaArrays {
 
   static String first(IExpr elements) {
     IExpr x = elements;
-    while (x.isList()) {
+    while (x.isList() || isSelection(x)) {
       if (x.argSize() == 0) {
         return null;
       }
-      x = x.first();
+      x = isSelection(x) ? x.second() : x.first();
     }
     return x.toString();
   }
@@ -146,6 +151,10 @@ final class ModelicaArrays {
       throw new ArgumentTypeException("not an array: " + value);
     }
     List<IExpr> rest = subscripts.subList(1, subscripts.size());
+    if (isUnknown(subscripts.get(0))) {
+      return selection(subscripts.get(0), value.argSize(),
+          k -> part(((IAST) value).get(k), rest));
+    }
     return map(subscripts.get(0), i -> {
       int k = i.toIntDefault();
       if (k < 1 || k > value.argSize()) {
@@ -177,17 +186,66 @@ final class ModelicaArrays {
     return result;
   }
 
-  /** The names <code>x[1, 2]</code> of elements. */
-  static IExpr elementNames(IExpr array, List<IExpr> subscripts) {
-    return elementNames(array + "[", subscripts, 0);
+  /** Whether a subscript changes during the simulation. */
+  static boolean isUnknown(IExpr subscript) {
+    return !subscript.isList() && !subscript.isInteger();
   }
 
-  private static IExpr elementNames(String text, List<IExpr> subscripts, int index) {
+  private static boolean isSelection(IExpr expr) {
+    return expr.isAST(SELECTION);
+  }
+
+  private static IExpr selection(IExpr index, int size, IntFunction<IExpr> element) {
+    checkSize(size);
+    IASTAppendable selection = F.ast(SELECTION, size + 1);
+    selection.append(index);
+    for (int k = 1; k <= size; k++) {
+      selection.append(element.apply(k));
+    }
+    return selection;
+  }
+
+  /**
+   * Replace the elements whose subscript changes during the simulation by an expression
+   * <code>Piecewise(...)</code> of the subscript.
+   */
+  static IExpr selected(IExpr value) {
+    if (value.isList()) {
+      return ((IAST) value).map(ModelicaArrays::selected);
+    }
+    if (!isSelection(value)) {
+      return value;
+    }
+    IASTAppendable cases = F.ListAlloc(value.argSize());
+    for (int k = 2; k < value.size(); k++) {
+      cases.append(F.List(selected(((IAST) value).get(k)), F.Equal(value.first(), F.ZZ(k - 1))));
+    }
+    if (cases.isEmpty()) {
+      throw new ArgumentTypeException("an empty array has no element " + value.first());
+    }
+    return choice(cases, map(cases.first().first(), x -> S.Indeterminate));
+  }
+
+  /**
+   * The names <code>x[1, 2]</code> of elements.
+   *
+   * @param sizes the sizes of the dimensions, <code>null</code> if they aren't known
+   */
+  static IExpr elementNames(IExpr array, List<IExpr> subscripts, int[] sizes) {
+    return elementNames(array + "[", subscripts, sizes, 0);
+  }
+
+  private static IExpr elementNames(String text, List<IExpr> subscripts, int[] sizes,
+      int index) {
     if (index == subscripts.size()) {
       return F.stringx(text + "]");
     }
+    if (isUnknown(subscripts.get(index))) {
+      return selection(subscripts.get(index), sizes[index],
+          k -> elementNames(text + (index == 0 ? "" : ",") + k, subscripts, sizes, index + 1));
+    }
     return map(subscripts.get(index),
-        i -> elementNames(text + (index == 0 ? "" : ",") + i, subscripts, index + 1));
+        i -> elementNames(text + (index == 0 ? "" : ",") + i, subscripts, sizes, index + 1));
   }
 
   /** An array with this value in each element. */
@@ -209,6 +267,10 @@ final class ModelicaArrays {
   // ------------------------------------------------------------------------------- operators
 
   static IExpr map(IExpr value, UnaryOperator<IExpr> f) {
+    if (isSelection(value)) {
+      return selection(value.first(), value.argSize() - 1,
+          k -> map(((IAST) value).get(k + 1), f));
+    }
     return value.isList() ? ((IAST) value).map(x -> map(x, f)) : f.apply(value);
   }
 
@@ -403,8 +465,8 @@ final class ModelicaArrays {
     return switch (name) {
       case "sum" -> join(flat(x), F.C0, F.PlusAlloc(16));
       case "product" -> join(flat(x), F.C1, F.TimesAlloc(16));
-      case "max" -> join(flat(x), F.CNInfinity, F.ast(S.Max));
-      case "min" -> join(flat(x), F.CInfinity, F.ast(S.Min));
+      case "max" -> join(flat(x), F.CNInfinity, F.ast(greatest(flat(x))));
+      case "min" -> join(flat(x), F.CInfinity, F.ast(least(flat(x))));
       case "transpose" -> transpose(x);
       case "symmetric" -> F.mapRange(1, x.size(), i -> F.mapRange(1, x.size(),
           j -> ((IAST) ((IAST) x).get(Math.min(i, j))).get(Math.max(i, j))));
@@ -455,6 +517,15 @@ final class ModelicaArrays {
     }
     return arguments.size() == 1 ? F.mapRange(0, dimensions.length, k -> F.ZZ(dimensions[k]))
         : F.ZZ(dimensions[i - 1]);
+  }
+
+  /** The head of the greatest element; <code>true</code> is greater than <code>false</code>. */
+  static ISymbol greatest(List<IExpr> elements) {
+    return elements.stream().anyMatch(FlatModel::isTruthValue) ? S.Or : S.Max;
+  }
+
+  static ISymbol least(List<IExpr> elements) {
+    return elements.stream().anyMatch(FlatModel::isTruthValue) ? S.And : S.Min;
   }
 
   private static IExpr join(List<IExpr> elements, IExpr neutral, IASTAppendable result) {

@@ -1,8 +1,20 @@
 package org.matheclipse.model;
 
+import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -26,18 +38,118 @@ public final class ModelInit {
   }
 
   private static final class ModelicaFormat implements SystemModelFormat {
+    /** The file with the package a folder stands for. */
+    private static final String PACKAGE = "package.mo";
+
     @Override
     public @AllowNIL IExpr importModel(String source, EvalEngine engine) {
       List<SystemModel> models = ModelicaParser.parseModels(source);
+      SystemModelRegistry.of(engine).putAll(models);
+      return references(models);
+    }
+
+    private static @AllowNIL IExpr references(List<SystemModel> models) {
       if (models.isEmpty()) {
         return F.NIL;
       }
       IASTAppendable references = F.ListAlloc(models.size());
       for (SystemModel model : models) {
-        SystemModelRegistry.of(engine).put(model);
         references.append(SystemModelProperties.reference(model));
       }
       return models.size() == 1 ? references.arg1() : references;
+    }
+
+    @Override
+    public @AllowNIL IExpr importFile(Path file, EvalEngine engine) throws IOException {
+      if (!isPackage(file)) {
+        return importModel(read(file), engine);
+      }
+      List<Path> files = new ArrayList<>();
+      addFiles(file.toAbsolutePath().getParent(), files);
+      List<SystemModel> top = parse(file);
+      Map<String, List<SystemModel>> others = new LinkedHashMap<>();
+      // nothing is loaded if one of the files can't be read
+      for (Path other : files) {
+        engine.checkTimeLimit();
+        for (SystemModel model : parse(other)) {
+          others.computeIfAbsent(SystemModel.enclosing(model.name()), x -> new ArrayList<>())
+              .add(model);
+        }
+      }
+      List<SystemModel> models = new ArrayList<>();
+      top.forEach(model -> models.add(withOtherFiles(model, others)));
+      // a file may belong to a package which isn't in the folder
+      while (!others.isEmpty()) {
+        String first = others.keySet().iterator().next();
+        others.remove(first).forEach(model -> models.add(withOtherFiles(model, others)));
+      }
+      SystemModelRegistry.of(engine).putAll(models);
+      return references(top);
+    }
+
+    /**
+     * A package with the classes in it which were read from other files.
+     *
+     * @param others the classes in the other files by the names of the packages around them; the ones
+     *        which are used are removed
+     */
+    private static SystemModel withOtherFiles(SystemModel model,
+        Map<String, List<SystemModel>> others) {
+      Map<String, SystemModel> changes = new HashMap<>();
+      for (SystemModel inner : model.classes()) {
+        SystemModel changed = withOtherFiles(inner, others);
+        if (changed != inner) {
+          changes.put(inner.name(), changed);
+        }
+      }
+      SystemModel result = changes.isEmpty() ? model : model.withClasses(model.name(), changes);
+      List<SystemModel> classes = others.remove(model.name());
+      return classes == null ? result
+          : result.withOtherFiles(
+              classes.stream().map(inner -> withOtherFiles(inner, others)).toList());
+    }
+
+    private static String read(Path file) throws IOException {
+      try {
+        return Files.readString(file, StandardCharsets.UTF_8);
+      } catch (CharacterCodingException ex) {
+        throw new ArgumentTypeException(file.getFileName() + ": the text isn't encoded in UTF-8");
+      }
+    }
+
+    private static boolean isPackage(Path file) {
+      return file.getFileName().toString().equals(PACKAGE);
+    }
+
+    /**
+     * The other files of the package in a folder. A folder without a file <code>package.mo</code>
+     * isn't a part of it.
+     */
+    private static void addFiles(Path folder, List<Path> files) throws IOException {
+      List<Path> entries;
+      try (Stream<Path> stream = Files.list(folder)) {
+        entries = stream.sorted().toList();
+      }
+      for (Path entry : entries) {
+        if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+          Path inner = entry.resolve(PACKAGE);
+          if (Files.isRegularFile(inner)) {
+            files.add(inner);
+            addFiles(entry, files);
+          }
+        } else if (entry.getFileName().toString().endsWith(".mo") && !isPackage(entry)) {
+          files.add(entry);
+        }
+      }
+    }
+
+    private static List<SystemModel> parse(Path file) throws IOException {
+      String source = read(file);
+      try {
+        return ModelicaParser.readModels(source);
+      } catch (ArgumentTypeException ex) {
+        throw new ArgumentTypeException(file.getFileName() + ": " + ex.getMessage());
+      }
     }
 
     @Override

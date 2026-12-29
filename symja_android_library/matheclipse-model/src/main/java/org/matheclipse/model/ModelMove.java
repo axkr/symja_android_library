@@ -12,6 +12,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
+import org.matheclipse.model.ModelicaParser.Redeclaration;
 import org.matheclipse.model.SystemModel.Algorithm;
 import org.matheclipse.model.SystemModel.Block;
 import org.matheclipse.model.SystemModel.BlockKind;
@@ -25,6 +26,7 @@ import org.matheclipse.model.SystemModel.Part;
 import org.matheclipse.model.SystemModel.Statement;
 import org.matheclipse.model.SystemModel.StatementBranch;
 import org.matheclipse.model.SystemModel.StatementKind;
+import org.matheclipse.model.SystemModel.Variation;
 
 /**
  * Gives a model another full name, or makes a copy with another name.
@@ -137,7 +139,11 @@ final class ModelMove {
       SystemModelRegistry.Constant target =
           isElement.test(text) ? null : registry.constant(text, model);
       if (target == null) {
-        return text;
+        // an enumeration is the size of an array or the range of a loop
+        SystemModel enumeration =
+            isElement.test(text) || iterators.contains(text) ? null : registry.find(text, model);
+        return enumeration == null || registry.literals(enumeration) == null ? text
+            : type.apply(text);
       }
       String fullName = nameOf(SystemModel.enclosing(target.name())) + "." + simpleName(text);
       return shortest(fullName, name, text,
@@ -158,18 +164,16 @@ final class ModelMove {
       list.replaceAll(d -> new Declaration(d.isProtected(), d.isFinal(), d.scoping(), d.prefix(),
           type.apply(d.type()), d.size() == null ? d.name()
               : d.baseName() + "[" + expression.apply(d.size()) + "]",
-          map(d.modifiers(), expression), expression.apply(d.value()),
-          expression.apply(d.condition())));
+          map(d.modifiers(), type, expression), expression.apply(d.value()),
+          expression.apply(d.condition()), map(d.variation(), type, expression)));
     }
-    parts.extendsModels
-        .replaceAll(e -> new Extension(type.apply(e.model()), map(e.modifiers(), expression)));
+    parts.extendsModels.replaceAll(e -> new Extension(e.prefix(), type.apply(e.model()),
+        expression.apply(e.size()), map(e.modifiers(), type, expression)));
+    parts.imports.replaceAll(this::imported);
+    parts.variation = map(parts.variation, type, expression);
     parts.equations.replaceAll(e -> map(e, expression));
     parts.initialEquations.replaceAll(e -> map(e, expression));
-    parts.events.replaceAll(event -> new Event(event.branches().stream()
-        .map(b -> new Branch(expression.apply(b.condition()),
-            b.assignments().stream().map(e -> map(e, expression)).toList(),
-            b.reinits().stream().map(e -> map(e, expression)).toList(), b.terminate()))
-        .toList()));
+    parts.events.replaceAll(event -> map(event, Set.of(), inLoops));
     parts.connections.replaceAll(c -> map(c, expression));
     parts.blocks.replaceAll(b -> map(b, Set.of(), inLoops));
     parts.algorithms.replaceAll(a -> new Algorithm(a.isInitial(), map(a.statements(), Set.of(), inLoops)));
@@ -200,6 +204,18 @@ final class ModelMove {
     return new Connection(expression.apply(connection.from()), expression.apply(connection.to()));
   }
 
+  /** @param names the variables of the loops around the event */
+  private static Event map(Event event, Set<String> names,
+      Function<Set<String>, UnaryOperator<String>> inLoops) {
+    UnaryOperator<String> expression = inLoops.apply(names);
+    return new Event(event.branches().stream()
+        .map(b -> new Branch(expression.apply(b.condition()),
+            b.assignments().stream().map(e -> map(e, expression)).toList(),
+            b.reinits().stream().map(e -> map(e, expression)).toList(), b.terminate(),
+            b.blocks().stream().map(block -> map(block, names, inLoops)).toList()))
+        .toList());
+  }
+
   /** @param names the variables of the loops around the block */
   private static Block map(Block block, Set<String> names,
       Function<Set<String>, UnaryOperator<String>> inLoops) {
@@ -210,7 +226,8 @@ final class ModelMove {
       UnaryOperator<String> expression = inLoops.apply(inside);
       return new Part(header, part.equations().stream().map(e -> map(e, expression)).toList(),
           part.connections().stream().map(c -> map(c, expression)).toList(),
-          part.blocks().stream().map(b -> map(b, inside, inLoops)).toList());
+          part.blocks().stream().map(b -> map(b, inside, inLoops)).toList(),
+          part.events().stream().map(e -> map(e, inside, inLoops)).toList());
     }).toList());
   }
 
@@ -231,10 +248,47 @@ final class ModelMove {
   }
 
   private static Map<String, String> map(Map<String, String> modifiers,
-      UnaryOperator<String> expression) {
+      UnaryOperator<String> type, UnaryOperator<String> expression) {
     Map<String, String> result = new LinkedHashMap<>();
-    modifiers.forEach((key, value) -> result.put(key, expression.apply(value)));
+    modifiers.forEach((key, value) -> {
+      if (key.contains(SystemModel.REDECLARE)) {
+        Redeclaration element = ModelicaParser.parseRedeclaration(value);
+        Declaration d = element.declaration();
+        value = new Redeclaration(element.kind(),
+            new Declaration(false, false, "", d.prefix(), type.apply(d.type()),
+                d.size() == null ? d.name()
+                    : d.baseName() + "[" + expression.apply(d.size()) + "]",
+                map(d.modifiers(), type, expression), expression.apply(d.value()), null,
+                map(d.variation(), type, expression))).toModelica();
+        result.put(key, value);
+      } else {
+        result.put(key, expression.apply(value));
+      }
+    });
     return result;
+  }
+
+  /** The import <code>"a = P.a"</code> or <code>"P.*"</code> with the new name of the package. */
+  private String imported(String declaration) {
+    if (declaration.endsWith(".*")) {
+      return nameOf(declaration.substring(0, declaration.length() - 2)) + ".*";
+    }
+    String[] names = declaration.split(" = ");
+    String target = oldNames.contains(names[1]) ? nameOf(names[1])
+        : nameOf(SystemModel.enclosing(names[1])) + "." + simpleName(names[1]);
+    return names[0] + " = " + (names[1].indexOf('.') < 0 ? nameOf(names[1]) : target);
+  }
+
+  private static Variation map(Variation variation, UnaryOperator<String> type,
+      UnaryOperator<String> expression) {
+    if (variation.constraint() == null) {
+      return variation;
+    }
+    Extension constraint = ModelicaParser.parseConstraint(variation.constraint());
+    Map<String, String> modifiers = map(constraint.modifiers(), type, expression);
+    return new Variation(variation.isRedeclared(), variation.isReplaceable(),
+        type.apply(constraint.model())
+            + (modifiers.isEmpty() ? "" : SystemModel.argumentList(modifiers)));
   }
 
   private static Equation map(Equation equation, UnaryOperator<String> expression) {
