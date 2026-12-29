@@ -6724,6 +6724,16 @@ public class S {
       S.initFinalSymbol("ControllabilityMatrix", ID.ControllabilityMatrix);
 
   /**
+   * ControllableModelQ(x) - TODO describe `ControllableModelQ`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ControllableModelQ.md">ControllableModelQ
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ControllableModelQ =
+      S.initFinalSymbol("ControllableModelQ", ID.ControllableModelQ);
+
+  /**
    * ControllerLinking(x) - TODO describe `ControllerLinking`.
    * 
    * @see <a href=
@@ -10729,6 +10739,26 @@ public class S {
       S.initFinalSymbol("EstimatedDistribution", ID.EstimatedDistribution);
 
   /**
+   * EstimatorGains(x) - TODO describe `EstimatorGains`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/EstimatorGains.md">EstimatorGains
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol EstimatorGains =
+      S.initFinalSymbol("EstimatorGains", ID.EstimatorGains);
+
+  /**
+   * EstimatorRegulator(x) - TODO describe `EstimatorRegulator`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/EstimatorRegulator.md">EstimatorRegulator
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol EstimatorRegulator =
+      S.initFinalSymbol("EstimatorRegulator", ID.EstimatorRegulator);
+
+  /**
    * EuclideanDistance(u, v) - returns the euclidean distance between `u` and `v`.
    * 
    * @see <a href=
@@ -13433,6 +13463,25 @@ public class S {
    */
   public final static IBuiltInSymbol GaborWavelet =
       S.initFinalSymbol("GaborWavelet", ID.GaborWavelet);
+
+  /**
+   * GainMargins(x) - TODO describe `GainMargins`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/GainMargins.md">GainMargins
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol GainMargins = S.initFinalSymbol("GainMargins", ID.GainMargins);
+
+  /**
+   * GainPhaseMargins(x) - TODO describe `GainPhaseMargins`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/GainPhaseMargins.md">GainPhaseMargins
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol GainPhaseMargins =
+      S.initFinalSymbol("GainPhaseMargins", ID.GainPhaseMargins);
 
   /**
    * Gamma(z) - is the gamma function on the complex number `z`.
@@ -17650,6 +17699,16 @@ public class S {
       S.initFinalSymbol("KaiserWindow", ID.KaiserWindow);
 
   /**
+   * KalmanEstimator(x) - TODO describe `KalmanEstimator`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/KalmanEstimator.md">KalmanEstimator
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol KalmanEstimator =
+      S.initFinalSymbol("KalmanEstimator", ID.KalmanEstimator);
+
+  /**
    * KaryTree(v) - create a binary tree graph with `v` vertices.
    * 
    * @see <a href=
@@ -19997,6 +20056,26 @@ public class S {
    */
   public final static IBuiltInSymbol LowpassFilter =
       S.initFinalSymbol("LowpassFilter", ID.LowpassFilter);
+
+  /**
+   * LQGRegulator(x) - TODO describe `LQGRegulator`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/LQGRegulator.md">LQGRegulator
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol LQGRegulator =
+      S.initFinalSymbol("LQGRegulator", ID.LQGRegulator);
+
+  /**
+   * LQRegulatorGains(x) - TODO describe `LQRegulatorGains`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/LQRegulatorGains.md">LQRegulatorGains
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol LQRegulatorGains =
+      S.initFinalSymbol("LQRegulatorGains", ID.LQRegulatorGains);
 
   /**
    * LucasL(n) - gives the `n`th Lucas number.
@@ -23836,6 +23915,16 @@ public class S {
   public final static IBuiltInSymbol ObservabilityMatrix =
       S.initFinalSymbol("ObservabilityMatrix", ID.ObservabilityMatrix);
 
+  /**
+   * ObservableModelQ(x) - TODO describe `ObservableModelQ`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ObservableModelQ.md">ObservableModelQ
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ObservableModelQ =
+      S.initFinalSymbol("ObservableModelQ", ID.ObservableModelQ);
+
   public final static IBuiltInSymbol Octahedron = S.initFinalSymbol("Octahedron", ID.Octahedron);
 
   /**
@@ -25202,6 +25291,16 @@ public class S {
    *      documentation</a>
    */
   public final static IBuiltInSymbol PfaffianDet = S.initFinalSymbol("PfaffianDet", ID.PfaffianDet);
+
+  /**
+   * PhaseMargins(x) - TODO describe `PhaseMargins`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/PhaseMargins.md">PhaseMargins
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol PhaseMargins =
+      S.initFinalSymbol("PhaseMargins", ID.PhaseMargins);
 
   /**
    * Pi - is the constant `Pi`.
@@ -30913,6 +31012,16 @@ public class S {
       S.initFinalSymbol("StartProcess", ID.StartProcess);
 
   /**
+   * StateFeedbackGains(x) - TODO describe `StateFeedbackGains`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/StateFeedbackGains.md">StateFeedbackGains
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol StateFeedbackGains =
+      S.initFinalSymbol("StateFeedbackGains", ID.StateFeedbackGains);
+
+  /**
    * StateSpaceModel(x) - TODO describe `StateSpaceModel`.
    * 
    * @see <a href=
@@ -32403,6 +32512,16 @@ public class S {
       S.initFinalSymbol("SystemsModelDelay", ID.SystemsModelDelay);
 
   /**
+   * SystemsModelDimensions(x) - TODO describe `SystemsModelDimensions`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelDimensions.md">SystemsModelDimensions
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelDimensions =
+      S.initFinalSymbol("SystemsModelDimensions", ID.SystemsModelDimensions);
+
+  /**
    * SystemsModelFeedbackConnect(x) - TODO describe `SystemsModelFeedbackConnect`.
    * 
    * @see <a href=
@@ -32421,6 +32540,16 @@ public class S {
    */
   public final static IBuiltInSymbol SystemsModelLabels =
       S.initFinalSymbol("SystemsModelLabels", ID.SystemsModelLabels);
+
+  /**
+   * SystemsModelOrder(x) - TODO describe `SystemsModelOrder`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelOrder.md">SystemsModelOrder
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelOrder =
+      S.initFinalSymbol("SystemsModelOrder", ID.SystemsModelOrder);
 
   /**
    * SystemsModelParallelConnect(x) - TODO describe `SystemsModelParallelConnect`.
@@ -32451,6 +32580,16 @@ public class S {
    */
   public final static IBuiltInSymbol SystemsModelSimplify =
       S.initFinalSymbol("SystemsModelSimplify", ID.SystemsModelSimplify);
+
+  /**
+   * SystemsModelStateFeedbackConnect(x) - TODO describe `SystemsModelStateFeedbackConnect`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelStateFeedbackConnect.md">SystemsModelStateFeedbackConnect
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelStateFeedbackConnect =
+      S.initFinalSymbol("SystemsModelStateFeedbackConnect", ID.SystemsModelStateFeedbackConnect);
 
   /**
    * Table(expr, {i, n}) - evaluates `expr` with `i` ranging from `1` to `n`, returning a list of
