@@ -10,6 +10,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.ISymbol;
 
 /**
  * The real roots of a sum of a power of the variable and an exponential or a logarithm of it,
@@ -20,6 +21,9 @@ import org.matheclipse.core.interfaces.IInteger;
  * <li><code>a*b^(p*x+q)+c*x^n == 0</code>, like <code>2^x == x^2</code>
  * <li><code>a*Log(r*x)+c*x^n+d == 0</code> with <code>r&gt;0</code>, like
  * <code>x^2+Log(x) == 3</code>
+ * <li><code>a*x^k*b^(p*x+q)+c*x^m == 0</code>, like <code>x^2*E^x == 2</code>
+ * <li><code>a*x^k*Log(r*x)+c*x^m+d*x^k == 0</code> with <code>r&gt;0</code>, like
+ * <code>Log(x)/x == 1/5</code>
  * </ul>
  *
  * The parameters are real numbers.
@@ -51,21 +55,52 @@ public final class LambertEquation {
    *         isn't decided
    */
   public static @AllowNIL IAST realRoots(IExpr f, IExpr x, EvalEngine engine) {
+    final IExpr logarithm = F.Log(x);
+    if (!f.isFree(logarithm, true)) {
+      final ISymbol u = F.Dummy("u");
+      final IExpr g = F.subst(f, logarithm, u);
+      if (g.isFree(x, true) && !g.isFree(t -> t.isLog() && !t.isFree(u, true), true)) {
+        // an equation in Log(x): Log(3/Log(x)) == 2*Log(x)
+        final IAST logarithms = realRoots(g, u, engine);
+        return logarithms.isPresent() ? logarithms.map(t -> engine.evaluate(F.Exp(t)), 1) : F.NIL;
+      }
+    }
     final LambertEquation equation = new LambertEquation(x, engine);
     final IExpr expanded = engine.evaluate(F.Expand(f));
-    if (!expanded.isPlus() || !((IAST) expanded).forAll(equation::addTerm)
-        || equation.a.isZero() || equation.c.isZero()) {
+    if (!expanded.isPlus()) {
+      return F.NIL;
+    }
+    final IExpr power = powerFactor((IAST) expanded, x);
+    if (power.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr sum = power.isZero() ? expanded
+        : engine.evaluate(F.Expand(F.Times(F.Power(x, F.Negate(power)), expanded)));
+    if (!sum.isPlus() || !((IAST) sum).forAll(equation::addTerm) || equation.a.isZero()
+        || equation.c.isZero()) {
+      return F.NIL;
+    }
+    if (equation.r.isNIL() && !power.isZero() && !equation.d.isZero()) {
       return F.NIL;
     }
     final List<IExpr> roots = equation.roots();
     if (roots == null) {
       return F.NIL;
     }
+    if (equation.r.isNIL() && power.isPositiveResult()
+        && F.Plus(equation.n, power).eval(engine).isPositiveResult()) {
+      // both terms have a power of x as factor
+      roots.add(F.C0);
+    }
     final List<IExpr> sorted = new ArrayList<IExpr>();
     for (IExpr root : roots) {
       final double value = engine.evalQuiet(F.N(root)).evalfNaN();
       if (Double.isNaN(value)) {
         return F.NIL;
+      }
+      if (value < 0.0 && !power.isInteger()) {
+        // the factor x^(1/2) isn't real
+        continue;
       }
       if (Math.abs(value) < 1.0e6 && Math.abs(value - Math.rint(value)) < 1.0e-9) {
         // ProductLog(-1, -Log(2)/2) is -2*Log(2)
@@ -81,6 +116,37 @@ public final class LambertEquation {
       sorted.add(i, root);
     }
     return F.ListAlloc(sorted);
+  }
+
+  /**
+   * The exponent <code>k</code> of the factor <code>x^k</code> of the term with the exponential or
+   * the logarithm.
+   *
+   * @return {@link F#NIL} if there isn't exactly one such term or <code>k</code> is no rational
+   *         number
+   */
+  private static @AllowNIL IExpr powerFactor(IAST sum, IExpr x) {
+    IExpr power = F.NIL;
+    for (IExpr term : sum) {
+      IExpr exponent = F.C0;
+      boolean transcendental = false;
+      for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+        if (factor.equals(x)) {
+          exponent = F.C1;
+        } else if (factor.isPower() && factor.base().equals(x)) {
+          exponent = factor.exponent();
+        } else if (!factor.isFree(x, true)) {
+          transcendental = true;
+        }
+      }
+      if (transcendental) {
+        if (power.isPresent() || !exponent.isRational()) {
+          return F.NIL;
+        }
+        power = exponent;
+      }
+    }
+    return power;
   }
 
   /** Sort a term into the parameters, <code>false</code> if it doesn't fit. */
@@ -128,6 +194,11 @@ public final class LambertEquation {
     if (rest.isLog()) {
       r = engine.evaluate(F.Divide(rest.first(), x));
       a = factor;
+      if (!r.isFree(x, true)) {
+        // Log(r/x) == -Log(x/r), which is real for x>0 as r>0
+        r = engine.evaluate(F.Power(F.Times(rest.first(), x), F.CN1));
+        a = engine.evaluate(F.Negate(factor));
+      }
       return isRealNumber(r) && r.isPositiveResult();
     }
     return false;
@@ -159,24 +230,26 @@ public final class LambertEquation {
     if (n.isOne()) {
       return linear(amplitude, slope, c, d);
     }
-    if (!d.isZero() || !n.isInteger() || !n.isPositive()) {
+    if (!d.isZero()) {
       return null;
     }
     // x^n == s*E^(slope*x) with s == -amplitude/c
     final IExpr s = engine.evaluate(F.Divide(F.Negate(amplitude), c));
-    final boolean even = ((IInteger) n).isEven();
+    // a root of a negative x isn't real: x^(1/2) has a value for x>0 only
+    final boolean integer = n.isInteger();
+    final boolean even = integer && ((IInteger) n).isEven();
     if (!s.isPositiveResult() && !s.isNegativeResult()) {
       return null;
     }
     final List<IExpr> result = new ArrayList<IExpr>();
-    if (even && s.isNegativeResult()) {
+    if ((even || !integer) && s.isNegativeResult()) {
       return result;
     }
     final boolean positive = s.isPositiveResult();
     final IExpr root =
         F.Power(positive ? s : F.Negate(s), F.Power(n, F.CN1));
     for (int sign = -1; sign <= 1; sign += 2) {
-      if (!even && positive != (sign > 0)) {
+      if (integer ? !even && positive != (sign > 0) : sign < 0) {
         continue;
       }
       // x*E^(-slope*x/n) == sign*root

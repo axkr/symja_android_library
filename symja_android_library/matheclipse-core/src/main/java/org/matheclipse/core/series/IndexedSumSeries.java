@@ -275,6 +275,15 @@ public final class IndexedSumSeries {
       }
       ASTSeriesData series =
           ASTSeriesData.seriesDataRecursive(value, x, x0, n, direction, engine);
+      if (series != null && !value.isFreeAST(S.EllipticTheta)
+          && series.truncateOrder() < (n + 1L) * series.puiseuxDenominator()) {
+        // a factor q^(-1/4) of a theta function lowers the order of the product
+        final int missing = Math.floorDiv(
+            (n + 1) * series.puiseuxDenominator() - series.truncateOrder() - 1,
+            series.puiseuxDenominator()) + 1;
+        series =
+            ASTSeriesData.seriesDataRecursive(value, x, x0, n + missing, direction, engine);
+      }
       if (series == null) {
         return null;
       }
@@ -326,7 +335,8 @@ public final class IndexedSumSeries {
       if (y.isPower()) {
         return !y.base().isFree(x) && !y.exponent().isFree(k) && !analysis.isUnit(y.base());
       }
-      return y.isAST(S.QPochhammer) && !y.isFree(x) && !y.isFree(k);
+      return (y.isAST(S.QPochhammer) || y.isAST(S.EllipticTheta)) && !y.isFree(x)
+          && !y.isFree(k);
     }, true);
   }
 
@@ -390,7 +400,16 @@ public final class IndexedSumSeries {
       return indexFreeSplits.get(expr);
     }
     if (expr.isTimes()) {
-      return splitTimes((IAST) expr);
+      Split triangular = splitTriangularTheta((IAST) expr);
+      return triangular != null ? triangular : splitTimes((IAST) expr);
+    }
+    if (expr.isAST(S.EllipticTheta, 4) && expr.second().isZero()
+        && (expr.first().equals(F.C3) || expr.first().equals(F.C4))) {
+      // 1 + 2*q + 2*q^4 + ... or with alternating signs
+      Split q = split(((IAST) expr).arg3());
+      return q != null && q.constant.isZero() && isPositiveOrder(q.bounds)
+          ? new Split(F.C1, q.bounds)
+          : null;
     }
     if (expr.isPlus()) {
       return splitPlus((IAST) expr);
@@ -453,6 +472,25 @@ public final class IndexedSumSeries {
     }
     // only the computed terms are known to vanish
     return new Split(constant, single(F.ZZ(series.truncateOrder())));
+  }
+
+  /**
+   * <code>c*EllipticTheta(2, 0, q)/q^(1/4)</code>, which is
+   * <code>2*c*(1 + q^2 + q^6 + ...)</code>.
+   */
+  @Nullable
+  private Split splitTriangularTheta(IAST times) {
+    final int i = times.indexOf(factor -> factor.isAST(S.EllipticTheta, 4)
+        && factor.first().equals(F.C2) && factor.second().isZero());
+    if (i < 1) {
+      return null;
+    }
+    final IExpr nome = ((IAST) times.get(i)).arg3();
+    final IExpr rest = engine.evaluate(F.Times(F.C2, times.splice(i), F.Power(nome, F.C1D4)));
+    final Split q = rest.isFree(x) ? split(nome) : null;
+    return q != null && q.constant.isZero() && isPositiveOrder(q.bounds)
+        ? new Split(rest, q.bounds)
+        : null;
   }
 
   @Nullable

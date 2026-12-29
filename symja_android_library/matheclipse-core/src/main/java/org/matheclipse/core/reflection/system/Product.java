@@ -1,6 +1,8 @@
 package org.matheclipse.core.reflection.system;
 
 import static org.matheclipse.core.expression.F.Times;
+import java.util.ArrayList;
+import java.util.List;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.ListFunctions;
 import org.matheclipse.core.convert.VariablesSet;
@@ -20,6 +22,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IIterator;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.patternmatching.Matcher;
@@ -391,6 +394,9 @@ public class Product extends ListFunctions.Table implements ProductRules {
                 }
               }
               IExpr qForm = qPochhammerProduct(arg1, var, from, F.NIL, engine);
+              if (qForm.isNIL()) {
+                qForm = geometricQuotientProduct(arg1, var, from, engine);
+              }
               if (qForm.isPresent()) {
                 return qForm;
               }
@@ -720,7 +726,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
           return hyperfactorialProduct(base, exponent, k, lower, upper, pochhammerForm, engine);
         }
         // Exponential product: base^f(k) -> base^Sum(f(k))
-        IExpr sum = engine.evaluate(F.Sum(exponent, F.List(k, lower, upper)));
+        IExpr sum = engine.evalQuiet(F.Sum(exponent, F.List(k, lower, upper)));
         if (sum.isPresent() && !sum.isAST(S.Sum)) {
           return engine.evaluate(F.Power(base, sum));
         }
@@ -920,6 +926,173 @@ public class Product extends ListFunctions.Table implements ProductRules {
       return F.NIL;
     }
     return engine.evaluate(F.Power(F.binaryAST2(S.QPochhammer, a, ratio), exponent));
+  }
+
+  /**
+   * <code>Product(R(g^(-k)), {k, from, Infinity})</code> for a rational function <code>R</code>
+   * with <code>R(0) == 1</code>, whose numerator and denominator have factors
+   * <code>1+c*t^n</code> only: such a factor gives
+   * <code>QPochhammer(-c*g^(-n*from), g^(-n))</code>. An example is <code>2^k/(2^k+1)</code>, which
+   * is <code>1/(1+2^(-k))</code>.
+   *
+   * @return {@link F#NIL} if the term isn't of this form or a factor of the denominator vanishes
+   */
+  private static @AllowNIL IExpr geometricQuotientProduct(IExpr term, ISymbol k, IExpr from,
+      EvalEngine engine) {
+    if (!from.isInteger()) {
+      return F.NIL;
+    }
+    // the ratios b^p of the powers b^(p*k+q)
+    final List<IExpr> ratios = new ArrayList<>();
+    if (!geometricRatios(term, k, ratios, engine) || ratios.isEmpty()) {
+      return F.NIL;
+    }
+    IExpr g = F.NIL;
+    double smallest = Double.POSITIVE_INFINITY;
+    for (IExpr ratio : ratios) {
+      final double size = Math.abs(Math.log(ratio.evalf()));
+      if (size < smallest) {
+        smallest = size;
+        g = ratio;
+      }
+    }
+    if (g.evalf() < 1.0) {
+      g = engine.evaluate(F.Power(g, F.CN1));
+    }
+    final IExpr generator = g;
+    if (!isShortPower(g, from)) {
+      return F.NIL;
+    }
+    final ISymbol t = F.Dummy("t");
+    final boolean[] failed = new boolean[1];
+    final IExpr substituted = F.subst(term, x -> {
+      if (x.isPower() && x.base().isFree(k) && !x.exponent().isFree(k)) {
+        final IExpr offset = engine.evaluate(F.subst(x.exponent(), k, F.C0));
+        final IExpr slope = engine.evaluate(F.D(x.exponent(), k));
+        if (offset.isInteger() && !isShortPower(x.base(), offset)) {
+          failed[0] = true;
+          return F.NIL;
+        }
+        final IExpr ratio = engine.evaluate(F.Power(x.base(), slope));
+        final long n = Math.round(Math.log(ratio.evalf()) / Math.log(generator.evalf()));
+        if (!engine.evaluate(F.Power(generator, F.ZZ(n))).equals(ratio)) {
+          failed[0] = true;
+        }
+        return engine.evaluate(F.Times(F.Power(x.base(), offset), F.Power(t, F.ZZ(-n))));
+      }
+      return F.NIL;
+    });
+    if (failed[0] || !substituted.isFree(k)) {
+      return F.NIL;
+    }
+    final IExpr together = engine.evaluate(F.Together(substituted));
+    final IExpr[] parts =
+        {engine.evaluate(F.Numerator(together)), engine.evaluate(F.Denominator(together))};
+    if (!parts[0].isPolynomial(t) || !parts[1].isPolynomial(t)
+        || !engine.evaluate(F.Subtract(F.subst(parts[0], t, F.C0), F.subst(parts[1], t, F.C0)))
+            .isZero()) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.TimesAlloc(4);
+    boolean isZero = false;
+    for (int i = 0; i < 2; i++) {
+      final IExpr factorList = engine.evaluate(F.FactorList(parts[i]));
+      if (!factorList.isList()) {
+        return F.NIL;
+      }
+      for (IExpr entry : (IAST) factorList) {
+        final IExpr factor = entry.first();
+        if (factor.isFree(t)) {
+          continue;
+        }
+        final IExpr constant = engine.evaluate(F.subst(factor, t, F.C0));
+        final IExpr power = engine.evaluate(F.Divide(F.Subtract(factor, constant), constant));
+        final IExpr n = engine.evaluate(F.Exponent(factor, t));
+        final IExpr c = constant.isZero() ? S.Indeterminate
+            : engine.evaluate(F.Expand(F.Times(power, F.Power(t, F.Negate(n)))));
+        if (!c.isFree(t) || !c.isNumericFunction(true)) {
+          return F.NIL;
+        }
+        final IExpr r = engine.evaluate(F.Power(generator, F.Negate(n)));
+        if (!isShortPower(r, from)) {
+          return F.NIL;
+        }
+        final IExpr first = engine.evaluate(F.Times(F.CN1, c, F.Power(r, from)));
+        if (hasZeroFactor(first, r, engine)) {
+          if (i == 1) {
+            return F.NIL;
+          }
+          isZero = true;
+          continue;
+        }
+        result.append(F.Power(F.binaryAST2(S.QPochhammer, first, r),
+            i == 0 ? entry.second() : F.Negate(entry.second())));
+      }
+    }
+    return isZero ? F.C0 : engine.evaluate(result);
+  }
+
+  /** The most bits of an exact power in {@link #geometricQuotientProduct}. */
+  private static final long MAX_POWER_BITS = 20_000L;
+
+  /** Whether the power of a rational <code>base</code> has a moderate number of digits. */
+  private static boolean isShortPower(IExpr base, IExpr exponent) {
+    final int n = exponent.toIntDefault();
+    if (F.isNotPresent(n) || !base.isRational()) {
+      return false;
+    }
+    final IRational b = (IRational) base;
+    final long bits =
+        Math.max(b.toBigNumerator().bitLength(), b.toBigDenominator().bitLength());
+    return Math.abs((long) n) * bits <= MAX_POWER_BITS;
+  }
+
+  /** Whether one of the factors <code>1-a*r^j</code> of <code>QPochhammer(a, r)</code> is 0. */
+  private static boolean hasZeroFactor(IExpr a, IExpr r, EvalEngine engine) {
+    if (!a.isPositiveResult()) {
+      return false;
+    }
+    final long j = Math.round(-Math.log(a.evalf()) / Math.log(r.evalf()));
+    return j >= 0
+        && engine.evaluate(F.Subtract(F.Times(a, F.Power(r, F.ZZ(j))), F.C1)).isZero();
+  }
+
+  /**
+   * Collect the values <code>b^p</code> of the powers <code>b^(p*k+q)</code> in <code>expr</code>
+   * with a positive rational <code>b</code> and an integer <code>p</code>.
+   *
+   * @return <code>false</code> if <code>k</code> occurs in another place
+   */
+  private static boolean geometricRatios(IExpr expr, ISymbol k, List<IExpr> ratios,
+      EvalEngine engine) {
+    if (expr.isFree(k)) {
+      return true;
+    }
+    if (expr.isPower() && !expr.exponent().isFree(k)) {
+      final IExpr slope = engine.evaluate(F.D(expr.exponent(), k));
+      if (!expr.base().isRational() || !expr.base().isPositive() || expr.base().isOne()
+          || !slope.isInteger() || slope.isZero()) {
+        return false;
+      }
+      if (!isShortPower(expr.base(), slope)) {
+        return false;
+      }
+      final IExpr ratio = engine.evaluate(F.Power(expr.base(), slope));
+      if (!Double.isFinite(ratio.evalf()) || ratio.evalf() == 0.0) {
+        return false;
+      }
+      ratios.add(ratio);
+      return true;
+    }
+    if (!expr.isPlus() && !expr.isTimes() && !expr.isPower()) {
+      return false;
+    }
+    for (IExpr arg : (IAST) expr) {
+      if (!geometricRatios(arg, k, ratios, engine)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

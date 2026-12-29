@@ -3927,6 +3927,22 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
 
     /**
+     * Whether a factor has no zero: a nonzero number, a power with such a base, or a negative power
+     * of a polynomial.
+     */
+    private static boolean isNeverZero(IExpr factor, IAST variables) {
+      if (factor.isNumber()) {
+        return !factor.isZero();
+      }
+      if (!factor.isPower()) {
+        return false;
+      }
+      final IExpr base = factor.base();
+      return base.isPositiveResult()
+          || (factor.exponent().isNegativeResult() && base.isPolynomial(variables));
+    }
+
+    /**
      * Analyze the <code>Time(..., ...)</code> expression in the given list of equations. If the
      * expression is of the form <code>Times(..., ...) == 0</code>, set each factor equal to
      * <code>0</code> and solve the resulting equations recursively. * @param times the
@@ -3945,9 +3961,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         boolean numericFlag, IAST variables, boolean multipleValues, Set<IExpr> subSolutionSet,
         int i, EvalEngine engine) {
       IAST temp;
+      if (times.forAll(factor -> isNeverZero(factor, variables))) {
+        // E^(1/x)/x^2: no value solves a factor
+        return 1;
+      }
       int candidates = 0;
       for (int j = 1; j < times.size(); j++) {
-        if (!times.get(j).isFree(Predicates.in(variables), true)) {
+        if (!times.get(j).isFree(Predicates.in(variables), true)
+            && !isNeverZero(times.get(j), variables)) {
           // try to get a solution from this Times() factor
           IASTMutable clonedEqualZeroList = termsEqualZeroList.setAtCopy(i, times.get(j));
           temp = solveEquations(clonedEqualZeroList, inequationsList, variables, 0, numericFlag,

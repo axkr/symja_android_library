@@ -4454,6 +4454,17 @@ public class Sum extends ListFunctions.Table implements SumRules {
         }
       }
     }
+    if (to.isInfinity() && from.isInteger() && !from.isNegative()
+        && SumStructured.isDivergentCentralBinomial(expr, var, engine)) {
+      // Sum does not converge.
+      return Errors.printMessage(S.Sum, "div", F.List(), engine);
+    }
+    if (to.isInfinity() && (from.isInteger() || from.isNegativeInfinity())) {
+      IExpr structured = SumStructured.sum(expr, var, from, engine);
+      if (structured.isPresent()) {
+        return structured;
+      }
+    }
     if (to.isInfinity() && from.isInteger() && !from.isNegative()) {
       IExpr exponential = polynomialExponentialSeries(expr, var, (IInteger) from, engine);
       if (exponential.isPresent()) {
@@ -4891,6 +4902,16 @@ public class Sum extends ListFunctions.Table implements SumRules {
         && arithmetic.exponent().isAST(S.PrimeNu, 2) && arithmetic.exponent().first().equals(n)) {
       // the number of the squarefree divisors
       generating = F.Divide(F.Sqr(F.Zeta(s)), F.Zeta(F.Times(F.C2, s)));
+    } else if (arithmetic.isAST(S.SquaresR, 3) && arithmetic.second().equals(n)
+        && arithmetic.first().equals(F.C2)) {
+      // 4*Zeta(s)*(1-1/3^s+1/5^s-...)
+      generating = F.Times(F.C4, F.Zeta(s), dirichletBeta(s));
+    } else if (arithmetic.isAST(S.SquaresR, 3) && arithmetic.second().equals(n)
+        && arithmetic.first().equals(F.C4)) {
+      // the number is 8 times the sum of the divisors which aren't multiples of 4
+      generating = F.Times(F.C8, F.Subtract(F.C1, F.Power(F.C4, F.Subtract(F.C1, s))), F.Zeta(s),
+          F.Zeta(F.Subtract(s, F.C1)));
+      abscissa = F.C2;
     } else {
       return F.NIL;
     }
@@ -4904,6 +4925,24 @@ public class Sum extends ListFunctions.Table implements SumRules {
       return F.NIL;
     }
     return engine.evaluate(F.Times(constant.oneIdentity1(), generating));
+  }
+
+  /** The largest exponent for which {@link #dirichletBeta} is written with an Euler number. */
+  private static final int MAX_BETA_VALUE = 100;
+
+  /** <code>1-1/3^s+1/5^s-1/7^s+...</code>. */
+  private static IExpr dirichletBeta(IExpr s) {
+    if (s.equals(F.C2)) {
+      return S.Catalan;
+    }
+    final int n = s.toIntDefault();
+    if (n > 0 && n <= MAX_BETA_VALUE && n % 2 == 1) {
+      // Abs(EulerE(n-1))*Pi^n/(2^(n+1)*(n-1)!)
+      return F.Times(F.Abs(F.EulerE(F.ZZ(n - 1))), F.Power(S.Pi, s),
+          F.Power(F.Times(F.Power(F.C2, F.ZZ(n + 1)), F.Factorial(F.ZZ(n - 1))), F.CN1));
+    }
+    return F.Times(F.Power(F.C4, F.Negate(s)),
+        F.Subtract(F.Zeta(s, F.C1D4), F.Zeta(s, F.QQ(3, 4))));
   }
 
   /** Test for <code>DivisorSigma(k, n)</code> with a <code>k</code> free of <code>n</code>. */

@@ -612,6 +612,11 @@ final class SumSeries {
     return result;
   }
 
+  /** Compare the value <code>result</code> of the series from <code>from</code> with its terms. */
+  static boolean agrees(IExpr term, ISymbol k, int from, IExpr result, EvalEngine engine) {
+    return new SumSeries(k, from, engine).agrees(term, result);
+  }
+
   /**
    * Compare a sum of numbers with its first terms. A series which converges slower than this
    * number of terms shows isn't refused if the last terms are still sizeable.
@@ -645,6 +650,7 @@ final class SumSeries {
       }
     }
     final double error = sum.subtract(value).norm();
-    return error <= CHECK_ERROR * (1.0 + value.norm()) + terms * last;
+    // the rest of the terms Log(i)/i^2 is a bit larger than terms*last
+    return error <= CHECK_ERROR * (1.0 + value.norm()) + 2.0 * terms * last;
   }
 }

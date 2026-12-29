@@ -35,6 +35,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.optimization.ProblemPrecision;
@@ -1218,11 +1219,21 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
         functions = ((IAST) ProblemPrecision.exact(evaluated, precision, engine)).copyAppendable();
       }
       IExpr refined = refine(functions, (IAST) result, precision, engine);
-      if (refined.isNIL() && functions.argSize() == 1 && result.argSize() == 1) {
-        // a function without a symbolic derivative, like f(x_?NumericQ) := ...
-        refined = secantRefine(functions.arg1(), (IAST) result, precision, engine);
-      } else if (refined.isNIL() && functions.argSize() == result.argSize()) {
-        refined = differenceNewtonRefine(functions, (IAST) result, precision, engine);
+      if (refined.isNIL()) {
+        // a machine number in the input, like the start value 1.5, gives the engine the machine
+        // precision, to which it would lower the digits of the iterates
+        final long enginePrecision = engine.getNumericPrecision();
+        engine.setNumericPrecision(precision + 5L);
+        try {
+          if (functions.argSize() == 1 && result.argSize() == 1) {
+            // a function without a symbolic derivative, like f(x_?NumericQ) := ...
+            refined = secantRefine(functions.arg1(), (IAST) result, precision, engine);
+          } else if (functions.argSize() == result.argSize()) {
+            refined = differenceNewtonRefine(functions, (IAST) result, precision, engine);
+          }
+        } finally {
+          engine.setNumericPrecision(enginePrecision);
+        }
       }
       if (refined.isPresent()) {
         return monitor == null ? refined : monitor.finish(refined);
@@ -1803,15 +1814,22 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     }
     IAST point = (IAST) exactPoint;
     IExpr tolerance = F.Power(F.C10, F.ZZ(-precision));
+    if (functions.leafCount() + evaluatedJacobian.leafCount() > LARGE_FUNCTION) {
+      // the exact value of a sum of many fractions has a huge common denominator
+      final IAST refined =
+          newtonWithNumbers(functions, evaluatedJacobian, variables, point, precision, engine);
+      if (refined.isPresent()) {
+        return staysAtRoot(refined, rules)
+            ? F.mapRange(1, n + 1, i -> F.Rule(variables.get(i), refined.get(i)))
+            : F.NIL;
+      }
+    }
     boolean settled = false;
     for (int iteration = 0; iteration < 16 && !settled; iteration++) {
       final IAST current = point;
       IAST substitution = F.mapRange(1, n + 1, i -> F.Rule(variables.get(i), current.get(i)));
-      IExpr values = engine.evalN(F.subst(functions, substitution), digits);
-      IExpr matrix = engine.evalN(F.subst(evaluatedJacobian, substitution), digits);
-      IExpr step = org.matheclipse.core.builtin.NumberTheory.Rationalize
-          .exact(engine.evaluate(F.LinearSolve(matrix, F.Negate(values))));
-      if (!step.isList() || step.argSize() != n || !((IAST) step).forAll(x -> x.isRational())) {
+      IExpr step = newtonStep(functions, evaluatedJacobian, substitution, digits, engine);
+      if (step.isNIL()) {
         return F.NIL;
       }
       IExpr next = engine.evaluate(F.Plus(point, step));
@@ -1824,16 +1842,91 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     if (!settled) {
       return F.NIL;
     }
-    // the same solution the machine search found, not another one the iteration jumped to
-    for (int i = 1; i <= n; i++) {
-      double start = rules.get(i).second().evalfNaN();
-      double end = point.get(i).evalfNaN();
-      if (!Double.isNaN(start) && !(Math.abs(end - start) <= 1e-4 * (1.0 + Math.abs(start)))) {
-        return F.NIL;
-      }
+    if (!staysAtRoot(point, rules)) {
+      return F.NIL;
     }
     final IAST exactPointResult = point;
     return F.mapRange(1, n + 1, i -> F.Rule(variables.get(i), exactPointResult.get(i)));
+  }
+
+  /** The leaf count of functions and Jacobian from which the iterates aren't exact fractions. */
+  private static final long LARGE_FUNCTION = 200L;
+
+  /**
+   * The same solution the machine search found, not another one the iteration jumped to.
+   */
+  private static boolean staysAtRoot(IAST point, IAST rules) {
+    for (int i = 1; i < rules.size(); i++) {
+      double start = rules.get(i).second().evalfNaN();
+      double end = point.get(i).evalfNaN();
+      if (!Double.isNaN(start) && !(Math.abs(end - start) <= 1e-4 * (1.0 + Math.abs(start)))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The step of Newton's iteration at the point <code>substitution</code>, as exact rational
+   * numbers.
+   */
+  @AllowNIL
+  private static IExpr newtonStep(IAST functions, IExpr jacobian, IAST substitution, long digits,
+      EvalEngine engine) {
+    IExpr values = engine.evalN(F.subst(functions, substitution), digits);
+    IExpr matrix = engine.evalN(F.subst(jacobian, substitution), digits);
+    IExpr step = org.matheclipse.core.builtin.NumberTheory.Rationalize
+        .exact(engine.evaluate(F.LinearSolve(matrix, F.Negate(values))));
+    return step.isList() && step.argSize() == functions.argSize()
+        && ((IAST) step).forAll(x -> x.isRational()) ? step : F.NIL;
+  }
+
+  /**
+   * Newton's iteration with iterates which are numbers of <code>precision</code> digits and some
+   * guard digits. The last point is checked with more digits: a function which loses the digits
+   * by cancellation has another step there.
+   *
+   * @param start the exact machine precision solution
+   * @return the exact rational values of the solution, or {@link F#NIL} if the iteration doesn't
+   *         settle or the check fails
+   */
+  @AllowNIL
+  private static IAST newtonWithNumbers(IAST functions, IExpr jacobian, IAST variables, IAST start,
+      int precision, EvalEngine engine) {
+    final int n = variables.argSize();
+    final IExpr tolerance = F.Power(F.C10, F.ZZ(-precision));
+    final long enginePrecision = engine.getNumericPrecision();
+    IAST point = start;
+    try {
+      boolean settled = false;
+      for (int iteration = 0; iteration < 16; iteration++) {
+        engine.checkTimeLimit();
+        final long digits = settled ? precision + 30L : precision + 10L;
+        engine.setNumericPrecision(digits);
+        final IAST current = point;
+        IAST substitution = F.mapRange(1, n + 1, i -> F.Rule(variables.get(i),
+            F.num(((IRational) current.get(i)).apfloatNumValue().apfloatValue()
+                .precision(digits))));
+        IExpr step = newtonStep(functions, jacobian, substitution, digits, engine);
+        if (step.isNIL()) {
+          return F.NIL;
+        }
+        final boolean small =
+            engine.evaluate(F.Less(F.Max(F.Abs(step)), tolerance)).isTrue();
+        if (settled) {
+          return small ? point : F.NIL;
+        }
+        IExpr next = engine.evaluate(F.Plus(point, step));
+        if (!next.isList()) {
+          return F.NIL;
+        }
+        point = (IAST) next;
+        settled = small;
+      }
+      return F.NIL;
+    } finally {
+      engine.setNumericPrecision(enginePrecision);
+    }
   }
 
   /** The root in machine precision. */

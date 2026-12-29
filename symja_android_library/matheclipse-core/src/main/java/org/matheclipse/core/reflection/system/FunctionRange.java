@@ -342,6 +342,56 @@ public class FunctionRange extends AbstractFunctionEvaluator {
       }
       spans.add(point);
     }
+    return unionOfSpans(spans, y, engine);
+  }
+
+  /**
+   * The range on the intervals of a condition for <code>x</code> if the function has poles or jumps
+   * inside, or if there are several intervals: the union of the ranges on the pieces.
+   * <code>1/x</code> for <code>-1&lt;x&lt;1</code> has the range <code>y&lt;-1||y&gt;1</code>.
+   *
+   * @return <code>null</code> if there is only one piece, {@link F#NIL} if the range of a piece
+   *         cannot be determined
+   */
+  private static @AllowNIL IExpr piecewiseRange(IExpr function, IExpr condition, ISymbol x, ISymbol y,
+      EvalEngine engine) {
+    final List<IAST> pieces =
+        Maximize.piecesBetweenSingularPoints(function, x, condition, engine);
+    if (pieces == null) {
+      return F.NIL;
+    }
+    if (pieces.size() < 2) {
+      return null;
+    }
+    final List<Span> spans = new ArrayList<>();
+    for (IAST piece : pieces) {
+      engine.checkTimeLimit();
+      final IExpr lower = piece.arg1();
+      final IExpr upper = piece.arg4();
+      final Span span;
+      if (lower.equals(upper)) {
+        final IExpr value = engine.evalQuiet(F.subst(function, x, lower));
+        span = isFiniteRealValue(value) ? Span.point(value) : null;
+      } else {
+        final IASTAppendable constraint = F.ast(S.And, 2);
+        if (!lower.isNegativeInfinity()) {
+          constraint.append(F.binaryAST2(piece.arg2(), lower, x));
+        }
+        if (!upper.isInfinity()) {
+          constraint.append(F.binaryAST2(piece.arg3(), x, upper));
+        }
+        span = branchSpan(function, constraint.oneIdentity(S.True), x, engine);
+      }
+      if (span == null) {
+        return F.NIL;
+      }
+      spans.add(span);
+    }
+    return unionOfSpans(spans, y, engine);
+  }
+
+  /** The values <code>y</code> in one of the <code>spans</code>, which are sorted. */
+  private static IExpr unionOfSpans(List<Span> spans, ISymbol y, EvalEngine engine) {
     // merge overlapping or touching intervals, ordered by their lower ends
     // at equal lower ends a closed one first, so that a point closes the gap between two spans
     spans.sort((s1, s2) -> s1.loNum != s2.loNum ? Double.compare(s1.loNum, s2.loNum)
@@ -811,8 +861,11 @@ public class FunctionRange extends AbstractFunctionEvaluator {
    * witness (a finite {@code {x -> value}} means attained -> closed; an asymptotic witness means an
    * unattained limit -> open). {@code Minimize -> -Infinity} / {@code Maximize -> +Infinity} is
    * unbounded. Empty {@code {}} lists and unevaluated results are {@link Bound#UNKNOWN}.
+   *
+   * @param function the function, or a list of a function and a condition for <code>x</code>
    */
-  private static Bound interpretExtremum(IExpr minMax, boolean isMin) {
+  private static Bound interpretExtremum(IExpr minMax, boolean isMin, IExpr function, ISymbol x,
+      EvalEngine engine) {
     if (!minMax.isList2()) {
       return Bound.UNKNOWN;
     }
@@ -825,9 +878,31 @@ public class FunctionRange extends AbstractFunctionEvaluator {
       return Bound.unbounded();
     }
     if (isFiniteRealValue(value)) {
-      return Bound.finite(value, isFiniteExtremum(minMax));
+      return Bound.finite(value,
+          isFiniteExtremum(minMax) && !isLimitPoint(minMax.second(), function, x, engine));
     }
     return Bound.UNKNOWN;
+  }
+
+  /**
+   * Whether the extremum is only a limit at the finite point of the witness
+   * <code>{x -> value}</code>: the point violates the condition, like the open end of an interval,
+   * or the function has no value there.
+   */
+  private static boolean isLimitPoint(IExpr witness, IExpr function, ISymbol x,
+      EvalEngine engine) {
+    if (!witness.isList1() || !witness.first().isRuleAST() || !witness.first().first().equals(x)) {
+      return false;
+    }
+    final IExpr point = witness.first().second();
+    IExpr objective = function;
+    if (function.isList2()) {
+      if (engine.evalQuiet(F.xreplace(function.second(), x, point)).isFalse()) {
+        return true;
+      }
+      objective = function.first();
+    }
+    return !engine.evalQuiet(F.xreplace(objective, x, point)).isSpecialsFree();
   }
 
   /**
@@ -961,7 +1036,16 @@ public class FunctionRange extends AbstractFunctionEvaluator {
           return poleRange;
         }
 
-        if (containsTranscendental(function)) {
+        if (function.isList2()) {
+          final IExpr pieces =
+              piecewiseRange(function.first(), function.second(), x, y, engine);
+          if (pieces != null) {
+            return pieces;
+          }
+        }
+
+        // the critical points of a list with a condition aren't sampled
+        if (!function.isList() && containsTranscendental(function)) {
           IExpr critRange = numericalCriticalPointRange(function, x, y, engine);
           if (critRange.isPresent()) {
             return critRange;
@@ -980,8 +1064,8 @@ public class FunctionRange extends AbstractFunctionEvaluator {
         // bounds have to hold exactly: no numeric extremum
         IExpr min = Maximize.exactOnly(() -> engine.evalQuiet(F.Minimize(function, x)));
         IExpr max = Maximize.exactOnly(() -> engine.evalQuiet(F.Maximize(function, x)));
-        Bound lo = interpretExtremum(min, true);
-        Bound hi = interpretExtremum(max, false);
+        Bound lo = interpretExtremum(min, true, function, x, engine);
+        Bound hi = interpretExtremum(max, false, function, x, engine);
         if (lo.known && hi.known && !isInverted(lo, hi)) {
           // an inverted pair (a local minimum above a local maximum, e.g. on both sides of a pole
           // of (x^2+x+1)/(x^2-1)) doesn't describe the range
@@ -1025,7 +1109,8 @@ public class FunctionRange extends AbstractFunctionEvaluator {
           // Final fallback: numerically locate critical points of f'(x)==0 over a bounded
           // real range and wrap them as Root[{eq &, c}] placeholders so the resulting
           // Inequality keeps a symbolic form.
-          IExpr critRange = numericalCriticalPointRange(function, x, y, engine);
+          IExpr critRange =
+              function.isList() ? F.NIL : numericalCriticalPointRange(function, x, y, engine);
           if (critRange.isPresent()) {
             return critRange;
           }

@@ -40,6 +40,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.Matcher;
 import org.matheclipse.core.polynomials.GroebnerBasisJAS;
 import org.matheclipse.core.polynomials.PolynomialHomogenization;
+import org.matheclipse.core.reduce.LambertEquation;
 import org.matheclipse.core.reflection.system.rulesets.EliminateRules;
 import org.matheclipse.core.visit.AbstractVisitorBoolean;
 import com.google.common.base.Suppliers;
@@ -639,6 +640,69 @@ public class Eliminate extends AbstractFunctionOptionEvaluator implements Elimin
   }
 
   /**
+   * Rewrite the terms <code>b*Log(c/u)</code> of a sum, where <code>u</code> has the variable, as
+   * <code>-b*Log(u/c)</code>. The two forms differ for negative <code>c/u</code> only.
+   */
+  private static IAST withoutLogOfReciprocal(IAST sum, IExpr variable, EvalEngine engine) {
+    final IExpr rewritten = sum.map(term -> {
+      final IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+      final int i = factors.indexOf(factor -> factor.isLog() && !factor.isFree(variable));
+      if (i < 1 || !factors.splice(i).isFree(variable)) {
+        return term;
+      }
+      final IExpr argument = factors.get(i).first();
+      final IAST parts = argument.isTimes() ? (IAST) argument : F.Times(argument);
+      final int k = parts.indexOf(part -> !part.isFree(variable));
+      final IExpr reciprocal = engine.evaluate(F.Power(argument, F.CN1));
+      return k > 0 && parts.get(k).isPower() && parts.get(k).exponent().isMinusOne()
+          && parts.splice(k).isFree(variable)
+          ? engine.evaluate(F.Negate(factors.setAtCopy(i, F.Log(reciprocal))))
+          : term;
+    }, 1);
+    // evaluated, because Log(1/x)-Log(x) isn't a sum anymore: its solution -1 would be lost
+    final IExpr evaluated = engine.evaluate(rewritten);
+    return evaluated.isPlus() ? (IAST) evaluated : sum;
+  }
+
+  /**
+   * The values of the variable for a sum which is zero, with the rules for sums and for equations
+   * which <code>ProductLog</code> solves.
+   *
+   * @param withRealRoots whether to look for real roots which the rules don't see
+   */
+  private static @AllowNIL IExpr valuesOfZeroSum(IAST ast, IExpr exprWithoutVariable,
+      Predicate<IExpr> predicate, IExpr variable, boolean multipleValues, boolean withRealRoots,
+      EvalEngine engine) {
+    if (multipleValues) {
+      IExpr roots = rootsOfTwoPowers(ast, predicate, variable, engine);
+      if (roots.isPresent()) {
+        return roots;
+      }
+    }
+    IExpr powerExponential =
+        solvePowerExponential(ast, exprWithoutVariable, variable, multipleValues, engine);
+    if (powerExponential.isPresent()) {
+      return powerExponential;
+    }
+    IExpr zeroPlus = applyMatcher(zeroPlusMatcher(), elimzeroplus, ast, exprWithoutVariable,
+        variable, multipleValues, engine);
+    if (zeroPlus.isPresent() && multipleValues && !zeroPlus.isEqual()) {
+      zeroPlus =
+          withLowerProductLogBranch(zeroPlus, ast, exprWithoutVariable, variable, engine);
+    }
+    if (withRealRoots && multipleValues && variable.isSymbol()
+        && !ast.isFree(x -> x.isLog() && !x.isFree(variable), true)) {
+      // a branch which the rules don't see: 1/x+2*Log(x) == 1 has two real roots
+      final IAST real = LambertEquation.realRoots(ast, variable, engine);
+      if (real.isPresent() && real.argSize() > (zeroPlus.isNIL() ? 0
+          : zeroPlus.isList() ? zeroPlus.argSize() : 1)) {
+        return real.argSize() == 1 ? real.arg1() : real;
+      }
+    }
+    return zeroPlus;
+  }
+
+  /**
    * Extract a value for the given variable.
    *
    * @param exprWithVariable expression which contains the given variable.
@@ -686,23 +750,17 @@ public class Eliminate extends AbstractFunctionOptionEvaluator implements Elimin
             return lambertWEquationResult;
           }
           if (exprWithoutVariable.isZero() && ast.isPlus()) {
-            if (multipleValues) {
-              IExpr roots = rootsOfTwoPowers(ast, predicate, variable, engine);
-              if (roots.isPresent()) {
-                return roots;
-              }
+            final IAST rewritten = withoutLogOfReciprocal(ast, variable, engine);
+            final boolean sameForm = rewritten.equals(ast);
+            IExpr zeroPlus = valuesOfZeroSum(ast, exprWithoutVariable, predicate, variable,
+                multipleValues, sameForm, engine);
+            if (zeroPlus.isNIL() && !sameForm) {
+              // only if the sum itself has no result: the other form may lose solutions
+              zeroPlus = valuesOfZeroSum(rewritten, exprWithoutVariable, predicate, variable,
+                  multipleValues, true, engine);
             }
-            IExpr powerExponential =
-                solvePowerExponential(ast, exprWithoutVariable, variable, multipleValues, engine);
-            if (powerExponential.isPresent()) {
-              return powerExponential;
-            }
-            IExpr zeroPlus = applyMatcher(zeroPlusMatcher(), elimzeroplus, ast, exprWithoutVariable,
-                variable, multipleValues, engine);
             if (zeroPlus.isPresent()) {
-              return multipleValues && !zeroPlus.isEqual()
-                  ? withLowerProductLogBranch(zeroPlus, ast, exprWithoutVariable, variable, engine)
-                  : zeroPlus;
+              return zeroPlus;
             }
           }
           IExpr inverse = applyMatcher(inverseMatcher(), eliminv, ast, exprWithoutVariable,

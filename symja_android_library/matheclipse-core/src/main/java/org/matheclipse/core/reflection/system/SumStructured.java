@@ -1,0 +1,656 @@
+package org.matheclipse.core.reflection.system;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.MachineProfile;
+import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
+import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
+import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.ISymbol;
+
+/**
+ * Infinite series whose terms have a structure which a hypergeometric term doesn't have, or whose
+ * hypergeometric value is elementary:
+ *
+ * <ul>
+ * <li>powers with a quadratic exponent, <code>q^(k^2)</code>: theta functions
+ * <li><code>SquaresR(d, k)*x^k</code>: powers of a theta function
+ * <li>periodic factors, <code>Mod(k, m)</code> and <code>(-1)^Floor(k/m)</code>: the sum over the
+ * residue classes
+ * <li><code>w^k/(q*k+j)</code>, where <code>w</code> is the q-th power of a rational number:
+ * logarithms and arcustangents
+ * <li><code>p(k)*w^k/Binomial(2*k, k)</code> with a polynomial <code>p</code>
+ * <li><code>HarmonicNumber(k, s)/k^s</code> and <code>HarmonicNumber(k)/(k*(k+m))</code>
+ * </ul>
+ */
+final class SumStructured {
+
+  /** The largest number of terms which are added or subtracted for another lower limit. */
+  private static final int MAX_HEAD = 20;
+
+  /** The largest period of the terms which is split into residue classes. */
+  private static final int MAX_PERIOD = 12;
+
+  private static final long PERIODIC_MILLIS = 3000L;
+
+  private final IExpr term;
+
+  private final ISymbol k;
+
+  private final EvalEngine engine;
+
+  private SumStructured(IExpr term, ISymbol k, EvalEngine engine) {
+    this.term = term;
+    this.k = k;
+    this.engine = engine;
+  }
+
+  /**
+   * <code>Sum(term, {k, from, Infinity})</code> for an integer <code>from</code> or
+   * <code>-Infinity</code>.
+   *
+   * @return {@link F#NIL} if the terms have none of these structures or the series isn't known to
+   *         converge
+   */
+  static @AllowNIL IExpr sum(IExpr term, ISymbol k, IExpr from, EvalEngine engine) {
+    if (engine.isNumericMode() || !term.isFree(x -> x.isInexactNumber(), false)) {
+      return F.NIL;
+    }
+    final SumStructured series = new SumStructured(term, k, engine);
+    if (from.isNegativeInfinity()) {
+      final IExpr theta = series.thetaSeries(Integer.MIN_VALUE);
+      return theta.isPresent() ? engine.evaluate(theta) : F.NIL;
+    }
+    final int start = from.toIntDefault();
+    if (F.isNotPresent(start) || Math.abs(start) > MAX_HEAD) {
+      return F.NIL;
+    }
+    IExpr result = series.thetaSeries(start);
+    if (result.isNIL() && start >= 0) {
+      result = series.squaresSeries(start);
+      if (result.isNIL()) {
+        result = series.reciprocalSeries(start);
+      }
+      if (result.isNIL()) {
+        result = series.centralBinomialSeries(start);
+      }
+      if (result.isNIL()) {
+        result = series.harmonicSeries(start);
+        if (result.isPresent()) {
+          // an identity for all exponents: the terms for 3/2 converge too slowly for a comparison
+          return engine.evaluate(result);
+        }
+      }
+    }
+    if (result.isNIL()) {
+      result = TimeLimits.callOrNil(engine, () -> series.periodicSeries((IInteger) from),
+          MachineProfile.millis(PERIODIC_MILLIS));
+    }
+    if (result.isNIL()) {
+      return F.NIL;
+    }
+    result = engine.evaluate(result);
+    if (!result.isFreeAST(S.Sum)
+        || result.has(x -> x.isDirectedInfinity() || x.isIndeterminate(), true)
+        || (start >= 0 && !SumSeries.agrees(term, k, start, result, engine))) {
+      return F.NIL;
+    }
+    return result;
+  }
+
+  private IExpr termAt(int i) {
+    return F.xreplace(term, k, F.ZZ(i));
+  }
+
+  /** The series from <code>first</code> as one from <code>start</code>. */
+  private IExpr withStart(IExpr series, int first, int start) {
+    if (first == start) {
+      return series;
+    }
+    final IASTAppendable result = F.PlusAlloc(Math.abs(start - first) + 1);
+    result.append(series);
+    for (int i = first; i < start; i++) {
+      result.append(F.Negate(termAt(i)));
+    }
+    for (int i = start; i < first; i++) {
+      result.append(termAt(i));
+    }
+    return result;
+  }
+
+  /**
+   * The series of <code>c*(-1)^k*b^(a*k^2+a1*k+a0)</code>, where <code>a1</code> is an integer
+   * multiple of <code>a</code>. With <code>q = b^a</code> and the index shifted by an integer it is
+   * the one of <code>q^(j^2)</code> or <code>q^(j^2+j)</code>.
+   *
+   * @param start the lower limit, or {@link Integer#MIN_VALUE} for <code>-Infinity</code>
+   */
+  private @AllowNIL IExpr thetaSeries(int start) {
+    final IASTAppendable constant = F.TimesAlloc(4);
+    boolean alternating = false;
+    IExpr base = F.NIL;
+    IExpr[] a = null;
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+      if (factor.isFree(k, true)) {
+        constant.append(factor);
+        continue;
+      }
+      if (!factor.isPower() || !factor.base().isFree(k, true)) {
+        return F.NIL;
+      }
+      final IExpr[] coefficients = quadratic(factor.exponent());
+      if (coefficients == null) {
+        return F.NIL;
+      }
+      if (factor.base().isMinusOne()) {
+        if (!coefficients[0].isInteger() || !coefficients[1].isInteger()
+            || !coefficients[2].isInteger()) {
+          return F.NIL;
+        }
+        // k^2 has the parity of k
+        if (((IInteger) coefficients[1]).add((IInteger) coefficients[2]).isOdd()) {
+          alternating = !alternating;
+        }
+        constant.append(F.Power(F.CN1, coefficients[0]));
+        continue;
+      }
+      if (base.isNIL()) {
+        base = factor.base();
+        a = coefficients;
+      } else if (base.equals(factor.base())) {
+        for (int i = 0; i < 3; i++) {
+          a[i] = engine.evaluate(F.Plus(a[i], coefficients[i]));
+        }
+      } else {
+        return F.NIL;
+      }
+    }
+    if (base.isNIL() || a[2].isZero()) {
+      return F.NIL;
+    }
+    final IExpr q = engine.evaluate(F.Power(base, a[2]));
+    if (q.isNumericFunction(true) && !engine.evalTrue(F.Less(F.Abs(q), F.C1))) {
+      return F.NIL;
+    }
+    final int m = engine.evaluate(F.Divide(a[1], a[2])).toIntDefault();
+    if (F.isNotPresent(m) || Math.abs(m) > MAX_HEAD) {
+      return F.NIL;
+    }
+    constant.append(F.Power(base, a[0]));
+    final boolean odd = m % 2 != 0;
+    final int shift = Math.floorDiv(m, 2);
+    // k^2+m*k == j^2-shift^2 or j^2+j-shift*(shift+1) with j == k+shift
+    constant.append(F.Power(q, F.ZZ(odd ? -shift * (shift + 1) : -shift * shift)));
+    if (alternating && shift % 2 != 0) {
+      constant.append(F.CN1);
+    }
+    final IExpr factor = constant;
+    if (start == Integer.MIN_VALUE) {
+      if (odd && alternating) {
+        // the terms for j and -1-j cancel
+        return F.C0;
+      }
+      return F.Times(factor, odd ? triangular(q)
+          : F.EllipticTheta(alternating ? F.C4 : F.C3, F.C0, q));
+    }
+    if (odd && alternating) {
+      return F.NIL;
+    }
+    final int first = start + shift;
+    final IASTAppendable sum = F.PlusAlloc(4);
+    // the term for j == 0 of (1+EllipticTheta(a, 0, q))/2 isn't written as 1/2-1
+    final boolean withoutZero = !odd && first > 0;
+    // twice the terms which aren't in the theta function
+    final int scale;
+    if (odd) {
+      // the terms for j and -1-j are equal
+      sum.append(F.Times(F.C1D2, triangular(q)));
+      scale = 1;
+    } else {
+      sum.append(F.EllipticTheta(alternating ? F.C4 : F.C3, F.C0, q));
+      sum.append(withoutZero ? F.CN1 : F.C1);
+      constant.append(F.C1D2);
+      scale = 2;
+    }
+    final boolean signs = alternating;
+    for (int j = withoutZero ? 1 : Math.min(first, 0); j < Math.max(first, 0); j++) {
+      final long exponent = odd ? (long) j * j + j : (long) j * j;
+      sum.append(F.Times(F.ZZ((first > 0 ? -scale : scale) * (signs && j % 2 != 0 ? -1 : 1)),
+          F.Power(q, F.ZZ(exponent))));
+    }
+    return F.Times(factor, sum);
+  }
+
+  /** <code>Sum(q^(j^2+j), {j, -Infinity, Infinity})</code>. */
+  private static IExpr triangular(IExpr q) {
+    return F.Times(F.Power(q, F.QQ(-1, 4)), F.EllipticTheta(F.C2, F.C0, q));
+  }
+
+  /**
+   * <code>{a0, a1, a2}</code> with <code>expr == a2*k^2 + a1*k + a0</code>, or <code>null</code>.
+   */
+  private IExpr[] quadratic(IExpr expr) {
+    if (!expr.isPolynomial(k)) {
+      return null;
+    }
+    final IExpr coefficients = engine.evaluate(F.CoefficientList(expr, k));
+    if (!coefficients.isList() || coefficients.argSize() > 3) {
+      return null;
+    }
+    final IExpr[] result = {F.C0, F.C0, F.C0};
+    for (int i = 0; i < coefficients.argSize(); i++) {
+      result[i] = ((IAST) coefficients).get(i + 1);
+    }
+    return result;
+  }
+
+  /** The other factors of the term if it has the factor <code>x</code>. */
+  private @AllowNIL IExpr without(IExpr x) {
+    if (term.equals(x)) {
+      return F.C1;
+    }
+    final int i = term.isTimes() ? ((IAST) term).indexOf(factor -> factor.equals(x)) : -1;
+    return i > 0 ? ((IAST) term).splice(i).oneIdentity1() : F.NIL;
+  }
+
+  /**
+   * <code>{c, w}</code> with <code>expr == c*w^k</code>, or <code>null</code>.
+   */
+  private IExpr[] geometric(IExpr expr) {
+    final IExpr c = engine.evalQuiet(F.xreplace(expr, k, F.C0));
+    IExpr w = F.C1;
+    for (IExpr factor : expr.isTimes() ? (IAST) expr : F.List(expr)) {
+      if (factor.isFree(k, true)) {
+        continue;
+      }
+      if (!factor.isPower() || !factor.base().isFree(k, true)) {
+        return null;
+      }
+      final IExpr[] linear = factor.exponent().linear(k);
+      if (linear == null) {
+        return null;
+      }
+      w = F.Times(w, F.Power(factor.base(), linear[1]));
+    }
+    return new IExpr[] {c, engine.evaluate(w)};
+  }
+
+  /** <code>Sum(c*x^k*SquaresR(d, k))</code>: the d-th power of the theta series. */
+  private @AllowNIL IExpr squaresSeries(int start) {
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+      if (factor.isAST(S.SquaresR, 3) && factor.second().equals(k)
+          && factor.first().isPositiveResult() && factor.first().isInteger()) {
+        final IExpr[] cw = geometric(without(factor));
+        if (cw == null || cw[1].isOne() || (cw[1].isNumericFunction(true)
+            && !engine.evalTrue(F.Less(F.Abs(cw[1]), F.C1)))) {
+          return F.NIL;
+        }
+        return withStart(
+            F.Times(cw[0], F.Power(F.EllipticTheta(F.C3, F.C0, cw[1]), factor.first())), 0, start);
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * <code>Sum(c*w^k/(q*k+j))</code> for <code>w = x^q</code> with a rational <code>x</code> and
+   * <code>q</code> one of 3, 4 and 6: with the roots of unity it is a sum of
+   * <code>Log(1-E^(I*t)*x)</code> for multiples <code>t</code> of <code>2*Pi/q</code>.
+   */
+  private @AllowNIL IExpr reciprocalSeries(int start) {
+    if (!term.isTimes()) {
+      return F.NIL;
+    }
+    for (IExpr factor : (IAST) term) {
+      if (!factor.isPower() || !factor.exponent().isMinusOne()) {
+        continue;
+      }
+      final IExpr[] linear = factor.base().linear(k);
+      if (linear == null || !linear[0].isInteger() || !linear[1].isInteger()) {
+        continue;
+      }
+      final int q = linear[1].toIntDefault();
+      final int j = linear[0].toIntDefault();
+      if ((q != 3 && q != 4 && q != 6) || F.isNotPresent(j)) {
+        return F.NIL;
+      }
+      final long p = (long) q * start + j;
+      final IExpr[] cw = geometric(without(factor));
+      if (p <= 0 || p > MAX_HEAD * q || cw == null || !cw[1].isRational()) {
+        return F.NIL;
+      }
+      final boolean negative = cw[1].isNegative();
+      final IExpr x = engine.evaluate(
+          F.Times(negative ? F.CN1 : F.C1, F.Power(F.Abs(cw[1]), F.QQ(1, q))));
+      if (!x.isRational() || (negative && q % 2 == 0) || !((IRational) x).abs().isLT(F.C1)
+          || x.isZero()) {
+        return F.NIL;
+      }
+      // Sum(x^n/n) over the n == p0 mod q, n >= p0
+      final long p0 = (p - 1) % q + 1;
+      final IASTAppendable sum = F.PlusAlloc(q * 2);
+      // the arguments of the logarithms with the same coefficient
+      final Map<IExpr, IExpr> logarithms = new LinkedHashMap<>();
+      for (int i = 0; i <= q / 2; i++) {
+        // the roots E^(I*t) and E^(-I*t) together
+        final IExpr weight = F.QQ(i == 0 || 2 * i == q ? 1 : 2, q);
+        final IExpr t = F.Times(F.QQ(2L * i, q), S.Pi);
+        final IExpr cosine = F.Cos(t);
+        final IExpr sine = F.Sin(t);
+        final IExpr turned = F.Times(F.ZZ(p0), t);
+        final IExpr coefficient = engine.evaluate(F.Times(F.C1D2, weight, F.Cos(turned)));
+        final IExpr argument = F.Plus(F.C1, F.Times(F.CN2, x, cosine), F.Sqr(x));
+        // -c*Log(a) == c*Log(1/a)
+        final boolean positive = coefficient.isPositiveResult();
+        logarithms.merge(positive ? coefficient : engine.evaluate(F.Negate(coefficient)),
+            positive ? F.Power(argument, F.CN1) : argument, F::Times);
+        sum.append(F.Times(weight, F.Sin(turned),
+            F.ArcTan(F.Divide(F.Times(x, sine), F.Subtract(F.C1, F.Times(x, cosine))))));
+      }
+      logarithms.forEach(
+          (coefficient, argument) -> sum.append(F.Times(coefficient, F.Log(argument))));
+      for (long n = p0; n < p; n += q) {
+        sum.append(F.Times(F.QQ(-1, n), F.Power(x, F.ZZ(n))));
+      }
+      return F.Expand(F.Times(cw[0], F.Power(x, F.ZZ(-j)), sum));
+    }
+    return F.NIL;
+  }
+
+  /**
+   * <code>{r, p}</code> for a term <code>r*p/Binomial(2*k, k)</code>, where <code>p</code> has the
+   * powers with a constant base, or <code>null</code>.
+   */
+  private IExpr[] centralBinomialFactors() {
+    final IExpr rest = without(F.Power(F.Binomial(F.Times(F.C2, k), k), F.CN1));
+    if (rest.isNIL()) {
+      return null;
+    }
+    final IASTAppendable powers = F.TimesAlloc(4);
+    final IASTAppendable others = F.TimesAlloc(4);
+    for (IExpr factor : rest.isTimes() ? (IAST) rest : F.List(rest)) {
+      (factor.isPower() && factor.base().isFree(k, true) ? powers : others).append(factor);
+    }
+    return new IExpr[] {others.oneIdentity1(), powers.oneIdentity1()};
+  }
+
+  /**
+   * <code>Sum(p(k)*w^k/Binomial(2*k, k))</code> with a polynomial <code>p</code>: the operator
+   * <code>w*d/dw</code> applied to the series for <code>p == 1</code>.
+   */
+  private @AllowNIL IExpr centralBinomialSeries(int start) {
+    final IExpr[] factors = centralBinomialFactors();
+    if (factors == null) {
+      return F.NIL;
+    }
+    final IExpr polynomial = factors[0];
+    if (polynomial.isFree(k, true) || !polynomial.isPolynomial(k)) {
+      return F.NIL;
+    }
+    final IExpr coefficients = engine.evaluate(F.CoefficientList(polynomial, k));
+    final IExpr[] cw = geometric(factors[1]);
+    if (cw == null || !coefficients.isList() || coefficients.argSize() > 7
+        || !cw[1].isRational() || !((IRational) cw[1]).abs().isLT(F.C4)) {
+      return F.NIL;
+    }
+    final boolean negative = cw[1].isNegative();
+    final ISymbol z = F.Dummy("z");
+    final IExpr s = negative ? F.Plus(F.C4, z) : F.Subtract(F.C4, z);
+    final IExpr root = F.Sqrt(z);
+    // 4/(4-z)+4*Sqrt(z)*ArcSin(Sqrt(z)/2)/(4-z)^(3/2) with z == w, or ArcSinh with z == -w
+    IExpr series = F.Plus(F.Divide(F.C4, s),
+        F.Times(F.ZZ(negative ? -4 : 4), root, F.Power(s, F.QQ(-3, 2)),
+            negative ? F.ArcSinh(F.Times(F.C1D2, root)) : F.ArcSin(F.Times(F.C1D2, root))));
+    final IASTAppendable sum = F.PlusAlloc(coefficients.argSize());
+    for (int i = 1; i <= coefficients.argSize(); i++) {
+      if (i > 1) {
+        series = engine.evaluate(F.Times(z, F.D(series, z)));
+      }
+      sum.append(F.Times(((IAST) coefficients).get(i), series));
+    }
+    final IExpr value =
+        engine.evaluate(F.Expand(F.subst(sum, z, negative ? F.Negate(cw[1]) : cw[1])));
+    return withStart(F.Times(cw[0], value), 0, start);
+  }
+
+  /**
+   * Whether the series of <code>r(k)*w^k/Binomial(2*k, k)</code> diverges for a rational function
+   * <code>r</code> of degree <code>d</code>: the terms grow like <code>k^(d+1/2)*(w/4)^k</code>.
+   */
+  static boolean isDivergentCentralBinomial(IExpr term, ISymbol k, EvalEngine engine) {
+    final SumStructured series = new SumStructured(term, k, engine);
+    final IExpr[] factors = series.centralBinomialFactors();
+    if (factors == null) {
+      return false;
+    }
+    final IExpr[] cw = series.geometric(factors[1]);
+    if (cw == null || !cw[1].isRational() || ((IRational) cw[1]).abs().isLT(F.C4)) {
+      return false;
+    }
+    final IExpr together = engine.evaluate(F.Together(factors[0]));
+    final IExpr numerator = engine.evaluate(F.Numerator(together));
+    final IExpr denominator = engine.evaluate(F.Denominator(together));
+    if (together.isZero() || !numerator.isPolynomial(k) || !denominator.isPolynomial(k)) {
+      return false;
+    }
+    if (!cw[1].equals(F.C4) && !cw[1].equals(F.CN4)) {
+      return true;
+    }
+    final int p = engine.evaluate(F.Exponent(numerator, k)).toIntDefault();
+    final int q = engine.evaluate(F.Exponent(denominator, k)).toIntDefault();
+    return F.isPresent(p) && F.isPresent(q) && p - q >= (cw[1].isNegative() ? 0 : -1);
+  }
+
+  /**
+   * <code>Sum(HarmonicNumber(k, s)/k^s)</code>, <code>Sum(HarmonicNumber(k-1, s)/k^s)</code> by the
+   * symmetry of the double sum, and <code>Sum(HarmonicNumber(k)/(k*(k+m)))</code>.
+   */
+  private @AllowNIL IExpr harmonicSeries(int start) {
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+      if (!factor.isAST(S.HarmonicNumber) || start < 1) {
+        continue;
+      }
+      final IExpr rest = without(factor);
+      final IExpr shift = engine.evaluate(F.Subtract(factor.first(), k));
+      if (factor.argSize() == 2) {
+        final IExpr s = factor.second();
+        final IExpr c = engine.evaluate(F.Times(rest, F.Power(k, s)));
+        if (!s.isFree(k, true) || !c.isFree(k, true)
+            || (s.isNumericFunction(true) && !engine.evalTrue(F.Greater(s, F.C1)))
+            || !(shift.isZero() || shift.isMinusOne())) {
+          return F.NIL;
+        }
+        // Zeta(s)^2 has the pairs m<k, m>k and m==k
+        return withStart(
+            F.Times(F.C1D2, c, F.Plus(F.Sqr(F.Zeta(s)),
+                F.Times(shift.isZero() ? F.C1 : F.CN1, F.Zeta(F.Times(F.C2, s))))),
+            1, start);
+      }
+      if (factor.argSize() == 1 && shift.isZero()) {
+        final IExpr quotient =
+            engine.evaluate(F.Together(F.Power(F.Times(rest, k), F.CN1)));
+        final IExpr[] linear = linear(quotient);
+        if (linear == null || linear[1].isZero()) {
+          return F.NIL;
+        }
+        // rest == 1/(linear[1]*k*(k+m))
+        final int m = engine.evaluate(F.Divide(linear[0], linear[1])).toIntDefault();
+        if (m < 1 || m > MAX_HEAD) {
+          return F.NIL;
+        }
+        final IASTAppendable sum = F.PlusAlloc(m);
+        sum.append(F.Zeta(F.C2));
+        for (int i = 1; i < m; i++) {
+          sum.append(F.Times(F.QQ(1, i), F.HarmonicNumber(F.ZZ(i))));
+        }
+        return F.Together(
+            withStart(F.Times(F.Power(F.Times(linear[1], F.ZZ(m)), F.CN1), sum), 1, start));
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The series of a term in which the index occurs in <code>Mod(u, m)</code>, <code>Floor(u)</code>
+   * or <code>Ceiling(u)</code> with a linear <code>u</code>: for the indices of one residue class
+   * these are integers and linear functions of the new index.
+   */
+  private @AllowNIL IExpr periodicSeries(IInteger from) {
+    final long[] period = {1L};
+    final boolean[] unknown = {false};
+    final boolean[] found = {false};
+    term.has(x -> {
+      if (isPeriodic(x) && !x.isFree(k, true)) {
+        found[0] = true;
+        final IExpr[] linear = linear(x.first());
+        if (linear == null || !linear[0].isRational() || !linear[1].isRational()) {
+          unknown[0] = true;
+          return true;
+        }
+        IExpr slope = linear[1];
+        if (x.isAST(S.Mod)) {
+          if (!x.second().isRational() || x.second().isZero()) {
+            unknown[0] = true;
+            return true;
+          }
+          slope = engine.evaluate(F.Divide(slope, x.second()));
+        }
+        final long denominator = ((IRational) slope).denominator().toLongDefault();
+        if (F.isNotPresent(denominator) || denominator > MAX_PERIOD) {
+          unknown[0] = true;
+          return true;
+        }
+        period[0] = period[0] / gcd(period[0], denominator) * denominator;
+      }
+      return false;
+    }, false);
+    if (!found[0] || unknown[0] || period[0] > MAX_PERIOD) {
+      return F.NIL;
+    }
+    final int m = (int) period[0];
+    final ISymbol j = F.Dummy("j");
+    final IASTAppendable classes = F.PlusAlloc(m);
+    for (int r = 0; r < m; r++) {
+      // k == m*j + first
+      final IInteger first = from.add(F.ZZ(r));
+      final IExpr index = F.Plus(F.Times(F.ZZ(m), j), first);
+      final IExpr values = F.subst(term, x -> {
+        if (!isPeriodic(x) || x.isFree(k, true)) {
+          return F.NIL;
+        }
+        final IExpr value = engine.evaluate(F.xreplace(x, k, first));
+        if (x.isAST(S.Mod)) {
+          return value;
+        }
+        final IExpr slope = linear(x.first())[1];
+        return engine.evaluate(F.Plus(F.Times(slope, F.ZZ(m), j), value));
+      });
+      final IExpr summand = engine.evaluate(F.xreplace(values, k, index));
+      if (!summand.isZero()) {
+        // the sum over the periods may converge without the series
+        final IExpr size = F.subst(summand, x -> {
+          if (!x.isPower() || x.isFree(j, true)) {
+            return F.NIL;
+          }
+          if (x.base().isMinusOne()) {
+            return F.C1;
+          }
+          return vanishesForSomeParameter(x, j) ? F.C0 : F.NIL;
+        });
+        if (!engine.evalQuiet(F.Limit(size, F.Rule(j, F.CInfinity))).isZero()) {
+          return F.NIL;
+        }
+      }
+      classes.append(summand);
+    }
+    final IAST range = F.List(j, F.C0, F.CInfinity);
+    final IExpr together =
+        engine.evalQuiet(F.Sum(engine.evaluate(F.Together(classes)), range));
+    if (isClosed(together)) {
+      return shorter(together);
+    }
+    final IASTAppendable result = F.PlusAlloc(m);
+    for (IExpr summand : classes) {
+      final IExpr sum = engine.evalQuiet(F.Sum(summand, range));
+      if (!isClosed(sum)) {
+        return F.NIL;
+      }
+      result.append(sum);
+    }
+    return shorter(result);
+  }
+
+  /**
+   * Whether the power tends to <code>0</code> for <code>j -> Infinity</code> and some values of its
+   * parameters: <code>x^(2*j)</code> or <code>1/j^s</code>. The value of a series with such powers is
+   * its generating function.
+   */
+  private static boolean vanishesForSomeParameter(IExpr power, ISymbol j) {
+    final IExpr base = power.base();
+    final IExpr exponent = power.exponent();
+    if (base.isFree(j, true)) {
+      return exponent.isPolynomial(j) && !power.isNumericFunction(j);
+    }
+    return exponent.isFree(j, true) && !exponent.isNumericFunction(true);
+  }
+
+  /**
+   * <code>{a0, a1}</code> with <code>expr == a0+a1*k</code>, or <code>null</code>.
+   */
+  private IExpr[] linear(IExpr expr) {
+    return engine.evaluate(F.Expand(expr)).linear(k);
+  }
+
+  /**
+   * The shortest form of a sum: as one fraction, or with <code>PolyGamma(n, x)</code> of rational
+   * numbers <code>0 &lt; x &lt;= 1</code>, which often have a value.
+   */
+  private IExpr shorter(IExpr sum) {
+    final IExpr value = engine.evaluate(sum);
+    final IExpr reduced = F.subst(value, x -> {
+      if (!x.isAST(S.PolyGamma, 3) || !x.first().isInteger() || !x.first().isNonNegativeResult()
+          || !x.second().isRational()) {
+        return F.NIL;
+      }
+      final IExpr n = x.first();
+      final IASTAppendable result = F.PlusAlloc(4);
+      IRational z = (IRational) x.second();
+      while (z.isGT(F.C1) && result.argSize() < MAX_HEAD) {
+        // PolyGamma(n, z+1) == PolyGamma(n, z)+(-1)^n*n!/z^(n+1)
+        z = z.subtract(F.C1);
+        result.append(F.Times(F.Power(F.CN1, n), F.Factorial(n),
+            F.Power(z, F.Subtract(F.CN1, n))));
+      }
+      result.append(F.PolyGamma(n, z));
+      return result;
+    });
+    IExpr shortest = value;
+    for (IExpr form : new IExpr[] {F.Together(value), F.Expand(F.FunctionExpand(reduced))}) {
+      final IExpr other = engine.evaluate(form);
+      if (other.leafCount() < shortest.leafCount()) {
+        shortest = other;
+      }
+    }
+    return shortest;
+  }
+
+  private static boolean isPeriodic(IExpr x) {
+    return x.isAST(S.Mod, 3) || x.isAST(S.Floor, 2) || x.isAST(S.Ceiling, 2);
+  }
+
+  private static boolean isClosed(IExpr sum) {
+    return sum.isFreeAST(S.Sum)
+        && !sum.has(x -> x.isDirectedInfinity() || x.isIndeterminate(), true);
+  }
+
+  private static long gcd(long a, long b) {
+    return b == 0L ? a : gcd(b, a % b);
+  }
+}
