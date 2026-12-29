@@ -106,7 +106,7 @@ public class SymmetricReduction extends AbstractFunctionEvaluator {
    * @return the list of the symmetric part and the remainder, or {@link F#NIL} if a coefficient is
    *         or becomes an interval, an infinity or indeterminate
    */
-  private static <C extends RingElem<C>> @AllowNIL IExpr reduce(GenPolynomial<C> poly,
+  private static @AllowNIL <C extends RingElem<C>> IExpr reduce(GenPolynomial<C> poly,
       GenPolynomialRing<C> ring, IAST varsList, IAST symPolySymbols,
       Function<C, IExpr> coefficient, Function<GenPolynomial<C>, IExpr> toExpr, EvalEngine engine) {
     final int n = varsList.argSize();
