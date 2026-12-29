@@ -3025,6 +3025,9 @@ public class SimplifyUtil extends VisitorExpr {
         || (exponent.isTimes() && exponent.first().isNegative());
   }
 
+  /** The largest sum whose common powers are taken out, a step which is linear in its size. */
+  private static final int MAX_COMMON_POWERS_LEAFCOUNT = 250;
+
   /** The largest sum which is tested for being identically 0 by one common denominator. */
   private static final int MAX_ZERO_SUM_LEAFCOUNT = 1000;
 
@@ -3449,7 +3452,7 @@ public class SimplifyUtil extends VisitorExpr {
       }), //
       new Step("TogetherAndFractionParts", CatchPolicy.VALIDATE, ctx -> {
         ctx.together = ctx.expr;
-        if (ctx.expr.isPlus() && ctx.result.minCounter < Config.MAX_SIMPLIFY_TOGETHER_LEAFCOUNT) {
+        if (ctx.expr.isPlus() && ctx.expr.leafCount() < MAX_COMMON_POWERS_LEAFCOUNT) {
           // powers which every term has: 2^n+2^(n+1) is 3*2^n
           IExpr factored =
               Algebra.Together.commonPowers(ctx.expr, ctx.util.fEngine);

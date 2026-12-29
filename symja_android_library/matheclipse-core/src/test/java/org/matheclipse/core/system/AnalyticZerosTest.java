@@ -1,7 +1,16 @@
 package org.matheclipse.core.system;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.expression.F;
+import org.matheclipse.core.interfaces.IExpr;
 
 /** All solutions of a transcendental equation in a bounded region or interval. */
 public class AnalyticZerosTest extends ExprEvaluatorTestCase {
@@ -212,5 +221,38 @@ public class AnalyticZerosTest extends ExprEvaluatorTestCase {
     // of a conjugate pair the solution above the real axis
     check("NSolveValues(Cosh(z)==1/2&&Abs(z)<5,z,MaxRoots->1)", //
         "{I*1.0472}");
+  }
+
+  /** The messages of the first attempt are shown if its solutions are the result. */
+  @Test
+  public void testMessagesOfARealEquation() {
+    check("Check(Solve(t*E^t==3&&0<t<4,t,Reals),noted)", //
+        "noted");
+    check("Quiet(Solve(t*E^t==3&&0<t<4,t,Reals))", //
+        "{{t->ProductLog(3)}}");
+    // the attempt fails, but all zeros are found
+    check("Check(Length(Solve(Sin(t)==t/3&&-3<t<3,t,Reals)),noted)", //
+        "3");
+    check("Check(Solve(Sin(t+Zeta(t))==Gamma(t)/7&&2<t<5,t,Reals);1,noted)", //
+        "noted");
+  }
+
+  @Test
+  public void testDeferredMessages() {
+    final EvalEngine engine = EvalEngine.get();
+    final List<Runnable> messages = new ArrayList<>();
+    final Errors.CheckScope outer = Errors.enterCheck(false, null);
+    try {
+      final IExpr value = Errors.deferMessages(messages,
+          () -> engine.evaluate(F.List(F.Power(F.C0, F.CN1), F.Quiet(F.Power(F.C0, F.CN2)))));
+      assertEquals("{ComplexInfinity,ComplexInfinity}", value.toString());
+      // the one in Quiet isn't kept
+      assertEquals(1, messages.size());
+      assertFalse(outer.isFired());
+      messages.forEach(Runnable::run);
+      assertTrue(outer.isFired());
+    } finally {
+      Errors.exitCheck(outer);
+    }
   }
 }

@@ -1,6 +1,7 @@
 package org.matheclipse.core.reduce;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -1430,16 +1431,25 @@ public final class AnalyticZeros {
 
   /** Sort by the real part and, if these are the same ones, by the imaginary part. */
   private void sort(List<Zero> zeros) {
-    zeros.sort((a, b) -> {
-      final double difference = a.z().getReal() - b.z().getReal();
-      if (Math.abs(difference) <= SAME * scale) {
-        final int order = Double.compare(a.z().getImaginary(), b.z().getImaginary());
-        if (order != 0) {
-          return order;
-        }
+    sort(zeros, Zero::z, SAME * scale);
+  }
+
+  /**
+   * Sort by the real part of the <code>number</code> of each element. The ones whose real parts
+   * follow each other within the <code>tolerance</code> are sorted by the imaginary part. To
+   * compare two elements with the tolerance would be no transitive order.
+   */
+  static <T> void sort(List<T> list, Function<T, Complex> number, double tolerance) {
+    list.sort(Comparator.comparingDouble(x -> number.apply(x).getReal()));
+    int first = 0;
+    for (int i = 1; i <= list.size(); i++) {
+      if (i == list.size() || number.apply(list.get(i)).getReal()
+          - number.apply(list.get(i - 1)).getReal() > tolerance) {
+        list.subList(first, i)
+            .sort(Comparator.comparingDouble(x -> number.apply(x).getImaginary()));
+        first = i;
       }
-      return Double.compare(difference, 0.0);
-    });
+    }
   }
 
   /** Give the solutions below the real axis the digits of the conjugate ones above it. */

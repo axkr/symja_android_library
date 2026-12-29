@@ -76,6 +76,26 @@ final class ModelMove {
     return oldNames.contains(fullName) ? newName + fullName.substring(oldName.length()) : fullName;
   }
 
+  /** The new name of a class in one of the models whose names change, or in another one. */
+  private String pathOf(String path) {
+    for (String outer = path; !outer.isEmpty(); outer = SystemModel.enclosing(outer)) {
+      if (oldNames.contains(outer)) {
+        return nameOf(outer) + path.substring(outer.length());
+      }
+    }
+    return path;
+  }
+
+  /**
+   * The new full name for a class in the source code. An inherited class keeps its name in the class
+   * which inherits it, because this one may change the values of constants or replace classes.
+   */
+  private String nameOf(SystemModelRegistry.Found type) {
+    String path = pathOf(type.path());
+    // the class which was inherited may be the one which is moved away
+    return byFullName(path) != null ? path : nameOf(type.model().name());
+  }
+
   /**
    * The changed models.
    *
@@ -123,11 +143,14 @@ final class ModelMove {
 
   private void changeNames(SystemModel.Parts parts, SystemModel model, String name) {
     UnaryOperator<String> type = text -> {
-      SystemModel target =
+      SystemModelRegistry.Found target =
           SystemModel.isVariableType(text) || TableSignal.isTable(text) ? null
-              : registry.find(text, model);
+              : registry.found(text, model);
       return target == null ? text
-          : shortest(nameOf(target.name()), name, text, shorter -> typeOf(shorter, name));
+          : shortest(nameOf(target), name, text, shorter -> {
+            Place place = typeOf(shorter, name);
+            return place == null ? null : place.name();
+          });
     };
     Set<String> elements = new HashSet<>();
     for (SystemModel base : registry.withBases(model)) {
@@ -145,7 +168,10 @@ final class ModelMove {
         return enumeration == null || registry.literals(enumeration) == null ? text
             : type.apply(text);
       }
-      String fullName = nameOf(SystemModel.enclosing(target.name())) + "." + simpleName(text);
+      SystemModel owner = registry.get(SystemModel.enclosing(target.name()));
+      String fullName = (owner == null ? nameOf(SystemModel.enclosing(target.name()))
+          : nameOf(new SystemModelRegistry.Found(SystemModel.enclosing(target.path()), owner)))
+          + "." + simpleName(target.name());
       return shortest(fullName, name, text,
           shorter -> isElement.test(shorter) || iterators.contains(shorter.split("\\.", 2)[0]) ? null
               : constantOf(shorter, name));
@@ -271,12 +297,10 @@ final class ModelMove {
   /** The import <code>"a = P.a"</code> or <code>"P.*"</code> with the new name of the package. */
   private String imported(String declaration) {
     if (declaration.endsWith(".*")) {
-      return nameOf(declaration.substring(0, declaration.length() - 2)) + ".*";
+      return pathOf(declaration.substring(0, declaration.length() - 2)) + ".*";
     }
     String[] names = declaration.split(" = ");
-    String target = oldNames.contains(names[1]) ? nameOf(names[1])
-        : nameOf(SystemModel.enclosing(names[1])) + "." + simpleName(names[1]);
-    return names[0] + " = " + (names[1].indexOf('.') < 0 ? nameOf(names[1]) : target);
+    return names[0] + " = " + pathOf(names[1]);
   }
 
   private static Variation map(Variation variation, UnaryOperator<String> type,
@@ -319,22 +343,70 @@ final class ModelMove {
     return target;
   }
 
-  /** The full name of the class which a name will mean, or <code>null</code>. */
-  private String typeOf(String text, String scope) {
+  /**
+   * A class with its new full name, or the one in a class which inherits it.
+   *
+   * @param model the class as it is loaded now
+   */
+  private record Place(String name, SystemModel model) {
+  }
+
+  /** The class which a name will mean, or <code>null</code>. */
+  private Place typeOf(String text, String scope) {
     for (String outer = scope; !outer.isEmpty(); outer = SystemModel.enclosing(outer)) {
-      String fullName = outer + "." + text;
-      if (find(fullName) != null) {
-        return fullName;
+      Place place = place(outer, text);
+      if (place != null) {
+        return place;
       }
     }
-    return find(text) == null ? null : text;
+    return byFullName(text);
+  }
+
+  /** The class which will have a full name, also an inherited one, or <code>null</code>. */
+  private Place byFullName(String fullName) {
+    for (String outer = fullName; !outer.isEmpty(); outer = SystemModel.enclosing(outer)) {
+      SystemModel model = find(outer);
+      if (model != null) {
+        Place place = new Place(outer, model);
+        return outer.equals(fullName) ? place
+            : member(place, fullName.substring(outer.length() + 1));
+      }
+    }
+    return null;
+  }
+
+  /** The class which a name will mean in the class <code>outer</code>, or <code>null</code>. */
+  private Place place(String outer, String text) {
+    SystemModel model = find(outer + "." + text);
+    if (model != null) {
+      return new Place(outer + "." + text, model);
+    }
+    SystemModel around = find(outer);
+    return around == null ? null : member(new Place(outer, around), text);
+  }
+
+  private Place member(Place outer, String text) {
+    // the models outside of a copy still extend the original ones
+    boolean isRenamed = !isCopy || (outer.name() + ".").startsWith(newName + ".");
+    int dot = text.indexOf('.');
+    String first = dot < 0 ? text : text.substring(0, dot);
+    for (SystemModel base : registry.withBases(outer.model())) {
+      SystemModel model =
+          find((isRenamed ? nameOf(base.name()) : base.name()) + "." + first);
+      if (model != null) {
+        Place member = new Place(outer.name() + "." + first, model);
+        return dot < 0 ? member : member(member, text.substring(dot + 1));
+      }
+    }
+    return null;
   }
 
   /** The full name of the constant which a name will mean, or <code>null</code>. */
   private String constantOf(String text, String scope) {
     if (text.indexOf('.') >= 0) {
-      String type = typeOf(SystemModel.enclosing(text), scope);
-      return type != null && hasConstant(type, simpleName(text)) ? type + "." + simpleName(text)
+      Place type = typeOf(SystemModel.enclosing(text), scope);
+      return type != null && registry.constantOf(type.model(), simpleName(text)) != null
+          ? type.name() + "." + simpleName(text)
           : null;
     }
     for (String outer = scope; !outer.isEmpty(); outer = SystemModel.enclosing(outer)) {

@@ -722,8 +722,8 @@ final class FlatModel {
     Scope outer = new Scope(prefix, original, Map.of(), instance, type);
     replaceClasses(outer, modifiers);
     List<Declaration> redeclared = new ArrayList<>();
-    SystemModel model = withoutKnown(
-        registry.withVariables(replaceElements(original, outer, modifiers, redeclared)), modifiers,
+    SystemModel model = withoutKnown(registry.withVariables(withReplacedTypes(
+        replaceElements(original, outer, modifiers, redeclared), outer, modifiers)), modifiers,
         instance);
     model = withOpenParameters(model, modifiers);
     Scope scope = new Scope(prefix, model, Map.of(), instance, type);
@@ -854,9 +854,13 @@ final class FlatModel {
   private Type newType(Replacement replacement, SystemModel old, ModelNames scope) {
     checkReplaceable(old.variation(), old.name());
     Declaration element = replacement.element().declaration();
-    Type type = replacement.scope().type(element.type());
-    if (type == null) {
+    boolean isPredefined = SystemModel.isVariableType(element.type());
+    Type type = isPredefined ? null : replacement.scope().type(element.type());
+    if (type == null && !isPredefined) {
       throw unsupported("the model " + element.type() + " isn't loaded");
+    }
+    if (isPredefined || element.size() != null || !element.prefix().isEmpty()) {
+      type = alias(replacement, type);
     }
     Map<String, IExpr> values = new HashMap<>(type.values());
     if (old.variation().constraint() != null) {
@@ -865,6 +869,132 @@ final class FlatModel {
     }
     values.putAll(deferredValues(element.modifiers(), replacement.scope()));
     return type.with(type.model(), values);
+  }
+
+  /**
+   * The class which <code>redeclare type A = Real[3]</code> gives in the place of another one.
+   *
+   * @param type the class after the equals sign, <code>null</code> for a predefined type
+   */
+  private Type alias(Replacement replacement, Type type) {
+    Declaration element = replacement.element().declaration();
+    ModelNames scope = replacement.scope();
+    if (type != null && !SystemModelRegistry.isAlias(type.model())) {
+      throw unsupported("the class " + element.baseName() + " can't be replaced by "
+          + (element.size() != null ? "an array of " : element.prefix() + " ") + element.type());
+    }
+    String size = element.size() == null ? "" : "[" + sizeText(element.size(), scope) + "]";
+    Map<String, IExpr> attributes = new HashMap<>();
+    Declaration variable = withPredefinedType(new Declaration(false, false, element.prefix(),
+        element.type(), "x" + size, Map.of(), null), type, attributes);
+    SystemModel.Parts parts =
+        new SystemModel.Parts(scope.model.name() + "." + element.baseName());
+    parts.specialization = replacement.element().kind();
+    parts.extendsModels.add(
+        new Extension(variable.prefix(), variable.type(), variable.size(), Map.of()));
+    Map<String, IExpr> values = new HashMap<>();
+    attributes.forEach((key, x) -> values.put(key.substring(2), x));
+    return new Type(parts.build(), values, scope.self.around, scope.innermost());
+  }
+
+  /** The size of an array as numbers, with <code>:</code> for the ones which aren't given. */
+  private String sizeText(String size, ModelNames scope) {
+    return Arrays.stream(ModelicaParser.parseSize(size, time, scope))
+        .mapToObj(n -> n < 0 ? ":" : Integer.toString(n)).collect(Collectors.joining(", "));
+  }
+
+  /**
+   * The model with the types of its variables which another model or package replaced.
+   *
+   * @param modifiers gets the attributes of these types
+   */
+  private SystemModel withReplacedTypes(SystemModel model, ModelNames scope,
+      Map<String, IExpr> modifiers) {
+    SystemModel.Parts parts = new SystemModel.Parts(model);
+    boolean isChanged = false;
+    for (List<Declaration> elements : List.of(parts.parameters, parts.variables,
+        parts.components)) {
+      for (int i = 0; i < elements.size(); i++) {
+        Declaration element = elements.get(i);
+        Declaration replaced = withReplacedType(element, scope, modifiers);
+        if (replaced != element) {
+          elements.set(i, replaced);
+          isChanged = true;
+        }
+      }
+    }
+    return isChanged ? parts.build() : model;
+  }
+
+  /**
+   * The element with the predefined type if its type is a class which was replaced; otherwise the
+   * <code>element</code> itself.
+   *
+   * @param modifiers gets the attributes of the type
+   */
+  private Declaration withReplacedType(Declaration element, ModelNames scope,
+      Map<String, IExpr> modifiers) {
+    if (SystemModel.isVariableType(element.type()) || TableSignal.isTable(element.type())) {
+      return element;
+    }
+    SystemModel declared = registry.find(element.type(), scope.model);
+    Type type = declared == null ? null : scope.type(element.type());
+    if (type == null || type.model() == declared && type.values().isEmpty()) {
+      return element;
+    }
+    if (!SystemModelRegistry.isAlias(type.model())) {
+      if (!SystemModelRegistry.isAlias(declared)) {
+        return element;
+      }
+      type.values().forEach((key, x) -> addAttribute(element, key, x, modifiers));
+      return element.withType(element.prefix(), type.model().name(), element.name(),
+          element.modifiers());
+    }
+    return withPredefinedType(element, type, modifiers);
+  }
+
+  /**
+   * An element whose type is a class like <code>type A = Real[3](start = 1)</code>, with the
+   * predefined type, the prefix and the size.
+   *
+   * @param declared the class, <code>null</code> if the element already has a predefined type
+   * @param modifiers gets the attributes of the class
+   */
+  private Declaration withPredefinedType(Declaration element, Type declared,
+      Map<String, IExpr> modifiers) {
+    Type type = declared;
+    String prefix = element.prefix();
+    String size = element.size();
+    String typeName = element.type();
+    for (int depth = 0; !SystemModel.isVariableType(typeName); depth++) {
+      if (type == null || depth > MAX_DEPTH || !SystemModelRegistry.isAlias(type.model())) {
+        throw unsupported(
+            "the type of " + element.baseName() + " can't be simulated: " + typeName);
+      }
+      SystemModel alias = type.model();
+      ModelNames names = new ModelNames(alias, type);
+      Extension base = alias.extendsModels().get(0);
+      type.values().forEach((key, x) -> addAttribute(element, key, x, modifiers));
+      deferredValues(base.modifiers(), names)
+          .forEach((key, x) -> addAttribute(element, key, x, modifiers));
+      prefix = prefix.isEmpty() ? base.prefix() : prefix;
+      if (base.size() != null) {
+        size = (size == null ? "" : size + ", ") + sizeText(base.size(), names);
+      }
+      typeName = alias.isEnumeration() ? "Integer" : base.model();
+      type = SystemModel.isVariableType(typeName) ? null : names.type(typeName);
+    }
+    return element.withType(prefix, typeName,
+        size == null ? element.name() : element.baseName() + "[" + size + "]",
+        element.modifiers());
+  }
+
+  /** Add an attribute of the type of an element, whose own modifiers win. */
+  private static void addAttribute(Declaration element, String attribute, IExpr value,
+      Map<String, IExpr> modifiers) {
+    if (!element.modifiers().containsKey(attribute)) {
+      modifiers.putIfAbsent(element.baseName() + "." + attribute, value);
+    }
   }
 
   private static void checkReplaceable(Variation variation, String fullName) {
@@ -925,8 +1055,7 @@ final class FlatModel {
     }
     String size = old.size();
     if (element.size() != null) {
-      size = Arrays.stream(ModelicaParser.parseSize(element.size(), time, outer))
-          .mapToObj(n -> n < 0 ? ":" : Integer.toString(n)).collect(Collectors.joining(", "));
+      size = sizeText(element.size(), outer);
     }
     String constraint = old.variation().constraint();
     return old.withType(element.prefix().isEmpty() ? old.prefix() : element.prefix(), typeName,
@@ -2429,7 +2558,8 @@ final class FlatModel {
     }
     // the ones of a record whose elements are parameters
     function.parameters().forEach(d -> members.put(d.baseName(), new Member(d, scope, scope)));
-    registry.elements(function).forEach(d -> members.put(d.baseName(), new Member(d, scope, scope)));
+    registry.elements(withReplacedTypes(function, scope, new HashMap<>()))
+        .forEach(d -> members.put(d.baseName(), new Member(d, scope, scope)));
   }
 
   /** The algorithm of a function or of one which it extends, <code>null</code> without one. */
@@ -2741,7 +2871,8 @@ final class FlatModel {
     /** The class which a name means, or <code>null</code>. */
     Type type(String reference) {
       int dot = reference.lastIndexOf('.');
-      SystemModel found = registry.find(reference, model);
+      SystemModelRegistry.Found place = registry.found(reference, model);
+      SystemModel found = place == null ? null : place.model();
       Type type;
       if (dot < 0) {
         type = replaced(reference);
@@ -2757,6 +2888,11 @@ final class FlatModel {
         if (type == null && replaced(reference.substring(0, reference.indexOf('.'))) != null) {
           return null;
         }
+      }
+      if (type == null && place != null && !place.path().equals(reference)
+          && !place.path().equals(found.name())) {
+        // an inherited class; the package which inherits it may change its constants
+        return type(place.path());
       }
       return type != null || found == null ? type
           : new Type(found, Map.of(), null, innermost());

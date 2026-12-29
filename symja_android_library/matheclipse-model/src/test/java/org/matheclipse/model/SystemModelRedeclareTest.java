@@ -510,6 +510,210 @@ public class SystemModelRedeclareTest extends ModelicaTestCase {
     checkValues("Eno.B", "a.s,a.u,z", "1", "14, 6, 2");
   }
 
+  private void loadInherited() {
+    load("""
+        package Inh
+          package Base
+            constant Real k = 2;
+            constant Integer n = 2;
+            type Size = Real[n];
+            type Start = Real(start = k, fixed = true);
+            type Again = Start;
+            model M
+              Real y = k;
+            end M;
+            package Sub
+              model N
+                Real y = 3 + k;
+              end N;
+            end Sub;
+            function f
+              input Real x;
+              output Real y;
+            algorithm
+              y := k*x;
+            end f;
+          end Base;
+          package D
+            extends Base(k = 5, n = 3);
+            model In
+              M m;
+              Sub.N s;
+              Real z = f(1);
+            end In;
+          end D;
+          package S = Base(k = 7);
+          model A
+            D.M m;
+            D.Sub.N s;
+            Base.M b;
+            Real z = D.f(1);
+            Real w = S.f(1);
+            Real c = D.k;
+          end A;
+          model N3
+            Real y = 3;
+          end N3;
+          model R
+            replaceable model M = Base.M;
+            M m;
+          end R;
+          model R3
+            extends R(redeclare model M = N3);
+          end R3;
+          model Q
+            replaceable package P = Base;
+            P.M m;
+            P.Again x;
+            P.Size a = fill(1, P.n);
+            Real s = sum(a);
+          equation
+            der(x) = 0;
+          end Q;
+          model Q2
+            Q q(redeclare package P = D);
+            Q r(redeclare package P = Base(k = 11));
+          end Q2;
+        end Inh;
+        """);
+  }
+
+  private void checkInherited(String name) {
+    checkValues(name + ".A", "m.y,s.y,b.y,z,w,c", "1", "5, 8, 2, 5, 7, 5");
+    checkValues(name + ".D.In", "m.y,s.y,z", "1", "5, 8, 5");
+    checkValues(name + ".R3", "m.y", "1", "3");
+    checkValues(name + ".Q2", "q.m.y,q.x,q.s,r.m.y,r.x,r.s", "1", "5, 5, 3, 11, 11, 2");
+  }
+
+  /** A class which a package inherits keeps its name in this package. */
+  @Test
+  public void testRenamedPackageWithInheritedClasses() {
+    loadInherited();
+    checkInherited("Inh");
+    evaluator.eval("SetSystemModel(\"Inh\", {\"ModelName\"->\"Ini\"})");
+    checkInherited("Ini");
+    String source = source("Ini.A");
+    assertTrue(source.contains("D.M m") && source.contains("S.f(1)"), source);
+    evaluator.eval("SystemModel(SystemModel(\"Ini.D\"), <|\"ModelName\"->\"Alone.D\"|>)");
+    checkValues("Alone.D.In", "m.y,s.y,z", "1", "5, 8, 5");
+    evaluator.eval("SetSystemModel(\"Ini.Base\", {\"ModelName\"->\"Ini.Basic\"})");
+    checkInherited("Ini");
+    // the class itself is moved out of the package
+    evaluator.eval("SetSystemModel(\"Ini.Basic.M\", {\"ModelName\"->\"Other.M\"})");
+    source = source("Ini.A");
+    assertTrue(source.contains("Other.M m") && source.contains("D.f(1)"), source);
+  }
+
+  /** The size and the attributes of a type use the constants of the package which declares it. */
+  @Test
+  public void testTypeOfAnotherPackage() {
+    loadInherited();
+    load("""
+        package Typ
+          constant Integer n = 3;
+          constant Real k = 9;
+          model A
+            Inh.Base.Size a = {1, 2};
+            Inh.D.Size b = {1, 2, 3};
+            Inh.Base.Again x;
+            Inh.D.Start y;
+            Real s = sum(a);
+            Real t = sum(b);
+          equation
+            der(x) = 0;
+            der(y) = 0;
+          end A;
+          model B
+            Inh.Base.Size a = {1, 2, 3};
+          end B;
+        end Typ;
+        model TypeUser
+          parameter Real k = 1;
+          Inh.Base.Size a = {1, 2};
+          Inh.Base.Start x;
+          Real s = sum(a);
+        equation
+          der(x) = 0;
+        end TypeUser;
+        """);
+    checkValues("Typ.A", "s,t,x,y", "1", "3, 6, 2, 5");
+    checkValues("TypeUser", "s,x", "1", "3, 2");
+    checkError("same size", "Typ.B");
+  }
+
+  /** A type can be replaced by a predefined one, also by an array, and its attributes are used. */
+  @Test
+  public void testRedeclaredAsPredefinedType() {
+    load("""
+        package Pre
+          type Cur = Real(unit = 'A', start = 5);
+          model G
+            replaceable type T = Real(unit = 'V', start = 1);
+            T x(fixed = true);
+          equation
+            der(x) = 0;
+          end G;
+          model A
+            parameter Real p = 4;
+            extends G(redeclare type T = Real(unit = 'A', start = p));
+          end A;
+          model B
+            G g(redeclare type T = Real(start = 6));
+            G h(redeclare type T = Cur);
+            G i;
+          end B;
+          model C
+            extends G;
+            redeclare type T = Real(start = 7);
+          end C;
+          model V
+            replaceable type T = Real[2];
+            T a;
+            Real s = sum(a);
+          end V;
+          model V3
+            parameter Integer n = 3;
+            extends V(redeclare type T = Real[n], a = {1, 2, 3});
+          end V3;
+          model D
+            replaceable connector CI = input Real(unit = 'V');
+            CI u;
+            Real y = 2*u;
+          end D;
+          model E
+            D d(redeclare connector CI = input Real(unit = 'A'));
+          equation
+            d.u = 3;
+          end E;
+          record R
+            Real a = 1;
+          end R;
+          model F
+            extends G(redeclare type T = R[2]);
+          end F;
+        end Pre;
+        """);
+    checkValues("Pre.A", "x", "1", "4");
+    checkValues("Pre.B", "g.x,h.x,i.x", "1", "6, 5, 1");
+    checkValues("Pre.C", "x", "1", "7");
+    checkValues("Pre.V3", "s", "1", "6");
+    checkValues("Pre.E", "d.y", "1", "6");
+    checkError("can't be replaced by an array of R", "Pre.F");
+  }
+
+  /** A table which mustn't be used outside of its range isn't continued. */
+  @Test
+  public void testTableWithoutExtrapolation() {
+    load("""
+        model NoEx
+          Modelica.Blocks.Sources.CombiTimeTable t(table = {{0, 0}, {1, 1}},
+            extrapolation = Modelica.Blocks.Types.Extrapolation.NoExtrapolation);
+          Real y = t.y[1];
+        end NoEx;
+        """);
+    checkError("this extrapolation", "NoEx");
+  }
+
   /** The models which a simulation makes for itself aren't remembered for ever. */
   @Test
   public void testRememberedModels() {

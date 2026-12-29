@@ -166,4 +166,57 @@ public class BoundaryArgumentsTest extends ExprEvaluatorTestCase {
     check("Grad(SparseArray({{u*v,v},{u^2,v^3}}),{u,v},\"Polar\")===Grad({{u*v,v},{u^2,v^3}},{u,v},\"Polar\")", //
         "True");
   }
+
+  @Test
+  public void testCommonPowersWithScaledExponents() {
+    // a multiple of a sum as the exponent hides the integer distance of the exponents
+    check("Together(u*(u+v)^((k-4)/2)+v*(u+v)^((k-4)/2)-(u+v)^((k-2)/2))", //
+        "0");
+    check("Together(u*(u+v)^(3*(k-2))+v*(u+v)^(3*(k-2))-(u+v)^(3*k-5))", //
+        "0");
+    check("Together(u*(u+v)^((k-4)/2)+(u+v)^((k-2)/2))", //
+        "(2*u+v)/(u+v)^(2-k/2)");
+    check("Simplify(Laplacian((u^2+v^2+w^2)^(k/2),{u,v,w}))", //
+        "k*(1+k)*(u^2+v^2+w^2)^(1/2*(-2+k))");
+    // no common power
+    check("Together(u*(u+v)^((k-4)/2)+v)", //
+        "v+u*(u+v)^(1/2*(-4+k))");
+  }
+
+  @Test
+  public void testRootReduceOfTwoRootObjects() {
+    check("RootReduce(Root(#^5+#+3&,1)+Root(#^4-#-3&,1))==Root(#^5+#+3&,1)+Root(#^4-#-3&,1)", //
+        "True");
+    check("Exponent(MinimalPolynomial(Root(#^5+#+3&,1)*Root(#^4-#-3&,1),t),t)", //
+        "20");
+    // two roots of one polynomial
+    check("MinimalPolynomial(Root(#^5+#+3&,1)-Root(#^5+#+3&,1)^2,t)", //
+        "15-13*t+11*t^2+2*t^3+t^5");
+    // equal numbers written differently
+    check("RootReduce(Root(#^5+#+3&,1)+2-Root((#-2)^5+(#-2)+3&,1))", //
+        "0");
+  }
+
+  /** A sum with a constant beside two roots isn't eliminated with resultants for many seconds. */
+  @Test
+  public void testTwoRootObjectsAndAnotherConstant() {
+    check("TimeConstrained(MinimalPolynomial(Pi+Root(#^6+#-3&,1)+Root(#^6-#-3&,1),t),8,late)", //
+        "MinimalPolynomial(Pi+Root(-3-#1+#1^6&,1,0)+Root(-3+#1+#1^6&,1,0),t)");
+    check("MinimalPolynomial(Root(#^3+#-3&,1)+2*Root(#^3-#-3&,1),t)", //
+        "-19983-9577*t-2025*t^2+192*t^3+594*t^4+39*t^5-81*t^6-9*t^7+t^9");
+    check("Exponent(MinimalPolynomial(Sqrt(2)+Root(#^3+#-3&,1)+Root(#^3-#-3&,1),t),t)", //
+        "18");
+  }
+
+  @Test
+  public void testRegionDistanceOperatorForm() {
+    check("RegionDistance(Disk({1,0},2))[{4,4}]", //
+        "3");
+    check("Map(RegionDistance(Point({1,2})),{{1,2},{4,6}})", //
+        "{0,5}");
+    check("SignedRegionDistance(Disk({1,0},2))[{1,0}]", //
+        "-2");
+    check("Check(RegionDistance(Disk()),failed)", //
+        "RegionDistance(Disk({0,0}))");
+  }
 }

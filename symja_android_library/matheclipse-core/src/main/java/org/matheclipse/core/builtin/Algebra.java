@@ -8548,7 +8548,29 @@ public class Algebra {
           .select(x -> isPositiveRadical(x));
     }
 
-    private static @AllowNIL IExpr commonPowersOfSum(IAST sum, EvalEngine engine) {
+    /**
+     * The factor <code>b^e</code> of a term with the exponent expanded, if a multiple of a sum hides
+     * the number in it: <code>b^(1/2*(-4+p))</code> is <code>b^(-2+p/2)</code>.
+     */
+    private static IExpr withExpandedExponent(IExpr factor) {
+      if (factor.isPower() && (hasSum(factor.exponent())
+          || (factor.exponent().isPlus() && ((IAST) factor.exponent()).exists(Together::hasSum)))) {
+        final IExpr exponent = F.evalExpand(factor.exponent());
+        if (exponent.isPlus() && exponent.first().isRational()) {
+          return F.Power(factor.base(), exponent);
+        }
+      }
+      return factor;
+    }
+
+    /** Is this a product with a sum as a factor? */
+    private static boolean hasSum(IExpr expr) {
+      return expr.isTimes() && ((IAST) expr).exists(IExpr::isPlus);
+    }
+
+    private static @AllowNIL IExpr commonPowersOfSum(IAST plusAST, EvalEngine engine) {
+      final IAST sum = plusAST.map(term -> term.isTimes()
+          ? ((IAST) term).map(Together::withExpandedExponent, 1) : withExpandedExponent(term), 1);
       java.util.Map<IExpr, IRational> common = null;
       final java.util.Set<IExpr> varying = new java.util.HashSet<IExpr>();
       for (IExpr term : sum) {

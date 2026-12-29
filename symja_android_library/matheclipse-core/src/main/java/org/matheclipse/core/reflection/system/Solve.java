@@ -9386,20 +9386,28 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     final AnalyticZeros analytic =
         isEveryRootWanted(solveOptions) ? analyticProblem(call, engine) : null;
     IExpr solutions = F.NIL;
-    if (analytic != null) {
-      if (analytic.isReal()) {
-        final IAST system = ast;
-        solutions = engine.withQuietMode(
-            () -> solve(system, argSize, options, engine, originalAST));
-      }
+    if (analytic != null && analytic.isReal()) {
+      final IAST system = ast;
+      final List<Runnable> messages = new ArrayList<>();
+      solutions = Errors.deferMessages(messages,
+          () -> solve(system, argSize, options, engine, originalAST));
       if (!solutions.isListOfLists() && !solutions.isEmptyList()) {
+        final IExpr zeros = analyticZeros(analytic, call.arg2(), engine);
+        if (zeros.isPresent()) {
+          // the messages say why the first attempt failed
+          return zeros;
+        }
+      }
+      messages.forEach(Runnable::run);
+    } else {
+      if (analytic != null) {
         solutions = analyticZeros(analytic, call.arg2(), engine);
+        if (solutions.isPresent()) {
+          return solutions;
+        }
       }
-      if (solutions.isPresent()) {
-        return solutions;
-      }
+      solutions = solve(ast, argSize, options, engine, originalAST);
     }
-    solutions = solve(ast, argSize, options, engine, originalAST);
     if (solutions.isNIL() && call.argSize() == 3 && call.arg3() == S.Reals
         && isEveryRootWanted(solveOptions) && isQuantifiedSystem(call.arg1())
         && call.arg1().isFree(x -> x.isInexactNumber(), true)) {

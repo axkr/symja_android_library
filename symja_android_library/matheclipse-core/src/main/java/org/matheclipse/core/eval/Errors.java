@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.Writer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
@@ -1771,6 +1772,15 @@ public class Errors {
       engine.setMessageShortcut(messageShortcut);
       return F.NIL;
     }
+    final List<Runnable> deferred =
+        deferredMessages(engine, symbol.toString() + "::" + messageShortcut, messageShortcut);
+    if (deferred != null) {
+      // a Check inside the evaluation hears it at once
+      noteMessage(symbol, messageShortcut, engine);
+      final EvalEngine owner = engine;
+      deferred.add(() -> printMessage(symbol, messageShortcut, listOfParameters, owner));
+      return F.NIL;
+    }
     IExpr temp = symbol.evalMessage(messageShortcut);
     String message = null;
     if (temp.isPresent()) {
@@ -1856,7 +1866,11 @@ public class Errors {
    * silenced, also by a <code>Quiet(expr, symbol::tag)</code>.
    */
   public static void logMessage(ISymbol symbol, String tag, String str, EvalEngine engine) {
-    if (!isSilenced(engine, symbol, tag)) {
+    final List<Runnable> deferred =
+        deferredMessages(engine, symbol.toString() + "::" + tag, tag);
+    if (deferred != null) {
+      deferred.add(() -> logMessage(symbol, tag, str, engine));
+    } else if (!isSilenced(engine, symbol, tag)) {
       engine.getErrorPrintStream().append(symbol.toString() + ": " + str + "\n");
     }
   }
@@ -1890,6 +1904,9 @@ public class Errors {
 
     /** Set by the thread which evaluates, also a worker thread of <code>TimeConstrained</code>. */
     private volatile boolean fired = false;
+
+    /** Gets the messages of {@link Errors#deferMessages}, otherwise <code>null</code>. */
+    private List<Runnable> deferred = null;
 
     private CheckScope(boolean silent, Set<String> messageNames, Set<String> quietNames,
         boolean internal) {
@@ -1972,6 +1989,50 @@ public class Errors {
     }
   }
 
+  /**
+   * Evaluate <code>supplier</code> and keep its messages back: the caller may first look for
+   * another way to the result, and then print them, or forget them.
+   *
+   * @param messages gets the messages; each one is printed, listed and seen by an enclosing
+   *        <code>Check</code> when it is run
+   * @return the value of <code>supplier</code>
+   */
+  public static <T> T deferMessages(List<Runnable> messages, Supplier<T> supplier) {
+    final CheckScope scope = new CheckScope(true, null, null, true);
+    // TimeConstrained evaluates on a thread of its own
+    scope.deferred = Collections.synchronizedList(messages);
+    CHECK_SCOPES.get().push(scope);
+    try {
+      return supplier.get();
+    } finally {
+      exitCheck(scope);
+    }
+  }
+
+  /**
+   * The list of {@link #deferMessages} which gets a message generated now, or <code>null</code> if
+   * the message is printed or suppressed.
+   *
+   * @param messageName <code>symbol::tag</code>
+   */
+  private static List<Runnable> deferredMessages(EvalEngine engine, String messageName,
+      String tag) {
+    if (engine.isQuietMode()) {
+      return null;
+    }
+    for (CheckScope scope : CHECK_SCOPES.get()) {
+      if (scope.quietNames != null) {
+        if (scope.suppresses(messageName, tag)) {
+          return null;
+        }
+      } else if (scope.deferred != null) {
+        return scope.deferred;
+      } else if (scope.silent) {
+        return null;
+      }
+    }
+    return null;
+  }
 
   public static void exitCheck(CheckScope scope) {
     ArrayDeque<CheckScope> scopes = CHECK_SCOPES.get();
@@ -2157,7 +2218,10 @@ public class Errors {
   }
 
   public static void logMessage(String symbol, String str, EvalEngine engine) {
-    if (isSilenced(engine)) {
+    final List<Runnable> deferred = deferredMessages(engine, symbol, "");
+    if (deferred != null) {
+      deferred.add(() -> logMessage(symbol, str, engine));
+    } else if (isSilenced(engine)) {
       // LOGGER.log(engine.getLogLevel(), "{}: {}", symbol, str);
     } else {
       engine.getErrorPrintStream().append(symbol + ": " + str + "\n");

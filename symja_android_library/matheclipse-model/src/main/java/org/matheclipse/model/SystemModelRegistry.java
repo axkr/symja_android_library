@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
@@ -49,7 +50,7 @@ final class SystemModelRegistry {
   private int counter = 0;
 
   /** What the names in a model mean, until a model changes. The models are compared by identity. */
-  private final Map<SystemModel, Map<String, Optional<SystemModel>>> meanings =
+  private final Map<SystemModel, Map<String, Optional<Found>>> meanings =
       new IdentityHashMap<>();
 
   private final Map<SystemModel, List<SystemModel>> bases = new IdentityHashMap<>();
@@ -331,13 +332,32 @@ final class SystemModelRegistry {
   }
 
   /**
+   * A class and how it was reached.
+   *
+   * @param path the full name; for an inherited class it is the one in the class which inherits it,
+   *        <code>P.D.M</code> for the class <code>P.B.M</code> if <code>P.D</code> extends
+   *        <code>P.B</code>
+   */
+  record Found(String path, SystemModel model) {
+    Found(SystemModel model) {
+      this(model.name(), model);
+    }
+  }
+
+  /**
    * The model which a name in another model means: it is looked up in the model, in the enclosing
    * packages and in the ones they import, also among the inherited classes.
    *
    * @return <code>null</code> if there is no such model
    */
   synchronized SystemModel find(String type, SystemModel enclosing) {
-    Optional<SystemModel> known =
+    Found found = found(type, enclosing);
+    return found == null ? null : found.model();
+  }
+
+  /** The model of {@link #find(String, SystemModel)} with the path to it, or <code>null</code>. */
+  synchronized Found found(String type, SystemModel enclosing) {
+    Optional<Found> known =
         meanings.getOrDefault(enclosing, Map.of()).get(type);
     if (known == null) {
       known = Optional.ofNullable(lookUp(type, enclosing));
@@ -349,23 +369,24 @@ final class SystemModelRegistry {
     return known.orElse(null);
   }
 
-  private SystemModel lookUp(String type, SystemModel enclosing) {
+  private Found lookUp(String type, SystemModel enclosing) {
     for (String scope = enclosing.name(); !scope.isEmpty(); scope = SystemModel.enclosing(scope)) {
       SystemModel model = findExactly(scope + "." + type);
       if (model != null) {
-        return model;
+        return new Found(model);
       }
       SystemModel outer = scope.equals(enclosing.name()) ? enclosing : findExactly(scope);
-      model = outer == null ? null : member(outer, type);
-      for (int i = 0; outer != null && model == null && i < outer.imports().size(); i++) {
-        model = imported(outer.imports().get(i), type);
+      Found found = outer == null ? null : member(new Found(outer), type);
+      for (int i = 0; outer != null && found == null && i < outer.imports().size(); i++) {
+        found = imported(outer.imports().get(i), type);
       }
-      if (model != null) {
-        return model;
+      if (found != null) {
+        return found;
       }
     }
-    SystemModel model = byFullName(type);
-    return model != null ? model : find(type);
+    Found found = byFullName(type);
+    SystemModel model = found != null ? null : find(type);
+    return model == null ? found : new Found(model);
   }
 
   /**
@@ -373,38 +394,47 @@ final class SystemModelRegistry {
    *
    * @param declaration <code>"a = P.a"</code> or <code>"P.*"</code>
    */
-  private SystemModel imported(String declaration, String type) {
+  private Found imported(String declaration, String type) {
     if (declaration.endsWith(".*")) {
       SystemModel outer = findExactly(declaration.substring(0, declaration.length() - 2));
-      return outer == null ? null : member(outer, type);
+      return outer == null ? null : member(new Found(outer), type);
     }
     String[] names = declaration.split(" = ");
     if (!type.equals(names[0]) && !type.startsWith(names[0] + ".")) {
       return null;
     }
-    SystemModel model = byFullName(names[1]);
-    return model == null || type.equals(names[0]) ? model
-        : member(model, type.substring(names[0].length() + 1));
+    Found found = byFullName(names[1]);
+    return found == null || type.equals(names[0]) ? found
+        : member(found, type.substring(names[0].length() + 1));
   }
 
   /** The class with a full name, which may be the one of an inherited class. */
-  private SystemModel byFullName(String type) {
-    SystemModel model = findExactly(type);
-    int dot = type.indexOf('.');
-    if (model == null && dot > 0) {
-      SystemModel outer = findExactly(type.substring(0, dot));
-      model = outer == null ? null : member(outer, type.substring(dot + 1));
+  private Found byFullName(String type) {
+    // a package around the class needn't be loaded
+    for (String outer = type; !outer.isEmpty(); outer = SystemModel.enclosing(outer)) {
+      SystemModel model = findExactly(outer);
+      if (model != null) {
+        return outer.equals(type) ? new Found(model)
+            : member(new Found(model), type.substring(outer.length() + 1));
+      }
     }
-    return model;
+    return null;
   }
 
   /** The class with a name such as <code>A.B</code> in a model, which may have inherited it. */
   synchronized SystemModel member(SystemModel model, String type) {
+    Found member = member(new Found(model), type);
+    return member == null ? null : member.model();
+  }
+
+  private Found member(Found outer, String type) {
     int dot = type.indexOf('.');
     String first = dot < 0 ? type : type.substring(0, dot);
-    for (SystemModel base : withBases(model)) {
-      SystemModel member = findExactly(base.name() + "." + first);
-      if (member != null) {
+    for (SystemModel base : withBases(outer.model())) {
+      SystemModel model = findExactly(base.name() + "." + first);
+      if (model != null) {
+        Found member = outer.path().equals(base.name()) ? new Found(model)
+            : new Found(outer.path() + "." + first, model);
         return dot < 0 ? member : member(member, type.substring(dot + 1));
       }
     }
@@ -421,9 +451,11 @@ final class SystemModelRegistry {
    * A constant of a package.
    *
    * @param name the full name; the package may have inherited the constant
+   * @param path the same name, or for a constant in an inherited package the one in the class which
+   *        inherits the package, see {@link Found}
    * @param model the model which declares it
    */
-  record Constant(String name, SystemModel model, Declaration declaration) {
+  record Constant(String name, String path, SystemModel model, Declaration declaration) {
   }
 
   /**
@@ -435,8 +467,7 @@ final class SystemModelRegistry {
   synchronized Constant constant(String reference, SystemModel enclosing) {
     String name = reference.substring(reference.lastIndexOf('.') + 1);
     if (reference.indexOf('.') >= 0) {
-      SystemModel scope = find(SystemModel.enclosing(reference), enclosing);
-      return scope == null ? null : constantOf(scope, name);
+      return constantOf(found(SystemModel.enclosing(reference), enclosing), name);
     }
     for (String scope = enclosing.name(); !scope.isEmpty(); scope = SystemModel.enclosing(scope)) {
       SystemModel model = findExactly(scope);
@@ -457,9 +488,15 @@ final class SystemModelRegistry {
       return null;
     }
     String fullName = declaration.substring(declaration.indexOf('=') + 1).trim();
-    SystemModel outer = byFullName(SystemModel.enclosing(fullName));
-    return outer == null ? null
-        : constantOf(outer, isPackage ? name : fullName.substring(fullName.lastIndexOf('.') + 1));
+    return constantOf(byFullName(SystemModel.enclosing(fullName)),
+        isPackage ? name : fullName.substring(fullName.lastIndexOf('.') + 1));
+  }
+
+  private Constant constantOf(Found scope, String name) {
+    Constant constant = scope == null ? null : constantOf(scope.model(), name);
+    return constant == null ? null
+        : new Constant(constant.name(), scope.path() + "." + name, constant.model(),
+            constant.declaration());
   }
 
   /** The constant of a class, which it may have inherited, or <code>null</code>. */
@@ -468,7 +505,8 @@ final class SystemModelRegistry {
       for (List<Declaration> list : List.of(base.parameters(), base.variables())) {
         for (Declaration parameter : list) {
           if (parameter.baseName().equals(name) && parameter.prefix().equals("constant")) {
-            return new Constant(model.name() + "." + name, base, parameter);
+            String fullName = model.name() + "." + name;
+            return new Constant(fullName, fullName, base, parameter);
           }
         }
       }
@@ -519,30 +557,108 @@ final class SystemModelRegistry {
    * @return <code>null</code> for a component
    */
   synchronized Declaration variable(Declaration component, SystemModel enclosing) {
-    Map<String, String> modifiers = new LinkedHashMap<>(component.modifiers());
-    String type = component.type();
-    String prefix = component.prefix();
-    String size = component.size();
-    SystemModel scope = enclosing;
-    Set<String> aliases = new HashSet<>();
-    while (!SystemModel.isVariableType(type)) {
-      SystemModel alias = TableSignal.isTable(type) ? null : find(type, scope);
-      if (alias == null || !List.of("type", "connector").contains(alias.specialization())
-          || alias.extendsModels().size() != 1 || !alias.components().isEmpty()
-          || !alias.variables().isEmpty() || !aliases.add(alias.name())) {
-        return null;
-      }
-      SystemModel.Extension base = alias.extendsModels().get(0);
-      base.modifiers().forEach(modifiers::putIfAbsent);
-      prefix = prefix.isEmpty() ? base.prefix() : prefix;
-      if (base.size() != null) {
-        size = size == null ? base.size() : size + ", " + base.size();
-      }
-      type = alias.isEnumeration() ? "Integer" : base.model();
-      scope = alias;
+    return variable(component, enclosing, new HashSet<>());
+  }
+
+  /** @param aliases the names of the classes which were already used */
+  private Declaration variable(Declaration component, SystemModel enclosing, Set<String> aliases) {
+    if (SystemModel.isVariableType(component.type())) {
+      return component;
     }
-    return component.withType(prefix, type,
+    Found found =
+        TableSignal.isTable(component.type()) ? null : found(component.type(), enclosing);
+    if (found == null || !isAlias(found.model()) || !aliases.add(found.model().name())) {
+      return null;
+    }
+    SystemModel alias = found.model();
+    SystemModel.Extension base = alias.extendsModels().get(0);
+    Declaration inner = variable(
+        new Declaration(false, false, base.prefix(),
+            alias.isEnumeration() ? "Integer" : base.model(),
+            base.size() == null ? "x" : "x[" + base.size() + "]", base.modifiers(), null),
+        alias, aliases);
+    if (inner == null) {
+      return null;
+    }
+    // the values and the size are written with the names which are known in the class
+    UnaryOperator<String> outside =
+        text -> ModelicaParser.mapNames(text,
+            id -> outside(id, false, found, component.type(), enclosing),
+            function -> ModelicaParser.isPredefined(function) ? function
+                : outside(function, true, found, component.type(), enclosing));
+    Map<String, String> modifiers = new LinkedHashMap<>(component.modifiers());
+    inner.modifiers().forEach((key, value) -> modifiers.computeIfAbsent(key,
+        x -> outside.apply(value)));
+    String size = component.size();
+    if (inner.size() != null) {
+      String innerSize = outside.apply(inner.size());
+      size = size == null ? innerSize : size + ", " + innerSize;
+    }
+    return component.withType(
+        component.prefix().isEmpty() ? inner.prefix() : component.prefix(), inner.type(),
         size == null ? component.name() : component.baseName() + "[" + size + "]", modifiers);
+  }
+
+  /** Whether a class is one like <code>type A = B[3](start = 1)</code> or an enumeration. */
+  static boolean isAlias(SystemModel type) {
+    return List.of("type", "connector").contains(type.specialization())
+        && type.extendsModels().size() == 1 && type.components().isEmpty()
+        && type.variables().isEmpty();
+  }
+
+  /**
+   * The name for a constant or function in the definition of a class, in another model which uses
+   * this class. With <code>type A = Real[n]</code> in the package <code>P</code> it is
+   * <code>P.n</code> for the variable <code>P.A a</code> of a model outside of <code>P</code>.
+   *
+   * @param id the name in the definition
+   * @param alias the class
+   * @param typeName the name of the class in the model <code>user</code>
+   */
+  private String outside(String id, boolean isFunction, Found alias, String typeName,
+      SystemModel user) {
+    String target = path(id, isFunction, alias.model());
+    if (target == null) {
+      return id;
+    }
+    String candidate = id;
+    String name = alias.model().name();
+    for (String scope = SystemModel.enclosing(name); !scope.isEmpty(); scope =
+        SystemModel.enclosing(scope)) {
+      String end = name.substring(scope.length());
+      if (target.startsWith(scope + ".") && alias.path().endsWith(end)) {
+        // the class may be an inherited one of a package with another value of the constant
+        String rest = target.substring(scope.length());
+        target = alias.path().substring(0, alias.path().length() - end.length()) + rest;
+        if (typeName.endsWith(end)) {
+          candidate = typeName.substring(0, typeName.length() - end.length()) + rest;
+        }
+        break;
+      }
+    }
+    for (String text : List.of(id, candidate)) {
+      if (target.equals(path(text, isFunction, user)) && !isElement(text, user)) {
+        return text;
+      }
+    }
+    return target;
+  }
+
+  /** The path of what a name in a model means: a constant, a function or an enumeration. */
+  private String path(String id, boolean isFunction, SystemModel model) {
+    Constant constant = isFunction ? null : constant(id, model);
+    if (constant != null) {
+      return constant.path();
+    }
+    Found found = found(id, model);
+    return found == null || !isFunction && literals(found.model()) == null ? null : found.path();
+  }
+
+  /** Whether a name starts with an element of a model which isn't a constant. */
+  private boolean isElement(String name, SystemModel model) {
+    String id = name.split("\\.", 2)[0];
+    return withBases(model).stream().flatMap(base -> declarations(base).stream())
+        .anyMatch(d -> d.baseName().equals(id) && !d.isConstant());
   }
 
   /**

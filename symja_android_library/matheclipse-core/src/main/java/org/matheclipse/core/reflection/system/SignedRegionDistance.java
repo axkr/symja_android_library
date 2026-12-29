@@ -486,6 +486,6 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return ARGS_2_2;
+    return ARGS_2_2_2;
   }
 }

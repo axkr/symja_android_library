@@ -70,6 +70,10 @@ final class TableSignal {
     }
     smoothness = KINDS[kind - 1];
     extrapolation = number(rest.remove("extrapolation"), LAST_TWO_POINTS);
+    if (extrapolation < 1 || extrapolation > PERIODIC) {
+      // NoExtrapolation is an error as soon as the argument leaves the table
+      throw unsupported(name, "this extrapolation");
+    }
     IExpr startTime = rest.remove("startTime");
     start = startTime;
     IExpr shiftTime = rest.remove("shiftTime");
