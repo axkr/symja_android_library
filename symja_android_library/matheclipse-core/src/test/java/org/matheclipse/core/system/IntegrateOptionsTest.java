@@ -8,11 +8,11 @@ public class IntegrateOptionsTest extends ExprEvaluatorTestCase {
   @Test
   public void testGenerateConditions() {
     check("Integrate(x^n, {x,0,2})", //
-        "ConditionalExpression(2^(1+n)/(1+n),n>-1)");
+        "ConditionalExpression(2^(1+n)/(1+n),Re(n)>-1)");
     check("Integrate(x^n, {x,0,2}, GenerateConditions->False)", //
         "2^(1+n)/(1+n)");
     check("Integrate(x^n, {x,0,2}, GenerateConditions->True)", //
-        "ConditionalExpression(2^(1+n)/(1+n),n>-1)");
+        "ConditionalExpression(2^(1+n)/(1+n),Re(n)>-1)");
     check("Integrate(x^n, x, GenerateConditions->False)", //
         "x^(1+n)/(1+n)");
     check("Options(Integrate, GenerateConditions)", //
@@ -43,7 +43,7 @@ public class IntegrateOptionsTest extends ExprEvaluatorTestCase {
   public void testConditions() {
     // the conditions of the inner integral hold for the outer one
     check("Integrate(x^m*y^n, {x,0,3}, {y,0,1})", //
-        "ConditionalExpression(3^(1+m)/((1+m)*(1+n)),n>-1&&m>-1)");
+        "ConditionalExpression(3^(1+m)/((1+m)*(1+n)),Re(n)>-1&&Re(m)>-1)");
     check("Integrate(ConditionalExpression(x^2*c, c>0), {x,0,3})", //
         "ConditionalExpression(9*c,c>0)");
     // a pole at x==a between the limits

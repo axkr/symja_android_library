@@ -2693,7 +2693,9 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
             if (x.isConditionalExpression()) {
               conditionalExpr = (IAST) x;
               copy.set(i, conditionalExpr.arg1());
-              andExpr.append(conditionalExpr.arg2());
+              if (!andExpr.contains(conditionalExpr.arg2())) {
+                andExpr.append(conditionalExpr.arg2());
+              }
             }
           }
           IExpr arg = copy;

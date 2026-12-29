@@ -235,7 +235,7 @@ public class TraditionalFormTest extends ExprEvaluatorTestCase {
     checkReadBack("Integrate(g(u) + 1, u)", "Integrate(g(u)+1,u)");
     // the innermost integral is the one of the last variable
     checkReadBack("Integrate(g(u, v), {u, 0, 1}, {v, 2, w})",
-        "Integrate(Integrate(g(u,v),{v,2,w}),{u,0,1})");
+        "Integrate(g(u,v),{u,0,1},{v,2,w})");
     checkReadBack("4 * Sum(g(j) + j, {j, 2, m})^2", "4*Sum(g(j)+j,{j,2,m})^2");
     // a sum with a step has no notation with limits
     checkReadBack("Sum(g(j), {j, 1, m, 2})", "Sum(g(j),{j,1,m,2})");

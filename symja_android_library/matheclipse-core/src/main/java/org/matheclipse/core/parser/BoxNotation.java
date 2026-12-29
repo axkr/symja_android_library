@@ -7,10 +7,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
+import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.parser.client.Characters;
@@ -73,6 +75,10 @@ public final class BoxNotation {
   /** Characters which are an atom of their own in the linear syntax. */
   private static final String PUNCTUATION = "()+-*/=,";
 
+  /** The functions which are written as a mark above their argument. */
+  private static final Map<String, String> OVER_ACCENTS = Map.of("_", "OverBar", "\u21C0",
+      "OverVector", "^", "OverHat", ".", "OverDot", "~", "OverTilde");
+
   /** What a character of a box string is in source: an operator, a space, or nothing. */
   private static final Map<Character, String> CODE = new HashMap<Character, String>();
 
@@ -81,6 +87,10 @@ public final class BoxNotation {
   private static final char INTEGRAL = named("Integral");
   private static final char DIFFERENTIAL_D = named("DifferentialD");
   private static final char PARTIAL_D = named("PartialD");
+  private static final char DEL = named("Del");
+  private static final char LIMIT = named("Limit");
+  private static final char FOR_ALL = named("ForAll");
+  private static final char EXISTS = named("Exists");
   private static final char PRIME = named("Prime");
   private static final char LEFT_BAR = named("LeftBracketingBar");
   private static final char RIGHT_BAR = named("RightBracketingBar");
@@ -1193,6 +1203,10 @@ public final class BoxNotation {
     switch (head) {
       case "fractionbox":
         if (size == 2) {
+          String derivative = derivativeQuotient(args.get(0), args.get(1));
+          if (derivative != null) {
+            return derivative;
+          }
           // in parentheses as a whole: the box is one operand of the operator beside it
           return "((" + source(args.get(0)) + ")/(" + source(args.get(1)) + "))";
         }
@@ -1215,11 +1229,24 @@ public final class BoxNotation {
         break;
       case "overscriptbox":
         if (size == 2) {
+          if (args.get(1).isString()) {
+            String accent = OVER_ACCENTS.get(args.get(1).toString().trim());
+            String base = accent == null ? "" : source(args.get(0));
+            if (!drawsNothing(base)) {
+              return accent + "[" + base + "]";
+            }
+          }
           return "Overscript[" + source(args.get(0)) + ", " + scriptSource(args.get(1)) + "]";
         }
         break;
       case "underscriptbox":
         if (size == 2) {
+          if (isText(args.get(1), "_")) {
+            String base = source(args.get(0));
+            if (!drawsNothing(base)) {
+              return "UnderBar[" + base + "]";
+            }
+          }
           return "Underscript[" + source(args.get(0)) + ", " + scriptSource(args.get(1)) + "]";
         }
         break;
@@ -1367,6 +1394,14 @@ public final class BoxNotation {
     return orders.isEmpty() ? null : orders;
   }
 
+  /** The functions a single mark as superscript stands for. */
+  private static final Map<String, String> SUPER_MARKS =
+      Map.of("*", "SuperStar", "+", "SuperPlus", "-", "SuperMinus", "\u2020", "SuperDagger");
+
+  /** The functions a single mark as subscript stands for. */
+  private static final Map<String, String> SUB_MARKS =
+      Map.of("*", "SubStar", "+", "SubPlus", "-", "SubMinus");
+
   private String superscriptSource(IExpr baseBox, IExpr scriptBox) {
     int primes = primeMarks(scriptBox);
     if (primes > 0) {
@@ -1389,8 +1424,12 @@ public final class BoxNotation {
       // a prefix script has an empty base
       return "Superscript[\"\", " + script + "]";
     }
+    String mark = SUPER_MARKS.get(script.trim());
+    if (mark != null) {
+      return mark + "[" + base + "]";
+    }
     if (!parses(script)) {
-      // a script which is no expression - the charge of an ion - is kept as it is drawn
+      // a script which is no expression - the charge 2+ of an ion - is kept as it is drawn
       return "Superscript[" + base + ", " + quoted(script) + "]";
     }
     return "((" + base + ")^(" + script + "))";
@@ -1408,6 +1447,10 @@ public final class BoxNotation {
         || (part.charAt(0) == '⟦' && part.endsWith("⟧")))) {
       // a part specification written as a subscript
       return "Part[" + base + ", " + part.substring(1, part.length() - 1).trim() + "]";
+    }
+    String mark = SUB_MARKS.get(part);
+    if (mark != null && !drawsNothing(base)) {
+      return mark + "[" + base + "]";
     }
     if (!parses(script)) {
       script = quoted(script);
@@ -1488,7 +1531,8 @@ public final class BoxNotation {
 
   /**
    * A <code>TemplateBox[{slots...}, tag]</code>: the quantity, the row and the spacer templates
-   * are written as what they are the box of, any other template as its first slot.
+   * are written as what they are the box of, any other template as the function with the name of
+   * the template.
    */
   private String templateSource(IAST box) {
     List<IExpr> args = positional(box);
@@ -1502,7 +1546,8 @@ public final class BoxNotation {
       // the domain is drawn as a double-struck letter
       return tag;
     }
-    if ((tag.equals("Quantity") || tag.equals("QuantityPrefix")) && parts.size() >= 4) {
+    if ((tag.equals("Quantity") || tag.equals("QuantityPrefix") || tag.equals("QuantityTF"))
+        && parts.size() >= 4) {
       String number = source(parts.get(0));
       IExpr unit = parts.get(3);
       if (!unit.isString()) {
@@ -1557,7 +1602,353 @@ public final class BoxNotation {
     if (parts.isEmpty()) {
       throw new Unreadable();
     }
+    String interpretation = interpretationOf(box, parts);
+    if (interpretation != null) {
+      return interpretation;
+    }
+    if (tag.equals("Limit2Arg") && parts.size() == 3) {
+      return "Limit[" + source(parts.get(0)) + ", " + source(parts.get(1)) + " -> "
+          + source(parts.get(2)) + "]";
+    }
+    if (tag.equals("LimitWithSuperscript") && parts.size() >= 4) {
+      return "Limit[" + source(parts.get(0)) + ", " + source(parts.get(1)) + " -> "
+          + source(parts.get(2)) + ", Direction -> " + source(parts.get(3)) + "]";
+    }
+    List<IExpr> arguments = parts;
+    String name = tag;
+    if (tag.endsWith("Seq") && parts.size() == 1) {
+      // the arguments are one row with commas
+      name = tag.substring(0, tag.length() - 3);
+      List<IExpr> pieces = commaPieces(parts.get(0));
+      arguments = pieces == null ? parts : pieces;
+    }
+    name = templateFunction(name, arguments.size());
+    if (name == null && tag.matches("[A-Za-z][A-Za-z0-9]*")) {
+      name = tag;
+      arguments = parts;
+    }
+    if (name != null) {
+      StringBuilder buf = new StringBuilder(name).append('[');
+      for (int i = 0; i < arguments.size(); i++) {
+        buf.append(i == 0 ? "" : ", ").append(source(arguments.get(i)));
+      }
+      return buf.append(']').toString();
+    }
     return source(parts.get(0));
+  }
+
+  /** The functions without the attribute <code>NumericFunction</code> which templates are named after. */
+  private static final java.util.Set<String> TEMPLATE_FUNCTIONS = java.util.Set.of("C", "Curl",
+      "Det", "DiracDelta", "Div", "Grad", "HeavisideTheta", "Inverse", "Laplacian", "Norm");
+
+  /**
+   * The function whose notation a template is: its name is that of the function, which may be
+   * followed by the number of arguments as in <code>Gamma2</code>.
+   *
+   * @return <code>null</code> for another template
+   */
+  private static String templateFunction(String tag, int size) {
+    if (tag.equals("CTraditional")) {
+      return "C";
+    }
+    if (isTemplateFunction(tag)) {
+      return tag;
+    }
+    String count = Integer.toString(size);
+    if (tag.endsWith(count)) {
+      String name = tag.substring(0, tag.length() - count.length());
+      return isTemplateFunction(name) ? name : null;
+    }
+    return null;
+  }
+
+  private static boolean isTemplateFunction(String name) {
+    if (TEMPLATE_FUNCTIONS.contains(name)) {
+      return true;
+    }
+    // in the relaxed syntax the names are stored in lower case
+    ISymbol symbol = Context.SYSTEM.get(name);
+    if (symbol == null) {
+      symbol = Context.SYSTEM.get(name.toLowerCase(Locale.ENGLISH));
+    }
+    return symbol instanceof IBuiltInSymbol && symbol.hasNumericFunctionAttribute();
+  }
+
+  /**
+   * The source of a template with the option <code>InterpretationFunction -> (boxes&)</code>, whose
+   * slots are the parts of the template.
+   *
+   * @return <code>null</code> without this option
+   */
+  private String interpretationOf(IAST box, List<IExpr> parts) {
+    for (int i = 1; i < box.size(); i++) {
+      IExpr option = box.get(i);
+      if (option.isRuleAST() && (isSymbol(option.first(), "InterpretationFunction")
+          || option.first().isString("InterpretationFunction")) && option.second().isAST1()
+          && isSymbol(option.second().head(), "Function")) {
+        IExpr body = option.second().first();
+        IExpr boxes = body.replaceAll(x -> {
+          int n = x.isAST1() && isSymbol(x.head(), "Slot") ? x.first().toIntDefault() : 0;
+          return n > 0 && n <= parts.size() ? parts.get(n - 1) : F.NIL;
+        }).orElse(body);
+        return boxes.isFree(x -> isSymbol(x, "Slot") || isSymbol(x, "SlotSequence"), true)
+            ? source(boxes)
+            : null;
+      }
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------------ derivatives
+
+  /** The parts of a row, or the box as its only part. */
+  private static List<IExpr> rowParts(IExpr box) {
+    if (isHead(box, "rowbox") && ((IAST) box).argSize() >= 1 && box.first().isList()) {
+      return ((IAST) box.first()).copyTo();
+    }
+    List<IExpr> parts = new ArrayList<IExpr>();
+    parts.add(box);
+    return parts;
+  }
+
+  /** The row without the parts which are only space. */
+  private static List<IExpr> visibleParts(IExpr box) {
+    List<IExpr> parts = rowParts(box);
+    parts.removeIf(part -> part.isString() && codeText(part.toString()).trim().isEmpty());
+    return parts;
+  }
+
+  /**
+   * <code>D[f, x, {y, 2}]</code> for the fraction <code>&part;^3 f / &part;x &part;y^2</code>, and
+   * <code>Dt</code> for the same fraction with the differential sign.
+   *
+   * @return <code>null</code> for another fraction
+   */
+  private String derivativeQuotient(IExpr above, IExpr below) {
+    List<IExpr> numerator = visibleParts(above);
+    return numerator.size() < 2 ? null
+        : derivativeQuotient(numerator, below, numerator.subList(1, numerator.size()));
+  }
+
+  /**
+   * As {@link #derivativeQuotient(IExpr, IExpr)} for the operator <code>&part;/&part;x</code> in
+   * front of the <code>derivand</code>.
+   */
+  private String derivativeQuotient(List<IExpr> numerator, IExpr below, List<IExpr> derivand) {
+    IExpr sign = numerator.get(0);
+    String order = null;
+    if (isHead(sign, "superscriptbox") && positional((IAST) sign).size() == 2) {
+      order = source(sign.second()).trim();
+      sign = sign.first();
+    }
+    final char d = isCharacter(sign, PARTIAL_D) ? PARTIAL_D
+        : isCharacter(sign, DIFFERENTIAL_D) || isCharacter(sign, 'ⅆ') ? DIFFERENTIAL_D : '\0';
+    if (d == '\0') {
+      return null;
+    }
+    List<IExpr> denominator = visibleParts(below);
+    if (!denominator.isEmpty() && isCharacter(denominator.get(0), sign.toString().charAt(0))) {
+      // one variable, in a row which isn't nested
+      denominator = new ArrayList<IExpr>();
+      denominator.add(below);
+    }
+    StringBuilder variables = new StringBuilder();
+    int total = 0;
+    for (IExpr differential : denominator) {
+      List<IExpr> pair = visibleParts(differential);
+      if (pair.size() != 2 || !isCharacter(pair.get(0), sign.toString().charAt(0))) {
+        return null;
+      }
+      IExpr variable = pair.get(1);
+      variables.append(", ");
+      if (isHead(variable, "superscriptbox") && positional((IAST) variable).size() == 2) {
+        String n = source(variable.second()).trim();
+        variables.append('{').append(source(variable.first())).append(", ").append(n).append('}');
+        total = n.chars().allMatch(Character::isDigit) && n.length() < 5 && total >= 0
+            ? total + Integer.parseInt(n)
+            : -1;
+      } else {
+        String name = source(variable).trim();
+        // the derivatives for each variable of a list
+        variables.append(name.startsWith("{") ? "{" + name + "}" : name);
+        total = total < 0 ? total : total + 1;
+      }
+    }
+    // a single sign above several differentials is no contradiction
+    if (total >= 0 && order != null && !Integer.toString(total).equals(order)) {
+      // the orders don't belong together
+      return null;
+    }
+    String body = rowSource(derivand);
+    return (d == PARTIAL_D ? "D[" : "Dt[") + body + variables + "]";
+  }
+
+  /**
+   * The gradient, divergence, curl or Laplacian of the rest of a row which begins with
+   * <code>&nabla;</code> and the variables as its subscript.
+   *
+   * @return <code>null</code> if the row has another beginning
+   */
+  private String delOperator(List<IExpr> parts) {
+    IExpr sign = parts.get(0);
+    final boolean squared = isHead(sign, "subsuperscriptbox");
+    if (!squared && !isHead(sign, "subscriptbox")) {
+      return null;
+    }
+    List<IExpr> args = positional((IAST) sign);
+    if (args.size() != (squared ? 3 : 2) || !isCharacter(args.get(0), DEL)
+        || squared && !isText(args.get(2), "2")) {
+      return null;
+    }
+    String name = squared ? "Laplacian" : "Grad";
+    int start = 1;
+    if (!squared && parts.size() > 2) {
+      IExpr operator = parts.get(1);
+      if (isCharacter(operator, '\u22C5') || isCharacter(operator, '\u00B7')) {
+        name = "Div";
+        start = 2;
+      } else if (isCharacter(operator, '\u00D7') || isCharacter(operator, named("Cross"))) {
+        name = "Curl";
+        start = 2;
+      }
+    }
+    return name + "[" + rowSource(parts.subList(start, parts.size())) + ", "
+        + source(args.get(1)) + "]";
+  }
+
+  /**
+   * The limit, the quantified statement or the total derivative of the rest of a row which begins
+   * with the sign of it.
+   *
+   * @return <code>null</code> if the row has another beginning
+   */
+  private String prefixOperator(List<IExpr> parts) {
+    IExpr sign = parts.get(0);
+    if (!sign.isAST()) {
+      return null;
+    }
+    List<IExpr> args = positional((IAST) sign);
+    if (args.size() != 2) {
+      return null;
+    }
+    List<IExpr> body = parts.subList(1, parts.size());
+    if (isHead(sign, "fractionbox")) {
+      List<IExpr> above = visibleParts(args.get(0));
+      return above.size() == 1 && !body.isEmpty() ? derivativeQuotient(above, args.get(1), body)
+          : null;
+    }
+    if (isHead(sign, "tagbox") && isSymbol(args.get(1), "Dt")
+        && (isCharacter(args.get(0), DIFFERENTIAL_D) || isCharacter(args.get(0), 'ⅆ'))) {
+      return "Dt[" + rowSource(body) + "]";
+    }
+    if (isHead(sign, "subscriptbox")) {
+      String name = isCharacter(args.get(0), FOR_ALL) ? "ForAll"
+          : isCharacter(args.get(0), EXISTS) ? "Exists" : null;
+      return name == null ? null
+          : name + "[" + source(args.get(1)) + ", " + rowSource(body) + "]";
+    }
+    if (isHead(sign, "underscriptbox") && isCharacter(args.get(0), LIMIT)) {
+      IExpr rule = args.get(1);
+      String direction = "";
+      if (isHead(rule, "tagbox")) {
+        rule = rule.first();
+      }
+      List<IExpr> sides = visibleParts(rule);
+      if (sides.size() != 3) {
+        return null;
+      }
+      IExpr point = sides.get(2);
+      if (isHead(point, "superscriptbox")
+          && (isText(point.second(), "+") || isText(point.second(), "-"))) {
+        direction = isText(point.second(), "+") ? ", Direction -> \"FromAbove\""
+            : ", Direction -> \"FromBelow\"";
+        point = point.first();
+      }
+      return "Limit[" + rowSource(body) + ", " + source(sides.get(0)) + " -> " + source(point)
+          + direction + "]";
+    }
+    return null;
+  }
+
+  /**
+   * The integral transform of <code>&#8497;_t[f](w)</code>, with the superscript <code>-1</code>
+   * its inverse.
+   *
+   * @return <code>null</code> if the parts are something else
+   */
+  private String transform(IExpr operator, IExpr argument) {
+    List<IExpr> call = visibleParts(operator);
+    List<IExpr> variable = visibleParts(argument);
+    if (call.size() != 4 || variable.size() != 3 || !isText(call.get(1), "[")
+        || !isText(call.get(3), "]") || !isText(variable.get(0), "(")
+        || !isText(variable.get(2), ")")) {
+      return null;
+    }
+    IExpr sign = call.get(0);
+    final boolean inverse = isHead(sign, "subsuperscriptbox");
+    if (!inverse && !isHead(sign, "subscriptbox")) {
+      return null;
+    }
+    List<IExpr> args = positional((IAST) sign);
+    if (args.size() != (inverse ? 3 : 2) || inverse && !isInverseMark(args.get(2))) {
+      return null;
+    }
+    String name = isCharacter(args.get(0), '\u2131') ? "FourierTransform"
+        : isCharacter(args.get(0), '\u2112') ? "LaplaceTransform" : null;
+    return name == null ? null
+        : (inverse ? "Inverse" : "") + name + "[" + source(call.get(2)) + ", "
+            + source(args.get(1)) + ", " + source(variable.get(1)) + "]";
+  }
+
+  /**
+   * The integral of a row which begins with several integral signs and ends with a differential for
+   * each of them, the one of the first sign last.
+   *
+   * @return <code>null</code> if the row has another form
+   */
+  private String multipleIntegral(List<IExpr> parts) {
+    List<String[]> signs = new ArrayList<String[]>();
+    List<IExpr> rest = parts;
+    while (rest.size() == 1 && isHead(rest.get(0), "rowbox") || rest.size() >= 2) {
+      if (rest.size() == 1) {
+        List<IExpr> inner = rowParts(rest.get(0));
+        if (inner.equals(rest)) {
+          return null;
+        }
+        rest = inner;
+        continue;
+      }
+      String[] limits = integralLimits(rest.get(0));
+      if (limits == null) {
+        break;
+      }
+      signs.add(limits);
+      rest = rest.subList(1, rest.size());
+    }
+    if (signs.size() < 2) {
+      return null;
+    }
+    StringBuilder iterators = new StringBuilder();
+    for (String[] limits : signs) {
+      String variable = rest.size() < 2 ? null : differentialVariable(rest.get(rest.size() - 1));
+      if (variable == null) {
+        return null;
+      }
+      iterators.append(", ").append(limits.length == 0 ? variable
+          : "{" + variable + ", " + limits[0] + ", " + limits[1] + "}");
+      rest = rest.subList(0, rest.size() - 1);
+    }
+    return "Integrate[" + rowSource(rest) + iterators + "]";
+  }
+
+  /** The variable of a row <code>&#8518;x</code>, or <code>null</code>. */
+  private String differentialVariable(IExpr part) {
+    if (!isHead(part, "rowbox")) {
+      return null;
+    }
+    List<IExpr> differential = visibleParts(part);
+    return differential.size() == 2 && (isCharacter(differential.get(0), DIFFERENTIAL_D)
+        || isCharacter(differential.get(0), 'ⅆ')) ? source(differential.get(1)).trim() : null;
   }
 
   // ------------------------------------------------------------------ rows
@@ -1790,22 +2181,12 @@ public final class BoxNotation {
       return null;
     }
     // the last part is the row of the differential and its variable
-    IExpr last = parts.get(parts.size() - 1);
-    if (!isHead(last, "rowbox") || ((IAST) last).argSize() < 1 || !last.first().isList()) {
-      return null;
-    }
-    List<IExpr> differential = ((IAST) last.first()).copyTo();
-    if (differential.size() == 3 && differential.get(1).isString()
-        && differential.get(1).toString().trim().isEmpty()) {
-      differential.remove(1);
-    }
-    if (differential.size() != 2 || !(isCharacter(differential.get(0), DIFFERENTIAL_D)
-        || isCharacter(differential.get(0), 'ⅆ'))) {
+    String variable = differentialVariable(parts.get(parts.size() - 1));
+    if (variable == null) {
       return null;
     }
     String integrand = rowSource(parts.subList(0, parts.size() - 1));
-    return integrand.trim().isEmpty() ? null
-        : new String[] {integrand, source(differential.get(1)).trim()};
+    return integrand.trim().isEmpty() ? null : new String[] {integrand, variable};
   }
 
   /** The arguments of <code>f ( x , y )</code>, or <code>null</code> if the row has no comma. */
@@ -1902,6 +2283,24 @@ public final class BoxNotation {
           juxtapose(result, operator[0] + "[" + body + ", " + operator[1] + "]");
           break;
         }
+        List<IExpr> rest = parts.subList(i, parts.size());
+        String prefixed = delOperator(rest);
+        if (prefixed == null) {
+          prefixed = prefixOperator(rest);
+        }
+        if (prefixed == null && integralLimits(part) != null) {
+          prefixed = multipleIntegral(rest);
+        }
+        if (prefixed != null) {
+          juxtapose(result, prefixed);
+          break;
+        }
+        String transform = transform(part, parts.get(i + 1));
+        if (transform != null) {
+          juxtapose(result, transform);
+          i += 2;
+          continue;
+        }
         // so does the integral sign; the differential which ends the body names the variable
         String[] limits = integralLimits(part);
         if (limits != null) {
@@ -1932,6 +2331,21 @@ public final class BoxNotation {
       }
       if (i + 3 < parts.size() && isText(parts.get(i + 1), "(")
           && isText(parts.get(i + 3), ")")) {
+        if (traditional && isHead(part, "subsuperscriptbox") && isText(part.first(), "log")) {
+          // the exponent of a logarithm with a base
+          List<IExpr> args = positional((IAST) part);
+          juxtapose(result, "((Log[" + source(args.get(1)) + ", " + source(parts.get(i + 2))
+              + "])^(" + source(args.get(2)) + "))");
+          i += 4;
+          continue;
+        }
+        if (traditional && isHead(part, "subscriptbox") && isText(part.first(), "log")
+            && positional((IAST) part).size() == 2) {
+          juxtapose(result,
+              "Log[" + source(part.second()) + ", " + source(parts.get(i + 2)) + "]");
+          i += 4;
+          continue;
+        }
         String name = traditional ? calledFunction(part) : null;
         if (name != null) {
           // sin(x), sin^2(x), sin^-1(x) and f(x)

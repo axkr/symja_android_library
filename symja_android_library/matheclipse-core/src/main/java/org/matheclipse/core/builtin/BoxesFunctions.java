@@ -1059,8 +1059,30 @@ public class BoxesFunctions {
      */
     private static @AllowNIL IExpr traditionalNotationBox(IAST function, int precedence, IExpr form,
         EvalEngine engine) {
-      if (function.isAST(S.D) && function.argSize() >= 2) {
+      if ((function.isAST(S.D) || function.isAST(S.Dt)) && function.argSize() >= 2) {
         return derivativeBox(function, form, engine);
+      }
+      if (function.isAST(S.Dt, 2)) {
+        return parenthesizeRow(
+            F.RowBox(F.list(F.binaryAST2(S.TagBox, F.$str(DIFFERENTIAL_D), S.Dt),
+                standardFormRecursive(function.arg1(), Precedence.POWER, form, engine))),
+            Precedence.TIMES, precedence);
+      }
+      if ((function.isAST(S.ForAll) || function.isAST(S.Exists))
+          && (function.argSize() == 2 || function.argSize() == 3)) {
+        return quantifierBox(function, precedence, form, engine);
+      }
+      if (function.argSize() == 3 && !function.arg2().isList() && !function.arg3().isList()) {
+        final IExpr transform = transformBox(function, form, engine);
+        if (transform.isPresent()) {
+          return transform;
+        }
+      }
+      if (function.isAST(S.Log, 3)) {
+        return F.RowBox(F.List(
+            F.binaryAST2(S.SubscriptBox, F.$str("log"),
+                standardFormRecursive(function.arg1(), 0, form, engine)),
+            F.$str("("), standardFormRecursive(function.arg2(), 0, form, engine), F.$str(")")));
       }
       if (function.isAST(S.Integrate) && function.argSize() >= 2) {
         return integralBox(function, precedence, form, engine);
@@ -1113,18 +1135,80 @@ public class BoxesFunctions {
       return F.NIL;
     }
 
+    /** The character <code>\\[DifferentialD]</code>. */
+    private static final String DIFFERENTIAL_D = "\uF74C";
+
+    /** <code>ForAll(x, c, p)</code> as <code>∀</code> with <code>x, c</code> below, and p. */
+    private static IExpr quantifierBox(IAST quantifier, int precedence, IExpr form,
+        EvalEngine engine) {
+      final IExpr variables = standardFormRecursive(quantifier.arg1(), 0, form, engine);
+      final IExpr below = quantifier.argSize() == 2 ? variables
+          : F.RowBox(F.list(variables, F.$str(","),
+              standardFormRecursive(quantifier.arg2(), 0, form, engine)));
+      return parenthesizeRow(
+          F.RowBox(F.list(
+              F.binaryAST2(S.SubscriptBox, F.$str(quantifier.isAST(S.ForAll) ? "∀" : "∃"), below),
+              standardFormRecursive(quantifier.last(), Precedence.NOT, form, engine))),
+          Precedence.IMPLIES, precedence);
+    }
+
     /**
-     * <code>D(f, x, {y, 2})</code> as <code>∂³f/(∂x ∂y²)</code>. A quotient is
+     * <code>LaplaceTransform(f, t, s)</code> as <code>ℒ_t[f](s)</code>, an inverse transform with
+     * the superscript <code>-1</code>.
+     *
+     * @return {@link F#NIL} for another function
+     */
+    private static @AllowNIL IExpr transformBox(IAST transform, IExpr form, EvalEngine engine) {
+      final boolean inverse =
+          transform.isAST(S.InverseLaplaceTransform) || transform.isAST(S.InverseFourierTransform);
+      final boolean laplace =
+          transform.isAST(S.InverseLaplaceTransform) || transform.isAST(S.LaplaceTransform);
+      if (!inverse && !laplace && !transform.isAST(S.FourierTransform)) {
+        return F.NIL;
+      }
+      final IExpr letter = F.$str(laplace ? "ℒ" : "ℱ");
+      final IExpr variable = standardFormRecursive(transform.arg2(), 0, form, engine);
+      final IExpr sign = inverse
+          ? F.ternaryAST3(S.SubsuperscriptBox, letter, variable,
+              F.RowBox(F.list(F.$str("-"), F.$str("1"))))
+          : F.binaryAST2(S.SubscriptBox, letter, variable);
+      return F.RowBox(F.list(
+          F.RowBox(F.List(sign, F.$str("["),
+              standardFormRecursive(transform.arg1(), 0, form, engine), F.$str("]"))),
+          F.RowBox(F.list(F.$str("("), standardFormRecursive(transform.arg3(), 0, form, engine),
+              F.$str(")")))));
+    }
+
+    /**
+     * <code>D(f, x, {y, 2})</code> as <code>∂³f/(∂x ∂y²)</code>, <code>Dt</code> with
+     * <code>ⅆ</code> and <code>D(f, {{x,y}})</code> with the list below. A quotient is
      * differentiated by the operator <code>∂/∂x</code> written in front of it instead.
      *
      * @return {@link F#NIL} if an order is no positive integer
      */
     private static @AllowNIL IExpr derivativeBox(IAST d, IExpr form, EvalEngine engine) {
+      final IExpr sign = F.$str(d.isAST(S.D) ? "∂" : DIFFERENTIAL_D);
       IASTAppendable differentials = F.ListAlloc(d.size() * 2);
       int order = 0;
       for (int i = 2; i < d.size(); i++) {
         IExpr variable = d.get(i);
+        if (variable.isRuleAST()) {
+          return F.NIL;
+        }
         int n = 1;
+        if (variable.isList1() && variable.first().isList()) {
+          order++;
+          if (differentials.argSize() > 0) {
+            differentials.append(F.$str("\u2009"));
+          }
+          // the row of the elements begins behind the first argument
+          final IASTAppendable elements = F.ListAlloc(variable.first().size());
+          elements.append(sign);
+          elements.appendArgs((IAST) variable.first());
+          differentials.append(F.RowBox(F.list(sign, F.RowBox(
+              F.list(F.$str("{"), scriptRow(elements, form, engine), F.$str("}"))))));
+          continue;
+        }
         if (variable.isList()) {
           if (!variable.isList2() || !variable.second().isInteger()) {
             return F.NIL;
@@ -1141,17 +1225,17 @@ public class BoxesFunctions {
           // a thin space between the differentials
           differentials.append(F.$str(" "));
         }
-        differentials.append(F.RowBox(F.list(F.$str("∂"), n == 1 ? variableBox
+        differentials.append(F.RowBox(F.list(sign, n == 1 ? variableBox
             : F.binaryAST2(S.SuperscriptBox, variableBox, F.$str(Integer.toString(n))))));
       }
-      IExpr partial = order == 1 ? F.$str("∂")
-          : F.binaryAST2(S.SuperscriptBox, F.$str("∂"), F.$str(Integer.toString(order)));
+      IExpr partial = order == 1 ? sign
+          : F.binaryAST2(S.SuperscriptBox, sign, F.$str(Integer.toString(order)));
       IExpr below = differentials.argSize() == 1 ? differentials.arg1() : F.RowBox(differentials);
       IExpr derivand = d.arg1();
       IExpr derivandBox = standardFormRecursive(derivand, Precedence.TIMES + 1, form, engine);
       if (isQuotient(derivand)) {
         return F.binaryAST2(S.TagBox,
-            F.RowBox(F.list(F.FractionBox(partial, below), derivandBox)), S.D);
+            F.RowBox(F.list(F.FractionBox(partial, below), derivandBox)), d.head());
       }
       return F.ternaryAST3(S.FractionBox, F.RowBox(F.list(partial, derivandBox)), below,
           F.Rule(S.MultilineFunction, S.None));
@@ -1165,7 +1249,8 @@ public class BoxesFunctions {
 
     /**
      * <code>Integrate(f, {x, a, b})</code> as <code>∫</code> with its limits, the integrand and
-     * <code>ⅆx</code>. The integral over the last variable is the innermost one.
+     * <code>ⅆx</code>. The integral over the last variable is the innermost one; the differentials
+     * stand in one row behind the integrand, that of the innermost integral first.
      *
      * @return {@link F#NIL} if the function has options or an iterator is no variable or
      *         <code>{variable, lower, upper}</code>
@@ -1179,8 +1264,9 @@ public class BoxesFunctions {
           return F.NIL;
         }
       }
-      IExpr boxes =
-          standardFormRecursive(integrate.arg1(), BIG_OPERATOR_PRECEDENCE, form, engine);
+      IASTAppendable row = F.ListAlloc(integrate.argSize());
+      row.append(standardFormRecursive(integrate.arg1(), BIG_OPERATOR_PRECEDENCE, form, engine));
+      IASTAppendable signs = F.ListAlloc(integrate.argSize());
       for (int i = integrate.argSize(); i >= 2; i--) {
         IExpr iterator = integrate.get(i);
         IExpr sign = F.$str("\u222B");
@@ -1192,9 +1278,13 @@ public class BoxesFunctions {
               standardFormRecursive(((IAST) iterator).arg3(), 0, form, engine));
         }
         // the character \[DifferentialD]
-        IExpr differential = F.RowBox(F.list(F.$str("\uF74C"),
-            standardFormRecursive(variable, Precedence.POWER, form, engine)));
-        boxes = F.RowBox(F.list(sign, F.RowBox(F.list(boxes, differential))));
+        row.append(F.RowBox(F.list(F.$str("\uF74C"),
+            standardFormRecursive(variable, Precedence.POWER, form, engine))));
+        signs.append(sign);
+      }
+      IExpr boxes = F.RowBox(row);
+      for (IExpr sign : signs) {
+        boxes = F.RowBox(F.list(sign, boxes));
       }
       return parenthesize(boxes, BIG_OPERATOR_PRECEDENCE, precedence);
     }
@@ -1286,6 +1376,14 @@ public class BoxesFunctions {
       String name = TRADITIONAL_NAMES.get(base.head());
       if (name == null) {
         return F.NIL;
+      }
+      if (base.isAST(S.Log, 3)) {
+        // the base of the logarithm below the exponent
+        return F.RowBox(F.List(
+            F.ternaryAST3(S.SubsuperscriptBox, F.$str(name),
+                standardFormRecursive(base.first(), 0, form, engine),
+                standardFormRecursive(exponent, 0, form, engine)),
+            F.$str("("), standardFormRecursive(base.second(), 0, form, engine), F.$str(")")));
       }
       return traditionalCallBox((IAST) base, F.binaryAST2(S.SuperscriptBox, F.$str(name),
           standardFormRecursive(exponent, 0, form, engine)), form, engine);

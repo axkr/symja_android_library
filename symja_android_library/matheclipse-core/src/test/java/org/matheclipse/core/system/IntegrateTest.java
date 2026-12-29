@@ -794,7 +794,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
     check("Integrate(x^n,x)", //
         "x^(1+n)/(1+n)");
     check("Integrate(x^n,{x,0,1})", //
-        "ConditionalExpression(1/(1+n),n>-1)");
+        "ConditionalExpression(1/(1+n),Re(n)>-1)");
     // https://github.com/RuleBasedIntegration/Rubi/issues/12
     // the Rubi 4.17.3 rules distribute the leading I; Simplify(old - new) == 0
     check("Integrate(Tan(Log(x)),x)", //

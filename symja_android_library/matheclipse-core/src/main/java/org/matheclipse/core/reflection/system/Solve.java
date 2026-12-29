@@ -81,6 +81,7 @@ import org.matheclipse.core.reduce.IntegerReduceEngine;
 import org.matheclipse.core.reduce.IntegerSolveResult;
 import org.matheclipse.core.reduce.IntegerSystem;
 import org.matheclipse.core.reduce.LinearFactors;
+import org.matheclipse.core.reduce.LogarithmicEquation;
 import org.matheclipse.core.reduce.QuadraticDiophantine;
 import org.matheclipse.core.sympy.core.traversal.Traversal;
 
@@ -8994,6 +8995,19 @@ public class Solve extends AbstractFunctionOptionEvaluator {
               variable);
       if (members.isPresent()) {
         return members;
+      }
+      final IExpr equation = ast.arg1().isList1() ? ast.arg1().first() : ast.arg1();
+      if (!reals && equation.isEqual() && equation.argSize() == 2) {
+        // Log(x)-Log(5-x)==I*Pi
+        final IExpr f = F.Subtract(equation.first(), equation.second());
+        final IAST roots = LogarithmicEquation.roots(f, variable, polynomial -> RootsFunctions
+            .rootsOfVariable(polynomial, F.C1, F.list(variable), false, engine), engine);
+        if (roots.isPresent()) {
+          return roots.map(root -> F.list(F.Rule(variable, root)));
+        }
+        if (LogarithmicEquation.identity(f, variable, engine).isPresent()) {
+          return F.list(F.CEmptyList);
+        }
       }
       if (isSystemWithFunctions(ast.arg1(), variable)) {
         // the common solutions of equations with infinitely many solutions

@@ -336,10 +336,10 @@ public class ExprParserTestCase extends ExprEvaluatorTestCase {
         scriptExpressions("\\!\\(\\*SuperscriptBox[\"f\", \"\\[Prime]\\[Prime]\"]\\)[x]"));
     assertEquals("Derivative[1, 0][p]", scriptExpressions("\\!\\(\\*SuperscriptBox[\"p\", "
         + "TagBox[RowBox[{\"(\", RowBox[{\"1\", \",\", \"0\"}], \")\"}], Derivative]]\\)"));
-    // a script which is no expression stays the mark it is drawn as
-    assertEquals("Overscript[x, \"_\"]",
+    // a bar above is an accent; a single sign beside it is a mark
+    assertEquals("OverBar[x]",
         scriptExpressions("\\!\\(\\*OverscriptBox[\\(x\\), \\(_\\)]\\)"));
-    assertEquals("Superscript[H, \"-\"]",
+    assertEquals("SuperMinus[H]",
         scriptExpressions("\\!\\(\\*SuperscriptBox[\"H\", \"-\"]\\)"));
     // the escape is a factor like any other
     assertEquals("Plus[1, Times[Power[y, 3], z]]",

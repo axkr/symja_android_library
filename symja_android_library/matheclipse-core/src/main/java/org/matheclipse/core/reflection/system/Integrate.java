@@ -56,6 +56,7 @@ import org.matheclipse.core.integrate.HolonomicIntegration;
 import org.matheclipse.core.integrate.IntegralTable;
 import org.matheclipse.core.integrate.IntegrateTimeBudget;
 import org.matheclipse.core.integrate.LaurentSubstitution;
+import org.matheclipse.core.integrate.LogarithmicSubstitution;
 import org.matheclipse.core.integrate.MeijerAntiderivative;
 import org.matheclipse.core.integrate.NestedRootEuler;
 import org.matheclipse.core.integrate.PerfectPowerRadical;
@@ -1558,6 +1559,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             final IExpr value = engine.evalQuiet(F.Integrate(onRealAxis, xList));
             return value.isFreeAST(S.Integrate) ? value : F.NIL;
           }
+          final IExpr onPositiveAxis = DefiniteIntegralFormulas.onPositiveInterval(arg1,
+              xList.arg1(), xList.arg2(), xList.arg3(), engine);
+          if (onPositiveAxis.isPresent()) {
+            final IExpr value = engine.evalQuiet(F.Integrate(onPositiveAxis, xList));
+            if (value.isFreeAST(S.Integrate)) {
+              return value;
+            }
+          }
           if (isInertTransform(arg1, xList.arg1())) {
             // an integral transform which stayed unevaluated is an unknown function of its
             // variable, like f(x)
@@ -1766,6 +1775,16 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             // Integral of `1` does not converge on `2`.
             return Errors.printMessage(S.Integrate, "idiv", F.List(arg1, xList), engine);
           }
+          final boolean isLogPower =
+              forcedMethod == null && LogarithmicSubstitution.hasSymbolicPower(arg1, variable);
+          if (isLogPower) {
+            // Integrate(x^a*Log(x)^k, {x,0,1})
+            IExpr byLogarithm = LogarithmicSubstitution.integrate(arg1, variable, xList.arg2(),
+                xList.arg3(), engine);
+            if (byLogarithm.isPresent()) {
+              return byLogarithm;
+            }
+          }
           if (forcedMethod == null) {
             // Integrate(Sqrt(s^2-x^2), {x,0,s}) for every s, by x == s*u on {u,0,1}
             IExpr rescaled = rescaledBoundIntegral(arg1, xList, engine);
@@ -1814,6 +1833,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             }
           }
           if (forcedMethod == null) {
+            // Integrate(BesselJ(0,Log(x))/x^2, {x,1,Infinity}) by x == E^t
+            IExpr byLogarithm = isLogPower ? F.NIL
+                : LogarithmicSubstitution.integrate(arg1, variable, xList.arg2(), xList.arg3(),
+                    engine);
+            if (byLogarithm.isPresent()) {
+              return byLogarithm;
+            }
             // Newton-Leibniz got nowhere - either there is no antiderivative to be had or it
             // could not be evaluated at the limits - so try differentiating under the integral
             // sign by a parameter the integrand already carries. Here and not above: this one has
@@ -4905,7 +4931,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               F.Integrate(integrand, xList, F.Rule(S.Assumptions, convergence))),
           MachineProfile.millis(REAL_PARAMETERS_MILLIS));
       return value.isPresent() && value.isFreeAST(S.Integrate) && value.isSpecialsFree()
-          && !value.isConditionalExpression() ? F.ConditionalExpression(value, convergence)
+          && !value.isConditionalExpression()
+              ? F.ConditionalExpression(value, onRealPart(value, convergence, engine))
               : F.NIL;
     }
     IExpr condition = realCondition(parameters);
@@ -4919,6 +4946,20 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           : withRealCondition(value, parameters, engine);
     }
     return F.NIL;
+  }
+
+  /**
+   * The condition <code>Re(p) &gt; -1</code> for <code>p &gt; -1</code>: a value which is an
+   * analytic function of the parameter holds for complex numbers too.
+   */
+  private static IExpr onRealPart(IExpr value, IExpr condition, EvalEngine engine) {
+    if (!condition.isAST2() || !value.isFree(e -> e.isAbs() || e.isAST(S.Sign) || e.isAST(S.Re)
+        || e.isAST(S.Im) || e.isAST(S.Conjugate) || e.isAST(S.Arg) || e.isAST(S.UnitStep)
+        || e.isAST(S.HeavisideTheta) || e.isAST(S.Piecewise) || e.isAST(S.Floor)
+        || e.isAST(S.Max) || e.isAST(S.Min), true)) {
+      return condition;
+    }
+    return engine.evaluate(((IAST) condition).setAtCopy(1, F.Re(condition.first())));
   }
 
   /** Whether the parameter occurs in a comparison in the condition of a <code>Boole</code>. */
@@ -5317,6 +5358,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               if (engine
                   .evalTrue(F.And(F.Less(lower, singularPoint), F.Less(singularPoint, upper)))) {
                 // Singularity/Branch point found strictly inside. Split.
+                final IExpr convergence =
+                    convergenceAtZeroOf(integrand, x, singularPoint, engine);
+                if (convergence.isFalse()) {
+                  // Integral of `1` does not converge on `2`.
+                  return Errors.printMessage(S.Integrate, "idiv",
+                      F.List(originalAST.arg1(), originalAST.arg2()), engine);
+                }
                 IExpr left = definiteIntegral(function, integrand, F.List(x, lower, singularPoint),
                     originalAST, engine);
                 if (left.isNIL()) {
@@ -5327,7 +5375,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
                 if (right.isNIL()) {
                   return F.NIL;
                 }
-                return F.Plus(left, right);
+                return convergence.isTrue() ? F.Plus(left, right)
+                    : withPoleConditions(engine.evaluate(F.Plus(left, right)),
+                        F.list(convergence), engine);
               }
               if (singularPoint.isRealResult() && singularPoint.isNumericFunction()
                   && !(isNumericOrInfinite(lower) && isNumericOrInfinite(upper))
@@ -5354,6 +5404,16 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
 
     if (!rootSumPoles.isTrue() && !poleConditions.contains(rootSumPoles)) {
       poleConditions.append(rootSumPoles);
+    }
+
+    if (upper.isInfinity()) {
+      final IExpr growth = LogarithmicSubstitution.growthCondition(integrand, x, engine);
+      if (growth.isFalse()) {
+        return F.NIL;
+      }
+      if (!growth.isTrue() && !poleConditions.contains(growth)) {
+        poleConditions.append(growth);
+      }
     }
 
     // Standard Newton-Leibniz
@@ -5401,6 +5461,19 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (!upperLimit.isSpecialsFree() || upperLimit.isInterval() || upperLimit.isIntervalData()) {
       return divergence(originalAST, upperLimit, x, engine);
     }
+    // Gamma(k,0) is Gamma(k) for Re(k)>0; otherwise the integral doesn't converge
+    lowerLimit = withoutValuesAtZero(lowerLimit, poleConditions, engine);
+    if (lowerLimit.isNIL()) {
+      // Integral of `1` does not converge on `2`.
+      return Errors.printMessage(S.Integrate, "idiv",
+          F.List(originalAST.arg1(), originalAST.arg2()), engine);
+    }
+    upperLimit = withoutValuesAtZero(upperLimit, poleConditions, engine);
+    if (upperLimit.isNIL()) {
+      // Integral of `1` does not converge on `2`.
+      return Errors.printMessage(S.Integrate, "idiv",
+          F.List(originalAST.arg1(), originalAST.arg2()), engine);
+    }
     // a complex argument of Log or ExpIntegralEi crossing the negative real axis inside the
     // interval: the antiderivative jumps there, the integral doesn't
     IExpr jumps = branchCutJumps(function, x, lower, upper, engine);
@@ -5429,7 +5502,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             quotient = cancelled;
           }
         }
-        return withPoleConditions(quotient, poleConditions, engine);
+        return withPoleConditions(
+            onRealPartOfExponents(quotient, integrand, x, engine), poleConditions, engine);
       }
     }
     IExpr difference = engine.evaluate(F.Subtract(upperLimit, lowerLimit));
@@ -5445,7 +5519,99 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (contradictsQuadrature(function, integrand, x, lower, upper, difference, engine)) {
       return F.NIL;
     }
-    return withPoleConditions(realForm(difference, integrand, engine), poleConditions, engine);
+    return withPoleConditions(
+        onRealPartOfExponents(realForm(difference, integrand, engine), integrand, x, engine),
+        poleConditions, engine);
+  }
+
+  /** The largest order of a zero in {@link #convergenceAtZeroOf}. */
+  private static final int MAX_ZERO_ORDER = 4;
+
+  /**
+   * The condition under which the integrand with symbolic powers of functions which are zero at a
+   * point inside of the interval is integrable there: <code>Re(k) &gt; -1</code> for
+   * <code>(Log(2)-x)^k*E^(-x)</code> at <code>Log(2)</code>. The limits of an antiderivative at
+   * the point don't show it, if they are taken for one sign of <code>k</code>.
+   *
+   * @return <code>True</code> if no condition is needed or known
+   */
+  private static IExpr convergenceAtZeroOf(IExpr integrand, IExpr x, IExpr point,
+      EvalEngine engine) {
+    final IASTAppendable conditions = F.ast(S.And);
+    for (IExpr term : integrand.isPlus() ? (IAST) integrand : F.Plus(integrand)) {
+      final IASTAppendable exponent = F.PlusAlloc(4);
+      boolean isSymbolic = false;
+      for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
+        final boolean isPower = factor.isPower() && factor.exponent().isFree(x);
+        final int order = orderOfZero(isPower ? factor.base() : factor, x, point, engine);
+        if (order > 0) {
+          final IExpr k = isPower ? factor.exponent() : F.C1;
+          isSymbolic |= !k.isNumericFunction(true);
+          exponent.append(F.Times(F.ZZ(order), k));
+        }
+      }
+      if (isSymbolic) {
+        final IExpr condition =
+            engine.evaluate(F.Refine(F.Greater(F.Re(F.Expand(exponent)), F.CN1)));
+        if (!conditions.contains(condition)) {
+          conditions.append(condition);
+        }
+      }
+    }
+    return conditions.isEmpty() ? S.True : engine.evaluate(conditions);
+  }
+
+  /** The order of the zero of <code>g</code> at <code>point</code>, or <code>0</code>. */
+  private static int orderOfZero(IExpr g, IExpr x, IExpr point, EvalEngine engine) {
+    if (g.isFree(x)) {
+      return 0;
+    }
+    IExpr derivative = g;
+    for (int order = 0; order <= MAX_ZERO_ORDER; order++) {
+      final IExpr value = engine.evalQuiet(F.subst(derivative, x, point));
+      if (!value.isSpecialsFree()) {
+        return 0;
+      }
+      if (!value.isZero() && !engine.evalTrue(F.PossibleZeroQ(value))) {
+        return order;
+      }
+      derivative = engine.evalQuiet(F.D(derivative, x));
+    }
+    return 0;
+  }
+
+  /**
+   * The limit of an antiderivative with <code>Gamma(a,0)</code> as <code>Gamma(a)</code> and
+   * <code>ExpIntegralE(n,0)</code> as <code>1/(n-1)</code>, which are finite for
+   * <code>Re(a) &gt; 0</code> and <code>Re(n) &gt; 1</code>.
+   *
+   * @param conditions the conditions which the assumptions don't decide are appended
+   * @return {@link F#NIL} if a condition doesn't hold
+   */
+  private static @AllowNIL IExpr withoutValuesAtZero(IExpr limit, IASTAppendable conditions,
+      EvalEngine engine) {
+    if (limit.isFree(e -> isValueAtZero(e), true)) {
+      return limit;
+    }
+    final boolean[] diverges = new boolean[1];
+    final IExpr finite = limit.replaceAll(e -> {
+      if (!isValueAtZero(e)) {
+        return F.NIL;
+      }
+      final IExpr a = e.isAST(S.Gamma, 3) ? e.first() : F.Plus(F.CN1, e.first());
+      final IExpr condition = engine.evaluate(F.Refine(F.Greater(F.Re(a), F.C0)));
+      if (condition.isFalse()) {
+        diverges[0] = true;
+      } else if (!condition.isTrue() && !conditions.contains(condition)) {
+        conditions.append(condition);
+      }
+      return e.isAST(S.Gamma, 3) ? F.Gamma(a) : F.Power(a, F.CN1);
+    });
+    return diverges[0] ? F.NIL : engine.evaluate(finite);
+  }
+
+  private static boolean isValueAtZero(IExpr e) {
+    return (e.isAST(S.Gamma, 3) || e.isAST(S.ExpIntegralE, 3)) && e.second().isZero();
   }
 
   /**
@@ -5807,6 +5973,42 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return limit.isNumericFunction() || limit.isInfinity() || limit.isNegativeInfinity();
   }
 
+  /**
+   * A value under conditions <code>p &gt; c</code> or <code>p &lt; c</code> on the exponents
+   * <code>p</code> of powers in the integrand, which come from the limits at the ends of the
+   * interval, with the conditions on <code>Re(p)</code>.
+   */
+  private static IExpr onRealPartOfExponents(IExpr value, IExpr integrand, IExpr x,
+      EvalEngine engine) {
+    if (!value.isAST(S.ConditionalExpression, 3)) {
+      return value;
+    }
+    final VariablesSet parameters = new VariablesSet();
+    integrand.has(e -> {
+      if (e.isPower() && !e.base().isFree(x) && e.exponent().isFree(x)) {
+        parameters.addVarList(e.exponent());
+      }
+      return false;
+    }, true);
+    if (parameters.isEmpty()) {
+      return value;
+    }
+    final IExpr condition = value.second();
+    final IAST parts = condition.isAnd() ? (IAST) condition : F.And(condition);
+    final IExpr onRealPart = parts.map(part -> {
+      final boolean isBound = (part.isAST(S.Greater, 3) || part.isAST(S.Less, 3))
+          && part.second().isReal() && !part.first().isNumber();
+      if (!isBound) {
+        return part;
+      }
+      final VariablesSet variables = new VariablesSet(part.first());
+      return variables.getVarList().forAll(parameters::contains)
+          ? F.Refine(onRealPart(value.first(), part, engine))
+          : part;
+    });
+    return engine.evaluate(F.ConditionalExpression(value.first(), onRealPart));
+  }
+
   /** The time in milliseconds after which the simplification of a pole condition is given up. */
   private static final long REDUCE_CONDITION_MILLIS = 2000L;
 
@@ -5823,11 +6025,18 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (value.isAST(S.ConditionalExpression, 3)) {
       // the conditions of the value and of the poles are reduced together
       IASTAppendable all = poleConditions.copyAppendable();
-      all.append(value.second());
+      for (IExpr part : value.second().isAnd() ? (IAST) value.second() : F.And(value.second())) {
+        if (!all.contains(part)) {
+          all.append(part);
+        }
+      }
       return withPoleConditions(value.first(), all, engine);
     }
     IExpr condition = engine.evaluate(F.And(poleConditions.toArray(1)));
-    IAST variables = new VariablesSet(condition).getVarList();
+    // a condition on a real or imaginary part is one for a complex parameter
+    IAST variables = condition.isFree(e -> e == S.Re || e == S.Im, true)
+        ? new VariablesSet(condition).getVarList()
+        : F.CEmptyList;
     if (variables.argSize() == 1 && condition.isAnd()) {
       // one condition per pole: Sin(d)>-2 is True, but not as a part of a conjunction
       final IExpr variable = variables.arg1();

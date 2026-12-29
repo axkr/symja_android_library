@@ -63,6 +63,7 @@ import org.matheclipse.core.reduce.IntegerEquation;
 import org.matheclipse.core.reduce.IntegerReduceEngine;
 import org.matheclipse.core.reduce.FloorRelation;
 import org.matheclipse.core.reduce.LambertEquation;
+import org.matheclipse.core.reduce.LogarithmicEquation;
 import org.matheclipse.core.reduce.RadicalEquation;
 import org.matheclipse.core.reduce.IntegerSystem;
 import org.matheclipse.core.reduce.Lowering;
@@ -5232,7 +5233,18 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     final IExpr f = engine.evaluate(F.Subtract(equation.arg1(), equation.arg2()));
-    final IAST roots = radicalRoots(f, variable, domain == S.Reals, engine);
+    IAST roots = radicalRoots(f, variable, domain == S.Reals, engine);
+    if (roots.isNIL() && domain == S.Complexes) {
+      // Log(x)-Log(5-x)==I*Pi
+      roots = LogarithmicEquation.roots(f, variable, polynomial -> RootsFunctions
+          .rootsOfVariable(polynomial, F.C1, F.list(variable), false, engine), engine);
+      if (roots.isNIL()) {
+        final IExpr argument = LogarithmicEquation.identity(f, variable, engine);
+        if (argument.isPresent()) {
+          return reduceRecursive(F.Unequal(argument, F.C0), variable, domain, options, engine);
+        }
+      }
+    }
     if (roots.isPresent()) {
       return engine.evaluate(
           roots.map(root -> F.Equal(variable, root), 1).setAtCopy(0, S.Or));
@@ -6045,6 +6057,15 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (tidy && ast.argSize() >= 1) {
       // 2*x!=4 || x==2 is x!=2 || x==2, which the logical reduction recognizes as True
       IExpr condition = SolveUtils.tidyRelations(ast.arg1());
+      final IExpr decided = condition.replaceAll(x -> decidedArgumentBound(x));
+      if (decided.isPresent()) {
+        condition = engine.evaluate(decided);
+      }
+      final IExpr onAxis = condition.isAnd() ? ((IAST) condition).map(x -> argumentOnAxis(x))
+          : argumentOnAxis(condition);
+      if (onAxis != condition) {
+        condition = engine.evaluate(onAxis);
+      }
       if (condition != ast.arg1()) {
         ast = ast.setAtCopy(1, condition);
       }
@@ -6054,6 +6075,57 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     return GeneratedConstants.solve(ast.arg1(), ast.argSize() >= 2 ? ast.arg2() : F.NIL, head,
         engine, () -> withRealParameters(
             reduceStatement(call, argSize, options, tidy, engine, originalAST), engine));
+  }
+
+  /**
+   * A bound of <code>Arg(u)</code> outside of its range <code>-Pi&lt;Arg(u)&lt;=Pi</code>.
+   *
+   * @return <code>True</code> or <code>False</code>, or {@link F#NIL} if the bound restricts
+   *         <code>u</code>
+   */
+  private static @AllowNIL IExpr decidedArgumentBound(IExpr relation) {
+    if (!relation.isAST2()
+        || !(isOrderRelation(relation.head()) || relation.head() == S.Equal)) {
+      return F.NIL;
+    }
+    final boolean onRight = relation.second().isAST(S.Arg, 2);
+    final IExpr argument = onRight ? relation.second() : relation.first();
+    final IExpr bound = onRight ? relation.first() : relation.second();
+    if (!argument.isAST(S.Arg, 2) || argument.isNumericFunction(true) || !bound.isRealResult()) {
+      return F.NIL;
+    }
+    final IExpr head =
+        onRight ? flippedRelation((ISymbol) relation.head()) : relation.head();
+    final boolean above = F.Greater(bound, S.Pi).eval().isTrue();
+    final boolean below = F.LessEqual(bound, F.CNPi).eval().isTrue();
+    if (head == S.Greater || head == S.GreaterEqual) {
+      return above || head == S.Greater && bound.isPi() ? S.False : below ? S.True : F.NIL;
+    }
+    if (head == S.Less || head == S.LessEqual) {
+      return below ? S.False : above || head == S.LessEqual && bound.isPi() ? S.True : F.NIL;
+    }
+    return above || below ? S.False : F.NIL;
+  }
+
+  /**
+   * <code>Arg(z)==0</code> is <code>z&gt;=0</code>, and <code>Arg(z)==Pi</code> as well as
+   * <code>Arg(z)&gt;=Pi</code> is <code>z&lt;0</code>. The new relation says that <code>z</code>
+   * is real, so it may replace a whole statement or a part of a conjunction only.
+   *
+   * @return <code>relation</code> if it is another one
+   */
+  private static IExpr argumentOnAxis(IExpr relation) {
+    if (relation.isAST2() && relation.first().isAST(S.Arg, 2)
+        && relation.first().first().isVariable()) {
+      final IExpr z = relation.first().first();
+      if (relation.isEqual() && relation.second().isZero()) {
+        return F.GreaterEqual(z, F.C0);
+      }
+      if (relation.second().isPi() && (relation.isEqual() || relation.isAST(S.GreaterEqual))) {
+        return F.Less(z, F.C0);
+      }
+    }
+    return relation;
   }
 
   /**
@@ -6123,8 +6195,11 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (argSize >= 2 && !ast.arg2().isEmptyList()
         && (argSize == 2 || ast.arg3() == S.Reals || ast.arg3() == S.Complexes)) {
       final IExpr variable = ast.arg2().isList1() ? ast.arg2().first() : ast.arg2();
-      result = PeriodicRegion.reduce(ast.arg1(), variable, argSize == 3 && ast.arg3() == S.Reals,
-          engine);
+      final boolean reals = argSize == 3 && ast.arg3() == S.Reals;
+      result = PeriodicRegion.reduce(ast.arg1(), variable, reals, engine);
+      if (result.isNIL()) {
+        result = PeriodicRegion.reduceWithParameters(ast.arg1(), variable, reals, engine);
+      }
       if (result.isPresent()) {
         return result;
       }
@@ -6162,9 +6237,10 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     }
     if (tidy && result.isPresent()) {
       // the families of the factors of a periodic equation as one family
-      return withoutImpliedBounds(
-          pointCells(mergePeriodicFamilies(SolveUtils.tidyRelations(result), engine), engine),
-          engine);
+      return withoutImpliedBounds(pointCells(
+          mergePeriodicFamilies(
+              SolveUtils.tidyRelations(integerConstants(result, ast, engine)), engine),
+          engine), engine);
     }
     return result;
   }
@@ -6372,7 +6448,13 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (!result.isAnd()) {
       return result;
     }
-    IAST conjunction = ((IAST) result).map(x -> pointCells(x, engine), 1);
+    // 1<y is y>1
+    IAST conjunction = ((IAST) result).map(x -> x.isAST2() && isOrderRelation(x.head())
+        && isNumericBound(
+            F.binaryAST2(flippedRelation((ISymbol) x.head()), x.second(), x.first()))
+                ? F.binaryAST2(flippedRelation((ISymbol) x.head()), x.second(), x.first())
+                : pointCells(x, engine),
+        1);
     if (conjunction.exists(IExpr::isFalse)) {
       return S.False;
     }
@@ -6420,6 +6502,71 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     final IAST symbols = new VariablesSet(expr).getVarList();
     return ((IAST) expr)
         .forAll(x -> isOrderRelation(x) || x == S.Equal || x.isPolynomial(symbols));
+  }
+
+  /** The largest number of values of a constant <code>C(1)</code> which are written one by one. */
+  private static final int MAX_CONSTANT_VALUES = 20;
+
+  /**
+   * The conjunctions with an integer constant <code>C(1)</code>: trigonometric functions of its
+   * multiples of <code>Pi</code> are evaluated, and if it has numeric bounds, each value is
+   * inserted. A constant of the <code>statement</code> itself is a parameter and stays.
+   */
+  private static IExpr integerConstants(IExpr result, IAST statement, EvalEngine engine) {
+    if (result.isOr()) {
+      final IExpr alternatives =
+          ((IAST) result).map(x -> integerConstants(x, statement, engine), 1);
+      return alternatives.equals(result) ? result : engine.evaluate(alternatives);
+    }
+    if (!result.isAnd()) {
+      return result;
+    }
+    IAST conjunction = (IAST) result;
+    for (int i = 1; i <= conjunction.argSize(); i++) {
+      final IExpr element = conjunction.get(i);
+      if (!element.isAST(S.Element, 3) || element.second() != S.Integers
+          || !isConstant(element.first())) {
+        continue;
+      }
+      final IExpr k = element.first();
+      final IExpr refined = conjunction.replaceAll(
+          x -> x.isAST1() && x.isTrigFunction() && !x.isFree(k) ? refinedFunction(x, element, engine)
+              : F.NIL);
+      if (refined.isPresent()) {
+        return integerConstants(engine.evaluate(refined), statement, engine);
+      }
+      if (!statement.isFree(k)) {
+        continue;
+      }
+      double lower = Double.NEGATIVE_INFINITY;
+      double upper = Double.POSITIVE_INFINITY;
+      for (IExpr bound : conjunction) {
+        if (bound.isAST2() && isOrderRelation(bound.head()) && bound.first().equals(k)
+            && bound.second().isRealResult()) {
+          final double value = bound.second().evalf();
+          if (bound.head() == S.Greater || bound.head() == S.GreaterEqual) {
+            lower = Math.max(lower, value);
+          } else {
+            upper = Math.min(upper, value);
+          }
+        }
+      }
+      if (!(upper - lower <= MAX_CONSTANT_VALUES) || Math.abs(lower) > Integer.MAX_VALUE) {
+        continue;
+      }
+      // the bounds themselves decide about the first and the last value
+      final IASTAppendable alternatives = F.ast(S.Or, MAX_CONSTANT_VALUES);
+      for (long value = (long) Math.floor(lower) - 1; value <= upper + 1; value++) {
+        alternatives.append(F.subst(conjunction, k, F.ZZ(value)));
+      }
+      return integerConstants(engine.evaluate(alternatives), statement, engine);
+    }
+    return result;
+  }
+
+  private static @AllowNIL IExpr refinedFunction(IExpr f, IExpr assumption, EvalEngine engine) {
+    final IExpr refined = engine.evaluate(F.Refine(f, assumption));
+    return refined.equals(f) ? F.NIL : refined;
   }
 
   /**
@@ -8481,6 +8628,10 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         return F.NIL;
       }
     }
+    final IExpr byLastVariable = reduceWithoutLastVariable(expr, vars, options, engine);
+    if (byLastVariable.isPresent()) {
+      return byLastVariable;
+    }
     IASTAppendable realVariables = F.ListAlloc(2 * vars.argSize());
     IASTAppendable toParts = F.ListAlloc(vars.argSize());
     IASTAppendable fromParts = F.ListAlloc(2 * vars.argSize());
@@ -8504,10 +8655,54 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     if (reduced.isTrue()) {
-      return engine.evaluate(F.Element(vars.oneIdentity1(), S.Complexes));
+      return S.True;
     }
     IExpr result = reduced.replaceAll(fromParts).orElse(reduced);
     return engine.evaluate(joinRealAndImaginaryParts(result, vars, engine));
+  }
+
+  /**
+   * An equation which gives the last variable as a function of the others is kept for the complex
+   * variable: <code>w==z-1</code> and not <code>Re(w)==Re(z)-1&amp;&amp;Im(w)==Im(z)</code>. The
+   * other conditions are reduced with this value of it.
+   *
+   * @return {@link F#NIL} if there is no such equation, or if the others fix a variable
+   */
+  @AllowNIL
+  private static IExpr reduceWithoutLastVariable(IExpr expr, IAST vars, SolveOptions options,
+      EvalEngine engine) {
+    if (!expr.isAnd() || vars.argSize() < 2) {
+      return F.NIL;
+    }
+    final IAST conjunction = (IAST) expr;
+    final IExpr last = vars.last();
+    for (int i = 1; i < conjunction.size(); i++) {
+      final IExpr equation = conjunction.get(i);
+      if (!equation.isEqual() || equation.argSize() != 2) {
+        continue;
+      }
+      final IExpr[] linear = engine
+          .evaluate(F.Expand(F.Subtract(equation.first(), equation.second()))).linear(last);
+      if (linear == null || !linear[1].isNumber() || linear[1].isZero()
+          || !linear[0].isPolynomial(vars)) {
+        continue;
+      }
+      final IExpr value =
+          engine.evaluate(F.Expand(F.Divide(F.Negate(linear[0]), linear[1])));
+      final IExpr others =
+          engine.evaluate(F.subst(conjunction.removeAtCopy(i), last, value));
+      if (others.isFalse()) {
+        return S.False;
+      }
+      final IExpr reduced = others.isTrue() ? others
+          : reduceRecursive(others, vars.most(), S.Complexes, options, engine);
+      if (!reduced.isFree(S.Reduce) || !reduced.isFree(
+          e -> e.isEqual() && vars.contains(e.first()), true)) {
+        return F.NIL;
+      }
+      return engine.evaluate(F.And(reduced, F.Equal(last, value)));
+    }
+    return F.NIL;
   }
 
   /**

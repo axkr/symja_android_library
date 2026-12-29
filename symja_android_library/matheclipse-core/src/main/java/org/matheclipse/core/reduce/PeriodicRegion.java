@@ -10,10 +10,13 @@ import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 
 /**
  * One equation in one variable with infinitely many solutions, together with conditions which leave
@@ -47,6 +50,8 @@ public final class PeriodicRegion {
   private final List<IExpr> conditions = new ArrayList<IExpr>();
   /** One of the conditions says that the variable is real. */
   private boolean real;
+  /** the conditions with another symbol, which is a parameter */
+  private final List<IExpr> parametric = new ArrayList<IExpr>();
   /** The solutions of an infinite family by the condition on its integer. */
   private final Map<IExpr, List<IExpr>> unbounded = new LinkedHashMap<IExpr, List<IExpr>>();
 
@@ -74,6 +79,37 @@ public final class PeriodicRegion {
     }
     // without conditions there is nothing to select in the families
     return region.conditions.isEmpty() ? F.NIL : region.families();
+  }
+
+  /**
+   * As {@link #reduce} for conditions with parameters: <code>E^x==1&amp;&amp;Im(x)&gt;a</code> is
+   * <code>x==2*I*Pi*C(1)</code> with <code>C(1)&gt;a/(2*Pi)</code>.
+   *
+   * @return {@link F#NIL} if the statement has another form, or if a parameter is determined by an
+   *         equation
+   */
+  public static @AllowNIL IExpr reduceWithParameters(IExpr statement, IExpr x, boolean real,
+      EvalEngine engine) {
+    if (!x.isSymbol() || !(statement.isAnd() || statement.isList())
+        || !statement.isFree(IExpr::isInexactNumber, true)) {
+      return F.NIL;
+    }
+    final PeriodicRegion region = new PeriodicRegion(x, real, engine);
+    if (!region.collect(statement) || region.equation.isNIL()
+        || !region.isPeriodic(region.equation)
+        || !new VariablesSet(region.equation).getVarList().equals(F.list(x))) {
+      return F.NIL;
+    }
+    region.conditions.removeIf(condition -> {
+      final boolean hasParameter = !new VariablesSet(condition).getVarList().equals(F.list(x));
+      if (hasParameter) {
+        region.parametric.add(condition);
+      }
+      return hasParameter;
+    });
+    return region.parametric.isEmpty() || region.parametric.stream().anyMatch(IExpr::isEqual)
+        ? F.NIL
+        : region.families();
   }
 
   /** <code>null</code> if the statement isn't an equation with conditions in one variable. */
@@ -597,7 +633,10 @@ public final class PeriodicRegion {
   }
 
   /** The single solutions and the infinite families. */
-  private IExpr result(List<IExpr> points) {
+  private @AllowNIL IExpr result(List<IExpr> points) {
+    if (!parametric.isEmpty()) {
+      return parametricResult(points);
+    }
     final IExpr single = sorted(points);
     if (unbounded.isEmpty()) {
       return single;
@@ -614,6 +653,97 @@ public final class PeriodicRegion {
       alternatives.add(family);
     });
     return or(alternatives);
+  }
+
+  /** Each value with the conditions of the parameters for it. */
+  private @AllowNIL IExpr parametricResult(List<IExpr> points) {
+    final List<IExpr> alternatives = new ArrayList<IExpr>();
+    for (IExpr point : points) {
+      final IExpr alternative = withParameters(F.headAST0(S.And), point);
+      if (alternative.isNIL()) {
+        return F.NIL;
+      }
+      alternatives.add(alternative);
+    }
+    for (Map.Entry<IExpr, List<IExpr>> family : unbounded.entrySet()) {
+      for (IExpr value : family.getValue()) {
+        final IExpr alternative = withParameters((IAST) family.getKey(), value);
+        if (alternative.isNIL()) {
+          return F.NIL;
+        }
+        alternatives.add(alternative);
+      }
+    }
+    alternatives.removeIf(IExpr::isFalse);
+    return or(alternatives);
+  }
+
+  private @AllowNIL IExpr withParameters(IAST family, IExpr value) {
+    final IASTAppendable conjunction = F.ast(S.And, family.argSize() + parametric.size() + 1);
+    conjunction.appendArgs(family);
+    final IExpr k = family.argSize() > 0 ? family.first().first() : F.NIL;
+    final IExpr real = partOfFamily(value, k, S.Re);
+    final IExpr imaginary = partOfFamily(value, k, S.Im);
+    for (IExpr condition : parametric) {
+      final IExpr parts = F.subst(condition,
+          f -> f.equals(F.Re(x)) ? real
+              : f.equals(F.Im(x)) ? imaginary
+                  : f.equals(F.Abs(x)) ? absoluteValue(real, imaginary) : F.NIL);
+      IExpr relation = engine.evalQuiet(F.subst(parts, x, value));
+      if (relation.argSize() == 2 && relation.first().isNumericFunction(true)
+          && !relation.second().isNumericFunction(true)
+          && isOrder(relation.head())) {
+        // 0<a is a>0
+        relation =
+            F.binaryAST2(reversed(relation.head()), relation.second(), relation.first());
+      }
+      if (relation.isFalse()) {
+        return S.False;
+      }
+      if (!relation.isFree(f -> f.isAST(S.Re, 2) || f.isAST(S.Im, 2)
+          || f.isAST(S.Abs, 2) && !(k.isPresent() && f.first().equals(k)) || f.isAST(S.Arg, 2),
+          true)) {
+        return F.NIL;
+      }
+      conjunction.append(k.isPresent() ? solvedForInteger(relation, k) : relation);
+    }
+    conjunction.append(F.Equal(x, value));
+    return engine.evaluate(conjunction);
+  }
+
+  private static IExpr absoluteValue(IExpr real, IExpr imaginary) {
+    return imaginary.isZero() ? F.Abs(real)
+        : real.isZero() ? F.Abs(imaginary) : F.Sqrt(F.Plus(F.Sqr(real), F.Sqr(imaginary)));
+  }
+
+  /** <code>Re</code> or <code>Im</code> of <code>a+b*k</code> for an integer <code>k</code>. */
+  private IExpr partOfFamily(IExpr value, IExpr k, IExpr part) {
+    final IExpr[] linear =
+        k.isPresent() ? engine.evaluate(F.Expand(value)).linear(k) : null;
+    return engine.evaluate(linear == null ? F.unaryAST1(part, value)
+        : F.Plus(F.unaryAST1(part, linear[0]), F.Times(F.unaryAST1(part, linear[1]), k)));
+  }
+
+  /** <code>k&gt;a/(2*Pi)</code> for <code>2*Pi*k&gt;a</code>. */
+  private IExpr solvedForInteger(IExpr relation, IExpr k) {
+    if (relation.argSize() != 2 || !isOrder(relation.head())) {
+      return relation;
+    }
+    final IExpr difference = engine.evaluate(F.Expand(F.Subtract(relation.first(), relation.second())));
+    final IExpr[] linear = difference.linear(k);
+    if (linear == null || !linear[1].isRealResult() || linear[1].isZero()) {
+      return relation;
+    }
+    final IExpr head = relation.head();
+    final boolean flipped = linear[1].isNegativeResult();
+    return engine.evaluate(F.binaryAST2(flipped ? reversed(head) : head, k,
+        F.Together(F.Divide(F.Negate(linear[0]), linear[1]))));
+  }
+
+  /** The order relation with exchanged sides. */
+  private static IExpr reversed(IExpr head) {
+    return head == S.Less ? S.Greater
+        : head == S.Greater ? S.Less : head == S.LessEqual ? S.GreaterEqual : S.LessEqual;
   }
 
   private IExpr quietReduce(IExpr statement, IExpr variable) {
@@ -677,7 +807,11 @@ public final class PeriodicRegion {
     if (!(exponential || circular)) {
       return F.NIL;
     }
-    final boolean complex = parts || complexExponent;
+    // the values of E^(x/2) at the solutions of E^x==1 repeat
+    final boolean periodicConditions =
+        !conditions.isEmpty() && conditions.stream().allMatch(c -> isPeriodic(c));
+    final boolean complex =
+        parts || complexExponent || !real && (periodicConditions || !parametric.isEmpty());
     if (!complex) {
       final IExpr interval = interval();
       final boolean product = equation.first().isTimes() && equation.second().isZero();
@@ -774,20 +908,24 @@ public final class PeriodicRegion {
         return true;
       }
     }
-    boolean onlyBounds = true;
+    final List<IExpr> others = new ArrayList<IExpr>();
     for (IExpr condition : conditions) {
-      onlyBounds &= bound(condition, a, b, range);
+      if (!bound(condition, a, b, range)) {
+        others.add(condition);
+      }
     }
     if (range[0] > range[1] + 2.0) {
       return true;
     }
     final double from = Math.floor(range[0]) - 1.0;
     final double to = Math.ceil(range[1]) + 1.0;
+    if (Double.isInfinite(from) && Double.isInfinite(to)) {
+      return addResidues(value, linear[1], k, others, 0, 0.0);
+    }
     if (Double.isInfinite(from) || Double.isInfinite(to)) {
-      if (!onlyBounds || (Double.isInfinite(from) && Double.isInfinite(to))) {
-        return false;
-      }
-      return addHalfFamily(value, k, Double.isInfinite(to), Double.isInfinite(to) ? from : to);
+      return Double.isInfinite(to) //
+          ? addResidues(value, linear[1], k, others, 1, from)
+          : addResidues(value, linear[1], k, others, -1, to);
     }
     if (to - from > MAX_MEMBERS || Math.abs(from) > 1.0e9 || Math.abs(to) > 1.0e9) {
       return false;
@@ -804,6 +942,103 @@ public final class PeriodicRegion {
       }
     }
     return true;
+  }
+
+  /** The largest number of residue classes of the integer. */
+  private static final int MAX_RESIDUES = 24;
+
+  /**
+   * The members for which the conditions hold, if the conditions depend only on the residue of the
+   * integer: <code>E^(x/2)&gt;0</code> holds for <code>x==2*I*Pi*k</code> with an even
+   * <code>k</code>.
+   *
+   * @param step the coefficient of the integer in <code>value</code>
+   * @param periodic the conditions which aren't bounds of the integer
+   * @param direction <code>1</code> if the integer has the lower bound <code>start</code>,
+   *        <code>-1</code> for the upper bound and <code>0</code> without a bound
+   */
+  private boolean addResidues(IExpr value, IExpr step, IExpr k, List<IExpr> periodic,
+      int direction, double start) {
+    IInteger period = F.C1;
+    for (IExpr condition : periodic) {
+      final IInteger p = period(condition, step);
+      if (p == null) {
+        return false;
+      }
+      period = period.lcm(p);
+      if (period.isGT(F.ZZ(MAX_RESIDUES))) {
+        return false;
+      }
+    }
+    final int classes = period.toIntDefault();
+    final List<Integer> residues = new ArrayList<Integer>();
+    for (int i = 0; i < classes; i++) {
+      final Boolean member = isMember(member(value, k, i), periodic);
+      if (member == null) {
+        return false;
+      }
+      if (member) {
+        residues.add(i);
+      }
+    }
+    if (residues.size() == classes) {
+      return addFamily(value, k, direction, start);
+    }
+    for (int residue : residues) {
+      final IExpr family =
+          engine.evaluate(F.subst(value, k, F.Plus(F.Times(period, k), F.ZZ(residue))));
+      if (!addFamily(family, k, direction, (start - residue) / classes)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private boolean addFamily(IExpr value, IExpr k, int direction, double start) {
+    if (direction != 0) {
+      return addHalfFamily(value, k, direction > 0, Math.rint(start) - direction);
+    }
+    addUnbounded(F.unaryAST1(S.And, F.Element(k, S.Integers)), value);
+    return true;
+  }
+
+  /**
+   * The number of steps after which the values of all functions of the variable repeat, or
+   * <code>null</code>.
+   */
+  private IInteger period(IExpr e, IExpr step) {
+    if (e.isFree(x)) {
+      return F.C1;
+    }
+    final IExpr argument;
+    if (e.isPower() && e.base().isFree(x) && e.base().isPositiveResult()) {
+      argument = F.Times(F.CNI, F.Log(e.base()), e.exponent());
+    } else if (isCircular(e)) {
+      argument = e.first();
+    } else if (e.isAST1() && isCircularEquation(e)) {
+      argument = F.Times(F.CI, e.first());
+    } else {
+      if (!e.isAST() || !e.isFunctionID(ID.Plus, ID.Times, ID.Power, ID.Equal, ID.Unequal, ID.Less,
+          ID.LessEqual, ID.Greater, ID.GreaterEqual, ID.Re, ID.Im, ID.Abs)) {
+        return null;
+      }
+      IInteger period = F.C1;
+      for (IExpr arg : (IAST) e) {
+        final IInteger p = period(arg, step);
+        if (p == null) {
+          return null;
+        }
+        period = period.lcm(p);
+      }
+      return period;
+    }
+    final IExpr[] linear = engine.evaluate(F.Expand(argument)).linear(x);
+    if (linear == null) {
+      return null;
+    }
+    final IExpr turns =
+        engine.evaluate(F.Together(F.Divide(F.Times(linear[1], step), F.Times(F.C2, S.Pi))));
+    return turns.isRational() ? ((IRational) turns).denominator() : null;
   }
 
   /** The members from the first one on, or up to the last one, which satisfies the conditions. */
@@ -866,10 +1101,16 @@ public final class PeriodicRegion {
       offset = a.getImaginary();
       slope = b.getImaginary();
     } else {
-      if (isUpper && quantity.isAST(S.Abs, 2) && quantity.first().equals(x)) {
-        final double radius = (Math.abs(c) + a.norm()) / b.norm();
-        range[0] = Math.max(range[0], -radius);
-        range[1] = Math.min(range[1], radius);
+      if (isUpper && quantity.isAST(S.Abs, 2)) {
+        final IExpr z = quantity.first();
+        final double size = z.equals(x) ? b.norm()
+            : z.isAST(S.Re, 2) && z.first().equals(x) ? Math.abs(b.getReal())
+                : z.isAST(S.Im, 2) && z.first().equals(x) ? Math.abs(b.getImaginary()) : 0.0;
+        if (size > 1.0e-14 * b.norm()) {
+          final double radius = (Math.abs(c) + a.norm()) / size;
+          range[0] = Math.max(range[0], -radius);
+          range[1] = Math.min(range[1], radius);
+        }
       }
       return false;
     }
@@ -887,6 +1128,10 @@ public final class PeriodicRegion {
 
   /** Whether the number satisfies all conditions, or <code>null</code> if that isn't decided. */
   private Boolean isMember(IExpr value) {
+    return isMember(value, conditions);
+  }
+
+  private Boolean isMember(IExpr value, List<IExpr> conditions) {
     if (!value.isNumericFunction(true)) {
       return null;
     }

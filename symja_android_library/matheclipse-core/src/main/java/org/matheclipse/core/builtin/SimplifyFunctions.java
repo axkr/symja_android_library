@@ -4,6 +4,7 @@ import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -721,6 +722,136 @@ public class SimplifyFunctions {
     }
 
     /**
+     * Merge the bounds of each variable: <code>x&gt;1&amp;&amp;y&gt;0&amp;&amp;x&gt;2</code> is
+     * <code>x&gt;2&amp;&amp;y&gt;0</code>, and <code>x^2&gt;4&amp;&amp;x&gt;0</code> is
+     * <code>x&gt;2</code>.
+     *
+     * @param logic an <code>And</code> or <code>Or</code>
+     * @return {@link F#NIL} if no variable has two bounds or the result isn't simpler
+     */
+    private static @AllowNIL IExpr simplifyBounds(IAST logic,
+        Function<IExpr, Long> complexityFunction, EvalEngine engine) {
+      final Map<IExpr, IASTAppendable> bounds = new LinkedHashMap<IExpr, IASTAppendable>();
+      for (IExpr part : logic) {
+        final IAST variables = new VariablesSet(part).getVarList();
+        if (variables.argSize() == 1 && isBound(part, variables.arg1())) {
+          bounds.computeIfAbsent(variables.arg1(), x -> F.ast(logic.head(), logic.argSize()))
+              .append(part);
+        }
+      }
+      final Map<IExpr, IExpr> merged = new HashMap<IExpr, IExpr>();
+      for (Map.Entry<IExpr, IASTAppendable> entry : bounds.entrySet()) {
+        final IAST parts = entry.getValue();
+        final IExpr x = entry.getKey();
+        // x^2<4 holds for x==I too, but not together with x>0
+        if (parts.argSize() < 2 && !parts.arg1().isAnd() && !parts.arg1().isOr()
+            || !parts.forAll(part -> isLinearBound(part, x))
+            && !(logic.isAnd() && parts.exists(part -> isLinearBound(part, x)))) {
+          continue;
+        }
+        final IExpr reduced =
+            engine.evalQuiet(F.ternaryAST3(S.Reduce, parts, entry.getKey(), S.Reals));
+        if (reduced.isFree(S.Reduce, true)
+            && complexityFunction.apply(reduced) < complexityFunction.apply(parts)) {
+          // the merged bound stands at the place of the first one
+          merged.put(parts.arg1(), reduced);
+          for (int i = 2; i <= parts.argSize(); i++) {
+            merged.putIfAbsent(parts.get(i), F.NIL);
+          }
+        }
+      }
+      if (merged.isEmpty()) {
+        return simplifyFunctionBounds(logic, engine);
+      }
+      final IASTAppendable result = F.ast(logic.head(), logic.argSize());
+      for (IExpr part : logic) {
+        final IExpr bound = merged.getOrDefault(part, part);
+        if (bound.isPresent()) {
+          result.append(bound);
+        }
+      }
+      return engine.evaluate(result);
+    }
+
+    /**
+     * Drop a bound of an expression which another one implies:
+     * <code>f(x)&gt;1&amp;&amp;f(x)&gt;2</code> is <code>f(x)&gt;2</code>.
+     *
+     * @return {@link F#NIL} if there is no such bound
+     */
+    private static @AllowNIL IExpr simplifyFunctionBounds(IAST logic, EvalEngine engine) {
+      final IASTAppendable result = F.ast(logic.head(), logic.argSize());
+      for (IExpr part : logic) {
+        IExpr bound = part;
+        for (int i = 1; i < result.size() && bound.isPresent(); i++) {
+          final IExpr stronger = strongerBound(result.get(i), part, engine);
+          if (stronger.isPresent()) {
+            final IExpr weaker = stronger == part ? result.get(i) : part;
+            result.set(i, logic.isAnd() ? stronger : weaker);
+            bound = F.NIL;
+          }
+        }
+        if (bound.isPresent()) {
+          result.append(bound);
+        }
+      }
+      return result.argSize() == logic.argSize() ? F.NIL : result.oneIdentity0();
+    }
+
+    /**
+     * The one of two bounds of the same expression in the same direction which implies the other.
+     *
+     * @return {@link F#NIL} for other relations
+     */
+    private static @AllowNIL IExpr strongerBound(IExpr a, IExpr b, EvalEngine engine) {
+      if (!isOrder(a) || !isOrder(b) || !a.first().equals(b.first()) || a.first().isNumber()
+          || !a.second().isRealResult() || !b.second().isRealResult()) {
+        return F.NIL;
+      }
+      final boolean lower = a.isAST(S.Greater) || a.isAST(S.GreaterEqual);
+      if (lower != (b.isAST(S.Greater) || b.isAST(S.GreaterEqual))) {
+        return F.NIL;
+      }
+      final IExpr difference = engine.evaluate(F.Subtract(a.second(), b.second()));
+      if (difference.isZero()) {
+        return a.isAST(S.Greater) || a.isAST(S.Less) ? a : b;
+      }
+      return difference.isPositiveResult() ? (lower ? a : b)
+          : difference.isNegativeResult() ? (lower ? b : a) : F.NIL;
+    }
+
+    /** The largest degree of a polynomial which is taken as a bound of its variable. */
+    private static final int MAX_BOUND_DEGREE = 4;
+
+    /** Whether <code>e</code> combines order relations of polynomials in <code>x</code>. */
+    private static boolean isBound(IExpr e, IExpr x) {
+      if (e.isAnd() || e.isOr()) {
+        return ((IAST) e).forAll(part -> isBound(part, x));
+      }
+      return isOrder(e) && isBoundSide(e.first(), x) && isBoundSide(e.second(), x);
+    }
+
+    /** Whether <code>e</code> combines order relations of <code>x</code> and a real number. */
+    private static boolean isLinearBound(IExpr e, IExpr x) {
+      if (e.isAnd() || e.isOr()) {
+        return ((IAST) e).forAll(part -> isLinearBound(part, x));
+      }
+      return isOrder(e) && (e.first().equals(x) && e.second().isRealResult()
+          || e.second().equals(x) && e.first().isRealResult());
+    }
+
+    private static boolean isOrder(IExpr e) {
+      return e.isAST(S.Greater, 3) || e.isAST(S.GreaterEqual, 3) || e.isAST(S.Less, 3)
+          || e.isAST(S.LessEqual, 3);
+    }
+
+    private static boolean isBoundSide(IExpr e, IExpr x) {
+      return e.equals(x) || e.isRealResult() || x.isSymbol()
+          && e.isPolynomialOfMaxDegree((ISymbol) x, MAX_BOUND_DEGREE)
+          && e.isFree(t -> t.isNumber() && !t.isRational(), true);
+    }
+
+    /**
      * Decide a relation by moving everything to the left-hand-side and testing <code>lhs-rhs</code>
      * against <code>0</code>. That is how an identity such as <code>x^2-y^2 == (x+y)*(x-y)</code>
      * is proved.
@@ -737,33 +868,6 @@ public class SimplifyFunctions {
      * @param engine the evaluation engine
      * @return the decided or simpler relation, or {@link F#NIL} to leave it to the normal pipeline
      */
-    /**
-     * Bounds of one variable: <code>x&gt;1&amp;&amp;x&gt;2</code> is <code>x&gt;2</code>.
-     *
-     * @return {@link F#NIL} if there is another condition or the result isn't simpler
-     */
-    private static @AllowNIL IExpr simplifyBounds(IAST logic,
-        Function<IExpr, Long> complexityFunction, EvalEngine engine) {
-      final IAST variables = new VariablesSet(logic).getVarList();
-      if (variables.argSize() != 1 || !logic.forAll(e -> isBound(e, variables.arg1()))) {
-        return F.NIL;
-      }
-      final IExpr reduced =
-          engine.evalQuiet(F.ternaryAST3(S.Reduce, logic, variables.arg1(), S.Reals));
-      return reduced.isFree(S.Reduce, true)
-          && complexityFunction.apply(reduced) < complexityFunction.apply(logic) ? reduced : F.NIL;
-    }
-
-    private static boolean isBound(IExpr e, IExpr x) {
-      if (e.isAnd() || e.isOr()) {
-        return ((IAST) e).forAll(part -> isBound(part, x));
-      }
-      return (e.isAST(S.Greater, 3) || e.isAST(S.GreaterEqual, 3) || e.isAST(S.Less, 3)
-          || e.isAST(S.LessEqual, 3))
-          && (e.first().equals(x) && e.second().isRealResult()
-              || e.second().equals(x) && e.first().isRealResult());
-    }
-
     private static @AllowNIL IExpr simplifyRelational(IAST relation, IAST ast,
         Function<IExpr, Long> complexityFunction, EvalEngine engine) {
       switch (relation.headID()) {

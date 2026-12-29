@@ -2404,7 +2404,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve(2*Log(x)-Log(x+2)==0,x)", //
         "{{x->2}}");
     check("Solve(Log(x+1)-Log(x-1)==1,x)", //
-        "{{x->(-1-E)/(1-E)}}");
+        "{{x->-(1+E)/(1-E)}}");
     check("Solve(Log(2,x)+Log(2,x-2)==3,x)", //
         "{{x->4}}");
     // both roots of -x^2 == E are solutions
