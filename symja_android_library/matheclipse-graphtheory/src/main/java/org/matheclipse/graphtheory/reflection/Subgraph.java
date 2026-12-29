@@ -1,6 +1,8 @@
 package org.matheclipse.graphtheory.reflection;
 
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import org.jgrapht.Graph;
 import org.jgrapht.graph.DefaultDirectedGraph;
@@ -8,6 +10,8 @@ import org.jgrapht.graph.DefaultDirectedWeightedGraph;
 import org.jgrapht.graph.DefaultUndirectedGraph;
 import org.jgrapht.graph.DefaultUndirectedWeightedGraph;
 import org.matheclipse.graphtheory.builtin.GraphFunctions;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -17,6 +21,7 @@ import org.matheclipse.graphtheory.expression.data.ExprEdge;
 import org.matheclipse.graphtheory.expression.data.ExprWeightedEdge;
 import org.matheclipse.graphtheory.expression.data.GraphExpr;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 
@@ -27,6 +32,27 @@ public class Subgraph extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    if (ast.argSize() > 2) {
+      final IASTAppendable options = F.ListAlloc(ast.argSize() - 2);
+      for (int i = 3; i < ast.size(); i++) {
+        if (!ast.get(i).isRuleAST()) {
+          // Options expected (instead of `1`) beyond position `2` in `3`.
+          return Errors.printMessage(S.Subgraph, "nonopt", F.list(ast.last(), F.C2, ast), engine);
+        }
+        options.append(ast.get(i));
+      }
+      final IExpr subgraph = evaluate(ast.copyUntil(3), engine);
+      if (subgraph instanceof GraphExpr) {
+        // the options of the graph itself come after the given ones
+        for (IExpr option : ((GraphExpr<?>) subgraph).options()) {
+          if (!options.exists(x -> x.first().equals(option.first()))) {
+            options.append(option);
+          }
+        }
+        ((GraphExpr<?>) subgraph).setOptions(options);
+      }
+      return subgraph;
+    }
     if (ast.argSize() == 2) {
       // a graph or a list of edges or rules
       GraphExpr<?> gex = ast.arg1().isList() ? GraphExpr.newInstance(ast.arg1())
@@ -97,7 +123,7 @@ public class Subgraph extends AbstractFunctionEvaluator {
           }
         }
 
-        return GraphExpr.newInstance(resultGraph);
+        return GraphExpr.newInstance(resultGraph, inheritedOptions(gex, resultGraph));
       }
 
       // 2. Handle Unweighted Graphs
@@ -129,10 +155,71 @@ public class Subgraph extends AbstractFunctionEvaluator {
           }
         }
 
-        return GraphExpr.newInstance(resultGraph);
+        return GraphExpr.newInstance(resultGraph, inheritedOptions(gex, resultGraph));
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The options of <code>graph</code> for its subgraph: of an option for single vertices or edges,
+   * as <code>VertexSize -> {v -> s}</code>, only the rules for those in the subgraph.
+   */
+  private static IASTAppendable inheritedOptions(GraphExpr<?> graph, Graph<IExpr, ?> subgraph) {
+    final IASTAppendable result = F.ListAlloc();
+    for (IExpr option : graph.options()) {
+      if (!option.isRuleAST() || option.first() == S.EdgeWeight) {
+        continue;
+      }
+      IExpr value = option.second();
+      if (isPerVertex(option.first()) && value.isList()
+          && !((IAST) value).forAll(x -> x.isRuleAST())) {
+        value = valuesOfVertices((IAST) value, graph.toData(), subgraph);
+        if (value.isNIL()) {
+          continue;
+        }
+      } else if (value.isList() && value.argSize() > 0) {
+        final IAST selected = ((IAST) value)
+            .select(x -> !x.isRuleAST() || isPart(x.first(), graph.toData(), subgraph));
+        if (selected.isEmpty()) {
+          continue;
+        }
+        value = selected;
+      }
+      result.append(F.Rule(option.first(), value));
+    }
+    return result;
+  }
+
+  /** Whether the value of an option may be a list with one element for each vertex. */
+  private static boolean isPerVertex(IExpr option) {
+    return option == S.VertexCoordinates || option == S.VertexWeight || option == S.VertexCapacity;
+  }
+
+  /**
+   * The elements of <code>values</code>, one for each vertex of <code>graph</code>, in the order of
+   * the vertices of the subgraph; {@link F#NIL} for a list of another length.
+   */
+  private static @AllowNIL IAST valuesOfVertices(IAST values, Graph<IExpr, ?> graph,
+      Graph<IExpr, ?> subgraph) {
+    if (values.argSize() != graph.vertexSet().size()) {
+      return F.NIL;
+    }
+    final Map<IExpr, IExpr> valueOf = new HashMap<>();
+    int i = 1;
+    for (IExpr v : graph.vertexSet()) {
+      valueOf.put(v, values.get(i++));
+    }
+    return F.mapSet(subgraph.vertexSet(), valueOf::get);
+  }
+
+  /** Whether a vertex or an edge of <code>graph</code> is in the subgraph; true for others. */
+  private static boolean isPart(IExpr item, Graph<IExpr, ?> graph, Graph<IExpr, ?> subgraph) {
+    if (graph.containsVertex(item)) {
+      return subgraph.containsVertex(item);
+    }
+    return !isEdge(item)
+        || subgraph.containsVertex(item.first()) && subgraph.containsVertex(item.second());
   }
 
   private static boolean isEdge(IExpr expr) {
@@ -154,7 +241,7 @@ public class Subgraph extends AbstractFunctionEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return ARGS_2_2;
+    return ARGS_2_INFINITY;
   }
 
   @Override

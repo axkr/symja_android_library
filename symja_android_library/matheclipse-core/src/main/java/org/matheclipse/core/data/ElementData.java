@@ -53,7 +53,15 @@ public class ElementData extends AbstractFunctionEvaluator {
    */
   private static final String[] COMPUTED_PROPERTIES = { //
       "ProtonCount", "ElectronCount", "ValenceElectronCount", "MolarMass", "Phase", //
-      "NeutronCount", "KnownIsotopes", "IsotopeAbundances", "StableIsotopes"};
+      "NeutronCount", "KnownIsotopes", "IsotopeAbundances", "StableIsotopes", "Valence"};
+
+  /** The typical valence of the elements 1 to 107; the ones after them have no known valence. */
+  private static final int[] VALENCES = { //
+      1, 0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 5, 0, 1, 2, 3, 4, 5, 6, 4, //
+      3, 4, 2, 2, 2, 3, 4, 5, 6, 5, 2, 1, 2, 3, 4, 5, 6, 6, 6, 6, 4, 1, 2, 3, 4, //
+      5, 6, 7, 6, 1, 2, 3, 4, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 5, 6, 7, //
+      6, 6, 6, 5, 2, 3, 4, 5, 6, 7, 6, 1, 2, 3, 4, 5, 6, 6, 6, 4, 4, 4, 4, 4, 3, //
+      3, 3, 3, 4, 5, 6, 7};
 
   /**
    * The temperature a phase is read at, in degrees Celsius, standard conditions being 25 &deg;C at
@@ -102,6 +110,11 @@ public class ElementData extends AbstractFunctionEvaluator {
       IExpr mass = StandardAtomicWeights.of(atomicNumber.toIntDefault());
       return mass.isNIL() ? F.Missing(S.NotAvailable)
           : F.binaryAST2(S.Quantity, mass, F.Divide(unit("Grams"), unit("Moles")));
+    }
+    if ("Valence".equals(property)) {
+      final int number = atomicNumber.toIntDefault();
+      return number >= 1 && number <= VALENCES.length ? F.ZZ(VALENCES[number - 1])
+          : F.Missing(F.stringx("Unknown"));
     }
     if ("ValenceElectronCount".equals(property)) {
       return valenceElectronCount(column("ElectronicConfiguration", row));
@@ -410,7 +423,7 @@ public class ElementData extends AbstractFunctionEvaluator {
           "Lifetime", "MagneticType", "MeteoriteAbundance", "MolarVolume", "NeelPoint",
           "NeutronCrossSection", "NeutronMassAbsorption", "OceanAbundance", "Radioactive",
           "RefractiveIndex", "Resistivity", "SolarAbundance", "SoundSpeed", "ThermalConductivity",
-          "ThermalExpansion", "UniverseAbundance", "Valence", "VanDerWaalsRadius",
+          "ThermalExpansion", "UniverseAbundance", "VanDerWaalsRadius",
           "VaporizationHeat", "VickersHardness", "YoungModulus"));
 
   /** The words of a property name which are the name of a person and keep their capital. */

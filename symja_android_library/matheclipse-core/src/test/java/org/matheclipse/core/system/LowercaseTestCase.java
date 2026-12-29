@@ -8090,6 +8090,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
             + "ShortElectronicConfiguration),EntityProperty(Element,SpecificHeat),"
             + "EntityProperty(Element,StableIsotopes),"
             + "EntityProperty(Element,ThermalConductivity),EntityProperty(Element,"
+            + "Valence),EntityProperty(Element,"
             + "ValenceElectronCount),EntityProperty(Element,VanDerWaalsRadius),EntityProperty(Element,"
             + "VaporizationHeat),EntityProperty(Element,VickersHardness),EntityProperty(Element,"
             + "YoungModulus)}");
@@ -8294,7 +8295,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Length(EntityList(EntityClass(\"Element\", \"NobleGas\")))", //
         "6");
     check("Length(ElementData(\"Properties\"))", //
-        "43");
+        "44");
 
     // properties worked out from the table rather than stored in it
     check("ElementData(\"Carbon\", \"ProtonCount\")", //

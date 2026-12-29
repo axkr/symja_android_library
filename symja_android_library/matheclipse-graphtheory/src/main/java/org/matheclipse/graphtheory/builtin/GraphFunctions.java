@@ -2792,7 +2792,8 @@ public class GraphFunctions {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      GraphExpr<?> gex = GraphFunctions.getGraphExpr(ast.arg1());
+      // a graph or a list of edges or rules
+      GraphExpr<?> gex = GraphExpr.newInstance(ast.arg1());
       if (gex == null) {
         return F.NIL;
       }

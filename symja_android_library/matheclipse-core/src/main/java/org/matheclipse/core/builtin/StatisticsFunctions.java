@@ -6343,6 +6343,9 @@ public class StatisticsFunctions {
               IAST list2 = (IAST) ast.arg3();
               IExpr ymin = list2.arg1();
               IExpr ymax = list2.arg2();
+              if (engine.evaluate(F.Subtract(max, min)).isZero()) {
+                return rescaleEmptyRange(x, min, ymin, engine);
+              }
               // (x*(ymax - ymin))/(max - min) - (min*ymax - max*ymin)/(max - min)
               final IExpr inverseDifference = F.Power(F.Plus(max, F.Negate(min)), -1);
               return engine.evaluate(mapElements(x, min, max, ymin, ymax,
@@ -6368,16 +6371,28 @@ public class StatisticsFunctions {
 
     private static IExpr rescale(IExpr x, IExpr min, IExpr max, EvalEngine engine) {
       IExpr difference = engine.evaluate(F.Subtract(max, min));
-      IExpr inverseDifference = engine.evaluate(F.Power(difference, -1));
       if (difference.isZero()) {
-        if (max.isNumber() && min.isNumber()) {
-          return F.CComplexInfinity;
-        }
-        return S.Indeterminate;
+        return rescaleEmptyRange(x, min, F.C0, engine);
       }
+      IExpr inverseDifference = engine.evaluate(F.Power(difference, -1));
       // x/(max - min) - min/(max - min)
       return mapElements(x, min, max, F.C0, F.C1, element -> F.Plus(
           F.Times(element, inverseDifference), F.Times(F.CN1, min, inverseDifference)));
+    }
+
+    /**
+     * Rescale for the range <code>{min, min}</code>: its only point becomes the lower end
+     * <code>ymin</code> of the target range, for another number there is no value.
+     */
+    private static IExpr rescaleEmptyRange(IExpr x, IExpr min, IExpr ymin, EvalEngine engine) {
+      if (x.isList()) {
+        return ((IAST) x).map(element -> rescaleEmptyRange(element, min, ymin, engine));
+      }
+      final IExpr distance = engine.evaluate(F.Subtract(x, min));
+      if (distance.isZero()) {
+        return distance.isInexactNumber() ? engine.evalN(ymin) : ymin;
+      }
+      return distance.isNumericFunction(true) ? F.CComplexInfinity : S.Indeterminate;
     }
 
     /**

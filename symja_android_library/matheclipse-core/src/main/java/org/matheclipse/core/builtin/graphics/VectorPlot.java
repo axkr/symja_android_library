@@ -82,6 +82,9 @@ public class VectorPlot extends AbstractFunctionEvaluator {
     int[] points = vectorPoints(ast, engine);
     double[][] explicitPoints = explicitVectorPoints(ast, engine);
     double scale = DEFAULT_SCALE;
+    // in space the arrows have the same length, unless a VectorScale makes it proportional to the
+    // field's strength
+    boolean proportional = dimension == 2;
     boolean colored = true;
     boolean colorFunctionGiven = false;
     // VectorScaling -> Automatic: the arrows' lengths grow with the field's strength
@@ -104,7 +107,9 @@ public class VectorPlot extends AbstractFunctionEvaluator {
         continue;
       }
       if (key == S.VectorScale) {
-        scale = VectorPlot.vectorScale(engine.evaluate(option.second()), scale);
+        final IExpr value = engine.evaluate(option.second());
+        scale = VectorPlot.vectorScale(value, scale);
+        proportional |= !value.isAutomatic();
         continue;
       }
       if (key == S.VectorColorFunction) {
@@ -164,6 +169,7 @@ public class VectorPlot extends AbstractFunctionEvaluator {
     double[][] tails = new double[total][];
     double[][] vectors = new double[total][];
     double longest = 0.0;
+    double shortest = Double.MAX_VALUE;
     for (int k = 0; k < total; k++) {
       engine.checkTimeLimit();
       double[] point = samples[k % perField];
@@ -188,6 +194,7 @@ public class VectorPlot extends AbstractFunctionEvaluator {
       tails[k] = point;
       vectors[k] = vector;
       longest = Math.max(longest, length);
+      shortest = Math.min(shortest, length);
     }
 
     // the longest arrow spans `scale` of the smallest grid spacing, or of the smallest distance
@@ -234,12 +241,20 @@ public class VectorPlot extends AbstractFunctionEvaluator {
       }
       double[] p = tails[k];
       double[] v = vectors[k];
+      double shown = factor;
+      if (!proportional) {
+        final double length = norm(v);
+        shown = scale * spacing / length;
+        if (scaledLengths) {
+          shown *= lengthOf(longest > shortest ? (length - shortest) / (longest - shortest) : 1.0);
+        }
+      }
       // CPD-OFF the vector plots handle different option keys
       IASTAppendable from = F.ListAlloc(dimension);
       IASTAppendable to = F.ListAlloc(dimension);
       for (int d = 0; d < dimension; d++) {
-        from.append(F.num(p[d] - v[d] * factor / 2));
-        to.append(F.num(p[d] + v[d] * factor / 2));
+        from.append(F.num(p[d] - v[d] * shown / 2));
+        to.append(F.num(p[d] + v[d] * shown / 2));
         // CPD-ON
       }
       IAST arrow = arrow(from, to, dimension);
@@ -606,7 +621,7 @@ public class VectorPlot extends AbstractFunctionEvaluator {
       }
       double length = arrowLength;
       if (scaledLengths) {
-        length *= 1.0 / 3.0 + 2.0 / 3.0 * (Math.sqrt(1.0 + 80.0 * strength) - 1.0) / 8.0;
+        length *= lengthOf(strength);
       }
       double half = length / 2.0 / screen;
       double dx = sample[2] * half;
@@ -618,6 +633,14 @@ public class VectorPlot extends AbstractFunctionEvaluator {
       primitives.append(
           ownArrowheads ? F.list(arrowheads(length / 2.0 / screenWidth), drawn) : drawn);
     }
+  }
+
+  /**
+   * The length of an arrow with <code>VectorScaling -> Automatic</code> for the strength of the
+   * field scaled to <code>0..1</code>: between a third and the whole of the longest arrow.
+   */
+  private static double lengthOf(double strength) {
+    return 1.0 / 3.0 + 2.0 / 3.0 * (Math.sqrt(1.0 + 80.0 * strength) - 1.0) / 8.0;
   }
 
   /** Whether <code>value</code> lies in <code>low..high</code>, up to a rounding error. */

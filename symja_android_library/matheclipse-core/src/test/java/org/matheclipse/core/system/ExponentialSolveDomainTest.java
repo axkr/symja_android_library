@@ -40,7 +40,7 @@ public class ExponentialSolveDomainTest extends ExprEvaluatorTestCase {
     // |x| < 10 doesn't make x real: Log(3)-2*I*Pi and Log(3)+2*I*Pi are solutions too, and
     // the real member Log(3) alone would be a wrong answer
     check("Solve(E^x == 3 && Abs(x) < 10, x)", //
-        "Solve(E^x==3&&Abs(x)<10,x)");
+        "{{x->-I*2*Pi+Log(3)},{x->Log(3)},{x->I*2*Pi+Log(3)}}");
   }
 
   @Test

@@ -2220,6 +2220,11 @@ final class DSolveODE {
         }
         qIntegral = inertIntegral(engine.evaluate(integrand), xVar, lower, xVar, dummy);
       }
+      final IExpr base = pInt.isPower() && pInt.exponent().isInteger() ? pInt.base() : pInt;
+      if (base.isPlus() && base.isPolynomial(xVar)) {
+        // (x^2/2+x^3/3)/(1+x)^2+C(1)/(1+x)^2 without expanding the denominators
+        return engine.evaluate(F.Plus(F.Divide(F.Expand(qIntegral), pInt), F.Divide(C_1, pInt)));
+      }
       IExpr qInt = engine.evaluate(F.Plus(C_1, F.Expand(qIntegral)));
       return F.Expand(F.Divide(qInt, pInt)).eval(engine);
     }

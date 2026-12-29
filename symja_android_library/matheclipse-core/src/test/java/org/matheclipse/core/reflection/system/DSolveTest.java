@@ -2978,4 +2978,12 @@ public class DSolveTest extends ExprEvaluatorTestCase {
     check("DSolve({y'(t)==Exp(Sin(t))-0.25, y(0)==3}, y(t), t)", //
         "{{y(t)->3.0+0.25*Inactive(Integrate)[-1.0+4.0*E^Sin(K(1)),{K(1),0.0,t}]}}");
   }
+
+  @Test
+  public void testQuotientsOfAnIntegratingFactor() {
+    check("DSolve((2+x)*y'(x)+2*y(x)==x,y(x),x)", //
+        "{{y(x)->(x^2+x^3/3)/(2+x)^2+C(1)/(2+x)^2}}");
+    check("DSolve({(2+x)*y'(x)+2*y(x)==x,y(0)==1},y(x),x)", //
+        "{{y(x)->(12+3*x^2+x^3)/(3*(2+x)^2)}}");
+  }
 }

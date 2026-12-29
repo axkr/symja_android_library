@@ -419,6 +419,9 @@ public class Errors {
       "fracspec", "The fraction specification `1` should be a number between 0 and 1.", //
       "depthdiff", "Requested differences `1` exceeds the array depth, `2`, of the input.", //
       "deqn", "Equation or list of equations expected instead of `1` in the first argument `2`.", //
+      "degden",
+      "The function `1` has a pole of order `2` at `3` that is greater than the requested degree "
+          + "of the denominator.", //
       "degnum",
       "The function `1` has a zero of order `2` at `3` that is greater than the requested degree "
           + "of the numerator.", //
@@ -980,6 +983,7 @@ public class Errors {
       "nres", "Insufficient results generated to return the `1` term in `2`.", //
       "nresopt", "Value of option `1` -> `2` is not valid; the default value is used.", //
       "nslim", "Limit of summation `1` is not a number.", //
+      "nser", "A simple series expansion for `1` could not be found.", //
       "nsmet", "The system cannot be solved with the methods available to `1`.", //
       "mineq", "Cannot use inequalities with option setting `1`.", //
       "nspecnl",

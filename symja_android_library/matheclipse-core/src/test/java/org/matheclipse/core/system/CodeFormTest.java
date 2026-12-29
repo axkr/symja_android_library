@@ -94,4 +94,12 @@ public class CodeFormTest extends ExprEvaluatorTestCase {
     check("ToString(a^2 - b, FortranForm)", //
         "a**2 - b");
   }
+
+  @Test
+  public void testTeXFormInAHeldExpression() {
+    check("ToString(HoldForm(TeXForm(a+a)))", //
+        "a + a");
+    check("ToString(HoldForm(TeXForm(Sqrt(b))))", //
+        "\\sqrt{b}");
+  }
 }

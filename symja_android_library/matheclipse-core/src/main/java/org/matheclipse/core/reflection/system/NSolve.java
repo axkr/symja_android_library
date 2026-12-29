@@ -39,6 +39,7 @@ import org.matheclipse.core.reduce.SparseRealRoots;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
 import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.eval.util.SolveUtils;
+import org.matheclipse.core.reduce.AnalyticZeros;
 import org.matheclipse.external.apfloat.ApcomplexPolynomialRoots;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApfloatPolynomials;
@@ -113,6 +114,16 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     long precision = SolveUtils.workingPrecision(ast, solveOptions.workingPrecision(), engine);
     if (precision == SolveUtils.INVALID_PRECISION) {
       return F.NIL;
+    }
+    final IExpr region = solutionsInRegion(solveOptions,
+        ast.size() == 5 ? ast.copyUntil(4) : ast, precision, engine);
+    if (region == S.$Failed) {
+      // The system cannot be solved with the methods available to NSolve.
+      return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
+    }
+    if (region.isPresent()) {
+      // the machine number next to a solution of Gamma(z)==3 may be a pole
+      return region;
     }
     if (ast.size() < 5 && ast.argSize() >= 2 && (solveOptions.workingPrecision().isNIL()
         || solveOptions.workingPrecision().isAutomatic())
@@ -331,10 +342,7 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     if (ast.argSize() != 3 || ast.arg3() != S.Reals) {
       return F.NIL;
     }
-    final IExpr maxRootsOption = options.maxRoots();
-    final int maxRoots = maxRootsOption.isInfinity() || maxRootsOption.isAutomatic() //
-        ? Integer.MAX_VALUE
-        : maxRootsOption.toIntDefault();
+    final int maxRoots = maxRoots(options);
     if (maxRoots < 1) {
       return F.NIL;
     }
@@ -1211,6 +1219,45 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
    * the other methods.
    */
   private static final int MAX_INTERVAL_SAMPLES = INTERVAL_SAMPLES << 7;
+
+  /**
+   * All solutions of a transcendental equation in a bounded region of the complex plane, as in
+   * <code>NSolve(E^z==2*z&amp;&amp;Abs(z)&lt;9, z)</code>, see {@link AnalyticZeros}; the
+   * first ones for the option <code>MaxRoots</code>.
+   *
+   * @return {@link F#NIL} if the system isn't such an equation and {@link S#$Failed} if its
+   *         solutions can't be isolated
+   */
+  private static @AllowNIL IExpr solutionsInRegion(SolveOptions options, IAST ast,
+      long precision, EvalEngine engine) {
+    final int maxRoots = maxRoots(options);
+    final AnalyticZeros problem = maxRoots < 1 ? null : Solve.analyticProblem(ast, engine);
+    if (problem == null || problem.isReal() || problem.isPoint()) {
+      return F.NIL;
+    }
+    final IExpr x = ast.arg2().isList1() ? ast.arg2().first() : ast.arg2();
+    if (precision == SolveUtils.MACHINE_PRECISION_REQUESTED) {
+      final IAST roots = problem
+          .numericSolutions(() -> Solve.solutionsOfEquation(problem, x, engine));
+      return roots.isNIL() ? S.$Failed
+          : firstOf(roots, maxRoots).map(z -> F.list(F.Rule(x, z)));
+    }
+    final IAST roots =
+        problem.preciseSolutions(Solve.solutionsOfEquation(problem, x, engine), precision);
+    return roots.isNIL() ? S.$Failed
+        : firstOf(roots, maxRoots).map(z -> F.list(F.Rule(x, z)));
+  }
+
+  private static IAST firstOf(IAST roots, int maxRoots) {
+    return roots.argSize() > maxRoots ? roots.copyUntil(maxRoots + 1) : roots;
+  }
+
+  /** The value of the option <code>MaxRoots</code>, less than 1 for an invalid one. */
+  private static int maxRoots(SolveOptions options) {
+    final IExpr maxRoots = options.maxRoots();
+    return maxRoots.isInfinity() || maxRoots.isAutomatic() ? Integer.MAX_VALUE
+        : maxRoots.toIntDefault();
+  }
 
   /** The relative size of a function value which counts as zero at a refined root. */
   private static final double ZERO = 1.0e-12;

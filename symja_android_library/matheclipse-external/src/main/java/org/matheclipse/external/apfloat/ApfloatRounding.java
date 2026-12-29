@@ -184,4 +184,12 @@ public class ApfloatRounding
         }
         return ApfloatMath.copySign(Apfloat.ONE, x);
     }
+
+  /** <code>z</code> with 0 for a real or imaginary part of at most the size <code>noise</code>. */
+  public static Apcomplex chop(Apcomplex z, Apfloat noise) {
+    final Apfloat re = z.real();
+    final Apfloat im = z.imag();
+    return new Apcomplex(ApfloatMath.abs(re).compareTo(noise) <= 0 ? Apfloat.ZERO : re,
+        ApfloatMath.abs(im).compareTo(noise) <= 0 ? Apfloat.ZERO : im);
+  }
 }

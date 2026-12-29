@@ -50,6 +50,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.polynomials.PolynomialHomogenization;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.polynomials.PolynomialsUtils;
+import org.matheclipse.core.reduce.AnalyticZeros;
 import org.matheclipse.core.reduce.BivariateReduce;
 import org.matheclipse.core.reduce.CylindricalAlgebraicDecomposition;
 import org.matheclipse.core.reduce.FactoredEquationBox;
@@ -5878,6 +5879,9 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
             && !isSolvedFor(result, ast.arg2().makeList())))) {
       result = reduceRationalized(ast, argSize, options, engine).orElse(result);
     }
+    if (tidy) {
+      result = analyticZeros(ast, argSize, result, engine);
+    }
     if (result.isNIL() && argSize >= 3 && ast.arg3() == S.Reals) {
       result = isolateLastVariable(ast, engine);
     }
@@ -5891,6 +5895,50 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
           engine);
     }
     return result;
+  }
+
+  /** The time for the solutions of a transcendental equation without the conditions on them. */
+  private static final long MAX_FAMILY_MILLIS = 3000L;
+
+  /**
+   * All solutions of a transcendental equation in a bounded region or in a bounded interval, see
+   * {@link AnalyticZeros}. In an interval only, if the <code>result</code> of the other methods
+   * isn't solved for the variable or has a parameter <code>C(1)</code>; in a region of the complex
+   * plane they may miss solutions.
+   *
+   * @return <code>result</code> if the statement isn't such an equation
+   */
+  private @AllowNIL IExpr analyticZeros(IAST ast, int argSize, IExpr result, EvalEngine engine) {
+    if (ast.argSize() < 2 || argSize > 3) {
+      return result;
+    }
+    final boolean real = argSize == 3 && ast.arg3() == S.Reals;
+    if (argSize == 3 && !real && ast.arg3() != S.Complexes) {
+      return result;
+    }
+    final IExpr x = ast.arg2().isList1() ? ast.arg2().first() : ast.arg2();
+    final AnalyticZeros problem = AnalyticZeros.of(ast.arg1(), x, real, engine);
+    if (problem == null || problem.isReal() && result.isPresent() && result.isFree(S.C, true)
+        && result.isFree(S.Reduce, true) && isSolvedFor(result, F.list(x))) {
+      return result;
+    }
+    final IASTAppendable values = F.ListAlloc();
+    final IExpr families = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Reduce(problem.equation(), x)),
+        MachineProfile.millis(MAX_FAMILY_MILLIS));
+    for (IExpr solved : new IExpr[] {families, result}) {
+      if (solved.isPresent()) {
+        solved.has(e -> {
+          if (e.isAST(S.Equal, 3) && e.first().equals(x) && e.second().isFree(x, true)) {
+            values.append(e.second());
+          }
+          return false;
+        }, true);
+      }
+    }
+    final IAST solutions = problem.exactSolutions(values);
+    return solutions.isNIL() ? result
+        : solutions.map(value -> F.Equal(x, value)).apply(S.Or).oneIdentity(S.False);
   }
 
   /**

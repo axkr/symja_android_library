@@ -4,6 +4,7 @@ import org.hipparchus.complex.Complex;
 import org.hipparchus.transform.DftNormalization;
 import org.hipparchus.transform.FastFourierTransformer;
 import org.hipparchus.transform.TransformType;
+import org.hipparchus.util.FastMath;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -52,6 +53,12 @@ public abstract class AbstractFourier extends AbstractFunctionOptionEvaluator {
   public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
     IExpr arg1 = ast.arg1();
+    if (argSize == 1 || ast.argSize() == 1) {
+      final IExpr precise = ArbitraryFourier.transform(arg1, options[0], direction(), engine);
+      if (precise.isPresent()) {
+        return precise;
+      }
+    }
     // Force numeric evaluation of the input list
     IExpr listExpr = engine.evalN(arg1);
     if (listExpr.isSparseArray()) {
@@ -369,10 +376,14 @@ public abstract class AbstractFourier extends AbstractFunctionOptionEvaluator {
     } else if (n < DIRECT_DFT_LIMIT) {
       // a short list: the direct sum
       output = new Complex[n];
-      double constant = sign * 2.0 * Math.PI / n;
-      for (int s = 0; s < n; s++) {
-        double[] term = dftTerm(input, constant * s, targetScale);
-        output[s] = new Complex(term[0], term[1]);
+      if (sign == Math.rint(sign)) {
+        directSum(input, output, Math.floorMod((long) sign, (long) n), targetScale);
+      } else {
+        double constant = sign * 2.0 * Math.PI / n;
+        for (int s = 0; s < n; s++) {
+          double[] term = dftTerm(input, constant * s, targetScale);
+          output[s] = new Complex(term[0], term[1]);
+        }
       }
     } else {
       // any other length or frequency factor b: Bluestein's chirp transform in O(n log n)
@@ -388,7 +399,85 @@ public abstract class AbstractFourier extends AbstractFunctionOptionEvaluator {
         output[s] = new Complex(targetScale * re[s], targetScale * im[s]);
       }
     }
+    if (sign == Math.rint(sign) && isReal(input)) {
+      // the transform of real numbers is conjugate symmetric, also in its last digits
+      for (int s = 0; 2 * s <= n; s++) {
+        final int mirrored = s == 0 ? 0 : n - s;
+        output[mirrored] = s == mirrored ? new Complex(output[s].getReal(), 0.0)
+            : output[s].conjugate();
+      }
+    }
     return Convert.toVector(output);
+  }
+
+  private static boolean isReal(Complex[] input) {
+    for (Complex z : input) {
+      if (z.getImaginary() != 0.0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * <code>output[s] = scale*Sum(input[r]*Exp(2*Pi*I*b*r*s/n), {r, 0, n-1})</code> with the roots of
+   * unity of reduced angles.
+   *
+   * @param b the frequency factor modulo <code>n</code>
+   */
+  private static void directSum(Complex[] input, Complex[] output, long b, double scale) {
+    final int n = input.length;
+    final double[] cos = new double[n];
+    final double[] sin = new double[n];
+    for (int k = 0; k < n; k++) {
+      final int j = Math.min(k, n - k);
+      final SinCos value = rootOfUnity(j, n);
+      cos[k] = value.cos();
+      sin[k] = k == j ? value.sin() : -value.sin();
+    }
+    for (int s = 0; s < n; s++) {
+      double re = 0.0;
+      double im = 0.0;
+      for (int r = 0; r < n; r++) {
+        final int k = (int) (b * r % n * s % n);
+        final double uRe = input[r].getReal();
+        final double uIm = input[r].getImaginary();
+        re += uRe * cos[k] - uIm * sin[k];
+        im += uRe * sin[k] + uIm * cos[k];
+      }
+      output[s] = new Complex(scale * re, scale * im);
+    }
+  }
+
+  /** The angle <code>2*Pi*j/n</code> for <code>0&lt;=2*j&lt;=n</code>, folded to an eighth. */
+  private static SinCos rootOfUnity(int j, int n) {
+    if (4 * j > n) {
+      // the reflection at Pi/2
+      final double angle = Math.PI * (n - 2.0 * j) / n;
+      return folded(angle, 8 * j < 3 * n ? Math.PI * (4.0 * j - n) / (2.0 * n) : Double.NaN, true);
+    }
+    final double angle = 2.0 * Math.PI * j / n;
+    return folded(angle, 8 * j > n ? Math.PI * (n - 4.0 * j) / (2.0 * n) : Double.NaN, false);
+  }
+
+  /**
+   * @param complement the difference of the angle to <code>Pi/2</code>, if it is smaller than the
+   *        angle
+   */
+  private static SinCos folded(double angle, double complement, boolean reflected) {
+    final double cos;
+    final double sin;
+    if (Double.isNaN(complement)) {
+      cos = FastMath.cos(angle);
+      sin = FastMath.sin(angle);
+    } else {
+      cos = FastMath.sin(complement);
+      sin = FastMath.cos(complement);
+    }
+    return new SinCos(reflected ? -cos : cos, sin);
+  }
+
+  private record SinCos(double cos, double sin) {
   }
 
   /**

@@ -73,6 +73,7 @@ import org.matheclipse.core.optimization.OptimizationMethod;
 import org.matheclipse.core.polynomials.PolynomialHomogenization;
 import org.matheclipse.core.polynomials.PolynomialsUtils;
 import org.matheclipse.core.polynomials.QuarticSolver;
+import org.matheclipse.core.reduce.AnalyticZeros;
 import org.matheclipse.core.reduce.Emitter;
 import org.matheclipse.core.reduce.IntegerDomain;
 import org.matheclipse.core.reduce.IntegerReduceEngine;
@@ -9214,7 +9215,23 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return plainCall;
     }
     IAST call = argSize > 0 && argSize < ast.argSize() ? ast.copyUntil(argSize + 1) : ast;
-    IExpr solutions = solve(ast, argSize, options, engine, originalAST);
+    final AnalyticZeros analytic =
+        isEveryRootWanted(solveOptions) ? analyticProblem(call, engine) : null;
+    IExpr solutions = F.NIL;
+    if (analytic != null) {
+      if (analytic.isReal()) {
+        final IAST system = ast;
+        solutions = engine.withQuietMode(
+            () -> solve(system, argSize, options, engine, originalAST));
+      }
+      if (!solutions.isListOfLists() && !solutions.isEmptyList()) {
+        solutions = analyticZeros(analytic, call.arg2(), engine);
+      }
+      if (solutions.isPresent()) {
+        return solutions;
+      }
+    }
+    solutions = solve(ast, argSize, options, engine, originalAST);
     if (solutions.isNIL() && call.argSize() == 3 && call.arg3() == S.Reals
         && isEveryRootWanted(solveOptions) && isQuantifiedSystem(call.arg1())
         && call.arg1().isFree(x -> x.isInexactNumber(), true)) {
@@ -9229,6 +9246,57 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       solutions = sortNumericPoints(solutions);
     }
     return withRootMultiplicities(call, solutions, solveOptions, engine);
+  }
+
+  /** The variable of a call for a single one, or {@link F#NIL}. */
+  private static @AllowNIL IExpr singleVariable(IExpr variables) {
+    final IExpr x = variables.isList1() ? variables.first() : variables;
+    return x.isVariable() ? x : F.NIL;
+  }
+
+  /**
+   * The transcendental equation in a bounded region or interval which the <code>call</code> asks
+   * to solve, or <code>null</code> for another system.
+   */
+  static AnalyticZeros analyticProblem(IAST call, EvalEngine engine) {
+    if (call.argSize() < 2 || call.argSize() > 3 || call.argSize() == 3
+        && call.arg3() != S.Reals && call.arg3() != S.Complexes) {
+      return null;
+    }
+    final IExpr x = singleVariable(call.arg2());
+    return x.isNIL() ? null
+        : AnalyticZeros.of(call.arg1(), x, call.argSize() == 3 && call.arg3() == S.Reals, engine);
+  }
+
+  /** The time for the solutions of a transcendental equation without the conditions on them. */
+  private static final long MAX_FAMILY_MILLIS = 3000L;
+
+  /** All solutions of the <code>problem</code>, or {@link F#NIL}. */
+  private static @AllowNIL IExpr analyticZeros(AnalyticZeros problem, IExpr variables,
+      EvalEngine engine) {
+    final IExpr x = singleVariable(variables);
+    final IAST solutions = problem.exactSolutions(solutionsOfEquation(problem, x, engine));
+    return solutions.isNIL() ? F.NIL : solutions.map(value -> F.list(F.Rule(x, value)));
+  }
+
+  /**
+   * The solutions of the equation of the <code>problem</code> without the conditions on them, which
+   * may depend on <code>C(1)</code>; an empty list if they aren't known.
+   */
+  static IAST solutionsOfEquation(AnalyticZeros problem, IExpr x, EvalEngine engine) {
+    final IASTAppendable values = F.ListAlloc();
+    final IExpr families = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Solve(problem.equation(), x)),
+        MachineProfile.millis(MAX_FAMILY_MILLIS));
+    if (families.isListOfLists()) {
+      for (IExpr solution : (IAST) families) {
+        if (solution.isList1() && solution.first().isRuleAST()) {
+          final IExpr value = solution.first().second();
+          values.append(value.isConditionalExpression() ? value.first() : value);
+        }
+      }
+    }
+    return values;
   }
 
   /**
