@@ -95,6 +95,9 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
   /** Called once per step, to stop an integration which has run out of time. */
   private final Runnable fCheck;
 
+  /** The values at earlier times which a step longer than their delay reads, or null. */
+  private final DelayHistory fHistory;
+
   /**
    * @param minStep the smallest step before the integration gives up
    * @param maxStep the largest step
@@ -103,12 +106,15 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
    * @param jacobian the partial derivatives of the right hand side, or <code>null</code> to
    *        approximate them by finite differences
    * @param check called once per step; may throw to stop the integration
+   * @param history the values at earlier times which a step longer than their delay reads, or
+   *        <code>null</code>
    */
   RosenbrockIntegrator(double minStep, double maxStep, double absoluteTolerance,
-      double relativeTolerance, Jacobian jacobian, Runnable check) {
+      double relativeTolerance, Jacobian jacobian, Runnable check, DelayHistory history) {
     super("Rosenbrock", minStep, maxStep, absoluteTolerance, relativeTolerance);
     this.fJacobian = jacobian;
     this.fCheck = check;
+    this.fHistory = history;
   }
 
   @Override
@@ -277,6 +283,19 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
               : MIN_REDUCTION;
           rejected = true;
           hNew = getStepSizeHelper().filterStep(h * factor, forward, false);
+        } else if (fHistory != null) {
+          final ODEStateAndDerivative end = mapper.mapStateAndDerivative(t + h, yNew,
+              computeDerivatives(t + h, yNew));
+          final DelayHistory.Reading reading = fHistory.tryStep(new StepInterpolator(forward, start,
+              end, start, end, mapper, y, yNew, w2.clone(), w3.clone()));
+          if (reading != DelayHistory.Reading.SETTLED) {
+            error = Double.POSITIVE_INFINITY;
+          }
+          rejected |= fHistory.isSlow();
+          if (reading == DelayHistory.Reading.FAILED) {
+            rejected = true;
+            hNew = getStepSizeHelper().filterStep(h * MIN_REDUCTION, forward, false);
+          }
         }
       }
 

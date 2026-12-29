@@ -8,6 +8,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.DelayedValueExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 
@@ -31,6 +32,9 @@ public final class MachineExpression {
   private interface Node {
     double value(double[] x);
   }
+
+  /** Numbers whose relative difference isn't greater than this are equal. */
+  private static final double EQUAL = 0x1p-46;
 
   private final Node fRoot;
 
@@ -121,6 +125,10 @@ public final class MachineExpression {
       if (args[i - 1] == null) {
         return null;
       }
+    }
+    if (expr.head() instanceof DelayedValueExpr delayed && args.length == 1) {
+      final Node time = args[0];
+      return x -> delayed.machineValue(time.value(x));
     }
     switch (expr.headID()) {
       case ID.Plus:
@@ -229,7 +237,8 @@ public final class MachineExpression {
     final IAST ast = (IAST) expr;
     final int id = expr.headID();
     final boolean isLogical = id == ID.And || id == ID.Or || id == ID.Not;
-    if (!isLogical && id != ID.Less && id != ID.LessEqual && id != ID.Greater
+    final boolean isEquation = (id == ID.Equal || id == ID.Unequal) && ast.argSize() == 2;
+    if (!isLogical && !isEquation && id != ID.Less && id != ID.LessEqual && id != ID.Greater
         && id != ID.GreaterEqual) {
       return null;
     }
@@ -259,6 +268,18 @@ public final class MachineExpression {
           }
         }
         return result;
+      };
+    }
+    if (isEquation) {
+      final double equal = id == ID.Equal ? 1.0 : 0.0;
+      return x -> {
+        final double left = args[0].value(x);
+        final double right = args[1].value(x);
+        if (Double.isNaN(left) || Double.isNaN(right)) {
+          return Double.NaN;
+        }
+        return Math.abs(left - right) <= EQUAL * Math.max(Math.abs(left), Math.abs(right)) ? equal
+            : 1.0 - equal;
       };
     }
     final boolean isLess = id == ID.Less || id == ID.LessEqual;
@@ -358,6 +379,24 @@ public final class MachineExpression {
         return x -> Math.atan(a.value(x));
       case ID.Abs:
         return x -> Math.abs(a.value(x));
+      case ID.Sign:
+        return x -> Math.signum(a.value(x));
+      case ID.UnitStep:
+        return x -> {
+          final double value = a.value(x);
+          return Double.isNaN(value) ? value : value >= 0.0 ? 1.0 : 0.0;
+        };
+      case ID.Floor:
+        return x -> Math.floor(a.value(x));
+      case ID.Ceiling:
+        return x -> Math.ceil(a.value(x));
+      case ID.Round:
+        return x -> Math.rint(a.value(x));
+      case ID.IntegerPart:
+        return x -> {
+          final double value = a.value(x);
+          return value < 0.0 ? Math.ceil(value) : Math.floor(value);
+        };
       default:
         return null;
     }
@@ -375,6 +414,12 @@ public final class MachineExpression {
       case ID.Log:
         // Log(b, z)
         return x -> Math.log(b.value(x)) / Math.log(a.value(x));
+      case ID.Mod:
+        return x -> {
+          final double m = a.value(x);
+          final double n = b.value(x);
+          return m - n * Math.floor(m / n);
+        };
       default:
         return null;
     }

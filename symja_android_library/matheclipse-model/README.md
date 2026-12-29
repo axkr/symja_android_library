@@ -101,7 +101,7 @@ use the constants of the packages around it, or of another package by its name. 
 of a package is a model of its own; if one is changed, only its definition is written again in the source code of
 the package.
 
-Source code with `external` functions, `stream` or `expandable` connectors or `operator` records is
+Source code with `external` functions, `stream` connectors or `operator` records is
 loaded and written unchanged, but its contents aren't available as properties, and it can't be simulated. The
 models of a package with such an element are still read. A model can't get another name if a class that uses it
 has such an element.
@@ -131,18 +131,27 @@ Models of Symja, and `.mo` files which are read completely. The components are l
 
 They have no heat ports, supports and kinds of initialization (`initType`); the ones of the imported library do.
 
-About a third of the 295 examples of the version 4.2 in `Blocks`, `StateGraph`, `Thermal`, `Mechanics.Rotational`,
-`Mechanics.Translational`, `Magnetic.FluxTubes` and `Electrical` can be simulated. Of 99 which were compared with
-OpenModelica 85 have the same results. Not possible, or not reliable, are:
+177 of the 295 examples of the version 4.2 in `Blocks`, `StateGraph`, `Thermal`, `Mechanics.Rotational`,
+`Mechanics.Translational`, `Magnetic.FluxTubes` and `Electrical` can be simulated within 12 seconds each, with ideal diodes and
+thyristors, friction which sticks, `delay` and expandable connectors. Of 113 which were compared with OpenModelica
+99 have the same results. Not possible are:
 
-- circuits with ideal diodes, thyristors and switches: the algebraic variables aren't solved for anew when such an element
-  switches, so there may be no solution, or a wrong one (`ThyristorCenterTap2Pulse_R`)
-- friction with sticking, as in `Clutch` and `Brake`
-- `Complex` numbers, expandable connectors, `Connections.root` and similar functions, media and fluids
-- `delay`, random numbers, strings as variables, `external` functions other than the ones for tables
+- `Complex` numbers, `stream` connectors, `Connections.root` and similar functions, media and fluids
+- random numbers, strings as variables, `external` functions other than the ones for tables
 
 Things to know:
 
+- If two bodies which are connected stick at the same time, the equations don't determine how they share the
+  force. The values are then other ones than in other tools; the motion is the same.
+- `delay(x, d)` is the value at the start as long as the time `d` isn't over. `d` may depend on the time and on
+  variables; the simulation stops where it becomes negative. A delay of `0` is the value itself.
+  `x` may be a truth value.
+  `SystemModelLinearize` and `FindSystemModelEquilibrium` give a message for a model with a delay.
+- An element of an expandable connector exists if it is connected or used in an equation. An element which
+  isn't declared gets the type of the variable or connector to which it is connected. A `flow` variable can't be
+  such an element. An array `s[:]` in an expandable connector has the elements which are connected.
+- Two flows with `semiLinear` which meet in one place don't determine the temperature there while nothing flows. It is then
+  the one upstream, as for a flow in the positive direction. If three or more flows meet, the value at the flow zero has no meaning.
 - The size of an array, the range of a loop, the condition of a component and the one of an `if` equation whose
   branches have different numbers of equations are calculated before the simulation. The equations are made for
   the values of the parameters in them, also of the ones in `"ParameterValues"`. They are the same for all

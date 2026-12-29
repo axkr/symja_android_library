@@ -1714,6 +1714,10 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
         if (evaled) {
           return ((SampledFunctionExpr) head).valueAt(value);
         }
+      } else if (head instanceof DelayedValueExpr delayed) {
+        if (evaled) {
+          return F.num(delayed.machineValue(value));
+        }
       } else if (head instanceof HermiteFunctionExpr) {
         if (evaled) {
           InterpolatingFunctionExpr<IAST> function = (InterpolatingFunctionExpr<IAST>) head;

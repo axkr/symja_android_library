@@ -106,6 +106,9 @@ final class FlatModel {
   /** The head of the condition <code>sample(start, interval)</code>. */
   static final ISymbol SAMPLE = F.Dummy("sample");
 
+  /** The head of the value <code>delay(expression, time)</code> of an expression some time ago. */
+  static final ISymbol DELAY = F.Dummy("delay");
+
   /** A variable, or an element of an array of variables. */
   static final class Variable {
     final String name;
@@ -291,6 +294,34 @@ final class FlatModel {
   /** The names of the variables of each connector, without the name of the connector. */
   private final Map<String, List<String>> connectors = new LinkedHashMap<>();
 
+  /** What a connector was made of, for an element of an expandable connector which is like it. */
+  private record Socket(Type type, Map<String, IExpr> values, int depth) {
+  }
+
+  private final Map<String, Socket> sockets = new HashMap<>();
+
+  /** The full names of the expandable connectors. */
+  private final Set<String> buses = new LinkedHashSet<>();
+
+  /** Whether the elements of an expandable connector are declared. */
+  private boolean isInBus = false;
+
+  /** The sizes of the arrays which connections add to expandable connectors. */
+  private final Map<String, int[]> grown = new LinkedHashMap<>();
+
+  /** The arrays of connectors in expandable connectors whose size the connections give. */
+  private final Map<String, Socket> openConnectors = new HashMap<>();
+
+  /** Two connected expandable connectors. */
+  private record Join(String first, String second, boolean isFirstInside, boolean isSecondInside,
+      String prefix) {
+  }
+
+  private final List<Join> joins = new ArrayList<>();
+
+  /** The connections of two elements which no expandable connector declares. */
+  private List<Runnable> open = new ArrayList<>();
+
   /**
    * The next element in a set of connected flow variables. A variable is another element inside of
    * the component with this connector, where its name has {@link #INSIDE} at the end, than outside.
@@ -328,11 +359,16 @@ final class FlatModel {
     this.varied = varied;
     this.engine = engine;
     add(new Type(model, Map.of(), null, null), "", new HashMap<>(), 0);
-    connecting.forEach(Runnable::run);
+    // an element which a connection adds to an expandable connector has steps of its own
+    for (int i = 0; i < connecting.size(); i++) {
+      connecting.get(i).run();
+    }
+    expand();
     isConnected = true;
     equating.forEach(Runnable::run);
     // reading a value may find another array of a constant
     parameters.values().forEach(Parameter::value);
+    removeUnusedElements();
     balanceFlows();
     determined.forEach(input -> variables.get(input).isInput = false);
     determineInputs();
@@ -461,7 +497,7 @@ final class FlatModel {
         if (x.isAST(PRE, 2)) {
           used(x.first()).forEach(y -> last.add(root.apply(y)));
         }
-        return F.NIL;
+        return x.isAST(DELAY) ? x : F.NIL;
       });
     });
     determined.entrySet().removeIf(entry -> {
@@ -479,15 +515,18 @@ final class FlatModel {
     return determined;
   }
 
-  /** The variables <code>x(t)</code> in an expression which aren't in <code>pre(...)</code>. */
+  /**
+   * The variables <code>x(t)</code> in an expression, without the ones in <code>pre(...)</code> and
+   * <code>delay(...)</code>, which mean an earlier value.
+   */
   private Set<IExpr> used(IExpr expr) {
     Set<IExpr> used = new LinkedHashSet<>();
     F.subst(expr, x -> {
       if (byValue.containsKey(x)) {
         used.add(x);
       }
-      // the inside of pre isn't looked at
-      return x.isAST(PRE, 2) ? x : F.NIL;
+      // the inside of these isn't looked at
+      return x.isAST(PRE, 2) || x.isAST(DELAY) ? x : F.NIL;
     });
     return used;
   }
@@ -1482,7 +1521,15 @@ final class FlatModel {
       declare(fullName, variable.type(), isInput, variable.isOutput());
     } else {
       int[] dimensions = ModelicaParser.parseSize(variable.size(), time, scope);
+      if (isInBus && Arrays.stream(dimensions).anyMatch(dimension -> dimension < 0)) {
+        // the connections give the size
+        return;
+      }
       declareArray(fullName, dimensions, variable.type(), isInput, variable.isOutput());
+    }
+    if (isInBus && variable.isFlow()) {
+      throw unsupported("a flow variable can't be an element of an expandable connector: "
+          + fullName);
     }
     elements(fullName).forEach(element -> {
       element.isFlow = variable.isFlow();
@@ -1575,6 +1622,12 @@ final class FlatModel {
     values.replaceAll((key, x) -> isAttribute(key) ? x : ifKnown(x));
     value = ifKnown(value);
     int[] dimensions = componentSize(component, fullName, values, value, scope);
+    if (dimensions == null) {
+      components.remove(fullName);
+      openConnectors.put(fullName,
+          new Socket(typeWithValues.with(type, Map.of()), Map.copyOf(values), depth));
+      return;
+    }
     arrays.put(fullName, dimensions);
     for (String element : names(fullName, dimensions)) {
       List<IExpr> subscripts = new ArrayList<>();
@@ -1597,7 +1650,11 @@ final class FlatModel {
     }
   }
 
-  /** The size of an array of components, which its values have to have, too. */
+  /**
+   * The size of an array of components, which its values have to have, too.
+   *
+   * @return <code>null</code> if the connections of an expandable connector give the size
+   */
   private int[] componentSize(Declaration component, String fullName, Map<String, IExpr> values,
       IExpr value, Scope scope) {
     Map<String, IExpr> lists = new LinkedHashMap<>();
@@ -1613,6 +1670,9 @@ final class FlatModel {
         if (dimensions[i] < 0 && i < actual.length) {
           dimensions[i] = actual[i];
         }
+      }
+      if (isInBus && dimensions[i] < 0) {
+        return null;
       }
       checkKnown(dimensions[i], fullName);
     }
@@ -1678,11 +1738,22 @@ final class FlatModel {
       }
     }
     boolean isConnector = type.specialization().equals("connector");
+    boolean isBus = isConnector
+        && registry.withBases(type).stream().anyMatch(base -> base.prefixes().contains("expandable"));
+    if (isConnector) {
+      sockets.put(fullName, new Socket(found, Map.copyOf(values), depth));
+    }
+    if (isBus) {
+      buses.add(fullName);
+    }
     String prefix = fullName + ".";
     Set<String> others = isConnector ? Set.copyOf(variables.keySet()) : Set.of();
     Map<String, String> outer = inner;
+    boolean isOuterBus = isInBus;
     inner = new HashMap<>(outer);
+    isInBus = isBus;
     add(found, prefix, values, depth + 1);
+    isInBus = isOuterBus;
     inner = outer;
     if (isConnector) {
       List<String> names = variables.keySet().stream().filter(name -> !others.contains(name))
@@ -2082,6 +2153,24 @@ final class FlatModel {
         return;
       }
     }
+    addDeclaredElements(from, prefix);
+    addDeclaredElements(to, prefix);
+    boolean isFirstNew = isUndeclared(from, prefix);
+    boolean isSecondNew = isUndeclared(to, prefix);
+    if (isFirstNew && isSecondNew) {
+      open.add(() -> connect(from, to, connection, prefix));
+      return;
+    }
+    if (isFirstNew) {
+      addElement(canonical(prefix + from), to, prefix);
+      connect(added(from, to), to, connection, prefix);
+      return;
+    }
+    if (isSecondNew) {
+      addElement(canonical(prefix + to), from, prefix);
+      connect(from, added(to, from), connection, prefix);
+      return;
+    }
     if (from.isList() != to.isList() || from.isList() && from.argSize() != to.argSize()) {
       throw unsupported("the connected signals have different sizes: " + prefix
           + connection.from() + " and " + prefix + connection.to());
@@ -2100,8 +2189,30 @@ final class FlatModel {
     cardinalities.merge(canonical(prefix + to), 1, Integer::sum);
     boolean isFirstInside = isInside(from, prefix);
     boolean isSecondInside = isInside(to, prefix);
-    String first = canonical(prefix + from);
-    String second = canonical(prefix + to);
+    join(new Join(canonical(prefix + from), canonical(prefix + to), isFirstInside,
+        isSecondInside, prefix));
+  }
+
+  private void join(Join join) {
+    String first = join.first;
+    String second = join.second;
+    String prefix = join.prefix;
+    if (buses.contains(first) || buses.contains(second)) {
+      if (!buses.contains(first) || !buses.contains(second)) {
+        throw unsupported("only one of the connectors is an expandable one: " + first + " and "
+            + second);
+      }
+      if (first.equals(second)) {
+        return;
+      }
+      if (isPartOf(first, second) || isPartOf(second, first)) {
+        // each of them would get the elements of the other one for ever
+        throw unsupported("an expandable connector is connected to an element of its own: " + first
+            + " and " + second);
+      }
+      joins.add(join);
+      return;
+    }
     List<String> names = connectors.get(first);
     List<String> others = connectors.get(second);
     if (names == null && others == null) {
@@ -2119,8 +2230,8 @@ final class FlatModel {
         throw unsupported("only one of the connected variables is a flow: " + a + " and " + b);
       }
       if (variables.get(a).isFlow) {
-        String x = lastFlow(a + (isFirstInside ? INSIDE : ""));
-        String y = lastFlow(b + (isSecondInside ? INSIDE : ""));
+        String x = lastFlow(a + (join.isFirstInside ? INSIDE : ""));
+        String y = lastFlow(b + (join.isSecondInside ? INSIDE : ""));
         if (!x.equals(y)) {
           flows.put(x, y);
         }
@@ -2128,6 +2239,260 @@ final class FlatModel {
         connectSignals(a, b, prefix);
       }
     }
+  }
+
+  /** Whether a name means an element which an expandable connector doesn't declare. */
+  private boolean isUndeclared(IExpr element, String prefix) {
+    if (buses.isEmpty() || !element.isString()) {
+      return false;
+    }
+    String fullName = canonical(prefix + element);
+    int dot = fullName.lastIndexOf('.');
+    return dot > 0 && buses.contains(fullName.substring(0, dot)) && !exists(fullName);
+  }
+
+  private boolean exists(String fullName) {
+    return variables.containsKey(fullName) || connectors.containsKey(fullName)
+        || arrays.containsKey(fullName) || parameters.containsKey(fullName);
+  }
+
+  /** The names of an element of an expandable connector which is like the other side. */
+  private static IExpr added(IExpr element, IExpr other) {
+    if (!other.isList()) {
+      return element;
+    }
+    int[] dimensions = ModelicaArrays.dimensions(other);
+    return ModelicaArrays.elementNames(element,
+        Arrays.stream(dimensions).<IExpr>mapToObj(ModelicaArrays::numbers).toList(), dimensions);
+  }
+
+  /**
+   * Add an element to an expandable connector.
+   *
+   * @param other the name of the variable or connector to which it is connected, or an array of them
+   */
+  private void addElement(String fullName, IExpr other, String prefix) {
+    if (other.isList()) {
+      int[] dimensions = ModelicaArrays.dimensions(other);
+      String first = ModelicaArrays.first(other);
+      if (first == null) {
+        throw unsupported("the size of the array " + fullName + " isn't known");
+      }
+      components.add(fullName);
+      arrays.put(fullName, dimensions);
+      for (String element : names(fullName, dimensions)) {
+        addElement(element, canonical(prefix + first));
+      }
+      return;
+    }
+    if (fullName.endsWith("]")) {
+      grow(fullName);
+    }
+    addElement(fullName, canonical(prefix + other));
+  }
+
+  private void addElement(String fullName, String like) {
+    engine.checkTimeLimit();
+    Variable variable = variables.get(like);
+    if (variable != null) {
+      if (variable.isFlow) {
+        throw unsupported("a flow variable can't be an element of an expandable connector: "
+            + fullName);
+      }
+      components.add(fullName);
+      declare(fullName, variable.type, false, false);
+      return;
+    }
+    Socket socket = sockets.get(like);
+    if (socket == null) {
+      throw unsupported("not a connector: " + like);
+    }
+    addElement(fullName, socket);
+  }
+
+  private void addElement(String fullName, Socket socket) {
+    components.add(fullName);
+    // an element of an element is deeper than the connector which it is like
+    int depth = (int) fullName.chars().filter(c -> c == '.').count();
+    instance(socket.type, fullName, new HashMap<>(socket.values), null,
+        Math.max(depth, socket.depth));
+  }
+
+  /**
+   * Add the elements <code>b.s[2]</code> in a name like <code>b.s[2].x</code>, where the expandable
+   * connector <code>b</code> declares an array of connectors <code>s[:]</code>.
+   */
+  private void addDeclaredElements(IExpr name, String prefix) {
+    if (openConnectors.isEmpty()) {
+      return;
+    }
+    if (name.isList()) {
+      ((IAST) name).forEach(element -> addDeclaredElements(element, prefix));
+      return;
+    }
+    String fullName = canonical(prefix + name);
+    for (int end = fullName.indexOf(']'); end >= 0; end = fullName.indexOf(']', end + 1)) {
+      String element = fullName.substring(0, end + 1);
+      Socket socket = openConnectors.get(element.substring(0, element.lastIndexOf('[')));
+      if (socket != null && !connectors.containsKey(element)) {
+        grow(element);
+        addElement(element, socket);
+      }
+    }
+  }
+
+  /** An array in an expandable connector has at least the elements which are connected. */
+  private void grow(String element) {
+    int bracket = element.lastIndexOf('[');
+    int[] subscripts = Arrays.stream(element.substring(bracket + 1, element.length() - 1)
+        .split(",")).mapToInt(Integer::parseInt).toArray();
+    String array = element.substring(0, bracket);
+    int[] size = grown.merge(array, subscripts, (a, b) -> {
+      if (a.length != b.length) {
+        throw unsupported("different numbers of subscripts of " + array);
+      }
+      int[] result = new int[a.length];
+      Arrays.setAll(result, i -> Math.max(a[i], b[i]));
+      return result;
+    });
+    if (Arrays.stream(size).anyMatch(n -> n < 1)) {
+      throw unsupported("not an element of an array: " + element);
+    }
+  }
+
+  /**
+   * Give connected expandable connectors the elements of each other, and connect the elements with
+   * the same name.
+   */
+  private void expand() {
+    if (buses.isEmpty()) {
+      return;
+    }
+    boolean isChanged = true;
+    while (isChanged) {
+      List<Runnable> waiting = open;
+      open = new ArrayList<>();
+      waiting.forEach(Runnable::run);
+      isChanged = open.size() < waiting.size();
+      for (int i = 0; i < joins.size(); i++) {
+        isChanged |= share(joins.get(i));
+      }
+    }
+    if (!open.isEmpty()) {
+      throw unsupported("a connection of " + name
+          + " has two elements of expandable connectors which nothing declares");
+    }
+    grown.forEach((array, size) -> {
+      components.add(array);
+      arrays.putIfAbsent(array, size);
+    });
+  }
+
+  /** The names of the elements of an expandable connector, with the subscripts of arrays. */
+  private Set<String> elementsOf(String bus) {
+    Set<String> result = new LinkedHashSet<>();
+    for (Set<String> names : List.of(variables.keySet(), connectors.keySet())) {
+      for (String fullName : names) {
+        if (fullName.startsWith(bus + ".") && fullName.indexOf('.', bus.length() + 1) < 0) {
+          result.add(fullName.substring(bus.length() + 1));
+        }
+      }
+    }
+    return result;
+  }
+
+  /** The elements of connected expandable connectors which are connected already. */
+  private final Set<String> shared = new HashSet<>();
+
+  /**
+   * Connect the elements of two expandable connectors.
+   *
+   * @return whether there was another one
+   */
+  private boolean share(Join join) {
+    engine.checkTimeLimit();
+    Set<String> elements = elementsOf(join.first);
+    elements.addAll(elementsOf(join.second));
+    boolean isChanged = false;
+    for (String element : elements) {
+      String a = join.first + "." + element;
+      String b = join.second + "." + element;
+      if (!shared.add(a + " " + b)) {
+        continue;
+      }
+      isChanged = true;
+      for (String[] sides : new String[][] {{a, b}, {b, a}}) {
+        if (!variables.containsKey(sides[0]) && !connectors.containsKey(sides[0])) {
+          if (parameters.containsKey(sides[0])) {
+            throw unsupported("not a connector: " + sides[0]);
+          }
+          addElement(sides[0], F.stringx(sides[1]), "");
+        }
+      }
+      join(new Join(a, b, join.isFirstInside, join.isSecondInside, join.prefix));
+    }
+    return isChanged;
+  }
+
+  /**
+   * An element of an expandable connector which is only declared doesn't exist. It is neither used in
+   * an equation nor connected to a variable of a component.
+   */
+  private void removeUnusedElements() {
+    if (buses.isEmpty()) {
+      return;
+    }
+    Set<String> elements = new LinkedHashSet<>();
+    for (String fullName : variables.keySet()) {
+      for (int dot = fullName.indexOf('.'); dot >= 0; dot = fullName.indexOf('.', dot + 1)) {
+        if (buses.contains(fullName.substring(0, dot))) {
+          elements.add(fullName);
+          break;
+        }
+      }
+    }
+    Set<String> present = new HashSet<>();
+    variables.keySet().stream().filter(fullName -> !elements.contains(fullName))
+        .forEach(fullName -> present.add(last(fullName)));
+    Set<IExpr> values = new HashSet<>();
+    for (Relation equation : equations) {
+      Variable lhs = byValue.get(equation.lhs());
+      Variable rhs = byValue.get(equation.rhs());
+      if (lhs == null || rhs == null || !last(lhs.name).equals(last(rhs.name))) {
+        addVariables(equation.lhs(), values);
+        addVariables(equation.rhs(), values);
+      }
+    }
+    reactions.forEach(branches -> branches.forEach(reaction -> {
+      Simulation.map(reaction, x -> {
+        addVariables(x, values);
+        return x;
+      });
+      // an event also uses the variables which it sets
+      Stream.concat(reaction.assignments().stream(), reaction.reinits().stream())
+          .forEach(relation -> addVariables(relation.lhs(), values));
+    }));
+    values.forEach(value -> present.add(last(byValue.get(value).name)));
+    elements.removeIf(fullName -> present.contains(last(fullName)) || variables.get(fullName).isFlow);
+    equations.removeIf(equation -> {
+      Variable lhs = byValue.get(equation.lhs());
+      return lhs != null && elements.contains(lhs.name) && byValue.containsKey(equation.rhs());
+    });
+    elements.forEach(fullName -> byValue.remove(valueOf(variables.remove(fullName))));
+    determined.removeAll(elements);
+    mentioned.removeAll(elements);
+  }
+
+  private void addVariables(IExpr expr, Set<IExpr> values) {
+    expr.has(x -> {
+      IExpr value = x.isAST1() && x.head().isAST1() && x.head().head().isAST(S.Derivative, 2)
+          ? F.unaryAST1(x.head().first(), x.first())
+          : x;
+      if (byValue.containsKey(value)) {
+        values.add(value);
+      }
+      return false;
+    }, true);
   }
 
   /**
@@ -3277,7 +3642,7 @@ final class FlatModel {
         || expr.isAST(S.Greater) || expr.isAST(S.GreaterEqual) || expr.isAST(S.Less)
         || expr.isAST(S.LessEqual) || expr.isAST(S.Equal) || expr.isAST(S.Unequal)
         || expr.isAST(S.Inequality) || expr.isAST(SAMPLE)
-        || expr.isAST(PRE, 2) && isTruthValue(expr.first())
+        || (expr.isAST(PRE, 2) || expr.isAST(DELAY, 3)) && isTruthValue(expr.first())
         || expr.isAST(S.If, 4) && isTruthValue(expr.second())
         || expr.isAST(S.Piecewise) && expr.first().isListOfLists()
             && isTruthValue(expr.first().first().first());
@@ -3292,13 +3657,16 @@ final class FlatModel {
    * The number <code>0</code> or <code>1</code> for a truth value in the model, where
    * <code>b(t) > 1/2</code> stands for the Boolean variable <code>b</code>.
    */
-  private IExpr number(IExpr expr) {
+  IExpr number(IExpr expr) {
     if (expr.isAST(S.Greater, 3) && expr.second().equals(F.C1D2)
         && byValue.containsKey(expr.first()) && byValue.get(expr.first()).isBoolean()) {
       return expr.first();
     }
     if (expr.isAST(PRE, 2)) {
       return F.unaryAST1(PRE, number(expr.first()));
+    }
+    if (expr.isAST(DELAY, 3)) {
+      return F.binaryAST2(DELAY, number(expr.first()), expr.second());
     }
     return zeroOrOne(expr);
   }

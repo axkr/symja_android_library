@@ -77,6 +77,9 @@ final class LocalModel {
     this.settings = settings;
     this.model = flat.get();
     this.equations = Simulation.withOpenInputs(model, settings, engine);
+    if (equations.hasDelays()) {
+      throw FlatModel.unsupported("the model " + model.name + " depends on values at earlier times");
+    }
     this.partial = new Partial(model.time, engine);
     this.states = equations.stateVariables();
     this.algebraic = equations.algebraicVariables();

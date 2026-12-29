@@ -814,7 +814,7 @@ final class ModelicaParser {
     if (depth >= MAX_DEPTH) {
       throw new ArgumentTypeException("this Modelica code is nested too deeply");
     }
-    boolean isRead = !isOperator && !isExtended && !prefixes.contains("expandable");
+    boolean isRead = !isOperator && !isExtended;
     int outerDepth = depth++;
     parts.specialization = kind;
     if (kind.equals("operator") || isOperator) {
@@ -2607,8 +2607,13 @@ final class ModelicaParser {
         case "smooth" -> y;
         case "homotopy" -> x;
         case "sample" -> names.sample(x, y, time);
+        case "delay" -> ModelicaArrays.map(x, a -> F.binaryAST2(FlatModel.DELAY, a, y));
         default -> null;
       };
+    }
+    if (count == 3 && name.equals("delay")) {
+      // the last argument is the longest time
+      return predefined(name, arguments.subList(0, 2));
     }
     if (count == 3 && name.equals("semiLinear")) {
       return F.If(F.GreaterEqual(x, F.C0), F.Times(arguments.get(1), x),
