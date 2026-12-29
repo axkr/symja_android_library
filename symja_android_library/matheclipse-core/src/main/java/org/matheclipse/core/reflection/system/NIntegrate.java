@@ -650,8 +650,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
           }
         }
         return condition.has(c -> {
-          if (c.isAST2() && (c.isAST(S.Less) || c.isAST(S.LessEqual) || c.isAST(S.Greater)
-              || c.isAST(S.GreaterEqual)) && !c.isFree(z)) {
+          if (c.isAST2() && isOrdering(c) && !c.isFree(z)) {
             IExpr difference = F.Subtract(c.first(), c.second());
             curves.add(difference);
             return doubleRoots(difference, z, visitor);
@@ -754,8 +753,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     if (condition.isAnd() || condition.isOr() || condition.isNot() || condition.isAST(S.Xor)) {
       return ((IAST) condition).forAll(arg -> isPolynomialCondition(arg, x));
     }
-    if (condition.isAST(S.Less) || condition.isAST(S.LessEqual) || condition.isAST(S.Greater)
-        || condition.isAST(S.GreaterEqual)) {
+    if (isOrdering(condition)) {
       IAST comparison = (IAST) condition;
       IAST variables = F.list(x);
       EvalEngine engine = EvalEngine.get();
@@ -805,13 +803,11 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       return;
     }
     IAST ast = (IAST) condition;
-    if (ast.isAST2() && (ast.isAST(S.Less) || ast.isAST(S.LessEqual) || ast.isAST(S.Greater)
-        || ast.isAST(S.GreaterEqual) || ast.isAST(S.Equal) || ast.isAST(S.Unequal))) {
+    if (ast.isAST2() && isComparison(ast)) {
       addZerosAndPoles(F.Subtract(ast.arg1(), ast.arg2()), x, min, max, points, engine);
       return;
     }
-    if (ast.isAST(S.Less) || ast.isAST(S.LessEqual) || ast.isAST(S.Greater)
-        || ast.isAST(S.GreaterEqual)) {
+    if (isOrdering(ast)) {
       // a < p(x) < b changes its value where neighbouring sides are equal
       for (int i = 1; i < ast.size() - 1; i++) {
         addZerosAndPoles(F.Subtract(ast.get(i), ast.get(i + 1)), x, min, max, points, engine);
@@ -2132,8 +2128,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
 
   /** A chain of comparisons with the square roots removed, else {@link F#NIL}. */
   private static @AllowNIL IExpr comparisonWithoutRoots(IExpr c, EvalEngine engine) {
-    if (!(c.isAST(S.Less) || c.isAST(S.LessEqual) || c.isAST(S.Greater)
-        || c.isAST(S.GreaterEqual)) || c.argSize() < 2) {
+    if (!isOrdering(c) || c.argSize() < 2) {
       return F.NIL;
     }
     final IAST chain = (IAST) c;
@@ -2211,6 +2206,17 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     return value.equals(function) || value.isFree(h -> h == S.If || h == S.Which
         || h == S.Piecewise || h == S.Boole || h == S.UnitStep || h == S.HeavisideTheta
         || h == S.Sign || h == S.Abs || h == S.Floor, true) ? F.NIL : value;
+  }
+
+  /** Is <code>expr</code> a chain of <code>&lt;, &lt;=, &gt;, &gt;=</code>? */
+  private static boolean isOrdering(IExpr expr) {
+    return expr.isAST(S.Less) || expr.isAST(S.LessEqual) || expr.isAST(S.Greater)
+        || expr.isAST(S.GreaterEqual);
+  }
+
+  /** Is <code>expr</code> an ordering, an equation or an inequation? */
+  private static boolean isComparison(IExpr expr) {
+    return isOrdering(expr) || expr.isAST(S.Equal) || expr.isAST(S.Unequal);
   }
 
   /** Is <code>condition</code> a relation or a logical combination of relations? */
@@ -4077,8 +4083,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
           return false;
         }
         final IAST ast = (IAST) condition;
-        if (ast.isAST(S.Less) || ast.isAST(S.LessEqual) || ast.isAST(S.Greater)
-            || ast.isAST(S.GreaterEqual) || ast.isAST(S.Equal) || ast.isAST(S.Unequal)) {
+        if (isComparison(ast)) {
           for (int i = 1; i < ast.argSize(); i++) {
             if (zerosAndPoles(F.Subtract(ast.get(i), ast.get(i + 1)))) {
               return true;
@@ -4197,8 +4202,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       return false;
     }
     IAST ast = (IAST) condition;
-    if (ast.isAST(S.Less) || ast.isAST(S.LessEqual) || ast.isAST(S.Greater)
-        || ast.isAST(S.GreaterEqual) || ast.isAST(S.Equal) || ast.isAST(S.Unequal)) {
+    if (isComparison(ast)) {
       for (int i = 1; i < ast.size(); i++) {
         for (int j = i + 1; j < ast.size(); j++) {
           if (isZeroOrPoleAt(F.Subtract(ast.get(i), ast.get(j)), x, q, engine)) {
