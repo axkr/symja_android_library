@@ -1,5 +1,6 @@
 package org.matheclipse.core.eval.util;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import org.matheclipse.core.eval.Errors;
@@ -15,8 +16,10 @@ import org.matheclipse.core.interfaces.IExpr;
  * operations, so that evaluating it at many points needs neither a substitution nor the evaluation
  * engine. Only the operations of elementary functions are translated: <code>Plus</code>,
  * <code>Times</code>, <code>Power</code> and functions like <code>Exp</code>, <code>Log</code>,
- * <code>Sin</code>, <code>ArcTan</code>, <code>Abs</code>. A subexpression free of the variables is
- * evaluated to a number when it is translated.
+ * <code>Sin</code>, <code>ArcTan</code>, <code>Abs</code>, and the choices <code>If</code>,
+ * <code>Piecewise</code> and <code>Boole</code> between them, whose conditions are made of
+ * inequalities. A subexpression free of the variables is evaluated to a number when it is
+ * translated.
  *
  * <p>
  * A value which isn't a finite real number, where the expression may be complex or infinite, is
@@ -98,6 +101,20 @@ public final class MachineExpression {
     }
     final IAST ast = (IAST) expr;
     final int size = ast.size();
+    switch (expr.headID()) {
+      case ID.If:
+        return size == 4
+            ? choice(new Node[] {condition(ast.arg1(), indices, variables, engine)},
+                new Node[] {node(ast.arg2(), indices, variables, engine)},
+                node(ast.arg3(), indices, variables, engine))
+            : null;
+      case ID.Boole:
+        return size == 2 ? condition(ast.arg1(), indices, variables, engine) : null;
+      case ID.Piecewise:
+        return size == 2 || size == 3 ? piecewise(ast, indices, variables, engine) : null;
+      default:
+        break;
+    }
     final Node[] args = new Node[size - 1];
     for (int i = 1; i < size; i++) {
       args[i - 1] = node(ast.get(i), indices, variables, engine);
@@ -134,10 +151,131 @@ public final class MachineExpression {
         };
       case ID.Power:
         return args.length == 2 ? power(ast, args[0], args[1]) : null;
+      case ID.Max:
+        return x -> {
+          double max = Double.NEGATIVE_INFINITY;
+          for (Node arg : args) {
+            max = Math.max(max, arg.value(x));
+          }
+          return max;
+        };
+      case ID.Min:
+        return x -> {
+          double min = Double.POSITIVE_INFINITY;
+          for (Node arg : args) {
+            min = Math.min(min, arg.value(x));
+          }
+          return min;
+        };
       default:
         return args.length == 1 ? unary(expr.headID(), args[0])
             : args.length == 2 ? binary(expr.headID(), args[0], args[1]) : null;
     }
+  }
+
+  private static Node piecewise(IAST piecewise, Map<IExpr, Integer> indices, IExpr[] variables,
+      EvalEngine engine) {
+    if (!piecewise.arg1().isListOfLists()) {
+      return null;
+    }
+    final IAST cases = (IAST) piecewise.arg1();
+    final int n = cases.argSize();
+    Node[] conditions = new Node[n];
+    Node[] values = new Node[n];
+    for (int i = 0; i < n; i++) {
+      IAST branch = (IAST) cases.get(i + 1);
+      if (branch.argSize() != 2) {
+        return null;
+      }
+      values[i] = node(branch.arg1(), indices, variables, engine);
+      conditions[i] = condition(branch.arg2(), indices, variables, engine);
+    }
+    return choice(conditions, values,
+        piecewise.argSize() == 2 ? node(piecewise.arg2(), indices, variables, engine) : x -> 0.0);
+  }
+
+  /** The value whose condition is the first one that holds. Only this value is evaluated. */
+  private static Node choice(Node[] conditions, Node[] values, Node otherwise) {
+    if (otherwise == null || Arrays.asList(conditions).contains(null)
+        || Arrays.asList(values).contains(null)) {
+      return null;
+    }
+    return x -> {
+      for (int i = 0; i < conditions.length; i++) {
+        final double holds = conditions[i].value(x);
+        if (holds != 0.0) {
+          return Double.isNaN(holds) ? holds : values[i].value(x);
+        }
+      }
+      return otherwise.value(x);
+    };
+  }
+
+  /**
+   * Translate a condition into a node with the value <code>1</code> where it holds and
+   * <code>0</code> where it doesn't.
+   *
+   * @return <code>null</code> if the condition isn't made of inequalities
+   */
+  private static Node condition(IExpr expr, Map<IExpr, Integer> indices, IExpr[] variables,
+      EvalEngine engine) {
+    if (isFree(expr, variables)) {
+      IExpr value = engine.evalN(expr);
+      return value.isTrue() ? x -> 1.0 : value.isFalse() ? x -> 0.0 : null;
+    }
+    if (!expr.isAST()) {
+      return null;
+    }
+    final IAST ast = (IAST) expr;
+    final int id = expr.headID();
+    final boolean isLogical = id == ID.And || id == ID.Or || id == ID.Not;
+    if (!isLogical && id != ID.Less && id != ID.LessEqual && id != ID.Greater
+        && id != ID.GreaterEqual) {
+      return null;
+    }
+    final Node[] args = new Node[ast.argSize()];
+    for (int i = 0; i < args.length; i++) {
+      args[i] = isLogical ? condition(ast.get(i + 1), indices, variables, engine)
+          : node(ast.get(i + 1), indices, variables, engine);
+      if (args[i] == null) {
+        return null;
+      }
+    }
+    if (id == ID.Not) {
+      return args.length == 1 ? x -> 1.0 - args[0].value(x) : null;
+    }
+    if (isLogical) {
+      // the value which decides about the whole condition
+      final double decisive = id == ID.And ? 0.0 : 1.0;
+      return x -> {
+        double result = 1.0 - decisive;
+        for (Node arg : args) {
+          final double value = arg.value(x);
+          if (value == decisive) {
+            return decisive;
+          }
+          if (Double.isNaN(value)) {
+            result = value;
+          }
+        }
+        return result;
+      };
+    }
+    final boolean isLess = id == ID.Less || id == ID.LessEqual;
+    final boolean isStrict = id == ID.Less || id == ID.Greater;
+    return x -> {
+      boolean holds = true;
+      double left = args[0].value(x);
+      for (int i = 1; i < args.length; i++) {
+        final double right = args[i].value(x);
+        if (Double.isNaN(left) || Double.isNaN(right)) {
+          return Double.NaN;
+        }
+        holds &= left == right ? !isStrict : left < right == isLess;
+        left = right;
+      }
+      return holds ? 1.0 : 0.0;
+    };
   }
 
   private static Node power(IAST power, Node base, Node exponent) {
@@ -237,10 +375,6 @@ public final class MachineExpression {
       case ID.Log:
         // Log(b, z)
         return x -> Math.log(b.value(x)) / Math.log(a.value(x));
-      case ID.Max:
-        return x -> Math.max(a.value(x), b.value(x));
-      case ID.Min:
-        return x -> Math.min(a.value(x), b.value(x));
       default:
         return null;
     }

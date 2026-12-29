@@ -423,4 +423,85 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
     check("Reap(NDSolve({x'(t)==1, x(0)==0}, x, {t, 0, 3}, Method->{\"EventLocator\", "
         + "\"Event\"->If(t>1,1,0)>0, \"EventAction\":>Sow(t)}))[[2]]", "{{1.0}}");
   }
+
+  /** Interpolation finds the place of such a jump only slowly. */
+  @Test
+  public void testConditionWhichJumps() {
+    checkValue("Table(NDSolveValue({x'(t)==1,x(0)==0,n(0)==0,"
+        + "WhenEvent(If(x(t)<c,-3/1000,1/2)>0,n(t)->x(t))},n(10),{t,0,10},"
+        + "DiscreteVariables->{n}),{c,{1.234,3.007,5.5555,7.1,8.91}})", //
+        "{1.234,3.007,5.5555,7.1,8.91}");
+  }
+
+  /** What counts as the same time depends on the length of the integration. */
+  @Test
+  public void testEventsCloseTogetherInAShortRange() {
+    check("NDSolveValue({x'(t)==1,x(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>10^-7+n(t)*2*10^-11&&n(t)<20,n(t)->n(t)+1)},n(10^-6),{t,0,10^-6},"
+        + "DiscreteVariables->{n})", //
+        "20.0");
+  }
+
+  /**
+   * At <code>t=1</code> the condition holds for the old value of <code>s</code>, which the first
+   * event changes. It becomes true again shortly after.
+   */
+  @Test
+  public void testConditionWhichAnEventMakesFalse() {
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,s(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>1,s(t)->x(t),\"Alternative\"->{1,0,0,{}}),"
+        + "WhenEvent(x(t)>1&&x(t)-s(t)>10^-5&&n(t)<1/2,n(t)->x(t),\"Alternative\"->{2,0,1,{}})},"
+        + "n(3),{t,0,3},DiscreteVariables->{s,n})", //
+        "1+10^-5");
+  }
+
+  @Test
+  public void testConditionWhichHoldsForAShortTime() {
+    check("NDSolveValue({x'(t)==1,x(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>1.0001&&x(t)<1.001&&n(t)<5,n(t)->n(t)+1)},n(3),{t,0,3},"
+        + "DiscreteVariables->{n})", //
+        "1.0");
+  }
+
+  @Test
+  public void testStiffSystemWithAlgebraicEquation() {
+    // x(t) is Cos(t)
+    check("With({v=NDSolveValue({x'(t)==-10^6*(x(t)-Cos(t))-Sin(t),0==y(t)^3+y(t)-x(t),x(0)==1,"
+        + "y(0)==0.6},{x(1.0),y(1.0),x(2.0),y(2.0)},{t,0,2})},"
+        + "Max(Abs({v[[1]]-Cos(1.0),v[[2]]^3+v[[2]]-v[[1]],v[[3]]-Cos(2.0),"
+        + "v[[4]]^3+v[[4]]-v[[3]]}))<10^-6)", //
+        "True");
+    check("With({v=NDSolveValue({x'(t)==-10^6*(x(t)-Cos(t))-Sin(t),0==y(t)+Abs(y(t))*y(t)^3-x(t),"
+        + "x(0)==1,y(0)==0.6},{x(2.0),y(2.0)},{t,0,2})},"
+        + "Max(Abs({v[[1]]-Cos(2.0),v[[2]]+Abs(v[[2]])*v[[2]]^3-v[[1]]}))<10^-6)", //
+        "True");
+  }
+
+  @Test
+  public void testAlgebraicEquationWithEvent() {
+    // y(t) follows the jump of n(t)
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,0==y(t)+y(t)^3-n(t)*x(t),y(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>1,n(t)->1)},{y(1/2),y(2)},{t,0,3},DiscreteVariables->{n})", //
+        "{0,1}");
+    // the event depends on the algebraic function: y(t)==1 at t==2
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,0==y(t)+y(t)^3-x(t),y(0)==0,n(0)==0,"
+        + "WhenEvent(y(t)>1,n(t)->x(t))},n(3),{t,0,3},DiscreteVariables->{n})", //
+        "2");
+  }
+
+  /** An algebraic function jumps at a fixed time and sets off an event which stops there. */
+  @Test
+  public void testStopWhereAnAlgebraicFunctionJumps() {
+    check("f = NDSolveValue({x'(t)==1,x(0)==0,y(t)+y(t)^3/100==x(t)/5+If(t<1/2,0,3),y(0)==0,"
+        + "n(0)==0,WhenEvent(y(t)>1&&n(t)<1/2,{n(t)->n(t)+1,\"StopIntegration\"},"
+        + "\"Alternative\"->{1,0,1})},{x,y,n},{t,0,2},DiscreteVariables->{n}); "
+        + "{f[[1]](\"Domain\"),f[[1]](0.5),f[[2]](0.5),f[[3]](0.5),f[[3]](0.4)}", //
+        "{{{0.0,0.5}},0.5,2.86487,1.0,0.0}");
+    // the event stops the integration before the first step
+    check("f = NDSolveValue({x'(t)==1,x(0)==0,y(t)+y(t)^3/100==x(t)/5+3,y(0)==3,n(0)==0,"
+        + "WhenEvent(x(t)<1&&n(t)<1/2,{n(t)->n(t)+1,\"StopIntegration\"},"
+        + "\"Alternative\"->{1,0,1})},{x,y,n},{t,0,2},DiscreteVariables->{n}); "
+        + "{f[[1]](\"Domain\"),f[[1]](0),f[[2]](0),f[[3]](0)}", //
+        "{{{0.0,0.0}},0.0,2.78418,1.0}");
+  }
 }

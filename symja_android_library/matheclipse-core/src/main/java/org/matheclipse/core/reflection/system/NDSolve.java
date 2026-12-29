@@ -119,6 +119,13 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   private static final int SYMBOLIC_JACOBIAN_MAX_DIMENSION = 8;
 
   /**
+   * The largest system whose Jacobian is evaluated from its symbolic derivatives if all of them are
+   * translated to machine number operations. The rounding errors of finite differences keep the
+   * steps of a very stiff system small.
+   */
+  private static final int MACHINE_JACOBIAN_MAX_DIMENSION = 50;
+
+  /**
    * The smallest step of the stiff integrator, relative to the size of the times. The fast
    * transients of a stiff system are resolved with steps far below {@link #MIN_STEP}.
    */
@@ -318,6 +325,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      * <code>null</code>.
      */
     AlgebraicConstraints constraints = null;
+
+    /** The state before the algebraic functions jumped at the start, or <code>null</code>. */
+    double[] stateBefore = null;
 
     /**
      * Ascending times whose states {@link #nodeStates} are known, the solution of a boundary value
@@ -624,7 +634,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     /** The most Newton steps for the values of the algebraic functions. */
     private static final int MAX_NEWTON_STEPS = 50;
 
-    /** The largest relative Newton step which is still taken as converged. */
+    /** The largest Newton step relative to the largest value which is still taken as converged. */
     private static final double NEWTON_TOLERANCE = 1.0e-10;
 
     /** The guess for an algebraic function at the initial point without a condition of its own. */
@@ -652,6 +662,23 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private MachineExpression[] fMachineValues;
     private MachineExpression[][] fMachineState;
     private MachineExpression[] fMachineTime;
+
+    /**
+     * Whether the algebraic functions weren't integrated but follow from the other components, so
+     * that an interpolated state needs {@link #project(ODEStateAndDerivative)}; shared with the
+     * equations of the stretches.
+     */
+    private boolean[] fIsFollowing = new boolean[1];
+
+    /** Whether an algebraic function is this component of the state. */
+    boolean contains(int component) {
+      for (int own : fComponents) {
+        if (own == component) {
+          return true;
+        }
+      }
+      return false;
+    }
 
     /** Whether <code>call</code> is the value of an algebraic function, whose equation is here. */
     boolean isAlgebraic(IExpr call) {
@@ -698,21 +725,25 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
             x -> x.isAST1() && x.head().isAST(S.Derivative) && x.first().equals(function), true)) {
           continue;
         }
-        int found = -1;
-        for (int i = 1; i < equations.size() && found < 0; i++) {
-          IExpr equation = equations.get(i);
-          if (!used[i] && !equation.isFree(call)
-              && isFreeOfHighestDerivatives(equation, equations, functions, timeVar)) {
-            found = i;
-          }
-        }
-        if (found < 0) {
+        algebraic.add(function);
+      }
+      // each function gets an equation of its own, which another function may have to give up
+      int[] owner = new int[equations.size()];
+      java.util.Arrays.fill(owner, -1);
+      for (int k = 0; k < algebraic.size(); k++) {
+        if (!assign(k, algebraic, equations, functions, timeVar, owner,
+            new boolean[equations.size()])) {
           return null;
         }
-        used[found] = true;
-        algebraic.add(function);
-        algebraicEquations.add(engine.evaluate(F.Subtract(equations.get(found).first(),
-            equations.get(found).second())));
+      }
+      for (int k = 0; k < algebraic.size(); k++) {
+        for (int i = 1; i < owner.length; i++) {
+          if (owner[i] == k) {
+            used[i] = true;
+            algebraicEquations.add(engine.evaluate(
+                F.Subtract(equations.get(i).first(), equations.get(i).second())));
+          }
+        }
       }
       if (algebraic.isEmpty() || algebraic.size() == functions.length) {
         return null;
@@ -760,6 +791,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       IExpr roots =
           FindRoot.rootsOnly(() -> engine.evalQuiet(F.FindRoot(initialEquations, starts)));
       if (!roots.isList() || roots.argSize() != m) {
+        // the equations may have no slope at the given values
+        IAST others = starts.map(start -> F.list(start.first(), F.num(INITIAL_GUESS)));
+        roots = FindRoot.rootsOnly(() -> engine.evalQuiet(F.FindRoot(initialEquations, others)));
+      }
+      if (!roots.isList() || roots.argSize() != m) {
         return null;
       }
       for (int k = 0; k < m; k++) {
@@ -779,6 +815,30 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       return new AlgebraicConstraints(engine, timeVar, algebraic.toArray(new ISymbol[m]),
           algebraicEquations.toArray(new IExpr[m]), ast.setAtCopy(1, reducedEquations));
+    }
+
+    /**
+     * Find an equation free of the highest derivatives for the function <code>k</code>.
+     *
+     * @param owner the functions which the equations are assigned to, <code>-1</code> for none
+     * @param visited the equations which were tried
+     */
+    private static boolean assign(int k, java.util.List<ISymbol> algebraic, IAST equations,
+        ISymbol[] functions, ISymbol timeVar, int[] owner, boolean[] visited) {
+      IExpr call = F.unaryAST1(algebraic.get(k), timeVar);
+      for (int i = 1; i < equations.size(); i++) {
+        if (visited[i] || equations.get(i).isFree(call)
+            || !isFreeOfHighestDerivatives(equations.get(i), equations, functions, timeVar)) {
+          continue;
+        }
+        visited[i] = true;
+        if (owner[i] < 0
+            || assign(owner[i], algebraic, equations, functions, timeVar, owner, visited)) {
+          owner[i] = k;
+          return true;
+        }
+      }
+      return false;
     }
 
     /**
@@ -882,6 +942,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       AlgebraicConstraints result =
           new AlgebraicConstraints(fEngine, fTimeVar, fFunctions, fEquations, reduced);
       result.fComponents = fComponents;
+      result.fIsFollowing = fIsFollowing;
       result.fVariables = fVariables;
       result.set(values, stateDerivatives, timeDerivatives);
       return result;
@@ -943,6 +1004,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       point[n] = t;
       // the largest step of the last iteration relative to the values
       double lastStep = Double.POSITIVE_INFINITY;
+      boolean isSolved = false;
       for (int step = 0; step < MAX_NEWTON_STEPS; step++) {
         IAST[] rules = new IAST[] {F.NIL};
         double[] residual = new double[m];
@@ -950,23 +1012,57 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           residual[j] = value(fMachineValues[j], fValues[j], point, rules);
         }
         double[] delta = linearSolve(jacobian(point, rules), residual);
+        final double previousStep = lastStep;
         lastStep = 0.0;
+        double largestStep = 0.0;
+        double largestValue = 1.0;
         for (int k = 0; k < m; k++) {
           int i = fComponents[k];
           point[i] -= delta[k];
           lastStep = Math.max(lastStep, Math.abs(delta[k]) / Math.max(1.0, Math.abs(point[i])));
+          largestStep = Math.max(largestStep, Math.abs(delta[k]));
+          largestValue = Math.max(largestValue, Math.abs(point[i]));
         }
-        if (lastStep <= 1.0e-15) {
+        // a large value leaves its rounding error in the small ones
+        isSolved = largestStep <= NEWTON_TOLERANCE * largestValue;
+        if (lastStep <= 1.0e-15 || (isSolved && lastStep >= 0.5 * previousStep)) {
+          // the last steps only change rounding errors
           break;
         }
       }
-      if (!(lastStep <= NEWTON_TOLERANCE)) {
+      if (!isSolved) {
         // rounding may keep the last digits moving, but no more than that
         throw new MathIllegalStateException(LocalizedCoreFormats.CONVERGENCE_FAILED);
       }
       for (int k = 0; k < m; k++) {
         state[fComponents[k]] = point[fComponents[k]];
       }
+    }
+
+    /**
+     * The state with the algebraic functions at the solution of their equations. The steps of the
+     * integrator follow their derivatives, whose errors add up.
+     *
+     * @return the given state if the equations have no solution near it
+     */
+    ODEStateAndDerivative project(ODEStateAndDerivative state) {
+      double[] projected = state.getPrimaryState().clone();
+      double[] rates = state.getPrimaryDerivative().clone();
+      try {
+        solve(state.getTime(), projected);
+        derivatives(state.getTime(), projected, rates);
+      } catch (MathRuntimeException mre) {
+        return state;
+      }
+      return new ODEStateAndDerivative(state.getTime(), projected, rates);
+    }
+
+    /** Whether the equations are evaluated without the evaluation engine. */
+    boolean isMachine() {
+      return !java.util.Arrays.asList(fMachineValues).contains(null)
+          && !java.util.Arrays.asList(fMachineTime).contains(null)
+          && java.util.Arrays.stream(fMachineState)
+              .noneMatch(row -> java.util.Arrays.asList(row).contains(null));
     }
 
     /**
@@ -995,6 +1091,85 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       double[] solved = linearSolve(jacobian(point, rules), rates);
       for (int k = 0; k < m; k++) {
         stateDot[fComponents[k]] = solved[k];
+      }
+    }
+
+    /**
+     * Turn the derivatives of the right hand sides into those of the system without the algebraic
+     * functions, which are functions of the other components and the time themselves. The rows and
+     * columns of the algebraic functions become zero.
+     *
+     * @param state a state which solves the equations
+     * @param dfdy the derivatives by the components of the state
+     * @param dfdt the derivatives by the time
+     * @return the derivatives of the algebraic functions by the components of the state
+     */
+    double[][] eliminate(double t, double[] state, double[][] dfdy, double[] dfdt) {
+      final int m = fComponents.length;
+      final int n = fVariables.length;
+      boolean[] isAlgebraic = new boolean[n];
+      for (int component : fComponents) {
+        isAlgebraic[component] = true;
+      }
+      double[] point = java.util.Arrays.copyOf(state, n + 1);
+      point[n] = t;
+      IAST[] rules = new IAST[] {F.NIL};
+      // the derivatives of the algebraic functions by the other components and, last, by the time
+      double[][] slopes = new double[m][n + 1];
+      double[][] jacobian = jacobian(point, rules);
+      for (int j = 0; j <= n; j++) {
+        if (j < n && isAlgebraic[j]) {
+          continue;
+        }
+        double[] column = new double[m];
+        for (int k = 0; k < m; k++) {
+          column[k] = j < n ? -value(fMachineState[k][j], fStateDerivatives[k][j], point, rules)
+              : -value(fMachineTime[k], fTimeDerivatives[k], point, rules);
+        }
+        column = linearSolve(jacobian, column);
+        for (int k = 0; k < m; k++) {
+          slopes[k][j] = column[k];
+        }
+      }
+      for (int i = 0; i < n; i++) {
+        if (isAlgebraic[i]) {
+          continue;
+        }
+        for (int k = 0; k < m; k++) {
+          final double slope = dfdy[i][fComponents[k]];
+          dfdy[i][fComponents[k]] = 0.0;
+          if (slope != 0.0) {
+            for (int j = 0; j < n; j++) {
+              dfdy[i][j] += slope * slopes[k][j];
+            }
+            dfdt[i] += slope * slopes[k][n];
+          }
+        }
+      }
+      for (int component : fComponents) {
+        java.util.Arrays.fill(dfdy[component], 0.0);
+        dfdt[component] = 0.0;
+      }
+      return slopes;
+    }
+
+    /**
+     * Replace the entries of the algebraic functions in <code>change</code>, a small change of the
+     * state, by the ones which follow from the others.
+     *
+     * @param slopes the result of {@link #eliminate(double, double[], double[][], double[])}
+     */
+    void follow(double[][] slopes, double[] change) {
+      final double[] others = change.clone();
+      for (int k = 0; k < fComponents.length; k++) {
+        double sum = 0.0;
+        for (int i = 0; i < others.length; i++) {
+          // the slope by another algebraic function is zero
+          if (slopes[k][i] != 0.0) {
+            sum += slopes[k][i] * others[i];
+          }
+        }
+        change[fComponents[k]] = sum;
       }
     }
   }
@@ -1040,6 +1215,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private final MachineExpression[][] fMachineState;
     private final MachineExpression[] fMachineTime;
 
+    /** The derivatives of the algebraic functions at the last step by the other components. */
+    private double[][] fSlopes;
+
     private SymbolicJacobian(EvalEngine engine, FirstOrderSystem system, ISymbol[] variables,
         IExpr[][] stateDerivatives, IExpr[] timeDerivatives) {
       fEngine = engine;
@@ -1066,8 +1244,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      * differences.
      */
     static SymbolicJacobian create(FirstOrderSystem system, EvalEngine engine) {
+      final AlgebraicConstraints constraints = system.constraints;
+      final boolean isLarge = system.dimension() > SYMBOLIC_JACOBIAN_MAX_DIMENSION;
       if (system.layout != null || system.curve != null
-          || system.dimension() > SYMBOLIC_JACOBIAN_MAX_DIMENSION) {
+          || system.dimension() > MACHINE_JACOBIAN_MAX_DIMENSION
+          || (isLarge && constraints != null && !constraints.isMachine())) {
         return null;
       }
       final int n = system.dimension();
@@ -1099,7 +1280,16 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         Errors.rethrowsInterruptException(rex);
         return null;
       }
-      return new SymbolicJacobian(engine, system, variables, stateDerivatives, timeDerivatives);
+      SymbolicJacobian jacobian =
+          new SymbolicJacobian(engine, system, variables, stateDerivatives, timeDerivatives);
+      return isLarge && !jacobian.isMachine() ? null : jacobian;
+    }
+
+    /** Whether all derivatives are evaluated without the evaluation engine. */
+    private boolean isMachine() {
+      return !java.util.Arrays.asList(fMachineTime).contains(null)
+          && java.util.Arrays.stream(fMachineState)
+              .noneMatch(row -> java.util.Arrays.asList(row).contains(null));
     }
 
     /**
@@ -1111,7 +1301,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       if (rhs.isFree(variable)) {
         return F.C0;
       }
-      IExpr derivative = engine.evaluate(F.D(rhs, variable));
+      IExpr derivative = engine.evaluate(F.D(withoutAbs(rhs, variable), variable));
       if (!derivative.isFree(S.Derivative) || !derivative.isFree(S.D)) {
         return F.NIL;
       }
@@ -1123,9 +1313,24 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       return derivative;
     }
 
+    /** Write <code>Abs(u)</code> with a conditional, as the components of the state are real. */
+    private static IExpr withoutAbs(IExpr expr, ISymbol variable) {
+      return F.subst(expr, x -> {
+        if (!x.isAbs() || x.isFree(variable)) {
+          return F.NIL;
+        }
+        IExpr u = withoutAbs(x.first(), variable);
+        return F.If(F.Less(u, F.C0), F.Negate(u), u);
+      });
+    }
+
     @Override
     public boolean compute(double t, double[] y, double[][] dfdy, double[] dfdt) {
       final int n = fVariables.length;
+      if (fSystem.constraints != null) {
+        y = y.clone();
+        fSystem.constraints.solve(t, y);
+      }
       double[] point = java.util.Arrays.copyOf(y, n + 1);
       point[n] = t;
       IAST[] rules = new IAST[] {F.NIL};
@@ -1155,7 +1360,30 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           }
         }
       }
+      if (fSystem.constraints != null) {
+        fSystem.constraints.fIsFollowing[0] = true;
+        fSlopes = fSystem.constraints.eliminate(t, y, dfdy, dfdt);
+      }
       return true;
+    }
+
+    @Override
+    public boolean isDerived(int component) {
+      return fSystem.constraints != null && fSystem.constraints.contains(component);
+    }
+
+    @Override
+    public void derive(double t, double[] y) {
+      if (fSystem.constraints != null) {
+        fSystem.constraints.solve(t, y);
+      }
+    }
+
+    @Override
+    public void deriveChange(double[] change) {
+      if (fSystem.constraints != null) {
+        fSystem.constraints.follow(fSlopes, change);
+      }
     }
 
     private double value(MachineExpression machine, IExpr derivative, double[] point,
@@ -1368,13 +1596,14 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    * <code>WhenEvent(cond, action)</code>, or one of several alternative events
    * <code>WhenEvent(cond, action, "Alternative" -> {group, rank})</code>, or an event
    * <code>"Alternative" -> {group, rank, 1}</code> which other events at the same time precede. A
-   * fourth element <code>{s -> x(t), ...}</code> lists the symbols for values before the events.
+   * fourth element <code>{s -> x(t), ...}</code> lists the symbols for values before the events, and
+   * a fifth one the states which get their new values after all events at the same time.
    */
   private static boolean isWhenEvent(IExpr expr) {
     return expr.isAST(S.WhenEvent, 3) || (expr.isAST(S.WhenEvent, 4)
         && ((IAST) expr).arg3().isRuleAST() && ((IAST) expr).arg3().first().isString("Alternative")
         && ((IAST) expr).arg3().second().isList() && ((IAST) expr).arg3().second().argSize() >= 2
-        && ((IAST) expr).arg3().second().argSize() <= 4);
+        && ((IAST) expr).arg3().second().argSize() <= 5);
   }
 
   private static void separateEquations(IExpr expr, IASTAppendable result,
@@ -2350,6 +2579,42 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Whether an event sets a function in an algebraic equation, and the equation also contains a
+   * further function which is never differentiated or has the function in the factor of its unknown.
+   * This factor may vanish for some of the values which the events set, although all equations
+   * together determine the functions: they aren't solved one after the other.
+   *
+   * @param unknown stands for the function which the equation would be solved for
+   * @param j the index of this function
+   */
+  private static boolean isSwitched(IExpr equation, ISymbol unknown, IAST equations,
+      java.util.List<IAST> whenEvents, ISymbol[] functions, int j, ISymbol timeVar,
+      EvalEngine engine) {
+    boolean isCoupled = false;
+    java.util.List<IExpr> switches = new java.util.ArrayList<>();
+    for (int k = 0; k < functions.length; k++) {
+      final ISymbol other = functions[k];
+      final IExpr call = F.unaryAST1(other, timeVar);
+      if (k == j || equation.isFree(call)) {
+        continue;
+      }
+      if (whenEvents.stream().anyMatch(event -> event.argSize() >= 2 && !event.second()
+          .isFree(x -> x.isRuleAST() && x.first().equals(call), false))) {
+        switches.add(call);
+      } else if (equations.isFree(
+          x -> x.isAST1() && x.head().isAST(S.Derivative) && x.first().equals(other), true)) {
+        isCoupled = true;
+      }
+    }
+    if (switches.isEmpty() || isCoupled || !equation.isEqual()) {
+      return !switches.isEmpty() && isCoupled;
+    }
+    final IExpr factor =
+        engine.evalQuiet(F.D(F.Subtract(equation.first(), equation.second()), unknown));
+    return switches.stream().anyMatch(call -> !factor.isFree(call));
+  }
+
+  /**
    * A function which the equations never differentiate is fixed by an algebraic equation alone,
    * like <code>z(t)==2*x(t)</code> beside <code>x'(t)==-x(t)+z(t)</code>. The equation is solved
    * for it and the solution substituted into the other equations; the smaller system is integrated
@@ -2394,6 +2659,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         IExpr equation = F.subst(equations.get(i), F.Rule(call, dummy));
         if (!equation.isFree(dummy) && equation.isFree(function)
             && isFreeOfHighestDerivatives(equation, equations, functions, timeVar)) {
+          if (isSwitched(equation, dummy, equations, whenEvents, functions, j, timeVar, engine)) {
+            return F.NIL;
+          }
           IExpr solution = engine.evalQuiet(F.SolveDistinct(equation, dummy));
           if (solution.isListOfLists() && solution.argSize() == 1
               && solution.first().argSize() == 1 && solution.first().first().isRuleAST()
@@ -2434,7 +2702,20 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         reducedEquations.append(condition);
       }
     }
-    reducedEquations.appendAll(whenEvents);
+    IASTAppendable functionValues = F.ListAlloc(eliminatedCount);
+    for (int j = 0; j < numberOfFunctions; j++) {
+      if (values[j] != null) {
+        functionValues.append(F.Rule(F.unaryAST1(functions[j], timeVar), values[j]));
+      }
+    }
+    for (IAST whenEvent : whenEvents) {
+      if (!whenEvent.second().isFree(x -> x.isRuleAST()
+          && functionValues.exists(rule -> rule.first().equals(x.first())), false)) {
+        // an event can't set a function which follows from the other ones
+        return F.NIL;
+      }
+      reducedEquations.append(F.subst(whenEvent, functionValues));
+    }
     IASTAppendable reducedFunctions = F.ListAlloc(numberOfFunctions - eliminatedCount);
     for (int j = 0; j < numberOfFunctions; j++) {
       if (values[j] == null) {
@@ -4110,16 +4391,23 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     // with a propagation direction mismatch. The way back is integrated first, so that the events
     // on it are acted on first.
     method.eventStopTime = Double.NaN;
+    method.stateAtStop = null;
     DenseOutputModel backward =
         (tMin < system.t0) ? propagate(head, system, tMin, method, engine) : null;
     final double backwardStop = method.eventStopTime;
     method.eventStopTime = Double.NaN;
+    final double[] backwardState = method.stateAtStop;
+    method.stateAtStop = null;
     method.lastEventTime = Double.NaN;
     method.lastResetTime = Double.NaN;
     method.lastResetState = null;
     DenseOutputModel forward =
         (tMax > system.t0) ? propagate(head, system, tMax, method, engine) : null;
-    if (forward == null && backward == null && (tMin != system.t0 || tMax != system.t0)) {
+    // an event may stop the integration before its first step: only the values at t0 are left
+    final double[] startState = forward == null && method.stateAtStop != null ? method.stateAtStop
+        : backward == null && backwardState != null ? backwardState : system.initialState;
+    if (forward == null && backward == null && startState == system.initialState
+        && (tMin != system.t0 || tMax != system.t0)) {
       return F.NIL;
     }
     // Read the domain back from the models rather than from the requested range: an event which
@@ -4131,9 +4419,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         ? stoppedEnd(reachedEnd(forward, tMax), method.eventStopTime)
         : system.t0;
     // an action at the end of the range: no step follows it, so the model doesn't hold its state
-    double[] finalState = null;
+    double[] finalState = forward != null ? method.stateAtStop : null;
     if (forward != null && !Double.isFinite(method.eventStopTime)) {
-      double near = 1.0e-9 * Math.max(1.0, Math.abs(domainMax));
+      double near = 1.0e-9 * method.timeSize(domainMax);
       if (Math.abs(method.lastEventTime - domainMax) <= near) {
         // the integrator acted at the end already
         finalState = Math.abs(method.lastResetTime - domainMax) <= near //
@@ -4144,6 +4432,14 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
     }
 
+    if (system.constraints != null
+        && (system.constraints.isMachine() || system.constraints.fIsFollowing[0])) {
+      for (DenseOutputModel model : new DenseOutputModel[] {forward, backward}) {
+        if (model instanceof StepTimesOutputModel steps) {
+          steps.setProjection(system.constraints::project);
+        }
+      }
+    }
     final int numberOfFunctions = system.functions.length;
     IASTAppendable solutions = F.ListAlloc(numberOfFunctions);
     for (int j = 0; j < numberOfFunctions; j++) {
@@ -4154,7 +4450,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       int blockEnd =
           (j + 1 < numberOfFunctions ? system.offset[j + 1] : system.dimension()) - 1;
       IExpr interpolation = forward == null && backward == null
-          ? InterpolatingFunctionExpr.newInstance(system.initialState, system.t0, system.offset[j],
+          ? InterpolatingFunctionExpr.newInstance(startState, system.t0, system.offset[j],
               system.layout)
           : InterpolatingFunctionExpr.newInstance(forward, backward, system.t0, system.offset[j],
               blockEnd, domainMin, domainMax, system.layout, finalState);
@@ -4338,6 +4634,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         stretch.constraints = system.constraints.freeze(frozen);
         // where the algebraic equations jump, their functions jump with them
         try {
+          stretch.stateBefore = state.clone();
           stretch.constraints.solve(from, state);
         } catch (MathRuntimeException mre) {
           if (whole == null) {
@@ -4350,13 +4647,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       double[][] end = new double[1][];
       DenseOutputModel model = propagateSmooth(head, stretch, to, method, engine, end);
-      if (whole == null) {
-        whole = model;
-      } else {
-        whole.append(model);
-      }
+      whole = join(whole, model);
       if (end[0] == null) {
-        // the stepping gave up inside this stretch: the solution ends there
+        // the stepping gave up inside this stretch, or an event stopped it: the solution ends there
         break;
       }
       from = to;
@@ -4611,9 +4904,22 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    *
    * @param end receives the state the integration ended in at index 0, or <code>null</code> there
    *        if the stepping gave up before <code>target</code>; may be <code>null</code>
+   * @return <code>null</code> if an event at the start stops the integration
    */
   private static DenseOutputModel propagateSmooth(ISymbol head, FirstOrderSystem system,
       double target, MethodSettings method, EvalEngine engine, double[][] end) {
+    if (system.constraints != null) {
+      final double[] state = WhenEventDetector.afterStart(
+          method.eventDetectors(system, target >= system.t0, engine), system.t0,
+          system.stateBefore != null ? system.stateBefore : system.initialState,
+          system.initialState, system, method, engine);
+      if (method.stateAtStop != null) {
+        return null;
+      }
+      if (state != system.initialState) {
+        system = system.restart(system.derivatives, system.t0, state);
+      }
+    }
     if (method.discontinuityProcessing) {
       final NDSolveSwitching switching =
           NDSolveSwitching.create(system, target >= system.t0, engine);
@@ -4663,7 +4969,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     final boolean forward = target >= system.t0;
     // the curve of algebraic equations is followed by its own tangent, which a linearly implicit
     // method cannot differentiate
-    stiffCapable = stiffCapable && system.curve == null && system.constraints == null;
+    stiffCapable = stiffCapable && system.curve == null;
     boolean stiff = stiffCapable && method.stiffMethod && !method.stiffnessSwitching;
     AbstractIntegrator integrator =
         stiff ? method.createStiffIntegrator(system, target, engine)
@@ -4787,8 +5093,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
   /** <code>model</code> appended to <code>whole</code>, which may be <code>null</code>. */
   static DenseOutputModel join(DenseOutputModel whole, DenseOutputModel model) {
-    if (whole == null) {
-      return model;
+    if (whole == null || model == null) {
+      return whole == null ? model : whole;
     }
     whole.append(model);
     return whole;
@@ -5023,6 +5329,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      * has certainly changed; the solution ends at the root, the time the action was given.
      */
     double eventStopTime = Double.NaN;
+
+    /**
+     * The state after an event which stopped the integration where a stretch of it starts, or
+     * <code>null</code>. No step of the stretch holds this state.
+     */
+    double[] stateAtStop = null;
 
     /** The time of the last action of a <code>WhenEvent</code>. */
     double lastEventTime = Double.NaN;
@@ -5652,7 +5964,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           event = function.isPresent() ? function : F.If(event, F.C1, F.CN1);
         }
         ODEEventDetector detector = new EventLocator(system, engine, event, logical,
-            eventCondition, eventAction, createSolver(), eventCheckInterval, eventMaxIterations);
+            eventCondition, eventAction, this);
         if (direction != 0) {
           detector = new EventSlopeFilter<>(detector, direction > 0 //
               ? FilterType.TRIGGER_ONLY_INCREASING_EVENTS
@@ -5700,11 +6012,71 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       return F.subst(evaluated, back);
     }
 
+    /**
+     * The size of the times near <code>t</code>, which the tolerances of the events are relative to:
+     * at least 1, or the length of a shorter range.
+     */
+    double timeSize(double t) {
+      return Math.max(shortRangeFactor, Math.abs(t));
+    }
+
     BracketedUnivariateSolver<UnivariateFunction> createSolver() {
       if ("LinearInterpolation".equals(eventLocationMethod)) {
         return new RegulaFalsiSolver(0, EVENT_THRESHOLD, 0);
       }
-      return new BracketingNthOrderBrentSolver(0, EVENT_THRESHOLD, 0, 5);
+      return new EventSolver();
+    }
+  }
+
+  /**
+   * Finds the zero of an event function. The interpolation converges slowly where the function jumps
+   * over its zero, as a condition does which depends on several others: then bisection goes on.
+   */
+  private static final class EventSolver extends BracketingNthOrderBrentSolver {
+    /** The evaluations left for the bisection. */
+    private static final int BISECTIONS = 50;
+
+    EventSolver() {
+      super(0, EVENT_THRESHOLD, 0, 5);
+    }
+
+    @Override
+    public Interval solveInterval(int maxEval, UnivariateFunction f, double min, double max,
+        double startValue) {
+      if (maxEval <= BISECTIONS) {
+        return super.solveInterval(maxEval, f, min, max, startValue);
+      }
+      final double[] a = {min, f.value(min)};
+      final double[] b = {max, f.value(max)};
+      if (!(a[1] * b[1] < 0.0)) {
+        return super.solveInterval(maxEval, f, min, max, startValue);
+      }
+      try {
+        return super.solveInterval(maxEval - BISECTIONS, x -> {
+          final double value = x == min ? a[1] : x == max ? b[1] : f.value(x);
+          if (x > a[0] && x < b[0]) {
+            final double[] side = value > 0.0 == a[1] > 0.0 ? a : b;
+            side[0] = x;
+            side[1] = value;
+          }
+          return value;
+        }, min, max, startValue);
+      } catch (MathIllegalStateException mise) {
+        if (mise.getSpecifier() != LocalizedCoreFormats.MAX_COUNT_EXCEEDED) {
+          throw mise;
+        }
+      }
+      for (int i = 0; i < BISECTIONS && b[0] - a[0] > EVENT_THRESHOLD; i++) {
+        final double middle = 0.5 * (a[0] + b[0]);
+        if (middle <= a[0] || middle >= b[0]) {
+          break;
+        }
+        final double value = f.value(middle);
+        final double[] side = value > 0.0 == a[1] > 0.0 ? a : b;
+        side[0] = middle;
+        side[1] = value;
+      }
+      return new Interval(a[0], a[1], b[0], b[1]);
     }
   }
 
@@ -5721,8 +6093,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private final IExpr fCondition;
     private final IExpr fAction;
     private final BracketedUnivariateSolver<UnivariateFunction> fSolver;
-    private final double fMaxCheck;
-    private final int fMaxIterations;
+    private final MethodSettings fSettings;
 
     /**
      * The values of the event function closer to zero than this count as zero where the
@@ -5742,17 +6113,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private static final double START_DISTANCE = 1.0e-6;
 
     EventLocator(FirstOrderSystem system, EvalEngine engine, IExpr event, IExpr logical,
-        IExpr condition, IExpr action, BracketedUnivariateSolver<UnivariateFunction> solver, double maxCheck,
-        int maxIterations) {
+        IExpr condition, IExpr action, MethodSettings settings) {
       this.fSystem = system;
       this.fEngine = engine;
       this.fEvent = event;
       this.fLogical = logical;
       this.fCondition = condition;
       this.fAction = action;
-      this.fSolver = solver;
-      this.fMaxCheck = maxCheck;
-      this.fMaxIterations = maxIterations;
+      this.fSolver = settings.createSolver();
+      this.fSettings = settings;
       double scale = 1.0;
       for (double value : system.initialState) {
         scale = Math.max(scale, Math.abs(value));
@@ -5771,7 +6140,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         return value;
       }
       final double h =
-          WhenEventDetector.SAME_CROSSING * Math.max(1.0, Math.abs(state.getTime()));
+          WhenEventDetector.SAME_CROSSING * fSettings.timeSize(state.getTime());
       if (value(WhenEventDetector.shifted(state, -h)) != 0.0
           && value(WhenEventDetector.shifted(state, h)) != 0.0) {
         return value;
@@ -5780,7 +6149,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       if (fLogical.isNIL()) {
         return -WhenEventDetector.NEARLY_ZERO;
       }
-      if (distance > START_DISTANCE) {
+      if (distance > START_DISTANCE * fSettings.shortRangeFactor) {
         // the truth value is known, so the event is where it changes
         fAwayFromZero = Math.min(fAwayFromZero, distance);
       }
@@ -5794,12 +6163,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     @Override
     public AdaptableInterval getMaxCheckInterval() {
-      return AdaptableInterval.of(fMaxCheck);
+      return AdaptableInterval.of(fSettings.eventCheckInterval);
     }
 
     @Override
     public int getMaxIterationCount() {
-      return fMaxIterations;
+      return fSettings.eventMaxIterations;
     }
 
     @Override
@@ -5872,6 +6241,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     private static final double SAME_CROSSING = 1.0e-9;
 
+    /** The largest relative change of the state just after a jump. */
+    private static final double MAX_SHIFT = 1.0e-6;
+
+    /** The right hand sides after a jump, <code>null</code> until they are needed. */
+    private FirstODE fOde = null;
+
     /**
      * The time, relative to its size, in which more than {@link #MAX_CHATTER} zeros of one function
      * are the rounding errors of a function which stays at zero.
@@ -5937,6 +6312,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private final Occurrence fLast;
     /** The longest time between two looks at the function. */
     private final double fCheckInterval;
+    /**
+     * The functions whose signs decide the comparisons in a condition of several ones, otherwise
+     * empty. The condition may hold for less than {@link #fCheckInterval} between the zeros of two
+     * of them.
+     */
+    private final java.util.List<MachineExpression> fParts;
+
+    /** The number of looks at the function instead of one, if a part changes its sign. */
+    private static final int CLOSER_LOOKS = 16;
     /** The start of the time in which the zeros are counted, and their number since then. */
     private double fChatterStart = Double.NaN;
     private int fChatter = 0;
@@ -5946,6 +6330,14 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private boolean fIsStarted = false;
     /** The state the integration restarts from after a reset. */
     private double[] fResetState = null;
+    /**
+     * Whether the integrator takes the function for positive, and whether it knows a sign at all. It
+     * looks at the sign only where it starts, and after an event of this detector.
+     */
+    private boolean fIsPositive = false;
+    private boolean fIsSignKnown = false;
+    /** Whether the integrator sees the function with the opposite sign. */
+    private boolean fIsNegated = false;
     /** All detectors of the equations. */
     private java.util.List<WhenEventDetector> fAll = java.util.Collections.singletonList(this);
     /** The alternative events this one belongs to, or {@link F#NIL}. */
@@ -5956,6 +6348,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private int fRank = 0;
     /** The symbols in the action which stand for values before the events, or {@link F#NIL}. */
     private IExpr fBefore = F.NIL;
+
+    /** The states which get their new values after all events at the same time, or {@link F#NIL}. */
+    private IExpr fResets = F.NIL;
 
     private WhenEventDetector(FirstOrderSystem system, EvalEngine engine, IExpr condition,
         IExpr function, boolean becomesTrue, boolean isEquation, Occurrence last, IExpr guard,
@@ -5984,6 +6379,48 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         }
       }
       this.fCheckInterval = interval;
+      this.fParts = !isEquation && !fIsDiscrete && system.layout == null ? parts(condition)
+          : java.util.Collections.emptyList();
+    }
+
+    /** The differences of the sides of the comparisons in a condition, if there are several. */
+    private java.util.List<MachineExpression> parts(IExpr condition) {
+      final java.util.Set<IExpr> comparisons = new java.util.LinkedHashSet<IExpr>();
+      condition.has(x -> {
+        if (x.isAST2() && (x.isAST(S.Greater) || x.isAST(S.GreaterEqual) || x.isAST(S.Less)
+            || x.isAST(S.LessEqual)) && !fSystem.isDiscrete(x)) {
+          comparisons.add(F.Subtract(x.first(), x.second()));
+        }
+        return false;
+      }, false);
+      if (comparisons.size() < 2) {
+        return java.util.Collections.emptyList();
+      }
+      return comparisons.stream().map(x -> fSystem.machineExpression(x, fEngine))
+          .filter(java.util.Objects::nonNull).toList();
+    }
+
+    /** The longest time to the next look at the function after a state. */
+    private double checkInterval(ODEStateAndDerivative state) {
+      if (fParts.isEmpty()) {
+        return fCheckInterval;
+      }
+      final double[] now = point(state);
+      final double[] next = point(shifted(state, fForward ? fCheckInterval : -fCheckInterval));
+      for (MachineExpression part : fParts) {
+        if (part.value(now) * part.value(next) <= 0.0) {
+          return fCheckInterval / CLOSER_LOOKS;
+        }
+      }
+      return fCheckInterval;
+    }
+
+    /** The values of the state, and the time. */
+    private double[] point(ODEStateAndDerivative state) {
+      final double[] point =
+          java.util.Arrays.copyOf(state.getPrimaryState(), fSystem.dimension() + 1);
+      point[fSystem.dimension()] = state.getTime();
+      return point;
     }
 
     /**
@@ -6130,7 +6567,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      * With <code>{group, rank, 1}</code> the condition holds only until the action has run, and after
      * a jump of the state it is looked at when no other event is left. In
      * <code>{group, rank, late, {s -> x(t), ...}}</code> each symbol <code>s</code> stands for the
-     * value of <code>x(t)</code> before all the events at this time.
+     * value of <code>x(t)</code> before all the events at this time. A fifth element lists the
+     * states which get their new values after these events: an event which such a new value sets off
+     * comes later, and has this value before it.
      */
     private void setAlternative(IAST whenEvent) {
       if (whenEvent.argSize() == 3) {
@@ -6139,6 +6578,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         fRank = alternative.arg2().toIntDefault(0);
         fIsLate = alternative.argSize() > 2 && alternative.arg3().isOne();
         fBefore = alternative.argSize() > 3 ? alternative.arg4() : F.NIL;
+        fResets = alternative.argSize() > 4 ? alternative.get(5) : F.NIL;
       }
     }
 
@@ -6164,7 +6604,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
 
     private boolean isLastEvent(double t) {
-      return Math.abs(t - fLast.fTime) <= SAME_CROSSING * Math.max(1.0, Math.abs(t));
+      return Math.abs(t - fLast.fTime) <= SAME_CROSSING * fSettings.timeSize(t);
     }
 
     /** Whether the event happens at this state, on the line the state moves on. */
@@ -6172,9 +6612,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       if (fIsDiscrete) {
         return false;
       }
-      final double h = SAME_CROSSING * Math.max(1.0, Math.abs(state.getTime()));
-      final double before = g(shifted(state, -h));
-      final double after = g(shifted(state, h));
+      final double h = SAME_CROSSING * fSettings.timeSize(state.getTime());
+      final double before = signedValue(shifted(state, -h));
+      final double after = signedValue(shifted(state, h));
       final boolean increasing = before < 0.0 && after > 0.0;
       final boolean decreasing = before > 0.0 && after < 0.0;
       return (fBecomesTrue ? (fForward ? increasing : decreasing) : increasing || decreasing)
@@ -6204,7 +6644,24 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       fZeros = 0;
       fIsStarted = false;
       fLast.fIsZero = false;
+      fIsSignKnown = false;
+      fIsNegated = false;
       ODEEventDetector.super.init(initialState, finalTime);
+    }
+
+    /**
+     * After an event changed the state, a condition may no longer hold which the integrator takes for
+     * true. It wouldn't notice that the condition becomes true again within the next step, so it
+     * gets the function with the opposite sign.
+     */
+    @Override
+    public void reset(ODEStateAndDerivative newState, double finalTime) {
+      if (fBecomesTrue && !fIsEquation && !fIsDiscrete && fIsSignKnown) {
+        final double h =
+            (fForward ? SAME_CROSSING : -SAME_CROSSING) * fSettings.timeSize(newState.getTime());
+        fIsNegated = fIsPositive && value(newState) < 0.0 && value(shifted(newState, h)) < 0.0;
+      }
+      ODEEventDetector.super.reset(newState, finalTime);
     }
 
     /**
@@ -6215,6 +6672,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     @Override
     public double g(ODEStateAndDerivative state) {
+      final double value = signedValue(state);
+      if (!fIsSignKnown && value != 0.0) {
+        fIsSignKnown = true;
+        fIsPositive = value > 0.0;
+      }
+      return fIsNegated ? -value : value;
+    }
+
+    private double signedValue(ODEStateAndDerivative state) {
       if (fIsDiscrete) {
         return 1.0;
       }
@@ -6249,7 +6715,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     /** Whether the function is zero just before a state, or just after it. */
     private boolean isZeroBeside(ODEStateAndDerivative state, double direction) {
       return value(shifted(state,
-          direction * SAME_CROSSING * Math.max(1.0, Math.abs(state.getTime())))) == 0.0;
+          direction * SAME_CROSSING * fSettings.timeSize(state.getTime()))) == 0.0;
     }
 
     /** Whether the function is zero at a state, but not already before it. */
@@ -6258,10 +6724,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
 
     private double value(ODEStateAndDerivative state) {
+      if (fSystem.constraints != null
+          && !fFunction.isFree(x -> fSystem.constraints.isAlgebraic(x), false)) {
+        state = fSystem.constraints.project(state);
+      }
       if (fMachine != null) {
-        double[] point = java.util.Arrays.copyOf(state.getPrimaryState(), fSystem.dimension() + 1);
-        point[fSystem.dimension()] = state.getTime();
-        double value = fMachine.value(point);
+        double value = fMachine.value(point(state));
         if (Double.isFinite(value)) {
           return value;
         }
@@ -6271,7 +6739,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     @Override
     public AdaptableInterval getMaxCheckInterval() {
-      return AdaptableInterval.of(fCheckInterval);
+      return (state, isForward) -> checkInterval(state);
     }
 
     @Override
@@ -6290,7 +6758,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         @Override
         public Action eventOccurred(ODEStateAndDerivative state, ODEEventDetector detector,
             boolean increasing) {
-          return act(state, increasing);
+          fIsPositive = increasing == fForward;
+          return act(fSystem.constraints != null ? fSystem.constraints.project(state) : state,
+              increasing != fIsNegated);
         }
 
         @Override
@@ -6320,8 +6790,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         fLast.fIsZero = isZeroBeside(state, fForward ? 1.0 : -1.0);
       }
       if (fLast.fRemoved
-          || Math.abs(t - fLast.fTime) <= SAME_EVENT * Math.max(1.0, Math.abs(t))
-          || Math.abs(t - fLast.fTimeOfOther) <= SAME_CROSSING * Math.max(1.0, Math.abs(t))) {
+          || Math.abs(t - fLast.fTime) <= SAME_EVENT * fSettings.timeSize(t)
+          || Math.abs(t - fLast.fTimeOfOther) <= SAME_CROSSING * fSettings.timeSize(t)) {
         return Action.CONTINUE;
       }
       IAST rules = substitutions(state);
@@ -6342,7 +6812,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         }
       }
       if (reset) {
-        setOff(state, newState, stop);
+        setOff(state, newState, stop, false);
       }
       if (stop[0]) {
         fSettings.eventStopTime = t;
@@ -6390,15 +6860,26 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       events.sort(java.util.Comparator.comparing(detector -> detector.fIsLate));
       boolean reset = false;
+      boolean isLateReset = false;
+      IAST afterOthers = F.NIL;
       for (WhenEventDetector detector : events) {
         if (stop[0]) {
           break;
+        }
+        if (detector.fIsLate && reset && afterOthers.isNIL()) {
+          // the late events happen together, after the other ones may have changed their conditions
+          afterOthers = isLateReset ? F.CEmptyList : nextRules(before, newState);
+        }
+        isLateReset |= detector.fIsLate;
+        if (afterOthers.argSize() > 0 && !detector.holds(afterOthers)) {
+          continue;
         }
         if (detector != this) {
           detector.fLast.fTime = t;
           detector.fLast.fTimeOfOther = t;
         }
-        reset |= detector.runAfterOthers(before, before.getPrimaryState(), rules, newState, stop);
+        reset |= detector.runAfterOthers(before, before.getPrimaryState(), rules, rules, newState,
+            stop);
       }
       return reset;
     }
@@ -6407,15 +6888,16 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      * Run the action after the ones of other events at the same time.
      *
      * @param state the state before all these events, and <code>rules</code> the time and that state
+     * @param rulesBefore gives the values which the action calls the ones before the events
      * @param newState the state after the other events; receives the new values
      */
     private boolean runAfterOthers(ODEStateAndDerivative before, double[] state, IAST rules,
-        double[] newState, boolean[] stop) {
+        IAST rulesBefore, double[] newState, boolean[] stop) {
       final double[] current = newState.clone();
       final IAST currentRules = java.util.Arrays.equals(state, current) ? rules
           : fSystem.substitutions(before.getTime(), current, rates(before, current));
       final IExpr action =
-          fBefore.isPresent() ? F.subst(fAction, (IAST) F.subst(fBefore, rules)) : fAction;
+          fBefore.isPresent() ? F.subst(fAction, (IAST) F.subst(fBefore, rulesBefore)) : fAction;
       return run(action, currentRules, current, newState, stop);
     }
 
@@ -6425,7 +6907,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     private void checkChatter(double t) {
       fEngine.checkTimeLimit();
-      if (!(Math.abs(t - fChatterStart) <= CHATTER_TIME * Math.max(1.0, Math.abs(t)))) {
+      if (!(Math.abs(t - fChatterStart) <= CHATTER_TIME * fSettings.timeSize(t))) {
         fChatterStart = t;
         fChatter = 0;
       } else if (++fChatter > MAX_CHATTER) {
@@ -6441,12 +6923,23 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      * @param before the state before the jump
      * @param newState the state after it; receives the new values
      * @param stop receives <code>true</code> at index 0 if the integration should stop
+     * @param isStart whether the state jumps without an event. Then <code>newState</code> is the last
+     *        state if the integration should stop, and the late events still bring it into order
      */
-    private void setOff(ODEStateAndDerivative before, double[] newState, boolean[] stop) {
+    private void setOff(ODEStateAndDerivative before, double[] newState, boolean[] stop,
+        boolean isStart) {
       final double t = before.getTime();
       IAST previousRules = substitutions(before);
-      for (int round = 0; round < MAX_EVENT_ROUNDS && !stop[0]; round++) {
+      // the state before the events which happen together, and its rules
+      double[] stateBefore = before.getPrimaryState();
+      IAST rulesBefore = previousRules;
+      for (int round = 0; round < MAX_EVENT_ROUNDS && (isStart || !stop[0]); round++) {
         fEngine.checkTimeLimit();
+        final boolean isStopped = stop[0];
+        if (fSystem.constraints != null) {
+          // the algebraic functions jump with the values their equations contain
+          fSystem.constraints.solve(t, newState);
+        }
         final double[] current = newState.clone();
         final IAST currentRules = fSystem.substitutions(t, current, rates(before, current));
         final java.util.List<WhenEventDetector> triggered =
@@ -6455,19 +6948,16 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           // the condition of the event which causes the jump holds already, although its function
           // may be a rounding error away from its zero; the same is true for an alternative which
           // this event wins over
-          final boolean happened = round == 0 && (detector.fLast == fLast
+          final boolean happened = round == 0 && !isStart && (detector.fLast == fLast
               || detector.fLast.fTimeOfOther == t
               || (isBefore(detector) && detector.crosses(before)));
-          if (!happened && !detector.fIsLate && !detector.fLast.fRemoved
+          if (!happened && !isStopped && !detector.fIsLate && !detector.fLast.fRemoved
               && detector.becomesTrue(previousRules, currentRules)) {
             triggered.add(detector);
           }
         }
         if (triggered.isEmpty()) {
-          // the time of the event may be a rounding error before the zero of its function
-          final double h = (fForward ? SAME_CROSSING : -SAME_CROSSING) * Math.max(1.0, Math.abs(t));
-          final IAST nextRules = substitutions(shifted(
-              new ODEStateAndDerivative(t, current, rates(before, current)), h));
+          final IAST nextRules = nextRules(before, current);
           for (WhenEventDetector detector : fAll) {
             if (detector.fIsLate && !detector.fLast.fRemoved && detector.holds(nextRules)) {
               triggered.add(detector);
@@ -6475,6 +6965,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           }
         }
         boolean changed = false;
+        boolean isNext = false;
         for (WhenEventDetector detector : triggered) {
           boolean beaten = false;
           for (WhenEventDetector other : triggered) {
@@ -6482,16 +6973,53 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           }
           if (!beaten && !detector.fLast.fRemoved) {
             detector.fLast.fTime = t;
-            changed |= detector.fAlternatives.isPresent()
-                ? detector.runAfterOthers(before, current, currentRules, newState, stop)
-                : detector.run(detector.fAction, currentRules, current, newState, stop);
+            if (detector.fAlternatives.isPresent()) {
+              final boolean isAfterReset = detector.isAfterReset(before, stateBefore, current);
+              isNext |= isAfterReset;
+              changed |= detector.runAfterOthers(before, current, currentRules,
+                  isAfterReset ? currentRules : rulesBefore, newState, stop);
+            } else {
+              changed |= detector.run(detector.fAction, currentRules, current, newState, stop);
+            }
           }
         }
-        if (!changed) {
+        if (!changed && isStopped == stop[0]) {
           return;
         }
         previousRules = currentRules;
+        if (isNext) {
+          stateBefore = current;
+          rulesBefore = currentRules;
+        }
       }
+    }
+
+    /**
+     * Whether this event happens only because of a reset of a state, which comes after the events
+     * that set discrete variables.
+     *
+     * @param stateBefore the state before the events
+     * @param current the state after them
+     */
+    private boolean isAfterReset(ODEStateAndDerivative before, double[] stateBefore,
+        double[] current) {
+      if (fResets.isNIL() || fBefore.argSize() == 0) {
+        return false;
+      }
+      final double[] discrete = current.clone();
+      for (IExpr reset : (IAST) fResets) {
+        final int i = fSystem.componentIndex(reset);
+        if (i >= 0) {
+          discrete[i] = stateBefore[i];
+        }
+      }
+      if (java.util.Arrays.equals(discrete, current)) {
+        return false;
+      }
+      if (fSystem.constraints != null) {
+        fSystem.constraints.solve(before.getTime(), discrete);
+      }
+      return !holds(fSystem.substitutions(before.getTime(), discrete, rates(before, discrete)));
     }
 
     /**
@@ -6507,15 +7035,86 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         isUsed |= !F.List(detector.fCondition, detector.fGuard.orElse(F.C0), detector.fAction)
             .isFree(S.Derivative, true);
       }
-      if (isUsed) {
-        final double[] rates = fSystem.rates != null //
-            ? fSystem.rates.apply(before.getTime(), state)
-            : new FirstODE(fEngine, fSystem).computeDerivatives(before.getTime(), state);
-        if (FirstODE.isFinite(rates)) {
-          return rates;
+      return isUsed ? ratesAfter(before, state) : before.getPrimaryDerivative();
+    }
+
+    /**
+     * The time and the state just after a jump to <code>state</code>. The time of the event may be a
+     * rounding error before the zero of its function. The state is calculated to the second order,
+     * as a function may leave its zero with a slope of zero.
+     */
+    private IAST nextRules(ODEStateAndDerivative before, double[] state) {
+      final double t = before.getTime();
+      final double h = (fForward ? SAME_CROSSING : -SAME_CROSSING) * fSettings.timeSize(t);
+      final double[] current = state.clone();
+      if (fSystem.constraints != null) {
+        fSystem.constraints.solve(t, current);
+      }
+      final double[] rates = ratesAfter(before, current);
+      limitShift(rates, current, h);
+      final ODEStateAndDerivative first =
+          shifted(new ODEStateAndDerivative(t, current, rates), h);
+      try {
+        final double[] nextRates = ratesAfter(first, first.getPrimaryState());
+        limitShift(nextRates, current, h);
+        final double[] next = current.clone();
+        for (int i = 0; i < next.length; i++) {
+          next[i] += 0.5 * h * (rates[i] + nextRates[i]);
+        }
+        if (fSystem.constraints != null) {
+          fSystem.constraints.solve(t + h, next);
+        }
+        return substitutions(new ODEStateAndDerivative(t + h, next, nextRates));
+      } catch (MathRuntimeException mre) {
+        return substitutions(first);
+      }
+    }
+
+    /** A function which isn't zero keeps its sign just after a jump, however fast it changes. */
+    private static void limitShift(double[] rates, double[] state, double h) {
+      for (int i = 0; i < rates.length; i++) {
+        final double most = MAX_SHIFT * Math.max(1.0, Math.abs(state[i])) / Math.abs(h);
+        rates[i] = Math.max(-most, Math.min(most, rates[i]));
+      }
+    }
+
+    /** The derivatives of the state after a jump, or the ones before it if these aren't numbers. */
+    private double[] ratesAfter(ODEStateAndDerivative before, double[] state) {
+      if (fSystem.rates == null && fOde == null) {
+        fOde = new FirstODE(fEngine, fSystem);
+      }
+      final double[] rates = fSystem.rates != null //
+          ? fSystem.rates.apply(before.getTime(), state)
+          : fOde.computeDerivatives(before.getTime(), state);
+      return FirstODE.isFinite(rates) ? rates : before.getPrimaryDerivative().clone();
+    }
+
+    /**
+     * The state after the events which a start sets off. There no function crosses a zero, but it
+     * may leave it into the direction where a late condition holds, or have jumped over it.
+     *
+     * @param before the state before the start
+     * @param state the state at the start
+     * @param method receives the time and the state if an event stops the integration
+     */
+    static double[] afterStart(java.util.List<ODEEventDetector> detectors, double t,
+        double[] before, double[] state, FirstOrderSystem system, MethodSettings method,
+        EvalEngine engine) {
+      for (ODEEventDetector event : detectors) {
+        if (event instanceof WhenEventDetector detector && detector.fIsLate) {
+          final double[] rates = new FirstODE(engine, system).computeDerivatives(t, state);
+          final double[] newState = state.clone();
+          final boolean[] stop = new boolean[1];
+          detector.setOff(new ODEStateAndDerivative(t, before, rates), newState, stop, true);
+          if (stop[0]) {
+            system.constraints.solve(t, newState);
+            method.eventStopTime = t;
+            method.stateAtStop = newState;
+          }
+          return newState;
         }
       }
-      return before.getPrimaryDerivative();
+      return state;
     }
 
     /** Whether the condition holds with the second rules, but not with the first ones. */

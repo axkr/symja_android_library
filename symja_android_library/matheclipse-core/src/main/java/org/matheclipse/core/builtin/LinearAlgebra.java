@@ -40,8 +40,6 @@ import org.hipparchus.linear.MatrixUtils;
 import org.hipparchus.linear.OrderedComplexEigenDecomposition;
 import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.linear.RealVector;
-import org.hipparchus.linear.RiccatiEquationSolver;
-import org.hipparchus.linear.RiccatiEquationSolverImpl;
 import org.hipparchus.linear.SchurTransformer;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
@@ -82,6 +80,8 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.numerics.linalg.ContinuousRiccatiSolver;
+import org.matheclipse.core.numerics.linalg.DiscreteRiccatiSolver.NoSolutionException;
 import org.matheclipse.core.expression.data.FittedModelExpr;
 import org.matheclipse.core.expression.data.LinearSolveFunctionExpr;
 import org.matheclipse.core.expression.data.NumericArrayExpr;
@@ -9979,8 +9979,15 @@ public final class LinearAlgebra {
               if (Q != null) {
                 RealMatrix R = list2.arg2().toRealMatrix();
                 if (R != null) {
-                  RiccatiEquationSolver solver = new RiccatiEquationSolverImpl(A, B, Q, R);
-                  RealMatrix result = solver.getP();
+                  final int n = A.getRowDimension();
+                  final int m = R.getRowDimension();
+                  if (A.getColumnDimension() != n || B.getRowDimension() != n
+                      || B.getColumnDimension() != m || Q.getRowDimension() != n
+                      || Q.getColumnDimension() != n || R.getColumnDimension() != m) {
+                    return Errors.printMessage(ast.topHead(), "error",
+                        F.List("the dimensions of the matrices don't match"), engine);
+                  }
+                  RealMatrix result = ContinuousRiccatiSolver.solve(A, B, Q, R);
                   if (A.getRowDimension() <= EXACT_RICCATI_MAX_STATES
                       && ast.isFree(x -> x.isInexactNumber(), false)) {
                     IExpr exact = TimeLimits.callOrNil(engine,
@@ -9996,6 +10003,9 @@ public final class LinearAlgebra {
           }
         } catch (MathRuntimeException mrex) {
           return Errors.printMessage(ast.topHead(), mrex, engine);
+        } catch (NoSolutionException nse) {
+          return Errors.printMessage(ast.topHead(), "error",
+              F.List("the Riccati equation has no stabilizing solution"), engine);
         }
       }
       return F.NIL;
@@ -10019,6 +10029,10 @@ public final class LinearAlgebra {
         EvalEngine engine) {
       int n = numeric.getRowDimension();
       IExpr a = list1.arg1();
+      IExpr rational = rationalRiccati(list1, list2, numeric, engine);
+      if (rational != null) {
+        return rational;
+      }
       IExpr g = LinearAlgebraUtil.dotTogether(engine, list1.arg2(), F.Inverse(list2.arg2()),
           F.Transpose(list1.arg2()));
       IExpr h = engine.evaluate(F.unaryAST1(S.ArrayFlatten, F.list(F.list(a, F.Negate(g)),
@@ -10049,6 +10063,10 @@ public final class LinearAlgebra {
       if (k != n) {
         return null;
       }
+      if (engine.evaluate(F.PossibleZeroQ(F.Det(toList(v1)))).isTrue()) {
+        // a multiple eigenvalue without independent eigenvectors
+        return null;
+      }
       IExpr x = LinearAlgebraUtil.dotTogether(engine, toList(v2), F.Inverse(toList(v1)));
       if (x.isMatrix(false) == null) {
         return null;
@@ -10069,6 +10087,36 @@ public final class LinearAlgebra {
         }
       }
       return result;
+    }
+
+    /**
+     * The solution with the rational numbers near the numeric one.
+     *
+     * @return <code>null</code> if they don't solve the equation
+     */
+    private static IExpr rationalRiccati(IAST list1, IAST list2, RealMatrix numeric,
+        EvalEngine engine) {
+      final int n = numeric.getRowDimension();
+      IExpr[][] entries = new IExpr[n][n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          double value = numeric.getEntry(i, j);
+          IExpr entry = engine.evaluate(
+              F.Rationalize(F.num(value), F.num(1.0e-11 * (1.0 + Math.abs(value)))));
+          if (!entry.isRational() || ((IRational) entry).denominator().bitLength() > 14) {
+            return null;
+          }
+          entries[i][j] = entry;
+        }
+      }
+      IAST x = toList(entries);
+      IExpr xa = F.Dot(x, list1.arg1());
+      IExpr xb = F.Dot(x, list1.arg2());
+      IExpr residual = engine.evaluate(F.Plus(F.Dot(F.Transpose(list1.arg1()), x), xa,
+          F.Negate(F.Dot(xb, F.Inverse(list2.arg2()), F.Dot(F.Transpose(list1.arg2()), x))),
+          list2.arg1()));
+      return residual.isListOfLists()
+          && ((IAST) residual).forAll(row -> ((IAST) row).forAll(IExpr::isZero)) ? x : null;
     }
 
     private static IAST toList(IExpr[][] entries) {

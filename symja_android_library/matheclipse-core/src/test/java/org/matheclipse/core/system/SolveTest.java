@@ -5110,4 +5110,13 @@ public class SolveTest extends ExprEvaluatorTestCase {
         + "Method->\"DistinctRoots\"),{m,{5,7,11,13}}),5,late)", //
         "{{},{},{},{}}");
   }
+
+  /** The numerical search may run to a huge number, where a quotient gets small but isn't zero. */
+  @Test
+  public void testNumericalSearchWithoutRoot() {
+    check("Solve(0==u-r-2.5*r/(1+Abs(r)),r)", //
+        "Solve(0==-r+u+(-2.5*r)/(1+Abs(r)),r)");
+    check("Solve(0==1.5-r-(2.5*r)/(1+Abs(r)),r)", //
+        "{{r->0.581139}}");
+  }
 }

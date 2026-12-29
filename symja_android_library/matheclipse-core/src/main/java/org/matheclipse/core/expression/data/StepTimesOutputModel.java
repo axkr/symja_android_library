@@ -1,5 +1,6 @@
 package org.matheclipse.core.expression.data;
 
+import java.util.function.UnaryOperator;
 import org.hipparchus.ode.DenseOutputModel;
 import org.hipparchus.ode.ODEStateAndDerivative;
 import org.hipparchus.ode.sampling.ODEStateInterpolator;
@@ -15,6 +16,23 @@ public class StepTimesOutputModel extends DenseOutputModel {
   /** The start time and the end time of every step, in the order they were taken. */
   private double[] times = new double[16];
   private int size = 0;
+
+  /** Corrects an interpolated state, <code>null</code> without a correction. */
+  private transient UnaryOperator<ODEStateAndDerivative> projection = null;
+
+  /**
+   * Set the function which corrects the interpolated states, for example to the solution of
+   * algebraic equations they have to satisfy.
+   */
+  public void setProjection(UnaryOperator<ODEStateAndDerivative> projection) {
+    this.projection = projection;
+  }
+
+  @Override
+  public ODEStateAndDerivative getInterpolatedState(double time) {
+    ODEStateAndDerivative state = super.getInterpolatedState(time);
+    return projection != null ? projection.apply(state) : state;
+  }
 
   private void add(double t) {
     if (size == times.length) {

@@ -1,5 +1,7 @@
 package org.matheclipse.core.numerics.linalg;
 
+import java.util.Arrays;
+import org.hipparchus.complex.Complex;
 import org.hipparchus.linear.Array2DRowRealMatrix;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.linear.DecompositionSolver;
@@ -91,6 +93,14 @@ public final class DiscreteRiccatiSolver {
     if (s == null) {
       s = MatrixUtils.createRealMatrix(n, m);
     }
+    if (q.getNorm1() == 0.0 && s.getNorm1() == 0.0) {
+      Complex[] eigenvalues = eigenvalues(a);
+      if (eigenvalues != null
+          && Arrays.stream(eigenvalues).allMatch(z -> z.norm() < 1.0 - 1.0e-8)) {
+        // without a weight of the states nothing has to be done
+        return MatrixUtils.createRealMatrix(n, n);
+      }
+    }
     final int size = 2 * n + m;
     RealMatrix l = MatrixUtils.createRealMatrix(size, size);
     RealMatrix mm = MatrixUtils.createRealMatrix(size, size);
@@ -112,7 +122,29 @@ public final class DiscreteRiccatiSolver {
       throw new NoSolutionException(true);
     }
     RealMatrix cayley = sum.solve(l.subtract(mm));
-    RealMatrix sign = signFunction(cayley);
+    RealMatrix x = stableSubspace(cayley, n);
+    final boolean symmetric = isSymmetric(q) && isSymmetric(r);
+    if (symmetric) {
+      x = x.add(x.transpose()).scalarMultiply(0.5);
+    }
+    if (!isFinite(x)) {
+      throw new NoSolutionException(true);
+    }
+    x = refine(x, a, b, q, r, s, symmetric);
+    checkStabilizingSolution(x, a, b, q, r, s);
+    return x;
+  }
+
+  /**
+   * The matrix <code>X</code> for which the columns of <code>[I; X; ...]</code> span the invariant
+   * subspace of a matrix to its eigenvalues in the left half plane.
+   *
+   * @param n the dimension of this subspace
+   * @throws NoSolutionException if there is no such matrix
+   */
+  static RealMatrix stableSubspace(RealMatrix matrix, int n) throws NoSolutionException {
+    final int size = matrix.getRowDimension();
+    RealMatrix sign = signFunction(matrix);
     if (sign == null) {
       throw new NoSolutionException(true);
     }
@@ -132,17 +164,7 @@ public final class DiscreteRiccatiSolver {
       // the subspace isn't the graph of a matrix X
       throw new NoSolutionException(false);
     }
-    RealMatrix x = leastSquares.solve(p2.transpose()).transpose();
-    final boolean symmetric = isSymmetric(q) && isSymmetric(r);
-    if (symmetric) {
-      x = x.add(x.transpose()).scalarMultiply(0.5);
-    }
-    if (!isFinite(x)) {
-      throw new NoSolutionException(true);
-    }
-    x = refine(x, a, b, q, r, s, symmetric);
-    checkStabilizingSolution(x, a, b, q, r, s);
-    return x;
+    return leastSquares.solve(p2.transpose()).transpose();
   }
 
   /**
@@ -163,23 +185,34 @@ public final class DiscreteRiccatiSolver {
       // a subspace which is nearly not the graph of a matrix
       throw new NoSolutionException(false);
     }
-    double radius;
-    try {
-      radius = 0.0;
-      for (org.hipparchus.complex.Complex eigenvalue : new EigenDecompositionNonSymmetric(
-          residualAndFactors[2]).getEigenvalues()) {
-        radius = Math.max(radius, eigenvalue.norm());
-      }
-    } catch (MathRuntimeException | IndexOutOfBoundsException ex) {
-      // the decomposition fails for some matrices, e.g. a zero matrix of order 2; the residual
-      // was checked
+    Complex[] eigenvalues = eigenvalues(residualAndFactors[2]);
+    if (eigenvalues == null) {
+      // the residual was checked
       return;
     }
+    double radius = Arrays.stream(eigenvalues).mapToDouble(Complex::norm).max().orElse(0.0);
     if (radius >= 1.0 + 1.0e-8) {
       throw new NoSolutionException(false);
     }
     if (radius > 1.0 - 1.0e-8) {
       throw new NoSolutionException(true);
+    }
+  }
+
+  /**
+   * The eigenvalues of a real matrix, <code>null</code> if they can't be computed: the decomposition
+   * fails for some matrices.
+   */
+  public static Complex[] eigenvalues(RealMatrix matrix) {
+    if (matrix.getNorm1() == 0.0) {
+      Complex[] result = new Complex[matrix.getRowDimension()];
+      Arrays.fill(result, Complex.ZERO);
+      return result;
+    }
+    try {
+      return new EigenDecompositionNonSymmetric(matrix).getEigenvalues();
+    } catch (MathRuntimeException | IndexOutOfBoundsException ex) {
+      return null;
     }
   }
 
@@ -322,7 +355,7 @@ public final class DiscreteRiccatiSolver {
    * @return <code>null</code> if an iterate is singular or the iteration doesn't converge, which
    *         happens for an eigenvalue on the imaginary axis
    */
-  private static RealMatrix signFunction(RealMatrix z) {
+  static RealMatrix signFunction(RealMatrix z) {
     final int size = z.getRowDimension();
     final EvalEngine engine = EvalEngine.get();
     boolean scaling = true;
@@ -375,11 +408,11 @@ public final class DiscreteRiccatiSolver {
     return isSymmetric(realBlock(complex));
   }
 
-  private static boolean isSymmetric(RealMatrix m) {
+  static boolean isSymmetric(RealMatrix m) {
     return MatrixUtils.isSymmetric(m, 1.0e-12 * Math.max(m.getNorm1(), 1.0));
   }
 
-  private static boolean isFinite(RealMatrix m) {
+  static boolean isFinite(RealMatrix m) {
     for (int i = 0; i < m.getRowDimension(); i++) {
       for (int j = 0; j < m.getColumnDimension(); j++) {
         if (!Double.isFinite(m.getEntry(i, j))) {

@@ -2661,8 +2661,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         if (numericFlag) {
           IExpr termEqualZero = termsEqualZeroList.arg1();
           // find numerically with start value 0
-          res = FindRoot.rootsOnly(
-              () -> engine.evalQuiet(F.FindRoot(termEqualZero, F.list(firstVariable, F.C0))));
+          res = rootNearZero(termEqualZero, firstVariable, engine);
         }
       }
       if (!res.isList() || !res.isFreeOfInfinityOrIndeterminate()) {
@@ -2687,6 +2686,36 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
 
       return solveNumeric(res, numericFlag, engine);
+    }
+
+    /**
+     * Search a root of <code>expr</code> numerically with the start value <code>0</code>.
+     *
+     * @return the list of the rule <code>x->root</code>, or {@link F#NIL} if there is no root, or
+     *         only a point where the values have become small, like the ones of
+     *         <code>1/(1+Abs(x))</code> for a large <code>x</code>
+     */
+    private static @AllowNIL IExpr rootNearZero(IExpr expr, IExpr x, EvalEngine engine) {
+      IExpr roots = FindRoot
+          .rootsOnly(() -> engine.evalQuiet(F.FindRoot(expr, F.list(x, F.C0))));
+      if (!roots.isList1() || !roots.first().isRuleAST()) {
+        return F.NIL;
+      }
+      final IExpr root = roots.first().second();
+      final double atRoot = distanceToZero(expr, x, root, engine);
+      if (!(atRoot > 0.0)) {
+        return roots;
+      }
+      // the values on both sides of a root are larger than the rounding error which is left there
+      final double step = 1.0e-3 * Math.max(1.0, engine.evalN(F.Abs(root)).evalfNaN());
+      final double above = distanceToZero(expr, x, F.Plus(root, F.num(step)), engine);
+      final double below = distanceToZero(expr, x, F.Subtract(root, F.num(step)), engine);
+      return above <= 10.0 * atRoot || below <= 10.0 * atRoot ? F.NIL : roots;
+    }
+
+    private static double distanceToZero(IExpr expr, IExpr x, IExpr value, EvalEngine engine) {
+      final IExpr f = expr.isEqual() ? F.Subtract(expr.first(), expr.second()) : expr;
+      return engine.evalQuiet(F.N(F.Abs(F.subst(f, x, value)))).evalfNaN();
     }
 
     /**
@@ -4018,8 +4047,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
                 if (numericFlag) {
                   // find numerically with start value 0
                   final IExpr equation = clonedEqualZeroList.arg1();
-                  res = FindRoot.rootsOnly(() -> S.FindRoot.ofNIL(engine, equation,
-                      F.list(firstVariable, F.C0)));
+                  res = rootNearZero(equation, firstVariable, engine);
                 }
               }
               if (!res.isList()

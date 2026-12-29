@@ -70,6 +70,8 @@ public class ControlSystems {
       S.SystemsModelParallelConnect.setEvaluator(new Connect(PARALLEL));
       S.SystemsModelFeedbackConnect.setEvaluator(new Connect(FEEDBACK));
       S.SystemsModelSimplify.setEvaluator(new SystemsModelSimplify());
+      ControlDesign.initialize();
+      StabilityMargins.initialize();
       NonlinearStateSpace.initialize();
       PIDTuning.initialize();
     }
@@ -1222,7 +1224,7 @@ public class ControlSystems {
   }
 
   /** The moduli of the roots of a polynomial with ascending coefficients. */
-  private static double[] rootModuli(double[] p) {
+  static double[] rootModuli(double[] p) {
     if (p.length < 2) {
       return new double[0];
     }
@@ -1801,7 +1803,7 @@ public class ControlSystems {
   }
 
   /** One element as numbers for its frequency response. */
-  private static final class NumericElement {
+  static final class NumericElement {
     final double[] num;
     final double[] den;
     final double tau;
@@ -2117,8 +2119,31 @@ public class ControlSystems {
     }
   }
 
+  /** The element of a transfer-function model with one input and one output. */
+  static final class Element {
+    final IExpr num;
+    final IExpr den;
+    final IExpr delay;
+    final IExpr var;
+    final IExpr period;
+
+    private Element(Model model) {
+      num = model.num[0][0];
+      den = model.den[0][0];
+      delay = model.delay[0][0];
+      var = model.var;
+      period = model.samplingPeriod();
+    }
+
+    /** The element, <code>null</code> if <code>expr</code> isn't such a model. */
+    static Element of(IExpr expr, EvalEngine engine) {
+      Model model = Model.of(expr, engine);
+      return model == null || model.rows() != 1 || model.cols() != 1 ? null : new Element(model);
+    }
+  }
+
   /** Add the numeric elements of a model; <code>false</code> if it has a non-numeric one. */
-  private static boolean addElements(IExpr expr, java.util.List<NumericElement> elements,
+  static boolean addElements(IExpr expr, java.util.List<NumericElement> elements,
       EvalEngine engine) {
     Model model = Model.of(expr, engine);
     if (model == null) {
@@ -2187,7 +2212,7 @@ public class ControlSystems {
   private static final int FEEDBACK = 2;
 
   /** The value of the <code>SamplingPeriod</code> option of a model, <code>None</code> if not given. */
-  private static IExpr samplingPeriodOf(IAST model) {
+  static IExpr samplingPeriodOf(IAST model) {
     for (int i = 2; i < model.size(); i++) {
       IExpr option = model.get(i);
       if (option.isRuleAST() && option.first().equals(S.SamplingPeriod)) {
@@ -2198,7 +2223,7 @@ public class ControlSystems {
   }
 
   /** A matrix with its dimensions; a matrix with no rows still knows its number of columns. */
-  private static final class Block {
+  static final class Block {
     final int rows;
     final int cols;
     final IExpr[][] e;
@@ -2286,6 +2311,57 @@ public class ControlSystems {
 
     IAST toList() {
       return matrix(e, cols);
+    }
+
+    /** The block of a matrix expression, <code>null</code> if it isn't one. */
+    static Block of(IExpr m) {
+      int[] dimensions = m.isList() ? m.isMatrix(false) : null;
+      return dimensions == null ? null : of((IAST) m.normal(false), dimensions[0], dimensions[1]);
+    }
+
+    Block transpose() {
+      Block result = zero(cols, rows);
+      for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < cols; j++) {
+          result.e[j][i] = e[i][j];
+        }
+      }
+      return result;
+    }
+
+    /** The columns with the given numbers, which start at 1. */
+    Block columns(int[] numbers) {
+      return transpose().rows(numbers).transpose();
+    }
+
+    /** The rows with the given numbers, which start at 1. */
+    Block rows(int[] numbers) {
+      Block result = zero(numbers.length, cols);
+      for (int i = 0; i < numbers.length; i++) {
+        result.e[i] = e[numbers[i] - 1].clone();
+      }
+      return result;
+    }
+
+    Block map(java.util.function.UnaryOperator<IExpr> function) {
+      Block result = zero(rows, cols);
+      for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < cols; j++) {
+          result.e[i][j] = function.apply(e[i][j]);
+        }
+      }
+      return result;
+    }
+
+    boolean has(java.util.function.Predicate<IExpr> predicate) {
+      for (IExpr[] row : e) {
+        for (IExpr x : row) {
+          if (x.has(predicate, true)) {
+            return true;
+          }
+        }
+      }
+      return false;
     }
   }
 

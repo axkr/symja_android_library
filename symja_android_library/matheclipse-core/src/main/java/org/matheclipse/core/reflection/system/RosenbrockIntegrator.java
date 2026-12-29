@@ -39,6 +39,23 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
      *         finite differences
      */
     boolean compute(double t, double[] y, double[][] dfdy, double[] dfdt);
+
+    /**
+     * Whether a component isn't integrated, but a function of the time and the integrated ones. Its
+     * row and column in the derivatives are zero.
+     */
+    default boolean isDerived(int component) {
+      return false;
+    }
+
+    /** Set the derived components of <code>y</code> to their values at <code>(t, y)</code>. */
+    default void derive(double t, double[] y) {}
+
+    /**
+     * Set the derived components of a small change of the state to the ones which follow from the
+     * integrated ones, with the derivatives of the last {@link #compute}.
+     */
+    default void deriveChange(double[] change) {}
   }
 
   private static final double GAMMA = 0.25;
@@ -128,7 +145,7 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
       final double t = start.getTime();
       final double[] y = start.getCompleteState();
       final double[] f0 = start.getCompleteDerivative();
-      jacobian(t, y, f0, dfdy, dfdt);
+      final boolean derives = jacobian(t, y, f0, dfdy, dfdt);
       final int lower = lowerBand(dfdy);
       final int upper = upperBand(dfdy);
 
@@ -227,6 +244,12 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
           w2[i] = D21 * k1[i] + D22 * k2[i] + D23 * k3[i] + D24 * k4[i] + D25 * k5[i];
           w3[i] = D31 * k1[i] + D32 * k2[i] + D33 * k3[i] + D34 * k4[i] + D35 * k5[i];
         }
+        if (derives) {
+          fJacobian.derive(t + h, yNew);
+          fJacobian.deriveChange(k6);
+          fJacobian.deriveChange(w2);
+          fJacobian.deriveChange(w3);
+        }
         // The local error is k6. The steps of a stiff system near its slowly varying solution may
         // grow far beyond what the cubic continuous extension can follow, so the error of the
         // latter is controlled too: the derivative of the extension where the step starts is
@@ -240,6 +263,9 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
               FastMath.max(FastMath.abs(y[i]), FastMath.abs(yNew[i])));
           double ratio = k6[i] / tolerance;
           sum += ratio * ratio;
+          if (derives && fJacobian.isDerived(i)) {
+            continue;
+          }
           double dense = (yNew[i] - y[i] + w2[i] - h * slope[i]) / (8.0 * tolerance);
           denseSum += dense * dense;
         }
@@ -305,10 +331,11 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
    * by forward differences.
    *
    * @param f0 the right hand side at <code>(t, y)</code>
+   * @return whether the {@link Jacobian} was used
    */
-  private void jacobian(double t, double[] y, double[] f0, double[][] dfdy, double[] dfdt) {
+  private boolean jacobian(double t, double[] y, double[] f0, double[][] dfdy, double[] dfdt) {
     if (fJacobian != null && fJacobian.compute(t, y, dfdy, dfdt) && isFinite(dfdy, dfdt)) {
-      return;
+      return true;
     }
     final int n = y.length;
     final double root = FastMath.sqrt(FastMath.ulp(1.0));
@@ -327,6 +354,7 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
     for (int i = 0; i < n; i++) {
       dfdt[i] = (f[i] - f0[i]) / delta;
     }
+    return false;
   }
 
   private static boolean isFinite(double[][] dfdy, double[] dfdt) {
