@@ -47,12 +47,12 @@ public final class AsymptoticComparisonFunctions {
   }
 
   /** A real number or a signed infinity: a limit which is decided. */
-  private static boolean isDetermined(IExpr limit) {
+  static boolean isDetermined(IExpr limit) {
     return limit.isReal() || limit.isInfinity() || limit.isNegativeInfinity();
   }
 
   /** <code>Limit(f, rule)</code> with the direction, or the plain limit for a NIL direction. */
-  private static IExpr limit(IExpr f, IExpr rule, IExpr direction, EvalEngine engine) {
+  static IExpr limit(IExpr f, IExpr rule, IExpr direction, EvalEngine engine) {
     IAST call = direction.isPresent() ? F.Limit(f, rule, F.Rule(S.Direction, direction))
         : F.Limit(f, rule);
     return engine.evalQuiet(call);
@@ -288,148 +288,6 @@ public final class AsymptoticComparisonFunctions {
         return F.NIL;
       }
       return extremeLimit(ast.arg1(), ast.arg2(), max, engine);
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
-    }
-  }
-
-  // ---------------------------------------------------------------------------------------------
-  // SumConvergence
-
-  /**
-   * <code>SumConvergence(f, n)</code> - <code>True</code> if <code>Sum(f, {n, n0, Infinity})</code>
-   * converges, <code>False</code> if it diverges. A rational function converges if the degree of
-   * its denominator exceeds that of its numerator by at least 2, an alternating one
-   * <code>(-1)^n r(n)</code> if <code>r</code> tends to <code>0</code>; otherwise the terms must
-   * tend to <code>0</code> and the ratio test or the comparison with <code>1/n</code> decides.
-   * <code>x^n</code> converges for
-   * <code>Abs(x) &lt; 1</code> and <code>1/n^p</code> for <code>Re(p) &gt; 1</code>.
-   */
-  private static final class SumConvergence extends AbstractFunctionEvaluator {
-
-    /**
-     * Whether <code>f</code> is a sum of products and integer powers of <code>n</code>, numbers and
-     * circular functions of <code>a*n+b</code> with rational numbers <code>a != 0</code> and
-     * <code>b</code>.
-     */
-    private static boolean isTrigOfRationalMultiples(IExpr f, IExpr n) {
-      if (f.isRational() || f.equals(n)) {
-        return true;
-      }
-      if (f.isPlus() || f.isTimes()) {
-        return ((IAST) f).forAll(x -> isTrigOfRationalMultiples(x, n));
-      }
-      if (f.isPower()) {
-        return f.exponent().isInteger() && isTrigOfRationalMultiples(f.base(), n);
-      }
-      if (!f.isAST1() || !f.isTrigFunction()) {
-        return false;
-      }
-      final IExpr[] linear = f.first().linear(n);
-      return linear != null && linear[0].isRational() && linear[1].isRational()
-          && !linear[1].isZero();
-    }
-
-    /**
-     * Whether the terms stay away from 0 for infinitely many <code>n</code> if their limit over the
-     * reals doesn't exist. This is unknown for <code>Csc(n)/n^20</code>: the limit over the reals
-     * fails at the poles between the integers, and the size of the terms depends on how close the
-     * integers come to them.
-     */
-    private static boolean isBoundedAwayFromPoles(IExpr f, IExpr n) {
-      final boolean poles = !f.isFree(
-          x -> x.isFunctionID(ID.Tan, ID.Cot, ID.Sec, ID.Csc)
-              || x.isPower() && x.exponent().isNegative() && !x.base().isFree(
-                  y -> y.isAST1() && y.isTrigFunction(), true),
-          true);
-      return !poles || f.isFree(x -> x.isPower() && x.exponent().isNegative()
-          && !F.subst(x.base(), y -> y.isAST1() && y.isTrigFunction() ? F.C1 : F.NIL).isFree(n),
-          true);
-    }
-
-    /** The time for the limit of the term and for the limit of the ratio of two terms. */
-    private static final long LIMIT_MILLIS = 3000L;
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.arg1().isList()) {
-        return ast.arg1().mapThread(ast, 1);
-      }
-      final IExpr f = ast.arg1();
-      final IExpr n = ast.arg2();
-      if (!n.isSymbol()) {
-        return F.NIL;
-      }
-      if (f.isZero()) {
-        return S.True;
-      }
-      IExpr decided = SeriesTermGrowth.convergence(f, (ISymbol) n, engine);
-      if (decided.isPresent()) {
-        return decided;
-      }
-      if (f.has(IExpr::isTrigFunction, true)) {
-        final IExpr atIntegers =
-            TimeLimits.evaluateOrNil(F.Refine(f, F.Element(n, S.Integers)), LIMIT_MILLIS);
-        if (atIntegers.isNumber()) {
-          // Sin(n*Pi) is 0 and Cos(2*n*Pi) is 1 at every integer
-          return F.booleSymbol(atIntegers.isZero());
-        }
-      }
-      IExpr rule = F.Rule(n, F.CInfinity);
-      IExpr termLimit =
-          TimeLimits.callOrNil(engine, () -> limit(f, rule, F.NIL, engine), LIMIT_MILLIS);
-      if (termLimit.isPresent() && isDetermined(termLimit) && !termLimit.isZero()) {
-        return S.False;
-      }
-      if (termLimit.isIndeterminate() && isTrigOfRationalMultiples(f, n)
-          && isBoundedAwayFromPoles(f, n)) {
-        final IExpr reduced = TimeLimits.evaluateOrNil(F.TrigReduce(f), LIMIT_MILLIS);
-        if (reduced.isPresent()) {
-          final IExpr reducedLimit = reduced.equals(f) ? termLimit
-              : TimeLimits.callOrNil(engine, () -> limit(reduced, rule, F.NIL, engine),
-                  LIMIT_MILLIS);
-          if (reducedLimit.isIndeterminate()) {
-            // the angles are dense in the circle, the terms at the integers don't tend to 0 either
-            return S.False;
-          }
-          if (reducedLimit.isPresent()) {
-            // the oscillating parts cancel, like in Sin(n)*Cos(n)-Sin(2*n)/2+1/n^2
-            final IExpr converges = engine.evaluate(F.binaryAST2(S.SumConvergence, reduced, n));
-            if (converges.isTrue() || converges.isFalse()) {
-              return converges;
-            }
-          }
-        }
-      }
-      IExpr quotient = F.Times(F.subst(f, n, F.Plus(n, F.C1)), F.Power(f, F.CN1));
-      IExpr ratio = TimeLimits.callOrNil(engine,
-          () -> engine.evalQuiet(
-              F.Limit(F.Abs(F.Simplify(F.FunctionExpand(quotient))), rule)),
-          LIMIT_MILLIS);
-      if (ratio.isReal()) {
-        double r = ratio.evalf();
-        if (r < 1.0) {
-          return S.True;
-        }
-        if (r > 1.0) {
-          return S.False;
-        }
-      } else if (ratio.isInfinity()) {
-        return S.False;
-      }
-      // n*f tends to a number other than 0 or to an infinity: the terms have the same sign from
-      // some n on and aren't smaller than c/n
-      IExpr multiple = TimeLimits.callOrNil(engine,
-          () -> limit(F.Times(n, f), rule, F.NIL, engine), LIMIT_MILLIS);
-      if (multiple.isInfinity() || multiple.isNegativeInfinity() || multiple.isPresent()
-          && multiple.isNumericFunction() && multiple.isSpecialsFree()
-          && engine.evalQuiet(F.PossibleZeroQ(multiple)).isFalse()) {
-        return S.False;
-      }
-      return F.NIL;
     }
 
     @Override

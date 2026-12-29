@@ -2,14 +2,20 @@ package org.matheclipse.core.builtin;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.series.Lead;
+import org.matheclipse.core.series.LeadTerm;
 
 /**
  * The growth of the term of a series, which decides whether the series converges: a product of
@@ -17,10 +23,25 @@ import org.matheclipse.core.interfaces.ISymbol;
  * behaves for large <code>n</code> as a constant times
  *
  * <pre>
- * n^(k*n) * r^n * n^s * Log(n)^l * Log(Log(n))^m
+ * n^(k*n) * E^(c1*n^e1+c2*n^e2+...) * r^n * n^s * Log(n)^l * Log(Log(n))^m
  * </pre>
  *
- * The factors <code>Gamma(a*n+b)</code> are replaced by Stirling's formula.
+ * with exponents <code>e</code> other than <code>1</code>, and times a periodic factor. The factors
+ * <code>Gamma(a*n+b)</code> are replaced by Stirling's formula. The numbers <code>c</code>,
+ * <code>r</code>, <code>s</code>, <code>l</code> and <code>m</code> may have parameters.
+ *
+ * <p>
+ * The levels are compared from left to right: the first one which grows or decreases decides. If
+ * all levels before <code>n^s</code> have the absolute value 1,
+ * <ul>
+ * <li>the terms with a direction <code>E^(I*t*n)</code>, <code>t</code> no multiple of
+ * <code>2*Pi</code>, have bounded sums, and the series converges if the rest tends to 0 (Dirichlet),
+ * <li>with a slow phase <code>E^(I*c*n^e)</code>, <code>0&lt;e&lt;1</code>, the series and the
+ * integral converge together (van der Corput), which is for <code>Re(s)&lt;e-1</code>,
+ * <li>with a fast phase, <code>e&gt;1</code>, only estimates are known,
+ * <li>without a phase the series converges for <code>Re(s)&lt;-1</code>; at <code>Re(s)==-1</code>
+ * the logarithms decide.
+ * </ul>
  */
 final class SeriesTermGrowth {
 
@@ -45,10 +66,24 @@ final class SeriesTermGrowth {
 
   /** The divisors of the term whose leading coefficient has a parameter. */
   private final List<IExpr> parametricDivisors = new ArrayList<IExpr>();
-  /** Is there a factor which is only known to be bounded, as <code>Sin(n)</code>? */
+  /** Is there a factor which is only known to be bounded, as <code>Sin(n^2)^3</code>? */
   private boolean bounded = false;
-  /** The slope <code>a</code> if the only such factor is <code>Sin(a*n+b)</code> or a cosine. */
-  private IExpr waveNumber = F.NIL;
+  /** The factors which are periodic or almost periodic, as <code>Sin(n)</code>. */
+  private PeriodicFactor waves = null;
+  /** The factor <code>Sin(x*n+b)</code> or <code>Cos(x*n+b)</code> with a parameter in x. */
+  private IExpr symbolicWave = F.NIL;
+  /** The factors <code>base^(c*n^e)</code>, <code>e!=1</code>, as <code>{e, base, c}</code>. */
+  private final List<IExpr[]> exponentials = new ArrayList<IExpr[]>();
+  /** The highest exponent of <code>n</code> in the phase of a factor <code>Sin(n^e+...)</code>. */
+  private IExpr phase = F.NIL;
+  /** The exponent <code>j</code> of the factors which are at most <code>1/Abs(Sin(q*n))^j</code>. */
+  private IExpr smallDivisor = F.C0;
+  /** Are the factors with a small divisor positive and not smaller than 1? */
+  private boolean divisorAboveOne = true;
+  /** Is there a factor which doesn't change monotonically, as the primes? */
+  private boolean rough = false;
+  /** Is there a factor between two numbers of the same sign, as <code>2+Sin(n)</code>? */
+  private boolean enclosed = false;
   /** Is there a factor which is 0 for every large <code>n</code>, as <code>Pochhammer(-2,n)</code>? */
   private boolean terminates = false;
 
@@ -68,16 +103,147 @@ final class SeriesTermGrowth {
     if (result.isPresent()) {
       return result;
     }
-    if (!f.isPlus() && f.isFree(IExpr::isPlus, false)) {
-      return F.NIL;
+    if (f.isPlus() || !f.isFree(IExpr::isPlus, false)) {
+      IExpr together = engine.evalQuiet(F.Together(f));
+      result = productConvergence(together, n, engine);
+      if (result.isPresent()) {
+        return result;
+      }
+      IExpr expanded = engine.evalQuiet(F.Expand(f));
+      result = expanded.isPlus() ? sumConvergence((IAST) expanded, n, engine) : F.NIL;
+      if (result.isPresent()) {
+        return result;
+      }
     }
-    IExpr together = engine.evalQuiet(F.Together(f));
-    result = productConvergence(together, n, engine);
-    if (result.isPresent()) {
-      return result;
+    if (f.has(x -> x.isSin() || x.isCos(), true)) {
+      // Sin(Sqrt(n))^2/n is 1/(2*n)-Cos(2*Sqrt(n))/(2*n)
+      final IExpr reduced =
+          TimeLimits.evaluateOrNil(F.Expand(F.TrigReduce(f)), TRIG_REDUCE_MILLIS);
+      if (reduced.isPlus()) {
+        result = sumConvergence(joinedPlainTerms((IAST) reduced, engine), n, engine);
+        if (result.isPresent()) {
+          return result;
+        }
+      }
+      if (f.has(x -> x.isPower() && x.base().isNumericFunction(true) && !x.exponent().isFree(n)
+          || (x.isSin() || x.isCos()) && !x.first().isFree(F.Log(n)), true)) {
+        // Sin(Sqrt(n))*E^(I*Sqrt(n)) is I/2-I/2*E^(2*I*Sqrt(n)), Cos(Log(n)) is n^I/2+n^(-I)/2
+        final IExpr powers =
+            TimeLimits.evaluateOrNil(F.Expand(F.TrigToExp(f)), TRIG_REDUCE_MILLIS);
+        if (powers.isPlus()) {
+          return sumConvergence((IAST) powers, n, engine);
+        }
+      }
     }
-    IExpr expanded = engine.evalQuiet(F.Expand(f));
-    return expanded.isPlus() ? sumConvergence((IAST) expanded, n, engine) : F.NIL;
+    return F.NIL;
+  }
+
+  /**
+   * The sum with one common denominator for the terms without circular functions, which may cancel:
+   * <code>1/(2*n)-1/(2*n+1)</code>.
+   */
+  private static IAST joinedPlainTerms(IAST sum, EvalEngine engine) {
+    final IAST plain = sum.select(x -> x.isFree(y -> y.isSin() || y.isCos(), true));
+    if (plain.argSize() < 2) {
+      return sum;
+    }
+    final IASTAppendable result = F.PlusAlloc(sum.argSize());
+    final IExpr together = engine.evalQuiet(F.Together(plain));
+    if (!together.isZero()) {
+      result.append(together);
+    }
+    result.appendArgs(sum.select(x -> !x.isFree(y -> y.isSin() || y.isCos(), true)));
+    return result;
+  }
+
+  /** The time to write a term as a sum of circular functions. */
+  private static final long TRIG_REDUCE_MILLIS = 1000L;
+
+  /** The tests which <code>SumConvergence</code> can be asked to use. */
+  enum Test {
+    RATIO, ROOT, RAABE, INTEGRAL;
+
+    /** @return <code>null</code> for the name of another method */
+    static Test of(IExpr name) {
+      switch (name.isString() ? name.toString() : "") {
+        case "RatioTest":
+          return RATIO;
+        case "RootTest":
+          return ROOT;
+        case "RaabeTest":
+          return RAABE;
+        case "IntegralTest":
+          return INTEGRAL;
+        default:
+          return null;
+      }
+    }
+  }
+
+  /**
+   * As {@link #convergence(IExpr, ISymbol, EvalEngine)}, if the <code>test</code> decides the
+   * convergence, at least for some values of the parameters.
+   *
+   * @return {@link F#NIL} if the test isn't applicable to <code>f</code> or decides nothing
+   */
+  static @AllowNIL IExpr convergence(IExpr f, ISymbol n, Test test, EvalEngine engine) {
+    for (IExpr term : new IExpr[] {f, engine.evalQuiet(F.Together(f))}) {
+      final SeriesTermGrowth growth = new SeriesTermGrowth(n, engine);
+      if (growth.multiply(term, F.C1)) {
+        return growth.isDecidedBy(term, test) ? growth.withDivisorConditions(term, growth.decide())
+            : F.NIL;
+      }
+    }
+    return F.NIL;
+  }
+
+  private boolean isDecidedBy(IExpr f, Test test) {
+    if (enclosed) {
+      return false;
+    }
+    if (terminates || !factorialRate.isZero()) {
+      return test == Test.RATIO || test == Test.ROOT || hasPositiveValues(f);
+    }
+    // the limit of the ratio of two terms and of the root of a term is Abs(r)
+    final boolean isGeometric = exponentials.stream().anyMatch(x -> isAboveOne(x[0]))
+        || ratioBase.isPresent() || compareToOne(engine.evaluate(F.Abs(ratio))) != 0;
+    switch (test) {
+      case RATIO:
+      case ROOT:
+        return isGeometric && waves == null && symbolicWave.isNIL() && phase.isNIL() && !bounded;
+      case RAABE:
+        // n*(a(n)/a(n+1)-1) tends to -s
+        return hasPositiveValues(f)
+            && (isGeometric || !exponentials.isEmpty() || !engine.evaluate(power).isMinusOne()
+                || logPower.isZero() && logLogPower.isZero());
+      default:
+        return hasPositiveValues(f) && !rough;
+    }
+  }
+
+  private boolean isAboveOne(IExpr e) {
+    return engine.evalTrue(F.Greater(e, F.C1));
+  }
+
+  /**
+   * Is the term known to be a positive number for large <code>n</code>, or a negative one, at least
+   * for real parameters in the exponents of <code>n</code> and <code>Log(n)</code>?
+   */
+  private boolean hasPositiveValues(IExpr f) {
+    return !bounded && waves == null && symbolicWave.isNIL() && phase.isNIL()
+        && smallDivisor.isZero() && ratioBase.isNIL()
+        && exponentials.stream().allMatch(x -> isReal(F.Times(x[2], F.Log(x[1]))))
+        && compareToOne(engine.evaluate(F.Divide(ratio, F.Abs(ratio)))) == 0
+        && isRealOrParameter(power) && isRealOrParameter(logPower)
+        && isRealOrParameter(logLogPower);
+  }
+
+  private boolean isRealOrParameter(IExpr x) {
+    return !x.isNumericFunction(true) || isReal(x);
+  }
+
+  private boolean isReal(IExpr x) {
+    return engine.evalTrue(F.Element(x, S.Reals));
   }
 
   private static @AllowNIL IExpr productConvergence(IExpr f, ISymbol n, EvalEngine engine) {
@@ -141,6 +307,11 @@ final class SeriesTermGrowth {
    * one series needs a condition, it is the condition for the sum.
    */
   private static @AllowNIL IExpr sumConvergence(IAST sum, ISymbol n, EvalEngine engine) {
+    final IExpr conjunction =
+        sumOfPositiveMultiples(sum, n, engine).orElseGet(() -> sumOfTwoPowers(sum, n, engine));
+    if (conjunction.isPresent()) {
+      return conjunction;
+    }
     int divergent = 0;
     int vanishing = 0;
     int constant = 0;
@@ -153,7 +324,7 @@ final class SeriesTermGrowth {
       IExpr converges = growth.withDivisorConditions(term, growth.decide());
       if (converges.isTrue() || growth.vanishes()) {
         vanishing++;
-      } else if (converges.isFalse() && !growth.bounded) {
+      } else if (converges.isFalse() && growth.isAwayFromZero()) {
         constant++;
       }
       if (converges.isFalse()) {
@@ -176,6 +347,101 @@ final class SeriesTermGrowth {
       return F.NIL;
     }
     return F.booleSymbol(divergent == 0);
+  }
+
+  /**
+   * If the terms are asymptotically positive multiples of <code>n^s*Log(n)^l*...</code>, no two of
+   * them cancel, so that all of their series have to converge.
+   */
+  private static @AllowNIL IExpr sumOfPositiveMultiples(IAST sum, ISymbol n, EvalEngine engine) {
+    final IASTAppendable conditions = F.ast(S.And, sum.argSize());
+    for (IExpr term : sum) {
+      final SeriesTermGrowth growth = new SeriesTermGrowth(n, engine);
+      if (!growth.multiply(term, F.C1) || growth.bounded || growth.waves != null
+          || growth.symbolicWave.isPresent() || growth.phase.isPresent()
+          || !growth.smallDivisor.isZero() || growth.terminates
+          || !growth.parametricDivisors.isEmpty() || !growth.hasPositiveConstant(term)) {
+        return F.NIL;
+      }
+      final IExpr converges = growth.decide();
+      if (converges.isNIL()) {
+        return F.NIL;
+      }
+      if (!conditions.contains(converges)) {
+        conditions.append(converges);
+      }
+    }
+    return engine.evaluate(conditions);
+  }
+
+  /**
+   * The series of <code>c1*n^s1+c2*n^s2</code> with different exponents converges only if both
+   * series do. With the same exponent it is <code>(c1+c2)*n^s1</code>.
+   */
+  private static @AllowNIL IExpr sumOfTwoPowers(IAST sum, ISymbol n, EvalEngine engine) {
+    if (sum.argSize() != 2) {
+      return F.NIL;
+    }
+    final IExpr[] exponents = new IExpr[2];
+    final IExpr[] coefficients = new IExpr[2];
+    final IASTAppendable conditions = F.ast(S.And, 2);
+    for (int i = 0; i < 2; i++) {
+      final IExpr term = sum.get(i + 1);
+      exponents[i] = engine.evaluate(F.Simplify(F.Divide(F.Times(n, F.D(term, n)), term)));
+      coefficients[i] = engine.evaluate(F.Divide(term, F.Power(n, exponents[i])));
+      if (!exponents[i].isFree(n) || !coefficients[i].isNumericFunction(true)
+          || coefficients[i].isZero()) {
+        return F.NIL;
+      }
+      final IExpr converges =
+          productConvergence(engine.evaluate(F.Power(n, exponents[i])), n, engine);
+      if (converges.isNIL()) {
+        return F.NIL;
+      }
+      if (!conditions.contains(converges)) {
+        conditions.append(converges);
+      }
+    }
+    final IExpr total = engine.evaluate(F.Simplify(F.Plus(coefficients[0], coefficients[1])));
+    final IExpr both = engine.evaluate(conditions);
+    if (!total.isZero()) {
+      return engine.evalQuiet(F.PossibleZeroQ(total)).isFalse() ? both : F.NIL;
+    }
+    if (conditions.exists(x -> x.isTrue())) {
+      // 1/n^3-1/n^p converges for p==3 in any case
+      return both;
+    }
+    final boolean isNegative =
+        java.util.Arrays.stream(exponents).allMatch(x -> x.isReal() || isNegated(x));
+    // p==1
+    final IExpr left = exponents[exponents[0].isReal() ? 1 : 0];
+    final IExpr right = exponents[exponents[0].isReal() ? 0 : 1];
+    final IExpr equal = isNegative ? F.Equal(F.Negate(left), F.Negate(right)) : F.Equal(left, right);
+    return engine.evaluate(F.Or(equal, both));
+  }
+
+  /** Is <code>C</code> positive in the growth <code>C*r^n*n^s*...</code> of the factor? */
+  private boolean hasPositiveConstant(IExpr factor) {
+    if (factor.isFree(n)) {
+      return factor.isPositive();
+    }
+    if (factor.isTimes()) {
+      return ((IAST) factor).forAll(x -> hasPositiveConstant(x));
+    }
+    if (factor.isPower()) {
+      final IExpr exponent = factor.exponent();
+      if (exponent.isFree(n)) {
+        return hasPositiveConstant(factor.base());
+      }
+      final IExpr[] line = line(exponent);
+      return factor.base().isFree(n) && line != null
+          && (line[1].isZero() || factor.base().isPositive() && line[1].isRealResult());
+    }
+    if (factor.isLog() || factor.isAST(S.Factorial, 2) || factor.isAST(S.HarmonicNumber, 2)) {
+      return leadingTerm(factor.first()) != null && leadingTerm(factor.first())[1].isPositive();
+    }
+    final IExpr[] leading = leadingTerm(factor);
+    return leading != null && leading[1].isPositive();
   }
 
   /**
@@ -228,14 +494,34 @@ final class SeriesTermGrowth {
     if (factor.isAST1() && isIdentityAtZero(factor.head()) && multiplySmall(factor.first(), exponent)) {
       return true;
     }
+    if (exponent.isInteger() && exponent.isPositive() && isPeriodicCandidate(factor)) {
+      final PeriodicFactor periodic =
+          PeriodicFactor.of(exponent.isOne() ? factor : F.Power(factor, exponent), n, engine);
+      if (periodic != null) {
+        waves = waves == null ? periodic : waves.times(periodic);
+        return waves != null;
+      }
+    }
     if (factor.isSin() || factor.isCos()) {
-      IExpr[] line = exponent.isOne() && !bounded ? line(factor.first()) : null;
-      waveNumber = line == null ? F.NIL : line[0];
-      bounded = true;
-      return exponent.isPositive() && isRealPolynomial(factor.first());
+      if (exponent.isPositive()) {
+        return multiplyOscillation((IAST) factor, exponent);
+      }
+    }
+    if (multiplySmallDivisor(factor, exponent)) {
+      return true;
     }
     if (factor.isLog() && multiplySmall(F.Subtract(factor.first(), F.C1), exponent)) {
       return true;
+    }
+    if (factor.isPlus()) {
+      if (isEnclosed((IAST) factor)) {
+        enclosed = true;
+        rough = true;
+        return exponent.isReal();
+      }
+      if (multiplyDistanceToLimit((IAST) factor, exponent)) {
+        return true;
+      }
     }
     if (factor.isLog() && factor.first().isLog()) {
       IExpr[] leading = leadingTerm(factor.first().first());
@@ -256,13 +542,271 @@ final class SeriesTermGrowth {
     // only the degree matters here, also with a parameter in the leading coefficient
     IExpr degree = degree(factor);
     if (degree.isNIL()) {
-      return false;
+      return multiplySpecialFunction(factor, exponent) || multiplyLeadingTerm(factor, exponent);
     }
     if (exponent.isNegative() && leadingTerm(factor) == null) {
       parametricDivisors.add(factor);
     }
     power = add(power, F.Times(degree, exponent));
     return true;
+  }
+
+  /**
+   * Is the sum a number <code>a</code> and multiples of circular functions of real numbers, whose
+   * coefficients are together smaller than <code>Abs(a)</code>? Then the sum has the sign of
+   * <code>a</code> and stays between two numbers other than 0.
+   */
+  private boolean isEnclosed(IAST sum) {
+    IExpr distance = F.C0;
+    for (IExpr term : sum) {
+      if (term.isFree(n)) {
+        if (!isRealNumber(term)) {
+          return false;
+        }
+        distance = F.Plus(distance, term);
+      }
+    }
+    distance = F.Abs(distance);
+    for (IExpr term : sum) {
+      if (term.isFree(n)) {
+        continue;
+      }
+      for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
+        final IExpr wave =
+            factor.isPower() && factor.exponent().isInteger() && factor.exponent().isPositive()
+                ? factor.base()
+                : factor;
+        if (factor.isFree(n) ? !isRealNumber(factor)
+            : !wave.isSin() && !wave.isCos() || !isRealForLarge(wave.first())) {
+          return false;
+        }
+      }
+      distance = F.Subtract(distance,
+          F.Abs(term.isTimes() ? ((IAST) term).select(x -> x.isFree(n)).oneIdentity1() : F.C1));
+    }
+    return engine.evalTrue(F.Greater(distance, F.C0));
+  }
+
+  /**
+   * Multiply the term by a power of <code>c*f(x)-c</code> for a function <code>f</code> which tends
+   * to 1: <code>Zeta(x)-1</code> behaves as <code>2^(-x)</code>, and <code>Tanh(x)-1</code> and
+   * <code>Coth(x)-1</code> as multiples of <code>E^(-2*x)</code>.
+   */
+  private boolean multiplyDistanceToLimit(IAST sum, IExpr exponent) {
+    if (!sum.isPlus2() || !sum.arg1().isFree(n) || !exponent.isReal()) {
+      return false;
+    }
+    final IExpr f = engine.evaluate(F.Divide(sum.arg2(), F.Negate(sum.arg1())));
+    if (!f.isAST1() || !f.isFunctionID(ID.Zeta, ID.Tanh, ID.Coth)) {
+      return false;
+    }
+    final IExpr[] line = line(f.first());
+    if (line == null || !line[0].isReal() || !line[0].isPositive() || !line[1].isRealResult()) {
+      return false;
+    }
+    final IExpr slope = engine.evaluate(F.Times(F.CN1, line[0], exponent));
+    return f.isFunctionID(ID.Zeta) ? multiplyGeometric(F.C2, slope, exponent)
+        : multiplyGeometric(S.E, engine.evaluate(F.Times(F.C2, slope)), exponent);
+  }
+
+  /** Does the factor depend on <code>n</code> only through functions which may be periodic? */
+  private boolean isPeriodicCandidate(IExpr factor) {
+    return !factor.isFree(x -> x.isSin() || x.isCos() || x.isAST(S.Mod, 3)
+        || x.isPower() && x.base().isFree(n) && !x.exponent().isFree(n), false);
+  }
+
+  /** Multiply the term by a power of <code>Sin(p)</code> or <code>Cos(p)</code>. */
+  private boolean multiplyOscillation(IAST wave, IExpr exponent) {
+    final IExpr argument = engine.evalQuiet(F.Expand(wave.arg1()));
+    final IExpr[] line = argument.linear(n);
+    if (line != null && !line[1].isNumericFunction(true)) {
+      if (!exponent.isOne() || symbolicWave.isPresent() || !isRealNumber(line[0])) {
+        return false;
+      }
+      symbolicWave = F.unaryAST1(wave.head(), argument);
+      return true;
+    }
+    if (PeriodicFactor.isPeriodicPhase(argument, n, engine)) {
+      // Sin(Pi*n^2) is 0 for every n, here the period is too long to know the values
+      bounded = true;
+      return true;
+    }
+    IExpr highest = F.NIL;
+    for (IExpr term : argument.isPlus() ? (IAST) argument : F.Plus(argument)) {
+      if (term.isFree(n)) {
+        if (!isRealNumber(term)) {
+          return false;
+        }
+        continue;
+      }
+      final IExpr degree = engine.evaluate(F.Divide(F.Times(n, F.D(term, n)), term));
+      if (!degree.isReal() || !degree.isPositive()
+          || !isRealNumber(engine.evaluate(F.Divide(term, F.Power(n, degree))))) {
+        bounded = true;
+        return isRealForLarge(argument);
+      }
+      if (highest.isNIL() || engine.evalTrue(F.Greater(degree, highest))) {
+        highest = degree;
+      }
+    }
+    if (highest.isNIL()) {
+      return false;
+    }
+    if (exponent.isOne() && phase.isNIL() && !highest.isOne()) {
+      phase = highest;
+    } else {
+      bounded = true;
+    }
+    return true;
+  }
+
+  /** Is <code>x</code> a real number for all large <code>n</code>, as <code>Log(n)^2/n</code>? */
+  private boolean isRealForLarge(IExpr x) {
+    if (x.isFree(n)) {
+      return isRealNumber(x);
+    }
+    if (x.isPlus() || x.isTimes()) {
+      return ((IAST) x).forAll(t -> isRealForLarge(t));
+    }
+    if (x.isPower()) {
+      return x.exponent().isInteger() && isRealForLarge(x.base())
+          || x.exponent().isReal() && (x.base().equals(n) || x.base().equals(F.Log(n)));
+    }
+    return x.equals(n) || x.isLog() && (x.first().equals(n) || x.first().equals(F.Log(n)));
+  }
+
+  private static boolean isRealNumber(IExpr x) {
+    return x.isNumericFunction(true) && x.isRealResult();
+  }
+
+  /**
+   * Multiply the term by a factor which is large if <code>q*n</code> is close to a multiple of
+   * <code>Pi</code> or of <code>Pi/2</code>, for a rational number <code>q</code>.
+   */
+  private boolean multiplySmallDivisor(IExpr factor, IExpr exponent) {
+    final IExpr f = factor.isAbs() ? factor.first() : factor;
+    if (!f.isAST1() || !f.first().isTimes() && !f.first().equals(n) || !exponent.isReal()) {
+      return false;
+    }
+    final IExpr[] line = f.first().linear(n);
+    if (line == null || !line[0].isZero() || !line[1].isRational() || line[1].isZero()) {
+      return false;
+    }
+    final boolean isReciprocal = f.isFunctionID(ID.Csc, ID.Sec);
+    if (isReciprocal && exponent.isNegative()
+        || !isReciprocal && f.isFunctionID(ID.Sin, ID.Cos) && exponent.isPositive()) {
+      bounded = true;
+      return true;
+    }
+    if (!isReciprocal && !f.isFunctionID(ID.Sin, ID.Cos, ID.Tan, ID.Cot)) {
+      return false;
+    }
+    smallDivisor = add(smallDivisor, F.Abs(exponent));
+    divisorAboveOne &= !f.isFunctionID(ID.Tan, ID.Cot) && (factor.isAbs()
+        || exponent.isInteger() && engine.evaluate(F.EvenQ(exponent)).isTrue());
+    return true;
+  }
+
+  /** Multiply the term by the power of a function whose asymptotic behaviour is known. */
+  private boolean multiplySpecialFunction(IExpr factor, IExpr exponent) {
+    if (!factor.isAST()) {
+      return false;
+    }
+    final IAST f = (IAST) factor;
+    final IExpr[] line = f.isEmpty() ? null : line(f.last());
+    if (line == null || !line[0].isReal() || !line[0].isPositive() || !line[1].isRealResult()) {
+      return false;
+    }
+    if (f.isAST1() && f.isFunctionID(ID.Floor, ID.Ceiling, ID.Round)) {
+      rough = true;
+      power = add(power, exponent);
+      return true;
+    }
+    if (f.isAST(S.Prime, 2)) {
+      if (!line[0].isInteger() || !line[1].isInteger()) {
+        return false;
+      }
+      rough = true;
+      power = add(power, exponent);
+      logPower = add(logPower, exponent);
+      return true;
+    }
+    if (f.isAST(S.Fibonacci, 2) || f.isAST(S.LucasL, 2)) {
+      return exponent.isReal()
+          && multiplyGeometric(S.GoldenRatio, engine.evaluate(F.Times(line[0], exponent)), exponent);
+    }
+    if (f.isAST1() && f.isFunctionID(ID.Sinh, ID.Cosh, ID.Sech, ID.Csch)) {
+      final IExpr x = f.isFunctionID(ID.Sinh, ID.Cosh) ? exponent : engine.evaluate(F.Negate(exponent));
+      return exponent.isReal()
+          && multiplyGeometric(S.E, engine.evaluate(F.Times(line[0], x)), x);
+    }
+    if (f.isAST(S.CatalanNumber, 2)) {
+      power = add(power, F.Times(F.QQ(-3, 2), exponent));
+      return exponent.isReal()
+          && multiplyGeometric(F.C4, engine.evaluate(F.Times(line[0], exponent)), exponent);
+    }
+    if (f.isAST(S.PolyGamma, 2) || f.isAST(S.PolyGamma, 3) && f.arg1().isZero()) {
+      logPower = add(logPower, exponent);
+      return true;
+    }
+    if (f.isAST(S.PolyGamma, 3) && f.arg1().isInteger() && f.arg1().isPositive()) {
+      power = add(power, F.Times(F.Negate(f.arg1()), exponent));
+      return true;
+    }
+    // these tend to a number other than 0
+    return f.isAST(S.Zeta, 2) || f.isAST(S.ArcTan, 2) || f.isAST(S.Tanh, 2) || f.isAST(S.Coth, 2)
+        || f.isAST(S.Erf, 2);
+  }
+
+  /**
+   * Multiply the term by a power of <code>c*n^s</code>, the leading term of the factor for
+   * <code>n -&gt; Infinity</code>: <code>1-Cos(1/n)</code> behaves as <code>1/(2*n^2)</code>.
+   */
+  private boolean multiplyLeadingTerm(IExpr factor, IExpr exponent) {
+    if (!isSmooth(factor)) {
+      return false;
+    }
+    final Lead lead = TimeLimits.call(engine, () -> {
+      final ISymbol t = F.Dummy("t");
+      final Lead term =
+          LeadTerm.leadTerm(engine.evaluate(F.subst(factor, n, F.Power(t, F.CN1))), t, engine);
+      return term == null || !term.exponent().isReal() || !term.coefficient().isFree(t)
+          || term.coefficientHasLogx() || !term.coefficient().isNumericFunction(true)
+          || term.coefficient().isZero() ? null : term;
+    }, LEADING_TERM_MILLIS, () -> null);
+    if (lead == null) {
+      return false;
+    }
+    power = add(power, F.Times(F.CN1, lead.exponent(), exponent));
+    return true;
+  }
+
+  /** The time to find the leading term of a factor. */
+  private static final long LEADING_TERM_MILLIS = 1000L;
+
+  /** Is the factor made of elementary functions which don't oscillate or jump at Infinity? */
+  private boolean isSmooth(IExpr f) {
+    if (f.isFree(n) || f.equals(n)) {
+      return f.isFree(n) ? f.isNumericFunction(true) : true;
+    }
+    if (f.isPower()) {
+      return f.exponent().isReal() && isSmooth(f.base());
+    }
+    if (f.isPlus() || f.isTimes()) {
+      return ((IAST) f).forAll(x -> isSmooth(x));
+    }
+    if (!f.isAST1()) {
+      return false;
+    }
+    final IExpr x = f.first();
+    if (f.isLog() || f.isFunctionID(ID.ArcTan, ID.ArcCot, ID.Tanh, ID.Coth, ID.ArcSinh)) {
+      return isSmooth(x);
+    }
+    if (f.isFunctionID(ID.Sin, ID.Cos, ID.Tan, ID.Sec, ID.Sinh, ID.Cosh, ID.ArcSin, ID.ArcTanh)) {
+      final SeriesTermGrowth growth = new SeriesTermGrowth(n, engine);
+      return growth.multiply(engine.evalQuiet(F.Together(x)), F.C1) && growth.vanishes();
+    }
+    return false;
   }
 
   private static boolean isNonPositiveInteger(IExpr x) {
@@ -297,14 +841,27 @@ final class SeriesTermGrowth {
 
   /** Is it known that the term tends to 0? */
   private boolean vanishes() {
-    if (bounded || terminates || ratioBase.isPresent() || !factorialRate.isReal() || !power.isReal()) {
+    if (bounded || waves != null || symbolicWave.isPresent() || phase.isPresent()
+        || !smallDivisor.isZero() || !exponentials.isEmpty() || terminates || ratioBase.isPresent()
+        || !factorialRate.isReal() || !power.isReal() || !logPower.isReal()
+        || !logLogPower.isReal()) {
       return false;
     }
     if (!factorialRate.isZero()) {
       return factorialRate.isNegative();
     }
     int size = compareToOne(engine.evaluate(F.Abs(ratio)));
-    return size == 0 ? tendsToZero() : size == -1;
+    return size == 0 ? tendsToZero().isTrue() : size == -1;
+  }
+
+  /** Is it known that the term doesn't tend to 0, whatever its oscillating factors are? */
+  private boolean isAwayFromZero() {
+    if (bounded || !smallDivisor.isZero() || !exponentials.isEmpty() || terminates
+        || ratioBase.isPresent() || !factorialRate.isZero()) {
+      return false;
+    }
+    final int size = compareToOne(engine.evaluate(F.Abs(ratio)));
+    return size == 1 || size == 0 && tendsToZero().isFalse();
   }
 
   /** Multiply the term by <code>(base^x)^exponent</code>. */
@@ -313,8 +870,11 @@ final class SeriesTermGrowth {
       return multiply(base, engine.evaluate(F.Times(x, exponent)));
     }
     IExpr[] line = line(x);
-    if (line == null || !exponent.isReal()) {
+    if (!exponent.isReal()) {
       return false;
+    }
+    if (line == null) {
+      return multiplyExponential(base, x, exponent);
     }
     IExpr slope = engine.evaluate(F.Times(line[0], exponent));
     if (base.isFree(n)) {
@@ -333,7 +893,7 @@ final class SeriesTermGrowth {
     }
     // (c*n^d + ...)^(a*n+b)
     IExpr[] leading = leadingTerm(base);
-    if (leading == null || !leading[1].isPositive() || !line[0].isReal()) {
+    if (leading == null || !leading[1].isPositive() || !line[0].isNumericFunction(true)) {
       return false;
     }
     factorialRate = add(factorialRate, F.Times(leading[0], slope));
@@ -341,6 +901,113 @@ final class SeriesTermGrowth {
     power = add(power, F.Times(leading[0], line[1], exponent));
     return true;
   }
+
+  /**
+   * Multiply the term by <code>(base^x)^exponent</code> for a sum <code>x</code> of terms
+   * <code>c*n^e</code>, <code>c*Log(n)</code> and <code>c*n*Log(n)</code>.
+   */
+  private boolean multiplyExponential(IExpr base, IExpr x, IExpr exponent) {
+    if (base.isZero() || !(base.isPositive() || exponent.isInteger())) {
+      return false;
+    }
+    if (!base.isFree(n)) {
+      // (1+1/n)^(-n^2) is E^(-n+1/2-1/(3*n)+...)
+      final IExpr expansion = exponentAtInfinity(base, x);
+      return expansion.isPresent() && multiplyPower(S.E, expansion, exponent);
+    }
+    final IExpr sum = engine.evalQuiet(F.Expand(x));
+    for (IExpr term : sum.isPlus() ? (IAST) sum : F.Plus(sum)) {
+      if (term.isFree(n)) {
+        continue;
+      }
+      final IExpr logarithm = F.Log(n);
+      final boolean isLogarithmic = !term.isFree(logarithm);
+      final IExpr monomial = isLogarithmic ? engine.evaluate(F.Divide(term, logarithm)) : term;
+      final IExpr degree = engine.evaluate(F.Divide(F.Times(n, F.D(monomial, n)), monomial));
+      if (!degree.isReal()) {
+        return false;
+      }
+      final IExpr coefficient =
+          engine.evaluate(F.Times(F.Divide(monomial, F.Power(n, degree)), exponent));
+      if (!coefficient.isFree(n)) {
+        return false;
+      }
+      if (isLogarithmic) {
+        final IExpr rate = engine.evaluate(F.Times(coefficient, F.Log(base)));
+        if (degree.isZero()) {
+          power = add(power, rate);
+        } else if (degree.isOne()) {
+          factorialRate = add(factorialRate, rate);
+        } else if (degree.isPositive()) {
+          return false;
+        }
+      } else if (degree.isOne()) {
+        if (!multiplyGeometric(base, coefficient, exponent)) {
+          return false;
+        }
+      } else if (degree.isPositive() && !addExponential(degree, base, coefficient)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Multiply the term by <code>base^(c*n^e)</code>. */
+  private boolean addExponential(IExpr e, IExpr base, IExpr c) {
+    final boolean isNumber = base.isNumericFunction(true) && c.isNumericFunction(true);
+    if (!isNumber && !base.isPositive() && !c.isReal()) {
+      return false;
+    }
+    final IExpr[] entry = isNumber ? new IExpr[] {e, S.E, engine.evaluate(F.Times(c, F.Log(base)))}
+        : new IExpr[] {e, base, c};
+    for (int i = 0; i < exponentials.size(); i++) {
+      final IExpr[] old = exponentials.get(i);
+      if (old[0].equals(e)) {
+        if (!old[1].equals(entry[1])) {
+          return false;
+        }
+        final IExpr sum = add(old[2], entry[2]);
+        if (sum.isZero()) {
+          exponentials.remove(i);
+        } else {
+          exponentials.set(i, new IExpr[] {e, old[1], sum});
+        }
+        return true;
+      }
+      if (engine.evalTrue(F.Greater(e, old[0]))) {
+        exponentials.add(i, entry);
+        return true;
+      }
+    }
+    exponentials.add(entry);
+    return true;
+  }
+
+  /**
+   * The terms of <code>x*Log(base)</code> which don't tend to 0 for a quotient <code>base</code> of
+   * polynomials with a positive limit and a polynomial <code>x</code>.
+   */
+  private @AllowNIL IExpr exponentAtInfinity(IExpr base, IExpr x) {
+    final IExpr together = engine.evalQuiet(F.Together(base));
+    final IExpr[] upper = leadingTerm(engine.evaluate(F.Numerator(together)));
+    final IExpr[] lower = leadingTerm(engine.evaluate(F.Denominator(together)));
+    final int degree = degree(x).orElse(F.C0).toIntDefault();
+    if (upper == null || lower == null || !upper[0].equals(lower[0]) || !upper[1].isPositive()
+        || !lower[1].isPositive() || degree < 1 || degree > MAX_EXPANSION) {
+      return F.NIL;
+    }
+    final ISymbol t = F.Dummy("t");
+    final IExpr logarithm = TimeLimits.evaluateOrNil(F.Normal(F.Series(
+        F.Log(engine.evaluate(F.Together(F.subst(together, n, F.Power(t, F.CN1))))),
+        F.list(t, F.C0, F.ZZ(degree)))), LEADING_TERM_MILLIS);
+    if (logarithm.isNIL() || !logarithm.isFreeAST(S.Series)) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.Expand(F.Times(x, F.subst(logarithm, t, F.Power(n, F.CN1)))));
+  }
+
+  /** The highest degree of an exponent in {@link #exponentAtInfinity(IExpr, IExpr)}. */
+  private static final int MAX_EXPANSION = 8;
 
   /** Are both polynomials, at least one of them not constant, positive for large <code>n</code>? */
   private boolean isPositiveQuotient(IExpr numerator, IExpr denominator) {
@@ -377,10 +1044,17 @@ final class SeriesTermGrowth {
   /** Multiply the term by <code>base^(slope*n)</code> for a <code>base</code> with a parameter. */
   private boolean multiplyRatioBase(IExpr base, IExpr slope) {
     if (ratioBase.isPresent() && !ratioBase.equals(base)) {
-      if (!slope.equals(ratioPower) || !slope.isInteger()) {
+      if (!ratioPower.isInteger() || !slope.isInteger()) {
         return false;
       }
-      ratioBase = engine.evaluate(F.Times(ratioBase, base));
+      if (slope.equals(ratioPower)) {
+        ratioBase = engine.evaluate(F.Times(ratioBase, base));
+      } else {
+        // a^n/z^n is (a/z)^n
+        ratioBase = engine
+            .evaluate(F.Times(F.Power(ratioBase, ratioPower), F.Power(base, slope)));
+        ratioPower = F.C1;
+      }
       return true;
     }
     ratioBase = base;
@@ -453,62 +1127,38 @@ final class SeriesTermGrowth {
         : null;
   }
 
-  /** Is <code>x</code> a polynomial in <code>n</code> with real numbers as coefficients? */
-  private boolean isRealPolynomial(IExpr x) {
-    if (!x.isPolynomial(F.list(n))) {
-      return false;
-    }
-    IExpr coefficients = engine.evalQuiet(F.CoefficientList(x, n));
-    return coefficients.isList()
-        && ((IAST) coefficients).forAll(c -> c.isNumericFunction(true) && c.isRealResult());
-  }
-
   private IExpr add(IExpr x, IExpr y) {
     return engine.evaluate(F.Expand(F.Plus(x, y)));
   }
 
   private @AllowNIL IExpr decide() {
-    if (terminates) {
+    if (terminates || waves != null && waves.kind() == PeriodicFactor.VANISHES) {
       return S.True;
     }
-    if (!factorialRate.isReal() || !logPower.isReal() || !logLogPower.isReal()) {
+    final int rate = compareRealPart(factorialRate, F.C0);
+    if (rate == UNDECIDED) {
       return F.NIL;
     }
     final boolean parametric = ratioBase.isPresent() && !ratioPower.isZero();
-    if (bounded && (parametric || !power.isReal())) {
-      return F.NIL;
-    }
-    if (!factorialRate.isZero()) {
-      if (factorialRate.isNegative()) {
+    if (rate != 0) {
+      if (rate < 0) {
         return S.True;
       }
       if (parametric) {
         // the series converges at its centre only
         return ratioPower.isPositive() ? compareBase(S.Equal, F.C0) : F.NIL;
       }
-      return bounded ? F.NIL : S.False;
+      return isPlain() ? diverges() : F.NIL;
     }
-    if (parametric) {
-      return radiusOfConvergence();
-    }
-    int size = compareToOne(engine.evaluate(F.Abs(ratio)));
-    if (size == UNDECIDED) {
-      return F.NIL;
-    }
-    if (bounded) {
-      return size < 0 || (size == 0 && (convergesAbsolutely() || isDampedWave())) ? S.True : F.NIL;
-    }
-    if (size != 0) {
-      return size < 0 ? S.True : diverges();
-    }
-    final boolean oscillates = compareToOne(ratio) != 0;
-    if (!power.isReal()) {
-      if (oscillates || !logPower.isZero() || !logLogPower.isZero()) {
-        return F.NIL;
-      }
-      return engine.evaluate(F.Greater(F.Re(F.Expand(F.Negate(power))), F.C1));
-    }
-    return (oscillates ? tendsToZero() : convergesAbsolutely()) ? S.True : diverges();
+    // n^(I*k*n) turns faster and faster
+    final IExpr converges = beforeGeometric(0, factorialRate.isZero() ? phase : F.C1);
+    return converges.isFalse() ? diverges() : converges;
+  }
+
+  /** Is there no factor which may be small or large for some <code>n</code>? */
+  private boolean isPlain() {
+    return !bounded && waves == null && symbolicWave.isNIL() && phase.isNIL()
+        && smallDivisor.isZero();
   }
 
   /** A divergent series converges only if its constant factor is 0. */
@@ -517,51 +1167,199 @@ final class SeriesTermGrowth {
   }
 
   /**
-   * Is the term <code>Sin(a*n+b)</code> or <code>Cos(a*n+b)</code> times a factor which finally
-   * decreases to 0? The sums of such sines are bounded, if <code>a</code> isn't a multiple of
-   * <code>2*Pi</code>, so that the series converges by the test of Dirichlet.
+   * The condition from the factors <code>E^(c*n^e)</code> with <code>e&gt;1</code> on, beginning
+   * with the one at the <code>index</code>.
+   *
+   * @param turning the highest exponent of <code>n</code> in the phase of the terms, or NIL
    */
-  private boolean isDampedWave() {
-    if (waveNumber.isNIL() || !tendsToZero()) {
-      return false;
+  private @AllowNIL IExpr beforeGeometric(int index, IExpr turning) {
+    if (index < exponentials.size() && isAboveOne(exponentials.get(index)[0])) {
+      return exponential(index, turning, x -> beforeGeometric(index + 1, x));
     }
-    final IExpr turn = engine.evaluate(F.Simplify(ratio));
-    final double wave = engine.evaluate(F.Times(turn, F.Cos(waveNumber))).evalfNaN();
-    return (turn.isOne() || turn.isMinusOne()) && wave < 1.0 - 1.0e-12;
+    return geometric(index, turning);
+  }
+
+  /** The condition from the factors <code>E^(c*n^e)</code> with <code>e&lt;1</code> on. */
+  private @AllowNIL IExpr afterGeometric(int index, IExpr turning, boolean isTurning) {
+    if (index < exponentials.size()) {
+      return exponential(index, turning, x -> afterGeometric(index + 1, x, isTurning));
+    }
+    return algebraic(turning, isTurning);
+  }
+
+  private @AllowNIL IExpr exponential(int index, IExpr turning, UnaryOperator<IExpr> next) {
+    final IExpr[] entry = exponentials.get(index);
+    final IExpr highest =
+        turning.isNIL() || engine.evalTrue(F.Greater(entry[0], turning)) ? entry[0] : turning;
+    if (entry[1].isNumericFunction(true) && entry[2].isNumericFunction(true)) {
+      final int sign = compareRealPart(entry[2], F.C0);
+      if (sign == 0 && phase.isPresent() && entry[0].equals(phase)) {
+        // the product of Sin(Sqrt(n)) and E^(I*Sqrt(n)) has a part without a phase
+        return F.NIL;
+      }
+      return sign == UNDECIDED ? F.NIL
+          : sign < 0 ? S.True : sign == 0 ? next.apply(highest) : isPlain() ? S.False : F.NIL;
+    }
+    if (!isPlain()) {
+      return F.NIL;
+    }
+    final IExpr size = entry[1].isNumericFunction(true)
+        ? engine.evaluate(F.Times(entry[2], F.Log(entry[1])))
+        : F.NIL;
+    final IExpr small = size.isPresent() ? realPart(S.Less, size, F.C0) : absoluteValue(S.Less, entry);
+    final IExpr constant = next.apply(turning);
+    final IExpr turns = next.apply(highest);
+    if (constant.isNIL() || turns.isNIL()) {
+      return F.NIL;
+    }
+    if (constant.isFalse() && turns.isFalse()) {
+      return small;
+    }
+    if (constant.isTrue() && turns.isTrue()) {
+      return size.isPresent() ? realPart(S.LessEqual, size, F.C0)
+          : absoluteValue(S.LessEqual, entry);
+    }
+    final IExpr unit = size.isPresent() ? realPart(S.Equal, size, F.C0) : absoluteValue(S.Equal, entry);
+    final IExpr isOne = size.isPresent()
+        ? F.Equal(isNegated(size) ? engine.evaluate(F.Expand(F.Negate(size))) : size, F.C0)
+        : F.Equal(entry[1], F.C1);
+    return engine.evaluate(F.Or(small, F.And(isOne, constant), F.And(unit, F.Not(isOne), turns)));
+  }
+
+  /** <code>relation(Abs(base^c), 1)</code> for a real number <code>c</code>. */
+  private IExpr absoluteValue(ISymbol relation, IExpr[] entry) {
+    final IExpr size = F.Abs(entry[1]);
+    return engine.evaluate(entry[2].isPositive() ? F.binaryAST2(relation, size, F.C1)
+        : F.binaryAST2(relation, F.C1, size));
+  }
+
+  /** The condition from the factor <code>r^n</code> on. */
+  private @AllowNIL IExpr geometric(int index, IExpr turning) {
+    if (ratioBase.isPresent() && !ratioPower.isZero()) {
+      return bounded || symbolicWave.isPresent() || !smallDivisor.isZero() ? F.NIL
+          : radiusOfConvergence(index, turning);
+    }
+    final IExpr modulus = engine.evaluate(F.Abs(ratio));
+    final int size = compareToOne(modulus);
+    if (size == UNDECIDED) {
+      return F.NIL;
+    }
+    if (symbolicWave.isPresent()) {
+      return symbolicFrequency(index, turning, modulus, size);
+    }
+    if (size < 0) {
+      return S.True;
+    }
+    if (size > 0) {
+      return bounded || phase.isPresent() || !smallDivisor.isZero() ? F.NIL : S.False;
+    }
+    final IExpr direction = engine.evaluate(F.Simplify(ratio));
+    if (waves == null) {
+      return afterGeometric(index, turning, !direction.isOne());
+    }
+    switch ((direction.isOne() ? waves : waves.times(direction)).kind()) {
+      case PeriodicFactor.VANISHES:
+        return S.True;
+      case PeriodicFactor.BOUNDED_SUMS:
+        return afterGeometric(index, turning, true);
+      case PeriodicFactor.HAS_MEAN:
+        return afterGeometric(index, turning, false);
+      default:
+        return F.NIL;
+    }
+  }
+
+  /**
+   * The condition for a factor <code>Sin(x*n+b)</code> or <code>Cos(x*n+b)</code> with a parameter
+   * in <code>x</code>: it is bounded for real numbers <code>x</code> only, and all its values are the
+   * same if <code>x</code> is a multiple of <code>2*Pi</code>.
+   */
+  private @AllowNIL IExpr symbolicFrequency(int index, IExpr turning, IExpr modulus, int size) {
+    if (waves != null || bounded || phase.isPresent() || !smallDivisor.isZero()
+        || !exponentials.isEmpty() || !turning.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr[] line = symbolicWave.first().linear(n);
+    final IExpr x = line[1];
+    if (size < 0) {
+      return tendsToZero().isFalse()
+          ? engine.evaluate(F.Less(F.Abs(F.Im(x)), F.Negate(F.Log(modulus))))
+          : F.NIL;
+    }
+    final IExpr direction = engine.evaluate(F.Simplify(ratio));
+    if (size > 0 || !direction.isOne() && !direction.isMinusOne()) {
+      return F.NIL;
+    }
+    final IExpr isReal = F.Equal(F.Im(x), F.C0);
+    final IExpr oscillating = afterGeometric(index, turning, true);
+    final IExpr constant = afterGeometric(index, turning, false);
+    if (oscillating.isNIL() || constant.isNIL()) {
+      return F.NIL;
+    }
+    if (constant.isTrue()) {
+      return engine.evaluate(isReal);
+    }
+    // the value where all terms have the same sign
+    final IExpr atMultiple = engine.evaluate(F.unaryAST1(symbolicWave.head(), line[0]));
+    if (atMultiple.isZero()) {
+      return engine.evaluate(oscillating.isTrue() ? isReal
+          : F.Or(F.Element(F.Divide(x, S.Pi), S.Integers), F.And(isReal, oscillating)));
+    }
+    if (!line[0].isZero() && !oscillating.isTrue()) {
+      // Sin(x*n+Pi/3) may be 0 for all n if x is a multiple of Pi/3
+      return F.NIL;
+    }
+    final IExpr turn = engine.evaluate(F.Divide(x, F.C2Pi));
+    final IExpr isMultiple =
+        F.Element(direction.isOne() ? turn : F.Plus(F.C1D2, turn), S.Integers);
+    return engine.evaluate(F.Or(F.And(isReal, F.Not(isMultiple), oscillating),
+        F.And(isMultiple, constant)));
   }
 
   /** The condition on the parameter <code>x</code> of a power series, with its boundary. */
-  private @AllowNIL IExpr radiusOfConvergence() {
+  private @AllowNIL IExpr radiusOfConvergence(int index, IExpr turning) {
     IExpr size = engine.evaluate(F.Simplify(F.Abs(ratio)));
     if (!size.isPositive()) {
       return F.NIL;
     }
-    if (!power.isReal()) {
-      return ratio.isOne() && ratioPower.isOne() && logPower.isZero() && logLogPower.isZero()
-          ? symbolicPowerOnCircle()
-          : F.NIL;
+    if (isPlain() && turning.isNIL() && exponentials.isEmpty() && !power.isReal() && ratio.isOne()
+        && ratioPower.isOne() && logPower.isZero() && logLogPower.isZero()) {
+      return symbolicPowerOnCircle();
+    }
+    final IExpr inside = afterGeometric(index, turning, true);
+    final IExpr atOne = afterGeometric(index, turning, false);
+    if (inside.isNIL() || atOne.isNIL()) {
+      return F.NIL;
     }
     IExpr radius = engine.evaluate(F.Power(size, F.Divide(F.CN1, ratioPower)));
     IExpr distance = F.Abs(ratioBase);
     final boolean outside = ratioPower.isNegative();
-    if (!tendsToZero()) {
-      return engine
-          .evaluate(outside ? F.Greater(distance, radius) : F.Less(distance, radius));
+    final IExpr open = outside ? F.Greater(distance, radius) : F.Less(distance, radius);
+    if (inside.isFalse() && atOne.isFalse()) {
+      return engine.evaluate(open);
     }
     IExpr closed = outside ? F.GreaterEqual(distance, radius) : F.LessEqual(distance, radius);
-    if (convergesAbsolutely()) {
+    if (inside.isTrue() && atOne.isTrue()) {
       return engine.evaluate(closed);
+    }
+    if (waves != null) {
+      // there are several points where the terms have the same direction
+      return F.NIL;
     }
     // all terms have the same direction where r is 1
     IExpr excluded;
+    IExpr inverse = engine.evaluate(F.Simplify(F.Power(ratio, F.CN1)));
     if (ratioPower.isMinusOne()) {
       excluded = compareBase(S.Unequal, ratio);
     } else {
-      IExpr inverse = engine.evaluate(F.Simplify(F.Power(ratio, F.CN1)));
       excluded = ratioPower.isOne() ? compareBase(S.Unequal, inverse)
           : F.Unequal(F.Power(ratioBase, ratioPower), inverse);
     }
-    return engine.evaluate(F.And(closed, excluded));
+    if (inside.isTrue() && atOne.isFalse()) {
+      return engine.evaluate(F.And(closed, excluded));
+    }
+    return engine.evaluate(F.Or(open, F.And(F.Equal(distance, radius), excluded, inside),
+        F.And(F.Not(excluded), atOne)));
   }
 
   /**
@@ -586,22 +1384,208 @@ final class SeriesTermGrowth {
     return engine.evaluate(F.binaryAST2(relation, ratioBase, value));
   }
 
+  /**
+   * An upper bound for the irrationality measure of <code>Pi</code> (Zeilberger and Zudilin 2020):
+   * <code>1/Abs(Sin(q*n))</code> is smaller than <code>n^(mu-1)</code> for large <code>n</code>.
+   */
+  private static final IExpr IRRATIONALITY_MEASURE_OF_PI = F.QQ(7103205334138L, 1000000000000L);
+
+  /**
+   * The condition from <code>n^s</code> on, if all the factors before it have the absolute value 1.
+   *
+   * @param turning the highest exponent of <code>n</code> in the phase of the terms, or NIL
+   * @param isTurning do the terms have a direction <code>E^(I*t*n)</code>, too?
+   */
+  private @AllowNIL IExpr algebraic(IExpr turning, boolean isTurning) {
+    if (!smallDivisor.isZero()) {
+      final IExpr bound = F.Plus(F.C1,
+          F.Times(smallDivisor, F.Subtract(IRRATIONALITY_MEASURE_OF_PI, F.C1)), power);
+      if (power.isRealResult() && engine.evalTrue(F.Less(bound, F.C0))) {
+        return S.True;
+      }
+      final boolean isAbove = divisorAboveOne && isPlainBut(smallDivisor) && turning.isNIL();
+      return isAbove && (isTurning ? tendsToZero() : convergesAbsolutely()).isFalse() ? S.False
+          : F.NIL;
+    }
+    if (enclosed && !isReal(power)) {
+      // the mean of the product with n^(I*t) isn't known
+      return power.isNumericFunction(true) && compareRealPart(power, F.CN1) == -1 ? S.True : F.NIL;
+    }
+    if (bounded || enclosed && waves != null || rough && (isTurning || turning.isPresent())) {
+      return convergesAbsolutely().isTrue() ? S.True : F.NIL;
+    }
+    if (turning.isPresent() && !engine.evalTrue(F.Less(turning, F.C1))) {
+      return fastPhase(turning, isTurning);
+    }
+    if (isTurning) {
+      return tendsToZero();
+    }
+    return turning.isPresent()
+        ? below(power, engine.evaluate(F.Subtract(turning, F.C1)), () -> logarithmTendsToZero())
+        : convergesAbsolutely();
+  }
+
+  private boolean isPlainBut(IExpr divisor) {
+    return !divisor.isZero() && !bounded && waves == null && symbolicWave.isNIL() && phase.isNIL();
+  }
+
+  /**
+   * The estimates of van der Corput for the sums of <code>E^(I*c*n^e)</code>: they grow at most as
+   * <code>n^(e/2)</code> for <code>1&lt;e&lt;2</code>, as <code>n^((e+3)/6)</code> for
+   * <code>2&lt;e&lt;3</code>, and as <code>Sqrt(n)</code> for the phase <code>c*n*Log(n)</code>.
+   */
+  private @AllowNIL IExpr fastPhase(IExpr e, boolean isTurning) {
+    if (convergesAbsolutely().isTrue()) {
+      return S.True;
+    }
+    if (waves != null) {
+      return F.NIL;
+    }
+    if (tendsToZero().isFalse()) {
+      return S.False;
+    }
+    IExpr bound = F.NIL;
+    if (e.isOne()) {
+      bound = F.C1D2;
+    } else if (engine.evalTrue(F.Less(e, F.C2))) {
+      bound = F.Times(F.C1D2, e);
+    } else if (!e.isInteger() && engine.evalTrue(F.Less(e, F.C3))) {
+      bound = F.Times(F.QQ(1, 6), F.Plus(e, F.C3));
+    }
+    return bound.isPresent() && power.isRealResult()
+        && engine.evalTrue(F.Less(F.Plus(power, bound), F.C0)) ? S.True : F.NIL;
+  }
+
   /** Does <code>n^s*Log(n)^l*Log(Log(n))^m</code> tend to 0? */
-  private boolean tendsToZero() {
-    return power.isNegative() || (power.isZero()
-        && (logPower.isNegative() || (logPower.isZero() && logLogPower.isNegative())));
+  private @AllowNIL IExpr tendsToZero() {
+    return below(power, F.C0, () -> logarithmTendsToZero());
+  }
+
+  private @AllowNIL IExpr logarithmTendsToZero() {
+    return below(logPower, F.C0, () -> below(logLogPower, F.C0, () -> S.False));
   }
 
   /** Does the series of <code>n^s*Log(n)^l*Log(Log(n))^m</code> converge? */
-  private boolean convergesAbsolutely() {
-    if (engine.evalTrue(F.Less(power, F.CN1))) {
-      return true;
+  private @AllowNIL IExpr convergesAbsolutely() {
+    return critical(power, () -> logarithmTendsToZero(),
+        () -> critical(logPower, () -> below(logLogPower, F.C0, () -> S.False),
+            () -> below(logLogPower, F.CN1, () -> S.False)));
+  }
+
+  /**
+   * The condition for the convergence of the integral of <code>x^s*g(x)</code>:
+   * <code>Re(s)&lt;-1</code>, or for <code>Re(s)==-1</code> that <code>g</code> tends to 0 if
+   * <code>s</code> isn't real, and that the integral of <code>g(x)/x</code> converges if
+   * <code>s==-1</code>.
+   */
+  private @AllowNIL IExpr critical(IExpr s, Supplier<IExpr> vanishes, Supplier<IExpr> converges) {
+    return below(s, F.CN1, () -> {
+      if (s.isNumericFunction(true)) {
+        return s.isRealResult() ? converges.get() : vanishes.get();
+      }
+      final IExpr real = converges.get();
+      final IExpr complex = vanishes.get();
+      if (real.isNIL() || complex.isNIL() || real.equals(complex)) {
+        return real.isNIL() ? real : complex;
+      }
+      final boolean isNegative = isNegated(s);
+      final IExpr exponent = isNegative ? engine.evaluate(F.Expand(F.Negate(s))) : s;
+      return engine.evaluate(F.Or(F.And(F.Equal(exponent, isNegative ? F.C1 : F.CN1), real),
+          F.And(F.Unequal(F.Im(exponent), F.C0), complex)));
+    });
+  }
+
+  /**
+   * The condition <code>Re(x)&lt;bound</code>, or <code>Re(x)==bound</code> and the one of
+   * <code>atBound</code>.
+   */
+  private @AllowNIL IExpr below(IExpr x, IExpr bound, Supplier<IExpr> atBound) {
+    if (x.isNumericFunction(true)) {
+      final int sign = compareRealPart(x, bound);
+      return sign == UNDECIDED ? F.NIL
+          : sign < 0 ? S.True : sign > 0 ? S.False : atBound.get();
     }
-    if (!engine.evalTrue(F.Equal(power, F.CN1))) {
-      return false;
+    final IExpr equal = atBound.get();
+    if (equal.isNIL()) {
+      return F.NIL;
     }
-    return engine.evalTrue(F.Less(logPower, F.CN1))
-        || (engine.evalTrue(F.Equal(logPower, F.CN1)) && engine.evalTrue(F.Less(logLogPower, F.CN1)));
+    if (equal.isFalse() || equal.isTrue()) {
+      return realPart(equal.isTrue() ? S.LessEqual : S.Less, x, bound);
+    }
+    return engine.evaluate(
+        F.Or(realPart(S.Less, x, bound), F.And(realPart(S.Equal, x, bound), equal)));
+  }
+
+  /** Is <code>x</code> written with a minus sign, as <code>-p</code> or <code>-1-p</code>? */
+  private static boolean isNegated(IExpr x) {
+    return x.isPlus() ? ((IAST) x).forAll(t -> t.isReal() || isNegated(t))
+        : x.isTimes() && x.first().isNegative();
+  }
+
+  /**
+   * <code>relation(Re(x), bound)</code> for one of the relations <code>Less</code>,
+   * <code>LessEqual</code> and <code>Equal</code>, solved for the real part of the parameters.
+   */
+  private IExpr realPart(ISymbol relation, IExpr x, IExpr bound) {
+    final IExpr expanded = engine.evaluate(F.Expand(x));
+    IExpr number = F.C0;
+    IExpr rest = expanded;
+    if (expanded.isPlus() && expanded.first().isNumericFunction(true)
+        && expanded.first().isRealResult()) {
+      number = expanded.first();
+      rest = ((IAST) expanded).rest().oneIdentity0();
+    }
+    IExpr value = F.Subtract(bound, number);
+    boolean isNegative = false;
+    if (rest.isTimes() && rest.first().isReal()) {
+      final IExpr factor = rest.first();
+      isNegative = factor.isNegative();
+      value = F.Divide(value, factor);
+      rest = ((IAST) rest).rest().oneIdentity1();
+    } else if (rest.isPlus()) {
+      final IAST sum = (IAST) rest;
+      final IExpr subtracted = engine
+          .evaluate(F.Negate(sum.select(t -> t.isTimes() && t.first().isNegative())));
+      if (!subtracted.isZero()) {
+        final IExpr added = engine.evaluate(F.Plus(rest, subtracted));
+        final IExpr limit = engine.evaluate(value);
+        if (!added.isZero() && limit.isZero()) {
+          // Re(c)>Re(a+b)
+          return engine.evaluate(relation == S.Equal ? F.Equal(F.Re(added), F.Re(subtracted))
+              : F.binaryAST2(relation == S.Less ? S.Greater : S.GreaterEqual, F.Re(subtracted),
+                  F.Re(added)));
+        }
+        if (added.isZero()) {
+          isNegative = true;
+          value = F.Negate(limit);
+          rest = subtracted;
+        }
+      }
+    }
+    final boolean isLogarithm = rest.isLog();
+    final IExpr real = isLogarithm ? F.Abs(rest.first()) : F.Re(rest);
+    if (isLogarithm) {
+      value = F.Exp(value);
+    }
+    final ISymbol solved = !isNegative || relation == S.Equal ? relation
+        : relation == S.Less ? S.Greater : S.GreaterEqual;
+    return engine.evaluate(F.binaryAST2(solved, real, engine.evaluate(value)));
+  }
+
+  /** The sign of <code>Re(x)-bound</code> for a number, or {@link #UNDECIDED}. */
+  private int compareRealPart(IExpr x, IExpr bound) {
+    final IExpr difference = engine.evaluate(F.Subtract(F.Re(x), bound));
+    if (difference.isZero()) {
+      return 0;
+    }
+    final double value = difference.evalfNaN();
+    if (Double.isNaN(value)) {
+      return UNDECIDED;
+    }
+    if (Math.abs(value) < 1.0e-12) {
+      return engine.evalQuiet(F.PossibleZeroQ(difference)).isTrue() ? 0 : UNDECIDED;
+    }
+    return value < 0.0 ? -1 : 1;
   }
 
   private static final int UNDECIDED = Integer.MIN_VALUE;

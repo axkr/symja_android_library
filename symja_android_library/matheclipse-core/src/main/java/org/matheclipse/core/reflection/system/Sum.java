@@ -1020,6 +1020,258 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return result;
   }
 
+  /**
+   * <code>Sum(f, iterators..., VerifyConvergence -> False)</code>: a series which doesn't converge
+   * has the value to which the closed form of <code>Sum(f*z^k)</code> is continued at
+   * <code>z=1</code>, <code>1/2</code> for <code>(-1)^k</code> and <code>-1</code> for
+   * <code>2^k</code>.
+   *
+   * @param option the position of the option
+   * @return {@link F#NIL} if the sum stays unevaluated
+   */
+  private static @AllowNIL IExpr withVerifyConvergence(IAST ast, int option, EvalEngine engine) {
+    final IExpr value = ast.get(option).second();
+    final IAST sum = ast.removeAtCopy(option);
+    if (!value.isFalse()) {
+      final IExpr result = value.isTrue() || value.isAutomatic() ? engine.evaluate(sum) : F.NIL;
+      return result.isAST(S.Sum) ? F.NIL : result;
+    }
+    final IExpr result = engine.evalQuiet(sum);
+    if (result.isFreeAST(S.Sum) && result.isSpecialsFree()) {
+      return result;
+    }
+    return isSeries(sum, engine) ? abelLimit(sum, false, engine) : F.NIL;
+  }
+
+  /**
+   * <code>Sum(f, {k, k0, Infinity}, Regularization -> name)</code>: the value of a series, which
+   * may diverge, for one of the methods
+   * <ul>
+   * <li><code>"Abel"</code>: the limit of <code>Sum(f*z^k)</code> for <code>z -> 1</code> from
+   * below,
+   * <li><code>"Dirichlet"</code>: the value to which <code>Sum(f*k^(-s))</code> is continued at
+   * <code>s=0</code>, for <code>k0&gt;=1</code>.
+   * </ul>
+   *
+   * @param option the position of the option
+   * @return {@link F#NIL} if the sum stays unevaluated
+   */
+  private static @AllowNIL IExpr withRegularization(IAST ast, int option, EvalEngine engine) {
+    final IExpr method = ast.get(option).second();
+    final IAST sum = ast.removeAtCopy(option);
+    if (method == S.None || method.isAutomatic()) {
+      final IExpr result = engine.evaluate(sum);
+      return result.isAST(S.Sum) ? F.NIL : result;
+    }
+    if (!method.isString() || !isSeries(sum, engine)) {
+      return F.NIL;
+    }
+    switch (method.toString()) {
+      case "Abel":
+        return abelLimit(sum, true, engine);
+      case "Dirichlet":
+        return dirichletValue(sum, engine);
+      default:
+        return F.NIL;
+    }
+  }
+
+  /** Is it a sum over one index from an integer to <code>Infinity</code>, without other options? */
+  private static boolean isSeries(IAST sum, EvalEngine engine) {
+    return sum.isAST2() && sum.arg2().isList3() && sum.arg2().first().isVariable()
+        && engine.evaluate(sum.arg2().second()).isInteger()
+        && engine.evaluate(((IAST) sum.arg2()).arg3()).isInfinity();
+  }
+
+  /**
+   * The limit of <code>Sum(f*z^k)</code> for <code>z -> 1</code> from below.
+   *
+   * @param isConvergent must the series converge for <code>0&lt;z&lt;1</code>?
+   */
+  private static @AllowNIL IExpr abelLimit(IAST sum, boolean isConvergent, EvalEngine engine) {
+    final IExpr k = sum.arg2().first();
+    final ISymbol z = F.Dummy("z");
+    final IExpr term = F.Times(sum.arg1(), F.Power(z, k));
+    final IExpr unit = F.And(F.Less(F.C0, z), F.Less(z, F.C1));
+    if (isConvergent && !engine.evalQuiet(F.Block(F.list(k),
+        F.function(S.SumConvergence, term, k, F.Rule(S.Assumptions, unit)))).isTrue()) {
+      return F.NIL;
+    }
+    final IExpr closed = engine.evalQuiet(F.Sum(term, sum.arg2()));
+    if (!closed.isFreeAST(S.Sum) || !closed.isSpecialsFree()) {
+      return F.NIL;
+    }
+    return finiteLimit(F.Limit(closed, F.Rule(z, F.C1),
+        F.Rule(S.Direction, F.stringx("FromBelow"))), z, engine);
+  }
+
+  private static @AllowNIL IExpr dirichletValue(IAST sum, EvalEngine engine) {
+    if (!engine.evaluate(sum.arg2().second()).isPositive()) {
+      return F.NIL;
+    }
+    final IExpr k = sum.arg2().first();
+    final ISymbol s = F.Dummy("s");
+    final IExpr term = F.Times(sum.arg1(), F.Power(k, F.Negate(s)));
+    final IExpr condition =
+        engine.evalQuiet(F.Block(F.list(k), F.binaryAST2(S.SumConvergence, term, k)));
+    // the series must converge for all large s
+    if (!condition.isFree(S.SumConvergence, true)
+        || !engine.evalQuiet(F.subst(condition, s, F.ZZ(1000))).isTrue()) {
+      return F.NIL;
+    }
+    final IExpr closed = engine.evalQuiet(F.Sum(term, sum.arg2()));
+    return closed.isFreeAST(S.Sum) && closed.isSpecialsFree()
+        ? finiteLimit(F.Limit(closed, F.Rule(s, F.C0)), s, engine)
+        : F.NIL;
+  }
+
+  private static @AllowNIL IExpr finiteLimit(IExpr limit, ISymbol x, EvalEngine engine) {
+    final IExpr value = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(limit),
+        org.matheclipse.core.basic.MachineProfile.millis(DIVERGENCE_TEST_MILLIS));
+    return value.isPresent() && value.isFreeAST(S.Limit) && value.isFree(x)
+        && value.isSpecialsFree() ? value : F.NIL;
+  }
+
+  /** The position of the <code>option</code> behind the iterators, or <code>0</code>. */
+  private static int optionPosition(IAST ast, ISymbol option) {
+    for (int i = ast.argSize(); i >= 3 && ast.get(i).isRuleAST(); i--) {
+      if (ast.get(i).first() == option) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * <code>Sum(f, iterators..., GenerateConditions -> True)</code>: the sum as a
+   * <code>ConditionalExpression</code> with the condition for the parameters under which the series
+   * converges.
+   *
+   * @param option the position of the option
+   * @return {@link F#NIL} if the sum stays unevaluated or the condition isn't known
+   */
+  private static @AllowNIL IExpr withGenerateConditions(IAST ast, int option, EvalEngine engine) {
+    final IExpr value = ast.get(option).second();
+    final IAST sum = ast.removeAtCopy(option);
+    final IExpr result = engine.evaluate(sum);
+    if (!result.isFreeAST(S.Sum)) {
+      return F.NIL;
+    }
+    if (!value.isTrue()) {
+      return value.isFalse() || value.isAutomatic() ? result : F.NIL;
+    }
+    final IASTAppendable upper = F.ListAlloc();
+    final IASTAppendable lower = F.ListAlloc();
+    final IASTAppendable variables = F.ListAlloc();
+    final IASTAppendable inner = F.ListAlloc();
+    IExpr f = sum.arg1();
+    boolean isInfiniteRange = false;
+    IExpr assumptions = S.$Assumptions;
+    int end = sum.size();
+    while (end > 3 && (sum.get(end - 1).isRuleAST() || isFiniteIterator(sum.get(end - 1), engine))) {
+      // the finite inner sums are the terms of the outer series
+      final IExpr x = sum.get(--end);
+      if (x.isRuleAST()) {
+        assumptions = x.first() == S.Assumptions ? x.second() : assumptions;
+      } else {
+        f = F.Sum(f, x);
+        inner.append(x.first());
+      }
+    }
+    for (int i = 2; i < end; i++) {
+      final IExpr x = sum.get(i);
+      if (x.isRuleAST()) {
+        assumptions = x.first() == S.Assumptions ? x.second() : assumptions;
+        continue;
+      }
+      if (!x.isList() || x.argSize() < 2) {
+        continue;
+      }
+      final IAST iterator = (IAST) x;
+      variables.append(iterator.arg1());
+      // the limits are held: -Infinity is the product of -1 and Infinity here
+      final boolean isUpper =
+          engine.evaluate(iterator.get(Math.min(3, iterator.argSize()))).isInfinity();
+      final boolean isLower =
+          iterator.argSize() >= 3 && engine.evaluate(iterator.arg2()).isNegativeInfinity();
+      isInfiniteRange |= isUpper || isLower;
+      if (isUpper) {
+        upper.append(iterator.arg1());
+      }
+      if (isLower) {
+        lower.append(iterator.arg1());
+      }
+      if (isUpper && !isLower && iterator.argSize() == 4) {
+        // the terms f(n0), f(n0+step), f(n0+2*step), ...
+        f = F.ReplaceAll(f, F.Rule(iterator.arg1(),
+            F.Plus(iterator.arg2(), F.Times(iterator.arg4(), iterator.arg1()))));
+      }
+    }
+    if (!isInfiniteRange && inner.isEmpty() && variables.argSize() == 1
+        && result.isSpecialsFree()) {
+      return withRangeCondition(result, sum, engine);
+    }
+    if (!isInfiniteRange || !result.isSpecialsFree()) {
+      return result;
+    }
+    final boolean hasParameters = !new VariablesSet(sum.arg1()).getVarList()
+        .forAll(x -> variables.contains(x) || inner.contains(x));
+    if (variables.argSize() > 1 && (upper.argSize() != variables.argSize() || !lower.isEmpty())) {
+      return hasParameters ? F.NIL : result;
+    }
+    final IExpr option1 = F.Rule(S.Assumptions, assumptions);
+    IExpr condition = S.True;
+    if (!upper.isEmpty()) {
+      condition = F.And(condition, F.function(S.SumConvergence, f, upper, option1));
+    }
+    if (!lower.isEmpty()) {
+      condition = F.And(condition,
+          F.function(S.SumConvergence, f, lower, option1, F.Rule(S.Direction, F.CN1)));
+    }
+    // the iterator variables may have values outside of the sum
+    variables.appendArgs(inner);
+    final IExpr converges = engine.evaluate(F.Block(variables, condition));
+    if (converges.isFalse()) {
+      // Sum does not converge.
+      return Errors.printMessage(S.Sum, "div", F.List(), engine);
+    }
+    if (!converges.isFree(S.SumConvergence, true)) {
+      return hasParameters ? F.NIL : result;
+    }
+    return result.isConditionalExpression()
+        ? engine.evaluate(F.ConditionalExpression(result.first(),
+            F.And(result.second(), converges)))
+        : engine.evaluate(F.ConditionalExpression(result, converges));
+  }
+
+  /** Is <code>x</code> an iterator with a number of steps which is finite, though maybe symbolic? */
+  private static boolean isFiniteIterator(IExpr x, EvalEngine engine) {
+    return x.isList() && (x.argSize() == 2 || x.argSize() == 3) && x.first().isVariable()
+        && ((IAST) x).forAll(limit -> engine.evaluate(limit).isSpecialsFree(), 2);
+  }
+
+  /**
+   * The value of a sum from an integer to a symbolic <code>m</code> holds for an integer
+   * <code>m</code> which isn't smaller than the lower limit.
+   */
+  private static IExpr withRangeCondition(IExpr result, IAST sum, EvalEngine engine) {
+    final IExpr iterator = sum.arg2();
+    if (!iterator.isList() || iterator.argSize() < 2 || iterator.argSize() > 3) {
+      return result;
+    }
+    final IExpr first =
+        iterator.argSize() == 2 ? F.C1 : engine.evaluate(((IAST) iterator).arg2());
+    final IExpr last = engine.evaluate(((IAST) iterator).last());
+    if (!first.isInteger() || last.isNumericFunction(true) || last.isList()) {
+      return result;
+    }
+    IExpr condition = F.And(F.Element(last, S.Integers), F.GreaterEqual(last, first));
+    condition = sum.last().isRuleAST() && sum.last().first() == S.Assumptions
+        ? F.Refine(condition, sum.last().second())
+        : F.Refine(condition);
+    return engine.evaluate(F.ConditionalExpression(result, condition));
+  }
+
   @Override
   public IExpr evaluate(IAST ast, EvalEngine engine) {
     {
@@ -1029,6 +1281,18 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (localized != null) {
         return localized;
       }
+    }
+    final int verifyConvergence = optionPosition(ast, S.VerifyConvergence);
+    if (verifyConvergence > 0) {
+      return withVerifyConvergence(ast, verifyConvergence, engine);
+    }
+    final int regularization = optionPosition(ast, S.Regularization);
+    if (regularization > 0) {
+      return withRegularization(ast, regularization, engine);
+    }
+    final int generateConditions = optionPosition(ast, S.GenerateConditions);
+    if (generateConditions > 0) {
+      return withGenerateConditions(ast, generateConditions, engine);
     }
     if (hasAssumptionsOption(ast)) {
       // unevaluated under the assumptions, the sum keeps its option
@@ -4780,8 +5044,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
         () -> engine.evalQuiet(
             F.Limit(F.Abs(F.Divide(F.subst(f, k, F.Plus(k, F.C1)), f)), F.Rule(k, F.CInfinity))),
         millis);
-    return ratio.isPresent() && (ratio.isInfinity()
-        || (ratio.isRealResult() && engine.evalTrue(F.Greater(ratio, F.C1))));
+    if (ratio.isPresent() && (ratio.isInfinity()
+        || (ratio.isRealResult() && engine.evalTrue(F.Greater(ratio, F.C1))))) {
+      return true;
+    }
+    // Sin(k)^2/k is 1/(2*k)-Cos(2*k)/(2*k)
+    return TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.binaryAST2(S.SumConvergence, f, k)), millis).isFalse();
   }
 
   /**

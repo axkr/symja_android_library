@@ -1096,12 +1096,49 @@ public class AssumptionFunctions {
           continue;
         }
         IExpr rest = engine.evaluate(F.Expand(F.Subtract(d, i == j ? k1 : F.Plus(k1, k2))));
-        if (rest.isZero() || (i != j && rest.isNonNegativeResult())) {
+        if (rest.isZero() || (i != j && rest.isNonNegativeResult())
+            || isNonNegativeByAbs(rest, engine)) {
           return true;
         }
       }
     }
     return false;
+  }
+
+  /**
+   * Is a sum with a positive multiple of <code>Abs(z)</code> not negative, because
+   * <code>a*Re(z)+b*Im(z)</code> isn't larger than <code>Sqrt(a^2+b^2)*Abs(z)</code>? The other
+   * terms of the sum must not be negative.
+   */
+  private static boolean isNonNegativeByAbs(IExpr sum, EvalEngine engine) {
+    final java.util.Map<IExpr, IExpr[]> multiples = new java.util.HashMap<>();
+    for (IExpr term : sum.isPlus() ? (IAST) sum : F.Plus(sum)) {
+      IExpr coefficient = F.C1;
+      IExpr f = term;
+      if (term.isTimes2() && term.first().isReal()) {
+        coefficient = term.first();
+        f = term.second();
+      }
+      int part = f.isAbs() ? 0 : -1;
+      IExpr z = f.isAbs() ? f.first() : f;
+      if (z.isRe() || z.isIm()) {
+        // Re(z), Im(z) or its absolute value
+        part = z.isRe() ? 1 : 2;
+        z = z.first();
+      }
+      if (part >= 0) {
+        final IExpr[] parts =
+            multiples.computeIfAbsent(z, x -> new IExpr[] {F.C0, F.C0, F.C0});
+        // Re(z) and Abs(Re(z)) may both occur
+        parts[part] = part == 0 ? coefficient
+            : engine.evaluate(F.Plus(parts[part], F.Abs(coefficient)));
+      } else if (!term.isNonNegativeResult()) {
+        return false;
+      }
+    }
+    return !multiples.isEmpty() && multiples.values().stream()
+        .allMatch(x -> !x[0].isNegative() && engine.evalTrue(
+            F.GreaterEqual(F.Sqr(x[0]), F.Plus(F.Sqr(x[1]), F.Sqr(x[2])))));
   }
 
   public static void initialize() {

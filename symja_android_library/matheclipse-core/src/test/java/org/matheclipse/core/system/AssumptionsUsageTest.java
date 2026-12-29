@@ -318,4 +318,24 @@ public class AssumptionsUsageTest extends ExprEvaluatorTestCase {
     check("AsymptoticSolve(y^2==x,y,{x,0,2},Assumptions->y>0)", //
         "{{y->-Sqrt(x)},{y->Sqrt(x)}}");
   }
+
+  @Test
+  public void testRefineBoundsByAbs() {
+    check("Refine(Re(b) < c, c > Abs(b))", //
+        "True");
+    check("Refine(Abs(Im(b)) < c, c > Abs(b))", //
+        "True");
+    check("Refine(Re(b) >= c, c > Abs(b))", //
+        "False");
+    check("Refine(c > 0, c > Abs(b))", //
+        "True");
+    check("Refine(Re(b) + Im(b) < c, c > 2*Abs(b))", //
+        "True");
+    check("Refine(Re(b) + Im(b) < c, c > Abs(b))", //
+        "Im(b)+Re(b)<c");
+    check("Refine(Re(b) > 0, Abs(b) > 2)", //
+        "Re(b)>0");
+    check("Refine(c + Re(d) > 0, c > Abs(b))", //
+        "c+Re(d)>0");
+  }
 }

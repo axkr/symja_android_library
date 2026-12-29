@@ -134,7 +134,7 @@ public class SeriesConvergenceTest extends ExprEvaluatorTestCase {
     check("SumConvergence((-1)^k*Cos(k)/Sqrt(k),k)", //
         "True");
     check("SumConvergence(Cos(4*Pi*k)/k,k)", //
-        "SumConvergence(Cos(4*k*Pi)/k,k)");
+        "False");
     check("SumConvergence(Cos(5*k),k)", //
         "False");
   }
