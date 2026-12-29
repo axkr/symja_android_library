@@ -197,10 +197,20 @@ public class AnalyticZerosTest extends ExprEvaluatorTestCase {
   @Test
   public void testMaxRoots() {
     check("NSolve(E^z==5&&Abs(z)<15,z,MaxRoots->2)", //
-        "{{z->1.60944+I*(-12.56637)},{z->1.60944+I*(-6.28319)}}");
+        "{{z->1.60944},{z->1.60944+I*6.28319}}");
+    check("NSolve(E^z==5&&Abs(z)<15,z,MaxRoots->3)", //
+        "{{z->1.60944+I*(-6.28319)},{z->1.60944},{z->1.60944+I*6.28319}}");
     check("Length(NSolve(E^z==5&&Abs(z)<15,z,MaxRoots->20))", //
         "5");
-    check("Length(NSolveValues(E^z==5*z&&Abs(z)<9,z,MaxRoots->1))", //
-        "1");
+    check("NSolveValues(E^z==5*z&&Abs(z)<9,z,MaxRoots->1)", //
+        "{0.259171}");
+    // two solutions whose absolute values agree in 8 digits
+    check("NSolveValues((z-1)*(z-1-10^-8)*(E^z-5)==0&&Abs(z)<3,z,MaxRoots->1)=={1.0}", //
+        "True");
+    check("NSolveValues((z+1)*(z+1+10^-8)*(E^z-5)==0&&Abs(z)<3,z,MaxRoots->1)-{-1}", //
+        "{0.0}");
+    // of a conjugate pair the solution above the real axis
+    check("NSolveValues(Cosh(z)==1/2&&Abs(z)<5,z,MaxRoots->1)", //
+        "{I*1.0472}");
   }
 }

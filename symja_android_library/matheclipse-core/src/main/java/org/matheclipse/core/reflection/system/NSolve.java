@@ -1,5 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -9,6 +11,7 @@ import org.apfloat.FixedPrecisionApfloatHelper;
 import org.hipparchus.analysis.UnivariateFunction;
 import org.hipparchus.analysis.solvers.AllowedSolution;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
+import org.hipparchus.complex.Complex;
 import org.hipparchus.exception.MathRuntimeException;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.polynomials.SparsePolynomials;
@@ -1240,16 +1243,46 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       final IAST roots = problem
           .numericSolutions(() -> Solve.solutionsOfEquation(problem, x, engine));
       return roots.isNIL() ? S.$Failed
-          : firstOf(roots, maxRoots).map(z -> F.list(F.Rule(x, z)));
+          : nearestRoots(roots, maxRoots).map(z -> F.list(F.Rule(x, z)));
     }
     final IAST roots =
         problem.preciseSolutions(Solve.solutionsOfEquation(problem, x, engine), precision);
     return roots.isNIL() ? S.$Failed
-        : firstOf(roots, maxRoots).map(z -> F.list(F.Rule(x, z)));
+        : nearestRoots(roots, maxRoots).map(z -> F.list(F.Rule(x, z)));
   }
 
-  private static IAST firstOf(IAST roots, int maxRoots) {
-    return roots.argSize() > maxRoots ? roots.copyUntil(maxRoots + 1) : roots;
+  /** The relative rounding error of the absolute values of a conjugate pair. */
+  private static final double SAME_NORM = 1.0e-12;
+
+  /**
+   * The <code>maxRoots</code> roots nearest to the origin, in the order of <code>roots</code>. Of
+   * two roots with the same absolute value the one with the larger imaginary part, then the one
+   * with the larger real part is preferred.
+   */
+  private static IAST nearestRoots(IAST roots, int maxRoots) {
+    if (roots.argSize() <= maxRoots) {
+      return roots;
+    }
+    final Complex[] z = new Complex[roots.size()];
+    final Integer[] positions = new Integer[roots.argSize()];
+    for (int i = 1; i < z.length; i++) {
+      z[i] = roots.get(i).evalfc();
+      positions[i - 1] = i;
+    }
+    Arrays.sort(positions, Comparator.comparingDouble(i -> z[i].norm()));
+    int start = 0;
+    for (int i = 1; i <= positions.length; i++) {
+      if (i == positions.length || z[positions[i]].norm()
+          - z[positions[i - 1]].norm() > SAME_NORM * z[positions[i]].norm()) {
+        Arrays.sort(positions, start, i,
+            Comparator.<Integer>comparingDouble(k -> -z[k].getImaginary())
+                .thenComparingDouble(k -> -z[k].getReal()));
+        start = i;
+      }
+    }
+    final IASTAppendable result = F.ListAlloc(maxRoots);
+    Arrays.stream(positions, 0, maxRoots).sorted().forEach(i -> result.append(roots.get(i)));
+    return result;
   }
 
   /** The value of the option <code>MaxRoots</code>, less than 1 for an invalid one. */
