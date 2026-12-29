@@ -5085,4 +5085,29 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve(x==Product(1+1/(n^4+Sqrt(n)),{n,1,Infinity}),x,Reals)", //
         "{{x->Product(1+1/(Sqrt(n)+n^4),{n,1,Infinity})}}");
   }
+
+  /** An equation which holds identically is dropped, one which isn't constant is solved. */
+  @Test
+  public void testIdentityOrEquation() {
+    check("Solve(10^60*Cos(t)^2+10^60*Sin(t)^2==10^60,t)", //
+        "{{}}");
+    check("Solve(k*Cos(t)^2+k*Sin(t)^2==k,t)", //
+        "{{}}");
+    check("Solve(Tan(t)*Cos(t)-Sin(t)==0,t)", //
+        "{{}}");
+    check("Solve(3*Cosh(t)^2-3*Sinh(t)^2==5,t)", //
+        "{}");
+    check("Solve({Cosh(t)^2-Sinh(t)^2==1,t^2==9},t)", //
+        "{{t->-3},{t->3}}");
+    check("Solve(g(t)/g(t)^2-1/g(t)==0,t)", //
+        "{{}}");
+  }
+
+  /** Whether an equation is an identity is seen without expanding it in exponentials. */
+  @Test
+  public void testEquationIsNoIdentity() {
+    check("TimeConstrained(Table(Solve({Cos(t)^4*(2+Sqrt(m)*Tan(t)^2+Tan(t)^4)==0,t>=0,t<=1/4},t," //
+        + "Method->\"DistinctRoots\"),{m,{5,7,11,13}}),5,late)", //
+        "{{},{},{},{}}");
+  }
 }

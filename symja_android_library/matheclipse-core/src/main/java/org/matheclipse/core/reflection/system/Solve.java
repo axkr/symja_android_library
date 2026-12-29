@@ -10734,7 +10734,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       if (relation.isEqual()) {
         IExpr difference = engine.evaluate(F.Subtract(relation.first(), relation.second()));
         if (difference.isAST() && !difference.isFree(x -> variables.contains(x), true)
-            && !difference.isPolynomial(variables)) {
+            && !difference.isPolynomial(variables) && !hasTwoValues(difference, engine)) {
           IExpr reduced = reducedDifference(difference, variables, engine);
           if (reduced.isNumber() && ((INumber) reduced).isZero(Config.DEFAULT_ROOTS_CHOP_DELTA)) {
             dropped = true;
@@ -10755,6 +10755,36 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.list(F.CEmptyList);
     }
     return ast.setAtCopy(1, remaining.isAST1() ? remaining.arg1() : remaining);
+  }
+
+  /** The time for the value at one of the points of {@link #hasTwoValues(IExpr, EvalEngine)}. */
+  private static final long SAMPLE_VALUE_MILLIS = 500L;
+
+  /**
+   * Whether an exact expression has different values at two rational points of its variables, so
+   * that it is no constant and a common denominator needn't be calculated to see that. Rounding
+   * errors would make a sum of large machine numbers look like that: with an inexact number the
+   * answer is <code>false</code>.
+   */
+  private static boolean hasTwoValues(IExpr expr, EvalEngine engine) {
+    final IAST symbols = new VariablesSet(expr).getVarList();
+    if (symbols.isEmpty() || !expr.isFree(x -> x.isInexactNumber(), true)) {
+      return false;
+    }
+    final IExpr[] values = new IExpr[2];
+    for (int point = 0; point < values.length; point++) {
+      final IASTAppendable rules = F.ListAlloc(symbols.argSize());
+      for (int i = 1; i <= symbols.argSize(); i++) {
+        rules.append(F.Rule(symbols.get(i), F.QQ(13 + 11 * i + 17 * point, 19)));
+      }
+      values[point] = TimeLimits.callOrNil(engine,
+          () -> CompareUtil.evalPrecise(F.subst(expr, rules), 40, engine), SAMPLE_VALUE_MILLIS);
+      if (!values[point].isNumber() || !values[point].isSpecialsFree()) {
+        return false;
+      }
+    }
+    final double size = 1.0 + ((INumber) values[0]).evalfc().norm();
+    return ((INumber) values[1].subtract(values[0])).evalfc().norm() > 1.0e-8 * size;
   }
 
   /**
