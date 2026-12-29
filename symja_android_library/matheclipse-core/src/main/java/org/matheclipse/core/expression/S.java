@@ -27859,6 +27859,16 @@ public class S {
       S.initFinalSymbol("RegularExpression", ID.RegularExpression);
 
   /**
+   * Regularization(x) - TODO describe `Regularization`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/Regularization.md">Regularization
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol Regularization =
+      S.initFinalSymbol("Regularization", ID.Regularization);
+
+  /**
    * RegularlySampledQ(x) - TODO describe `RegularlySampledQ`.
    * 
    * @see <a href=
@@ -35505,6 +35515,16 @@ public class S {
    */
   public final static IBuiltInSymbol VerificationTest =
       S.initFinalSymbol("VerificationTest", ID.VerificationTest);
+
+  /**
+   * VerifyConvergence(x) - TODO describe `VerifyConvergence`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/VerifyConvergence.md">VerifyConvergence
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol VerifyConvergence =
+      S.initFinalSymbol("VerifyConvergence", ID.VerifyConvergence);
 
   /**
    * VerifyDigitalSignature(x) - TODO describe `VerifyDigitalSignature`.
