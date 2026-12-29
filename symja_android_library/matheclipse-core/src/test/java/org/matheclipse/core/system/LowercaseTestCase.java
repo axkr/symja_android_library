@@ -7292,6 +7292,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "0");
     check("Expand(Discriminant((a*x+b)*(c*x+d),x)-(a*d-b*c)^2)", //
         "0");
+    check("Discriminant((3*x+a+b)^2*(x-c)^2*(x+1),x)", //
+        "0");
+    check("Discriminant((3*x+a+I*b)^2*(x-c/2)^2*(b*x+1),x)", //
+        "0");
+    // zero only at some values of the parameters
+    check("Discriminant((x+a)*(x+b),x)", //
+        "-4*a*b+(a+b)^2");
+    check("Discriminant((x+a)^2*(x+b),x)+Discriminant((x-a)*(x-1106),x)/.a->1106", //
+        "0");
   }
 
   @Test
