@@ -294,4 +294,54 @@ public class SystemModelEventsTest extends ModelicaTestCase {
     checkParametric("Var.B", "n", "1", "2.5", "2");
     checkParametric("Var.B", "n", "-1", "2.5", "0");
   }
+
+  private void checkEvents(String variables, String equations, String expected) {
+    evaluator.eval("CreateSystemModel(\"Events\", {x'(t)==1, x(0)==0, " + equations
+        + "}, t, <|\"DiscreteVariables\"->{n,m}|>)");
+    check("Chop(SystemModelSimulate(\"Events\", 2)[{" + variables + "}, 1.45]-" + expected
+        + ", 10^-6)", "{0,0}");
+  }
+
+  /** The action of an event which another event sets off starts from the new values. */
+  @Test
+  public void testCascadeFromEquations() {
+    checkEvents("\"n\",\"m\"", "n(0)==0, m(0)==1, WhenEvent(x(t)>1, n(t)->3), "
+        + "WhenEvent(n(t)>1.5, m(t)->m(t)+n(t))", "{3,4}");
+    // through an algebraic variable
+    checkEvents("\"n\",\"m\"", "n(0)==0, m(0)==1, y(t)==2*n(t)+x(t), WhenEvent(x(t)>1, n(t)->3), "
+        + "WhenEvent(n(t)>1.5, m(t)->y(t))", "{3,7}");
+    // an event sees the old values of the variables which it sets itself
+    checkEvents("\"n\",\"m\"",
+        "n(0)==0, m(0)==1, WhenEvent(x(t)>1, {n(t)->m(t)+2, m(t)->n(t)+5})", "{3,5}");
+    // with a state which the first event resets
+    checkEvents("\"v\",\"m\"", "n(0)==0, m(0)==0, v'(t)==0, v(0)==2, "
+        + "WhenEvent(x(t)>1, {v(t)->1/4, n(t)->3}), WhenEvent(n(t)>2, m(t)->v(t)+n(t))",
+        "{1/4,13/4}");
+    checkEvents("\"v\",\"m\"", "n(0)==0, m(0)==0, v'(t)==0, v(0)==2, "
+        + "WhenEvent(x(t)>1, v(t)->1/4), WhenEvent(v(t)<1/2, {m(t)->v(t)+1, n(t)->1})",
+        "{1/4,5/4}");
+  }
+
+  /** Of two events at the same time the second one in the list sees the values of the first one. */
+  @Test
+  public void testEventsAtTheSameTimeFromEquations() {
+    checkEvents("\"n\",\"m\"", "n(0)==0, m(0)==1, WhenEvent(Mod(t,1)==0, n(t)->n(t)+1), "
+        + "WhenEvent(Mod(t,1/2)==0, m(t)->m(t)+n(t))", "{1,2}");
+    checkEvents("\"n\",\"m\"", "n(0)==0, m(0)==1, WhenEvent(Mod(t,1/2)==0, m(t)->m(t)+n(t)), "
+        + "WhenEvent(Mod(t,1)==0, n(t)->n(t)+1)", "{1,1}");
+  }
+
+  /** <code>reinit</code> acts after all events; what it sets off comes later. */
+  @Test
+  public void testValuesBeforeAnEventAfterReset() {
+    String start = "Real x(start = 0, fixed = true); Real v(start = 2, fixed = true); "
+        + "discrete Real n(start = 0, fixed = true); discrete Real m(start = 0, fixed = true); "
+        + "equation der(x) = 1; der(v) = 0; when x > 1 then n = 3; reinit(v, 0.25); end when; ";
+    evaluator.eval("ImportString(\"model Later " + start
+        + "when v < 0.5 then m = pre(v)+10*pre(n); end when; end Later;\", \"MO\")");
+    check("SystemModelSimulate(\"Later\", 2)[{\"n\",\"m\"}, 1.45]", "{3.0,30.25}");
+    evaluator.eval("ImportString(\"model Together " + start
+        + "when n > 2 then m = v+10*pre(n); end when; end Together;\", \"MO\")");
+    check("SystemModelSimulate(\"Together\", 2)[{\"n\",\"m\"}, 1.45]", "{3.0,2.0}");
+  }
 }

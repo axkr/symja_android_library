@@ -259,8 +259,8 @@ final class FlatModel {
   private final List<Supplier<IExpr>> deferred = new ArrayList<>();
 
   /**
-   * The value of <code>initial()</code> in the current equation: {@link #INITIAL} in the ones of an
-   * event.
+   * The value of <code>initial()</code> in the current equation: {@link #INITIAL} in the ones which
+   * hold at the start and later.
    */
   private IExpr initial = S.False;
 
@@ -1112,17 +1112,18 @@ final class FlatModel {
 
   private void block(Block block, Scope scope) {
     references.clear();
-    initial = F.booleSymbol(block.isInitial());
+    initial = block.isInitial() ? S.True : INITIAL;
     block(block, scope, block.isInitial() ? initialEquations : equations);
     if (!block.isInitial()) {
       mention(scope);
     }
-    initial = S.False;
+    initial = INITIAL;
   }
 
   private void addEquations(Layer layer) {
     SystemModel model = layer.model;
     Scope scope = layer.scope;
+    initial = INITIAL;
     for (Declaration variable : layer.variables) {
       IExpr binding = unwrapped(layer.bindings.get(variable.baseName()));
       if (binding != null) {
@@ -1148,7 +1149,7 @@ final class FlatModel {
     }
     model.events().forEach(event -> event(event, scope));
     for (Algorithm algorithm : model.algorithms()) {
-      initial = F.booleSymbol(algorithm.isInitial());
+      initial = algorithm.isInitial() ? S.True : INITIAL;
       algorithm(algorithm, scope);
     }
     initial = S.False;

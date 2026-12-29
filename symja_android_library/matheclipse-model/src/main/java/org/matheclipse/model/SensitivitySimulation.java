@@ -554,8 +554,10 @@ final class SensitivitySimulation {
    */
   private List<Relation> jumps(Reaction reaction, List<Relation> marked) {
     Map<IExpr, IExpr> changes = new HashMap<>();
+    Map<IExpr, IExpr> newValues = new HashMap<>();
     Map<IExpr, Map<IExpr, IExpr>> last = new HashMap<>();
     for (Relation change : marked) {
+      newValues.put(change.lhs(), change.rhs());
       Map<IExpr, IExpr> values = new HashMap<>();
       changes.put(change.lhs(), F.subst(change.rhs(), x -> {
         IExpr value = simulation.valueBefore(x);
@@ -602,7 +604,7 @@ final class SensitivitySimulation {
           }
           rateBefore = changed.equals(value) ? rate : rateOf(changed, before);
           rateAfter =
-              F.subst(rate, x -> changes.containsKey(x) ? changes.get(x) : F.NIL);
+              F.subst(rate, x -> newValues.getOrDefault(x, F.NIL));
         }
         Map<IExpr, IExpr> values = last.getOrDefault(value, Map.of());
         Map<IExpr, IExpr> old = new HashMap<>(values);
@@ -612,7 +614,7 @@ final class SensitivitySimulation {
           }
         }
         IExpr jump = engine.evaluate(F.Plus(F.subst(total(changed, i), old),
-            F.Times(F.Subtract(rateBefore, rateAfter), shift)));
+            F.Times(F.Subtract(F.subst(rateBefore, values), rateAfter), shift)));
         IExpr s = sensitivity(variable, i);
         if (!jump.equals(s)) {
           jumps.add(new Relation(s, jump));

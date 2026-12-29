@@ -1,13 +1,18 @@
 package org.matheclipse.model;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -177,7 +182,7 @@ public final class SystemModelBuilder {
       derivativeNames.put(v, lower);
     });
 
-    ModelicaExpressionWriter writer = writer(time, false);
+    ModelicaExpressionWriter writer = writer(time);
     for (IAST equation : equations) {
       dynamic.add(equation(writer, equation));
     }
@@ -420,15 +425,23 @@ public final class SystemModelBuilder {
 
   /**
    * @param instant the argument of the variables
-   * @param before <code>true</code> if a variable stands for its value before the current event
    */
-  private ModelicaExpressionWriter writer(IExpr instant, boolean before) {
+  private ModelicaExpressionWriter writer(IExpr instant) {
+    return writer(instant, (v, order) -> variableText(v, order, false));
+  }
+
+  /**
+   * @param instant the argument of the variables
+   * @param text gives the Modelica form of a variable or of its derivative
+   */
+  private ModelicaExpressionWriter writer(IExpr instant,
+      BiFunction<IExpr, Integer, String> text) {
     return new ModelicaExpressionWriter(time, instant, (v, order) -> {
       Integer maximum = variableOrder.get(v);
       if (maximum == null) {
         return order == 0 && parameters.contains(v) ? names.of(v) : null;
       }
-      return variableText(v, order, before);
+      return text.apply(v, order);
     });
   }
 
@@ -457,7 +470,7 @@ public final class SystemModelBuilder {
 
   private void initialEquation(IAST equation, Map<String, Map<String, String>> attributes,
       List<Equation> initial) {
-    ModelicaExpressionWriter writer = writer(startTime, false);
+    ModelicaExpressionWriter writer = writer(startTime);
     IExpr lhs = equation.arg1();
     IExpr rhs = equation.arg2();
     if (!isStartValue(lhs, rhs)) {
@@ -499,10 +512,13 @@ public final class SystemModelBuilder {
    * @param text the condition in Modelica
    * @param instant the only time of the event, <code>null</code> if it isn't given by a time
    * @param period the time between the events, <code>null</code> if they don't repeat
+   * @param position the position in the list of the events
+   * @param used the variables in the condition
    */
-  private record Trigger(String text, IExpr instant, IExpr period, List<IExpr> actions) {
+  private record Trigger(String text, IExpr instant, IExpr period, List<IExpr> actions,
+      int position, Set<IExpr> used) {
     Trigger withActions(List<IExpr> other) {
-      return new Trigger(text, instant, period, other);
+      return new Trigger(text, instant, period, other, position, used);
     }
   }
 
@@ -523,13 +539,14 @@ public final class SystemModelBuilder {
    */
   private List<Event> events() {
     List<List<Assigned>> groups = new ArrayList<>();
-    for (IAST whenEvent : whenEvents) {
-      Assigned event = event(trigger(whenEvent));
+    for (int i = 0; i < whenEvents.size(); i++) {
+      Assigned event =
+          event(trigger(whenEvents.get(i), i), (v, order) -> variableText(v, order, true));
       List<Assigned> group = new ArrayList<>();
       // the groups are in the order of the input, the new event is the last one
       groups.removeIf(other -> {
         boolean shared = other.stream()
-            .anyMatch(o -> !java.util.Collections.disjoint(o.targets(), event.targets()));
+            .anyMatch(o -> !Collections.disjoint(o.targets(), event.targets()));
         if (shared) {
           group.addAll(other);
         }
@@ -538,11 +555,13 @@ public final class SystemModelBuilder {
       group.add(event);
       groups.add(group);
     }
+    EventValues values = new EventValues(groups.stream().map(group -> {
+      List<Trigger> triggers = group.stream().map(Assigned::trigger).toList();
+      return triggers.size() == 1 ? triggers : withSimultaneous(triggers);
+    }).toList());
     List<Event> events = new ArrayList<>();
-    for (List<Assigned> separate : groups) {
-      List<Assigned> group = separate.size() == 1 ? separate
-          : withSimultaneous(separate.stream().map(Assigned::trigger).toList()).stream()
-              .map(this::event).toList();
+    for (List<Trigger> triggers : values.groups) {
+      List<Assigned> group = triggers.stream().map(values::event).toList();
       Set<String> discrete = new LinkedHashSet<>();
       group.forEach(e -> e.branch().assignments().forEach(a -> discrete.add(a.lhs())));
       List<Branch> branches = new ArrayList<>();
@@ -560,7 +579,178 @@ public final class SystemModelBuilder {
     return events;
   }
 
-  private Trigger trigger(IAST whenEvent) {
+  /**
+   * Which value a variable has in the action of an event. An event may happen because another one
+   * changes its condition, or at the same time as one before it in the list: its action starts from
+   * the values which the other event sets. In a <code>when</code> equation this is <code>x</code>,
+   * and <code>pre(x)</code> is the value before all events at this time. A variable which the event
+   * itself sets needs <code>pre(x)</code>.
+   */
+  private final class EventValues {
+    final List<List<Trigger>> groups;
+
+    /** The discrete variables on which each algebraic variable depends. */
+    private final Map<IExpr, Set<IExpr>> sources = new HashMap<>();
+
+    /** The discrete variables which the events of each group set. */
+    private final List<Set<IExpr>> targets = new ArrayList<>();
+
+    /** The groups whose new values each group uses. */
+    private final List<Set<Integer>> needs = new ArrayList<>();
+
+    private final Map<Trigger, Assigned> written = new IdentityHashMap<>();
+    private final Set<Trigger> open = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    EventValues(List<List<Trigger>> groups) {
+      this.groups = groups;
+      for (List<Trigger> group : groups) {
+        Set<IExpr> set = new HashSet<>();
+        group.forEach(trigger -> trigger.actions().stream().filter(IExpr::isRuleAST)
+            .map(action -> variable(action.first())).filter(discreteVariables::contains)
+            .forEach(set::add));
+        targets.add(set);
+      }
+      for (List<Trigger> group : groups) {
+        Set<Integer> needed = new HashSet<>();
+        group.forEach(trigger -> trigger.used().forEach(v -> needed.addAll(settersOf(v))));
+        needs.add(needed);
+      }
+    }
+
+    /** The discrete variables which determine a variable; none for a state. */
+    private Set<IExpr> sourcesOf(IExpr v) {
+      if (discreteVariables.contains(v)) {
+        return Set.of(v);
+      }
+      if (variableOrder.get(v) > 0) {
+        return Set.of();
+      }
+      return sources.computeIfAbsent(v, x -> {
+        Set<IExpr> found = new HashSet<>();
+        Set<IExpr> algebraic = new HashSet<>(Set.of(x));
+        List<IExpr> next = new ArrayList<>(algebraic);
+        for (int i = 0; i < next.size(); i++) {
+          for (IAST equation : equations) {
+            Set<IExpr> variables = variablesIn(equation);
+            // a differential equation determines the derivative
+            if (variables.contains(next.get(i)) && equation.isFree(this::isRate, false)) {
+              for (IExpr other : variables) {
+                if (discreteVariables.contains(other)) {
+                  found.add(other);
+                } else if (variableOrder.get(other) == 0 && algebraic.add(other)) {
+                  next.add(other);
+                }
+              }
+            }
+          }
+        }
+        return found;
+      });
+    }
+
+    private boolean isRate(IExpr expr) {
+      return ModelicaExpressionWriter.derivativeOrder(expr) > 0;
+    }
+
+    private Set<Integer> settersOf(IExpr v) {
+      Set<IExpr> determining = sourcesOf(v);
+      Set<Integer> result = new HashSet<>();
+      for (int i = 0; i < targets.size(); i++) {
+        if (!Collections.disjoint(targets.get(i), determining)) {
+          result.add(i);
+        }
+      }
+      return result;
+    }
+
+    /** The groups which a group needs directly or through other ones. */
+    private Set<Integer> allNeeds(int group) {
+      Set<Integer> found = new LinkedHashSet<>(needs.get(group));
+      List<Integer> next = new ArrayList<>(found);
+      for (int i = 0; i < next.size(); i++) {
+        for (int k : needs.get(next.get(i))) {
+          if (found.add(k)) {
+            next.add(k);
+          }
+        }
+      }
+      return found;
+    }
+
+    /** The event with the Modelica form of its action. */
+    Assigned event(Trigger trigger) {
+      Assigned result = written.get(trigger);
+      if (result == null) {
+        int group = IntStream.range(0, groups.size())
+            .filter(i -> groups.get(i).stream().anyMatch(t -> t == trigger)).findFirst()
+            .getAsInt();
+        // what sets off this event happens before its action
+        Set<Integer> causes = allNeeds(group);
+        open.add(trigger);
+        Map<String, String> resets = resetsWith(trigger);
+        result = SystemModelBuilder.this.event(trigger, (v, order) -> {
+          String reset = resets.get(variableText(v, order, false));
+          return reset != null ? "(" + reset + ")"
+              : variableText(v, order, !isNewValue(v, trigger, group, causes));
+        });
+        open.remove(trigger);
+        written.put(trigger, result);
+      }
+      return result;
+    }
+
+    private boolean isNewValue(IExpr v, Trigger trigger, int group, Set<Integer> causes) {
+      Set<Integer> setters = settersOf(v);
+      if (setters.isEmpty() || setters.contains(group)
+          || setters.stream().noneMatch(i -> causes.contains(i)
+              || groups.get(i).stream().anyMatch(t -> t.position() < trigger.position()))) {
+        return false;
+      }
+      for (int i : setters) {
+        if (!needs.get(group).contains(i) && allNeeds(i).contains(group)) {
+          // two events can't both start from the values which the other one sets
+          return false;
+        }
+      }
+      needs.get(group).addAll(setters);
+      return true;
+    }
+
+    /**
+     * The new values of the states which are reset whenever this event happens: its condition
+     * depends only on variables which a single other event sets. A <code>reinit</code> takes effect
+     * after all events, so <code>x</code> doesn't have this value yet.
+     */
+    private Map<String, String> resetsWith(Trigger trigger) {
+      if (trigger.used().isEmpty() || !discreteVariables.containsAll(trigger.used())) {
+        return Map.of();
+      }
+      Set<Integer> setters = new HashSet<>();
+      trigger.used().forEach(v -> setters.addAll(settersOf(v)));
+      if (setters.size() != 1) {
+        return Map.of();
+      }
+      List<Trigger> cause = groups.get(setters.iterator().next());
+      if (cause.size() != 1 || open.contains(cause.get(0))) {
+        return Map.of();
+      }
+      Map<String, String> result = new HashMap<>();
+      event(cause.get(0)).branch().reinits().forEach(e -> result.put(e.lhs(), e.rhs()));
+      return result;
+    }
+  }
+
+  private Set<IExpr> variablesIn(IExpr expr) {
+    Set<IExpr> result = new LinkedHashSet<>();
+    variableOrder.keySet().forEach(v -> {
+      if (!expr.isFree(x -> x.equals(v), true)) {
+        result.add(v);
+      }
+    });
+    return result;
+  }
+
+  private Trigger trigger(IAST whenEvent, int position) {
     IExpr condition = whenEvent.arg1();
     IExpr instant = null;
     IExpr period = null;
@@ -576,7 +766,8 @@ public final class SystemModelBuilder {
           ? condition.first()
           : null;
     }
-    return new Trigger(condition(condition), instant, period, actions(whenEvent.arg2()));
+    return new Trigger(condition(condition), instant, period, actions(whenEvent.arg2()), position,
+        variablesIn(condition));
   }
 
   /**
@@ -623,9 +814,9 @@ public final class SystemModelBuilder {
         // a simulator finds time >= a a little later than a sample, the times of two samples are
         // the same
         String text = isPeriodic
-            ? "sample(" + writer(time, false).write(event.instant()) + ", " + ONCE + ")"
+            ? "sample(" + writer(time).write(event.instant()) + ", " + ONCE + ")"
             : event.text();
-        result.add(new Trigger(text, event.instant(), null, actions));
+        result.add(new Trigger(text, event.instant(), null, actions, event.position(), event.used()));
       }
     }
     for (int size = periodic.size(); size >= 2; size--) {
@@ -637,7 +828,8 @@ public final class SystemModelBuilder {
               Trigger next = periodic.get(i);
               all = all == null ? next
                   : new Trigger(all.text() + " and " + next.text(), null, next.period(),
-                      oneAfterTheOther(all.actions(), next.actions()));
+                      oneAfterTheOther(all.actions(), next.actions()), all.position(),
+                      all.used());
             }
           }
           result.add(all);
@@ -751,8 +943,9 @@ public final class SystemModelBuilder {
     return 0;
   }
 
-  private Assigned event(Trigger trigger) {
-    ModelicaExpressionWriter before = writer(time, true);
+  /** @param text gives the Modelica form of a variable on the right side of an action */
+  private Assigned event(Trigger trigger, BiFunction<IExpr, Integer, String> text) {
+    ModelicaExpressionWriter values = writer(time, text);
     List<Equation> assignments = new ArrayList<>();
     List<Equation> reinits = new ArrayList<>();
     String terminate = null;
@@ -776,7 +969,7 @@ public final class SystemModelBuilder {
       if (!targets.add(target)) {
         throw new ArgumentTypeException("set twice in one event: " + lhs);
       }
-      String value = before.write(action.second());
+      String value = values.write(action.second());
       if (isDiscrete) {
         assignments.add(new Equation(target, value));
       } else {
@@ -814,7 +1007,7 @@ public final class SystemModelBuilder {
    * <code>f &lt;= g</code>.
    */
   private String condition(IExpr condition) {
-    ModelicaExpressionWriter writer = writer(time, false);
+    ModelicaExpressionWriter writer = writer(time);
     if (condition.isAST(S.Equal, 3)) {
       IExpr f = condition.first();
       IExpr g = condition.second();
