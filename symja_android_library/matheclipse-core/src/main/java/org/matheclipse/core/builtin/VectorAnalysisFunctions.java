@@ -584,25 +584,21 @@ public class VectorAnalysisFunctions {
         final IExpr arg1 = ast.arg1();
         final IAST variables = (IAST) ast.arg2();
 
-        final IExpr function;
-        if (arg1.isSparseArray()) {
-          int[] dimension = ((ISparseArray) arg1).getDimension();
-          if (dimension.length == 1) {
-            function = arg1.normal(false);
-          } else {
-            function = arg1;
-          }
-        } else {
-          function = arg1;
+        // the Cartesian chart is the default
+        final boolean chart = ast.isAST3()
+            && metric(ast.arg3(), variables.argSize()) != Metric.CARTESIAN;
+        if (!chart && arg1.isSparseArray() && ((ISparseArray) arg1).getDimension().length > 1) {
+          // the index of the derivative is the last one, as for a vector
+          return F.D(arg1, F.list(variables));
         }
-
+        final IExpr function = arg1.isSparseArray() ? arg1.normal(false) : arg1;
         if (function.isList()) {
           IAST list = (IAST) function;
           IntArrayList dimensions = LinearAlgebraUtil.dimensions(list);
           if (dimensions.size() > 2 || dimensions.size() == 0) {
             return F.NIL;
           }
-          if (ast.isAST3()) {
+          if (chart) {
             final String metricStr = chartName(ast.arg3(), variables.argSize());
             return grad3(list, metricStr, dimensions, variables, engine);
           }
@@ -612,7 +608,7 @@ public class VectorAnalysisFunctions {
           }
           return F.NIL;
         } else {
-          if (ast.isAST3()) {
+          if (chart) {
             final String metricStr = chartName(ast.arg3(), variables.argSize());
             return grad3Metric(function, metricStr, variables, engine);
           }

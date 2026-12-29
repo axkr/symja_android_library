@@ -187,7 +187,7 @@ public final class StochasticProcesses {
         if (isZeroMeanArma(process)) {
           return F.ternaryAST3(S.CovarianceFunction, process, ast.arg2(), ast.arg3());
         }
-        return productExpectation(process, ast.arg2(), ast.arg3());
+        return productExpectation(process, ast.arg2(), ast.arg3(), engine);
       }
       IExpr lag = ast.arg2();
       IAST paths = CovarianceFunction.dataPaths(process, engine);
@@ -245,7 +245,8 @@ public final class StochasticProcesses {
     }
 
     /** <code>E(x(s)*x(t))</code> of a process, or {@link F#NIL}. */
-    private static @AllowNIL IExpr productExpectation(IAST process, IExpr s, IExpr t) {
+    private static @AllowNIL IExpr productExpectation(IAST process, IExpr s, IExpr t,
+        EvalEngine engine) {
       IExpr minimum = F.Min(s, t);
       if (process.isAST(S.WienerProcess, 1) || process.isAST(S.WienerProcess, 3)) {
         IExpr mu = process.isAST0() ? F.C0 : process.arg1();
@@ -253,6 +254,9 @@ public final class StochasticProcesses {
         return F.Plus(F.Times(F.Sqr(mu), s, t), F.Times(F.Sqr(sigma), minimum));
       }
       if (process.isAST(S.PoissonProcess, 2)) {
+        if (!isPoissonRate(process, engine)) {
+          return F.NIL;
+        }
         IExpr rate = process.arg1();
         return F.Plus(F.Times(F.Sqr(rate), s, t), F.Times(rate, minimum));
       }
@@ -589,7 +593,11 @@ public final class StochasticProcesses {
         return F.NIL;
       }
       IExpr covariance;
-      if (process.isAST(S.WienerProcess, 3)) {
+      if (process.isAST(S.WienerProcess, 3) || process.isAST(S.PoissonProcess, 2)) {
+        if (process.isAST1() && !isPoissonRate(process, engine)) {
+          return F.NIL;
+        }
+        // independent increments: the variance grows linearly in time
         if (engine.evalTrue(F.Less(s, F.C0)) || engine.evalTrue(F.Less(t, F.C0))) {
           // the process starts at time 0
           return F.NIL;
@@ -602,7 +610,8 @@ public final class StochasticProcesses {
           return s.equals(t) ? F.C1
               : engine.evaluate(F.Divide(F.Min(s, t), F.Sqrt(F.Times(s, t))));
         }
-        covariance = F.Times(F.Sqr(process.arg2()), F.Min(s, t));
+        IExpr rate = process.isAST2() ? F.Sqr(process.arg2()) : process.arg1();
+        covariance = F.Times(rate, F.Min(s, t));
       } else if (process.isAST(S.OrnsteinUhlenbeckProcess, 4)) {
         IExpr theta = process.arg3();
         if (theta.isNumericFunction(true) && !theta.isPositiveResult()) {
@@ -1600,6 +1609,20 @@ public final class StochasticProcesses {
     return process.isAST(S.WhiteNoiseProcess, 2) && process.first().isDistribution()
         ? process.first()
         : F.NIL;
+  }
+
+  /**
+   * Whether the rate of <code>PoissonProcess(rate)</code> can be positive. Prints a message for a
+   * numeric rate which isn't.
+   */
+  private static boolean isPoissonRate(IAST process, EvalEngine engine) {
+    final IExpr rate = process.arg1();
+    if (rate.isNumericFunction(true) && !rate.isPositiveResult()) {
+      // Parameter `1` at position `2` in `3` is expected to be positive.
+      Errors.printMessage(S.PoissonProcess, "posprm", F.list(rate, F.C1, process), engine);
+      return false;
+    }
+    return true;
   }
 
   /** Whether the values of the process are integers: a counting process. */

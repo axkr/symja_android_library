@@ -3960,7 +3960,7 @@ public class Algebra {
       }
       IASTAppendable result = F.ListAlloc(map.size() + 1);
       if (!gcd.equals(java.math.BigInteger.ONE) || !lcm.equals(java.math.BigInteger.ONE)) {
-        result.append(F.list(F.fraction(gcd, lcm), F.C1));
+        result.append(F.list(F.fraction(gcd, lcm).normalize(), F.C1));
       }
       for (SortedMap.Entry<GenPolynomial<edu.jas.arith.BigInteger>, Long> entry : map.entrySet()) {
         if (entry.getKey().isONE() && entry.getValue().equals(1L)) {

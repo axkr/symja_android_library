@@ -1570,6 +1570,11 @@ public class SpecialFunctions {
         // this same zero - it arrives quickly only while |a| is small.
         return F.C0;
       }
+      if (z1.isInfinity()) {
+        // no part of the integral from z to infinity is left; if a is infinite too, the value depends
+        // on how a and z grow
+        return a.isDirectedInfinity() ? S.Indeterminate : F.C0;
+      }
 
       if (z1.isZero()) {
         IExpr temp = a.re();
@@ -1621,9 +1626,16 @@ public class SpecialFunctions {
         // as in the two argument case: a pole of Gamma(a) at either end of the interval
         return F.C0;
       }
+      if (a.isDirectedInfinity() && (z1.isInfinity() || z2.isInfinity())) {
+        return S.Indeterminate;
+      }
       if (z2.isInfinity()) {
         // the upper tail from z1
         return F.GammaRegularized(a, z1);
+      }
+      if (z1.isInfinity()) {
+        // the integral from infinity back to z2
+        return F.Negate(F.GammaRegularized(a, z2));
       }
       if (z1.isZero() && a.isReal() && (!a.isInexactNumber() || a.isMachineNumber())) {
         if (z2.isMachineNumber() && z2.isReal()) {

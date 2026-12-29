@@ -2637,6 +2637,210 @@ public class RegionPrimitives {
   /** The largest dimension of a space in which the area of a polygon is computed. */
   private static final int MAX_POLYGON_DIMENSION = 64;
 
+  /** The projection of a polygon onto the plane of the two axes of {@link #projectionAxes(IAST)}. */
+  private static IAST projectedPolygon(IAST points, int[] axes) {
+    return F.mapRange(1, points.size(), i -> F.list(((IAST) points.get(i)).get(axes[2]),
+        ((IAST) points.get(i)).get(axes[3])));
+  }
+
+  private static boolean crossesInProjection(IAST points) {
+    final int[] axes = projectionAxes(points);
+    return axes != null && selfIntersection(projectedPolygon(points, axes)) != 0;
+  }
+
+  /**
+   * Whether two edges of a planar polygon in space cross or touch.
+   *
+   * @return <code>false</code> if a coordinate isn't numeric or if the points don't lie in one plane
+   */
+  public static boolean isCrossingSpacePolygon(IAST points, EvalEngine engine) {
+    return points.argSize() > 3 && crossesInProjection(points) && isPlanar(points, engine);
+  }
+
+  /**
+   * The area of a planar polygon in space which crosses or touches itself, by the even-odd rule. The
+   * signed parts of the polygon would cancel; its projection has the same crossings, and all areas of
+   * the plane are scaled by the same factor.
+   *
+   * @return {@link F#NIL} if a coordinate isn't a real number
+   */
+  public static @AllowNIL IExpr crossingSpacePolygonArea(IAST points, EvalEngine engine) {
+    final int[] axes = projectionAxes(points);
+    if (axes == null) {
+      return F.NIL;
+    }
+    final IExpr area = polygonArea(projectedPolygon(points, axes), engine);
+    return area.isNIL() ? F.NIL : engine.evaluate(F.Times(area, projectionFactor(points, axes)));
+  }
+
+  /**
+   * Whether two faces in space may have a part of positive area in common, decided with machine
+   * numbers. Faces in different planes only share a line.
+   *
+   * @param faces a list of lists of points with three coordinates
+   * @return <code>true</code> also if a coordinate isn't numeric
+   */
+  public static boolean facesMayOverlap(IAST faces, EvalEngine engine) {
+    final int n = faces.argSize();
+    final double[][][] v = new double[n][][];
+    final double[][] normals = new double[n][];
+    double scale = 0.0;
+    for (int f = 0; f < n; f++) {
+      final IAST face = (IAST) faces.get(f + 1);
+      v[f] = new double[face.argSize()][3];
+      for (int i = 0; i < v[f].length; i++) {
+        for (int k = 0; k < 3; k++) {
+          final double x = ((IAST) face.get(i + 1)).get(k + 1).evalfNaN();
+          if (!Double.isFinite(x)) {
+            return true;
+          }
+          v[f][i][k] = x;
+          scale = Math.max(scale, Math.abs(x - v[0][0][k]));
+        }
+      }
+    }
+    final double tolerance = 1.0e-9 * scale;
+    for (int f = 0; f < n; f++) {
+      normals[f] = unitNormal(v[f]);
+    }
+    for (int f = 0; f < n; f++) {
+      engine.checkTimeLimit();
+      if (normals[f] == null) {
+        // all points on a line: no area
+        continue;
+      }
+      for (int g = f + 1; g < n; g++) {
+        if (normals[g] != null && inPlane(v[g], v[f][0], normals[f], tolerance)
+            && planeFacesOverlap(v[f], v[g], normals[f], tolerance, engine)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** The unit normal of the plane of the points, or <code>null</code> if they lie on a line. */
+  private static double[] unitNormal(double[][] points) {
+    int p = 0;
+    double longest = 0.0;
+    for (int i = 1; i < points.length; i++) {
+      final double length = norm(difference(points[i], points[0]));
+      if (length > longest) {
+        longest = length;
+        p = i;
+      }
+    }
+    double[] normal = null;
+    double largest = 1.0e-12 * longest * longest;
+    for (int i = 1; i < points.length; i++) {
+      final double[] u = difference(points[p], points[0]);
+      final double[] w = difference(points[i], points[0]);
+      final double[] c = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
+          u[0] * w[1] - u[1] * w[0]};
+      final double length = norm(c);
+      if (length > largest) {
+        largest = length;
+        normal = new double[] {c[0] / length, c[1] / length, c[2] / length};
+      }
+    }
+    return normal;
+  }
+
+  private static double[] difference(double[] a, double[] b) {
+    return new double[] {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+  }
+
+  private static double norm(double[] a) {
+    return Math.hypot(Math.hypot(a[0], a[1]), a[2]);
+  }
+
+  private static boolean inPlane(double[][] points, double[] origin, double[] normal,
+      double tolerance) {
+    for (double[] point : points) {
+      final double[] d = difference(point, origin);
+      if (Math.abs(d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2]) > tolerance) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether two faces in one plane have a part of positive area in common. The axis with the largest
+   * component of the normal is left out. In a strip between two neighbouring vertices or crossings
+   * the edges keep their order, so the middle of each strip decides.
+   */
+  private static boolean planeFacesOverlap(double[][] face1, double[][] face2, double[] normal,
+      double tolerance, EvalEngine engine) {
+    int drop = 0;
+    for (int k = 1; k < 3; k++) {
+      if (Math.abs(normal[k]) > Math.abs(normal[drop])) {
+        drop = k;
+      }
+    }
+    final int a = drop == 0 ? 1 : 0;
+    final int b = drop == 2 ? 1 : 2;
+    final java.util.List<double[]> edges = new java.util.ArrayList<>();
+    final java.util.TreeSet<Double> stops = new java.util.TreeSet<>();
+    final double[][][] faces = {face1, face2};
+    for (int f = 0; f < 2; f++) {
+      final double[][] face = faces[f];
+      for (int i = 0; i < face.length; i++) {
+        final double[] p = face[i];
+        final double[] q = face[(i + 1) % face.length];
+        edges.add(new double[] {p[a], p[b], q[a], q[b], f});
+        stops.add(p[a]);
+      }
+    }
+    for (int i = 0; i < edges.size(); i++) {
+      engine.checkTimeLimit();
+      final double[] e1 = edges.get(i);
+      for (int j = i + 1; j < edges.size(); j++) {
+        final double[] e2 = edges.get(j);
+        final double dx1 = e1[2] - e1[0];
+        final double dy1 = e1[3] - e1[1];
+        final double dx2 = e2[2] - e2[0];
+        final double dy2 = e2[3] - e2[1];
+        final double t =
+            ((e2[0] - e1[0]) * dy2 - (e2[1] - e1[1]) * dx2) / (dx1 * dy2 - dy1 * dx2);
+        if (t > 0.0 && t < 1.0) {
+          stops.add(e1[0] + t * dx1);
+        }
+      }
+    }
+    double left = Double.NaN;
+    for (double right : stops) {
+      if (right - left > tolerance) {
+        engine.checkTimeLimit();
+        final double middle = 0.5 * (left + right);
+        if (intervalsOverlap(crossings(edges, 0, middle), crossings(edges, 1, middle), tolerance)) {
+          return true;
+        }
+      }
+      left = right;
+    }
+    return false;
+  }
+
+  /** The sorted heights at which the edges of a face meet the vertical line at <code>x</code>. */
+  private static double[] crossings(java.util.List<double[]> edges, int face, double x) {
+    return edges.stream()
+        .filter(e -> e[4] == face && Math.min(e[0], e[2]) < x && x < Math.max(e[0], e[2]))
+        .mapToDouble(e -> e[1] + (e[3] - e[1]) * (x - e[0]) / (e[2] - e[0])).sorted().toArray();
+  }
+
+  /** Whether an interval of <code>p</code> and one of <code>q</code> have more than a point in common. */
+  private static boolean intervalsOverlap(double[] p, double[] q, double tolerance) {
+    for (int i = 0; i + 1 < p.length; i += 2) {
+      for (int j = 0; j + 1 < q.length; j += 2) {
+        if (Math.min(p[i + 1], q[j + 1]) - Math.max(p[i], q[j]) > tolerance) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /**
    * The area of a planar polygon, which may be embedded in a space of any dimension. In the plane
    * this is the shoelace formula, in higher dimensions the norm of one half of the sum of the
@@ -2682,17 +2886,8 @@ public class RegionPrimitives {
         || (n > 3 && !isPlanar(points, engine))) {
       return F.NIL;
     }
-    final int[] axes = projectionAxes(points);
-    if (axes != null) {
-      final IAST projected = F.mapRange(1, points.size(), i -> F.list(
-          ((IAST) points.get(i)).get(axes[2]), ((IAST) points.get(i)).get(axes[3])));
-      if (selfIntersection(projected) != 0) {
-        // the signed parts of a polygon which crosses itself would cancel; its projection has the
-        // same crossings, and all areas of the plane are scaled by the same factor
-        final IExpr area = polygonArea(projected, engine);
-        return area.isNIL() ? F.NIL
-            : engine.evaluate(F.Times(area, projectionFactor(points, axes)));
-      }
+    if (crossesInProjection(points)) {
+      return crossingSpacePolygonArea(points, engine);
     }
     // the areas of the projections onto the planes of two axes are the components of the area
     final IASTAppendable projections = F.ListAlloc();

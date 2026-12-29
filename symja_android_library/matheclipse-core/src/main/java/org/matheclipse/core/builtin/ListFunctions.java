@@ -4635,8 +4635,68 @@ public final class ListFunctions {
       }, true);
     }
 
+    /** The replacement of an element, or the element itself if no rule matches. */
+    private static IExpr replace(IExpr rules, IExpr element, Map<IExpr, IExpr> replacements,
+        EvalEngine engine) {
+      IExpr replacement = replacements == null ? null : replacements.get(element);
+      if (replacement == null) {
+        replacement = engine.evaluate(F.Replace(element, rules));
+        if (replacements != null) {
+          replacements.put(element, replacement);
+        }
+      }
+      return replacement;
+    }
+
     /**
-     * One step of the system, or {@link F#NIL} if the state grows too long.
+     * The replacements of the elements of a matrix in one step of a two-dimensional system.
+     *
+     * @return {@link F#NIL} if an element isn't replaced by a matrix, so that the system isn't
+     *         two-dimensional
+     */
+    private static @AllowNIL IAST substituteMatrix(IExpr rules, IAST matrix,
+        Map<IExpr, IExpr> replacements, EvalEngine engine) {
+      IASTAppendable blocks = F.ListAlloc(matrix.argSize());
+      for (int i = 1; i < matrix.size(); i++) {
+        IAST row = (IAST) matrix.get(i);
+        IASTAppendable blockRow = F.ListAlloc(row.argSize());
+        for (int j = 1; j < row.size(); j++) {
+          IExpr block = replace(rules, row.get(j), replacements, engine);
+          if (!block.isList() || block.isMatrix() == null || row.get(j).isList()) {
+            return F.NIL;
+          }
+          blockRow.append(block);
+        }
+        blocks.append(blockRow);
+      }
+      return blocks;
+    }
+
+    /**
+     * Join the blocks of one step of a two-dimensional system.
+     *
+     * @return {@link F#NIL} if the matrix grows too large or if the blocks don't fit together
+     */
+    private static @AllowNIL IExpr joinBlocks(IAST blocks, EvalEngine engine) {
+      long elements = 0;
+      for (int i = 1; i < blocks.size(); i++) {
+        engine.checkTimeLimit();
+        IAST blockRow = (IAST) blocks.get(i);
+        for (int j = 1; j < blockRow.size(); j++) {
+          int[] dimension = blockRow.get(j).isMatrix();
+          elements += (long) dimension[0] * dimension[1];
+          if (elements > MAX_STATE_LENGTH) {
+            return F.NIL;
+          }
+        }
+      }
+      IExpr next = engine.evaluate(F.unaryAST1(S.ArrayFlatten, blocks));
+      return next.isList() && next.isMatrix() != null ? next : F.NIL;
+    }
+
+    /**
+     * One step of the system, or {@link F#NIL} if the state grows too long or if the blocks of a
+     * two-dimensional system don't fit together.
      *
      * @param replacements the replacements of the elements seen so far, or <code>null</code> if
      *        every element is replaced anew
@@ -4651,15 +4711,15 @@ public final class ListFunctions {
         return next;
       }
       IAST list = (IAST) state;
+      if (list.isMatrix() != null) {
+        IAST blocks = substituteMatrix(rules, list, replacements, engine);
+        if (blocks.isPresent()) {
+          return joinBlocks(blocks, engine);
+        }
+      }
       IASTAppendable next = F.ListAlloc(list.argSize());
       for (int i = 1; i < list.size(); i++) {
-        IExpr element = replacements == null ? null : replacements.get(list.get(i));
-        if (element == null) {
-          element = engine.evaluate(F.Replace(list.get(i), rules));
-          if (replacements != null) {
-            replacements.put(list.get(i), element);
-          }
-        }
+        IExpr element = replace(rules, list.get(i), replacements, engine);
         if (element.isList()) {
           next.appendArgs((IAST) element);
         } else {
@@ -11015,7 +11075,8 @@ public final class ListFunctions {
       @Override
       public IASTMutable createResult(IAST ast, final IExpr x) {
         if (x.isASTOrAssociation()) {
-          return ast.copy();
+          // a machine matrix can't hold the sum of a row, which isn't evaluated yet
+          return super.createResult(ast, x);
         }
         return ast.setAtCopy(0, S.Plus);
       }
