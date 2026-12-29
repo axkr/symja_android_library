@@ -8830,6 +8830,16 @@ public class S {
       S.initFinalSymbol("DimensionReduce", ID.DimensionReduce);
 
   /**
+   * DimensionReducerFunction(x) - TODO describe `DimensionReducerFunction`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/DimensionReducerFunction.md">DimensionReducerFunction
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol DimensionReducerFunction =
+      S.initFinalSymbol("DimensionReducerFunction", ID.DimensionReducerFunction);
+
+  /**
    * DimensionReduction(x) - TODO describe `DimensionReduction`.
    * 
    * @see <a href=
@@ -18517,6 +18527,16 @@ public class S {
       S.initFinalSymbol("LearnDistribution", ID.LearnDistribution);
 
   /**
+   * LearnedDistribution(x) - TODO describe `LearnedDistribution`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/LearnedDistribution.md">LearnedDistribution
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol LearnedDistribution =
+      S.initFinalSymbol("LearnedDistribution", ID.LearnedDistribution);
+
+  /**
    * LeastSquares(matrix, right) - solves the linear least-squares problem 'matrix . x = right'.
    * 
    * @see <a href=
@@ -26382,6 +26402,16 @@ public class S {
    *      documentation</a>
    */
   public final static IBuiltInSymbol Predict = S.initFinalSymbol("Predict", ID.Predict);
+
+  /**
+   * PredictorFunction(x) - TODO describe `PredictorFunction`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/PredictorFunction.md">PredictorFunction
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol PredictorFunction =
+      S.initFinalSymbol("PredictorFunction", ID.PredictorFunction);
 
   /**
    * PreemptProtect(x) - TODO describe `PreemptProtect`.
