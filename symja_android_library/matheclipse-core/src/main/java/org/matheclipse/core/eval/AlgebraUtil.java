@@ -3016,6 +3016,15 @@ public class AlgebraUtil {
 
   public static IAST factorRational(GenPolynomial<BigRational> polyRat, JASConvert<BigRational> jas,
       ISymbol head) {
+    return factorRational(polyRat, jas, head, false);
+  }
+
+  /**
+   * @param squareFree if <code>true</code>, only the factors of different multiplicity are
+   *        separated: enough for a numerical root finder and fast for a high degree
+   */
+  public static IAST factorRational(GenPolynomial<BigRational> polyRat, JASConvert<BigRational> jas,
+      ISymbol head, boolean squareFree) {
     if (polyRat.degree() > Config.MAX_POLYNOMIAL_DEGREE) {
       // Exponent is out of bounds for function `1`.
       return Errors.printMessage(S.Factor, "lrgexp", F.List(S.Factor));
@@ -3025,8 +3034,9 @@ public class AlgebraUtil {
         (GenPolynomial<edu.jas.arith.BigInteger>) objects[2];
     FactorAbstract<edu.jas.arith.BigInteger> factorAbstract =
         FactorFactory.getImplementation(edu.jas.arith.BigInteger.ONE);
-    SortedMap<GenPolynomial<edu.jas.arith.BigInteger>, Long> map =
-        factorsWithMergedVariables(poly, factorAbstract::factors);
+    SortedMap<GenPolynomial<edu.jas.arith.BigInteger>, Long> map = squareFree //
+        ? factorAbstract.squarefreeFactors(poly)
+        : factorsWithMergedVariables(poly, factorAbstract::factors);
     if (map == null) {
       map = factorAbstract.factors(poly);
     }

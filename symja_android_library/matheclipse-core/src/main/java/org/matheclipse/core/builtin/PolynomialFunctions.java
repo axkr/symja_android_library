@@ -5128,6 +5128,10 @@ public class PolynomialFunctions {
       }
       int argSize = ast.argSize();
       IExpr n = ast.arg1();
+      final int degree = n.toIntDefault();
+      if (F.isPresent(degree) && Math.abs(degree) > Config.MAX_POLYNOMIAL_DEGREE) {
+        PolynomialDegreeLimitExceeded.throwIt(degree);
+      }
       if (argSize > 2 && !(argSize == 4 && isWrongLegendreType(ast.arg3()))
           && isPoleOfLegendreQ(n, ast.arg2())) {
         return F.CComplexInfinity;
@@ -5242,12 +5246,6 @@ public class PolynomialFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      if (ast != null && ast.size() > 1) {
-        int arg1 = ast.arg1().toIntDefault();
-        if (Math.abs(arg1) > Config.MAX_POLYNOMIAL_DEGREE) {
-          PolynomialDegreeLimitExceeded.throwIt(arg1);
-        }
-      }
       return ARGS_2_4;
     }
 

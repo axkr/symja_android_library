@@ -783,6 +783,13 @@ public final class LabelText {
       }
     }
     if (box.isAST(S.TemplateBox) && box.argSize() >= 2 && box.first().isList()
+        && box.second().isString()) {
+      String notation = functionTemplate(box.second().toString(), (IAST) box.first());
+      if (notation != null) {
+        return notation;
+      }
+    }
+    if (box.isAST(S.TemplateBox) && box.argSize() >= 2 && box.first().isList()
         && box.second().isString() && (box.second().toString().equals("RowWithSeparators")
             || box.second().toString().equals("RowWithSeparator"))) {
       // the items joined by the separator; the separator comes first, a string one as drawn and
@@ -822,7 +829,7 @@ public final class LabelText {
       String script = script(index, sub ? SUB_FROM : SUPER_FROM, sub ? SUB_TO : SUPER_TO);
       return boxes(box.first()) + (script != null ? script : (sub ? "_" : "^") + index);
     }
-    if (box.isAST(S.RadicalBox, 3)) {
+    if (box.isAST(S.RadicalBox) && box.argSize() >= 2) {
       String index = script(boxes(box.second()), SUPER_FROM, SUPER_TO);
       String radicand = boxes(box.first());
       return (index != null ? index : "") + "\u221A"
@@ -858,6 +865,32 @@ public final class LabelText {
       return boxes(box.first());
     }
     return of(box);
+  }
+
+  /**
+   * The text of the templates of an absolute value, a binomial coefficient and a hypergeometric
+   * function; <code>null</code> for any other template.
+   */
+  private static String functionTemplate(String tag, IAST parts) {
+    final int size = parts.argSize();
+    switch (tag) {
+      case "Abs":
+        return size == 1 ? "|" + boxes(parts.arg1()) + "|" : null;
+      case "Mod":
+        return size == 2 ? boxes(parts.arg1()) + " mod " + boxes(parts.arg2()) : null;
+      case "Binomial":
+        return size == 2 ? "(" + boxes(parts.arg1()) + "\n" + boxes(parts.arg2()) + ")" : null;
+      case "Hypergeometric0F1":
+        return size == 2 ? "₀F₁(;" + boxes(parts.arg1()) + ";" + boxes(parts.arg2()) + ")" : null;
+      case "Hypergeometric1F1":
+        return size == 3 ? "₁F₁(" + boxes(parts.arg1()) + ";" + boxes(parts.arg2()) + ";"
+            + boxes(parts.arg3()) + ")" : null;
+      case "Hypergeometric2F1":
+        return size == 4 ? "₂F₁(" + boxes(parts.arg1()) + "," + boxes(parts.arg2()) + ";"
+            + boxes(parts.arg3()) + ";" + boxes(parts.arg4()) + ")" : null;
+      default:
+        return null;
+    }
   }
 
   /** The character a mark head adds after its base, or <code>null</code>. */

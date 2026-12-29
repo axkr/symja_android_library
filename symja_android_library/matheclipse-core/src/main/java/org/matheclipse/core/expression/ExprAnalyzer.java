@@ -516,7 +516,9 @@ public class ExprAnalyzer implements Comparable<ExprAnalyzer> {
     if (fGenerateConditions) {
       if (functionToInvert.isFunctionID(ID.ArcCos, ID.ArcCot, ID.ArcSin, ID.ArcTan, ID.Cos, ID.Cosh,
           ID.Cot, ID.Coth, ID.Csc, ID.Csch, ID.Log, ID.Sec, ID.Sech, ID.Sin, ID.Sinh, ID.Tan,
-          ID.Tanh)) {
+          ID.Tanh)
+          || (functionToInvert.isAST(S.ProductLog, 2) && rhs.isNumericFunction(true)
+              && numericPart.isNumericFunction(true))) {
         final int headID = functionToInvert.headID();
         if (fListOfVariables.argSize() == 1
             && InverseFunctionExpander.isPeriodicFunction(headID)) {

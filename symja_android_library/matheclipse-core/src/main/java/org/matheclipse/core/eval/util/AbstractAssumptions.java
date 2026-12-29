@@ -507,6 +507,11 @@ public abstract class AbstractAssumptions implements IAssumptions {
       if (assumptions.isLessEqual(expr, number)) {
         return true;
       }
+      if (expr.isAbs() && number.isReal()) {
+        // a bound on both sides of the argument
+        return assumptions.isLessEqual(expr.first(), number)
+            && assumptions.isGreaterEqual(expr.first(), number.negate());
+      }
     }
     return false;
   }
@@ -533,6 +538,11 @@ public abstract class AbstractAssumptions implements IAssumptions {
     if (assumptions != null) {
       if (assumptions.isLessThan(expr, number)) {
         return true;
+      }
+      if (expr.isAbs() && number.isReal()) {
+        // a bound on both sides of the argument
+        return assumptions.isLessThan(expr.first(), number)
+            && assumptions.isGreaterThan(expr.first(), number.negate());
       }
     }
     return false;

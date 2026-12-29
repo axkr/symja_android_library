@@ -1982,10 +1982,10 @@ public class TeXFormFactory {
       if (!realZero) {
         buf.append(convertApfloatToFormattedString(realPart));
         if (!imaginaryZero) {
-          buf.append(" + ");
           final boolean isNegative = imaginaryPart.compareTo(Apcomplex.ZERO) < 0;
-          convertDoubleString(buf, convertApfloatToFormattedString(imaginaryPart), Precedence.TIMES,
-              isNegative);
+          buf.append(isNegative ? " - " : " + ");
+          buf.append(convertApfloatToFormattedString(
+              isNegative ? imaginaryPart.negate() : imaginaryPart));
           buf.append("\\,"); // InvisibleTimes
           buf.append("i ");
         }

@@ -955,6 +955,66 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The integrand between real limits, where the variable is real: <code>Re(x)</code> is
+   * <code>x</code>, <code>Im(x)</code> is <code>0</code>, <code>Conjugate(x)</code> is
+   * <code>x</code> and <code>Re(c*x)</code> is <code>x*Re(c)</code>.
+   *
+   * @return {@link F#NIL} if the limits aren't real or the integrand has no such function
+   */
+  private static @AllowNIL IExpr onRealInterval(IExpr integrand, IAST range, EvalEngine engine) {
+    final IExpr x = range.arg1();
+    if (!isRealOrInfinite(range.arg2()) || !isRealOrInfinite(range.arg3())
+        || !integrand.has(e -> isPartOfComplex(e, x), false)) {
+      return F.NIL;
+    }
+    IExpr real = engine.evaluate(F.subst(integrand,
+        e -> isPartOfComplex(e, x) && !e.isAST(S.Arg, 2) && !e.isAbs()
+            ? partOfPolynomial(e.head(), e.first(), x)
+            : F.NIL));
+    if (hasPartOfComplexNumber(real, x)
+        && new VariablesSet(real).getVarList().equals(F.list(x))) {
+      final IExpr expanded = engine.evalQuiet(F.ComplexExpand(real));
+      if (!hasPartOfComplexNumber(expanded, x)) {
+        real = expanded;
+      }
+    }
+    return real.equals(integrand) ? F.NIL : real;
+  }
+
+  /**
+   * <code>head(p)</code> for the head {@link S#Re}, {@link S#Im} or {@link S#Conjugate} and a sum of
+   * terms <code>c*x^n</code> of a real <code>x</code>.
+   *
+   * @return {@link F#NIL} for another <code>p</code>
+   */
+  private static @AllowNIL IExpr partOfPolynomial(IExpr head, IExpr p, IExpr x) {
+    final IASTAppendable result = F.PlusAlloc(p.isPlus() ? p.argSize() : 1);
+    for (IExpr term : p.isPlus() ? (IAST) p : F.unaryAST1(S.Plus, p)) {
+      final IAST[] factors = (term.isTimes() ? (IAST) term : F.unaryAST1(S.Times, term)).filter(
+          factor -> factor.equals(x) || factor.isPowerInteger() && factor.base().equals(x));
+      final IExpr coefficient = factors[1].oneIdentity1();
+      if (!coefficient.isFree(x)) {
+        return F.NIL;
+      }
+      result.append(F.Times(factors[0].oneIdentity1(), F.unaryAST1(head, coefficient)));
+    }
+    return result;
+  }
+
+  private static boolean hasPartOfComplexNumber(IExpr expr, IExpr x) {
+    return expr.has(e -> isPartOfComplex(e, x) && !e.isFree(z -> z.isComplex(), false), false);
+  }
+
+  private static boolean isRealOrInfinite(IExpr limit) {
+    return limit.isRealResult() || limit.isInfinity() || limit.isNegativeInfinity();
+  }
+
+  private static boolean isPartOfComplex(IExpr e, IExpr x) {
+    return (e.isAST(S.Re, 2) || e.isAST(S.Im, 2) || e.isAST(S.Conjugate, 2) || e.isAST(S.Arg, 2)
+        || e.isAbs()) && !e.isFree(x);
+  }
+
+  /**
    * The indefinite integral of a sum with exact and inexact summands: the exact ones have an exact
    * integral, <code>x+0.1*Cos(y)</code> gives <code>x^2/2+0.1*x*Cos(y)</code>.
    *
@@ -1492,6 +1552,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               && derivative[1].isAST1() && derivative[1].first().isSymbol()
               && derivative[1].first() != S.DiracDelta) {
             return F.NIL;
+          }
+          final IExpr onRealAxis = onRealInterval(arg1, xList, engine);
+          if (onRealAxis.isPresent()) {
+            final IExpr value = engine.evalQuiet(F.Integrate(onRealAxis, xList));
+            return value.isFreeAST(S.Integrate) ? value : F.NIL;
           }
           if (isInertTransform(arg1, xList.arg1())) {
             // an integral transform which stayed unevaluated is an unknown function of its

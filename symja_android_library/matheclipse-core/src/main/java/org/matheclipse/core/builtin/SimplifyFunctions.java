@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -736,6 +737,33 @@ public class SimplifyFunctions {
      * @param engine the evaluation engine
      * @return the decided or simpler relation, or {@link F#NIL} to leave it to the normal pipeline
      */
+    /**
+     * Bounds of one variable: <code>x&gt;1&amp;&amp;x&gt;2</code> is <code>x&gt;2</code>.
+     *
+     * @return {@link F#NIL} if there is another condition or the result isn't simpler
+     */
+    private static @AllowNIL IExpr simplifyBounds(IAST logic,
+        Function<IExpr, Long> complexityFunction, EvalEngine engine) {
+      final IAST variables = new VariablesSet(logic).getVarList();
+      if (variables.argSize() != 1 || !logic.forAll(e -> isBound(e, variables.arg1()))) {
+        return F.NIL;
+      }
+      final IExpr reduced =
+          engine.evalQuiet(F.ternaryAST3(S.Reduce, logic, variables.arg1(), S.Reals));
+      return reduced.isFree(S.Reduce, true)
+          && complexityFunction.apply(reduced) < complexityFunction.apply(logic) ? reduced : F.NIL;
+    }
+
+    private static boolean isBound(IExpr e, IExpr x) {
+      if (e.isAnd() || e.isOr()) {
+        return ((IAST) e).forAll(part -> isBound(part, x));
+      }
+      return (e.isAST(S.Greater, 3) || e.isAST(S.GreaterEqual, 3) || e.isAST(S.Less, 3)
+          || e.isAST(S.LessEqual, 3))
+          && (e.first().equals(x) && e.second().isRealResult()
+              || e.second().equals(x) && e.first().isRealResult());
+    }
+
     private static @AllowNIL IExpr simplifyRelational(IAST relation, IAST ast,
         Function<IExpr, Long> complexityFunction, EvalEngine engine) {
       switch (relation.headID()) {
@@ -746,6 +774,9 @@ public class SimplifyFunctions {
         case ID.Less:
         case ID.LessEqual:
           break;
+        case ID.And:
+        case ID.Or:
+          return simplifyBounds(relation, complexityFunction, engine);
         default:
           return F.NIL;
       }

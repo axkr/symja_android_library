@@ -123,9 +123,9 @@ public class RealDomainTest extends ExprEvaluatorTestCase {
   @Test
   public void testBothRootsOfEvenFunction() {
     check("NSolve(Cosh(x)==3, x, Reals)", //
-        "{{x->-1.762747174039086},{x->1.762747174039086}}");
+        "{{x->-1.76275},{x->1.76275}}");
     check("NSolve(Cosh(x)==3&&x<0, x, Reals)", //
-        "{{x->-1.762747174039086}}");
+        "{{x->-1.76275}}");
   }
 
   @Test

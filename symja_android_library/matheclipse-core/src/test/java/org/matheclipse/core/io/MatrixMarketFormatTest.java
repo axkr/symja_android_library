@@ -45,6 +45,16 @@ public class MatrixMarketFormatTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testNoRowsOrColumns() {
+    checkImport("%%MatrixMarket matrix coordinate real general\n3 0 0\n", //
+        "{{},{},{}}");
+    checkImport("%%MatrixMarket matrix array integer general\n0 2\n", //
+        "{}");
+    checkImport("%%MatrixMarket matrix coordinate real general\n0 2 1\n1 1 3\n", //
+        "$Failed");
+  }
+
+  @Test
   public void testExport() {
     check("ExportString(SparseArray({{2,1}->7},{2,2}), \"MTX\")", //
         "%%MatrixMarket matrix coordinate integer general\n2 2 1\n2 1 7\n");

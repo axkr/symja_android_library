@@ -200,12 +200,35 @@ public class BoxesFunctions {
     }
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr form = S.StandardForm;
       if (ast.isAST2()) {
         form = ast.arg2();
+        if (!isBoxForm(form, engine)) {
+          // a definition for the form counts, whatever the form is
+          IExpr boxes = upValueBoxes(ast.arg1(), 0, form, engine);
+          // `1` in `2` is not a box formatting type. A box formatting type is any member of
+          // $BoxForms.
+          return boxes.isPresent() ? boxes
+              : Errors.printMessage(ast.topHead(), "boxfmt", F.list(form, ast), engine);
+        }
       }
       return standardFormRecursive(ast.arg1(), 0, form, engine);
+    }
+
+    /**
+     * Whether boxes can be made in the form: a member of <code>$BoxForms</code>, or a form of a
+     * package, which is no built-in symbol.
+     */
+    private static boolean isBoxForm(IExpr form, EvalEngine engine) {
+      if (form == S.StandardForm || form == S.TraditionalForm) {
+        return true;
+      }
+      if (form.isSymbol() && !form.isBuiltInSymbol()) {
+        return true;
+      }
+      IExpr boxForms = engine.evaluate(S.$BoxForms);
+      return boxForms.isList() && ((IAST) boxForms).exists(x -> x.equals(form));
     }
 
     /**
@@ -551,8 +574,7 @@ public class BoxesFunctions {
         if (function.size() > 0) {
           if (function.isList()) {
             if (form == S.TraditionalForm && isMatrixOfEntries(function)) {
-              return F.RowBox(F.list(F.$str("("),
-                  F.unaryAST1(S.GridBox, gridRows(function, true, form, engine)), F.$str(")")));
+              return matrixBox(function, form, engine);
             }
             IASTAppendable list = F.ListAlloc(3);
             list.append("{");
@@ -648,7 +670,7 @@ public class BoxesFunctions {
             }
           }
           if (form == S.TraditionalForm) {
-            IExpr notation = traditionalNotationBox(function, form, engine);
+            IExpr notation = traditionalNotationBox(function, precedence, form, engine);
             if (notation.isPresent()) {
               return notation;
             }
@@ -767,6 +789,11 @@ public class BoxesFunctions {
       if (argSize == 2 && head == S.Divide) {
         return F.FractionBox(standardFormRecursive(function.arg1(), 0, form, engine),
             standardFormRecursive(function.arg2(), 0, form, engine));
+      }
+      if (argSize == 2 && head == S.TagSet && function.arg2().isAST(S.Unset, 2)) {
+        // h /: p[h] =. is read as the assignment with the Unset as its left-hand side
+        return operatorBox(F.binaryAST2(S.TagUnset, function.arg1(), function.arg2().first()),
+            precedence, form, engine);
       }
       if ((argSize == 3 && (head == S.TagSet || head == S.TagSetDelayed))
           || (argSize == 2 && head == S.TagUnset)) {
@@ -1023,22 +1050,37 @@ public class BoxesFunctions {
 
     /**
      * The textbook notation of a function in <code>TraditionalForm</code>: a derivative as a
-     * quotient of differentials, a binomial coefficient as a stacked pair, a hypergeometric
+     * quotient of differentials, integrals, sums and products with their signs, a template for an
+     * absolute value, a binomial coefficient and <code>₂F₁</code>, a generalized hypergeometric
      * function as <code>ₚF_q(a…; b…; z)</code> and the vector operators as <code>∇</code> with the
      * coordinates below.
      *
      * @return {@link F#NIL} for any other function
      */
-    private static @AllowNIL IExpr traditionalNotationBox(IAST function, IExpr form, EvalEngine engine) {
+    private static @AllowNIL IExpr traditionalNotationBox(IAST function, int precedence, IExpr form,
+        EvalEngine engine) {
       if (function.isAST(S.D) && function.argSize() >= 2) {
         return derivativeBox(function, form, engine);
       }
-      if (function.isAST(S.Binomial, 3)) {
-        return F.RowBox(F.list(F.$str("("),
-            F.unaryAST1(S.GridBox,
-                F.list(F.list(standardFormRecursive(function.arg1(), 0, form, engine)),
-                    F.list(standardFormRecursive(function.arg2(), 0, form, engine)))),
-            F.$str(")")));
+      if (function.isAST(S.Integrate) && function.argSize() >= 2) {
+        return integralBox(function, precedence, form, engine);
+      }
+      if (function.isAST(S.Sum, 3) || function.isAST(S.Product, 3)) {
+        return bigOperatorBox(function, precedence, form, engine);
+      }
+      if (function.isAST(S.Surd, 3)) {
+        return F.ast(new IExpr[] {standardFormRecursive(function.arg1(), 0, form, engine),
+            standardFormRecursive(function.arg2(), 0, form, engine), F.Rule(SURD_FORM, S.True),
+            F.Rule(S.MultilineFunction, S.None)}, S.RadicalBox);
+      }
+      if (function.isAST(S.Abs, 2) || function.isAST(S.Binomial, 3)
+          || function.isAST(S.Hypergeometric0F1, 3) || function.isAST(S.Hypergeometric1F1, 4)
+          || function.isAST(S.Hypergeometric2F1, 5)) {
+        // a template with the name of the function, which is drawn as |x|, as a stacked pair and
+        // with the numbers of the parameters beside the F
+        return F.binaryAST2(S.TemplateBox,
+            boxes(function, 0, form, engine),
+            F.$str(function.head().toString()));
       }
       if (function.isAST(S.SphericalHarmonicY, 5)) {
         // Y_l^m(theta, phi): the degree and the order as subscript and superscript of the name
@@ -1050,18 +1092,6 @@ public class BoxesFunctions {
             standardFormRecursive(function.arg1(), 0, form, engine),
             standardFormRecursive(function.arg2(), 0, form, engine));
         return F.RowBox(F.List(name, F.$str("("), F.RowBox(angles), F.$str(")")));
-      }
-      if (function.isAST(S.Hypergeometric0F1, 3)) {
-        return hypergeometricBox(F.CEmptyList, F.list(function.arg1()), function.arg2(), form,
-            engine);
-      }
-      if (function.isAST(S.Hypergeometric1F1, 4)) {
-        return hypergeometricBox(F.list(function.arg1()), F.list(function.arg2()),
-            function.arg3(), form, engine);
-      }
-      if (function.isAST(S.Hypergeometric2F1, 5)) {
-        return hypergeometricBox(F.list(function.arg1(), function.arg2()),
-            F.list(function.arg3()), function.arg4(), form, engine);
       }
       if (function.isAST(S.HypergeometricPFQ, 4) && function.arg1().isList()
           && function.arg2().isList()) {
@@ -1125,6 +1155,89 @@ public class BoxesFunctions {
       }
       return F.ternaryAST3(S.FractionBox, F.RowBox(F.list(partial, derivandBox)), below,
           F.Rule(S.MultilineFunction, S.None));
+    }
+
+    /** The name of the option of a <code>RadicalBox</code> which marks a real-valued root. */
+    private static final ISymbol SURD_FORM = S.initFinalHiddenSymbol("SurdForm");
+
+    /** Sums, products and integrals bind more tightly than a sum and less than a product. */
+    private static final int BIG_OPERATOR_PRECEDENCE = Precedence.PLUS + 5;
+
+    /**
+     * <code>Integrate(f, {x, a, b})</code> as <code>∫</code> with its limits, the integrand and
+     * <code>ⅆx</code>. The integral over the last variable is the innermost one.
+     *
+     * @return {@link F#NIL} if the function has options or an iterator is no variable or
+     *         <code>{variable, lower, upper}</code>
+     */
+    private static @AllowNIL IExpr integralBox(IAST integrate, int precedence, IExpr form,
+        EvalEngine engine) {
+      for (int i = 2; i < integrate.size(); i++) {
+        IExpr iterator = integrate.get(i);
+        IExpr variable = iterator.isList3() ? iterator.first() : iterator;
+        if (!variable.isVariable()) {
+          return F.NIL;
+        }
+      }
+      IExpr boxes =
+          standardFormRecursive(integrate.arg1(), BIG_OPERATOR_PRECEDENCE, form, engine);
+      for (int i = integrate.argSize(); i >= 2; i--) {
+        IExpr iterator = integrate.get(i);
+        IExpr sign = F.$str("\u222B");
+        IExpr variable = iterator;
+        if (iterator.isList3()) {
+          variable = iterator.first();
+          sign = F.ternaryAST3(S.SubsuperscriptBox, sign,
+              standardFormRecursive(((IAST) iterator).arg2(), 0, form, engine),
+              standardFormRecursive(((IAST) iterator).arg3(), 0, form, engine));
+        }
+        // the character \[DifferentialD]
+        IExpr differential = F.RowBox(F.list(F.$str("\uF74C"),
+            standardFormRecursive(variable, Precedence.POWER, form, engine)));
+        boxes = F.RowBox(F.list(sign, F.RowBox(F.list(boxes, differential))));
+      }
+      return parenthesize(boxes, BIG_OPERATOR_PRECEDENCE, precedence);
+    }
+
+    /**
+     * <code>Sum(f, {k, a, b})</code> and <code>Product(f, {k, a, b})</code> as their sign with
+     * <code>k=a</code> below and <code>b</code> above it, in front of <code>f</code>.
+     *
+     * @return {@link F#NIL} for an iterator with a step or a list of values
+     */
+    private static @AllowNIL IExpr bigOperatorBox(IAST function, int precedence, IExpr form,
+        EvalEngine engine) {
+      IExpr iterator = function.arg2();
+      IExpr sign = F.$str(function.isAST(S.Sum) ? "\u2211" : "\u220F");
+      if (iterator.isVariable()) {
+        sign = F.binaryAST2(S.UnderscriptBox, sign, F.$str(iterator.toString()));
+      } else if (iterator.isList3() && iterator.first().isVariable()) {
+        sign = F.ternaryAST3(S.UnderoverscriptBox, sign,
+            F.RowBox(F.list(F.$str(iterator.first().toString()), F.$str("="),
+                standardFormRecursive(((IAST) iterator).arg2(), 0, form, engine))),
+            standardFormRecursive(((IAST) iterator).arg3(), 0, form, engine));
+      } else {
+        return F.NIL;
+      }
+      return parenthesize(
+          F.RowBox(F.list(sign,
+              standardFormRecursive(function.arg1(), BIG_OPERATOR_PRECEDENCE, form, engine))),
+          BIG_OPERATOR_PRECEDENCE, precedence);
+    }
+
+    /** The name of an option of a <code>GridBox</code>, no function. */
+    private static final ISymbol ROW_ALIGNMENTS = S.initFinalHiddenSymbol("RowAlignments");
+
+    /** The rows of a matrix as a grid in parentheses. */
+    private static IExpr matrixBox(IAST matrix, IExpr form, EvalEngine engine) {
+      IAST grid = F.ast(new IExpr[] {gridRows(matrix, true, form, engine), //
+          F.Rule(S.RowSpacings, F.C1), //
+          F.Rule(S.ColumnSpacings, F.C1), //
+          F.Rule(ROW_ALIGNMENTS, S.Baseline), //
+          F.Rule(S.ColumnAlignments, S.Center)}, S.GridBox);
+      // the character \[NoBreak] keeps the parentheses on the line of the grid
+      IExpr noBreak = F.$str("\u2060");
+      return F.RowBox(F.List(F.$str("("), noBreak, grid, noBreak, F.$str(")")));
     }
 
     /** Whether the expression is written as a fraction. */
@@ -1569,7 +1682,11 @@ public class BoxesFunctions {
         INumber im = number.im();
         if (re.isZero()) {
           if (im.isNegative()) {
-            return parenthesize(F.RowBox(F.list(F.$str("-"), imaginaryBox(im.negate(), form))),
+            // -I and -I/3 have the sign in front, -2 I is the product of -2 and I
+            boolean product = !im.isMinusOne() && (im.isInteger() || !im.isRational());
+            return parenthesize(product
+                ? F.RowBox(F.list(numberBox(im, 0, form), F.$str(" "), imaginaryUnitBox(form)))
+                : F.RowBox(F.list(F.$str("-"), imaginaryBox(im.negate(), form))),
                 Precedence.TIMES, precedence);
           }
           return imaginaryBox(im, form);
@@ -1635,13 +1752,25 @@ public class BoxesFunctions {
           .stripTrailingZeros().toPlainString();
     }
 
-    /** <code>I</code>, <code>2 I</code> or <code>(1/2) I</code> for a positive imaginary part. */
+    /**
+     * <code>I</code>, <code>2 I</code> or the fraction <code>(2 I)/3</code> for a positive imaginary
+     * part.
+     */
     private static IExpr imaginaryBox(INumber im, IExpr form) {
-      final String unit = form == S.TraditionalForm ? TRADITIONAL_IMAGINARY_I : IMAGINARY_I;
       if (im.isOne()) {
-        return F.$str(unit);
+        return imaginaryUnitBox(form);
       }
-      return F.RowBox(F.list(numberBox(im, Precedence.TIMES, form), F.$str(" "), F.$str(unit)));
+      if (im.isRational() && !im.isInteger()) {
+        IRational rational = (IRational) im;
+        return F.FractionBox(imaginaryBox(rational.numerator(), form),
+            F.$str(rational.denominator().toString()));
+      }
+      return F.RowBox(F.list(numberBox(im, Precedence.TIMES, form), F.$str(" "),
+          imaginaryUnitBox(form)));
+    }
+
+    private static IExpr imaginaryUnitBox(IExpr form) {
+      return F.$str(form == S.TraditionalForm ? TRADITIONAL_IMAGINARY_I : IMAGINARY_I);
     }
 
     /**
@@ -1740,6 +1869,13 @@ public class BoxesFunctions {
               ? F.RowBox(F.list(F.$str("("), piecewise, F.$str(")")))
               : piecewise;
         }
+      }
+      if (ast.isAST(S.MatrixForm, 2) && ast.arg1().isList()
+          && isMatrixOfEntries((IAST) ast.arg1())) {
+        // the tag wraps the matrix which is read back in MatrixForm
+        ISymbol variable = F.symbol("e$", "BoxForm`", null, engine);
+        return F.binaryAST2(S.TagBox, matrixBox((IAST) ast.arg1(), form, engine),
+            F.Function(variable, F.unaryAST1(S.MatrixForm, variable)));
       }
       if (ast.isAST(S.Style) && ast.argSize() >= 2) {
         // Style(expr, styles...): the boxes of expr with the styles
@@ -2159,8 +2295,9 @@ public class BoxesFunctions {
 
     /**
      * The base of a superscript. A base which is itself a superscript is put in parentheses, since
-     * <code>(a^b)^c</code> would otherwise read as <code>a^(b^c)</code>, and so is a factorial,
-     * whose <code>!</code> would otherwise carry the exponent.
+     * <code>(a^b)^c</code> would otherwise read as <code>a^(b^c)</code>, and so are a fraction and an
+     * operand with a postfix operator such as <code>n!</code> or <code>k++</code>, which would
+     * otherwise carry the exponent.
      */
     private static IExpr powerBaseBox(IExpr base, IExpr form, EvalEngine engine) {
       return powerBaseBox(base, Precedence.POWER, form, engine);
@@ -2168,8 +2305,9 @@ public class BoxesFunctions {
 
     private static IExpr powerBaseBox(IExpr base, int precedence, IExpr form, EvalEngine engine) {
       IExpr box = standardFormRecursive(base, precedence, form, engine);
-      if (box.isAST(S.SuperscriptBox) || isSuperscriptTemplate(box)
-          || base.isAST(S.Factorial, 2) || base.isAST(S.Factorial2, 2)) {
+      if (box.isAST(S.SuperscriptBox) || box.isAST(S.FractionBox) || isSuperscriptTemplate(box)
+          || base.isAST(S.Factorial, 2) || base.isAST(S.Factorial2, 2)
+          || base.isAST(S.Increment, 2) || base.isAST(S.Decrement, 2)) {
         return F.RowBox(F.list(F.$str("("), box, F.$str(")")));
       }
       return box;
@@ -2225,6 +2363,7 @@ public class BoxesFunctions {
       if (form == S.TraditionalForm && HELD_DEPTH.get()[0] == 0) {
         times = TraditionalSumOrder.orderFactors(times);
       }
+      times = splitImaginaryCoefficient(times);
       if (times.exists(x -> x.isTimes())) {
         IExpr merged = mergedFractionBox(times, form, engine);
         if (merged.isPresent()) {
@@ -2308,6 +2447,26 @@ public class BoxesFunctions {
         belowBoxes.append(reciprocalBox((IAST) denominator.get(i), form, engine));
       }
       return F.FractionBox(above, riffle(belowBoxes, " "));
+    }
+
+    /**
+     * A product with an imaginary number as its first factor has the imaginary part and
+     * <code>I</code> as factors: <code>-2 I x</code>, <code>(I x)/3</code>.
+     */
+    private static IAST splitImaginaryCoefficient(IAST times) {
+      final IExpr first = times.arg1();
+      if (!(first.isComplex() || first.isComplexNumeric()) || first.isImaginaryUnit()) {
+        return times;
+      }
+      final INumber number = (INumber) first;
+      if (!number.re().isZero()) {
+        return times;
+      }
+      final IASTAppendable factors = F.TimesAlloc(times.size() + 1);
+      factors.append(number.im());
+      factors.append(F.CI);
+      factors.appendArgs(times.rest());
+      return factors;
     }
 
     /**
@@ -2590,6 +2749,7 @@ public class BoxesFunctions {
       if (form == S.TraditionalForm && HELD_DEPTH.get()[0] == 0) {
         return parenthesize(traditionalSumBox(plus, form, engine), Precedence.PLUS, precedence);
       }
+      plus = flattenDifference(plus);
       IASTAppendable row = F.ListAlloc(plus.size() * 2);
       for (int i = 1; i < plus.size(); i++) {
         IExpr term = plus.get(i);
@@ -2602,10 +2762,28 @@ public class BoxesFunctions {
           row.append(F.$str("+"));
         }
         row.append(negative ? positiveTermBox(term, positive, form, engine)
-            : standardFormRecursive(term, i > 1 ? Precedence.PLUS + 1 : Precedence.PLUS, form,
-                engine));
+            : standardFormRecursive(term,
+                i > 1 || term.isPlus() ? Precedence.PLUS + 1 : Precedence.PLUS, form, engine));
       }
       return parenthesize(F.RowBox(row), Precedence.PLUS, precedence);
+    }
+
+    /**
+     * A held <code>a+b-c+d</code> is read as nested sums, which are written as one row again. A sum
+     * as first term without a minus sign beside it, <code>(a+b)+c</code>, stays nested.
+     */
+    private static IAST flattenDifference(IAST plus) {
+      if (plus.argSize() < 2 || !plus.arg1().isPlus() || plus.arg1().argSize() < 2) {
+        return plus;
+      }
+      final IAST first = flattenDifference((IAST) plus.arg1());
+      if (withoutMinus(plus.arg2()).isNIL() && withoutMinus(first.last()).isNIL()) {
+        return plus;
+      }
+      final IASTAppendable flat = F.PlusAlloc(first.size() + plus.size());
+      flat.appendArgs(first);
+      flat.appendArgs(plus.rest());
+      return flat;
     }
 
     /**
@@ -2745,8 +2923,8 @@ public class BoxesFunctions {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST2() && ast.arg2() != S.StandardForm && ast.arg2() != S.TraditionalForm) {
-        // `1` is not a box formatting type.
-        return Errors.printMessage(S.ToBoxes, "boxfmt", F.list(ast.arg2()), engine);
+        // `1` in `2` is not a box formatting type. A box formatting type is any member of $BoxForms.
+        return Errors.printMessage(S.ToBoxes, "boxfmt", F.list(ast.arg2(), ast), engine);
       }
       // the arguments are first evaluated in ToBoxes
       IExpr boxes = super.evaluate(ast, engine);

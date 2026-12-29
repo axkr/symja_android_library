@@ -1982,7 +1982,10 @@ public class SpecialFunctions {
         if (arg1.isMinusOne()) {
           return F.CNInfinity;
         }
-        return F.NIL;
+        // the function is odd, and real between -1 and 1
+        return !arg1.isInexactNumber() && arg1.isNegativeResult()
+            && engine.evalTrue(F.Greater(arg1, F.CN1)) ? F.Negate(F.InverseErf(arg1.negate()))
+                : F.NIL;
       }
       if (ast.isAST2()) {
         IExpr arg2 = ast.arg2();

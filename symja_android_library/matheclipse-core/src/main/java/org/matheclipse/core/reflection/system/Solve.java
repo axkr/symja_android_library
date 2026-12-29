@@ -74,6 +74,7 @@ import org.matheclipse.core.polynomials.PolynomialHomogenization;
 import org.matheclipse.core.polynomials.PolynomialsUtils;
 import org.matheclipse.core.polynomials.QuarticSolver;
 import org.matheclipse.core.reduce.AnalyticZeros;
+import org.matheclipse.core.reduce.PeriodicRegion;
 import org.matheclipse.core.reduce.Emitter;
 import org.matheclipse.core.reduce.IntegerDomain;
 import org.matheclipse.core.reduce.IntegerReduceEngine;
@@ -6512,6 +6513,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     if (imB.isZero()) {
+      if (engine.evalQuiet(F.PossibleZeroQ(imA)).isTrue()) {
+        // every member is real, but isn't written as a real number
+        return F.NIL;
+      }
       // every member has the imaginary part of a, which isn't zero
       return S.False;
     }
@@ -8973,6 +8978,44 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         }
       }
     }
+    final IExpr system = withoutNestedConjunctions(ast.arg1());
+    if (system.isPresent()) {
+      return engine.evaluateNIL(originalAST.setAtCopy(1, system));
+    }
+    final IExpr variable = ast.arg2().isList1() ? ast.arg2().first() : ast.arg2();
+    final boolean everyRoot =
+        isEveryRootWanted(SolveOptions.of(SolveOptions.SOLVE_KEYS, options));
+    final boolean complexOrReal =
+        argSize == 2 || argSize == 3 && (ast.arg3() == S.Reals || ast.arg3() == S.Complexes);
+    if (complexOrReal && everyRoot && variable.isVariable()) {
+      final boolean reals = argSize == 3 && ast.arg3() == S.Reals;
+      final IExpr members =
+          rulesOf(PeriodicRegion.reduceWithConditions(ast.arg1(), variable, reals, engine),
+              variable);
+      if (members.isPresent()) {
+        return members;
+      }
+      if (isSystemWithFunctions(ast.arg1(), variable)) {
+        // the common solutions of equations with infinitely many solutions
+        final IExpr conjunction =
+            ast.arg1().isList() ? ((IAST) ast.arg1()).apply(S.And) : ast.arg1();
+        final IExpr common = rulesOf(TimeLimits.callOrNil(engine,
+            () -> engine.evalQuiet(
+                F.ternaryAST3(S.Reduce, conjunction, variable, reals ? S.Reals : S.Complexes)),
+            PIECEWISE_REDUCE_MILLIS), variable);
+        if (common.isPresent()) {
+          return common;
+        }
+      }
+      if ((argSize == 2 || ast.arg3() == S.Reals) && ast.arg1().isFree(IExpr::isInexactNumber, true)
+          && !ast.arg1().isFree(x -> x.isAST(S.Surd, 3) && !x.isFree(variable), false)) {
+        // a real root exists for real numbers only
+        final IExpr real = reducedRealSolutions(ast.arg1(), variable, true, engine);
+        if (real.isPresent()) {
+          return real;
+        }
+      }
+    }
     if (!ast.arg1().isFree(Solve::isSeriesEquation, true)) {
       // two power series are equal if their coefficients are
       final IExpr coefficients = engine.evaluate(F.unaryAST1(S.LogicalExpand,
@@ -8981,15 +9024,140 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           ? engine.evaluateNIL(originalAST.setAtCopy(1, coefficients))
           : F.NIL;
     }
-    if (isEveryRootWanted(SolveOptions.of(SolveOptions.SOLVE_KEYS, options))) {
+    if (everyRoot) {
       final IExpr factors = DataPrecision.solveFactors(ast.arg1(), ast.arg2(), engine,
           equation -> engine.evaluate(originalAST.setAtCopy(1, equation)));
       if (factors.isPresent()) {
         return factors;
       }
     }
-    return withSignedRoots(DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
+    final IExpr solutions = withSignedRoots(DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
         () -> evaluateSolve(ast, argSize, options, engine, originalAST)), engine);
+    if (complexOrReal && everyRoot && variable.isVariable()
+        && isDoubtfulTrigonometricResult(solutions, ast.arg1(), variable)) {
+      final IExpr real = reducedRealSolutions(ast.arg1(), variable,
+          argSize == 3 && ast.arg3() == S.Reals, engine);
+      if (real.isPresent()) {
+        return real;
+      }
+    }
+    return solutions;
+  }
+
+  /**
+   * The system as one list without lists and conjunctions inside.
+   *
+   * @return {@link F#NIL} if there are none
+   */
+  private static @AllowNIL IExpr withoutNestedConjunctions(IExpr system) {
+    if (!system.isList() || !((IAST) system).exists(x -> x.isAnd() || x.isList())
+        || !((IAST) system).forAll(x -> x.isAnd() || x.isNonEmptyList() || x.isRelational())) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.ListAlloc(system.argSize() + 4);
+    appendConjunction((IAST) system, result);
+    return result;
+  }
+
+  private static void appendConjunction(IAST conjunction, IASTAppendable result) {
+    for (IExpr x : conjunction) {
+      if (x.isAnd() || x.isList()) {
+        appendConjunction((IAST) x, result);
+      } else {
+        result.append(x);
+      }
+    }
+  }
+
+  /**
+   * Whether the exponential form of an equation with circular functions of a real variable has lost
+   * its real solutions: there are none, or they are written as <code>-I*Log(...)</code>.
+   */
+  private static boolean isDoubtfulTrigonometricResult(IExpr solutions, IExpr system,
+      IExpr variable) {
+    return solutions.isList()
+        && (solutions.isEmpty() || !solutions.isFree(x -> x.isLog(), false)
+            && !solutions.isFree(x -> x.isComplex() || x.isImaginaryUnit(), false))
+        && system.isFree(IExpr::isInexactNumber, true)
+        && !system.isFree(x -> x.isAST1() && !x.isFree(variable) && x.isTrigFunction(), false)
+        && new VariablesSet(system).getVarList().equals(F.list(variable));
+  }
+
+  /**
+   * The solutions of an equation of a real variable from its reduced form, which is a finite set of
+   * points or the families <code>x==a+b*C(1)</code>.
+   *
+   * @param real the domain is <code>Reals</code>
+   * @return {@link F#NIL} if the variable isn't real or the reduced form is another one
+   */
+  private static @AllowNIL IExpr reducedRealSolutions(IExpr system, IExpr variable,
+      boolean real, EvalEngine engine) {
+    final IExpr conjunction = system.isList() ? ((IAST) system).apply(S.And) : system;
+    if (!real && (!conjunction.isAnd()
+        || !((IAST) conjunction).exists(x -> SolveConditions.isOrdering(x)
+            && ((IAST) x).exists(y -> y.equals(variable))))) {
+      return F.NIL;
+    }
+    final IExpr reduced = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.ternaryAST3(S.Reduce, conjunction, variable, S.Reals)),
+        PIECEWISE_REDUCE_MILLIS);
+    return rulesOf(reduced, variable);
+  }
+
+  /**
+   * Whether the system has at least two equations in <code>variable</code> alone, and one of them
+   * contains a function or an exponential of the variable, like
+   * <code>Sin(x)==0&amp;&amp;Cos(x)==1</code> or <code>Abs(x-1)==2&amp;&amp;Im(x)==0</code>.
+   */
+  private static boolean isSystemWithFunctions(IExpr system, IExpr variable) {
+    if (!(system.isAnd() || system.isList())
+        || ((IAST) system).count(x -> x.isEqual() && !x.isFree(variable)) < 2) {
+      return false;
+    }
+    return !system.isFree(x -> !x.isFree(variable)
+        && (x.isAST1() && ((IAST) x).topHead().hasNumericFunctionAttribute()
+            && !x.isAST(S.Re, 2) && !x.isAST(S.Im, 2)
+            || x.isPower() && x.base().isFree(variable)),
+        false) && system.isFree(IExpr::isInexactNumber, true)
+        && new VariablesSet(system).getVarList().equals(F.list(variable));
+  }
+
+  /**
+   * The rules <code>{{x-&gt;a}, {x-&gt;b+c*C(1)}, ...}</code> of a reduced equation.
+   *
+   * @return {@link F#NIL} if the reduced form isn't a finite set of points or of families
+   */
+  private static @AllowNIL IExpr rulesOf(IExpr reduced, IExpr variable) {
+    if (reduced.isNIL()) {
+      return F.NIL;
+    }
+    final IAST points = PeriodicRegion.pointsOf(reduced, variable);
+    if (points.isPresent()) {
+      return F.mapList(points, value -> F.list(F.Rule(variable, value)));
+    }
+    final IASTAppendable result = F.ListAlloc();
+    for (IExpr alternative : reduced.isOr() ? (IAST) reduced : F.Or(reduced)) {
+      if (alternative.isEqual() && alternative.first().equals(variable)
+          && alternative.second().isFree(variable)) {
+        result.append(F.list(F.Rule(variable, alternative.second())));
+        continue;
+      }
+      if (!alternative.isAnd()) {
+        return F.NIL;
+      }
+      final int index = ((IAST) alternative).indexOf(x -> (x.isOr() ? (IAST) x : F.Or(x))
+          .forAll(y -> y.isEqual() && y.first().equals(variable) && y.second().isFree(variable)));
+      if (index <= 0) {
+        return F.NIL;
+      }
+      final IExpr values = ((IAST) alternative).get(index);
+      final IExpr condition = ((IAST) alternative).removeAtCopy(index).oneIdentity(S.True);
+      for (IExpr value : values.isOr() ? (IAST) values : F.Or(values)) {
+        result.append(F.list(F.Rule(variable, F.ConditionalExpression(value.second(),
+            F.subst(condition, variable, value.second())))));
+      }
+    }
+    return result;
   }
 
   /**

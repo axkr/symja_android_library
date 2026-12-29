@@ -1023,9 +1023,9 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     // a nonreal constant with the domain Reals: Reduce::nddc, unevaluated
     check("Reduce(Log(x) == 2 + 3*I, x, Reals)", //
         "Reduce(Log(x)==2+I*3,x,Reals)");
-    // an undecidable range condition stays unevaluated
+    // the range is a condition on a parameter
     check("Reduce(ArcTan(x) == a, x)", //
-        "ArcTan(x)==a");
+        "((Re(a)==-Pi/2&&Im(a)<0)||-Pi/2<Re(a)<Pi/2||(Re(a)==Pi/2&&Im(a)>0))&&x==Tan(a)");
   }
 
   /**
@@ -1082,7 +1082,7 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "False");
     // an unbounded window can't be enumerated, so the family is kept beside the bound
     check("Reduce(Sin(x) == 1/2 && x > 0, x)", //
-        "C(1)∈Integers&&(x==Pi/6+2*Pi*C(1)||x==5/6*Pi+2*Pi*C(1))&&x>0");
+        "C(1)∈Integers&&C(1)>=0&&(x==Pi/6+2*Pi*C(1)||x==5/6*Pi+2*Pi*C(1))");
   }
 
   /**

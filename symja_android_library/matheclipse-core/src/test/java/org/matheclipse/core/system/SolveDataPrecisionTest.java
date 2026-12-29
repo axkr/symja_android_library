@@ -90,8 +90,8 @@ public class SolveDataPrecisionTest extends ExprEvaluatorTestCase {
     // the same root as for the machine number
     check("w=N(1/3,30);", "");
     check("{NSolve(Cos(t)==0.3333333333333333*t,t,Reals)}//InputForm", //
-        "{{{t->1.1701209500026262`}}}");
-    check("Abs(NSolve(Cos(t)==w*t,t,Reals)[[1,1,2]]-1.17012095000262605370604301185848`33)<10^-28", //
+        "{{{t->-2.9381003939708124`},{t->-2.6631788833637784`},{t->1.1701209500026262`}}}");
+    check("Abs(NSolve(Cos(t)==w*t,t,Reals)[[3,1,2]]-1.17012095000262605370604301185848`33)<10^-28", //
         "True");
   }
 

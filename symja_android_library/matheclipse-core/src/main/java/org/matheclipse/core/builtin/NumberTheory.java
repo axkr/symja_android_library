@@ -4249,6 +4249,21 @@ public final class NumberTheory {
             F.Plus(F.Times(F.Power(F.C1D2, n), F.Power(v1, n)), F.Times(F.CN1, F.Power(F.C2, n),
                 F.Power(F.Power(v1, F.CN1), n), F.Cos(F.Times(n, F.Pi)))));
       }
+      if (ast.isAST2() && !ast.arg1().isIntegerResult()) {
+        final IExpr n = ast.arg1();
+        final IExpr z = ast.arg2();
+        // (((z+Sqrt(4+z^2))/2)^n-(2/(z+Sqrt(4+z^2)))^n*Cos(n*Pi))/Sqrt(4+z^2)
+        final IExpr square = engine.evaluate(F.Plus(F.C4, F.Sqr(z)));
+        if (square.isPossibleZero(true)) {
+          // Fibonacci(n,2*I) is finite for an integer n
+          return F.NIL;
+        }
+        final IExpr root = F.Sqrt(square);
+        final IExpr v1 = F.Plus(z, root);
+        return F.Times(F.Power(root, F.CN1),
+            F.Subtract(F.Times(F.Power(F.C1D2, n), F.Power(v1, n)),
+                F.Times(F.Power(F.C2, n), F.Power(v1, F.Negate(n)), F.Cos(F.Times(n, F.Pi)))));
+      }
       return F.NIL;
     }
 

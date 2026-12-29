@@ -20,8 +20,8 @@ public class ExponentialSolveDomainTest extends ExprEvaluatorTestCase {
         "{{x->4}}");
     // a periodic family with a real period keeps its members in the interval
     check("Solve(Sin(x) == 0 && x > 1, x)", //
-        "{{x->ConditionalExpression(2*Pi*C(1),C(1)∈Integers&&C(1)>1/(2*Pi))},{x->ConditionalExpression(Pi+\n"
-            + "2*Pi*C(1),C(1)∈Integers&&C(1)>(1-Pi)/(2*Pi))}}");
+        "{{x->ConditionalExpression(2*Pi*C(1),C(1)∈Integers&&C(1)>=1)},{x->ConditionalExpression(Pi+\n"
+            + "2*Pi*C(1),C(1)∈Integers&&C(1)>=0)}}");
   }
 
   @Test

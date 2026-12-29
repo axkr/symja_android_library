@@ -318,7 +318,11 @@ public class ExprParserTestCase extends ExprEvaluatorTestCase {
     // (what the parser makes of Sqrt depends on the configuration the suite left behind)
     assertEquals(scriptExpressions("Sqrt[x + 1]"),
         scriptExpressions("\\!\\(\\*SqrtBox[\\(x + 1\\)]\\)"));
-    assertEquals("Surd[x, 3]", scriptExpressions("\\!\\(\\*RadicalBox[\"x\", \"3\"]\\)"));
+    // a radical is the principal root unless it is marked as the real-valued one
+    assertEquals("Power[x, Rational[1,3]]",
+        scriptExpressions("\\!\\(\\*RadicalBox[\"x\", \"3\"]\\)"));
+    assertEquals("Surd[x, 3]",
+        scriptExpressions("\\!\\(\\*RadicalBox[\"x\", \"3\", SurdForm -> True]\\)"));
     assertEquals("4", scriptExpressions("\\!\\(\\*InterpretationBox[\"four\", 4]\\)"));
     assertEquals("List[List[a, b], List[c, d]]",
         scriptExpressions("\\!\\(\\*GridBox[{{\"a\", \"b\"}, {\"c\", \"d\"}}]\\)"));

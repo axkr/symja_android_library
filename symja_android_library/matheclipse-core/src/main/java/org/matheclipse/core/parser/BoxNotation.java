@@ -1236,7 +1236,11 @@ public final class BoxNotation {
         break;
       case "radicalbox":
         if (size == 2) {
-          return "Surd[" + source(args.get(0)) + ", " + source(args.get(1)) + "]";
+          // the principal root, with the option SurdForm -> True the real-valued one
+          String radicand = source(args.get(0));
+          String index = source(args.get(1));
+          return isSurd(ast) ? "Surd[" + radicand + ", " + index + "]"
+              : "((" + radicand + ")^(1/(" + index + ")))";
         }
         break;
       case "tagbox":
@@ -1305,6 +1309,26 @@ public final class BoxNotation {
     }
     throw new Unreadable();
   }
+
+  /** Whether a radical has the option <code>SurdForm -> True</code>. */
+  private static boolean isSurd(IAST radicalBox) {
+    for (int i = 1; i < radicalBox.size(); i++) {
+      IExpr option = radicalBox.get(i);
+      if (option.isRuleAST() && (isSymbol(option.first(), "SurdForm")
+          || option.first().isString("SurdForm"))) {
+        return isSymbol(option.second(), "True");
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The number of arguments of the templates which have the name of the function they are the
+   * notation of, with its arguments as items.
+   */
+  private static final Map<String, Integer> FUNCTION_TEMPLATES =
+      Map.of("Mod", 2, "Transpose", 1, "ConjugateTranspose", 1, "Conjugate", 1, "Abs", 1,
+          "Binomial", 2, "Hypergeometric0F1", 2, "Hypergeometric1F1", 3, "Hypergeometric2F1", 4);
 
   /** The number of primes if the script is prime marks only, else <code>0</code>. */
   private static int primeMarks(IExpr script) {
@@ -1522,14 +1546,13 @@ public final class BoxNotation {
     if (tag.equals("Spacer2") && parts.size() == 2) {
       return "Spacer[{" + source(parts.get(0)) + ", " + source(parts.get(1)) + "}]";
     }
-    if (tag.equals("Mod") && parts.size() == 2) {
-      // the notation m mod n
-      return "Mod[" + source(parts.get(0)) + ", " + source(parts.get(1)) + "]";
-    }
-    if ((tag.equals("Transpose") || tag.equals("ConjugateTranspose") || tag.equals("Conjugate"))
-        && parts.size() == 1) {
-      // the postfix marks m^T, m^H and z^*
-      return tag + "[" + source(parts.get(0)) + "]";
+    if (FUNCTION_TEMPLATES.getOrDefault(tag, -1) == parts.size()) {
+      // m mod n, m^T, |x|, ...
+      StringBuilder buf = new StringBuilder(tag).append('[');
+      for (int i = 0; i < parts.size(); i++) {
+        buf.append(i == 0 ? "" : ", ").append(source(parts.get(i)));
+      }
+      return buf.append(']').toString();
     }
     if (parts.isEmpty()) {
       throw new Unreadable();

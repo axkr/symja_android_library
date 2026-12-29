@@ -2,7 +2,9 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import org.apfloat.Apcomplex;
@@ -40,6 +42,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reduce.SparseRealRoots;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
+import org.matheclipse.core.eval.util.IntervalRoots;
 import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.reduce.AnalyticZeros;
@@ -49,6 +52,8 @@ import org.matheclipse.external.apfloat.ApfloatPolynomials;
 
 /** Try to solve a set of equations (i.e. <code>Equal[...]</code> expressions) numerically. */
 public class NSolve extends AbstractFunctionOptionEvaluator {
+  private static final long FAMILIES_MILLIS = 5000L;
+
   public NSolve() {}
 
   @Override
@@ -104,6 +109,16 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       IExpr disjunction = Solve.solveDisjunction(ast, withOptions, engine);
       if (disjunction.isPresent()) {
         return disjunction;
+      }
+    }
+    if (argSize >= 2 && isMachineCall(ast, options)
+        && !ast.arg1().isFree(x -> SolveConditions.isOrdering(x) || x.isAST(S.Unequal, 3),
+            true)) {
+      // the conditions restrict the search: the equations alone may have infinitely many solutions
+      final IExpr complete =
+          completeRealSolutions(SolveOptions.of(SolveOptions.NSOLVE_KEYS, options), ast, engine);
+      if (complete.isPresent() && complete != S.$Failed) {
+        return complete;
       }
     }
     if (argSize >= 2) {
@@ -186,11 +201,31 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       }
       IExpr trigonometric = solveTrigonometricSystem(ast, engine);
       if (trigonometric == S.$Failed) {
+        final IExpr roots = completeRealSolutions(options, ast, engine);
+        if (roots.isPresent() && roots != S.$Failed) {
+          return roots;
+        }
+        final IExpr realFamilies = numericFamilies(ast, engine);
+        if (realFamilies.isPresent()) {
+          return realFamilies;
+        }
         // The system cannot be solved with the methods available to NSolve.
         return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
       }
       if (trigonometric.isPresent()) {
         return trigonometric;
+      }
+      IExpr complete = completeRealSolutions(options, ast, engine);
+      if (complete == S.$Failed) {
+        final IExpr realFamilies = numericFamilies(ast, engine);
+        if (realFamilies.isPresent()) {
+          return realFamilies;
+        }
+        // The system cannot be solved with the methods available to NSolve.
+        return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
+      }
+      if (complete.isPresent()) {
+        return complete;
       }
       IExpr bounded = rootsInBoundedInterval(ast, engine);
       if (bounded.isPresent()) {
@@ -246,6 +281,14 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       }
       return distinctSolutions(result,
           ast.argSize() >= 2 ? ast.arg2().makeList() : F.CEmptyList);
+    }
+    final IExpr polynomialRoots = precisePolynomialRoots(options, ast, precision, engine);
+    if (polynomialRoots.isPresent()) {
+      return polynomialRoots;
+    }
+    IExpr complete = completeRealSolutions(options, ast, engine);
+    if (complete.isPresent() && complete != S.$Failed) {
+      return DataPrecision.refineSolutions(ast.arg1(), ast.arg2(), complete, precision, engine);
     }
     if (org.matheclipse.core.eval.interfaces.AbstractMatrix1Expr
         .hasArbitraryPrecisionNumber(ast.arg1())) {
@@ -379,6 +422,213 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
         .forEach(root -> result.append(F.list(F.Rule(x, F.num(root.doubleValue())))));
     return result;
   }
+
+  /** Whether the solutions are machine numbers. */
+  private static boolean isMachineCall(IAST ast, IExpr[] options) {
+    final IExpr precision =
+        SolveOptions.of(SolveOptions.NSOLVE_KEYS, options).workingPrecision();
+    return (precision.isNIL() || precision.isAutomatic() || precision == S.MachinePrecision)
+        && !DataPrecision.isRefinable(ast.arg1(), ast.arg2());
+  }
+
+  private static final int MAX_INTERVAL_VARIABLES = 4;
+
+  /**
+   * Infinitely many real solutions which are families <code>a+b*C(1)</code> with a condition on the
+   * integer <code>C(1)</code>: the numbers <code>a</code> and <code>b</code> are evaluated.
+   *
+   * @return {@link F#NIL} if the exact solutions aren't of this kind
+   */
+  private static @AllowNIL IExpr numericFamilies(IAST ast, EvalEngine engine) {
+    if (!ast.isAST3() || ast.arg3() != S.Reals || !ast.arg2().makeList().isList1()
+        || !ast.isFree(IExpr::isInexactNumber, true)) {
+      return F.NIL;
+    }
+    final IExpr solutions = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.ternaryAST3(S.Solve, ast.arg1(), ast.arg2(), S.Reals)), FAMILIES_MILLIS);
+    if (!solutions.isListOfLists() || solutions.isFree(S.C, true)
+        || !((IAST) solutions).forAll(s -> s.isList1() && s.first().isRule())) {
+      return F.NIL;
+    }
+    return ((IAST) solutions).map(solution -> {
+      final IExpr value = solution.first().second();
+      final boolean conditional = value.isAST(S.ConditionalExpression, 3);
+      final Map<IExpr, IExpr> integers = new LinkedHashMap<IExpr, IExpr>();
+      final IExpr function = F.subst(conditional ? value.first() : value,
+          e -> e.isAST(S.C, 2) ? integers.computeIfAbsent(e, c -> F.Dummy("c")) : F.NIL);
+      IExpr numeric = engine.evalN(engine.evaluate(F.Expand(function)));
+      for (Map.Entry<IExpr, IExpr> c : integers.entrySet()) {
+        numeric = F.subst(numeric, c.getValue(), c.getKey());
+      }
+      return F.list(F.Rule(solution.first().first(),
+          conditional ? F.ConditionalExpression(numeric, value.second()) : numeric));
+    }, 1);
+  }
+
+  /**
+   * All real solutions of as many transcendental equations as variables, like
+   * <code>NSolve(Sin(x)==x/10, x, Reals)</code>, by {@link IntervalRoots}.
+   *
+   * @return {@link F#NIL} for other systems or if a solution isn't proved, and {@link S#$Failed}
+   *         if there are too many solutions for a list
+   */
+  private static @AllowNIL IExpr completeRealSolutions(SolveOptions options, IAST ast,
+      EvalEngine engine) {
+    if (ast.argSize() < 2 || ast.argSize() > 3 || (ast.argSize() == 3 && ast.arg3() != S.Reals)
+        || !(options.maxRoots().isInfinity() || options.maxRoots().isAutomatic())) {
+      return F.NIL;
+    }
+    final IAST variables = ast.arg2().makeList();
+    if (variables.isEmpty() || variables.argSize() > MAX_INTERVAL_VARIABLES
+        || !variables.forAll(v -> v.isVariable() && !v.isBuiltInSymbol())) {
+      return F.NIL;
+    }
+    final IExpr system = ast.arg1();
+    final IASTAppendable functions = F.ListAlloc(variables.argSize());
+    final IASTAppendable conditions = F.ListAlloc();
+    // the expressions which aren't zero at a solution
+    final IASTAppendable denominators = F.ListAlloc();
+    for (IExpr term : system.isList() || system.isAnd() ? (IAST) system : F.list(system)) {
+      if (term.isAST(S.Equal, 3)) {
+        functions.append(engine.evaluate(F.Subtract(term.first(), term.second())));
+      } else if (term.isAST(S.Unequal, 3)) {
+        denominators.append(engine.evaluate(F.Subtract(term.first(), term.second())));
+      } else if (SolveConditions.isOrdering(term)) {
+        final IAST chain = (IAST) term;
+        if (chain.isAST(S.Inequality)) {
+          for (int i = 1; i + 2 < chain.size(); i += 2) {
+            conditions.append(F.binaryAST2(chain.get(i + 1), chain.get(i), chain.get(i + 2)));
+          }
+        } else {
+          for (int i = 1; i + 1 < chain.size(); i++) {
+            conditions.append(F.binaryAST2(chain.head(), chain.get(i), chain.get(i + 1)));
+          }
+        }
+      } else {
+        return F.NIL;
+      }
+    }
+    if (functions.argSize() != variables.argSize()
+        || functions.forAll(f -> variables.forAll(v -> isAlgebraic(f, v)))
+        || ast.argSize() == 2 && !variables
+            .forAll(v -> conditions.exists(c -> c.first().equals(v) || c.second().equals(v)))) {
+      return F.NIL;
+    }
+    // a zero of the numerator isn't hidden by a pole
+    final IAST numerators = functions.map(f -> numerator(f, variables, denominators, engine), 1);
+    final boolean onlyReals = ast.argSize() > 2;
+    final List<double[]> roots = TimeLimits.call(engine,
+        () -> IntervalRoots.solve(numerators, conditions, variables, onlyReals, engine), INTERVAL_MILLIS,
+        () -> null);
+    if (roots == null) {
+      return F.NIL;
+    }
+    if (roots == IntervalRoots.TOO_MANY) {
+      return S.$Failed;
+    }
+    final IASTAppendable result = F.ListAlloc(roots.size());
+    for (double[] root : roots) {
+      final IASTAppendable solution = F.ListAlloc(root.length);
+      for (int i = 0; i < root.length; i++) {
+        solution.append(F.Rule(variables.get(i + 1), F.num(root[i])));
+      }
+      if (denominators.forAll(d -> !isZeroNear(d, variables, root))) {
+        result.append(solution);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Whether the function is zero at the point up to the rounding error of the point:
+   * <code>Sin(x)</code> isn't less than <code>10^(-13)</code> at the machine number next to
+   * <code>1000*Pi</code>.
+   */
+  private static boolean isZeroNear(IExpr function, IAST variables, double[] point) {
+    final double value = valueAt(function, variables, point);
+    if (Math.abs(value) < 1.0e-13) {
+      return true;
+    }
+    // the change of the function within the error of the point
+    double change = 0.0;
+    for (int i = 0; i < point.length; i++) {
+      final double error = POINT_ERROR * Math.abs(point[i]);
+      double largest = 0.0;
+      for (int sign = -1; sign <= 1; sign += 2) {
+        final double[] moved = point.clone();
+        moved[i] += sign * error;
+        final double difference = Math.abs(valueAt(function, variables, moved) - value);
+        if (difference > largest) {
+          largest = difference;
+        }
+      }
+      change += largest;
+    }
+    return Math.abs(value) <= change;
+  }
+
+  private static double valueAt(IExpr function, IAST variables, double[] point) {
+    return F.subst(function, e -> {
+      final int position = variables.indexOf(e);
+      return position > 0 ? F.num(point[position - 1]) : F.NIL;
+    }).evalfNaN();
+  }
+
+  /** The relative error of a solution which is found in machine numbers. */
+  private static final double POINT_ERROR = 1.0e-14;
+
+  /**
+   * The numerator of a function in which <code>Tan, Cot, Sec, Csc</code> are written with
+   * <code>Sin</code> and <code>Cos</code>.
+   *
+   * @param denominators receives the denominator if it depends on the variables
+   */
+  private static IExpr numerator(IExpr f, IAST variables, IASTAppendable denominators,
+      EvalEngine engine) {
+    final java.util.Map<IExpr, IExpr> circular = new java.util.LinkedHashMap<IExpr, IExpr>();
+    final java.util.function.Function<IExpr, IExpr> symbol =
+        g -> circular.computeIfAbsent(g, x -> F.Dummy(EvalEngine.uniqueName("circular$")));
+    final IExpr rational = F.subst(f, g -> {
+      if (!g.isAST1()) {
+        return F.NIL;
+      }
+      final IExpr sin = F.Sin(g.first());
+      final IExpr cos = F.Cos(g.first());
+      switch (((IAST) g).headID()) {
+        case ID.Sin:
+        case ID.Cos:
+          return symbol.apply(g);
+        case ID.Tan:
+          return F.Divide(symbol.apply(sin), symbol.apply(cos));
+        case ID.Cot:
+          return F.Divide(symbol.apply(cos), symbol.apply(sin));
+        case ID.Sec:
+          return F.Power(symbol.apply(cos), F.CN1);
+        case ID.Csc:
+          return F.Power(symbol.apply(sin), F.CN1);
+        default:
+          return F.NIL;
+      }
+    });
+    if (rational.isFree(g -> g.isPower() && g.exponent().isInteger() && g.exponent().isNegative()
+        && !g.base().isNumericFunction(true), false)) {
+      return f;
+    }
+    final IExpr fraction = engine.evalQuiet(F.Together(rational));
+    IExpr numerator = engine.evalQuiet(F.Numerator(fraction));
+    IExpr denominator = engine.evalQuiet(F.Denominator(fraction));
+    for (java.util.Map.Entry<IExpr, IExpr> entry : circular.entrySet()) {
+      numerator = F.subst(numerator, entry.getValue(), entry.getKey());
+      denominator = F.subst(denominator, entry.getValue(), entry.getKey());
+    }
+    if (denominator.isFree(x -> variables.contains(x), true)) {
+      return f;
+    }
+    denominators.append(denominator);
+    return numerator;
+  }
+
+  private static final int INTERVAL_MILLIS = 4000;
 
   /**
    * Test if a call with an exponent beyond the range of an <code>int</code>, for which no solution
@@ -870,10 +1120,8 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       }
       machineValues.append(solution.first().second());
     }
-    // fromStart[0]: the roots belong to the machine roots of the same index
-    final boolean[] fromStart = new boolean[1];
     final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(ROOT_PRECISION);
-    Apcomplex[] roots = refinedRoots(coefficients, machineValues, fromStart, engine);
+    Apcomplex[] roots = refinedRoots(coefficients, machineValues, new boolean[1], engine);
     if (roots == null) {
       return F.NIL;
     }
@@ -881,11 +1129,18 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     for (int i = 0; i < roots.length; i++) {
       final double re = roots[i].real().doubleValue();
       final double im = roots[i].imag().doubleValue();
-      final IExpr value = ApfloatPolynomials.isRealRoot(roots, i, h) ? F.num(re) : F.complexNum(re, im);
+      final boolean isReal = ApfloatPolynomials.isRealRoot(roots, i, h);
+      final IExpr value;
+      if (Double.isInfinite(re) || Double.isInfinite(im)) {
+        // beyond the range of the machine numbers
+        value = isReal ? F.num(roots[i].real().precision(16)) : F.complexNum(roots[i].precision(16));
+      } else {
+        value = isReal ? F.num(re) : F.complexNum(re, im);
+      }
       result.append(F.list(F.Rule(variable, value)));
     }
-    // refined machine roots keep the order of the machine root finder, like accurate ones
-    return fromStart[0] ? result : Solve.sortNumericSolutions(result);
+    // the machine roots may be in the wrong order
+    return Solve.sortNumericSolutions(result);
   }
 
   /**
@@ -926,8 +1181,16 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
    */
   public static Apcomplex[] refinedRoots(IAST coefficients, IAST machineValues,
       boolean[] fromStart, EvalEngine engine) {
+    return refinedRoots(coefficients, machineValues, 0L, fromStart, engine);
+  }
+
+  /**
+   * @param digits the digits which the roots must have, or <code>0</code> for machine numbers
+   */
+  private static Apcomplex[] refinedRoots(IAST coefficients, IAST machineValues, long digits,
+      boolean[] fromStart, EvalEngine engine) {
     final Apcomplex[] a;
-    final Apcomplex[] z;
+    Apcomplex[] z;
     try {
       final int degree = coefficients.argSize() - 1;
       if (degree < 2) {
@@ -956,6 +1219,11 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
           return null;
         }
         INumber root = (INumber) value;
+        if (!Double.isFinite(root.reDoubleValue()) || !Double.isFinite(root.imDoubleValue())) {
+          // beyond the range of the machine numbers
+          z = null;
+          break;
+        }
         z[i] = new Apcomplex(new Apfloat(root.reDoubleValue(), ROOT_PRECISION),
             new Apfloat(root.imDoubleValue(), ROOT_PRECISION));
       }
@@ -964,7 +1232,7 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       return null;
     }
     final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(ROOT_PRECISION);
-    boolean accurate = z != null;
+    boolean accurate = z != null && digits == 0L;
     for (int i = 0; accurate && i < z.length; i++) {
       final Apcomplex root = z[i];
       Apcomplex[] value = ApfloatPolynomials.valueWithDerivative(a, root, h);
@@ -982,11 +1250,78 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     }
     // a polynomial of a high degree whose condition is far beyond the working precision doesn't
     // converge: the machine roots are kept
-    final Apcomplex[] start = z;
+    final long lost = z == null ? 0L : ApcomplexPolynomialRoots.conditionDigits(a, z, h);
+    final long precision = Math.max(ROOT_PRECISION, 2L * Math.max(lost, digits) + 20L);
+    // roots which lose more digits than a machine number has are no approximations
+    final Apcomplex[] start = 2L * lost + 20L > ROOT_PRECISION ? null : z;
+    final FixedPrecisionApfloatHelper helper;
+    if (precision > ROOT_PRECISION) {
+      helper = new FixedPrecisionApfloatHelper(precision);
+      for (int i = 0; i < a.length; i++) {
+        final IRational q = (IRational) coefficients.get(i + 1);
+        a[i] = new Apfloat(q.numerator().toBigNumerator(), precision)
+            .divide(new Apfloat(q.denominator().toBigNumerator(), precision));
+      }
+    } else {
+      helper = h;
+    }
     return TimeLimits.call(engine,
-        () -> ApcomplexPolynomialRoots.roots(a, start, h, fromStart, engine::checkTimeLimit),
-        REFINEMENT_MILLIS, () -> null);
+        () -> ApcomplexPolynomialRoots.roots(a, start, helper, fromStart, engine::checkTimeLimit),
+        digits > 0L ? 4 * REFINEMENT_MILLIS : REFINEMENT_MILLIS, () -> null);
   }
+
+  /**
+   * From this degree on the roots of a square free polynomial with rational coefficients are
+   * iterated in the working precision, instead of evaluating an exact solution with
+   * <code>Root</code> objects.
+   */
+  private static final int MIN_PRECISE_DEGREE = 20;
+
+  /** The roots of a square free polynomial with rational coefficients to a working precision. */
+  private static @AllowNIL IExpr precisePolynomialRoots(SolveOptions options, IAST ast,
+      long precision, EvalEngine engine) {
+    if (precision > MAX_PRECISE_DIGITS || (ast.argSize() == 3 && ast.arg3() != S.Reals
+        && ast.arg3() != S.Complexes)) {
+      return F.NIL;
+    }
+    final IAST polynomialAndVariable = exactPolynomial(options, ast, engine);
+    if (polynomialAndVariable.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr variable = polynomialAndVariable.second();
+    final IAST coefficients;
+    final IAST machineValues;
+    try {
+      coefficients = new org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing(
+          F.list(variable)).create(polynomialAndVariable.first()).coefficientList();
+      if (coefficients.argSize() <= MIN_PRECISE_DEGREE || !coefficients.forAll(IExpr::isRational)
+          || !variable.isSymbol()) {
+        return F.NIL;
+      }
+      machineValues = RootsFunctions.allNumericRoots(polynomialAndVariable.first(),
+          (org.matheclipse.core.interfaces.ISymbol) variable, engine);
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+    final Apcomplex[] roots = refinedRoots(coefficients, machineValues.orElse(F.CEmptyList),
+        precision, new boolean[1], engine);
+    if (roots == null) {
+      return F.NIL;
+    }
+    final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(precision);
+    final IASTAppendable result = F.ListAlloc(roots.length);
+    for (int i = 0; i < roots.length; i++) {
+      if (ApfloatPolynomials.isRealRoot(roots, i, h)) {
+        result.append(F.list(F.Rule(variable, F.num(roots[i].real().precision(precision)))));
+      } else if (ast.argSize() < 3 || ast.arg3() != S.Reals) {
+        result.append(F.list(F.Rule(variable, F.complexNum(roots[i].precision(precision)))));
+      }
+    }
+    return Solve.sortNumericSolutions(result);
+  }
+
+  private static final long MAX_PRECISE_DIGITS = 1000L;
 
   /** The number of start points per variable of {@link #multiStartRealRoots}. */
   private static final int[] GRID_POINTS = {0, 0, 16, 8};

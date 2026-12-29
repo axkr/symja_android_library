@@ -334,7 +334,7 @@ public class Errors {
       "nsinv", "Expecting a non-negative real number or Automatic instead of `1`.", //
       "facim", "Factoring noninteger polynomials with respect to a modulus is not implemented.", //
       "mext", "Conflicting option setting. If Modulus is not 0, then Extension should be None.", //
-      "boxfmt", "`1` is not a box formatting type.", //
+      "boxfmt", "`1` in `2` is not a box formatting type. A box formatting type is any member of $BoxForms.", //
       "bprm",
       "The parameters of distribution `1` are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.", //
       "bdomv", "Warning: `1` is not a valid domain specification. Assuming it is a variable to eliminate.", //

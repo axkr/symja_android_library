@@ -210,9 +210,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
      *         into linear factors
      */
     private static IExpr[] parameters(IExpr term, ISymbol var, IExpr from, EvalEngine engine) {
-      if (!from.isInteger() || from.isNegative()) {
-        return null;
-      }
+      return from.isInteger() && !from.isNegative() ? parametersFrom(term, var, from, engine)
+          : null;
+    }
+
+    /** {@link #parameters} for a lower limit which may be symbolic. */
+    private static IExpr[] parametersFrom(IExpr term, ISymbol var, IExpr from,
+        EvalEngine engine) {
       IExpr[] ratio = Sum.hypergeometricRatio(term, var, engine);
       if (ratio == null) {
         return null;
@@ -323,6 +327,36 @@ public class Sum extends ListFunctions.Table implements SumRules {
       } catch (RuntimeException rex) {
         return F.NIL;
       }
+    }
+
+    /**
+     * The partial sum of an entire series as the series without its tail:
+     * <code>Sum(1/(2*k)!,{k,0,n})</code> is
+     * <code>Cosh(1)-HypergeometricPFQ({1},{n+3/2,n+2},1/4)/(2*n+2)!</code>.
+     *
+     * @return {@link F#NIL} if the term isn't of this kind or the series has no closed form
+     */
+    static @AllowNIL IExpr withoutTail(IExpr term, ISymbol var, IExpr from, IExpr to,
+        EvalEngine engine) {
+      if (!from.isInteger() || from.isNegative() || !to.isFree(var)
+          || to.isNumericFunction(true)) {
+        return F.NIL;
+      }
+      final IExpr next = engine.evaluate(F.Plus(to, F.C1));
+      final IExpr[] parameters = parametersFrom(term, var, next, engine);
+      if (parameters == null || parameters[0].argSize() > parameters[1].argSize()
+          || !parameters[0].isFree(x -> x.isPower() && x.exponent().isFraction(), true)
+          || !parameters[1].isFree(x -> x.isPower() && x.exponent().isFraction(), true)) {
+        return F.NIL;
+      }
+      final IExpr series = sumToInfinity(term, var, from, engine);
+      if (series.isNIL() || !series.isFree(x -> x == S.Sum || x == S.HypergeometricPFQ, true)) {
+        return F.NIL;
+      }
+      final IExpr first = engine.evaluate(F.xreplace(term, var, next));
+      final IExpr result = engine.evaluate(F.Subtract(series, F.Times(first,
+          F.HypergeometricPFQ(parameters[0], parameters[1], parameters[2]))));
+      return agreesOnSmallBounds(result, term, var, from, to, engine) ? result : F.NIL;
     }
 
     /** The number of terms compared in {@link #convergesAtOne}. */
@@ -2475,6 +2509,11 @@ public class Sum extends ListFunctions.Table implements SumRules {
                       iterator.getLowerLimit(), iterator.getUpperLimit(), engine);
                 }
                 if (temp.isNIL()) {
+                  // a partial sum of the series of LerchPhi
+                  temp = lerchPartialSum(arg1, iterator.getVariable(), iterator.getLowerLimit(),
+                      iterator.getUpperLimit(), engine);
+                }
+                if (temp.isNIL()) {
                   // a sum which is a hypergeometric term in the upper bound: Zeilberger's
                   // recurrence of order 1
                   temp = SumZeilberger.sum(arg1, iterator.getVariable(), iterator.getLowerLimit(),
@@ -2484,6 +2523,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
                   // a series which stops by itself at the upper bound
                   temp = SumHypergeometric.terminatingSum(arg1, iterator.getVariable(),
                       iterator.getLowerLimit(), iterator.getUpperLimit(), false, engine);
+                }
+                if (temp.isNIL()) {
+                  temp = SumHypergeometric.withoutTail(arg1, iterator.getVariable(),
+                      iterator.getLowerLimit(), iterator.getUpperLimit(), engine);
                 }
                 if (temp.isNIL()) {
                   // DIFFERENCE ROOT FALLBACK
@@ -4400,6 +4443,17 @@ public class Sum extends ListFunctions.Table implements SumRules {
     if (expr.isZero()) {
       return F.C0;
     }
+    if (to.isInfinity() && !from.isInteger() && !from.isNumericFunction(true)) {
+      // the series from 0 without the terms before a symbolic lower limit
+      final IExpr before =
+          exponentialPartialSum(expr, var, F.C0, engine.evaluate(F.Plus(F.CN1, from)), engine);
+      if (before.isPresent()) {
+        final IExpr series = engine.evaluateNIL(F.Sum(expr, F.list(var, F.C0, to)));
+        if (series.isPresent() && series.isFreeAST(S.Sum)) {
+          return engine.evaluate(F.Subtract(series, before));
+        }
+      }
+    }
     if (to.isInfinity() && from.isInteger() && !from.isNegative()) {
       IExpr exponential = polynomialExponentialSeries(expr, var, (IInteger) from, engine);
       if (exponential.isPresent()) {
@@ -6058,45 +6112,191 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return new IExpr[] {num, den};
   }
 
+  /** The largest shift <code>m</code> of <code>(k+m)!</code> and degree in a partial sum. */
+  private static final int MAX_PARTIAL_SUM_SHIFT = 20;
+
   /**
-   * <code>Sum(c x^k/k!, {k, a, n})</code> for an integer <code>a &gt;= 0</code> and <code>c, x</code>
-   * free of <code>k</code>: the partial sums of the exponential series are regularized incomplete
-   * Gamma functions, <code>c E^x (Gamma(n+1, x)/n! - Gamma(a, x)/(a-1)!)</code>, without the second
-   * term for <code>a = 0</code>.
+   * <code>Sum(c*x^k*p(k)/(k+m)!, {k, a, n})</code> for integers <code>a, m</code>, a polynomial
+   * <code>p</code> and <code>c, x</code> free of <code>k</code>.
+   * <p>
+   * In the falling factorials of <code>j=k+m</code> the polynomial is
+   * <code>Sum(d(i)*j!/(j-i)!)</code>, and <code>Sum(x^(j-i)/(j-i)!)</code> is a partial sum of the
+   * exponential series up to <code>n+m-i</code>. They all differ by a few terms from
+   * <code>Sum(x^l/l!, {l, 0, n}) == E^x*Gamma(n+1, x)/n!</code>.
    *
    * @return {@link F#NIL} if the summand isn't of this form
    */
   private static IExpr exponentialPartialSum(IExpr term, ISymbol k, IExpr from, IExpr to,
       EvalEngine engine) {
-    if (!from.isInteger() || from.isNegative() || !to.isFree(k) || to.isNumber()) {
+    if (!from.isInteger() || !to.isFree(k) || to.isNumericFunction(true)) {
       return F.NIL;
     }
-    IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
-    IExpr base = null;
-    boolean factorial = false;
-    IASTAppendable coefficient = F.TimesAlloc(factors.argSize());
-    for (IExpr factor : factors) {
-      if (factor.isPower() && factor.exponent().equals(k) && factor.base().isFree(k)
-          && base == null) {
-        base = factor.base();
-      } else if (factor.isPower() && factor.exponent().isMinusOne()
-          && factor.base().equals(F.Factorial(k)) && !factorial) {
-        factorial = true;
-      } else if (factor.isFree(k)) {
-        coefficient.append(factor);
+    final IASTAppendable coefficient = F.TimesAlloc();
+    final IASTAppendable others = F.TimesAlloc();
+    final IExpr base = splitPowers(term, k, coefficient, others);
+    if (base.isNIL()) {
+      return F.NIL;
+    }
+    IExpr shift = F.NIL;
+    final IASTAppendable polynomial = F.TimesAlloc(others.argSize());
+    for (IExpr factor : others) {
+      if (factor.isPower() && factor.exponent().isMinusOne()
+          && factor.base().isAST(S.Factorial, 2) && shift.isNIL()) {
+        final IExpr[] linear = factor.base().first().linear(k);
+        if (linear == null || !linear[1].isOne() || !linear[0].isInteger()) {
+          return F.NIL;
+        }
+        shift = linear[0];
+      } else if (factor.isPolynomial(k)) {
+        polynomial.append(factor);
       } else {
         return F.NIL;
       }
     }
-    if (base == null || !factorial) {
+    if (shift.isNIL()) {
       return F.NIL;
     }
-    IExpr upper = F.Divide(F.Gamma(F.Plus(to, F.C1), base), F.Factorial(to));
-    if (!from.isZero()) {
-      IExpr a = from;
-      upper = F.Subtract(upper, F.Divide(F.Gamma(a, base), F.Factorial(F.Plus(a, F.CN1))));
+    final int m = shift.toIntDefault();
+    final int a = from.toIntDefault();
+    final int start = a + m;
+    if (Math.abs((long) m) > MAX_PARTIAL_SUM_SHIFT || a == Integer.MIN_VALUE || start < 0
+        || start > 5 * MAX_PARTIAL_SUM_SHIFT) {
+      return F.NIL;
     }
-    return engine.evaluate(F.Times(coefficient.oneIdentity1(), F.Exp(base), upper));
+    final IExpr x = engine.evaluate(base);
+    if (x.isZero()) {
+      return F.NIL;
+    }
+    // p(j-m) divided by j, j-1, j-2, ...: the remainders are the coefficients d(i)
+    IExpr rest = engine.evaluate(
+        F.Expand(F.subst(polynomial.oneIdentity1(), k, F.Subtract(k, F.ZZ(m)))));
+    final List<IExpr> falling = new ArrayList<IExpr>();
+    while (!rest.isZero()) {
+      if (falling.size() > MAX_PARTIAL_SUM_SHIFT) {
+        return F.NIL;
+      }
+      final IExpr root = F.ZZ(falling.size());
+      falling.add(engine.evaluate(F.subst(rest, k, root)));
+      rest = engine
+          .evaluate(F.Expand(F.PolynomialQuotient(rest, F.Subtract(k, root), k)));
+    }
+    IExpr series = F.C0;
+    final IASTAppendable terms = F.PlusAlloc(16);
+    for (int i = 0; i < falling.size(); i++) {
+      final IExpr d = engine.evaluate(F.Times(falling.get(i), F.Power(x, i - m)));
+      if (d.isZero()) {
+        continue;
+      }
+      series = F.Plus(series, d);
+      // the terms between the upper bounds n+m-i and n
+      for (int l = 1; l <= m - i; l++) {
+        final IExpr upper = F.Plus(to, F.ZZ(l));
+        terms.append(F.Times(d, F.Power(x, upper), F.Power(F.Factorial(upper), F.CN1)));
+      }
+      for (int l = 0; l > m - i; l--) {
+        final IASTAppendable product = F.TimesAlloc(-l);
+        for (int q = 0; q > l; q--) {
+          product.append(F.Plus(to, F.ZZ(q)));
+        }
+        terms.append(F.Times(F.CN1, d, product.oneIdentity1(), F.Power(x, F.Plus(to, F.ZZ(l))),
+            F.Power(F.Factorial(to), F.CN1)));
+      }
+      // the terms before the lower bound
+      for (int l = 0; l < start - i; l++) {
+        terms.append(F.Times(F.CN1, d, F.Power(x, l), F.Power(F.Factorial(F.ZZ(l)), F.CN1)));
+      }
+    }
+    series = engine.evaluate(F.Together(series));
+    terms.append(
+        F.Times(series, F.Exp(x), F.Gamma(F.Plus(to, F.C1), x), F.Power(F.Factorial(to), F.CN1)));
+    return engine.evaluate(F.Times(coefficient.oneIdentity1(), engine.evaluate(terms)));
+  }
+
+  /**
+   * Write a summand as <code>coefficient*base^k*others</code>.
+   *
+   * @param coefficient receives the factors which are free of <code>k</code>
+   * @param others receives the factors which aren't powers of a constant base
+   * @return the base, which is <code>1</code> without such powers, or {@link F#NIL} if an exponent
+   *         isn't linear in <code>k</code> with integer coefficients
+   */
+  private static @AllowNIL IExpr splitPowers(IExpr term, ISymbol k, IASTAppendable coefficient,
+      IASTAppendable others) {
+    IExpr base = F.C1;
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
+      if (factor.isFree(k)) {
+        coefficient.append(factor);
+      } else if (factor.isPower() && factor.base().isFree(k)) {
+        final IExpr[] linear = factor.exponent().linear(k);
+        if (linear == null || !linear[1].isInteger() || !linear[0].isInteger()) {
+          return F.NIL;
+        }
+        base = F.Times(base, F.Power(factor.base(), linear[1]));
+        coefficient.append(F.Power(factor.base(), linear[0]));
+      } else {
+        others.append(factor);
+      }
+    }
+    return base;
+  }
+
+  /**
+   * <code>Sum(c*x^k/(q*k+r)^s, {k, a, n}) == c/q^s*(x^a*LerchPhi(x,s,a+r/q) -
+   * x^(n+1)*LerchPhi(x,s,n+1+r/q))</code> for rational numbers <code>q, r</code> with
+   * <code>a+r/q&gt;0</code>, a positive integer <code>s</code> and a parameter <code>x</code> or a
+   * number <code>x</code> with an absolute value below <code>1</code>.
+   *
+   * @return {@link F#NIL} if the summand isn't of this form
+   */
+  private static @AllowNIL IExpr lerchPartialSum(IExpr term, ISymbol k, IExpr from, IExpr to,
+      EvalEngine engine) {
+    if (!from.isInteger() || !to.isFree(k) || to.isNumericFunction(true) || !term.isTimes()) {
+      return F.NIL;
+    }
+    final IASTAppendable coefficient = F.TimesAlloc();
+    final IASTAppendable others = F.TimesAlloc();
+    final IExpr base = splitPowers(term, k, coefficient, others);
+    if (base.isNIL()) {
+      return F.NIL;
+    }
+    IExpr denominator = F.NIL;
+    IExpr s = F.NIL;
+    for (IExpr factor : others) {
+      if (factor.isPower() && factor.exponent().isInteger()
+          && factor.exponent().isNegative() && denominator.isNIL()) {
+        denominator = factor.base();
+        s = factor.exponent().negate();
+      } else {
+        return F.NIL;
+      }
+    }
+    if (denominator.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr[] linear = denominator.linear(k);
+    if (linear == null || !linear[1].isRational() || !linear[0].isRational()) {
+      return F.NIL;
+    }
+    final IExpr x = engine.evaluate(base);
+    if (x.isNumericFunction(true) ? !engine.evalTrue(F.Less(F.Abs(x), F.C1)) || x.isZero()
+        : x.isOne()) {
+      return F.NIL;
+    }
+    final IExpr offset = engine.evaluate(F.Divide(linear[0], linear[1]));
+    final IExpr first = engine.evaluate(F.Plus(from, offset));
+    if (!first.isPositive()) {
+      return F.NIL;
+    }
+    // Sum(x^k/(k+first)^s, {k, 0, Infinity})
+    final IExpr whole = s.isOne() && first.isOne()
+        ? F.Times(F.CN1, F.Power(x, F.Subtract(from, F.C1)), F.Log(F.Subtract(F.C1, x)))
+        : first.isOne() ? F.Times(F.Power(x, F.Subtract(from, F.C1)), F.PolyLog(s, x))
+            : F.Times(F.Power(x, from), F.LerchPhi(x, s, first));
+    final IExpr next = F.Plus(to, F.C1);
+    final IExpr tail =
+        F.Times(F.Power(x, next), F.LerchPhi(x, s, F.Plus(next, offset)));
+    return engine.evaluate(F.Times(coefficient.oneIdentity1(),
+        F.Power(linear[1], s.negate()), F.Subtract(whole, tail)));
   }
 
   /**

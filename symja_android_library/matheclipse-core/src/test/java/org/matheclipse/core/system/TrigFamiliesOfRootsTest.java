@@ -59,8 +59,8 @@ public class TrigFamiliesOfRootsTest extends ExprEvaluatorTestCase {
     check("Solve(Cos(3*x)==Cos(x+2)&&0<x<4, x)", //
         "{{x->1},{x->-1/2+Pi/2},{x->-1/2+Pi}}");
     check("Solve(Cos(3*x)==Cos(x+2)&&x>5, x)", //
-        "{{x->ConditionalExpression(1+Pi*C(1),C(1)∈Integers&&C(1)>4/Pi)},{x->ConditionalExpression(-\n" //
-            + "1/2+1/2*Pi*C(1),C(1)∈Integers&&C(1)>11/Pi)}}");
+        "{{x->ConditionalExpression(1+Pi*C(1),C(1)∈Integers&&C(1)>=2)},{x->ConditionalExpression(-\n" //
+            + "1/2+1/2*Pi*C(1),C(1)∈Integers&&C(1)>=4)}}");
   }
 
   @Test
@@ -68,24 +68,23 @@ public class TrigFamiliesOfRootsTest extends ExprEvaluatorTestCase {
     check("Solve(Tan(x^2)==-1&&0<x<3, x)", //
         "{{x->Sqrt(3*Pi)/2},{x->Sqrt(7*Pi)/2},{x->Sqrt(11*Pi)/2}}");
     check("Solve(Cos(x^2-x)==1/2&&-2<x<2, x)", //
-        "{{x->1/2-Sqrt(1+4/3*Pi)/2},{x->1/2+Sqrt(1+4/3*Pi)/2},{x->1/2-Sqrt(1+20/3*Pi)/2}}");
+        "{{x->1/6*(3-Sqrt(9+60*Pi))},{x->1/6*(3-Sqrt(9+12*Pi))},{x->1/6*(3+Sqrt(9+12*Pi))}}");
     check("Solve(Cos(2/x)==0&&1/5<x<2, x)", //
         "{{x->4/(5*Pi)},{x->4/(3*Pi)},{x->4/Pi}}");
     check("Solve(Sin(x^2)==-1/2&&1<x<4, x)", //
         "{{x->Sqrt(7/6*Pi)},{x->Sqrt(11/6*Pi)},{x->Sqrt(19/6*Pi)},{x->Sqrt(23/6*Pi)}}");
     check("Solve(Sin(x^3)==1&&-2<x<2, x)", //
-        "{{x->(Pi/2)^(1/3)},{x->-(3/2*Pi)^(1/3)},{x->(5/2*Pi)^(1/3)}}");
+        "{{x->-(3/2*Pi)^(1/3)},{x->(Pi/2)^(1/3)},{x->(5/2*Pi)^(1/3)}}");
     // (-1)^(2/3)*(-Pi)^(1/3) is real
     check("Solve(Cos(x^3)==-1&&-3<x<1, x)", //
-        "{{x->-Pi^(1/3)},{x->-(3*Pi)^(1/3)},{x->-(5*Pi)^(1/3)},{x->-(7*Pi)^(1/3)}}");
+        "{{x->-(7*Pi)^(1/3)},{x->-(5*Pi)^(1/3)},{x->-(3*Pi)^(1/3)},{x->-Pi^(1/3)}}");
     check("Solve(Cos(x^4)==0&&0<x<2, x)", //
-        "{{x->(Pi/2)^(1/4)},{x->Sqrt(3)*(Pi/2)^(1/4)},{x->(3/2*Pi)^(1/4)},{x->(5/2*Pi)^(1/\n" //
-            + "4)},{x->(7/2*Pi)^(1/4)}}");
+        "{{x->(Pi/2)^(1/4)},{x->(3/2*Pi)^(1/4)},{x->(5/2*Pi)^(1/4)},{x->(7/2*Pi)^(1/4)},{x->Sqrt(\n" //
+            + "3)*(Pi/2)^(1/4)}}");
     // infinitely many solutions
     check("Solve(Cos(2/x)==0&&0<x<2, x)", //
-        "{{x->ConditionalExpression(2/(-Pi/2+2*Pi*C(1)),C(1)∈Integers&&1/(-Pi/2+2*Pi*C(1))>\n" //
-            + "0&&1/(-Pi/2+2*Pi*C(1))<1)},{x->ConditionalExpression(2/(Pi/2+2*Pi*C(1)),C(1)∈Integers&&1/(Pi/\n" //
-            + "2+2*Pi*C(1))>0&&1/(Pi/2+2*Pi*C(1))<1)}}");
+        "{{x->ConditionalExpression(1/(-Pi/4+Pi*C(1)),C(1)∈Integers&&C(1)>=1)},{x->ConditionalExpression(1/(Pi/\n" //
+            + "4+Pi*C(1)),C(1)∈Integers&&C(1)>=0)}}");
   }
 
   @Test
@@ -104,7 +103,7 @@ public class TrigFamiliesOfRootsTest extends ExprEvaluatorTestCase {
             + "2+2*Pi*C(1))^2,C(1)∈Integers&&C(1)>=0)}}");
     // Sqrt(x)-10 takes values below 0
     check("Solve(Sin(Sqrt(x)-10)==0&&0<x<100, x)", //
-        "{{x->(10-3*Pi)^2},{x->(10-Pi)^2},{x->(10-2*Pi)^2}}");
+        "{{x->(10-3*Pi)^2},{x->(10-2*Pi)^2},{x->(10-Pi)^2}}");
   }
 
   @Test
@@ -113,7 +112,7 @@ public class TrigFamiliesOfRootsTest extends ExprEvaluatorTestCase {
         "{{x->ConditionalExpression(E^(-Pi/2+2*Pi*C(1)),C(1)∈Integers)},{x->ConditionalExpression(E^(Pi/\n" //
             + "2+2*Pi*C(1)),C(1)∈Integers)}}");
     check("Solve(Sin(3*Log(x))==0&&2<x<30, x)", //
-        "{{x->E^(Pi/3)},{x->E^Pi},{x->E^(2/3*Pi)}}");
+        "{{x->E^(Pi/3)},{x->E^(2/3*Pi)},{x->E^Pi}}");
   }
 
   @Test
@@ -151,11 +150,9 @@ public class TrigFamiliesOfRootsTest extends ExprEvaluatorTestCase {
             + "3/2-Sqrt(9+8*Pi*C(1))/2,C(1)∈Integers&&C(1)>=0)},{x->ConditionalExpression(1/2*(-\n" //
             + "3+Sqrt(9+8*Pi*C(1))),C(1)∈Integers&&C(1)>=0&&1/2*(-3+Sqrt(9+8*Pi*C(1)))!=0)}}");
     check("Solve(Sin(Sqrt(x))==0&&x!=0&&x<150, x)", //
-        "{{x->ConditionalExpression((Pi+2*Pi*C(1))^2,C(1)∈Integers&&C(1)>=0&&(Pi+2*Pi*C(1))^\n" //
-            + "2<150)},{x->ConditionalExpression(4*Pi^2*C(1)^2,C(1)∈Integers&&C(1)>=0&&4*Pi^2*C(\n" //
-            + "1)^2!=0&&C(1)^2<75/(2*Pi^2))}}");
+        "{{x->Pi^2},{x->4*Pi^2},{x->9*Pi^2}}");
     check("Solve(Sin(Sqrt(x))==0&&x!=Pi^2&&-1<x<150, x)", //
-        "{{x->9*Pi^2},{x->0},{x->4*Pi^2}}");
+        "{{x->0},{x->4*Pi^2},{x->9*Pi^2}}");
   }
 
   @Test

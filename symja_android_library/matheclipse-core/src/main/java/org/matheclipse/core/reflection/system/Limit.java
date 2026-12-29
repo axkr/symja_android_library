@@ -824,7 +824,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    * a non-arithmetic function - e.g. the naive termwise sum <code>Infinity-Log(Infinity+a)</code> -
    * rather than standing alone or inside a top-level sum/product. Such results must not be accepted
    * as definitive; the Gruntz fallback usually resolves them properly. Structural containers (List,
-   * Interval, ConditionalExpression) that legitimately carry infinities are exempt.
+   * Interval, ConditionalExpression) that legitimately carry infinities are exempt, and so is the
+   * <code>x-&gt;Infinity</code> of a limit which is still to be taken.
    */
   private static boolean hasNestedDirectedInfinity(IExpr result) {
     if (result.isFree(S.DirectedInfinity)) {
@@ -837,14 +838,30 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return nested;
   }
 
+  /** The time for a result which is accepted only if numeric values confirm it. */
+  private static final long UNCONFIRMED_MILLIS = 5000L;
+
+  private static boolean isFiniteLimit(IExpr value) {
+    return value.isFree(S.Limit, true) && value.isIndeterminateFree()
+        && value.isFree(S.DirectedInfinity, true);
+  }
+
+  private static boolean isHankel(IExpr e) {
+    return e.isAST(S.HankelH1, 3) || e.isAST(S.HankelH2, 3);
+  }
+
   private static boolean hasNestedDirectedInfinityImpl(IExpr result) {
-    return result.has(sub -> {
-      if (!sub.isAST() || sub.isPlus() || sub.isTimes() || sub.isDirectedInfinity() || sub.isList()
-          || sub.isInterval() || sub.isIntervalData() || sub.isAST(S.ConditionalExpression)) {
-        return false;
-      }
-      return ((IAST) sub).exists(arg -> !arg.isFree(S.DirectedInfinity));
-    }, true);
+    if (!result.isAST() || result.isAST(S.Limit)) {
+      return false;
+    }
+    final IAST ast = (IAST) result;
+    if (!ast.isPlus() && !ast.isTimes() && !ast.isDirectedInfinity() && !ast.isList()
+        && !ast.isInterval() && !ast.isIntervalData() && !ast.isAST(S.ConditionalExpression)
+        && ast.exists(arg -> !arg.isFree(S.DirectedInfinity))) {
+      return true;
+    }
+    return hasNestedDirectedInfinityImpl(ast.head())
+        || ast.exists(arg -> hasNestedDirectedInfinityImpl(arg));
   }
 
   /**
@@ -6106,6 +6123,18 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             }
           }
 
+          if ((limitExp.isInfinity() || limitExp.isNegativeInfinity())
+              && !base.isNumericFunction(true)) {
+            // a symbolic base inside or outside of the unit circle
+            final IExpr modulus = limitExp.isInfinity() ? F.Abs(base) : F.Abs(F.Power(base, F.CN1));
+            if (engine.evalTrue(F.Less(modulus, F.C1))) {
+              return F.C0;
+            }
+            if (engine.evalTrue(F.Greater(modulus, F.C1))) {
+              return F.CComplexInfinity;
+            }
+          }
+
           // Fallback for unresolved symbolic bases (e.g., a^Infinity -> ConditionalExpression)
           if (limitExp.isInfinity() || limitExp.isNegativeInfinity()) {
             IExpr evalLogBase = engine.evaluate(F.Log(base));
@@ -7937,7 +7966,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return isWellFormedLimitValue(value.first());
     }
     if (value.isList()) {
-      return ((IAST) value).forAll(Limit::isWellFormedLimitValue);
+      // the limits of the elements are still to be taken
+      return ((IAST) value).forAll(v -> v.isAST(S.Limit) || isWellFormedLimitValue(v));
     }
     if (value.isAST(S.Piecewise) && value.argSize() >= 1 && value.first().isList()) {
       for (IExpr pair : (IAST) value.first()) {
@@ -9396,7 +9426,43 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         return envelope;
       }
 
-      IExpr temp = evaluateLimit(arg1, rule, direction, engine);
+      boolean unconfirmed = false;
+      if (limitPoint.isDirectedInfinity()) {
+        final IExpr atInfinity = LimitAtInfinity.limit(arg1, rule, assumptionExpr, engine);
+        unconfirmed = atInfinity == S.$Failed;
+        if (atInfinity.isPresent() && !unconfirmed) {
+          return atInfinity;
+        }
+      }
+
+      if (arg1.has(e -> isHankel(e) && !e.isFree(limitVar), true)) {
+        final IExpr sum = engine.evalQuiet(F.Expand(F.subst(arg1, e -> isHankel(e)
+            ? F.Plus(F.BesselJ(e.first(), e.second()),
+                F.Times(e.isAST(S.HankelH1, 3) ? F.CI : F.CNI, F.BesselY(e.first(), e.second())))
+            : F.NIL)));
+        IExpr value = F.NIL;
+        if (sum.isPlus()) {
+          value = engine.evalQuiet(((IAST) sum).map(term -> ast.setAtCopy(1, term), 1));
+        }
+        if (value.isNIL() || !isFiniteLimit(value)) {
+          value = engine.evalQuiet(ast.setAtCopy(1, sum));
+        }
+        return value.isFree(S.Limit, true) && value.isIndeterminateFree() ? value : F.NIL;
+      }
+
+      IExpr temp;
+      if (unconfirmed) {
+        final IExpr function = arg1;
+        final IAST limitRule = rule;
+        final Direction limitDirection = direction;
+        temp = TimeLimits.callOrNil(engine,
+            () -> evaluateLimit(function, limitRule, limitDirection, engine), UNCONFIRMED_MILLIS);
+        if (!LimitAtInfinity.isConfirmed(arg1, rule, temp, engine)) {
+          return F.NIL;
+        }
+      } else {
+        temp = evaluateLimit(arg1, rule, direction, engine);
+      }
       if ((temp.isNIL() || temp.isIndeterminate()) && limitPoint.isFree(S.DirectedInfinity)
           && !limitPoint.isInfinity() && !limitPoint.isNegativeInfinity()
           && arg1.has(p -> p.isPower() && p.exponent().isFraction(), true)) {

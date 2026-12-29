@@ -59,11 +59,11 @@ public class ProductLogRules {
     // ProductLog(Log(x_)*a_):=-Log(x)/;0<x&&x<=E&&a<0&&-x*a==1
     ISetDelayed(ProductLog(Times(Log(x_),a_)),
       Condition(Negate(Log(x)),And(Less(C0,x),LessEqual(x,E),Less(a,C0),Equal(Times(CN1,x,a),C1)))),
-    // ProductLog(E^x_*x_):=x/;x>=-1
+    // ProductLog(E^x_*x_):=x/;Im(x)==0&&x>=-1
     ISetDelayed(ProductLog(Times(Exp(x_),x_)),
-      Condition(x,GreaterEqual(x,CN1))),
-    // ProductLog(-1,E^x_*x_):=x/;x<=-1
+      Condition(x,And(Equal(Im(x),C0),GreaterEqual(x,CN1)))),
+    // ProductLog(-1,E^x_*x_):=x/;Im(x)==0&&x<=-1
     ISetDelayed(ProductLog(CN1,Times(Exp(x_),x_)),
-      Condition(x,LessEqual(x,CN1)))
+      Condition(x,And(Equal(Im(x),C0),LessEqual(x,CN1))))
   );
 }

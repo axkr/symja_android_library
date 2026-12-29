@@ -7451,6 +7451,34 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * The numeric value of a function. A function which evaluates a formula with exact constants like
+   * <code>Pi</code> gets machine numbers for them if the engine has the machine precision. If all
+   * arguments have a precision of their own, such a value is calculated again with this precision.
+   */
+  private IExpr numericFunctionOfOwnPrecision(final IFunctionEvaluator evaluator, final IAST ast) {
+    final IExpr result = evaluator.numericFunction(ast, this);
+    if (!(result instanceof Num || result instanceof ComplexNum) || isArbitraryMode()
+        || !ast.exists(x -> hasOwnPrecision(x))
+        || ast.exists(x -> x instanceof Num || x instanceof ComplexNum)) {
+      return result;
+    }
+    long precision = 0L;
+    for (int i = 1; i < ast.size(); i++) {
+      if (hasOwnPrecision(ast.get(i))) {
+        precision = Math.max(precision, ownPrecision(ast.get(i)));
+      }
+    }
+    final long oldPrecision = getNumericPrecision();
+    setNumericPrecision(precision);
+    try {
+      final IExpr precise = evaluator.numericFunction(ast, this);
+      return precise.isNumber() ? precise : result;
+    } finally {
+      setNumericPrecision(oldPrecision);
+    }
+  }
+
+  /**
    * All arguments in <code>ast</code> must be finite inexact numbers.
    * 
    * @param symbol
@@ -7459,16 +7487,21 @@ public class EvalEngine implements Serializable {
    */
   private IExpr numericFunction(final IBuiltInSymbol symbol, final IAST ast) {
     final IFunctionEvaluator functionEvaluator = symbol.getEvaluator();
+    final int[] range = functionEvaluator.expectedArgSize(ast);
+    if (range != null && (ast.argSize() < range[0] || ast.argSize() > range[1])) {
+      // the symbolic evaluation prints the message
+      return F.NIL;
+    }
     try {
       // a numeric function without condition numbers: the precision of its arguments
       final double opaquePrecision = SignificanceArithmetic.opaquePrecision(symbol, ast);
       IExpr result;
       if (Double.isNaN(opaquePrecision)) {
-        result = functionEvaluator.numericFunction(ast, this);
+        result = numericFunctionOfOwnPrecision(functionEvaluator, ast);
       } else {
         fSignificanceSuspended++;
         try {
-          result = functionEvaluator.numericFunction(ast, this);
+          result = numericFunctionOfOwnPrecision(functionEvaluator, ast);
         } finally {
           fSignificanceSuspended--;
         }

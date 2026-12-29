@@ -3302,6 +3302,8 @@ public class SeriesFunctions {
           || f.isAST(S.BesselK, 3)) && f.first().isFraction()
           && !f.first().times(F.C2).isInteger()) {
         u = f.second();
+      } else if ((f.isAST(S.HankelH1, 3) || f.isAST(S.HankelH2, 3)) && f.first().isRational()) {
+        u = f.second();
       } else {
         return false;
       }
@@ -3325,6 +3327,8 @@ public class SeriesFunctions {
      * BesselJ(n, u) == (u/2)^n/Gamma(1+n)*Hypergeometric0F1(1+n, -u^2/4)
      * BesselY(n, u) == Cot(n*Pi)*BesselJ(n, u)-Csc(n*Pi)*BesselJ(-n, u)
      * BesselK(n, u) == Pi/2*Csc(n*Pi)*(BesselI(-n, u)-BesselI(n, u))
+     * HankelH1(n, u) == BesselJ(n, u)+I*BesselY(n, u)
+     * HankelH2(n, u) == BesselJ(n, u)-I*BesselY(n, u)
      * </pre>
      */
     private static IExpr withoutBranchPoint(IAST f, IExpr x, IExpr x0, EvalEngine engine) {
@@ -3339,6 +3343,15 @@ public class SeriesFunctions {
       }
       final IExpr n = f.arg1();
       final IExpr u = f.arg2();
+      if (f.isAST(S.HankelH1) || f.isAST(S.HankelH2)) {
+        IExpr j = F.BesselJ(n, u);
+        IExpr y = F.BesselY(n, u);
+        if (isBranchPointFunction(y, x, x0, engine)) {
+          j = withoutBranchPoint((IAST) j, x, x0, engine);
+          y = withoutBranchPoint((IAST) y, x, x0, engine);
+        }
+        return F.Plus(j, F.Times(f.isAST(S.HankelH1) ? F.CI : F.CNI, y));
+      }
       final IExpr angle = F.Times(n, S.Pi);
       if (f.isAST(S.BesselY)) {
         return F.Subtract(F.Times(F.Cot(angle), besselPowerSeries(n, u, F.CN1D4)),

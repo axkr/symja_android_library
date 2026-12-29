@@ -1397,19 +1397,17 @@ public class SolveTest extends ExprEvaluatorTestCase {
 
     // x == 0 is below the bound, the periodic families keep it as their condition
     check("Solve({Cos(x)*x==0, x > 10}, x)", //
-        "{{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)>(10+Pi/2)/(2*Pi))},{x->ConditionalExpression(Pi/\n" + //
-        "2+2*Pi*C(1),C(1)∈Integers&&C(1)>(10-Pi/2)/(2*Pi))}}");
-    // TODO NSolve takes one principal value per periodic family, so the solutions above 10 are
-    // missing: 10.9956, 14.1372, ... (it used to ignore the bound and give 0.0 and 1.5708)
+        "{{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)>=2)},{x->ConditionalExpression(Pi/\n" + //
+        "2+2*Pi*C(1),C(1)∈Integers&&C(1)>=2)}}");
+    // infinitely many solutions: 10.9956, 14.1372, ...
     check("NSolve({Cos(x)*x==0, x > 10}, x)", //
-        "{}");
+        "NSolve({x*Cos(x)==0,x>10},x)");
 
     check("Solve({Cos(x)*x==0, x==0}, x)", //
         "{{x->0}}");
     check("Solve({Cos(x)*x==0, x < 10}, x)", //
-        "{{x->0},{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)<(10+Pi/2)/(\n" + //
-        "2*Pi))},{x->ConditionalExpression(Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)<(10-Pi/2)/(\n" + //
-        "2*Pi))}}");
+        "{{x->0},{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)<=1)},{x->ConditionalExpression(Pi/\n" //
+            + "2+2*Pi*C(1),C(1)∈Integers&&C(1)<=1)}}");
 
     // check("Solve((x^4 - 1)*(x^4 - 4) == 0, x, )", "");
     check("Solve(x == x, x)", //
@@ -3501,8 +3499,8 @@ public class SolveTest extends ExprEvaluatorTestCase {
     // Solve: Inverse functions are being used. Values may be lost for multivalued inverses.
     // a periodic family above a bound keeps the bound as its condition
     check("Solve(Cos(x)==0&&x>0,x)", //
-        "{{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)>1/4)},{x->ConditionalExpression(Pi/\n" + //
-        "2+2*Pi*C(1),C(1)∈Integers&&C(1)>-1/4)}}");
+        "{{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)>=1)},{x->ConditionalExpression(Pi/\n" + //
+        "2+2*Pi*C(1),C(1)∈Integers&&C(1)>=0)}}");
 
     check("Solve(Cos(x)==0&&(x>=2&&x<9||x>=10&&x<20),x)", //
         "{{x->3/2*Pi},{x->5/2*Pi},{x->7/2*Pi},{x->9/2*Pi},{x->11/2*Pi}}");

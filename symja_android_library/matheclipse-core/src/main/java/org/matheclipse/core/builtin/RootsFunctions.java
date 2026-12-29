@@ -1709,6 +1709,12 @@ public class RootsFunctions {
   }
 
   /**
+   * Above this degree a polynomial isn't factored if its roots are calculated numerically, only
+   * its multiple roots are separated.
+   */
+  private static final int MAX_NUMERIC_FACTOR_DEGREE = 48;
+
+  /**
    * <code>3*x^4-3*E</code> for <code>3*E-3*x^4</code> and <code>Pi*x^4-3</code> for
    * <code>3-Pi*x^4</code>, whose roots would be written with roots of the negative numbers
    * <code>-E</code> and <code>-3</code>.
@@ -1778,7 +1784,9 @@ public class RootsFunctions {
       }
       // }
       IASTAppendable newResult = F.ListAlloc(8);
-      IAST factorRational = AlgebraUtil.factorRational(polyRat, jas, S.List);
+      final boolean squareFree = !allowRootObjects && polyRat.numberOfVariables() == 1
+          && polyRat.degree() > MAX_NUMERIC_FACTOR_DEGREE;
+      IAST factorRational = AlgebraUtil.factorRational(polyRat, jas, S.List, squareFree);
       if (factorRational.isNIL()) {
         factorRational = F.Times(expr);
       }
@@ -1804,7 +1812,7 @@ public class RootsFunctions {
             }
             return F.NIL;
           }
-          IAST factorComplex = AlgebraUtil.factorRational(polyRat, jas, S.List);
+          IAST factorComplex = AlgebraUtil.factorRational(polyRat, jas, S.List, squareFree);
           if (factorComplex.isNIL()) {
             factorComplex = F.Times(expr);
           }
@@ -1819,6 +1827,10 @@ public class RootsFunctions {
                   : F.NIL;
               if (rootObjects.isPresent()) {
                 newResult.appendArgs(rootObjects);
+              } else if (allowRootObjects && !numericSolutions && isExactOfHighDegree(temp,
+                  variables.arg1(), engine)) {
+                // machine numbers are no answer for an exact equation
+                return F.NIL;
               } else {
                 IAST resultList = findRoots(temp, variables);
                 if (resultList.isNIL() || (resultList.argSize() == 0
@@ -2185,7 +2197,16 @@ public class RootsFunctions {
    */
   private static org.hipparchus.complex.Complex[] multipleRootsMerged(double[] coefficients,
       boolean withEigenvalues) {
-    org.hipparchus.complex.Complex[] roots = allComplexRootsLaguerre(coefficients);
+    org.hipparchus.complex.Complex[] roots = null;
+    if (coefficients.length > SIMULTANEOUS_DEGREE) {
+      roots = simultaneousRoots(coefficients);
+      if (roots != null) {
+        symmetricConjugates(roots);
+      }
+    }
+    if (roots == null) {
+      roots = allComplexRootsLaguerre(coefficients);
+    }
     if (roots == null && withEigenvalues
         && coefficients.length <= Config.MAX_POLYNOMIAL_DEGREE_LAGUERRE_SOLVER
         && isFinite(coefficients)) {
@@ -2203,11 +2224,192 @@ public class RootsFunctions {
     return roots;
   }
 
+  private static boolean isExactOfHighDegree(IExpr polynomial, IExpr variable, EvalEngine engine) {
+    return polynomial.isFree(IExpr::isInexactNumber, true)
+        && engine.evaluate(F.Exponent(polynomial, variable)).toIntDefault() >= SIMULTANEOUS_DEGREE;
+  }
+
+  /**
+   * From this degree on the roots are iterated simultaneously: the deflation of Laguerre's method
+   * takes the errors of the roots which are found into the remaining polynomial.
+   */
+  private static final int SIMULTANEOUS_DEGREE = 48;
+
+  private static final int MAX_SIMULTANEOUS_STEPS = 500;
+
+  /**
+   * All roots with the <a href="https://en.wikipedia.org/wiki/Aberth_method">Aberth method</a>. The
+   * moduli of the start values are the slopes of the upper convex hull of the points
+   * <code>(k, Log(Abs(coefficients(k))))</code>.
+   *
+   * @param coefficients finite coefficients, the constant one first
+   * @return <code>null</code> if a root doesn't converge
+   */
+  private static org.hipparchus.complex.Complex[] simultaneousRoots(double[] coefficients) {
+    final int n = coefficients.length - 1;
+    if (n < 1 || coefficients[0] == 0.0 || coefficients[n] == 0.0 || !isFinite(coefficients)) {
+      return null;
+    }
+    final double[] re = new double[n];
+    final double[] im = new double[n];
+    // the vertices of the upper convex hull
+    final int[] hull = new int[n + 1];
+    int size = 0;
+    for (int k = 0; k <= n; k++) {
+      if (coefficients[k] == 0.0) {
+        continue;
+      }
+      while (size >= 2 && logSlope(coefficients, hull[size - 2], k) >= logSlope(coefficients,
+          hull[size - 2], hull[size - 1])) {
+        size--;
+      }
+      hull[size++] = k;
+    }
+    for (int i = 1, root = 0; i < size; i++) {
+      final int count = hull[i] - hull[i - 1];
+      final double radius = Math.exp(-logSlope(coefficients, hull[i - 1], hull[i]));
+      if (!(radius > 1.0e-290 && radius < 1.0e290)) {
+        return null;
+      }
+      for (int j = 0; j < count; j++, root++) {
+        // the angles aren't symmetric to the real axis
+        final double angle = 2.0 * Math.PI * j / count + 0.7 + i;
+        re[root] = radius * Math.cos(angle);
+        im[root] = radius * Math.sin(angle);
+      }
+    }
+    final boolean[] converged = new boolean[n];
+    final double[] ratio = new double[3];
+    final EvalEngine engine = EvalEngine.get();
+    int open = n;
+    for (int step = 0; step < MAX_SIMULTANEOUS_STEPS && open > 0; step++) {
+      engine.checkTimeLimit();
+      for (int i = 0; i < n; i++) {
+        if (converged[i]) {
+          continue;
+        }
+        newtonQuotient(coefficients, re[i], im[i], ratio);
+        if (ratio[2] != 0.0) {
+          // the value is of the size of its rounding error
+          converged[i] = true;
+          open--;
+        }
+        if (!Double.isFinite(ratio[0]) || !Double.isFinite(ratio[1])) {
+          if (!converged[i]) {
+            // a zero of the derivative
+            re[i] *= 1.01;
+            im[i] *= 0.99;
+          }
+          continue;
+        }
+        double sumRe = 0.0;
+        double sumIm = 0.0;
+        for (int j = 0; j < n; j++) {
+          final double dRe = re[i] - re[j];
+          final double dIm = im[i] - im[j];
+          final double norm = dRe * dRe + dIm * dIm;
+          if (j != i && norm > 0.0) {
+            sumRe += dRe / norm;
+            sumIm -= dIm / norm;
+          }
+        }
+        // quotient/(1-quotient*sum)
+        final double qRe = 1.0 - (ratio[0] * sumRe - ratio[1] * sumIm);
+        final double qIm = -(ratio[0] * sumIm + ratio[1] * sumRe);
+        final double norm = qRe * qRe + qIm * qIm;
+        final double stepRe = (ratio[0] * qRe + ratio[1] * qIm) / norm;
+        final double stepIm = (ratio[1] * qRe - ratio[0] * qIm) / norm;
+        final double modulus = Math.hypot(re[i], im[i]);
+        final double length = Math.hypot(stepRe, stepIm);
+        if (!Double.isFinite(length) || (converged[i] && length > 1.0e-6 * modulus)) {
+          continue;
+        }
+        re[i] -= stepRe;
+        im[i] -= stepIm;
+        if (!converged[i] && length <= 1.0e-15 * modulus) {
+          converged[i] = true;
+          open--;
+        }
+      }
+    }
+    if (open > 0) {
+      return null;
+    }
+    final org.hipparchus.complex.Complex[] roots = new org.hipparchus.complex.Complex[n];
+    for (int i = 0; i < n; i++) {
+      roots[i] = new org.hipparchus.complex.Complex(re[i], im[i]);
+    }
+    return roots;
+  }
+
+  private static double logSlope(double[] coefficients, int k, int m) {
+    return (Math.log(Math.abs(coefficients[m])) - Math.log(Math.abs(coefficients[k]))) / (m - k);
+  }
+
+  /**
+   * The quotient of the polynomial and its derivative at <code>x+I*y</code>. Outside the unit
+   * circle the reversed polynomial at <code>1/(x+I*y)</code> is evaluated, so that no power
+   * overflows.
+   *
+   * @param result the real and the imaginary part, and <code>1.0</code> if the value of the
+   *        polynomial is of the size of its rounding error
+   */
+  private static void newtonQuotient(double[] coefficients, double x, double y, double[] result) {
+    final int n = coefficients.length - 1;
+    final double square = x * x + y * y;
+    final boolean reversed = square > 1.0;
+    final double modulus = Math.hypot(x, y);
+    final double u = reversed ? x / modulus / modulus : x;
+    final double v = reversed ? -y / modulus / modulus : y;
+    final double r = reversed ? 1.0 / modulus : modulus;
+    double pRe = 0.0;
+    double pIm = 0.0;
+    double dRe = 0.0;
+    double dIm = 0.0;
+    double bound = 0.0;
+    double error = 0.0;
+    for (int k = 0; k <= n; k++) {
+      final double c = reversed ? coefficients[k] : coefficients[n - k];
+      double t = dRe * u - dIm * v + pRe;
+      dIm = dRe * v + dIm * u + pIm;
+      dRe = t;
+      t = pRe * u - pIm * v + c;
+      pIm = pRe * v + pIm * u;
+      pRe = t;
+      bound = bound * r + Math.abs(c);
+      // the error of a power grows with its exponent
+      error = error * r + bound;
+    }
+    result[2] = Math.hypot(pRe, pIm) <= 4.0e-16 * error ? 1.0 : 0.0;
+    if (pRe == 0.0 && pIm == 0.0) {
+      result[0] = 0.0;
+      result[1] = 0.0;
+      return;
+    }
+    // the logarithmic derivative d/p
+    final double norm = pRe * pRe + pIm * pIm;
+    double lRe = (dRe * pRe + dIm * pIm) / norm;
+    double lIm = (dIm * pRe - dRe * pIm) / norm;
+    if (reversed) {
+      // (n-w*l)*w with w=1/(x+I*y)
+      final double tRe = n - (u * lRe - v * lIm);
+      final double tIm = -(u * lIm + v * lRe);
+      lRe = tRe * u - tIm * v;
+      lIm = tRe * v + tIm * u;
+    }
+    final double lNorm = lRe * lRe + lIm * lIm;
+    result[0] = lRe / lNorm;
+    result[1] = -lIm / lNorm;
+  }
+
   /**
    * The relative distance within which roots are first gathered into a candidate cluster of a
    * multiple root; a cluster which isn't one is split again with a tenth of the distance.
    */
   private static final double CLUSTER_DISTANCE = 0.05;
+
+  /** How many rounding errors the value of the polynomial at a multiple root may have. */
+  private static final double MERGED_VALUE_FACTOR = 1.0e4;
 
   /** The smallest relative distance a candidate cluster is split with. */
   private static final double MIN_CLUSTER_DISTANCE = 1.0e-7;
@@ -2376,6 +2578,12 @@ public class RootsFunctions {
     }
     if (!(z.subtract(centroid).norm() <= 2.0 * radius + Math.ulp(modulus))) {
       z = centroid;
+    }
+    if (!(hornerWithDerivative(coefficients, z)[0].norm() <= MERGED_VALUE_FACTOR * degree
+        * Math.ulp(1.0) * size)) {
+      // the m-th root of the rounding error is no bound for a large m: the roots of x^200-3*x+1 on
+      // a circle around 0 are no 199-fold root
+      return false;
     }
     for (int i : cluster) {
       roots[i] = z;
