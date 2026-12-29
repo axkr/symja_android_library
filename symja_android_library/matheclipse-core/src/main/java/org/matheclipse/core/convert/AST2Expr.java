@@ -370,7 +370,7 @@ public class AST2Expr {
       "FindMaximumFlow", "FindMaxValue", "FindMinimumCut", "FindMinValue",
       "FindMoleculeSubstructure", "FindPath", "FindPeaks", "FindPlanarColoring", "FindPostmanTour",
       "FindRepeat", "FindSolarEclipse", "FindSystemModelEquilibrium", "FindThreshold",
-      "FindTransientRepeat", "FindVertexCut", "FinishDynamic", "FiniteGroupCount",
+      "FindTransientRepeat", "FindVertexCut", "Fine", "FinishDynamic", "FiniteGroupCount",
       "FiniteAbelianGroupCount", "File", "FileFormat", "FileHash", "FileNameDrop", "FileNameJoin",
       "FileNames", "FileNameTake", "FilePrint", "FilterRules", "FindClusters", "FindCycle",
       "FindEdgeColoring", "FindEdgeCover", "FindEulerianCycle", "FindFit", "FindFormula",

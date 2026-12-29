@@ -12582,6 +12582,15 @@ public class S {
       S.initFinalSymbol("FindVertexCut", ID.FindVertexCut);
 
   /**
+   * Fine(x) - TODO describe `Fine`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/Fine.md">Fine
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol Fine = S.initFinalSymbol("Fine", ID.Fine);
+
+  /**
    * FinishDynamic(x) - TODO describe `FinishDynamic`.
    * 
    * @see <a href=
