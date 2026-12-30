@@ -17,6 +17,8 @@ import java.util.function.Predicate;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
+import org.hipparchus.linear.Array2DRowRealMatrix;
+import org.hipparchus.linear.SingularValueDecomposition;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.JASConvert;
@@ -1711,8 +1713,139 @@ public class AlgebraUtil {
    */
   private static GenPolynomial<IExpr> remainderSequenceGCD(GenPolynomial<IExpr> p1,
       GenPolynomial<IExpr> p2, GreatestCommonDivisor<IExpr> gcdEngine) {
+    final int variables = countVariables(p1, p2);
+    if (variables == 1) {
+      return univariateGCD(p1, p2);
+    }
+    if (variables > 1 && isCoprimeAtPoint(p1, p2)) {
+      return p1.ring.getONE();
+    }
     return isExtreme(p1) || isExtreme(p2) ? gcdEngine.gcd(p1.monic(), p2.monic())
         : gcdEngine.gcd(p1, p2);
+  }
+
+  private static int countVariables(GenPolynomial<IExpr> p1, GenPolynomial<IExpr> p2) {
+    final boolean[] used1 = usedVariables(p1);
+    final boolean[] used2 = usedVariables(p2);
+    int count = 0;
+    for (int i = 0; i < used1.length; i++) {
+      count += used1[i] || used2[i] ? 1 : 0;
+    }
+    return count;
+  }
+
+  /**
+   * The greatest common divisor of two polynomials in the same single variable. Each division removes
+   * the leading term, whose inexact coefficient wouldn't cancel in a remainder sequence, so that the
+   * degree becomes smaller in each step.
+   */
+  private static GenPolynomial<IExpr> univariateGCD(GenPolynomial<IExpr> p1,
+      GenPolynomial<IExpr> p2) {
+    final boolean isSmaller =
+        p1.leadingExpVector().totalDeg() < p2.leadingExpVector().totalDeg();
+    GenPolynomial<IExpr> a = (isSmaller ? p2 : p1).monic();
+    GenPolynomial<IExpr> b = (isSmaller ? p1 : p2).monic();
+    while (!b.isConstant()) {
+      final GenPolynomial<IExpr> rest =
+          inexactRemainder(a, b, new GenPolynomial<IExpr>(p1.ring));
+      if (rest == null) {
+        break;
+      }
+      if (rest.isZERO()) {
+        // the rounding errors of all divisions may have become too large
+        return inexactQuotient(p1, b) != null && inexactQuotient(p2, b) != null ? b
+            : p1.ring.getONE();
+      }
+      a = b;
+      b = rest.monic();
+    }
+    return p1.ring.getONE();
+  }
+
+  /** The largest sum of the degrees for which the matrix of a resultant is decomposed. */
+  private static final int MAX_RESULTANT_SIZE = 60;
+
+  /** The smallest singular value of a regular matrix, in relation to the largest one. */
+  private static final double MIN_SINGULAR_VALUE = 1.0e-9;
+
+  /**
+   * Whether two polynomials in several variables have no common divisor, because they have none in
+   * any variable if the other ones have some numeric values. The terms of their remainder sequence
+   * would grow without end, as inexact coefficients seldom cancel.
+   *
+   * @return <code>false</code> if they may have a common divisor
+   */
+  private static boolean isCoprimeAtPoint(GenPolynomial<IExpr> p1, GenPolynomial<IExpr> p2) {
+    final boolean[] used1 = usedVariables(p1);
+    final boolean[] used2 = usedVariables(p2);
+    for (int i = 0; i < used1.length; i++) {
+      if (used1[i] && used2[i]) {
+        final double[] a = atPoint(p1, i);
+        final double[] b = atPoint(p2, i);
+        if (a == null || b == null || !isCoprime(a, b)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The coefficients of a polynomial in one variable, where the other ones have numeric values.
+   *
+   * @return <code>null</code> if they aren't real numbers of a normal size, or the degree is smaller
+   *         there
+   */
+  private static double[] atPoint(GenPolynomial<IExpr> p, int variable) {
+    final int degree = (int) Math.min(MAX_RESULTANT_SIZE,
+        p.getMap().keySet().stream().mapToLong(e -> e.getVal(variable)).max().orElse(0L));
+    final double[] coefficients = new double[degree + 1];
+    for (Map.Entry<ExpVector, IExpr> term : p.getMap().entrySet()) {
+      final ExpVector exponents = term.getKey();
+      double value = term.getValue().isReal() ? term.getValue().evalfNaN() : Double.NaN;
+      for (int i = 0; i < p.ring.nvar; i++) {
+        if (i != variable && exponents.getVal(i) > 0L) {
+          // numbers near 1 without a relation between them
+          value *= Math.pow(0.75 + Math.sqrt(0.37 * (i + 1)) % 0.5, exponents.getVal(i));
+        }
+      }
+      if (exponents.getVal(variable) > degree) {
+        return null;
+      }
+      coefficients[(int) exponents.getVal(variable)] += value;
+    }
+    double size = 0.0;
+    for (double coefficient : coefficients) {
+      size = Math.max(size, Math.abs(coefficient));
+      if (Double.isNaN(coefficient)) {
+        return null;
+      }
+    }
+    if (!(size > Double.MIN_NORMAL && size < Double.MAX_VALUE)
+        || Math.abs(coefficients[degree]) < MIN_SINGULAR_VALUE * size) {
+      return null;
+    }
+    for (int i = 0; i <= degree; i++) {
+      coefficients[i] /= size;
+    }
+    return coefficients;
+  }
+
+  /** Whether the matrix of the resultant of two polynomials in one variable is clearly regular. */
+  private static boolean isCoprime(double[] a, double[] b) {
+    final int n = a.length - 1;
+    final int m = b.length - 1;
+    if (n + m > MAX_RESULTANT_SIZE) {
+      return false;
+    }
+    final double[][] matrix = new double[n + m][n + m];
+    for (int row = 0; row < n + m; row++) {
+      final double[] polynomial = row < m ? a : b;
+      final int shift = row < m ? row : row - m;
+      System.arraycopy(polynomial, 0, matrix[row], shift, polynomial.length);
+    }
+    return new SingularValueDecomposition(new Array2DRowRealMatrix(matrix, false))
+        .getInverseConditionNumber() > MIN_SINGULAR_VALUE;
   }
 
   private static boolean isExtreme(GenPolynomial<IExpr> p) {
@@ -1734,6 +1867,20 @@ public class AlgebraUtil {
    */
   private static GenPolynomial<IExpr> inexactQuotient(GenPolynomial<IExpr> p,
       GenPolynomial<IExpr> divisor) {
+    final GenPolynomial<IExpr> quotient = new GenPolynomial<IExpr>(p.ring);
+    final GenPolynomial<IExpr> remainder = inexactRemainder(p, divisor, quotient);
+    return remainder != null && remainder.isZERO() ? quotient : null;
+  }
+
+  /**
+   * Divide polynomials with inexact coefficients up to the first leading term which is no multiple of
+   * the one of the divisor.
+   *
+   * @param quotient gets the terms of the quotient
+   * @return the rest of <code>p</code>, <code>null</code> if a number is out of range
+   */
+  private static GenPolynomial<IExpr> inexactRemainder(GenPolynomial<IExpr> p,
+      GenPolynomial<IExpr> divisor, GenPolynomial<IExpr> quotient) {
     final ExpVector leading = divisor.leadingExpVector();
     final IExpr leadingCoefficient = divisor.leadingBaseCoefficient();
     final double epsilon = Math.max(roundingError(p), roundingError(divisor));
@@ -1743,13 +1890,12 @@ public class AlgebraUtil {
     // the decimal logarithm of the largest number which was added to a coefficient
     final Map<ExpVector, Double> sizes = new HashMap<ExpVector, Double>();
     p.getMap().forEach((e, c) -> sizes.put(e, magnitude(c)));
-    final GenPolynomial<IExpr> quotient = new GenPolynomial<IExpr>(p.ring);
     final EvalEngine engine = EvalEngine.get();
     while (!remainder.isEmpty()) {
       engine.checkTimeLimit();
       final Map.Entry<ExpVector, IExpr> term = remainder.firstEntry();
       if (!term.getKey().multipleOf(leading)) {
-        return null;
+        break;
       }
       final ExpVector exponents = term.getKey().subtract(leading);
       final IExpr factor = term.getValue().divide(leadingCoefficient);
@@ -1776,7 +1922,9 @@ public class AlgebraUtil {
         }
       }
     }
-    return quotient;
+    final GenPolynomial<IExpr> rest = new GenPolynomial<IExpr>(p.ring);
+    remainder.forEach(rest::doPutToMap);
+    return rest;
   }
 
   /**

@@ -62,8 +62,12 @@ The classes in `org.matheclipse.model`:
   there is an equation that their sum is zero. Each element of an array is a variable of its own, and loops are
   written out.
 - `ModelicaArrays`: the operators and functions for arrays, which are lists of expressions.
+- `ModelicaComplex`: the operators for complex numbers, which are pairs of expressions.
 - `Procedure`: executes the statements of a function or an algorithm with expressions as values, so a call is
   replaced by the expressions of the results.
+- `ConnectionGraph`: the spanning tree of the connectors with more variables than equations need, such as the
+  reference angle of an AC circuit, for `Connections.root` and similar functions.
+- `RandomNumbers`: the generators of `Modelica.Math.Random` with the same numbers as in the library.
 - `TableSignal`: the interpolated signal of a table component.
 - `Simulation`: finds the values of the parameters, uses the equations which define a variable, finds linear
   constraints between states and the initial values, and runs `NDSolve` with a `WhenEvent` for each branch of a `when` equation.
@@ -101,7 +105,7 @@ use the constants of the packages around it, or of another package by its name. 
 of a package is a model of its own; if one is changed, only its definition is written again in the source code of
 the package.
 
-Source code with `external` functions, `stream` connectors or `operator` records is
+Source code with `external` functions or `stream` connectors is
 loaded and written unchanged, but its contents aren't available as properties, and it can't be simulated. The
 models of a package with such an element are still read. A model can't get another name if a class that uses it
 has such an element.
@@ -131,13 +135,14 @@ Models of Symja, and `.mo` files which are read completely. The components are l
 
 They have no heat ports, supports and kinds of initialization (`initType`); the ones of the imported library do.
 
-177 of the 295 examples of the version 4.2 in `Blocks`, `StateGraph`, `Thermal`, `Mechanics.Rotational`,
+208 of the 295 examples of the version 4.2 in `Blocks`, `StateGraph`, `Thermal`, `Mechanics.Rotational`,
 `Mechanics.Translational`, `Magnetic.FluxTubes` and `Electrical` can be simulated within 12 seconds each, with ideal diodes and
-thyristors, friction which sticks, `delay` and expandable connectors. Of 113 which were compared with OpenModelica
-99 have the same results. Not possible are:
+thyristors, friction which sticks, `delay` and expandable connectors. Of 210 which were compared with
+OpenModelica 188 have the same results. Not possible are:
 
-- `Complex` numbers, `stream` connectors, `Connections.root` and similar functions, media and fluids
-- random numbers, strings as variables, `external` functions other than the ones for tables
+- `stream` connectors, media and fluids, the operators of an `operator record` other than `Complex`
+- strings as variables, functions as arguments, `impureRandom`, `external` functions other than the ones for
+  tables and random numbers
 
 Things to know:
 
@@ -158,22 +163,25 @@ Things to know:
   values of the parameters of `SystemModelParametricSimulate` and `SystemModelSimulateSensitivity`, so these
   can't be such parameters. A branch whose condition only contains parameters may use elements of an array
   which don't exist if the condition is false; the equations are then made for its value, too.
-- A function is replaced by the expression of its result. The number of the steps of a `while` loop and the
-  depth of a recursion may not depend on variables, and neither may a `return` or `break`.
-  A function which searches the largest of many variables with an `if` in a loop gets too long an expression;
-  `max(v)` has no such limit.
+- A function is replaced by the expression of its result. If this expression gets too long, or the number of the
+  steps of a `while` loop depends on variables, the function is computed for the numbers at each time. It then
+  has no derivative, and its results have to be single numbers. The depth of a recursion may not depend on
+  variables.
 - `assert` is checked if its condition is known before the simulation. Otherwise, and in a branch whose own
   condition isn't known, it is ignored.
 - An Integer or Boolean variable which an algorithm sets only under a condition keeps its last value. The values
-  which it gets there have to be constants. The statements can use the last value.
+  which it gets there have to be constants, or the algorithm only uses and sets Integer and Boolean variables: its
+  statements are then executed whenever one of these variables changes. The statements can use the last value.
 - `edge` and `change` may be conditions of a `when` equation, also in a list or with `or` between them, but not
-  with other conditions, and they aren't possible in the equations outside of events. A discrete variable whose
+  with other conditions. An equation `b = edge(u)` gives other events their time, while `b` itself is always
+  false in the result of a simulation. A discrete variable whose
   equation contains its own last value `pre(x)`, also by way of other variables, keeps its value until the equation
   gives another one. Such a variable is checked just behind the other events at the same time.
 - A subscript which changes during the simulation, `v[i]`, is a `Piecewise` expression with a branch for each element.
 - Values at the start which `initial equation` or `fixed = false` parameters need are searched near the start
   values. If the equations have several solutions, this may be another one than in other tools.
-  A jump of an Integer which isn't set by an event isn't seen by `change` if it is a multiple of 65536.
+  The values of a parameter with `fixed = false` for which there is an initial equation `p = ...` with other
+  parameters and the start time are calculated directly.
 - The branches of an `if` equation whose condition changes may contain loops and other `if` equations, but no
   `connect`.
 - The values of a whole array of parameters are given as a list, `"p" -> {3, 4}`. A list of such lists gives a

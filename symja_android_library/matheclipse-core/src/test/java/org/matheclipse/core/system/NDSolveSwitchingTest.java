@@ -504,4 +504,28 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
         + "{f[[1]](\"Domain\"),f[[1]](0),f[[2]](0),f[[3]](0)}", //
         "{{{0.0,0.0}},0.0,2.78418,1.0}");
   }
+
+  /** An action sees the values of integer functions after the jump which triggers it. */
+  @Test
+  public void testIntegerFunctionInAction() {
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,n(0)==5,WhenEvent(Mod(Floor(t),2)>1/2,"
+        + "n(t)->Floor(t)),WhenEvent(Mod(Floor(t),2)<1/2,n(t)->Floor(t))},"
+        + "{n(1/2),n(3/2),n(5/2),n(7/2)},{t,0,4},DiscreteVariables->{n})", //
+        "{5,1,2,3}");
+    checkValue("NDSolveValue({x'(t)==2,x(0)==0,n(0)==0,WhenEvent(Ceiling(x(t))>3/2,"
+        + "n(t)->Ceiling(x(t))+10*Round(x(t)))},{n(1/4),n(1)},{t,0,3},DiscreteVariables->{n})", //
+        "{0,12}");
+  }
+
+  /** An integer function which isn't a part of the condition has its value at the event. */
+  @Test
+  public void testOtherIntegerFunctionInAction() {
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,y'(t)==-1,y(0)==3,n(0)==0,"
+        + "WhenEvent(x(t)>1,n(t)->Floor(y(t)))},{n(1/2),n(2)},{t,0,3},DiscreteVariables->{n})", //
+        "{0,2}");
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>1,n(t)->Floor(2*t)+10*Ceiling(3*t)+100*IntegerPart(-t))},"
+        + "{n(1/2),n(2)},{t,0,3},DiscreteVariables->{n})", //
+        "{0,-68}");
+  }
 }

@@ -47,7 +47,8 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     load("model Few Real v[4] = {sin(i*time) for i in 1:4}; Real m = largest(v); end Few;");
     checkValues("Few", "m", "1", "Sin(2)");
     load("model Many Real v[40] = {sin(i*time) for i in 1:40}; Real m = largest(v); end Many;");
-    checkError("the expression of m gets too long", "Many");
+    // the function is computed for the numbers
+    checkValues("Many", "m", "1", "Max(Table(Sin(i), {i, 40}))");
   }
 
   @Test
@@ -495,5 +496,81 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     load("model Whole Real x[2](start = {3, 4}, each fixed = true); equation der(x) = -x; "
         + "end Whole;");
     check("SystemModel(\"Whole\")[\"SystemEquations\"]", "{x'(t)==-x(t)}");
+  }
+
+  /** <code>stop</code> is true at one instant only, and all the equations have to see it. */
+  @Test
+  public void testValuesBeforeCommonEvent() {
+    load("""
+        model Suspend
+          Boolean on(start = true, fixed = true); Boolean busy(start = false, fixed = true);
+          Boolean part(start = true, fixed = true); Boolean old(start = false, fixed = true);
+          Boolean stop; Boolean resume; discrete Real since(start = 0, fixed = true);
+        equation
+          stop = pre(on) and not pre(busy) and time >= pre(since) + 1;
+          resume = pre(busy) and not pre(on) and time >= pre(since) + 1/2;
+          on = resume or pre(on) and not stop;
+          busy = stop or pre(busy) and not resume;
+          part = if resume then old else pre(part) and not stop;
+          when stop then old = pre(part); end when;
+          when {stop, resume} then since = time; end when;
+        end Suspend;
+        """);
+    checkValues("Suspend", "on,busy,part,old", "3/4", "1, 0, 1, 0");
+    checkValues("Suspend", "on,busy,part,old", "5/4", "0, 1, 0, 1");
+    checkValues("Suspend", "on,busy,part,old,since", "7/4", "1, 0, 1, 1, 3/2");
+    checkValues("Suspend", "on,busy,part,old", "11/4", "0, 1, 0, 1");
+  }
+
+  /** The connection goes to the element around the model, not to its own one. */
+  @Test
+  public void testConnectionToOuterComponent() {
+    load("""
+        package Levels
+          connector Port
+            Real v; flow Real i;
+          end Port;
+          model Sum
+            Port port; Real total = -port.i;
+          equation
+            port.v = 0;
+          end Sum;
+          model Source
+            parameter Real i = 1; Port port;
+          equation
+            port.i = i;
+          end Source;
+          model Leaf
+            parameter Real i = 1; outer Sum root; Source source(i = i);
+          equation
+            connect(source.port, root.port);
+          end Leaf;
+          model Branch
+            inner outer Sum root; Leaf a(i = 2); Leaf b(i = 3); Source source(i = 10);
+          equation
+            connect(source.port, root.port);
+          end Branch;
+          model Tree
+            inner Sum root; Leaf c(i = 100); Branch branch;
+          end Tree;
+        end Levels;
+        """);
+    checkValues("Levels.Tree", "root.total,branch.root.total", "1/2", "110, 5");
+  }
+
+  /** The name begins with the model, without its package. */
+  @Test
+  public void testInstanceName() {
+    load("""
+        package Names
+          block Part
+            output Boolean y = getInstanceName() == "Whole.part";
+          end Part;
+          model Whole
+            Part part; Part other;
+          end Whole;
+        end Names;
+        """);
+    checkValues("Names.Whole", "part.y,other.y", "1/2", "1, 0");
   }
 }

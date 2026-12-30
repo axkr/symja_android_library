@@ -1759,13 +1759,14 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    * <code>WhenEvent(cond, action, "Alternative" -> {group, rank})</code>, or an event
    * <code>"Alternative" -> {group, rank, 1}</code> which other events at the same time precede. A
    * fourth element <code>{s -> x(t), ...}</code> lists the symbols for values before the events, and
-   * a fifth one the states which get their new values after all events at the same time.
+   * a fifth one the states which get their new values after all events at the same time. The sixth and
+   * the seventh one are the condition with such symbols, and their list.
    */
   private static boolean isWhenEvent(IExpr expr) {
     return expr.isAST(S.WhenEvent, 3) || (expr.isAST(S.WhenEvent, 4)
         && ((IAST) expr).arg3().isRuleAST() && ((IAST) expr).arg3().first().isString("Alternative")
         && ((IAST) expr).arg3().second().isList() && ((IAST) expr).arg3().second().argSize() >= 2
-        && ((IAST) expr).arg3().second().argSize() <= 5);
+        && ((IAST) expr).arg3().second().argSize() <= 7);
   }
 
   private static boolean isInequality(IExpr expr) {
@@ -6985,6 +6986,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     /** The states which get their new values after all events at the same time, or {@link F#NIL}. */
     private IExpr fResets = F.NIL;
 
+    /** The condition with symbols for values before the events, or {@link F#NIL}. */
+    private IExpr fMarkedCondition = F.NIL;
+
+    /** The rules for these symbols. */
+    private IExpr fMarks = F.NIL;
+
     private WhenEventDetector(FirstOrderSystem system, EvalEngine engine, IExpr condition,
         IExpr function, boolean becomesTrue, boolean isEquation, Occurrence last, IExpr guard,
         IExpr action, boolean forward, MethodSettings settings) {
@@ -7209,7 +7216,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      * <code>{group, rank, late, {s -> x(t), ...}}</code> each symbol <code>s</code> stands for the
      * value of <code>x(t)</code> before all the events at this time. A fifth element lists the
      * states which get their new values after these events: an event which such a new value sets off
-     * comes later, and has this value before it.
+     * comes later, and has this value before it. A late event has the condition <code>cond</code>
+     * of <code>{group, rank, 1, ..., ..., cond, {s -> x(t), ...}}</code> if others happen at the same
+     * time, where a symbol <code>s</code> stands for the value of <code>x(t)</code> before them.
      */
     private void setAlternative(IAST whenEvent) {
       if (whenEvent.argSize() == 3) {
@@ -7222,6 +7231,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
                 || !fCondition.isFree(S.Derivative, true));
         fBefore = alternative.argSize() > 3 ? alternative.arg4() : F.NIL;
         fResets = alternative.argSize() > 4 ? alternative.get(5) : F.NIL;
+        if (alternative.argSize() == 7) {
+          fMarkedCondition = alternative.get(6);
+          fMarks = alternative.get(7);
+        }
       }
     }
 
@@ -7571,7 +7584,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           afterOthers = isLateReset ? F.CEmptyList : nextRules(before, newState);
         }
         isLateReset |= last.contains(detector);
-        if (afterOthers.argSize() > 0 && !detector.holds(afterOthers)) {
+        if (afterOthers.argSize() > 0 && !detector.holdsAfter(rules, afterOthers)) {
           continue;
         }
         if (!detector.fIsLate && reset && detector.isBeatenAfter(rules,
@@ -7609,30 +7622,62 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
 
     /**
-     * The action with the truth values which its comparisons have just after the event, if the
-     * condition of the event isn't true yet. The time of the event may be a rounding error before
-     * the zero of its function: the action <code>v(t) -> If(x(t) >= 1, 0, v(t))</code> of the
-     * condition <code>x(t) >= 1</code> has to find it true.
+     * The action with the values which its comparisons have just after the event, if the condition of
+     * the event isn't true yet. The time of the event may be a rounding error before the zero of its
+     * function: the action <code>v(t) -> If(x(t) >= 1, 0, v(t))</code> of the condition
+     * <code>x(t) >= 1</code> has to find it true. The same is true for an integer function like
+     * <code>Floor</code> which the condition contains. Another one that jumps at the same time gets its
+     * value at the jump.
      *
      * @param rules the time and the state
      */
     private IExpr withDecisions(IExpr action, IAST rules, ODEStateAndDerivative before,
         double[] state) {
       if (!fBecomesTrue || fIsEquation || fIsDiscrete || holds(rules)
-          || action.isFree(NDSolve::isInequality, false)) {
+          || action.isFree(x -> isInequality(x) || isStep(x), false)) {
         return action;
       }
       final double t = before.getTime();
-      final IAST next = substitutions(
-          shifted(new ODEStateAndDerivative(t, state.clone(), rates(before, state)),
-              (fForward ? SAME_CROSSING : -SAME_CROSSING) * fSettings.timeSize(t)));
+      final ODEStateAndDerivative now =
+          new ODEStateAndDerivative(t, state.clone(), rates(before, state));
+      final double step = (fForward ? SAME_CROSSING : -SAME_CROSSING) * fSettings.timeSize(t);
+      final IAST next = substitutions(shifted(now, step));
       return F.subst(action, x -> {
+        if (isStep(x)) {
+          final IExpr value = fEngine.evaluate(F.subst(x, next));
+          return !value.isInteger() ? F.NIL
+              : !guardedCondition().isFree(y -> y.equals(x), false) ? value
+                  : valueAtJump(x, fEngine.evaluate(F.subst(x, substitutions(shifted(now, -step)))),
+                      value);
+        }
         if (!isInequality(x)) {
           return F.NIL;
         }
         final IExpr holds = fEngine.evalN(F.subst(x, next));
         return holds.isTrue() || holds.isFalse() ? holds : F.NIL;
       });
+    }
+
+    /**
+     * The value of an integer function where its argument is an integer.
+     *
+     * @param before its value just before this time, and <code>after</code> the one just after it
+     */
+    @AllowNIL
+    private static IExpr valueAtJump(IExpr step, IExpr before, IExpr after) {
+      if (!before.isInteger() || before.equals(after) || step.isAST(S.Round)) {
+        return F.NIL;
+      }
+      final boolean isLess = before.less(after).isTrue();
+      final boolean isLarger = step.isAST(S.Floor)
+          || step.isAST(S.IntegerPart) && !before.isNegative() && !after.isNegative();
+      return isLess == isLarger ? after : before;
+    }
+
+    /** Whether the values of a function are integers, between which it jumps. */
+    private static boolean isStep(IExpr expr) {
+      return expr.isAST1() && (expr.isAST(S.Floor) || expr.isAST(S.Ceiling)
+          || expr.isAST(S.IntegerPart) || expr.isAST(S.Round));
     }
 
     /**
@@ -7991,6 +8036,18 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     private boolean holds(IAST rules) {
       return truth(rules) == 1;
+    }
+
+    /**
+     * Whether the condition holds after other events at the same time.
+     *
+     * @param rulesBefore gives the values which the condition calls the ones before the events
+     */
+    private boolean holdsAfter(IAST rulesBefore, IAST rules) {
+      return fMarkedCondition.isPresent()
+          ? fEngine.evalN(F.subst(F.subst(fMarkedCondition, (IAST) F.subst(fMarks, rulesBefore)),
+              rules)).isTrue() && isGuardTrue(rules)
+          : holds(rules);
     }
 
     /** <code>1</code> if the condition is true, <code>0</code> if it is false, otherwise -1. */

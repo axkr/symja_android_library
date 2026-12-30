@@ -39,17 +39,18 @@ final class ExternalFunctions {
   private ExternalFunctions() {}
 
   static boolean isExternal(String name) {
-    return ARGUMENTS.containsKey(name);
+    return ARGUMENTS.containsKey(name) || RandomNumbers.ARGUMENTS.containsKey(name);
   }
 
   /**
-   * The value of a function.
+   * The values of the outputs of a function.
    *
    * @param known gives the value of an expression with parameters
    */
-  static IExpr call(String name, List<IExpr> arguments, Map<String, IExpr> named,
+  static List<IExpr> call(String name, List<IExpr> arguments, Map<String, IExpr> named,
       UnaryOperator<IExpr> known, EvalEngine engine) {
-    List<String> names = ARGUMENTS.get(name);
+    boolean isRandom = RandomNumbers.ARGUMENTS.containsKey(name);
+    List<String> names = (isRandom ? RandomNumbers.ARGUMENTS : ARGUMENTS).get(name);
     Map<String, IExpr> values = new HashMap<>(named);
     for (int i = 0; i < arguments.size() && i < names.size(); i++) {
       values.put(names.get(i), arguments.get(i));
@@ -57,6 +58,12 @@ final class ExternalFunctions {
     if (arguments.size() > names.size() || !Set.copyOf(names).containsAll(values.keySet())) {
       throw FlatModel.unsupported("not the arguments of the function " + name);
     }
+    return isRandom ? RandomNumbers.call(name, values, known, engine)
+        : List.of(value(name, values, known, engine));
+  }
+
+  private static IExpr value(String name, Map<String, IExpr> values, UnaryOperator<IExpr> known,
+      EvalEngine engine) {
     if (name.equals(TABLE)) {
       if (known.apply(argument(values, "fileName", name)).toString().equals("NoName")) {
         IASTAppendable table = F.ListAlloc(SETTINGS.size());
@@ -102,7 +109,7 @@ final class ExternalFunctions {
     return F.num(table.bound(name.endsWith("Umax")));
   }
 
-  private static IExpr argument(Map<String, IExpr> values, String id, String function) {
+  static IExpr argument(Map<String, IExpr> values, String id, String function) {
     IExpr value = values.get(id);
     if (value == null) {
       throw FlatModel.unsupported("the argument " + id + " of " + function + " has no value");

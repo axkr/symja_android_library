@@ -31,6 +31,22 @@ public class PolynomialGCDTest extends ExprEvaluatorTestCase {
         "PolynomialGCD(f(1.5*x),x)");
   }
 
+  /** The remainders of these polynomials never become zero, as their coefficients are rounded. */
+  @Test
+  public void testInexactRemainders() {
+    check("PolynomialGCD(x^3-1.7*x+0.3, x^4-0.77*x^2+1.1*x+2.3)", //
+        "1.0");
+    check("PolynomialGCD(Expand((x-1.3)*(x^2+0.7)), Expand((x-1.3)*(x^3+2.1*x+5)))", //
+        "-1.3+x");
+    check("PolynomialGCD(Expand((x-1.3*y)*(x^2+0.7*z)), Expand((x-1.3*y)*(x*z+2.1*x+5)))", //
+        "-0.769231*x+y");
+    check("PolynomialGCD(x^3*y-1.7*x*z^2+0.3*y^5, x^4*z-0.77*x^2*y^3+1.1*x*z+2.3)", //
+        "1.0");
+    check("Length(Together((1.0*x+1/3.7)^5/(0.1*x^2+3.0E7*x+2.1E-6)^5"
+        + "+x^3/(0.1*x^2+3.0E7*x+2.1E-6)^6))", //
+        "3");
+  }
+
   @Test
   public void testExposedFactors() {
     // the factors of products and powers in the arguments are kept

@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 
@@ -183,6 +184,18 @@ public record SystemModel(String name, String specialization, String description
           newModifiers, value, condition, variation);
     }
 
+    /** The same element in another scope, with its modifiers and value or without them. */
+    Declaration withScoping(String newScoping, String newName, boolean hasValue) {
+      return new Declaration(isProtected, isFinal, newScoping, prefix, type, newName,
+          hasValue ? modifiers : Map.of(), hasValue ? value : null, condition, variation);
+    }
+
+    Declaration withoutModifier(String attribute) {
+      Map<String, String> others = new LinkedHashMap<>(modifiers);
+      others.remove(attribute);
+      return withType(type, others);
+    }
+
     Declaration withModifier(String attribute, String newValue) {
       Map<String, String> changed = new LinkedHashMap<>(modifiers);
       changed.put(attribute, newValue);
@@ -219,6 +232,9 @@ public record SystemModel(String name, String specialization, String description
 
   /** The base of an enumeration, whose literals are integer constants. */
   static final String ENUMERATION = "enumeration";
+
+  /** The scoping of an element which is an inner one for the components and stands for an outer one. */
+  static final String INNER_OUTER = "inner outer";
 
   /** The start of the name of a modifier which replaces an element or a class. */
   static final String REDECLARE = "redeclare ";
@@ -667,11 +683,15 @@ public record SystemModel(String name, String specialization, String description
     return isFlat ? Optional.of(unknownCount() == equationCount()) : Optional.empty();
   }
 
+  /** The types with a unit, except for the complex ones like <code>ComplexVoltage</code>. */
+  private static final Pattern UNIT =
+      Pattern.compile("Modelica\\.(Units|SIunits)\\.(.*\\.)?(?!Complex)[^.]+");
+
   /** Whether a declaration of this type is a single variable, and not a component. */
   static boolean isVariableType(String type) {
     return switch (type) {
       case "Real", "Integer", "Boolean", "String" -> true;
-      default -> type.startsWith("Modelica.Units.") || type.startsWith("Modelica.SIunits.")
+      default -> UNIT.matcher(type).matches()
           || type.matches("Modelica\\.Blocks\\.Interfaces\\.(Real|Integer|Boolean)(In|Out)put");
     };
   }

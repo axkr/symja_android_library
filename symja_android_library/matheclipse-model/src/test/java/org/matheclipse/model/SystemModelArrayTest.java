@@ -181,8 +181,9 @@ public class SystemModelArrayTest extends ModelicaTestCase {
     checkError("part", "Named");
     load("function halve input Real x; output Real y; algorithm y := x; "
         + "while y > 1 loop y := y/2; end while; end halve;");
+    // the number of the steps is only known for a number
     load("model Steps Real x = halve(time); end Steps;");
-    checkError("number of the steps", "Steps");
+    checkValues("Steps", "x", "5/2", "5/8");
     load("function endless input Real x; output Real y; algorithm y := x; "
         + "while true loop y := y; end while; end endless;");
     load("model Endless Real x = endless(time); end Endless;");

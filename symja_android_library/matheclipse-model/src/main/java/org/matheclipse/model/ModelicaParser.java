@@ -81,6 +81,14 @@ final class ModelicaParser {
     return result;
   }
 
+  /** The package with the mathematical functions. */
+  private static final String MATH = "Modelica.Math.";
+
+  /** The predefined functions which complex arguments may have. */
+  private static final Set<String> COMPLEX_FUNCTIONS = Set.of("size", "ndims", "fill", "sum",
+      "product", "transpose", "scalar", "vector", "diagonal", "noEvent", "smooth", "homotopy",
+      "delay", "cat");
+
   private final String source;
 
   /** The tokens; several ones have the same position if they stand for one imported name. */
@@ -181,6 +189,25 @@ final class ModelicaParser {
       return false;
     }
 
+    /**
+     * Whether the reference frame or angle of a connector is a root of the graph of the connections.
+     *
+     * @param isRooted whether it is only nearer to the root than the other end of its branch
+     */
+    default boolean isRoot(String record, boolean isRooted) {
+      throw new ArgumentTypeException("Connections.isRoot is only possible in a simulation");
+    }
+
+    /** The name of the model which is simulated with the one of the current component. */
+    default String instanceName() {
+      throw new ArgumentTypeException("getInstanceName is only possible in a simulation");
+    }
+
+    /** The full name of a function, or the name itself. */
+    default String functionName(String function) {
+      return function;
+    }
+
     /** The value of <code>initial()</code>, which is only true at the start. */
     default IExpr initial() {
       throw new ArgumentTypeException("initial() is only possible in a simulation");
@@ -237,6 +264,9 @@ final class ModelicaParser {
 
   /** The positions where the elements of the classes start by the full names of the classes. */
   private final Map<String, Integer> bodies = new HashMap<>();
+
+  /** The full names of the operators which records declare. */
+  private final Set<String> operators = new HashSet<>();
 
   /** Whether the end of the source code was found inside of a class. */
   private boolean isTruncated = false;
@@ -401,6 +431,21 @@ final class ModelicaParser {
     return names;
   }
 
+  /** The texts of the arguments of a function. */
+  static List<String> arguments(String source) {
+    return source.isBlank() ? List.of() : loops(source).stream().map(String::strip).toList();
+  }
+
+  /** The number of the elements in <code>{a, b, c}</code>, or -1 for another expression. */
+  static int elementCount(String source) {
+    String text = source.strip();
+    boolean isSingleList = text.startsWith("{") && text.endsWith("}")
+        && loops(text.substring(1)).size() == loops(text.substring(1, text.length() - 1)).size();
+    List<String> elements = isSingleList ? arguments(text.substring(1, text.length() - 1)) : null;
+    return elements == null || elements.stream().anyMatch(e -> iteratorNames(e).size() > 0) ? -1
+        : elements.size();
+  }
+
   /** Read the first argument of a list of arguments. */
   static IExpr parseFirst(String source, IExpr time, Names names) {
     return new ModelicaParser(source, time, names).expression();
@@ -490,6 +535,12 @@ final class ModelicaParser {
   /** Whether a name occurs in a source code. */
   static boolean contains(String source, String name) {
     return scan(source).stream().anyMatch(t -> t.kind() == Kind.NAME && t.text().equals(name));
+  }
+
+  /** The names in an expression, the parts of <code>a.b</code> each on its own. */
+  static Set<String> names(String source) {
+    return scan(source).stream().filter(t -> t.kind() == Kind.NAME).map(Token::text)
+        .collect(Collectors.toSet());
   }
 
   /**
@@ -687,8 +738,14 @@ final class ModelicaParser {
     return c >= '0' && c <= '9';
   }
 
+  /**
+   * A letter for the names which are made for the elements of a model, so that they differ from all
+   * the names in source code. It belongs to the private use area of Unicode.
+   */
+  static final char INTERNAL_LETTER = '\uE000';
+
   private static boolean isLetter(char c) {
-    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_';
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == INTERNAL_LETTER;
   }
 
   private Token peek() {
@@ -814,16 +871,23 @@ final class ModelicaParser {
     if (depth >= MAX_DEPTH) {
       throw new ArgumentTypeException("this Modelica code is nested too deeply");
     }
-    boolean isRead = !isOperator && !isExtended;
+    boolean isOperatorRecord = isOperator && kind.equals("record");
+    if (kind.equals("operator") || isOperator && !isOperatorRecord) {
+      operators.add(parts.name);
+    }
+    boolean isRead = (!isOperator || isOperatorRecord) && !isExtended;
     int outerDepth = depth++;
     parts.specialization = kind;
-    if (kind.equals("operator") || isOperator) {
+    if (operators.contains(parts.name)) {
       skipClass(simpleName);
       isRead = false;
     } else if (accept("=")) {
       isRead &= shortDefinition(parts);
     } else {
       isRead &= model(parts, simpleName);
+      // the operators of the complex numbers are the only ones which are known
+      isRead &= parts.name.equals(ModelicaComplex.NAME)
+          || parts.classes.stream().noneMatch(c -> operators.contains(c.name()));
     }
     depth = outerDepth;
     parts.prefixes.addAll(prefixes);
@@ -1040,6 +1104,9 @@ final class ModelicaParser {
       boolean isRedeclared = accept("redeclare");
       boolean isFinal = !isClass() && accept("final");
       String scoping = peek().is("inner") || peek().is("outer") ? next().text() : "";
+      if (scoping.equals("inner") && accept("outer")) {
+        scoping = SystemModel.INNER_OUTER;
+      }
       boolean isReplaceable = accept("replaceable");
       if (isClass() && scoping.isEmpty()) {
         model.classes.add(classDefinition(model.name, first, isRedeclared, isReplaceable));
@@ -2007,7 +2074,7 @@ final class ModelicaParser {
   }
 
   private IExpr not() {
-    return accept("not") ? F.Not(relation()) : relation();
+    return accept("not") ? ModelicaArrays.map(relation(), F::Not) : relation();
   }
 
   private IExpr relation() {
@@ -2017,7 +2084,14 @@ final class ModelicaParser {
       return lhs;
     }
     next();
-    return F.binaryAST2(relation, lhs, sum());
+    IExpr rhs = sum();
+    if (ModelicaComplex.isComplex(lhs) || ModelicaComplex.isComplex(rhs)) {
+      if (!relation.equals(S.Equal) && !relation.equals(S.Unequal)) {
+        throw new ArgumentTypeException("complex numbers have no order");
+      }
+      return ModelicaComplex.compare(lhs, rhs, relation.equals(S.Equal));
+    }
+    return F.binaryAST2(relation, lhs, rhs);
   }
 
   private IExpr sum() {
@@ -2036,7 +2110,7 @@ final class ModelicaParser {
     if (terms.size() == 1) {
       return terms.get(0);
     }
-    if (terms.stream().noneMatch(x -> x.isList())) {
+    if (terms.stream().noneMatch(x -> x.isList() || ModelicaComplex.isComplex(x))) {
       IASTAppendable result = F.PlusAlloc(terms.size());
       terms.forEach(result::append);
       return result;
@@ -2045,7 +2119,7 @@ final class ModelicaParser {
     for (int i = 1; i < terms.size(); i++) {
       // a scalar is only added to an array by .+
       sum = operators.get(i - 1).startsWith(".")
-          ? ModelicaArrays.map(sum, terms.get(i), (x, y) -> F.Plus(x, y))
+          ? ModelicaArrays.map(sum, terms.get(i), ModelicaComplex::plus)
           : ModelicaArrays.plus(sum, terms.get(i));
     }
     return sum;
@@ -2053,7 +2127,7 @@ final class ModelicaParser {
 
   private IExpr term(boolean isNegated) {
     IExpr term = term();
-    return isNegated ? ModelicaArrays.map(term, x -> F.Negate(x)) : term;
+    return isNegated ? ModelicaArrays.map(term, ModelicaComplex::negate) : term;
   }
 
   private IExpr term() {
@@ -2066,11 +2140,15 @@ final class ModelicaParser {
         if (factor.isList() && !operator.startsWith(".")) {
           throw new ArgumentTypeException("only ./ divides by an array");
         }
-        factor = ModelicaArrays.map(factor, x -> F.Power(x, F.CN1));
+        factor = ModelicaArrays.map(factor, ModelicaComplex::inverse);
       }
       if (result.isList() || factor.isList()) {
-        result = operator.startsWith(".") ? ModelicaArrays.map(result, factor, (x, y) -> F.Times(x, y))
+        result = operator.startsWith(".")
+            ? ModelicaArrays.map(result, factor, ModelicaComplex::times)
             : ModelicaArrays.multiply(result, factor);
+        product = null;
+      } else if (ModelicaComplex.isComplex(result) || ModelicaComplex.isComplex(factor)) {
+        result = ModelicaComplex.times(result, factor);
         product = null;
       } else if (product == null) {
         product = F.TimesAlloc(4);
@@ -2087,14 +2165,14 @@ final class ModelicaParser {
   private IExpr factor() {
     IExpr base = operand();
     if (accept(".^")) {
-      return ModelicaArrays.map(base, operand(), (x, y) -> F.Power(x, y));
+      return ModelicaArrays.map(base, operand(), ModelicaComplex::power);
     }
     if (!accept("^")) {
       return base;
     }
     IExpr exponent = operand();
     return base.isList() ? ModelicaArrays.power(base, integer(exponent))
-        : F.Power(base, exponent);
+        : ModelicaComplex.power(base, exponent);
   }
 
   private int integer(IExpr expr) {
@@ -2259,7 +2337,8 @@ final class ModelicaParser {
           IExpr expr = expression();
           expect(")");
           return isSkipping() ? S.None
-              : ModelicaArrays.map(expr, x -> EvalEngine.get().evaluate(F.D(x, time)));
+              : ModelicaArrays.map(expr, value -> ModelicaComplex.mapParts(value,
+                  x -> EvalEngine.get().evaluate(F.D(x, time))));
         }
         IExpr value = reference(operator.equals("der") ? 1 : operator.equals("pre") ? Names.PRE : 0,
             operator);
@@ -2272,6 +2351,22 @@ final class ModelicaParser {
       String connector = isSkipping() ? componentReference() : elementNames().toString();
       expect(")");
       return isSkipping() ? S.None : F.ZZ(names.cardinality(connector));
+    }
+    if (peek().is("Connections") && tokens.get(position + 1).is(".")
+        && (tokens.get(position + 2).is("isRoot") || tokens.get(position + 2).is("rooted"))
+        && tokens.get(position + 3).is("(")) {
+      position += 2;
+      String function = next().text();
+      next();
+      String record = isSkipping() ? componentReference() : elementNames().toString();
+      expect(")");
+      return isSkipping() ? S.None
+          : F.booleSymbol(names.isRoot(record, function.equals("rooted")));
+    }
+    if (peek().is("getInstanceName") && tokens.get(position + 1).is("(")) {
+      position += 2;
+      expect(")");
+      return isSkipping() ? S.None : F.stringx(names.instanceName());
     }
     if (accept("initial")) {
       expect("(");
@@ -2356,9 +2451,12 @@ final class ModelicaParser {
       if (operator.equals("edge")) {
         return F.And(value, F.Not(names.apply(name.toString(), Names.PRE)));
       }
-      return operator.equals("change")
-          ? F.Unequal(value, names.apply(name.toString(), Names.PRE))
-          : value;
+      if (!operator.equals("change")) {
+        return value;
+      }
+      IExpr before = names.apply(name.toString(), Names.PRE);
+      return ModelicaComplex.isComplex(value) ? ModelicaComplex.compare(value, before, false)
+          : F.Unequal(value, before);
     }));
   }
 
@@ -2418,7 +2516,7 @@ final class ModelicaParser {
             "there is no element " + member + " in " + path + " at position " + dot.start());
       }
       positions.add(F.ZZ(k + 1));
-      part = part.isList() ? ((IAST) part).get(k + 1) : S.None;
+      part = part.isList() || ModelicaComplex.isComplex(part) ? ((IAST) part).get(k + 1) : S.None;
       path += "." + member;
     }
     return positions;
@@ -2473,7 +2571,7 @@ final class ModelicaParser {
             throw new ArgumentTypeException("not the number of an element: " + number);
           }
           if (dimensions != null && (k < 1 || k > dimensions[i])) {
-            throw new ArgumentTypeException(
+            throw new ModelicaArrays.NoElementException(
                 "an array with " + dimensions[i] + " elements has no element " + k);
           }
         }
@@ -2523,9 +2621,12 @@ final class ModelicaParser {
       return ModelicaArrays.size(name, dimensions, arguments, this::integer);
     }
     if (named.isEmpty()) {
-      IExpr value = predefined(name.startsWith("Modelica.Math.")
-          ? name.substring("Modelica.Math.".length())
-          : name, arguments);
+      String fullName = name.indexOf('.') < 0 ? name : names.functionName(name);
+      String simpleName = fullName.startsWith(MATH) ? fullName.substring(MATH.length()) : name;
+      // a package may declare a function with the same name for complex numbers
+      boolean isComplex = !COMPLEX_FUNCTIONS.contains(simpleName)
+          && arguments.stream().anyMatch(ModelicaArrays::hasComplexElements);
+      IExpr value = isComplex ? null : predefined(simpleName, arguments);
       if (value != null) {
         return value;
       }
@@ -2572,6 +2673,9 @@ final class ModelicaParser {
       }
     }
     int count = arguments.size();
+    if (name.equals("cat") && count > 1) {
+      return ModelicaArrays.joined(integer(arguments.get(0)), arguments.subList(1, count));
+    }
     if (count == 0 && name.equals("terminal")) {
       // nothing happens after the last time
       return S.False;
@@ -2607,7 +2711,8 @@ final class ModelicaParser {
         case "smooth" -> y;
         case "homotopy" -> x;
         case "sample" -> names.sample(x, y, time);
-        case "delay" -> ModelicaArrays.map(x, a -> F.binaryAST2(FlatModel.DELAY, a, y));
+        case "delay" -> ModelicaArrays.map(x, value -> ModelicaComplex.mapParts(value,
+            a -> F.binaryAST2(FlatModel.DELAY, a, y)));
         default -> null;
       };
     }

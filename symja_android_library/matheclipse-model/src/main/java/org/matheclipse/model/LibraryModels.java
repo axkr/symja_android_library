@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * The most used components of the Modelica Standard Library: signals, electrical circuits,
@@ -18,6 +19,67 @@ import java.util.Map;
 final class LibraryModels {
 
   private static final List<String> SOURCES = List.of("""
+      record Complex "A complex number"
+        replaceable Real re;
+        replaceable Real im;
+      end Complex;
+      """, """
+      within Modelica;
+      package ComplexMath "Functions of complex numbers"
+        constant Complex j = Complex(0, 1);
+
+        function real "The real part"
+          input Complex c;
+          output Real r;
+        algorithm
+          r := c.re;
+        end real;
+
+        function imag "The imaginary part"
+          input Complex c;
+          output Real r;
+        algorithm
+          r := c.im;
+        end imag;
+
+        function conj "The conjugated number"
+          input Complex c1;
+          output Complex c2;
+        algorithm
+          c2 := Complex(c1.re, -c1.im);
+        end conj;
+
+        function abs "The absolute value"
+          input Complex c;
+          output Real result;
+        algorithm
+          result := (c.re^2 + c.im^2)^0.5;
+        end abs;
+
+        function arg "The angle"
+          input Complex c;
+          input Modelica.Units.SI.Angle phi0 = 0;
+          output Modelica.Units.SI.Angle phi;
+        algorithm
+          phi := phi0 + atan2(c.im*cos(phi0) - c.re*sin(phi0), c.re*cos(phi0) + c.im*sin(phi0));
+        end arg;
+
+        function exp "The exponential function"
+          input Complex c1;
+          output Complex c2;
+        algorithm
+          c2 := Complex(exp(c1.re)*cos(c1.im), exp(c1.re)*sin(c1.im));
+        end exp;
+
+        function fromPolar "The number with an absolute value and an angle"
+          input Real len;
+          input Modelica.Units.SI.Angle phi;
+          output Complex c;
+        algorithm
+          c := Complex(len*cos(phi), len*sin(phi));
+        end fromPolar;
+      end ComplexMath;
+      """, """
       within Modelica.Blocks;
       package Interfaces
         partial block SO
@@ -916,6 +978,10 @@ final class LibraryModels {
       end Sensors;
       """);
 
+  /** The complex numbers with a unit. */
+  private static final Pattern COMPLEX_UNIT =
+      Pattern.compile("Modelica\\.(Units\\.SI|SIunits)\\.Complex[^.]+");
+
   /** The models are read when one of them is used first. */
   private static final class Holder {
     static final Map<String, SystemModel> MODELS = load();
@@ -936,7 +1002,10 @@ final class LibraryModels {
   /** @return <code>null</code> if there is no component with this full name */
   @SuppressWarnings("ReturnNull")
   static SystemModel get(String name) {
-    return name.startsWith("Modelica.") ? Holder.MODELS.get(name) : null;
+    if (COMPLEX_UNIT.matcher(name).matches()) {
+      return Holder.MODELS.get(ModelicaComplex.NAME);
+    }
+    return name.startsWith("Modelica.") || name.equals(ModelicaComplex.NAME) ? Holder.MODELS.get(name) : null;
   }
 
   /** The components without the connectors and the models which are only extended. */

@@ -26,15 +26,24 @@ final class ModelicaArrays {
   /** The most elements of an array. */
   static final int MAX_ELEMENTS = 100_000;
 
-  /** The functions which make an array or have one as argument. */
   /** The head of the elements of an array, with a subscript that isn't known as the first one. */
   private static final ISymbol SELECTION = F.Dummy("selection");
 
+  /** The functions which make an array or have one as argument. */
   static final Set<String> FUNCTIONS = Set.of("size", "ndims", "zeros", "ones", "fill", "identity",
       "diagonal", "linspace", "sum", "product", "max", "min", "transpose", "cross", "scalar",
       "vector", "outerProduct", "symmetric", "skew");
 
   private ModelicaArrays() {}
+
+  /** A subscript is outside of an array. */
+  static final class NoElementException extends ArgumentTypeException {
+    private static final long serialVersionUID = 1L;
+
+    NoElementException(String message) {
+      super(message);
+    }
+  }
 
   private static ArgumentTypeException sizes(IExpr a, IExpr b) {
     return new ArgumentTypeException("not arrays with matching sizes: " + a + " and " + b);
@@ -117,6 +126,12 @@ final class ModelicaArrays {
     return true;
   }
 
+  /** Whether a value is a complex number, or an array with one. */
+  static boolean hasComplexElements(IExpr value) {
+    return value.isList() ? ((IAST) value).exists(ModelicaArrays::hasComplexElements)
+        : ModelicaComplex.isComplex(value);
+  }
+
   /** The scalar elements in the order of the subscripts, the last one changes first. */
   static List<IExpr> flat(IExpr value) {
     List<IExpr> list = new ArrayList<>();
@@ -147,7 +162,7 @@ final class ModelicaArrays {
     if (subscripts.isEmpty()) {
       return value;
     }
-    if (!value.isList()) {
+    if (!value.isList() && !ModelicaComplex.isComplex(value)) {
       throw new ArgumentTypeException("not an array: " + value);
     }
     List<IExpr> rest = subscripts.subList(1, subscripts.size());
@@ -158,19 +173,25 @@ final class ModelicaArrays {
     return map(subscripts.get(0), i -> {
       int k = i.toIntDefault();
       if (k < 1 || k > value.argSize()) {
-        throw new ArgumentTypeException("the array " + value + " has no element " + i);
+        throw new NoElementException("the array " + value + " has no element " + i);
       }
       return part(((IAST) value).get(k), rest);
     });
   }
 
-  /** The array with other values of the elements which the subscripts mean. */
+  /**
+   * The array with other values of the elements which the subscripts mean. An element which is a
+   * complex number stays one.
+   */
   static IExpr withPart(IExpr value, List<IExpr> subscripts, IExpr newValue) {
     if (subscripts.isEmpty()) {
       if (!hasSameSizes(value, newValue)) {
         throw sizes(value, newValue);
       }
-      return newValue;
+      return hasComplexElements(value)
+          ? map(value, newValue,
+              (old, x) -> ModelicaComplex.isComplex(old) ? ModelicaComplex.complex(x) : x)
+          : newValue;
     }
     IExpr subscript = subscripts.get(0);
     if (subscript.isList() && (!newValue.isList() || newValue.argSize() != subscript.argSize())) {
@@ -223,7 +244,8 @@ final class ModelicaArrays {
     if (cases.isEmpty()) {
       throw new ArgumentTypeException("an empty array has no element " + value.first());
     }
-    return choice(cases, map(cases.first().first(), x -> S.Indeterminate));
+    return choice(cases, map(cases.first().first(),
+        element -> ModelicaComplex.mapParts(element, x -> S.Indeterminate)));
   }
 
   /**
@@ -292,13 +314,13 @@ final class ModelicaArrays {
     if (a.isList() != b.isList()) {
       throw sizes(a, b);
     }
-    return map(a, b, (x, y) -> F.Plus(x, y));
+    return map(a, b, ModelicaComplex::plus);
   }
 
   /** The product of scalars, vectors and matrices. */
   static IExpr multiply(IExpr a, IExpr b) {
     if (!a.isList() || !b.isList()) {
-      return map(a, b, (x, y) -> F.Times(x, y));
+      return map(a, b, ModelicaComplex::times);
     }
     if (a.argSize() > 0 && a.first().isList()) {
       return ((IAST) a).map(row -> multiply(row, b));
@@ -310,7 +332,7 @@ final class ModelicaArrays {
     IExpr result = null;
     for (int i = 1; i < a.size(); i++) {
       IExpr x = ((IAST) a).get(i);
-      IExpr term = map(((IAST) b).get(i), y -> F.Times(x, y));
+      IExpr term = map(((IAST) b).get(i), y -> ModelicaComplex.times(x, y));
       result = result == null ? term : plus(result, term);
     }
     return result == null ? F.C0 : result;
@@ -349,6 +371,17 @@ final class ModelicaArrays {
     if (cases.exists(branch -> branch.first().isList())) {
       throw sizes(cases.first().first(), otherwise);
     }
+    if (hasComplexElements(otherwise)
+        || cases.exists(branch -> hasComplexElements(branch.first()))) {
+      IExpr[] parts = new IExpr[2];
+      for (int i = 0; i < 2; i++) {
+        int k = i + 1;
+        parts[i] = choice(cases.map(branch -> F.List(
+            ModelicaComplex.complex(branch.first()).get(k), branch.second())),
+            ModelicaComplex.complex(otherwise).get(k));
+      }
+      return ModelicaComplex.of(parts[0], parts[1]);
+    }
     return cases.argSize() == 1
         ? F.If(cases.arg1().second(), cases.arg1().first(), otherwise)
         : F.Piecewise(cases, otherwise);
@@ -384,6 +417,24 @@ final class ModelicaArrays {
   }
 
   // ------------------------------------------------------------------------------- functions
+
+  /** The array <code>cat(k, a, b, ...)</code>, which joins others along a dimension. */
+  static IExpr joined(int dimension, List<IExpr> arrays) {
+    if (dimension < 1 || arrays.stream().anyMatch(a -> !a.isList())) {
+      throw new ArgumentTypeException("not arrays with a dimension " + dimension);
+    }
+    if (dimension == 1) {
+      IASTAppendable result = F.ListAlloc();
+      arrays.forEach(array -> result.appendArgs((IAST) array));
+      return result;
+    }
+    int size = arrays.get(0).argSize();
+    if (arrays.stream().anyMatch(a -> a.argSize() != size)) {
+      throw sizes(arrays.get(0), arrays.get(1));
+    }
+    return F.mapRange(1, size + 1, i -> joined(dimension - 1,
+        arrays.stream().map(array -> ((IAST) array).get(i)).toList()));
+  }
 
   private static IExpr identity(int n) {
     checkSize((long) n * n);
@@ -463,8 +514,12 @@ final class ModelicaArrays {
       return null;
     }
     return switch (name) {
-      case "sum" -> join(flat(x), F.C0, F.PlusAlloc(16));
-      case "product" -> join(flat(x), F.C1, F.TimesAlloc(16));
+      case "sum" -> hasComplexElements(x)
+          ? flat(x).stream().reduce(ModelicaComplex::plus).orElse(F.C0)
+          : join(flat(x), F.C0, F.PlusAlloc(16));
+      case "product" -> hasComplexElements(x)
+          ? flat(x).stream().reduce(ModelicaComplex::times).orElse(F.C1)
+          : join(flat(x), F.C1, F.TimesAlloc(16));
       case "max" -> join(flat(x), F.CNInfinity, F.ast(greatest(flat(x))));
       case "min" -> join(flat(x), F.CInfinity, F.ast(least(flat(x))));
       case "transpose" -> transpose(x);
