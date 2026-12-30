@@ -2033,6 +2033,68 @@ public class SimplifyUtil extends VisitorExpr {
   }
 
   /**
+   * Merge the factors with the same exponent, which don't have to be neighbours:
+   * <code>a^c*u*b^c</code> is <code>(a*b)^c*u</code>. For <code>x>=-1</code> the product
+   * <code>Sqrt(x-1)*Sqrt(x+1)/x</code> is <code>Sqrt(x^2-1)/x</code>.
+   *
+   * @return the evaluated product or {@link F#NIL} if no two factors are merged
+   */
+  private @AllowNIL IExpr mergePowers(IAST timesAST) {
+    IASTAppendable result = F.NIL;
+    IAST times = timesAST;
+    for (int i = 1; i < times.argSize(); i++) {
+      if (!times.get(i).isPower()) {
+        continue;
+      }
+      final IExpr exponent = times.get(i).exponent();
+      int j = i + 1;
+      while (j < times.size()) {
+        final IExpr factor = times.get(j);
+        final IExpr base = factor.isPower() && factor.exponent().equals(exponent) //
+            ? mergeBases(times.get(i).base(), factor.base(), exponent)
+            : F.NIL;
+        if (base.isPresent()) {
+          if (result.isNIL()) {
+            result = timesAST.copyAppendable();
+            times = result;
+          }
+          result.set(i, F.Power(base, exponent));
+          result.remove(j);
+        } else {
+          j++;
+        }
+      }
+    }
+    return result.isPresent() ? eval(result.oneIdentity1()) : F.NIL;
+  }
+
+  /**
+   * The expanded product <code>a*b</code>, if <code>a^c*b^c</code> is <code>(a*b)^c</code> and the
+   * product isn't much larger than its factors. A numeric constant isn't multiplied into a symbolic
+   * base: <code>Sqrt(1+Sqrt(2))*Sqrt(u)</code> is simpler than <code>Sqrt(u+Sqrt(2)*u)</code>.
+   *
+   * @return {@link F#NIL} if the powers shouldn't be merged
+   */
+  private @AllowNIL IExpr mergeBases(IExpr a, IExpr b, IExpr exponent) {
+    if (a.isNumericFunction() != b.isNumericFunction()) {
+      return F.NIL;
+    }
+    final long maxLeafCount = a.leafCountSimplify() + b.leafCountSimplify() + 4;
+    if (maxLeafCount >= Config.MAX_SIMPLIFY_FACTOR_LEAFCOUNT) {
+      return F.NIL;
+    }
+    // an integer power or a symbolic power is merged only for a nonnegative sum of the bases
+    final boolean merge = exponent.isFraction() //
+        ? powersMerge(a, b, exponent)
+        : eval(F.Plus(a, b)).isNonNegativeResult();
+    if (!merge) {
+      return F.NIL;
+    }
+    final IExpr product = F.evalExpand(F.Times(a, b));
+    return product.leafCountSimplify() <= maxLeafCount ? product : F.NIL;
+  }
+
+  /**
    * Try reducing for {@link S#Plus} expressions in the denominators of the {@link S#Times} function
    * by creating a conjugate expression and use the rule <code>(a+b)*(a-b) == a^2 - b^2</code>
    * 
@@ -4967,27 +5029,9 @@ public class SimplifyUtil extends VisitorExpr {
       return temp;
     }
 
-    if (timesAST.isTimes2() && timesAST.arg1().isPower() && timesAST.arg2().isPower()) {
-      IAST sqrt1 = (IAST) timesAST.arg1();
-      IAST sqrt2 = (IAST) timesAST.arg2();
-      IExpr base1 = sqrt1.arg1();
-      IExpr base2 = sqrt2.arg1();
-      IExpr exponent1 = sqrt1.arg2();
-      IExpr exponent2 = sqrt2.arg2();
-      if (exponent1.equals(exponent2)) {
-        temp = base1.plus(base2);
-        if (temp.isNonNegativeResult()) {
-          // https://functions.wolfram.com/ElementaryFunctions/Power/16/08/01/0004/
-          // a^(c)*b^(c) => (a*b) ^c
-          long leafCountTimes = base1.leafCountSimplify() + base2.leafCountSimplify() + 4;
-          if (leafCountTimes < Config.MAX_SIMPLIFY_FACTOR_LEAFCOUNT) {
-            IExpr expanded = F.evalExpand(F.Times(base1, base2));
-            if (expanded.leafCountSimplify() <= leafCountTimes) {
-              return F.Power(expanded, exponent1);
-            }
-          }
-        }
-      }
+    temp = mergePowers(timesAST);
+    if (temp.isPresent() && sResult.checkLess(temp)) {
+      return temp;
     }
     temp = tryTransformations(sResult.result.orElse(timesAST));
     if (temp.isPresent()) {
