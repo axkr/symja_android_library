@@ -735,6 +735,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
     }
 
+    if (features.trigVar && evaledExpr.isTimes()
+        && (limitValue.isInfinity() || limitValue.isNegativeInfinity())) {
+      // the exponentials of (2+x^2/E^x)*x*Sin(3/x) don't matter
+      IExpr split = saturatedFactorsLimit((IAST) evaledExpr, data, engine);
+      if (split.isPresent()) {
+        return hit(Strategy.TIMES_LIMIT, split);
+      }
+    }
+
     // Certain shapes starve the L'Hopital heuristics while the Gruntz algorithm resolves
     // them in about a second when it can and fails fast when it cannot - consult Gruntz FIRST
     // for exactly those (see isGruntzFirstShape), but only at the TOP level: the algorithm's
@@ -5390,7 +5399,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    * <code>u</code> is infinite. The limit of the product is the limit of the other factors with
    * that sign: the exponentials of <code>Tanh(x)</code> would bring a quotient of growing functions
    * into <code>(Sqrt(x^2+3*x)-x)*Tanh(x)</code>. A sum with such a term and a finite limit which
-   * isn't <code>0</code>, like <code>Tanh(x)+E^(-x)</code>, is taken as that limit as well.
+   * isn't <code>0</code>, like <code>Tanh(x)+E^(-x)</code>, is taken as that limit as well, and so is
+   * one with an exponential, like <code>2+x/E^x</code>.
    *
    * @return {@link F#NIL} if there is no such factor or the limit of the other factors isn't found
    */
@@ -5399,9 +5409,21 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     boolean negative = false;
     IExpr constant = F.C1;
     IASTAppendable rest = F.TimesAlloc(times.argSize());
+    boolean changed = false;
     for (IExpr factor : times) {
+      if (factor.isPlus() || factor.isPower() && factor.base().isPlus()
+          && factor.exponent().isFree(data.variable())) {
+        IExpr algebraic =
+            algebraicPart((IAST) (factor.isPlus() ? factor : factor.base()), data, engine);
+        if (algebraic.isPresent()) {
+          rest.append(factor.isPlus() ? algebraic : F.Power(algebraic, factor.exponent()));
+          changed = true;
+          continue;
+        }
+      }
       IExpr base = factor.isPower() && factor.exponent().isInteger() ? factor.base() : factor;
-      if (base.isPlus() && ((IAST) base).exists(Limit::isSaturatedTerm)) {
+      if (base.isPlus() && ((IAST) base)
+          .exists(term -> isSaturatedTerm(term) || hasExponential(term, data.variable()))) {
         IExpr limit = evalLimitQuiet(base, data);
         if (limit.isNumericFunction(true) && limit.isRealResult()
             && !engine.evaluate(F.PossibleZeroQ(limit)).isTrue()) {
@@ -5423,7 +5445,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
       rest.append(factor);
     }
-    if (rest.argSize() == times.argSize()) {
+    if (rest.argSize() == times.argSize() && !changed) {
       return F.NIL;
     }
     IExpr limit = evalLimitQuiet(rest.oneIdentity1(), data);
@@ -5432,6 +5454,55 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     return engine.evaluate(F.Times(negative ? F.CN1 : F.C1, constant, limit));
+  }
+
+  /**
+   * At <code>+/-Infinity</code>: a sum with <code>1</code> or <code>-1</code> in place of
+   * <code>Tanh(u)</code> and <code>Coth(u)</code> for a polynomial <code>u</code>, and without its
+   * exponentially decreasing terms, if an algebraic function is left, like <code>5+x</code> for
+   * <code>5+x*Coth(x)+x^2/E^x</code>. An algebraic function other than <code>0</code> has a power of
+   * <code>x</code> as its order, so the quotient of the sum and this function goes to
+   * <code>1</code>.
+   *
+   * @return {@link F#NIL} if there is no such term, or something else is left
+   */
+  private static @AllowNIL IExpr algebraicPart(IAST plus, LimitData data, EvalEngine engine) {
+    final ISymbol x = data.variable();
+    if (!plus.exists(term -> isSaturatedTerm(term) || hasExponential(term, x))
+        || !plus.isNumericFunction(x)) {
+      return F.NIL;
+    }
+    final IExpr saturated = engine.evalQuiet(F.subst(plus, u -> {
+      if ((u.isAST(S.Tanh, 2) || u.isAST(S.Coth, 2)) && !u.isFree(x)
+          && u.first().isPolynomial(x)) {
+        final IExpr argument = evalLimitQuiet(u.first(), data);
+        return argument.isInfinity() ? F.C1 : argument.isNegativeInfinity() ? F.CN1 : F.NIL;
+      }
+      return F.NIL;
+    }));
+    final double sign = data.limitValue().isNegativeInfinity() ? -1.0 : 1.0;
+    final IASTAppendable rest = F.PlusAlloc(8);
+    for (IExpr term : saturated.isPlus() ? (IAST) saturated : F.unaryAST1(S.Plus, saturated)) {
+      if (hasExponential(term, x)) {
+        final double[] growth = exponentialGrowth(term, x);
+        if (growth == null || !(sign * growth[0] < 0.0)) {
+          return F.NIL;
+        }
+      } else if (term.has(t -> t.isAST() && !t.isFree(x) && !t.isPlus() && !t.isTimes()
+          && !(t.isPower() && t.exponent().isRational()), false)) {
+        return F.NIL;
+      } else {
+        rest.append(term);
+      }
+    }
+    final IExpr result = engine.evalQuiet(rest);
+    return result.isPossibleZero(false) || engine.evalQuiet(F.Together(result)).isZero() ? F.NIL
+        : result;
+  }
+
+  /** Whether the term has a power with <code>x</code> in its exponent. */
+  private static boolean hasExponential(IExpr term, ISymbol x) {
+    return !term.isFree(t -> t.isPower() && !t.exponent().isFree(x), false);
   }
 
   /** <code>Tanh(u)</code> or <code>Coth(u)</code>, also with a constant factor. */

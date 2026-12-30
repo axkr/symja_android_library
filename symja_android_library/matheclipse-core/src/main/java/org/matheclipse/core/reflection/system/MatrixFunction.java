@@ -2,7 +2,10 @@ package org.matheclipse.core.reflection.system;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.function.Predicate;
+import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
+import org.hipparchus.complex.Complex;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.convert.Convert;
@@ -18,8 +21,11 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.numerics.linalg.ApfloatMatrices;
+import org.matheclipse.external.apfloat.ApfloatArrays;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -138,6 +144,87 @@ public class MatrixFunction extends AbstractFunctionEvaluator {
         : F.QQ(decimal.unscaledValue(), BigInteger.TEN.pow(decimal.scale()));
   }
 
+  /**
+   * The size of an entry of the inverse of a matrix of unit eigenvectors, which costs as many
+   * digits as it has: for machine numbers and for numbers of a higher precision.
+   */
+  private static final double NEARLY_SINGULAR = 1.0e3;
+  private static final double NEARLY_SINGULAR_PRECISE = 1.0e6;
+
+  /** The largest dimension for {@link #nearlyDefective(IExpr, IExpr, EvalEngine)}. */
+  private static final int MAX_NEARLY_DEFECTIVE_DIMENSION = 30;
+
+  /** The time limit in milliseconds for {@link #nearlyDefective(IExpr, IExpr, EvalEngine)}. */
+  private static final long NEARLY_DEFECTIVE_MILLIS = 10_000L;
+
+  /** The digits which a value of the function may lose in {@link #nearlyDefective}. */
+  private static final long LOST_DIGITS = 20L;
+
+  /**
+   * Whether <code>inverse</code> is the inverse of a matrix of unit eigenvectors with inexact
+   * numbers which are so close to linearly dependent ones that the product with them loses digits.
+   */
+  static boolean isNearlySingular(IExpr inverse) {
+    if (inverse.isMatrix(false) == null || !inverse.normal(false).isAST()) {
+      return false;
+    }
+    final Predicate<IExpr> large = x -> x.isInexactNumber()
+        && x.evalfc().norm() > (isMachineNumber(x) ? NEARLY_SINGULAR : NEARLY_SINGULAR_PRECISE);
+    return ((IAST) inverse.normal(false))
+        .exists(row -> row.isAST() && ((IAST) row).exists(large));
+  }
+
+  /**
+   * The function of a machine matrix without a well-conditioned basis of eigenvectors.
+   *
+   * @return {@link F#NIL} if the matrix has an entry which isn't a number, or if the function isn't
+   *         differentiable at an eigenvalue
+   */
+  private static @AllowNIL IExpr nearlyDefective(IExpr f, IExpr m, EvalEngine engine) {
+    final IExpr matrix = m.normal(false);
+    if (matrix.argSize() > MAX_NEARLY_DEFECTIVE_DIMENSION
+        || matrix.isFree(x -> isMachineNumber(x), false)
+        || !((IAST) matrix).forAll(row -> ((IAST) row).forAll(x -> x.isNumericFunction(true)))) {
+      return F.NIL;
+    }
+    final Complex[][] entries = matrix.toComplexMatrix();
+    if (entries == null) {
+      return F.NIL;
+    }
+    // the machine numbers of the function stand for their exact values
+    final long digits = ApfloatMatrices.FUNCTION_DIGITS;
+    final IExpr preciseFunction = f.replaceAll(x -> isMachineNumber(x) //
+        ? preciseNumber(ApfloatArrays.exactValue(x.evalfc().getReal(), x.evalfc().getImaginary(),
+            digits))
+        : F.NIL).orElse(f);
+    return TimeLimits.callOrNil(engine, () -> {
+      final Complex[][] result = ApfloatMatrices.machineMatrixFunction(entries, x -> {
+        final IExpr value;
+        final long oldPrecision = engine.getNumericPrecision();
+        try {
+          engine.setNumericPrecision(digits);
+          value = engine.evalN(F.unaryAST1(preciseFunction, preciseNumber(x)), digits);
+        } finally {
+          engine.setNumericPrecision(oldPrecision);
+        }
+        if (!value.isNumber()) {
+          return null;
+        }
+        final Apcomplex z = ((INumber) value).apcomplexValue();
+        return z.precision() < digits - LOST_DIGITS ? null : z;
+      });
+      return result == null ? F.NIL
+          : F.mapRange(0, result.length,
+              i -> F.mapRange(0, result.length, j -> result[i][j].getImaginary() == 0.0 //
+                  ? F.num(result[i][j].getReal())
+                  : F.complexNum(result[i][j])));
+    }, NEARLY_DEFECTIVE_MILLIS);
+  }
+
+  private static IExpr preciseNumber(Apcomplex x) {
+    return x.imag().signum() == 0 ? F.num(x.real()) : F.complexNum(x);
+  }
+
   @Override
   public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
     IExpr f = ast.arg1();
@@ -183,6 +270,13 @@ public class MatrixFunction extends AbstractFunctionEvaluator {
         // Compute Inverse(S). A defective matrix gives a singular S; the Jordan fallback below
         // handles that case, so the `Inverse::sing` message must not reach the user.
         IExpr sInverse = evalQuiet(F.Inverse(sMatrix), engine);
+
+        if (!sInverse.isList() || isNearlySingular(sInverse)) {
+          final IExpr result = nearlyDefective(f, m, engine);
+          if (result.isPresent()) {
+            return Convert.simplifyMatrixEntries(result, engine);
+          }
+        }
 
         // Check if the eigenvectors matrix is invertible (i.e., matrix is diagonalizable)
         if (sInverse.isList()) {

@@ -1,7 +1,10 @@
 package org.matheclipse.core.numerics.linalg;
 
+import java.util.Random;
+import java.util.function.UnaryOperator;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
+import org.apfloat.FixedPrecisionApcomplexHelper;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -201,6 +204,19 @@ public final class ApfloatMatrices {
       org.hipparchus.complex.Complex[][] vectors) {
   }
 
+  /** The exact values of the entries of a square machine matrix with a given precision. */
+  private static Apcomplex[][] exactEntries(org.hipparchus.complex.Complex[][] matrix,
+      long digits) {
+    final Apcomplex[][] a = new Apcomplex[matrix.length][matrix.length];
+    for (int i = 0; i < matrix.length; i++) {
+      for (int j = 0; j < matrix.length; j++) {
+        a[i][j] = ApfloatArrays.exactValue(matrix[i][j].getReal(), matrix[i][j].getImaginary(),
+            digits);
+      }
+    }
+    return a;
+  }
+
   /**
    * The eigenvalues and the unit eigenvectors of a square machine matrix, computed from the exact
    * values of its entries with more digits and rounded to machine numbers, see
@@ -220,16 +236,8 @@ public final class ApfloatMatrices {
       }
     }
     final int n = matrix.length;
-    final ApfloatEigensystem.Eigensystem system = ApfloatEigensystem.decompose(digits -> {
-      final Apcomplex[][] a = new Apcomplex[n][n];
-      for (int i = 0; i < n; i++) {
-        for (int j = 0; j < n; j++) {
-          a[i][j] = ApfloatArrays.exactValue(matrix[i][j].getReal(), matrix[i][j].getImaginary(),
-              digits);
-        }
-      }
-      return a;
-    }, MACHINE_DIGITS, true, CHECKPOINT);
+    final ApfloatEigensystem.Eigensystem system = ApfloatEigensystem
+        .decompose(digits -> exactEntries(matrix, digits), MACHINE_DIGITS, true, CHECKPOINT);
     if (system == null) {
       return null;
     }
@@ -238,6 +246,112 @@ public final class ApfloatMatrices {
       vectors[i] = toComplex(system.vectors()[i]);
     }
     return new MachineEigensystem(toComplex(system.values()), vectors);
+  }
+
+  /** The digits of the values of the function in {@link #machineMatrixFunction}. */
+  public static final long FUNCTION_DIGITS = 80L;
+
+  /** The relative change of a matrix is <code>10^-25</code>. */
+  private static final long CHANGE_DIGITS = 25L;
+
+  /** The largest relative difference of the functions of two changed matrices. */
+  private static final double MAX_DIFFERENCE = 1.0e-15;
+
+  /** The relative size of an entry which only stands for the change of the matrix. */
+  private static final double NEGLIGIBLE_ENTRY = 1.0e-20;
+
+  /**
+   * The function of a machine matrix which has no basis of eigenvectors, or one which is too close
+   * to a singular matrix for machine numbers. Such a matrix is changed by a relative amount of
+   * <code>10^-25</code>, after which its eigenvalues are different, and the function is computed
+   * from the eigenvectors with enough digits. This is done for two changes; if the function isn't
+   * differentiable at an eigenvalue, like <code>Sqrt</code> at <code>0</code>, or if it jumps there,
+   * the two results are different.
+   *
+   * @param matrix the entries of a square matrix
+   * @param function the values of the function for arbitrary-precision numbers; <code>null</code>
+   *        for a missing one
+   * @return <code>null</code> if the function isn't found
+   */
+  public static org.hipparchus.complex.Complex[][] machineMatrixFunction(
+      org.hipparchus.complex.Complex[][] matrix, UnaryOperator<Apcomplex> function) {
+    final Apcomplex[][] first = changedMatrixFunction(matrix, function, 1);
+    final Apcomplex[][] second = first == null ? null : changedMatrixFunction(matrix, function, 2);
+    if (second == null) {
+      return null;
+    }
+    final int n = matrix.length;
+    final FixedPrecisionApcomplexHelper h = new FixedPrecisionApcomplexHelper(FUNCTION_DIGITS);
+    Apfloat size = Apfloat.ZERO;
+    Apfloat difference = Apfloat.ZERO;
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        size = ApfloatArrays.max(size, h.abs(first[i][j]));
+        difference = ApfloatArrays.max(difference, h.abs(h.subtract(first[i][j], second[i][j])));
+      }
+    }
+    if (difference.compareTo(size.multiply(new Apfloat(MAX_DIFFERENCE))) > 0) {
+      return null;
+    }
+    final Apfloat negligible = size.multiply(new Apfloat(NEGLIGIBLE_ENTRY));
+    final org.hipparchus.complex.Complex[][] result = new org.hipparchus.complex.Complex[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        result[i][j] =
+            new org.hipparchus.complex.Complex(
+                ApfloatArrays.significant(first[i][j].real(), negligible),
+                ApfloatArrays.significant(first[i][j].imag(), negligible));
+        if (!Double.isFinite(result[i][j].norm())) {
+          return null;
+        }
+      }
+    }
+    return result;
+  }
+
+  /** The function of the matrix with a small change of its entries, which depends on the seed. */
+  private static Apcomplex[][] changedMatrixFunction(org.hipparchus.complex.Complex[][] matrix,
+      UnaryOperator<Apcomplex> function, long seed) {
+    final int n = matrix.length;
+    double size = 0.0;
+    for (org.hipparchus.complex.Complex[] row : matrix) {
+      for (org.hipparchus.complex.Complex z : row) {
+        size = Math.max(size, z.norm());
+      }
+    }
+    if (size == 0.0 || !Double.isFinite(size)) {
+      return null;
+    }
+    final Random random = new Random(seed);
+    final double[][] change = new double[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        change[i][j] = 2.0 * random.nextDouble() - 1.0;
+      }
+    }
+    final double largest = size;
+    final ApfloatEigensystem.Eigensystem system = ApfloatEigensystem.decompose(digits -> {
+      final Apfloat unit =
+          new Apfloat(largest, digits).multiply(new Apfloat("1e-" + CHANGE_DIGITS, digits));
+      final Apcomplex[][] a = exactEntries(matrix, digits);
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          a[i][j] = a[i][j].add(unit.multiply(new Apfloat(change[i][j], digits)));
+        }
+      }
+      return a;
+    }, FUNCTION_DIGITS, true, CHECKPOINT);
+    if (system == null) {
+      return null;
+    }
+    final Apcomplex[] values = new Apcomplex[n];
+    for (int i = 0; i < n; i++) {
+      values[i] = function.apply(system.values()[i]);
+      if (values[i] == null) {
+        return null;
+      }
+    }
+    return ApfloatMatrixMath.fromEigensystem(values, system.vectors(), FUNCTION_DIGITS);
   }
 
   private static org.hipparchus.complex.Complex[] toComplex(Apcomplex[] a) {

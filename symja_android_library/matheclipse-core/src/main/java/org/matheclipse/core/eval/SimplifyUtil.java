@@ -1084,7 +1084,11 @@ public class SimplifyUtil extends VisitorExpr {
     }
     IExpr product = F.C1;
     for (int i = 1; i < plusAST.size(); i++) {
-      product = product.multiply(S.Power.of(arguments[i], coefficients[i].div(gcd)));
+      final IInteger power = coefficients[i].div(gcd);
+      if (power.abs().isGT(MAX_LOG_POWER)) {
+        return F.NIL;
+      }
+      product = product.multiply(S.Power.of(arguments[i], power));
     }
     return F.Times(gcd, F.Log(eval(product)));
   }
@@ -1128,6 +1132,13 @@ public class SimplifyUtil extends VisitorExpr {
     IExpr result = foldLogs(plusAST, true);
     return result != null ? result : foldLogs(plusAST, false);
   }
+
+  /**
+   * The largest power <code>p</code> for which <code>p*Log(z)</code> joins another logarithm as
+   * <code>z^p</code>: the number is written with all its digits, and it is beyond the range of the
+   * integers for a large <code>p</code>.
+   */
+  private static final IInteger MAX_LOG_POWER = F.ZZ(1000);
 
   /**
    * The fold of {@link #tryPlusLog(IAST)} after the positive factors are split off.
@@ -1181,7 +1192,7 @@ public class SimplifyUtil extends VisitorExpr {
         continue;
       }
       IRational ratio = coefficients[i].divideBy(unit).normalize();
-      if (!ratio.isInteger()) {
+      if (!ratio.isInteger() || ratio.abs().isGT(MAX_LOG_POWER)) {
         rest.append(plusAST.get(i));
         continue;
       }

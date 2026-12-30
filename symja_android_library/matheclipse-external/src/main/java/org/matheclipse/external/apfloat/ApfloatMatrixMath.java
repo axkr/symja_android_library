@@ -294,4 +294,93 @@ public final class ApfloatMatrixMath {
     }
     return result;
   }
+
+  /**
+   * The solution <code>Y</code> of <code>M Y == C</code> by the LU decomposition with partial
+   * pivoting.
+   *
+   * @return <code>null</code> if <code>m</code> is singular
+   */
+  public static Apcomplex[][] solve(Apcomplex[][] m, Apcomplex[][] c,
+      FixedPrecisionApcomplexHelper h) {
+    final int size = m.length;
+    final int columns = c[0].length;
+    Apcomplex[][] lu = new Apcomplex[size][];
+    Apcomplex[][] y = new Apcomplex[size][];
+    for (int i = 0; i < size; i++) {
+      lu[i] = m[i].clone();
+      y[i] = c[i].clone();
+    }
+    for (int k = 0; k < size; k++) {
+      int pivot = k;
+      Apfloat largest = h.abs(lu[k][k]);
+      for (int i = k + 1; i < size; i++) {
+        Apfloat value = h.abs(lu[i][k]);
+        if (value.compareTo(largest) > 0) {
+          largest = value;
+          pivot = i;
+        }
+      }
+      if (largest.signum() == 0) {
+        return null;
+      }
+      Apcomplex[] swap = lu[k];
+      lu[k] = lu[pivot];
+      lu[pivot] = swap;
+      swap = y[k];
+      y[k] = y[pivot];
+      y[pivot] = swap;
+      for (int i = k + 1; i < size; i++) {
+        if (lu[i][k].equals(Apcomplex.ZERO)) {
+          continue;
+        }
+        Apcomplex factor = h.divide(lu[i][k], lu[k][k]);
+        for (int j = k + 1; j < size; j++) {
+          lu[i][j] = h.subtract(lu[i][j], h.multiply(factor, lu[k][j]));
+        }
+        for (int j = 0; j < columns; j++) {
+          y[i][j] = h.subtract(y[i][j], h.multiply(factor, y[k][j]));
+        }
+      }
+    }
+    for (int k = size - 1; k >= 0; k--) {
+      for (int j = 0; j < columns; j++) {
+        Apcomplex sum = y[k][j];
+        for (int i = k + 1; i < size; i++) {
+          sum = h.subtract(sum, h.multiply(lu[k][i], y[i][j]));
+        }
+        y[k][j] = h.divide(sum, lu[k][k]);
+      }
+    }
+    return y;
+  }
+
+  /**
+   * The matrix with the eigenvectors <code>vectors</code> and the eigenvalues <code>values</code>.
+   *
+   * @param vectors the eigenvectors as rows
+   * @return <code>null</code> if the eigenvectors are linearly dependent
+   */
+  public static Apcomplex[][] fromEigensystem(Apcomplex[] values, Apcomplex[][] vectors,
+      long digits) {
+    final FixedPrecisionApcomplexHelper h = new FixedPrecisionApcomplexHelper(digits);
+    final int n = values.length;
+    final Apcomplex[][] scaled = new Apcomplex[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        scaled[i][j] = h.multiply(values[i], vectors[i][j]);
+      }
+    }
+    final Apcomplex[][] transposed = solve(vectors, scaled, h);
+    if (transposed == null) {
+      return null;
+    }
+    final Apcomplex[][] result = new Apcomplex[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        result[i][j] = transposed[j][i];
+      }
+    }
+    return result;
+  }
 }

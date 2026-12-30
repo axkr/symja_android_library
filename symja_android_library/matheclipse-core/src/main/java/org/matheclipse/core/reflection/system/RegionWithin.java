@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.function.Function;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -24,6 +25,13 @@ public class RegionWithin extends AbstractFunctionEvaluator {
 
     if (isFullOrEmpty(reg1) || isFullOrEmpty(reg2)) {
       return fullOrEmptyWithin(reg1, reg2, engine);
+    }
+
+    if (BooleanRegions.isBooleanRegion(reg1) || BooleanRegions.isBooleanRegion(reg2)) {
+      final IExpr within = booleanWithin(reg1, reg2, engine);
+      if (within.isPresent()) {
+        return within;
+      }
     }
 
     if (reg2.isAST()) {
@@ -108,6 +116,54 @@ public class RegionWithin extends AbstractFunctionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * One of the regions is a combination of others. A region contains a union exactly when it
+   * contains all of its parts, and it lies in an intersection exactly when it lies in all of its
+   * parts. A union contains what one of its parts contains, and an intersection, also one with the
+   * complement of a region, lies in what contains one of its parts.
+   *
+   * @return {@link F#NIL} if the parts don't decide
+   */
+  private static @AllowNIL IExpr booleanWithin(IExpr reg1, IExpr reg2, EvalEngine engine) {
+    if (BooleanRegions.isJunction(reg2, S.Or)) {
+      return allWithin((IAST) reg2.second(), part -> isWithin(reg1, part, engine));
+    }
+    if (BooleanRegions.isJunction(reg1, S.And)) {
+      return allWithin((IAST) reg1.second(), part -> isWithin(part, reg2, engine));
+    }
+    if (BooleanRegions.isJunction(reg1, S.Or)
+        && ((IAST) reg1.second()).exists(part -> isWithin(part, reg2, engine).isTrue())) {
+      return S.True;
+    }
+    if (BooleanRegions.isBooleanRegion(reg2) && reg2.first().first().isAnd()) {
+      final IAST parts = (IAST) reg2.second();
+      for (IExpr x : (IAST) reg2.first().first()) {
+        final int slot = x.isAST(S.Slot, 2) ? x.first().toIntDefault() : -1;
+        if (slot > 0 && slot <= parts.argSize()
+            && isWithin(reg1, parts.get(slot), engine).isTrue()) {
+          return S.True;
+        }
+      }
+    }
+    return F.NIL;
+  }
+
+  private static IExpr isWithin(IExpr reg1, IExpr reg2, EvalEngine engine) {
+    return engine.evalQuiet(F.binaryAST2(S.RegionWithin, reg1, reg2));
+  }
+
+  private static @AllowNIL IExpr allWithin(IAST parts, Function<IExpr, IExpr> within) {
+    boolean undecided = false;
+    for (IExpr part : parts) {
+      final IExpr result = within.apply(part);
+      if (result.isFalse()) {
+        return S.False;
+      }
+      undecided |= !result.isTrue();
+    }
+    return undecided ? F.NIL : S.True;
   }
 
   private static boolean isFullOrEmpty(IExpr reg) {

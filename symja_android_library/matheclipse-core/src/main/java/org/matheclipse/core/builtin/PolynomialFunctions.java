@@ -329,6 +329,10 @@ public class PolynomialFunctions {
         // Cos(Pi*n*(1/2))
         return F.Cos(F.Times(F.C1D2, S.Pi, n));
       }
+      if (z.isOne()) {
+        // Cos(n*ArcCos(1))
+        return z;
+      }
 
       return F.NIL;
     }

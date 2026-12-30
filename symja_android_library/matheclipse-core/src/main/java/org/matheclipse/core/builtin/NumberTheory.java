@@ -2047,7 +2047,7 @@ public final class NumberTheory {
    * False
    * </pre>
    */
-  private static class CoprimeQ extends AbstractFunctionEvaluator {
+  private static class CoprimeQ extends AbstractFunctionOptionEvaluator {
 
     /**
      * The integers a and b are said to be <i>coprime</i> or <i>relatively prime</i> if they have no
@@ -2057,8 +2057,16 @@ public final class NumberTheory {
      * See <a href="http://en.wikipedia.org/wiki/Coprime">Wikipedia:Coprime</a>
      */
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      final int size = ast.size();
+    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
+        final EvalEngine engine, final IAST originalAST) {
+      if (ast.exists(IExpr::isComplex) && originalAST
+          .exists(x -> x.isRuleAST() && x.first() == S.GaussianIntegers && x.second().isFalse())) {
+        // Inappropriate parameter: `1`.
+        return Errors.printMessage(S.CoprimeQ, "par",
+            F.list(F.Rule(S.GaussianIntegers, S.False)), engine);
+      }
+      // integers without a common integer factor have no common Gaussian factor
+      final int size = argSize + 1;
       if (size < 2) {
         return S.False;
       }
@@ -2089,8 +2097,14 @@ public final class NumberTheory {
     }
 
     @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_0_INFINITY;
+    }
+
+    @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.LISTABLE);
+      setOptions(newSymbol, S.GaussianIntegers, S.False);
     }
   }
 

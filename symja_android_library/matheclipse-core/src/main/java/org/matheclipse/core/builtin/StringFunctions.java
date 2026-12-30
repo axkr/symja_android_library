@@ -2571,13 +2571,14 @@ public final class StringFunctions {
       }
       String str1 = arg1.toString();
       String str2 = arg2.toString();
+      // a character outside of the basic plane has two chars
+      final int length = str1.codePointCount(0, str1.length());
       int[] listOfInts;
       if (ast.arg3().isList()) {
-        listOfInts = Validate.checkListOfInts(ast, ast.arg3(), -str1.length() - 1,
-            str1.length() + 1, engine);
+        listOfInts = Validate.checkListOfInts(ast, ast.arg3(), -length - 1, length + 1, engine);
       } else {
         int pos = ast.arg3().toMachineInt();
-        if (Math.abs(pos) > str1.length() + 1) {
+        if (Math.abs(pos) > length + 1) {
           return Errors.printMessage(ast.topHead(), "ins", F.list(ast.arg3(), arg1), engine);
         }
         listOfInts = new int[] {pos};
@@ -2589,7 +2590,7 @@ public final class StringFunctions {
         StringBuilder buf = new StringBuilder(str1.length() + str2.length() * listOfInts.length);
         for (int i = 0; i < listOfInts.length; i++) {
           if (listOfInts[i] < 0) {
-            listOfInts[i] = str1.length() + listOfInts[i] + 2;
+            listOfInts[i] = length + listOfInts[i] + 2;
           } else if (listOfInts[i] == 0) {
             return Errors.printPositionMessage(ast.topHead(), "ins", arg1, 0, engine);
           }
@@ -2597,8 +2598,9 @@ public final class StringFunctions {
         Arrays.sort(listOfInts);
         int lastPos = 0;
         for (int i = 0; i < listOfInts.length; i++) {
-          buf.append(str1.substring(lastPos, listOfInts[i] - 1));
-          lastPos = listOfInts[i] - 1;
+          final int position = str1.offsetByCodePoints(0, listOfInts[i] - 1);
+          buf.append(str1, lastPos, position);
+          lastPos = position;
           buf.append(str2);
         }
         buf.append(str1.substring(lastPos));
