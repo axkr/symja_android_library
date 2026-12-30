@@ -476,6 +476,9 @@ public class Errors {
       "fdimc",
       "When parameter values satisfy the condition `1`, the solution set contains a"
           + " full-dimensional component; use Reduce for complete solution information.", //
+      "fulldim",
+      "The solution set contains a full-dimensional component; use Reduce for complete solution"
+          + " information.", //
       "fdup", "Duplicate parameter `1` found in `2`.", //
       "fdguess", "Form of start specification `1` supports only one start value for a variable.",
       "fdss", "Search specification `1` should be a list with 1 to 3 elements.", //

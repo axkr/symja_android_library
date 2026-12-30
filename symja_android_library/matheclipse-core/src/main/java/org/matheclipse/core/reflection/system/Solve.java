@@ -8989,7 +8989,18 @@ public class Solve extends AbstractFunctionOptionEvaluator {
 
   private @AllowNIL IExpr solutions(IAST ast, final int argSize, final IExpr[] options,
       final EvalEngine engine, IAST originalAST) {
+    final boolean isModular =
+        !SolveOptions.of(SolveOptions.SOLVE_KEYS, options).modulus().isZero();
     if (ast.argSize() < 2 || argSize == 1) {
+      if (argSize == 1 && !isModular) {
+        final IAST variables = VariablesSet.getAlgebraicVariables(ast.arg1(), false);
+        if (variables.isNonEmptyList()) {
+          final IExpr everywhere = solveWithoutEquations(ast.arg1(), variables, false, engine);
+          if (everywhere.isPresent()) {
+            return everywhere;
+          }
+        }
+      }
       return evaluateSolve(ast, argSize, options, engine, originalAST);
     }
     if (argSize <= 3 && isRestrictingParameters(ast.arg1(), ast.arg2())) {
@@ -9040,6 +9051,13 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     if (!ast.arg1().isFree(x -> x.isAST(S.Unequal) && x.argSize() > 2, true)) {
       return engine.evaluateNIL(
           originalAST.setAtCopy(1, Reduce.withPairsOfInequations(ast.arg1())));
+    }
+    if (complexOrReal && !isModular) {
+      final IExpr everywhere = solveWithoutEquations(ast.arg1(), ast.arg2().makeList(),
+          argSize == 3 && ast.arg3() == S.Reals, engine);
+      if (everywhere.isPresent()) {
+        return everywhere;
+      }
     }
     if (complexOrReal && everyRoot) {
       final IExpr different = solveWithInequations(ast, originalAST,
@@ -9217,6 +9235,97 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The solution <code>{{}}</code> of a system without equations, whose solutions near a solution
+   * are all the points there: inequations <code>u!=v</code>, and inequalities between polynomials.
+   * No variable has values which can be listed then. The inequality <code>t&gt;s</code> needs a
+   * real parameter <code>s</code>, so it has no solution for general values of <code>s</code>.
+   *
+   * @param variables the variables; other symbols are parameters
+   * @return {@link F#NIL} for other systems, and for systems which hold for no point or for single
+   *         points only
+   */
+  static @AllowNIL IExpr solveWithoutEquations(IExpr system, IAST variables, boolean reals,
+      EvalEngine engine) {
+    final IAST relations = system.isAnd() || system.isList() ? (IAST) system : F.list(system);
+    if (relations.isEmpty() || !variables.forAll(x -> x.isVariable())
+        || !relations.forAll(x -> x.isAST(S.Unequal, 3) || SolveConditions.isOrdering(x))) {
+      return F.NIL;
+    }
+    final IAST symbols = new VariablesSet(system).getVarList();
+    final boolean isPolynomial = relations.forAll(relation -> ((IAST) relation)
+        .forAll(side -> side.isBuiltInSymbol() && relation.isAST(S.Inequality)
+            || side.isPolynomial(symbols)));
+    if (!relations.exists(x -> SolveConditions.isOrdering(x))) {
+      if (!isPolynomial
+          && (reals || !relations.forAll(x -> ((IAST) x)
+              .forAll(side -> isAnalytic(side, relations.argSize() > 1))))) {
+        return F.NIL;
+      }
+      // the zeros of an analytic function are isolated or the function is 0
+      return relations.exists(x -> F.Subtract(x.first(), x.second()).isPossibleZero(true))
+          ? F.NIL
+          : fullDimensionalSolution(engine);
+    }
+    if (!isPolynomial) {
+      return F.NIL;
+    }
+    if (!symbols.forAll(x -> variables.contains(x))) {
+      final IAST parameters = symbols.select(x -> !variables.contains(x));
+      if (reals || relations.argSize() > 1 || relations.first().argSize() != 2
+          || !variables.exists(x -> {
+            final IAST relation = (IAST) relations.first();
+            final IExpr slope =
+                engine.evaluate(F.D(F.Subtract(relation.arg1(), relation.arg2()), x));
+            return slope.isNumericFunction(true) && !slope.isPossibleZero(false);
+          })) {
+        return F.NIL;
+      }
+      // When parameter values satisfy the condition `1`, the solution set contains a
+      // full-dimensional component; use Reduce for complete solution information.
+      Errors.printMessage(S.Solve, "fdimc",
+          F.list(F.mapList(parameters, x -> F.Element(x, S.Reals)).apply(S.And)
+              .oneIdentity(S.True)),
+          engine);
+      return F.CEmptyList;
+    }
+    // the points inside t^2<=4, and none for t^2<=0
+    final IExpr interior = F.subst(relations.apply(S.And),
+        x -> x == S.LessEqual ? S.Less : x == S.GreaterEqual ? S.Greater : F.NIL);
+    final IExpr reduced = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(
+            F.ternaryAST3(S.Reduce, interior, variables, reals ? S.Reals : S.Complexes)),
+        PIECEWISE_REDUCE_MILLIS);
+    return reduced.isPresent() && !reduced.isFalse() && reduced.isFree(S.Reduce, true)
+        ? fullDimensionalSolution(engine)
+        : F.NIL;
+  }
+
+  private static IExpr fullDimensionalSolution(EvalEngine engine) {
+    // The solution set contains a full-dimensional component; use Reduce for complete solution
+    // information.
+    Errors.printMessage(S.Solve, "fulldim", F.CEmptyList, engine);
+    return F.list(F.CEmptyList);
+  }
+
+  /**
+   * Whether the expression has only sums, products, powers and elementary functions.
+   *
+   * @param singleValued without branches: one of <code>Sqrt(t^2)-t</code> and
+   *        <code>Sqrt(t^2)+t</code> is 0 at each point, though none of them is 0 everywhere
+   */
+  private static boolean isAnalytic(IExpr expr, boolean singleValued) {
+    if (!expr.isAST()) {
+      return true;
+    }
+    final boolean isElementary = expr.isPlus() || expr.isTimes() || expr.isHyperbolicFunction()
+        || expr.isPower()
+            && (!singleValued || expr.exponent().isInteger() || expr.base().isNumericFunction(true))
+        || expr.isLog() && !singleValued
+        || expr.isTrigFunction() && (!singleValued || expr.isSin() || expr.isCos() || expr.isTan());
+    return isElementary && ((IAST) expr).forAll(x -> isAnalytic(x, singleValued));
+  }
+
+  /**
    * The system as one list without lists and conjunctions inside.
    *
    * @return {@link F#NIL} if there are none
@@ -9299,7 +9408,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    *
    * @return {@link F#NIL} if the reduced form isn't a finite set of points or of families
    */
-  private static @AllowNIL IExpr rulesOf(IExpr reduced, IExpr variable) {
+  static @AllowNIL IExpr rulesOf(IExpr reduced, IExpr variable) {
     if (reduced.isNIL()) {
       return F.NIL;
     }
@@ -9730,6 +9839,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         continue;
       }
       final IExpr variable = inFunction.arg1();
+      if (relations.count(x -> x.isEqual() && !x.isFree(variable, true)) > 1) {
+        // the value of a variable in a coupled system is listed once
+        continue;
+      }
       IExpr polynomial = exactNumerator(function, variable, engine);
       if (polynomial.isNIL()) {
         continue;
@@ -10502,10 +10615,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     IASTAppendable solutions = F.ListAlloc(branches.argSize());
+    final IASTAppendable unrestricted = F.ListAlloc();
     for (IExpr branch : branches) {
       IExpr solved = engine.evaluate(withOptions.setAtCopy(1, branch));
       if (!solved.isList() || !(solved.isEmptyList() || solved.isListOfLists())) {
         return F.NIL;
+      }
+      if (((IAST) solved).contains(F.CEmptyList)) {
+        // almost every value of the variables near a solution fulfills this branch
+        unrestricted.append(branch);
+        continue;
       }
       for (IExpr solution : (IAST) solved) {
         if (!solutions.contains(solution)) {
@@ -10513,7 +10632,15 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         }
       }
     }
+    if (!unrestricted.isEmpty()) {
+      solutions = (IASTAppendable) solutions.removeIf(solution -> unrestricted.exists(
+          branch -> engine.evalQuiet(F.subst(branch, (IAST) solution)).isTrue()))
+          .copyAppendable();
+    }
     EvalAttributes.sort(solutions);
+    if (!unrestricted.isEmpty()) {
+      solutions.append(F.CEmptyList);
+    }
     // MaxRoots limits the number of all the solutions, not the one of each branch
     int maxRoots = maxRootsOf(withOptions);
     if (maxRoots > 0 && solutions.argSize() > maxRoots) {

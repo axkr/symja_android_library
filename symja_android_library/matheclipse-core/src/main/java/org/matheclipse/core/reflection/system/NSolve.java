@@ -45,6 +45,7 @@ import org.matheclipse.core.reflection.system.Solve.SolveData;
 import org.matheclipse.core.eval.util.IntervalRoots;
 import org.matheclipse.core.eval.util.RealSystemRoots;
 import org.matheclipse.core.eval.util.DataPrecision;
+import org.matheclipse.core.eval.util.SolutionMultiplicity;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.reduce.AnalyticZeros;
 import org.matheclipse.external.apfloat.ApcomplexPolynomialRoots;
@@ -83,6 +84,29 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
    * @return the list of solution lists or {@link F#NIL}
    */
   static IExpr solveWithOptions(IAST ast, int argSize, final IExpr[] options,
+      final EvalEngine engine) {
+    final boolean isDomain = argSize == 3 && (ast.arg3() == S.Reals || ast.arg3() == S.Complexes);
+    if (argSize == 2 && !isPrecisionSpecification(ast.arg2()) || isDomain
+        || argSize == 3 && isPrecisionSpecification(ast.arg3())) {
+      final IExpr everywhere = Solve.solveWithoutEquations(ast.arg1(), ast.arg2().makeList(),
+          isDomain && ast.arg3() == S.Reals, engine);
+      if (everywhere.isPresent()) {
+        return everywhere;
+      }
+    }
+    final IExpr solutions = solutions(ast, argSize, options, engine);
+    if (!solutions.isListOfLists() || argSize < 2) {
+      return solutions;
+    }
+    final IAST repeated = SolutionMultiplicity.withCopies(ast.arg1(), ast.arg2().makeList(),
+        (IAST) solutions, engine);
+    final int maxRoots = maxRoots(SolveOptions.of(SolveOptions.NSOLVE_KEYS, options));
+    return repeated != solutions && maxRoots > 0 && repeated.argSize() > maxRoots
+        ? repeated.subList(1, maxRoots + 1)
+        : repeated;
+  }
+
+  private static IExpr solutions(IAST ast, int argSize, final IExpr[] options,
       final EvalEngine engine) {
     if (argSize == 2 && isPrecisionSpecification(ast.arg2())) {
       // NSolve(eqns, p) solves for all variables of the equations
@@ -191,14 +215,18 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     if (inverted.isPresent()) {
       return inverted;
     }
+    final IExpr families = SolutionFamilies.members(options, ast, precision, engine);
+    if (families.isPresent()) {
+      return families;
+    }
     IExpr repeatedRoots = solveSquareFreeFactors(options, ast, precision, engine);
     if (repeatedRoots.isPresent()) {
       return repeatedRoots;
     }
     if (precision == SolveUtils.MACHINE_PRECISION_REQUESTED) {
-      IExpr families = realRootsOfExactSolution(options, ast, true, engine);
-      if (families.isPresent()) {
-        return families;
+      IExpr periodicRoots = realRootsOfExactSolution(options, ast, true, engine);
+      if (periodicRoots.isPresent()) {
+        return periodicRoots;
       }
       IExpr trigonometric = solveTrigonometricSystem(ast, engine);
       if (trigonometric == S.$Failed) {
@@ -372,7 +400,9 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       return others;
     }
     final IASTAppendable result = ((IAST) real).copyAppendable();
-    for (IExpr solution : (IAST) others) {
+    for (IExpr other : (IAST) others) {
+      // 2.3219+I*0.0 is the real solution 2.3219
+      final IAST solution = withoutImaginaryNoise((IAST) other);
       if (solution.argSize() == variables.argSize()
           && ((IAST) solution).forAll(rule -> rule.isRule() && rule.second().isNumber())
           && (((IAST) solution).exists(rule -> !rule.second().isReal())
@@ -405,8 +435,8 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
    */
   private static @AllowNIL IExpr realRootsOfExactSolution(SolveOptions options, IAST ast,
       boolean periodic, EvalEngine engine) {
-    if (ast.argSize() != 3 || ast.arg3() != S.Reals
-        || !(options.maxRoots().isInfinity() || options.maxRoots().isAutomatic())) {
+    if (ast.argSize() != 3 || ast.arg3() != S.Reals || !periodic
+        && !(options.maxRoots().isInfinity() || options.maxRoots().isAutomatic())) {
       return F.NIL;
     }
     IAST variables = ast.arg2().makeList();
@@ -529,7 +559,12 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
             && ((IAST) s).forAll(rule -> rule.isRule()))) {
       return F.NIL;
     }
-    return ((IAST) solutions).map(solution -> ((IAST) solution).map(rule -> {
+    return withNumericCoefficients((IAST) solutions, engine);
+  }
+
+  /** The families <code>a+b*C(1)</code> with machine numbers <code>a</code> and <code>b</code>. */
+  static IAST withNumericCoefficients(IAST solutions, EvalEngine engine) {
+    return solutions.map(solution -> ((IAST) solution).map(rule -> {
       final IExpr value = rule.second();
       final boolean conditional = value.isAST(S.ConditionalExpression, 3);
       final Map<IExpr, IExpr> integers = new LinkedHashMap<IExpr, IExpr>();
@@ -1104,7 +1139,7 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       EvalEngine engine) {
     final IAST equationAndVariable = equationAndVariable(ast);
     if (equationAndVariable.isNIL()
-        || !options.maxRoots().equals(SolveOptions.DEFAULT_MAX_ROOTS)) {
+        || !(options.maxRoots().isInfinity() || options.maxRoots().isAutomatic())) {
       return F.NIL;
     }
     final IExpr equation = equationAndVariable.first();
@@ -1715,7 +1750,7 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
   }
 
   /** The value of the option <code>MaxRoots</code>, less than 1 for an invalid one. */
-  private static int maxRoots(SolveOptions options) {
+  static int maxRoots(SolveOptions options) {
     final IExpr maxRoots = options.maxRoots();
     return maxRoots.isInfinity() || maxRoots.isAutomatic() ? Integer.MAX_VALUE
         : maxRoots.toIntDefault();
@@ -2000,7 +2035,7 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     return real;
   }
 
-  private static boolean sameSolution(IAST a, IAST b) {
+  static boolean sameSolution(IAST a, IAST b) {
     if (a.argSize() != b.argSize()) {
       return false;
     }

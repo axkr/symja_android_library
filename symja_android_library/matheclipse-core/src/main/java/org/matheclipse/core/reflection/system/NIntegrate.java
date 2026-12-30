@@ -3995,14 +3995,27 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
   /**
    * Whether the integrand is the exact number <code>0</code> between two neighbouring break points.
    * Such a piece adds nothing to the error of the integral, a value which is <code>0</code> by
-   * quadrature does.
+   * quadrature does. An integrand which is an integral itself is <code>0</code> if its own
+   * integrand is.
    */
   private static boolean isZeroBetween(IExpr function, ISymbol x, IExpr lower, IExpr upper,
       EvalEngine engine) {
     for (int numerator : new int[] {17, 41, 73}) {
       final IExpr point =
           F.Plus(lower, F.Times(F.QQ(numerator, 101), F.Subtract(upper, lower)));
-      final IExpr value = engine.evalQuiet(F.subst(function, x, engine.evalQuiet(point)));
+      final IExpr atPoint = F.subst(function, x, engine.evalQuiet(point));
+      if (atPoint.isAST(S.NIntegrate) && atPoint.argSize() > 1 && atPoint.second().isList3()
+          && atPoint.second().first().isSymbol()) {
+        final IAST range = (IAST) atPoint.second();
+        final IExpr inner = atPoint.argSize() > 2 && atPoint.getAt(3).isList()
+            ? ((IAST) atPoint).removeAtCopy(2)
+            : atPoint.first();
+        if (!isZeroBetween(inner, (ISymbol) range.arg1(), range.arg2(), range.arg3(), engine)) {
+          return false;
+        }
+        continue;
+      }
+      final IExpr value = engine.evalQuiet(atPoint);
       if (!value.isExactNumber() || !value.isZero()) {
         return false;
       }

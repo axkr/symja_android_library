@@ -30,7 +30,7 @@ public class NestedPiecewiseQuadratureTest extends ExprEvaluatorTestCase {
   public void testBreakAtMovingEnd() {
     // the inner range ends before the jump at 1/2 for s>1/2
     check("NIntegrate(t^2*If(t>1/2,1,0),{s,0,1},{t,0,1-s},WorkingPrecision->20)", //
-        "0.05729166666666666667");
+        "0.057291666666666666667");
     check("NIntegrate(t^2*If(t>1/2,1,0),{s,0,1},{t,0,1-s})", //
         "0.0572917");
   }
@@ -52,5 +52,14 @@ public class NestedPiecewiseQuadratureTest extends ExprEvaluatorTestCase {
         "4.413050605283349029759129");
     check("NSum(Gamma(j+1/3)*Gamma(j+1/2)/(j!*(j+1)!),{j,1,Infinity},WorkingPrecision->20)", //
         "0.7578053957290902158");
+  }
+
+  @Test
+  public void testPrecisionBesideZeroPiece() {
+    // for s>2/3 the inner integral is 0
+    check("Precision(NIntegrate(If(t>1/3,t,0),{s,0,1},{t,0,1-s},WorkingPrecision->25))", //
+        "25");
+    check("NIntegrate(If(t>1/3,t,0),{s,0,1},{t,0,1-s},WorkingPrecision->25)", //
+        "0.1234567901234567901234568");
   }
 }

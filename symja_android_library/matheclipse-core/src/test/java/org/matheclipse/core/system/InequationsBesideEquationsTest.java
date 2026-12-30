@@ -110,4 +110,78 @@ public class InequationsBesideEquationsTest extends ExprEvaluatorTestCase {
     check("Solve(t^2+4==0&&t!=2*I,t,Reals)", //
         "{}");
   }
+
+  @Test
+  public void testSystemWithoutEquations() {
+    // every point near a solution is a solution, too
+    check("Solve(t*(t-3)!=0,t)", //
+        "{{}}");
+    check("Solve(u^2+v^2<7,{u,v},Reals)", //
+        "{{}}");
+    check("Solve(u-v!=4)", //
+        "{{}}");
+    // t==6 isn't among the values of the other branch
+    check("Solve(t==6||t>8,t)", //
+        "{{t->6},{}}");
+    check("Solve(t==9||t>8,t)", //
+        "{{}}");
+    check("Solve(t>2&&t<=7,t)", //
+        "{{}}");
+    check("Solve(t>3&&t<2,t)", //
+        "{}");
+    check("Solve(t^2<0,t,Reals)", //
+        "{}");
+    check("Solve(t^2<=0,t,Reals)", //
+        "{{t->0}}");
+    // only if the parameter s is real
+    check("Solve(t>s,t)", //
+        "{}");
+    check("Solve(3<t<6,t,Integers)", //
+        "{{t->4},{t->5}}");
+    check("Solve(t!=2,t,Modulus->3)", //
+        "{{t->0},{t->1}}");
+    check("SolveValues({t!=3,s!=1},{t,s})", //
+        "{{t,s}}");
+    check("NSolve(t>2.5,t,Reals)", //
+        "{{}}");
+  }
+
+  @Test
+  public void testInequationsWithParameters() {
+    check("Solve(t!=3*b,t)", //
+        "{{}}");
+    check("Solve(b*t!=2,t)", //
+        "{{}}");
+    check("Solve(b!=2,t)", //
+        "{{}}");
+    check("Solve(t!=Cos(t),t)", //
+        "{{}}");
+    // one of the sides is equal at every point
+    check("Solve(Sqrt(t^2)!=t&&Sqrt(t^2)!=-t,t)", //
+        "Solve(Sqrt(t^2)!=t&&Sqrt(t^2)!=-t,t)");
+    // the sides are equal everywhere
+    check("Solve(Sin(t)^2+Cos(t)^2!=1,t)", //
+        "{}");
+  }
+
+  @Test
+  public void testFractionWithoutResidue() {
+    // 1/7 has no value modulo 7, but 7*t==2 has no solution
+    check("Solve(t==2/7,t,Modulus->7)", //
+        "{}");
+    check("Solve(t/3==2/3,t,Modulus->9)", //
+        "{{t->2}}");
+    check("Reduce(t==2/7,t,Modulus->7)", //
+        "Reduce(t==2/7,t,Modulus->7)");
+    check("Solve({t^2==4,t!=1/3},t,Modulus->3)", //
+        "Solve({t^2==4,t!=1/3},t,Modulus->3)");
+    check("Solve(3*t==1/2,t,Modulus->4)", //
+        "{}");
+    check("Reduce(t!=1/3,t,Modulus->3)", //
+        "Reduce(t!=1/3,t,Modulus->3)");
+    check("Reduce(t==1/2,t,Modulus->7)", //
+        "t==4");
+    check("Solve(t==1/2,t,Modulus->7)", //
+        "{{t->4}}");
+  }
 }

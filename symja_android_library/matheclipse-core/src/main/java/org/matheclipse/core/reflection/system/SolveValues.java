@@ -68,6 +68,14 @@ public class SolveValues extends AbstractFunctionOptionEvaluator {
     IExpr variables = ast.arg2();
     SolveOptions solveOptions = SolveOptions.of(SolveOptions.SOLVE_KEYS, options);
     final IAST call = ast;
+    if (solveOptions.modulus().isZero()
+        && (argSize == 2 || argSize == 3 && (ast.arg3() == S.Reals || ast.arg3() == S.Complexes))) {
+      final IExpr everywhere = Solve.solveWithoutEquations(ast.arg1(), variables.makeList(),
+          argSize == 3 && ast.arg3() == S.Reals, engine);
+      if (everywhere.isPresent()) {
+        return Solve.solutionValues(everywhere, variables);
+      }
+    }
     if (Solve.isEveryRootWanted(solveOptions)) {
       final IExpr factors = DataPrecision.solveFactors(ast.arg1(), variables, engine,
           equation -> engine.evaluate(originalAST.setAtCopy(0, S.Solve).setAtCopy(1, equation)));

@@ -25,6 +25,7 @@ import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reduce.ModularSystemSolver;
 import org.matheclipse.parser.client.ParserConfig;
@@ -856,6 +857,13 @@ public class SolveUtils {
       return Errors.printOptionValue(reportingSymbol, "modp", S.Modulus, modulusOption, engine);
     }
     IInteger modulusValue = (IInteger) modulusOption;
+    // Solve multiplies an equation by its denominators
+    final IExpr invalid = fractionWithoutResidue(reportingSymbol == S.Reduce ? termsList
+        : termsList.select(x -> x.isAST(S.Unequal)), modulusValue);
+    if (invalid.isPresent()) {
+      // `1` is not valid modulo `2`.
+      return Errors.printMessage(reportingSymbol, "nmod", F.list(invalid, modulusValue), engine);
+    }
 
     IASTMutable[] lists = SolveUtils.filterSolveLists(termsList, F.NIL, new boolean[] {false});
     if (lists[2].isPresent()) {
@@ -967,6 +975,31 @@ public class SolveUtils {
       }
     } while (nextResidues(residues, modulus));
     return result;
+  }
+
+  /**
+   * A rational number in a relation or a coefficient whose denominator has no inverse modulo
+   * <code>m</code>: <code>1/5</code> has no value modulo <code>5</code>, nor <code>1/2</code>
+   * modulo <code>4</code>.
+   *
+   * @return {@link F#NIL} if there is none
+   */
+  private static @AllowNIL IExpr fractionWithoutResidue(IExpr expr, IInteger m) {
+    if (expr.isRational()) {
+      return ((IRational) expr).denominator().gcd(m).isOne() ? F.NIL : expr;
+    }
+    if (expr.isPower()) {
+      return fractionWithoutResidue(expr.base(), m);
+    }
+    if (expr.isList() || expr.isRelational() || expr.isPlus() || expr.isTimes()) {
+      for (IExpr x : (IAST) expr) {
+        final IExpr invalid = fractionWithoutResidue(x, m);
+        if (invalid.isPresent()) {
+          return invalid;
+        }
+      }
+    }
+    return F.NIL;
   }
 
   /** The most assignments which are tried for the inequation of two variables. */

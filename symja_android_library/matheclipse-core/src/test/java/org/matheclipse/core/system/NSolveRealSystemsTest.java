@@ -68,4 +68,65 @@ public class NSolveRealSystemsTest extends ExprEvaluatorTestCase {
             + "1),C(1)∈Integers)},{t->ConditionalExpression(9.8696+39.47842*C(1)+39.47842*C(1)^\n"//
             + "2,C(1)∈Integers),s->ConditionalExpression(3.14159+6.28319*C(1),C(1)∈Integers)}}");
   }
+
+  @Test
+  public void testRealSolutionOnce() {
+    // the complex form of the same number isn't another solution
+    check("NSolve(3^t==2,t,MaxRoots->1)", //
+        "{{t->0.63093}}");
+    check("Cases(NSolveValues(2^t==7,t),_Real)", //
+        "{2.80735}");
+  }
+
+  @Test
+  public void testRootsNextToOrigin() {
+    // the solutions next to the origin
+    check("NSolve(Sin(t)==0.25,t,MaxRoots->4)", //
+        "{{t->0.25268},{t->2.88891},{t->-3.39427},{t->-6.03051}}");
+    check("Length(NSolve(Tan(t)==4,t))", //
+        "16");
+    check("NSolveValues((t-2)*Sin(t)==0,t,MaxRoots->4)", //
+        "{0.0,2.0,3.14159,-3.14159}");
+    check("NSolve(E^(3*t)==5,t,MaxRoots->3)", //
+        "{{t->0.536479},{t->0.536479+I*2.0944},{t->0.536479+I*(-2.0944)}}");
+    // one factor has no exact solution
+    check("NSolveValues((Cos(t)-2*t)*Sin(t)==0,t,MaxRoots->3)", //
+        "{0.0,0.450184,3.14159}");
+    // undefined for t==0
+    check("NSolveValues(Sin(2*t)/t==0,t,MaxRoots->2)", //
+        "{1.5708,-1.5708}");
+    check("NSolve((E^t-1)/(E^(2*t)-1)==0,t)", //
+        "{}");
+    // the numbers 1/(k*Pi) approach 0
+    check("NSolveValues(Sin(1/t)==0,t,MaxRoots->2)", //
+        "{0.31831,0.159155}");
+    check("NSolveValues(Sin(t)==0,t,MaxRoots->3,WorkingPrecision->20)", //
+        "{0,3.1415926535897932385,-3.1415926535897932385}");
+    check("NSolve(Cos(t)==1,t,MaxRoots->Infinity)", //
+        "{{t->ConditionalExpression(6.28319*C(1),C(1)∈Integers)}}");
+    check("NSolve(Cos(t)==1,t,Reals,MaxRoots->3)", //
+        "{{t->ConditionalExpression(6.28319*C(1),C(1)∈Integers)}}");
+  }
+
+  @Test
+  public void testMultipleSolutionsOfSystems() {
+    // the line touches the circle
+    check("NSolve({t^2+s^2==4,t==2},{t,s})", //
+        "{{t->2.0,s->0.0},{t->2.0,s->0.0}}");
+    check("NSolve({t^2+s^2==4,t==2},{t,s},Reals)", //
+        "{{t->2.0,s->0.0},{t->2.0,s->0.0}}");
+    check("Length(NSolve({t^3==0,s^2==t},{t,s}))", //
+        "6");
+    check("NSolve({(t-2)^2*(t-5)==0,s==t+1},{t,s})", //
+        "{{t->2.0,s->3.0},{t->2.0,s->3.0},{t->5.0,s->6.0}}");
+    check("NSolve({(t-3)^2==0,t<4},t)", //
+        "{{t->3.0},{t->3.0}}");
+    check("NSolve({t^2+s^2==4,t==2},{t,s},MaxRoots->1)", //
+        "{{t->2.0,s->0.0}}");
+    check("Length(NSolve({t^2+s^2==10,t*s==3},{t,s}))", //
+        "4");
+    // the value of a variable in coupled equations is listed once
+    check("Solve({(t-2)^2==0,s==t+1},{t,s})", //
+        "{{t->2,s->3}}");
+  }
 }
