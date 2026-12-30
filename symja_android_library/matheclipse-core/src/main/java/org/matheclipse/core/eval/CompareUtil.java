@@ -1011,11 +1011,15 @@ public class CompareUtil {
     }
   }
 
+  /** The numbers of digits of {@link #isZeroWithRisingPrecision(IAST, boolean, EvalEngine)}. */
+  private static final int[] ZERO_TEST_DIGITS = {40, 60, 120, 240};
+
   /**
    * The value of a numeric expression with 120 and 240 digits, each with the extra precision of
    * <code>N</code>: it is 0 if every digit is lost, or if what is left shrinks by as many decimals
    * as digits were added, and not 0 if it shrinks less. A difference which loses up to 170
-   * digits is seen that way, <code>Tanh(150)-1</code>.
+   * digits is seen that way, <code>Tanh(150)-1</code>. A number which has the same size with 40 and
+   * with 60 digits is not 0 without the long computation.
    *
    * @param machineZero the answer if the expression has no value with more digits
    */
@@ -1023,13 +1027,17 @@ public class CompareUtil {
       EvalEngine engine) {
     double previous = Double.NaN;
     int previousDigits = 0;
-    for (int digits = 120; digits <= 240; digits *= 2) {
+    for (int digits : ZERO_TEST_DIGITS) {
       IExpr value = evalPrecise(function, digits, engine);
       if (!value.isNumber()) {
         // no value with more digits: what the machine numbers say
-        return machineZero && previousDigits == 0;
+        return machineZero && previousDigits < 120;
       }
       if (F.isExactZero(value)) {
+        if (digits < 120) {
+          previous = Double.NaN;
+          continue;
+        }
         // not the zero of a tolerance: 10^(-130) with 120 digits is a number
         return true;
       }

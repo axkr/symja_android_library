@@ -186,6 +186,31 @@ public class TimeLimitsTest extends ExprEvaluatorTestCase {
     assertFalse(Thread.currentThread().isInterrupted());
   }
 
+  /** Evaluate under a limit of the host, as the consoles do. */
+  private void checkHostLimit(String input, String expected) {
+    IExpr result = evaluator.evaluateWithTimeout(input, 20, TimeUnit.SECONDS, true, null);
+    assertEquals(expected, result.toString());
+  }
+
+  @Test
+  public void testFlowControlAtTopLevel() {
+    // a Return which reaches the top level gives the same result with and without a limit
+    checkHostLimit("Return(5)", "Return(5)");
+    check("Return(5)", "Return(5)");
+    checkHostLimit("Return()", "Return(Null)");
+    checkHostLimit("Block({k=4}, k=k^2; Return(k))", "Return(16)");
+    checkHostLimit("{1, Return(2), 3}", "Return(2)");
+    // the loop and the function take the value
+    checkHostLimit("Do(If(k>2, Return(k)), {k, 5})", "3");
+    checkHostLimit("twice(x_):=(Return(2*x); 7); twice(4)", "8");
+    // nothing in the input catches these
+    checkHostLimit("Throw(4)", "Hold(Throw(4))");
+    checkHostLimit("Break()", "Hold(Break())");
+    checkHostLimit("Continue()", "Hold(Continue())");
+    checkHostLimit("Goto(start)", "Hold(Goto(start))");
+    checkHostLimit("Abort()", "$Aborted");
+  }
+
   @Test
   public void testModesAreRestored() {
     // the work switches a mode and is cut short before it switches it back

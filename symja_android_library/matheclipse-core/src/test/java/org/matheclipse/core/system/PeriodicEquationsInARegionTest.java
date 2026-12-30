@@ -106,8 +106,7 @@ public class PeriodicEquationsInARegionTest extends ExprEvaluatorTestCase {
     check("Reduce(Sin(t^2)==1,t,Reals)", //
         "C(1)∈Integers&&C(1)>=0&&(t==-Sqrt(Pi/2+2*Pi*C(1))||t==Sqrt(Pi/2+2*Pi*C(1)))");
     check("Reduce(Sin(1/t)==1,t,Reals)", //
-        "(C(1)∈Integers&&C(1)<=-1&&t==1/(Pi/2+2*Pi*C(1)))||(C(1)∈Integers&&C(1)>=0&&t==1/(Pi/\n"
-            + "2+2*Pi*C(1)))");
+        "C(1)∈Integers&&t==1/(Pi/2+2*Pi*C(1))");
     check("Reduce(Sin(2*Pi*E^t)==0 && t>0,t,Reals)", //
         "(C(1)∈Integers&&C(1)>=2&&t==Log(C(1)))||(C(1)∈Integers&&C(1)>=1&&t==Log(1/2+C(1)))");
     check("Reduce(Sin(Pi*t^3)==0,t,Reals)", //

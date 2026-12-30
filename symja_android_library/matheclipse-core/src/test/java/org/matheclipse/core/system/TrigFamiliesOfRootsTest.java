@@ -137,18 +137,18 @@ public class TrigFamiliesOfRootsTest extends ExprEvaluatorTestCase {
         "{{x->ConditionalExpression(Pi*C(1),C(1)∈Integers&&C(1)!=0)},{x->ConditionalExpression(-Pi/\n" //
             + "4+Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(-3/4*Pi+Pi*C(1),C(1)∈Integers)}}");
     check("Solve(Tan(Sqrt(x))==0&&x!=0, x)", //
-        "{{x->ConditionalExpression(Pi^2*C(1)^2,C(1)∈Integers&&C(1)>=0&&Pi^2*C(1)^2!=0)}}");
+        "{{x->ConditionalExpression(Pi^2*C(1)^2,C(1)∈Integers&&C(1)>=0&&C(1)!=0)}}");
     check("Solve(Cos(Sqrt(x))==0&&x!=7, x)", //
         "{{x->ConditionalExpression((Pi/2-2*Pi*C(1))^2,C(1)∈Integers&&C(1)>=1)},{x->ConditionalExpression((Pi/\n" //
             + "2+2*Pi*C(1))^2,C(1)∈Integers&&C(1)>=0)}}");
     check("Solve(Cos(Log(x))==0&&x!=E^(Pi/2), x)", //
         "{{x->ConditionalExpression(E^(-Pi/2+2*Pi*C(1)),C(1)∈Integers)},{x->ConditionalExpression(E^(Pi/\n" //
-            + "2+2*Pi*C(1)),C(1)∈Integers&&E^(Pi/2+2*Pi*C(1))!=E^(Pi/2))}}");
+            + "2+2*Pi*C(1)),C(1)∈Integers&&C(1)!=0)}}");
     check("Solve(Cos(3*x)==Cos(x^2)&&x!=0, x, Reals)", //
         "{{x->ConditionalExpression(1/2*(3+Sqrt(9-8*Pi*C(1))),C(1)∈Integers&&C(1)<=0)},{x->ConditionalExpression(\n" //
-            + "3/2-Sqrt(9-8*Pi*C(1))/2,C(1)∈Integers&&C(1)<=0&&3/2-Sqrt(9-8*Pi*C(1))/2!=0)},{x->ConditionalExpression(-\n" //
+            + "3/2-Sqrt(9-8*Pi*C(1))/2,C(1)∈Integers&&C(1)<=0&&C(1)!=0)},{x->ConditionalExpression(-\n" //
             + "3/2-Sqrt(9+8*Pi*C(1))/2,C(1)∈Integers&&C(1)>=0)},{x->ConditionalExpression(1/2*(-\n" //
-            + "3+Sqrt(9+8*Pi*C(1))),C(1)∈Integers&&C(1)>=0&&1/2*(-3+Sqrt(9+8*Pi*C(1)))!=0)}}");
+            + "3+Sqrt(9+8*Pi*C(1))),C(1)∈Integers&&C(1)>=0&&C(1)!=0)}}");
     check("Solve(Sin(Sqrt(x))==0&&x!=0&&x<150, x)", //
         "{{x->Pi^2},{x->4*Pi^2},{x->9*Pi^2}}");
     check("Solve(Sin(Sqrt(x))==0&&x!=Pi^2&&-1<x<150, x)", //

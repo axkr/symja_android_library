@@ -60,19 +60,28 @@ final class SumStructured {
    *         converge
    */
   static @AllowNIL IExpr sum(IExpr term, ISymbol k, IExpr from, EvalEngine engine) {
-    if (engine.isNumericMode() || !term.isFree(x -> x.isInexactNumber(), false)) {
+    if (engine.isNumericMode()) {
       return F.NIL;
     }
     final SumStructured series = new SumStructured(term, k, engine);
     if (from.isNegativeInfinity()) {
-      final IExpr theta = series.thetaSeries(Integer.MIN_VALUE);
+      IExpr theta = series.thetaSeries(Integer.MIN_VALUE);
+      if (theta.isNIL()) {
+        theta = series.jacobiThetaSeries();
+      }
       return theta.isPresent() ? engine.evaluate(theta) : F.NIL;
+    }
+    if (!term.isFree(x -> x.isInexactNumber(), false)) {
+      return F.NIL;
     }
     final int start = from.toIntDefault();
     if (F.isNotPresent(start) || Math.abs(start) > MAX_HEAD) {
       return F.NIL;
     }
     IExpr result = series.thetaSeries(start);
+    if (result.isNIL()) {
+      result = series.cosineThetaSeries(start);
+    }
     if (result.isNIL() && start >= 0) {
       result = series.squaresSeries(start);
       if (result.isNIL()) {
@@ -226,6 +235,81 @@ final class SumStructured {
           F.Power(q, F.ZZ(exponent))));
     }
     return F.Times(factor, sum);
+  }
+
+  /**
+   * <code>Sum(c*q^(k^2)*w^k*Cos(t*k), {k, -Infinity, Infinity})</code> with <code>q^(k^2)*w^k</code>
+   * as the product of powers <code>b^(a2*k^2+a1*k+a0)</code>: with <code>w == E^(2*I*z)</code> it is
+   * <code>EllipticTheta(3, z, q)</code>. The cosine is the mean of the values for <code>z+t/2</code>
+   * and <code>z-t/2</code>, which are equal for <code>w == 1</code>.
+   */
+  private @AllowNIL IExpr jacobiThetaSeries() {
+    final IASTAppendable constant = F.TimesAlloc(4);
+    final IASTAppendable nome = F.TimesAlloc(4);
+    final IASTAppendable logarithm = F.PlusAlloc(4);
+    IExpr angle = F.NIL;
+    boolean alternating = false;
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+      if (factor.isFree(k, true)) {
+        constant.append(factor);
+        continue;
+      }
+      if (factor.isCos() && angle.isNIL()) {
+        final IExpr[] linear = factor.first().linear(k);
+        if (linear == null || !linear[0].isZero()) {
+          return F.NIL;
+        }
+        angle = linear[1];
+        continue;
+      }
+      if (!factor.isPower() || !factor.base().isFree(k, true)) {
+        return F.NIL;
+      }
+      final IExpr base = factor.base();
+      final IExpr[] a = quadratic(factor.exponent());
+      if (a == null || base.isZero()) {
+        return F.NIL;
+      }
+      constant.append(F.Power(base, a[0]));
+      if (base.isMinusOne() && a[1].isInteger() && a[2].isInteger()) {
+        alternating ^= ((IInteger) a[1]).add((IInteger) a[2]).isOdd();
+        continue;
+      }
+      // b^(a1*k) == E^(k*a1*Log(b)) for each integer k
+      logarithm.append(F.Times(a[1], F.Log(base)));
+      nome.append(F.Power(base, a[2]));
+    }
+    final IExpr q = engine.evaluate(nome);
+    if (q.isOne() || (q.isNumericFunction(true)
+        && !engine.evalTrue(F.Less(F.Abs(q), F.C1)))) {
+      return F.NIL;
+    }
+    final IExpr z = engine.evaluate(F.Times(F.CC(0L, 1L, -1L, 2L), logarithm));
+    final IInteger kind = alternating ? F.C4 : F.C3;
+    if (angle.isNIL()) {
+      return F.Times(constant, F.EllipticTheta(kind, z, q));
+    }
+    final IExpr half = F.Times(F.C1D2, angle);
+    return z.isZero() ? F.Times(constant, F.EllipticTheta(kind, half, q))
+        : F.Times(F.C1D2, constant, F.Plus(F.EllipticTheta(kind, F.Plus(z, half), q),
+            F.EllipticTheta(kind, F.Subtract(z, half), q)));
+  }
+
+  /**
+   * <code>Sum(c*q^(k^2)*Cos(t*k), {k, start, Infinity})</code>: the terms for <code>k</code> and
+   * <code>-k</code> are equal.
+   */
+  private @AllowNIL IExpr cosineThetaSeries(int start) {
+    if (!term.isTimes() || !((IAST) term).exists(x -> x.isCos() && !x.isFree(k, true))
+        || !engine.evaluate(F.Subtract(F.xreplace(term, k, F.Negate(k)), term)).isZero()) {
+      return F.NIL;
+    }
+    final IExpr all = jacobiThetaSeries();
+    if (all.isNIL()) {
+      return F.NIL;
+    }
+    return start == 1 ? F.Times(F.C1D2, F.Subtract(all, termAt(0)))
+        : withStart(F.Times(F.C1D2, F.Plus(all, termAt(0))), 0, start);
   }
 
   /** <code>Sum(q^(j^2+j), {j, -Infinity, Infinity})</code>. */

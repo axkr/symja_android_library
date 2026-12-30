@@ -942,7 +942,9 @@ public class SolveUtils {
       ModularSystemSolver.Solution solution = ModularSystemSolver.solve(numerators,
           allDenominators, nonzeroNumerators, searchVariables, modulusValue, reduceForm, engine);
       // with free variables the enumeration of a small residue system lists every residue
-      if (solution != null && (solution.isFinite() || !enumerable || reduceForm)) {
+      if (solution != null && (solution.isFinite() || !enumerable || reduceForm)
+          && !(enumerable && searchSpace <= MAX_LISTED_RESIDUES
+              && hasInequationOfTwo(solution.branches(), searchVariables))) {
         return solution.branches();
       }
     }
@@ -965,6 +967,20 @@ public class SolveUtils {
       }
     } while (nextResidues(residues, modulus));
     return result;
+  }
+
+  /** The most assignments which are tried for the inequation of two variables. */
+  private static final long MAX_LISTED_RESIDUES = 1000L;
+
+  /**
+   * Whether a branch keeps an inequation of two variables: with the values <code>1+2*C(1)</code>
+   * and <code>C(1)</code> of <code>x</code> and <code>y</code>, <code>x-y!=0</code> holds for the
+   * integers <code>C(1)==2</code>, though it doesn't in the ring modulo <code>3</code>.
+   */
+  private static boolean hasInequationOfTwo(IExpr branches, IAST variables) {
+    return branches.isList() && ((IAST) branches).exists(branch -> branch.isList()
+        && ((IAST) branch).exists(relation -> relation.isAST(S.Unequal, 3)
+            && variables.count(v -> !relation.isFree(v, true)) > 1));
   }
 
   /**

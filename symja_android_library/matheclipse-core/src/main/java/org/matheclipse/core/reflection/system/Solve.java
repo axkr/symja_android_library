@@ -9037,6 +9037,17 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         isEveryRootWanted(SolveOptions.of(SolveOptions.SOLVE_KEYS, options));
     final boolean complexOrReal =
         argSize == 2 || argSize == 3 && (ast.arg3() == S.Reals || ast.arg3() == S.Complexes);
+    if (!ast.arg1().isFree(x -> x.isAST(S.Unequal) && x.argSize() > 2, true)) {
+      return engine.evaluateNIL(
+          originalAST.setAtCopy(1, Reduce.withPairsOfInequations(ast.arg1())));
+    }
+    if (complexOrReal && everyRoot) {
+      final IExpr different = solveWithInequations(ast, originalAST,
+          argSize == 3 && ast.arg3() == S.Reals, engine);
+      if (different.isPresent()) {
+        return different;
+      }
+    }
     if (complexOrReal && everyRoot && variable.isVariable()) {
       final boolean reals = argSize == 3 && ast.arg3() == S.Reals;
       final IExpr members =
@@ -9105,6 +9116,104 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
     }
     return solutions;
+  }
+
+  /**
+   * The solutions of a system of equations and inequations <code>u!=v</code>: the solutions of the
+   * equations, each under the condition that it fulfills the inequations. The values of a family
+   * lose one integer <code>C(1)</code> at most. Systems of polynomials with as many equations as
+   * variables are left to the elimination.
+   *
+   * @return {@link F#NIL} if the system has other relations or its equations aren't solved
+   */
+  private static @AllowNIL IExpr solveWithInequations(IAST ast, IAST originalAST, boolean reals,
+      EvalEngine engine) {
+    final IExpr system = ast.arg1();
+    if (!system.isAnd() && !system.isList() || system.isFree(S.Unequal, true)) {
+      return F.NIL;
+    }
+    final IAST variables = ast.arg2().makeList();
+    final IASTAppendable equations = F.AndAlloc(system.argSize());
+    final IASTAppendable inequations = F.ListAlloc(system.argSize());
+    for (IExpr relation : (IAST) system) {
+      if (relation.isAST(S.Equal, 3)) {
+        equations.append(relation);
+      } else if (relation.isAST(S.Unequal, 3)) {
+        inequations.append(relation);
+      } else {
+        return F.NIL;
+      }
+    }
+    if (equations.isEmpty() || inequations.isEmpty()
+        || !variables.forAll(x -> x.isVariable() && !equations.isFree(x, true))) {
+      return F.NIL;
+    }
+    final boolean isPolynomial = equations.forAll(
+        x -> x.first().isPolynomial(variables) && x.second().isPolynomial(variables));
+    if (isPolynomial && equations.argSize() >= variables.argSize()
+        && !(reals && inequations.has(x -> x.isComplex() || x.isComplexNumeric(), false))) {
+      return F.NIL;
+    }
+    final IExpr solutions =
+        engine.evalQuiet(originalAST.setAtCopy(1, equations.oneIdentity1()));
+    if (solutions.isEmptyList()) {
+      return solutions;
+    }
+    if (!solutions.isListOfLists()) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.ListAlloc(solutions.argSize());
+    for (IExpr solution : (IAST) solutions) {
+      final IAST rules = (IAST) solution;
+      if (rules.isEmpty() || !rules.forAll(x -> x.isRule())) {
+        return F.NIL;
+      }
+      final IAST values = F.mapList(rules, rule -> rule.second().isConditionalExpression()
+          ? F.Rule(rule.first(), rule.second().first())
+          : rule);
+      final IASTAppendable conditions = F.AndAlloc(inequations.argSize());
+      for (IExpr inequation : inequations) {
+        engine.checkTimeLimit();
+        final IExpr atSolution = F.subst(inequation, values);
+        IExpr condition = Reduce.familyCondition(atSolution, engine);
+        if (condition.isNIL()) {
+          condition = engine.evaluate(atSolution);
+          if (condition.isAST(S.Unequal, 3) && condition.first().isNumericFunction(true)
+              && condition.second().isNumericFunction(true)) {
+            condition = F.booleSymbol(!F.Subtract(condition.first(), condition.second())
+                .eval(engine).isPossibleZero(false));
+          }
+        }
+        if (condition.isAnd()) {
+          conditions.appendArgs((IAST) condition);
+        } else if (!condition.isTrue()) {
+          conditions.append(condition);
+        }
+      }
+      if (conditions.isEmpty()) {
+        result.append(rules);
+      } else if (!conditions.exists(x -> x.isFalse())) {
+        result.append(F.mapList(rules, rule -> {
+          final IExpr value = rule.second();
+          if (!value.isConditionalExpression()) {
+            return F.Rule(rule.first(),
+                F.ConditionalExpression(value, conditions.oneIdentity1()));
+          }
+          final IASTAppendable all = F.AndAlloc(conditions.size());
+          all.append(value.second());
+          for (IExpr condition : conditions) {
+            // C(1)!=0 beside C(1)>=1 says nothing new
+            if (!condition.isAST(S.Unequal, 3) || !condition.first().isAST(S.C, 2)
+                || !engine.evaluate(
+                    F.subst(value.second(), condition.first(), condition.second())).isFalse()) {
+              all.append(condition);
+            }
+          }
+          return F.Rule(rule.first(), F.ConditionalExpression(value.first(), all.oneIdentity1()));
+        }));
+      }
+    }
+    return engine.evaluate(result);
   }
 
   /**

@@ -15,6 +15,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -448,6 +449,15 @@ public final class PrecisionSum {
       return alternating(lower);
     }
     if (signs == 1) {
+      if (function.has(x -> x.isFunctionID(ID.Gamma, ID.Factorial, ID.Binomial, ID.Pochhammer,
+          ID.Beta, ID.Factorial2, ID.CatalanNumber), true) && decaysFasterThanHarmonic(lower)) {
+        // the tail integral of a quotient of Gamma functions is slow, its terms are a power of k
+        // times a series in 1/k
+        final Apcomplex accelerated = levin(lower);
+        if (accelerated != null) {
+          return accelerated;
+        }
+      }
       return withLevinFallback(eulerMaclaurin(lower), lower);
     }
     return null;
@@ -977,7 +987,11 @@ public final class PrecisionSum {
     Apcomplex[] terms = new Apcomplex[order + 1];
     for (int k = 0; k <= order; k++) {
       engine.checkTimeLimit();
-      terms[k] = term(lower + k);
+      // the transform loses about as many digits as it has terms
+      final IInteger n = F.ZZ(lower + k);
+      final IExpr value =
+          engine.evalN(F.subst(function, x -> x.equals(variable) ? n : F.NIL), precision);
+      terms[k] = value.isNumber() ? h.valueOf(((INumber) value).apcomplexValue()) : null;
       if (terms[k] == null || (terms[k].real().signum() == 0 && terms[k].imag().signum() == 0)) {
         return null;
       }

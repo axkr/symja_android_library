@@ -2421,7 +2421,7 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     check("Reduce(Sqrt(x+2)==x&&x>3,x)", //
         "False");
     check("Reduce(Sqrt(x+1)+x==a,x,Reals)", //
-        "a>=-1&&x==1/2*(1+2*a)-Sqrt(5+4*a)/2");
+        "a>=-1&&x==1/2*(1+2*a-Sqrt(5+4*a))");
   }
 
   @Test

@@ -322,7 +322,12 @@ public final class Programming {
         if (localized.isPresent()) {
           return localized;
         }
-        return engine.evalBlock(ast.arg2(), blockVariablesList);
+        final IExpr result = engine.evalBlock(ast.arg2(), blockVariablesList);
+        if (locals.contains(S.$Assumptions)) {
+          // as for Assuming(): a series which diverges for x>1 has a value for a general x
+          engine.markEvaluated(result);
+        }
+        return result;
       }
       return F.NIL;
     }

@@ -924,9 +924,94 @@ public final class IntervalRoots {
     boolean excluded = false;
     for (Node function : functions) {
       final Value v = evaluate(function, low, high);
-      excluded |= v != null && (v.lo > LARGE_VALUE || v.hi < -LARGE_VALUE);
+      excluded |= v != null
+          && (v.lo > LARGE_VALUE || v.hi < -LARGE_VALUE || isConstantTail(function, box, v));
     }
     return excluded && (onlyReals || !leavesReals);
+  }
+
+  /**
+   * Test if the function of one variable is a nonzero constant and terms like <code>x^2*E^x</code>
+   * on the side where they tend to <code>0</code>: such a term has its largest absolute value at the
+   * finite end of the tail.
+   */
+  private boolean isConstantTail(Node function, double[][] box, Value values) {
+    if (n != 1 || function.op != ID.Plus || !(values.lo > 0.0 || values.hi < 0.0)) {
+      return false;
+    }
+    boolean hasConstant = false;
+    for (Node term : function.args) {
+      if (term.op == 0) {
+        hasConstant = true;
+      } else if (!isVanishing(term, box[1][0] == Double.POSITIVE_INFINITY)) {
+        return false;
+      }
+    }
+    return hasConstant;
+  }
+
+  /**
+   * Test for <code>p(x)*E^(a*x+b)</code> with a polynomial <code>p</code> and the sign of
+   * <code>a</code> for which it tends to <code>0</code>.
+   */
+  private static boolean isVanishing(Node term, boolean right) {
+    boolean vanishing = false;
+    for (Node factor : term.op == ID.Times ? term.args : new Node[] {term}) {
+      if (factor.op == ID.Exp) {
+        final double slope = slope(factor.args[0]);
+        if (!(right ? slope < -1.0e-3 : slope > 1.0e-3)) {
+          return false;
+        }
+        vanishing = true;
+      } else if (!isModeratePolynomial(factor)) {
+        return false;
+      }
+    }
+    return vanishing;
+  }
+
+  /** The coefficient <code>a</code> of <code>a*x+b</code>, or <code>NaN</code>. */
+  private static double slope(Node node) {
+    switch (node.op) {
+      case 0:
+        return Math.abs(node.lo) < LARGE_VALUE ? 0.0 : Double.NaN;
+      case -1:
+        return 1.0;
+      case ID.Plus: {
+        double sum = 0.0;
+        for (Node arg : node.args) {
+          sum += slope(arg);
+        }
+        return sum;
+      }
+      case ID.Times:
+        return node.args.length == 2 && node.args[0].op == 0
+            ? node.args[0].lo * slope(node.args[1])
+            : Double.NaN;
+      default:
+        return Double.NaN;
+    }
+  }
+
+  private static boolean isModeratePolynomial(Node node) {
+    switch (node.op) {
+      case 0:
+        return Math.abs(node.lo) < LARGE_VALUE;
+      case -1:
+        return true;
+      case ID.Power:
+        return node.index > 0 && node.index < 1000 && isModeratePolynomial(node.args[0]);
+      case ID.Plus:
+      case ID.Times:
+        for (Node arg : node.args) {
+          if (!isModeratePolynomial(arg)) {
+            return false;
+          }
+        }
+        return true;
+      default:
+        return false;
+    }
   }
 
   /** Test if a condition isn't satisfied, or an equation has no zero in the box. */

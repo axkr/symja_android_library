@@ -41,6 +41,8 @@ final class JointLimit {
   private static final int MAX_DEPTH = 6;
   /** The largest degree of a denominator up to which its numerator is expanded. */
   private static final int MAX_DEGREE = 8;
+  /** The largest degree of a curve on which a quotient is compared with other curves. */
+  private static final int MAX_CURVE_DEGREE = 40;
   /** A logarithm grows slower than any power with a negative exponent, like this one. */
   private static final double LOGARITHM_WEIGHT = 1.0e-6;
   /** Up to this number of variables the sign of a polynomial is sampled. */
@@ -168,8 +170,19 @@ final class JointLimit {
     return isFinite(a) && isFinite(b) && a.subtract(b).isPossibleZero(false);
   }
 
-  /** <code>{base, exponent}</code> */
+  /** <code>{base, exponent}</code>; <code>Csc(x)</code> is <code>{Sin(x), -1}</code>. */
   private static IExpr[] powerParts(IExpr factor) {
+    if (factor.isPower() && factor.exponent().isInteger() || factor.isAST1()) {
+      final IExpr base = factor.isPower() ? factor.base() : factor;
+      final IExpr reciprocal = base.isFunctionID(ID.Csc) ? F.Sin(base.first())
+          : base.isFunctionID(ID.Csch) ? F.Sinh(base.first())
+              : base.isFunctionID(ID.Cot) ? F.Tan(base.first())
+                  : base.isFunctionID(ID.Coth) ? F.Tanh(base.first()) : F.NIL;
+      if (reciprocal.isPresent()) {
+        return new IExpr[] {reciprocal,
+            factor.isPower() ? factor.exponent().negate() : F.CN1};
+      }
+    }
     return factor.isPower() ? new IExpr[] {factor.base(), factor.exponent()}
         : new IExpr[] {factor, F.C1};
   }
@@ -1126,7 +1139,7 @@ final class JointLimit {
       if (bound != null) {
         for (int i = 0; i < bound.length; i++) {
           for (int j = i + 1; j < bound.length; j++) {
-            if (bound[i] <= MAX_DEGREE && bound[j] <= MAX_DEGREE && bound[i] == Math.rint(bound[i])
+            if (bound[i] <= MAX_CURVE_DEGREE && bound[j] <= MAX_CURVE_DEGREE && bound[i] == Math.rint(bound[i])
                 && bound[j] == Math.rint(bound[j])) {
               final int gcd = java.math.BigInteger.valueOf((long) bound[i])
                   .gcd(java.math.BigInteger.valueOf((long) bound[j])).intValue();

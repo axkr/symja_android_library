@@ -466,6 +466,14 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return hit(Strategy.ROOT_SUM, rootSumLimit);
     }
 
+    if (evaledExpr.isFunctionID(ID.GammaRegularized, ID.BetaRegularized)
+        && limitValue.isDirectedInfinity()) {
+      final IExpr distribution = regularizedLimit((IAST) evaledExpr, data, engine);
+      if (distribution.isPresent()) {
+        return distribution;
+      }
+    }
+
     if (data.direction() == Direction.TWO_SIDED && !limitValue.isDirectedInfinity()) {
       return hit(Strategy.TWO_SIDED, evalLimitTwoSided(evaledExpr, data, engine));
     }
@@ -3526,6 +3534,99 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
   }
 
+  /**
+   * <code>GammaRegularized(a, z)</code> for <code>a -> Infinity</code> and
+   * <code>BetaRegularized(z, a, b)</code>, if a parameter tends to <code>Infinity</code>: the
+   * distribution functions of variables with the mean <code>a</code> and the variance
+   * <code>a</code>, and with the mean <code>a/(a+b)</code> and the variance
+   * <code>a*b/(a+b)^3</code>, which tend to the normal distribution.
+   *
+   * @return {@link F#NIL} if the parameters are bounded or a limit isn't known
+   */
+  private static @AllowNIL IExpr regularizedLimit(IAST f, LimitData data, EvalEngine engine) {
+    if (f.argSize() < 2 || f.argSize() > 3) {
+      return F.NIL;
+    }
+    if (f.isAST(S.GammaRegularized)) {
+      final IExpr a = f.arg1();
+      if (!evalLimitQuiet(a, data).isInfinity()) {
+        return F.NIL;
+      }
+      final IExpr upper = gammaTail(a, f.arg2(), data, engine);
+      if (f.isAST2() || upper.isNIL()) {
+        return upper;
+      }
+      final IExpr lower = gammaTail(a, f.arg3(), data, engine);
+      return lower.isPresent() ? engine.evaluate(F.Subtract(upper, lower)) : F.NIL;
+    }
+    if (!f.isAST3()) {
+      return F.NIL;
+    }
+    final IExpr z = f.arg1();
+    final IExpr a = f.arg2();
+    final IExpr b = f.arg3();
+    final IExpr z0 = evalLimitQuiet(z, data);
+    if (!z0.isPresent() || !z0.isRealResult() || z0.isNegativeResult()
+        || !engine.evalTrue(F.LessEqual(z0, F.C1))) {
+      return F.NIL;
+    }
+    final IExpr a0 = evalLimitQuiet(a, data);
+    final IExpr b0 = evalLimitQuiet(b, data);
+    if (a0.isInfinity() && b0.isInfinity()) {
+      final IExpr sum = F.Plus(a, b);
+      return normalDistribution(F.Times(F.Subtract(z, F.Divide(a, sum)),
+          F.Sqrt(F.Divide(F.Power(sum, F.C3), F.Times(a, b)))), data, engine);
+    }
+    final boolean isLower = b0.isInfinity() && a0.isPositiveResult();
+    if (!isLower && !(a0.isInfinity() && b0.isPositiveResult())) {
+      return F.NIL;
+    }
+    // the smallest and the largest of many values: a Gamma distribution next to 0 and 1
+    final IExpr c = evalLimitQuiet(
+        engine.evaluate(isLower ? F.Times(z, b) : F.Times(F.Subtract(F.C1, z), a)), data);
+    if (c.isInfinity()) {
+      return isLower ? F.C1 : F.C0;
+    }
+    if (!c.isRealResult() || c.isNegativeResult()) {
+      return F.NIL;
+    }
+    return engine.evaluate(isLower ? F.GammaRegularized(a0, F.C0, c)
+        : F.GammaRegularized(b0, c));
+  }
+
+  /** The limit of <code>GammaRegularized(a, z)</code> for <code>a -> Infinity</code>. */
+  private static @AllowNIL IExpr gammaTail(IExpr a, IExpr z, LimitData data, EvalEngine engine) {
+    final IExpr ratio = evalLimitQuiet(engine.evaluate(F.Divide(z, a)), data);
+    if (ratio.isZero()) {
+      return F.C1;
+    }
+    if (ratio.isInfinity()) {
+      return F.C0;
+    }
+    if (!ratio.isPositiveResult()) {
+      return F.NIL;
+    }
+    if (ratio.isOne()) {
+      return normalDistribution(F.Divide(F.Subtract(a, z), F.Sqrt(a)), data, engine);
+    }
+    final IExpr isSmall = engine.evaluate(F.Less(ratio, F.C1));
+    return isSmall.isTrue() ? F.C1 : isSmall.isFalse() ? F.C0 : F.NIL;
+  }
+
+  /** The normal distribution function at the limit of <code>x</code>. */
+  private static @AllowNIL IExpr normalDistribution(IExpr x, LimitData data, EvalEngine engine) {
+    final IExpr limit = evalLimitQuiet(engine.evaluate(x), data);
+    if (limit.isInfinity()) {
+      return F.C1;
+    }
+    if (limit.isNegativeInfinity()) {
+      return F.C0;
+    }
+    return limit.isPresent() && limit.isRealResult() && limit.isFree(data.variable(), true)
+        ? engine.evaluate(F.Times(F.C1D2, F.Erfc(F.Divide(limit, F.Negate(F.CSqrt2)))))
+        : F.NIL;
+  }
+
   private static boolean isTrigWithPoles(IExpr x) {
     return x.isFunctionID(ID.Tan, ID.Cot, ID.Sec, ID.Csc);
   }
@@ -3568,7 +3669,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     final ISymbol x = data.variable();
     if (!expr.isFree(t -> !t.isFree(x, true)
         && (t.isFunctionID(ID.Sinh, ID.Cosh, ID.Tanh, ID.Coth, ID.Sech, ID.Csch)
-            || t.isPower() && !t.exponent().isInteger() && !t.base().isFree(x, true)),
+            || t.isPower() && !t.exponent().isInteger()
+                && !t.base().isFree(b -> b.isTrigFunction() && !b.isFree(x, true), true)),
         true)) {
       return F.NIL;
     }
@@ -7502,6 +7604,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         return s == 0 ? F.NIL : inverse.offTheCut(s);
       }
       IExpr u = e.isPower() ? e.base() : e.first();
+      if (e.isAST(S.Arg, 2)) {
+        final IExpr arcTan = argAsArcTan(u, x, x0, direction, engine);
+        if (arcTan.isPresent()) {
+          return arcTan;
+        }
+      }
       IExpr c = engine.evalQuiet(F.subst(u, x, x0));
       if (isInverseFunction(e) || !isNegativeConstant(c)) {
         // off the cut, or the branch point
@@ -7538,6 +7646,68 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return F.Plus(reflected, F.Times(F.CI, turn));
     });
     return result.isPresent() && !result.equals(function) ? result : F.NIL;
+  }
+
+  /**
+   * <code>Arg(u)</code> next to <code>x0</code> on the side of the approach for a polynomial
+   * <code>u</code> in the real <code>x</code> with complex numbers as coefficients: with
+   * <code>x-x0</code> as <code>-t</code> or <code>t</code>, the factor <code>t^p</code> of a zero is
+   * positive, and the argument of the rest <code>v+I*w</code> is an arcustangent of
+   * <code>w/v</code> or <code>v/w</code>, which has derivatives.
+   *
+   * @return {@link F#NIL} for other functions
+   */
+  private static @AllowNIL IExpr argAsArcTan(IExpr u, ISymbol x, IExpr x0, Direction direction,
+      EvalEngine engine) {
+    if (!u.isPolynomial(F.list(x)) || !x0.isRealResult()
+        || !u.isFree(z -> z.isVariable() && !z.equals(x), true)) {
+      return F.NIL;
+    }
+    final IInteger side = direction == Direction.FROM_BELOW ? F.CN1 : F.C1;
+    final IExpr coefficients = engine.evalQuiet(
+        F.CoefficientList(F.subst(u, x, F.Plus(x0, F.Times(side, x))), x));
+    if (!coefficients.isList()) {
+      return F.NIL;
+    }
+    final int order =
+        ((IAST) coefficients).indexOf(c -> !c.isZero() && !c.isPossibleZero(false));
+    if (order <= 0) {
+      return F.NIL;
+    }
+    final IExpr t = F.Times(side, F.Subtract(x, x0));
+    final IExpr[] parts = new IExpr[2];
+    final IExpr[] first = new IExpr[2];
+    for (int i = 0; i < 2; i++) {
+      final IASTAppendable sum = F.PlusAlloc(coefficients.argSize());
+      for (int j = order; j <= coefficients.argSize(); j++) {
+        final IExpr c = ((IAST) coefficients).get(j);
+        final IExpr part = engine.evalQuiet(F.ComplexExpand(i == 0 ? F.Re(c) : F.Im(c)));
+        if (!part.isRealResult() || !part.isFree(S.Re, true) || !part.isFree(S.Im, true)) {
+          return F.NIL;
+        }
+        if (j == order) {
+          first[i] = part;
+        }
+        sum.append(F.Times(part, F.Power(t, F.ZZ(j - order))));
+      }
+      parts[i] = engine.evalQuiet(sum);
+    }
+    if (first[0].isPositiveResult()) {
+      return F.ArcTan(F.Divide(parts[1], parts[0]));
+    }
+    if (first[1].isPositiveResult() || first[1].isNegativeResult()) {
+      return F.Subtract(first[1].isPositiveResult() ? F.CPiHalf : F.CNPiHalf,
+          F.ArcTan(F.Divide(parts[0], parts[1])));
+    }
+    if (!first[0].isNegativeResult() || !first[1].isZero()) {
+      return F.NIL;
+    }
+    if (parts[1].isZero()) {
+      return S.Pi;
+    }
+    final int s = signNextTo(parts[1], x, x0, direction, engine);
+    return s == 0 ? F.NIL
+        : F.Plus(F.ArcTan(F.Divide(parts[1], parts[0])), F.Times(F.ZZ(s), S.Pi));
   }
 
   /**
@@ -7693,7 +7863,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return null;
     }
     final double value = c.evalfNaN();
-    if (Double.isNaN(value) || Math.abs(Math.abs(value) - 1.0) < 1.0e-12) {
+    if (Double.isNaN(value) || Math.abs(value - (head == S.ArcCosh ? 1.0 : -1.0)) < 1.0e-12
+        || Math.abs(value - 1.0) < 1.0e-12) {
+      // the cut of ArcCosh goes through -1
       return null;
     }
     final boolean isOnCut;
@@ -7745,7 +7917,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         return inverseCut(e, x, x0, engine) != null;
       }
       IExpr u = e.isPower() ? e.base() : e.first();
-      return isNegativeConstant(engine.evalQuiet(F.subst(u, x, x0)));
+      final IExpr c = engine.evalQuiet(F.subst(u, x, x0));
+      return isNegativeConstant(c) || (e.isAST(S.Arg, 2) && u.isPolynomial(F.list(x)));
     }, true);
   }
 
@@ -10149,6 +10322,19 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             new LimitData(limitVar, limitPoint, rule, direction), engine);
         if (cancelled.isPresent()) {
           return cancelled;
+        }
+      }
+      if (arg1.isPlus() && limitPoint.isInfinity()
+          && arg1.exists(term -> term.isNumericFunction(true))
+          && arg1.has(term -> isNegativeExponential(term, limitVar), true)) {
+        // -1+(-1)^k*f(k): the sign keeps the constant from being split off below
+        final IASTAppendable constants = F.PlusAlloc(2);
+        final IASTAppendable others = F.PlusAlloc(arg1.argSize());
+        ((IAST) arg1).forEach(
+            term -> (term.isNumericFunction(true) ? constants : others).append(term));
+        final IExpr limit = engine.evalQuiet(F.Limit(others.oneIdentity0(), rule));
+        if (limit.isPresent() && limit.isFree(S.Limit, true) && limit.isFree(limitVar, true)) {
+          return limit.isIndeterminate() ? limit : engine.evaluate(F.Plus(constants, limit));
         }
       }
       IExpr envelope = hit(Strategy.OSC_ENVELOPE, oscillatingEnvelope(arg1, rule, direction, engine));

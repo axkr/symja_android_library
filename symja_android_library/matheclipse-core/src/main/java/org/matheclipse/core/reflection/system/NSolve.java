@@ -43,6 +43,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reduce.SparseRealRoots;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
 import org.matheclipse.core.eval.util.IntervalRoots;
+import org.matheclipse.core.eval.util.RealSystemRoots;
 import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.reduce.AnalyticZeros;
@@ -213,7 +214,9 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
         return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
       }
       if (trigonometric.isPresent()) {
-        return trigonometric;
+        final IExpr realFamilies =
+            ast.arg2().makeList().argSize() > 1 ? numericFamilies(ast, engine) : F.NIL;
+        return realFamilies.orElse(trigonometric);
       }
       IExpr complete = completeRealSolutions(options, ast, engine);
       if (complete == S.$Failed) {
@@ -239,54 +242,24 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       if (sparse.isPresent()) {
         return sparse;
       }
-      SolveData solveData = new SolveData(options);
-      IAST radicalSystem = realRadicalSystem(ast, engine);
-      IExpr result;
-      if (radicalSystem.isPresent()) {
-        // the elimination often fails on such a system: its message only if the search fails too
-        boolean quiet = engine.isQuietMode();
-        engine.setQuietMode(true);
-        try {
-          result = solveData.of(ast, true, true, engine);
-        } finally {
-          engine.setQuietMode(quiet);
-        }
-        if (!result.isListOfLists()) {
-          IExpr roots = multiStartRealRoots(radicalSystem, (IAST) ast.arg2(), engine);
-          if (roots.isPresent()) {
-            return roots;
-          }
-          if (result.isNIL()) {
-            // The system cannot be solved with the methods available to NSolve.
-            return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
-          }
-        }
-      } else {
-        result = solveData.of(ast, true, true, engine);
-        IExpr accurate = accurateExactPolynomialRoots(options, ast, result, engine);
-        if (accurate.isPresent()) {
-          return accurate;
-        }
-      }
-      if (!solveData.isCompleteSolutions()) {
-        result = Solve.withRationalizedSolutions(ast, result, true, false, engine);
-      }
-      result = Solve.withRationalizedParameters(ast, result, engine);
-      result = Solve.dropSolutionsWithLargeResiduals(ast, result, engine);
-      if (result.isEmptyList() && ast.argSize() >= 2
-          && SparsePolynomials.hasExponentOutOfRange(ast.arg1(), ast.arg2().makeList())
-          && !isProvedEmpty(ast, engine)) {
-        // no roots were found for a degree which is too large for the root finders
+      final IExpr withoutDomain = solveWithoutDomain(options, ast, engine);
+      if (withoutDomain == S.$Failed) {
+        // The system cannot be solved with the methods available to NSolve.
         return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
       }
-      return distinctSolutions(result,
-          ast.argSize() >= 2 ? ast.arg2().makeList() : F.CEmptyList);
+      if (withoutDomain.isPresent()) {
+        return withoutDomain;
+      }
+      return solveByElimination(options, ast, engine);
     }
     final IExpr polynomialRoots = precisePolynomialRoots(options, ast, precision, engine);
     if (polynomialRoots.isPresent()) {
       return polynomialRoots;
     }
     IExpr complete = completeRealSolutions(options, ast, engine);
+    if (complete.isNIL()) {
+      complete = solveWithoutDomain(options, ast, engine);
+    }
     if (complete.isPresent() && complete != S.$Failed) {
       return DataPrecision.refineSolutions(ast.arg1(), ast.arg2(), complete, precision, engine);
     }
@@ -311,6 +284,111 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     }
     return Solve.sortNumericSolutions(Solve.withNumericValues(result,
         value -> engine.evaluate(F.N(value, precision))));
+  }
+
+  /** The numerical solutions by {@link SolveData}, or by a search for a system with radicals. */
+  private static IExpr solveByElimination(SolveOptions options, IAST ast, EvalEngine engine) {
+    SolveData solveData = new SolveData(options);
+    IAST radicalSystem = realRadicalSystem(ast, engine);
+    IExpr result;
+    if (radicalSystem.isPresent()) {
+      // the elimination often fails on such a system: its message only if the search fails too
+      boolean quiet = engine.isQuietMode();
+      engine.setQuietMode(true);
+      try {
+        result = solveData.of(ast, true, true, engine);
+      } finally {
+        engine.setQuietMode(quiet);
+      }
+      if (!result.isListOfLists()) {
+        IExpr roots = multiStartRealRoots(radicalSystem, (IAST) ast.arg2(), engine);
+        if (roots.isPresent()) {
+          return roots;
+        }
+        if (result.isNIL()) {
+          // The system cannot be solved with the methods available to NSolve.
+          return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
+        }
+      }
+    } else {
+      result = solveData.of(ast, true, true, engine);
+      IExpr accurate = accurateExactPolynomialRoots(options, ast, result, engine);
+      if (accurate.isPresent()) {
+        return accurate;
+      }
+    }
+    if (!solveData.isCompleteSolutions()) {
+      result = Solve.withRationalizedSolutions(ast, result, true, false, engine);
+    }
+    result = Solve.withRationalizedParameters(ast, result, engine);
+    result = Solve.dropSolutionsWithLargeResiduals(ast, result, engine);
+    if (result.isEmptyList() && ast.argSize() >= 2
+        && SparsePolynomials.hasExponentOutOfRange(ast.arg1(), ast.arg2().makeList())
+        && !isProvedEmpty(ast, engine)) {
+      // no roots were found for a degree which is too large for the root finders
+      return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
+    }
+    return distinctSolutions(result,
+        ast.argSize() >= 2 ? ast.arg2().makeList() : F.CEmptyList);
+  }
+
+  private static final int WITHOUT_DOMAIN_MILLIS = 3000;
+
+  /**
+   * The solutions of transcendental equations without a domain: all real ones, by a complete
+   * search, and the solutions which aren't real from the inverse functions, which give some of them
+   * only.
+   *
+   * @return {@link F#NIL} for other equations or if there is no complete list of the real
+   *         solutions, and {@link S#$Failed} if there are infinitely many real solutions which
+   *         aren't families with an integer parameter
+   */
+  private static @AllowNIL IExpr solveWithoutDomain(SolveOptions options, IAST ast,
+      EvalEngine engine) {
+    if (ast.argSize() != 2 && !(ast.argSize() == 3 && ast.arg3() == S.Complexes)) {
+      return F.NIL;
+    }
+    final IExpr real = completeRealSolutions(options, ast, true, engine);
+    if (real.isNIL()) {
+      return F.NIL;
+    }
+    if (real == S.$Failed) {
+      final IExpr families = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.binaryAST2(S.Solve,
+              engine.evaluate(F.Rationalize(ast.arg1(), F.C0)), ast.arg2())),
+          WITHOUT_DOMAIN_MILLIS);
+      return families.isFree(S.C, true) ? S.$Failed : F.NIL;
+    }
+    final IAST variables = ast.arg2().makeList();
+    final IExpr others = TimeLimits.callOrNil(engine,
+        () -> engine.withQuietMode(() -> solveByElimination(options, ast, engine)),
+        WITHOUT_DOMAIN_MILLIS);
+    if (!others.isListOfLists() && !others.isEmptyList()) {
+      // without a real solution there may be solutions which aren't real
+      return real.isEmptyList() ? S.$Failed : real;
+    }
+    if (!others.isFree(S.C, true)) {
+      // families with an integer parameter contain the real solutions
+      return others;
+    }
+    final IASTAppendable result = ((IAST) real).copyAppendable();
+    for (IExpr solution : (IAST) others) {
+      if (solution.argSize() == variables.argSize()
+          && ((IAST) solution).forAll(rule -> rule.isRule() && rule.second().isNumber())
+          && (((IAST) solution).exists(rule -> !rule.second().isReal())
+              || !isRealAt(ast.arg1(), (IAST) solution))) {
+        result.append(solution);
+      }
+    }
+    return result;
+  }
+
+  /** Whether every part of the equations is real for the solution. */
+  private static boolean isRealAt(IExpr system, IAST solution) {
+    return (system.isList() || system.isAnd() ? (IAST) system : F.list(system))
+        .forAll(equation -> equation.argSize() != 2 //
+            || Double.isFinite(F.subst(equation.first(), solution).evalfNaN())
+                && Double.isFinite(F.subst(equation.second(), solution).evalfNaN()));
   }
 
   private static final int EXACT_SOLUTION_MILLIS = 5000;
@@ -440,18 +518,19 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
    * @return {@link F#NIL} if the exact solutions aren't of this kind
    */
   private static @AllowNIL IExpr numericFamilies(IAST ast, EvalEngine engine) {
-    if (!ast.isAST3() || ast.arg3() != S.Reals || !ast.arg2().makeList().isList1()
-        || !ast.isFree(IExpr::isInexactNumber, true)) {
+    if (!ast.isAST3() || ast.arg3() != S.Reals || !ast.isFree(IExpr::isInexactNumber, true)) {
       return F.NIL;
     }
     final IExpr solutions = TimeLimits.callOrNil(engine,
         () -> engine.evalQuiet(F.ternaryAST3(S.Solve, ast.arg1(), ast.arg2(), S.Reals)), FAMILIES_MILLIS);
     if (!solutions.isListOfLists() || solutions.isFree(S.C, true)
-        || !((IAST) solutions).forAll(s -> s.isList1() && s.first().isRule())) {
+        || !((IAST) solutions).forAll(s -> s.isNonEmptyList()
+            && s.argSize() == ast.arg2().makeList().argSize()
+            && ((IAST) s).forAll(rule -> rule.isRule()))) {
       return F.NIL;
     }
-    return ((IAST) solutions).map(solution -> {
-      final IExpr value = solution.first().second();
+    return ((IAST) solutions).map(solution -> ((IAST) solution).map(rule -> {
+      final IExpr value = rule.second();
       final boolean conditional = value.isAST(S.ConditionalExpression, 3);
       final Map<IExpr, IExpr> integers = new LinkedHashMap<IExpr, IExpr>();
       final IExpr function = F.subst(conditional ? value.first() : value,
@@ -460,9 +539,9 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       for (Map.Entry<IExpr, IExpr> c : integers.entrySet()) {
         numeric = F.subst(numeric, c.getValue(), c.getKey());
       }
-      return F.list(F.Rule(solution.first().first(),
-          conditional ? F.ConditionalExpression(numeric, value.second()) : numeric));
-    }, 1);
+      return F.Rule(rule.first(),
+          conditional ? F.ConditionalExpression(numeric, value.second()) : numeric);
+    }, 1), 1);
   }
 
   /**
@@ -474,7 +553,14 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
    */
   private static @AllowNIL IExpr completeRealSolutions(SolveOptions options, IAST ast,
       EvalEngine engine) {
-    if (ast.argSize() < 2 || ast.argSize() > 3 || (ast.argSize() == 3 && ast.arg3() != S.Reals)
+    return completeRealSolutions(options, ast, false, engine);
+  }
+
+  /** @param realPart search the real solutions of a system without the domain {@link S#Reals} */
+  private static @AllowNIL IExpr completeRealSolutions(SolveOptions options, IAST ast,
+      boolean realPart, EvalEngine engine) {
+    if (ast.argSize() < 2 || ast.argSize() > 3
+        || (ast.argSize() == 3 && ast.arg3() != S.Reals && !realPart)
         || !(options.maxRoots().isInfinity() || options.maxRoots().isAutomatic())) {
       return F.NIL;
     }
@@ -510,16 +596,24 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     }
     if (functions.argSize() != variables.argSize()
         || functions.forAll(f -> variables.forAll(v -> isAlgebraic(f, v)))
-        || ast.argSize() == 2 && !variables
+        || !realPart && ast.argSize() == 2 && !variables
             .forAll(v -> conditions.exists(c -> c.first().equals(v) || c.second().equals(v)))) {
       return F.NIL;
     }
     // a zero of the numerator isn't hidden by a pole
     final IAST numerators = functions.map(f -> numerator(f, variables, denominators, engine), 1);
-    final boolean onlyReals = ast.argSize() > 2;
-    final List<double[]> roots = TimeLimits.call(engine,
-        () -> IntervalRoots.solve(numerators, conditions, variables, onlyReals, engine), INTERVAL_MILLIS,
-        () -> null);
+    final boolean onlyReals = realPart || ast.argSize() > 2;
+    List<double[]> roots = null;
+    if (onlyReals && variables.argSize() > 1) {
+      roots = TimeLimits.call(engine,
+          () -> RealSystemRoots.solve(numerators, conditions, variables, engine), INTERVAL_MILLIS,
+          () -> null);
+    }
+    if (roots == null) {
+      roots = TimeLimits.call(engine,
+          () -> IntervalRoots.solve(numerators, conditions, variables, onlyReals, engine),
+          INTERVAL_MILLIS, () -> null);
+    }
     if (roots == null) {
       return F.NIL;
     }

@@ -659,7 +659,72 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         }, true);
       }
     });
-    return stopped || crossings(curves, z, visitor);
+    return stopped || crossings(curves, z, visitor)
+        || z.isSymbol() && visitMovingEnds(g, (ISymbol) z, ends, x, visitor);
+  }
+
+  /**
+   * The points <code>x</code> at which an end of the inner range, which depends on <code>x</code>,
+   * is at a break of <code>g</code>: the integral of <code>If(z&gt;1/2,z,0)</code> over
+   * <code>z</code> from <code>0</code> to <code>1-x</code> has a kink at <code>x == 1/2</code>.
+   *
+   * @return <code>true</code> if the visitor stopped the walk
+   */
+  private static boolean visitMovingEnds(IExpr g, ISymbol z, IExpr[] ends, ISymbol x,
+      BreakVisitor visitor) {
+    for (IExpr end : ends) {
+      if (end.isFree(x)) {
+        continue;
+      }
+      if (visitBreaks(end, x, visitor) || visitBreaks(g, z, new BreakVisitor() {
+        @Override
+        public boolean zerosAndPoles(IExpr arg) {
+          return !arg.isFree(z) && visitor.zerosAndPoles(F.subst(arg, z, end));
+        }
+
+        @Override
+        public boolean integerCrossings(IExpr arg, double offset) {
+          return !arg.isFree(z) && visitor.integerCrossings(F.subst(arg, z, end), offset);
+        }
+
+        @Override
+        public boolean comparison(IExpr condition) {
+          return !condition.isFree(z) && visitor.comparison(F.subst(condition, z, end));
+        }
+      })) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The integrand with other names for the variables of its inner integrals which have the name of
+   * an integration variable: the value of the outer <code>x</code> isn't meant for the inner one
+   * in <code>NIntegrate(NIntegrate(x,{x,0,1}),{x,0,2})</code>.
+   *
+   * @return {@link F#NIL} if there are none
+   */
+  private static @AllowNIL IExpr withInnerVariables(IExpr integrand, IAST ast, int argSize) {
+    return integrand.replaceAll(inner -> {
+      if (!inner.isAST(S.NIntegrate) || inner.argSize() < 2) {
+        return F.NIL;
+      }
+      IExpr result = inner;
+      for (int i = 2; i < inner.size() && inner.getAt(i).isList(); i++) {
+        final IExpr z = inner.getAt(i).first();
+        // an end x of the range of x is the outer variable
+        if (z.isSymbol() && ((IAST) inner.getAt(i)).rest().isFree(z, true)) {
+          for (int j = 2; j <= argSize; j++) {
+            if (ast.get(j).isList() && ast.get(j).first().equals(z)) {
+              result = F.subst(result, z, F.Dummy(EvalEngine.uniqueName(z.toString() + "$")));
+              break;
+            }
+          }
+        }
+      }
+      return result == inner ? F.NIL : result;
+    });
   }
 
   /** At most so many curves are crossed pairwise in {@link #crossings}. */
@@ -2279,6 +2344,21 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         return engine.evaluate(originalAST.setAtCopy(1, definition));
       }
     }
+    final IExpr renamed = withInnerVariables(function, ast, argSize);
+    if (renamed.isPresent()) {
+      return engine.evaluate(originalAST.setAtCopy(1, renamed));
+    }
+    if (!option[5].isAutomatic() && option[5].evalfNaN() > ParserConfig.MACHINE_PRECISION
+        && !function.isFree(x -> x.isInexactNumber() || x.isAST(S.N, 3), true)) {
+      // a jump at a number with less digits than the working precision isn't found otherwise
+      final IExpr exact = F.subst(function,
+          x -> x.isInexactNumber() || x.isAST(S.N, 3) && engine.evaluate(x).isInexactNumber()
+              ? S.SetPrecision.of(engine, x, F.CInfinity)
+              : F.NIL);
+      if (exact.isFree(IExpr::isInexactNumber, true)) {
+        return engine.evaluate(originalAST.setAtCopy(1, exact));
+      }
+    }
     IExpr withBoole = ifAsBoole(function);
     if (withBoole.isPresent()) {
       // the indicator of a region is integrated over the region
@@ -2532,8 +2612,15 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       return zeroOfPrecision(workingPrecision);
     }
     if (workingPrecision > ParserConfig.MACHINE_PRECISION && x.isSymbol()) {
-      IExpr result = apfloatIntegral(function, (ISymbol) x, list.arg2(), list.arg3(),
-          exactExclusions, Math.min(workingPrecision, Config.MAX_PRECISION_APFLOAT), engine);
+      final int nested = function.isAST(S.NIntegrate) ? 1 : 0;
+      final IExpr result;
+      NEST_DEPTH.get()[0] += nested;
+      try {
+        result = apfloatIntegral(function, (ISymbol) x, list.arg2(), list.arg3(),
+            exactExclusions, Math.min(workingPrecision, Config.MAX_PRECISION_APFLOAT), engine);
+      } finally {
+        NEST_DEPTH.get()[0] -= nested;
+      }
       if (result.isPresent()) {
         return result;
       }
@@ -4413,7 +4500,12 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
           return F.NIL;
         }
       } else {
-        result = ApfloatDoubleExponential.integrate(sampler, a, b, precision);
+        if (NEST_DEPTH.get()[0] > 0 && a != null && b != null) {
+          result = gaussPiece(sampler, a, b, precision, engine);
+        }
+        if (result == null) {
+          result = ApfloatDoubleExponential.integrate(sampler, a, b, precision);
+        }
       }
       if (sign < 0) {
         result = result.negate();
@@ -4433,6 +4525,51 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       engine.setQuietMode(quietMode);
       engine.setNumericMode(oldNumericMode, oldPrecision, oldSignificantFigures);
     }
+  }
+
+  /** The nodes of the Gauss-Legendre rules for one smooth piece in a nest of integrals. */
+  private static final int[] PIECE_NODES = {8, 16, 32};
+
+  /**
+   * The integral of a smooth function by a few nodes. In a nest of integrals the number of samples
+   * is the product of those of all levels, and a double exponential rule needs many of them for a
+   * polynomial, too.
+   *
+   * @return <code>null</code> if two rules don't agree to the precision, e.g. next to a singular
+   *         end
+   */
+  private static Apcomplex gaussPiece(ApfloatDoubleExponential.Sampler sampler, Apfloat a,
+      Apfloat b, long precision, EvalEngine engine) {
+    final long work = precision + 10L;
+    final Apfloat half = b.precision(work).subtract(a.precision(work)).divide(new Apfloat(2, work));
+    final Apfloat middle = a.precision(work).add(half);
+    Apcomplex previous = null;
+    for (int m : PIECE_NODES) {
+      engine.checkTimeLimit();
+      final Apfloat[][] rule = ApfloatGaussLegendre.rule(m, work);
+      Apcomplex sum = Apcomplex.ZERO;
+      for (int i = 0; i < rule[0].length; i++) {
+        final Apcomplex value = sampler.value(middle.add(half.multiply(rule[0][i])));
+        if (value == null) {
+          return null;
+        }
+        sum = sum.add(value.multiply(rule[1][i]));
+      }
+      final Apcomplex estimate = sum.multiply(half);
+      if (previous != null) {
+        final Apfloat change = ApcomplexMath.abs(estimate.subtract(previous));
+        final Apfloat size = ApcomplexMath.abs(estimate);
+        if (change.signum() == 0
+            || size.signum() != 0 && change.scale() < size.scale() - precision) {
+          return estimate;
+        }
+        if (size.signum() == 0 || change.scale() > size.scale() - Math.min(6L, precision / 3L)) {
+          return null;
+        }
+      }
+      previous = estimate;
+    }
+    return null;
   }
 
   /**
