@@ -21,7 +21,6 @@ import org.matheclipse.core.expression.BuiltInSymbol;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.ContextPath;
 import org.matheclipse.core.expression.F;
-import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
@@ -96,28 +95,23 @@ public class Documentation {
     return "core";
   }
 
-  public static String buildURL(final Class<?> clazz, int line) {
-    String canonicalName = clazz.getCanonicalName();
-    String packageName = clazz.getPackage().getName();
-    String parentClass = canonicalName.substring(packageName.length() + 1);
+  /**
+   * The GitHub URL of the source file which declares a class.
+   *
+   * @param clazz a top level class, or any class declared inside one
+   */
+  public static String buildURL(final Class<?> clazz) {
+    // the nest host is the top level class, also for a lambda expression
+    final Class<?> topLevel = clazz.getNestHost();
 
     StringBuilder buf = new StringBuilder(512);
     buf.append(Documentation.GITHUB);
     buf.append(Documentation.MODULES_PATH);
-    buf.append(moduleOf(packageName));
+    buf.append(moduleOf(topLevel.getPackageName()));
     buf.append('/');
     buf.append(Documentation.SRC_PATH);
-
-    int index = parentClass.indexOf('.');
-    if (index > 0) {
-      parentClass = parentClass.substring(0, index);
-    }
-    String packagePath = packageName.replace('.', '/');
-    buf.append(packagePath);
-    buf.append('/');
-    buf.append(parentClass);
-    buf.append(".java#L");
-    buf.append(line);
+    buf.append(topLevel.getName().replace('.', '/'));
+    buf.append(".java");
     return buf.toString();
   }
 
@@ -195,28 +189,22 @@ public class Documentation {
    */
   public static String functionURL(ISymbol builtin) {
     IEvaluator evaluator = implementingEvaluator(builtin);
-    return evaluator == null ? null
-        : buildURL(evaluator.getClass(), ID.LINE_NUMBER_OF_JAVA_CLASS[builtin.ordinal()]);
+    return evaluator == null ? null : buildURL(evaluator.getClass());
   }
 
   /**
-   * The evaluator which implements the <code>built-in-symbol</code> in a Java class with a known
-   * source line.
+   * The evaluator which implements the <code>built-in-symbol</code> in a Java class.
    *
    * @param builtin the built-in function identifier
-   * @return <code>null</code> if the symbol has no source line or no real evaluator
+   * @return <code>null</code> if the symbol has no real evaluator
    */
   public static IEvaluator implementingEvaluator(ISymbol builtin) {
-    int ordinal = builtin.ordinal();
-    if (ordinal > 0 && ordinal < ID.LINE_NUMBER_OF_JAVA_CLASS.length) {
-      int line = ID.LINE_NUMBER_OF_JAVA_CLASS[ordinal];
-      if (line > 0) {
-        IEvaluator evaluator = ((IBuiltInSymbol) builtin).getEvaluator();
-        if (evaluator != null //
-            && evaluator != BuiltInSymbol.DUMMY_EVALUATOR //
-            && evaluator != ICoreFunctionEvaluator.ARGS_EVALUATOR) {
-          return evaluator;
-        }
+    if (builtin instanceof IBuiltInSymbol) {
+      IEvaluator evaluator = ((IBuiltInSymbol) builtin).getEvaluator();
+      if (evaluator != null //
+          && evaluator != BuiltInSymbol.DUMMY_EVALUATOR //
+          && evaluator != ICoreFunctionEvaluator.ARGS_EVALUATOR) {
+        return evaluator;
       }
     }
     return null;
@@ -624,33 +612,29 @@ public class Documentation {
    * @return <code>null</code> is no entry was found
    */
   public static String rules(ISymbol builtin) {
-    int ordinal = builtin.ordinal();
-    if (ordinal > 0 && ordinal < ID.LINE_NUMBER_OF_JAVA_CLASS.length) {
-      int line = ID.LINE_NUMBER_OF_JAVA_CLASS[ordinal];
-      if (line > 0) {
-        String symbolName = builtin.toString();
-        String userHome = System.getProperty("user.home");
-        File ruleFile = new File(userHome
-            + "/git/symja_android_library/symja_android_library/rules/" + symbolName + "Rules.m");
-        if (ruleFile.exists()) {
+    if (builtin instanceof IBuiltInSymbol) {
+      String symbolName = builtin.toString();
+      String userHome = System.getProperty("user.home");
+      File ruleFile = new File(userHome
+          + "/git/symja_android_library/symja_android_library/rules/" + symbolName + "Rules.m");
+      if (ruleFile.exists()) {
+        StringBuilder buf = new StringBuilder(512);
+        buf.append(GITHUB);
+        buf.append(Documentation.RULES_PATH);
+        buf.append(symbolName);
+        buf.append("Rules.m");
+        return buf.toString();
+      } else {
+        File ruleSetsFile =
+            new File(userHome + "/git/symja_android_library/symja_android_library/rule_sets/"
+                + symbolName + "Rules.m");
+        if (ruleSetsFile.exists()) {
           StringBuilder buf = new StringBuilder(512);
           buf.append(GITHUB);
-          buf.append(Documentation.RULES_PATH);
+          buf.append(Documentation.RULE_SETS_PATH);
           buf.append(symbolName);
           buf.append("Rules.m");
           return buf.toString();
-        } else {
-          File ruleSetsFile =
-              new File(userHome + "/git/symja_android_library/symja_android_library/rule_sets/"
-                  + symbolName + "Rules.m");
-          if (ruleSetsFile.exists()) {
-            StringBuilder buf = new StringBuilder(512);
-            buf.append(GITHUB);
-            buf.append(Documentation.RULE_SETS_PATH);
-            buf.append(symbolName);
-            buf.append("Rules.m");
-            return buf.toString();
-          }
         }
       }
     }

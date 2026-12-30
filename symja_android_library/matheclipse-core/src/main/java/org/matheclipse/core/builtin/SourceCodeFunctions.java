@@ -48,7 +48,7 @@ public class SourceCodeFunctions {
    *
    * <pre>
    * <code>&gt;&gt; FunctionURL(NIntegrate)
-   * https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NIntegrate.java#L71
+   * https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NIntegrate.java
    * </code>
    * </pre>
    */
