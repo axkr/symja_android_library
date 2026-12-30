@@ -249,11 +249,17 @@ public class MarkdownGithubLinkPreprocessor {
     return Result.WRITTEN;
   }
 
-  private static Path functionPages(Path root) {
+  static Path functionPages(Path root) {
     return root.resolve("doc").resolve("functions");
   }
 
-  private static Path findRoot() {
+  /**
+   * The working directory or the nearest directory above it which contains
+   * <code>doc/functions</code>.
+   *
+   * @return <code>null</code> if there is no such directory
+   */
+  static Path findRoot() {
     for (Path dir = Path.of("").toAbsolutePath(); dir != null; dir = dir.getParent()) {
       if (Files.isDirectory(functionPages(dir))) {
         return dir;
