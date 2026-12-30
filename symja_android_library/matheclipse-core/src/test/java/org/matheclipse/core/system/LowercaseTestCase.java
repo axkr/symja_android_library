@@ -23211,13 +23211,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Solve(2^x+5^x==7,x,Reals)", //
         "{{x->1}}");
     check("Solve(2^x+5^x==12,x,Reals)", //
-        "{{x->Root({-12+2^#1+5^#1&,1.390763747974537})}}");
+        "{{x->Root({-12+2^#1+5^#1&,1.39076})}}");
     check("Solve(3^x+7^x==10*x,x,Reals)", //
-        "{{x->1},{x->Root({3^#1+7^#1-10*#1&,0.3380095084620843})}}");
+        "{{x->1},{x->Root({3^#1+7^#1-10*#1&,0.33801})}}");
     check("Solve(E^x+3^x==-1,x,Reals)", //
         "{}");
     check("N(x/.Solve(2^x+5^x==12,x,Reals))", //
-        "{1.390763747974537}");
+        "{1.39076}");
     check("Solve(2^x+Sin(x)==3,x,Reals)", //
         "Solve(2^x+Sin(x)==3,x,Reals)");
     check("Solve(x*E^x==-1/5,x,Reals)", //
@@ -24333,7 +24333,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Length(Solve(E^x + E^(2*x)/10^8 == x^2/500, x, Reals))", //
         "1");
     check("N(x /. Solve(E^x + E^(2*x)/10^8 == x^2/500, x, Reals))", //
-        "{-3.6339614017154993}");
+        "{-3.63396}");
     // both ProductLog branches once
     check("Length(Solve(E^x == 200*x, x, Reals))", //
         "2");
@@ -41871,7 +41871,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   public void testSign() {
 
     check("Sign(1.0+I)", //
-        "0.7071067811865475+I*0.7071067811865475");
+        "0.707107+I*0.707107");
     check("Sign(E - Pi)", //
         "-1");
     check(

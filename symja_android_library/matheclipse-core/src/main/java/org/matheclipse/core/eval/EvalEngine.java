@@ -4968,16 +4968,27 @@ public class EvalEngine implements Serializable {
     return evaluate(F.N(expr));
   }
 
+  /**
+   * Evaluates <code>expr</code> numerically with the given number of digits. The number of digits
+   * in which machine numbers are printed stays the one from before the call.
+   *
+   * @param expr the expression to be evaluated numerically
+   * @param precision the number of digits
+   * @return the numerically evaluated expression
+   */
   public final IExpr evalN(final IExpr expr, long precision) {
     // A numeric value which an evaluation asks for on its way - a comparison, a test for zero -
     // does not warn that its extra precision is used up: an expression which is exactly zero
     // always uses it up. The warning belongs to the N of the input.
     final boolean quietLimit = fPrecisionLimitQuiet;
+    // N(expr, digits) leaves its digits as the number of figures to display
+    final int oldSignificantFigures = fSignificantFigures;
     fPrecisionLimitQuiet = true;
     try {
       return evaluate(F.N(expr, F.ZZ(precision)));
     } finally {
       fPrecisionLimitQuiet = quietLimit;
+      fSignificantFigures = oldSignificantFigures;
     }
   }
 
