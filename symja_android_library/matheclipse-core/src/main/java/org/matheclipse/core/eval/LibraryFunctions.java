@@ -4,7 +4,6 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
 import org.matheclipse.core.expression.S;
-import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -16,6 +15,8 @@ import org.matheclipse.core.interfaces.ISymbol;
  * <p>
  * Functions which evaluate expressions or functions given by the user, like <code>Table</code>,
  * <code>Map</code>, <code>Select</code> or <code>FindRoot</code>, are no such functions.
+ * <code>Sum</code> and <code>Product</code> do both; they run only their algorithms with
+ * {@link EvalEngine#evalLibraryAlgorithm(ISymbol, java.util.function.Supplier)}.
  *
  * @see EvalEngine#getBuiltinOptions(ISymbol)
  */
@@ -43,13 +44,8 @@ final class LibraryFunctions {
 
   private LibraryFunctions() {}
 
-  /** Whether the evaluation of <code>ast</code> runs an algorithm on expressions of its own. */
-  static boolean isLibraryCall(ISymbol symbol, IAST ast) {
-    if (FUNCTIONS.contains(symbol)) {
-      return true;
-    }
-    // the terms of a finite sum are expressions of the user
-    return (symbol == S.Sum || symbol == S.Product)
-        && !ast.isFree(x -> x == S.Infinity || x.isDirectedInfinity(), false);
+  /** Whether the evaluation of <code>symbol</code> runs an algorithm on expressions of its own. */
+  static boolean isLibraryFunction(ISymbol symbol) {
+    return FUNCTIONS.contains(symbol);
   }
 }

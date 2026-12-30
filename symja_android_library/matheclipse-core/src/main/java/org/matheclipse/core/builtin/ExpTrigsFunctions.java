@@ -2683,7 +2683,8 @@ public class ExpTrigsFunctions {
     public IExpr e1DblArg(final double arg1) {
       PrecisionLoss.periodicMachine(arg1);
       double denom = Math.sin(arg1);
-      if (F.isZero(denom)) {
+      if (denom == 0.0) {
+        // only the pole at 0: a small argument has a large value
         return F.CComplexInfinity;
       }
       return F.num(Math.cos(arg1) / denom);

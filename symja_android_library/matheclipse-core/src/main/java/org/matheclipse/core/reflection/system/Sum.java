@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.ListFunctions;
 import org.matheclipse.core.basic.MachineProfile;
@@ -1430,8 +1431,139 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return engine.evaluate(F.ConditionalExpression(result, condition));
   }
 
+  /**
+   * Whether all iterators of a sum or product are numeric, so that its terms are evaluated one by
+   * one. Trailing options are no iterators.
+   */
+  private static boolean hasOnlyNumericIterators(IAST ast) {
+    int last = ast.argSize();
+    while (last > 1 && ast.get(last).isRuleAST()) {
+      last--;
+    }
+    return last > 1 && hasNumericIterators(last == ast.argSize() ? ast : ast.copyUntil(last + 1));
+  }
+
+  /**
+   * Whether the summand has a function whose options the user changed with <code>SetOptions</code>,
+   * or a function of the user, which may call one.
+   */
+  private static boolean mayUseStoredOptions(IExpr summand, EvalEngine engine) {
+    return !summand.isFree(x -> x.isSymbol() && (x.isBuiltInSymbol() //
+        ? engine.getBuiltinOptions((ISymbol) x) != null
+        : ((ISymbol) x).getRulesData() != null), true);
+  }
+
+  /**
+   * Evaluate a sum or product after the user stored options with <code>SetOptions</code>. The
+   * options hold for the functions in the summand, and not for the ones the summation algorithms
+   * call.
+   *
+   * @param symbol <code>Sum</code> or <code>Product</code>
+   * @param algorithm evaluates a call of <code>symbol</code>
+   */
+  static @AllowNIL IExpr evaluateWithStoredOptions(ISymbol symbol, IAST ast,
+      UnaryOperator<IExpr> algorithm, EvalEngine engine) {
+    final IAST options = engine.getBuiltinOptions(symbol);
+    if (ast.isEmpty() || hasOnlyNumericIterators(ast)) {
+      // the terms are evaluated one by one, with the options of the user
+      return options == null ? algorithm.apply(ast)
+          : engine.evalWithUsedOptions(symbol,
+              () -> evaluateWithOptions(ast, options, algorithm, engine));
+    }
+    final IExpr evaluated = evaluatedSummand(ast, engine);
+    if (!evaluated.equals(ast.arg1())) {
+      return ast.setAtCopy(1, evaluated);
+    }
+    return engine.evalLibraryAlgorithm(symbol, () -> options == null ? algorithm.apply(ast)
+        : evaluateWithOptions(ast, options, algorithm, engine));
+  }
+
+  /**
+   * The summand evaluated with symbolic iterator variables and the options of the user, if it may
+   * depend on them.
+   */
+  private static IExpr evaluatedSummand(IAST ast, EvalEngine engine) {
+    final IExpr summand = ast.arg1();
+    return mayUseStoredOptions(summand, engine)
+        ? engine.evalBlock(() -> engine.evaluate(summand), NSum.iteratorVariables(ast))
+        : summand;
+  }
+
+  /**
+   * Whether the stored options change the summand for symbolic iterator variables. The terms are
+   * added one by one then: <code>Expand(5*k)</code> with <code>Modulus->3</code> is
+   * <code>2*k</code>, but <code>5*k</code> for each number.
+   */
+  private static boolean dependsOnStoredOptions(IAST ast, EvalEngine engine) {
+    final IExpr summand = ast.arg1();
+    return mayUseStoredOptions(summand, engine) && !engine.evalBlock(() -> {
+      final IExpr byDefault =
+          engine.evalLibraryAlgorithm(ast.topHead(), () -> engine.evaluate(summand));
+      return F.booleSymbol(engine.evaluate(summand).equals(byDefault));
+    }, NSum.iteratorVariables(ast)).isTrue();
+  }
+
+  /**
+   * Evaluate a sum or product with the options which are stored for it. An option in the call takes
+   * precedence.
+   *
+   * @param options the stored options
+   * @return {@link F#NIL} if the call stays unevaluated
+   */
+  private static @AllowNIL IExpr evaluateWithOptions(IAST ast, IAST options,
+      UnaryOperator<IExpr> algorithm, EvalEngine engine) {
+    if (withNormalOptions(ast, engine).isNIL()) {
+      // an unknown option
+      return F.NIL;
+    }
+    final IASTAppendable call = ast.copyAppendable(options.argSize());
+    if (ast.argSize() > 1) {
+      for (IExpr option : options) {
+        if (!hasOption(ast, option.first().toString())) {
+          call.append(option);
+        }
+      }
+    }
+    IExpr result = algorithm.apply(call);
+    if (result.isPresent()) {
+      result = engine.evaluate(result);
+    }
+    // an unevaluated call keeps the options it was written with
+    return result.isNIL() || result.head() == ast.head() ? F.NIL : result;
+  }
+
+  /**
+   * The sum or product of the terms, which are evaluated one by one.
+   *
+   * @param prototype <code>Plus()</code> or <code>Times()</code>
+   * @see #evaluateTableThrow(IAST, IAST, IExpr, EvalEngine)
+   */
+  static @AllowNIL IExpr evaluateTerms(IAST ast, IAST prototype, EvalEngine engine) {
+    return engine.evalUserTerms(() -> evaluateTableThrow(ast, prototype, prototype, engine));
+  }
+
+  /** Whether the option is written behind the iterators. */
+  private static boolean hasOption(IAST ast, String name) {
+    for (int i = ast.argSize(); i > 2; i--) {
+      final IExpr x = ast.get(i);
+      if (!x.isRuleAST() && !isListOfRules(x)) {
+        break;
+      }
+      if (x.makeList().exists(rule -> rule.first().toString().equals(name))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @Override
   public IExpr evaluate(IAST ast, EvalEngine engine) {
+    return engine.hasUserOptions()
+        ? evaluateWithStoredOptions(S.Sum, ast, x -> evaluateSumCall((IAST) x, engine), engine)
+        : evaluateSumCall(ast, engine);
+  }
+
+  private @AllowNIL IExpr evaluateSumCall(IAST ast, EvalEngine engine) {
     {
       // Sum[..., {Subscript[k, 1], 1, n}]: a subscript as the iterator variable, or a formal symbol
       IExpr localized =
@@ -2335,11 +2467,11 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * @return the sum or product, or {@link F#NIL} if the summand has no machine number or the
    *         iterators aren't numeric
    */
-  static IExpr numericIteration(IAST ast, IAST prototype, EvalEngine engine) {
+  static @AllowNIL IExpr numericIteration(IAST ast, IAST prototype, EvalEngine engine) {
     if (ast.size() > 2 && !engine.isNumericMode()
         && ast.arg1().has(x -> x.isInexactNumber() && x.isMachineNumber(), false)
         && hasNumericIterators(ast)) {
-      IExpr result = evaluateTableThrow(ast, prototype, prototype, engine);
+      IExpr result = evaluateTerms(ast, prototype, engine);
       if (result.isPresent()) {
         result = engine.evaluate(result);
         // an exact 0 stays exact: 0*1.5 is 0
@@ -2481,6 +2613,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
       return true;
     }
     final IExpr summand = ast.arg1();
+    if (engine.hasUserOptions() && termCount(ast, engine) <= MAX_TERM_BY_TERM && !summand
+        .isFree(x -> x.isAST(S.Sum) || x.isAST(S.Product), false)) {
+      // the stored options hold for a sum or product in the terms, and not for the ones which are
+      // made here
+      return true;
+    }
     if (!summand.isFree(Sum::isStructuralCall, false)) {
       // evaluated with symbolic iterator variables the result is wrong, a long range is slow
       return true;
@@ -2921,7 +3059,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
           if (isTermByTerm(preevaledSum, engine)) {
             // the innermost sum isn't reduced with symbolic outer variables: OddQ(i) would be False
             // for each i, and a recursive h(m_,n_):=Sum(h(i,j),{i,1,m-1},{j,1,n-1}) never ends
-            IExpr terms = evaluateTableThrow(preevaledSum, Plus(), Plus(), engine);
+            IExpr terms = evaluateTerms(preevaledSum, Plus(), engine);
             return terms.isPresent() ? terms : F.NIL;
           }
           // Multiple iterators: reduce the innermost sum with the full engine, not just with the
@@ -2939,7 +3077,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
                 && termCount(preevaledSum, engine) <= MAX_TERM_BY_TERM) {
               // the closed form of Sum(i!, {i,0,k}) has a Subfactorial of a negative number for
               // each number k, which has no simpler form, though its value is an integer
-              IExpr terms = evaluateTableThrow(preevaledSum, Plus(), Plus(), engine);
+              IExpr terms = evaluateTerms(preevaledSum, Plus(), engine);
               return terms.isPresent() ? terms : F.NIL;
             }
             IASTMutable result = sumForm.removeAtCopy(sumForm.argSize());
@@ -2971,12 +3109,16 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
         if (preevaledSum.isAST2()) {
           // a long range of a rational summand: a closed form instead of millions of fractions
-          IExpr longRange = longRationalRangeSum(preevaledSum.arg1(), lastList, engine);
+          final IAST range = lastList;
+          IExpr longRange = engine.hasUserOptions() && isLongRange(range)
+              && dependsOnStoredOptions(preevaledSum, engine) ? F.NIL
+                  : engine.evalLibraryAlgorithm(S.Sum,
+                      () -> longRationalRangeSum(preevaledSum.arg1(), range, engine));
           if (longRange.isPresent()) {
             return longRange;
           }
         }
-        IExpr temp = evaluateTableThrow(preevaledSum, Plus(), Plus(), engine);
+        IExpr temp = evaluateTerms(preevaledSum, Plus(), engine);
         if (temp.isPresent()) {
           return temp;
         }
@@ -3749,6 +3891,47 @@ public class Sum extends ListFunctions.Table implements SumRules {
   /** The number of terms from which a rational summand is summed in closed form. */
   private static final int LONG_RANGE = 10_000;
 
+  /**
+   * Whether the first terms and the last one are the values of the summand for a symbolic index. A
+   * function of the user may have another value there: <code>f(k_):=If(OddQ(k),1,0)</code> is
+   * <code>0</code> for a symbol.
+   */
+  private static boolean hasTermsOfSymbolicValue(IExpr summand, ISymbol k, IInteger from,
+      IInteger to, IInteger step, EvalEngine engine) {
+    if (summand.isFree(Sum::isUserFunctionCall, false)) {
+      return true;
+    }
+    final IExpr symbolic = engine.evalBlock(() -> engine.evaluate(summand), F.List(k));
+    for (int i = 0; i <= CHECKED_TERMS; i++) {
+      final IExpr value = i == CHECKED_TERMS ? to : from.add(step.multiply(F.ZZ(i)));
+      if (i == CHECKED_TERMS && !to.subtract(from).mod(step).isZero()) {
+        break;
+      }
+      final IExpr difference =
+          F.Subtract(F.subst(summand, k, value), F.subst(symbolic, k, value));
+      if (!engine.evaluate(F.Together(difference)).isZero()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The number of first terms which {@link #hasTermsOfSymbolicValue} compares. */
+  private static final int CHECKED_TERMS = 6;
+
+  /**
+   * Whether an iterator with evaluated bounds has at least {@link #LONG_RANGE} integer values.
+   */
+  private static boolean isLongRange(IAST iterator) {
+    if (iterator.argSize() < 3 || iterator.argSize() > 4 || !iterator.forAll(IExpr::isInteger, 2)
+        || iterator.argSize() == 4 && !iterator.arg4().isPositive()) {
+      return false;
+    }
+    final IInteger step = iterator.argSize() == 4 ? (IInteger) iterator.arg4() : F.C1;
+    return !((IInteger) iterator.arg3()).subtract((IInteger) iterator.arg2()).div(step)
+        .isLT(F.ZZ(LONG_RANGE));
+  }
+
   /** The time budget of the closed form of a sum over a long range. */
   private static final long LONG_RANGE_MILLIS = 10_000L;
 
@@ -3761,7 +3944,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
    *
    * @return {@link F#NIL} if the sum isn't of this kind or has no closed form in time
    */
-  private static IExpr longRationalRangeSum(IExpr summand, IAST iterator, EvalEngine engine) {
+  private static @AllowNIL IExpr longRationalRangeSum(IExpr summand, IAST iterator,
+      EvalEngine engine) {
     if (iterator.argSize() < 3 || iterator.argSize() > 4 || !iterator.arg1().isSymbol()) {
       return F.NIL;
     }
@@ -3769,14 +3953,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr from = engine.evaluate(iterator.arg2());
     IExpr to = engine.evaluate(iterator.arg3());
     IExpr step = iterator.argSize() == 4 ? engine.evaluate(iterator.arg4()) : F.C1;
-    if (!from.isInteger() || !to.isInteger() || !step.isInteger() || !((IInteger) step).isPositive()
-        || summand.isFree(k) || !summand.isFree(x -> x.isInexactNumber(), false)) {
+    if (!isLongRange(F.List(k, from, to, step)) || summand.isFree(k)
+        || !summand.isFree(x -> x.isInexactNumber(), false)
+        || !isRationalFunction(summand, k, engine)
+        || !hasTermsOfSymbolicValue(summand, k, (IInteger) from, (IInteger) to, (IInteger) step,
+            engine)) {
       return F.NIL;
     }
     IInteger count = ((IInteger) to).subtract((IInteger) from).div((IInteger) step);
-    if (count.isLT(F.ZZ(LONG_RANGE)) || !isRationalFunction(summand, k, engine)) {
-      return F.NIL;
-    }
     if (!step.isOne()) {
       // k == a + d*j for j == 0, ..., (b-a)/d
       ISymbol j = F.Dummy("j");

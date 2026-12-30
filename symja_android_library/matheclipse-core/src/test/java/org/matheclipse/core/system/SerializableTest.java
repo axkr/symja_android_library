@@ -1,6 +1,7 @@
 package org.matheclipse.core.system;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -336,6 +337,19 @@ public class SerializableTest {
     } catch (IOException ioe) {
       ioe.printStackTrace();
       assertEquals("", ioe.toString());
+    }
+  }
+
+  @Test
+  public void testDeserializedEngine() throws IOException, ClassNotFoundException {
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
+      oos.writeObject(new EvalEngine(true));
+    }
+    try (ObjectInputStream ois =
+        new ObjectInputStream(new ByteArrayInputStream(baos.toByteArray()))) {
+      EvalEngine copy = (EvalEngine) ois.readObject();
+      assertNull(copy.getBuiltinOptions(S.Sum));
     }
   }
 

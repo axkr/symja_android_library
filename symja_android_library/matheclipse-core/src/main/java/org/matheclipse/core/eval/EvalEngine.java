@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -1214,6 +1215,13 @@ public class EvalEngine implements Serializable {
    */
   private transient ISymbol fLibraryFunction = null;
 
+  /**
+   * The functions <code>Sum</code> and <code>Product</code> whose stored options are already used for
+   * the call which is evaluated now, see {@link #evalWithUsedOptions(ISymbol, Supplier)}; mostly
+   * empty.
+   */
+  private transient Set<ISymbol> fUsedOptions = Collections.emptySet();
+
   transient int fConstantCounter;
 
   /**
@@ -1441,6 +1449,7 @@ public class EvalEngine implements Serializable {
     stream.defaultReadObject();
     fSessionID = "";
     fOutListDisabled = true;
+    fUsedOptions = Collections.emptySet();
   }
 
   /**
@@ -2097,6 +2106,7 @@ public class EvalEngine implements Serializable {
     engine.fBuiltinOptions = fBuiltinOptions;
     engine.fSessionObjects = fSessionObjects;
     engine.fLibraryFunction = fLibraryFunction;
+    engine.fUsedOptions = fUsedOptions;
     engine.fErrorPrintStream = fErrorPrintStream;
     engine.fEvalLHSMode = fEvalLHSMode;
     engine.fEvalRHSMode = fEvalRHSMode;
@@ -5413,20 +5423,13 @@ public class EvalEngine implements Serializable {
     }
 
     if (sBuiltinOptions && builtinOptions().fChangesValues && (fLibraryFunction == null //
-        ? LibraryFunctions.isLibraryCall(symbol, ast)
+        ? LibraryFunctions.isLibraryFunction(symbol)
         : fLibraryFunction == symbol)) {
       // the options stored with SetOptions are for the calls of the user, and not for the calls the
       // function makes of itself; an expression which doesn't evaluate with them may evaluate
       // without them, and the other way round
-      final ISymbol outer = fLibraryFunction;
-      fLibraryFunction = outer == null ? symbol : S.None;
-      incEpoch();
-      try {
-        temp = evalASTBuiltinFunction(symbol, ast);
-      } finally {
-        fLibraryFunction = outer;
-        incEpoch();
-      }
+      temp = evalAsLibraryFunction(fLibraryFunction == null ? symbol : S.None,
+          () -> evalASTBuiltinFunction(symbol, ast));
     } else {
       temp = evalASTBuiltinFunction(symbol, ast);
     }
@@ -6584,8 +6587,74 @@ public class EvalEngine implements Serializable {
    *         function calls it
    */
   public IAST getBuiltinOptions(ISymbol symbol) {
-    return fLibraryFunction == null || fLibraryFunction == symbol ? builtinOptions().fOptions.get(symbol)
-        : null;
+    return (fLibraryFunction == null || fLibraryFunction == symbol)
+        && !fUsedOptions.contains(symbol) ? builtinOptions().fOptions.get(symbol) : null;
+  }
+
+  /**
+   * Whether the user stored options with <code>SetOptions</code> which may change a value, and no
+   * library function is evaluated now.
+   *
+   * @see #evalLibraryAlgorithm(ISymbol, Supplier)
+   */
+  public boolean hasUserOptions() {
+    return sBuiltinOptions && fLibraryFunction == null && builtinOptions().fChangesValues;
+  }
+
+  /**
+   * Run an algorithm of the built-in <code>symbol</code>. The functions it calls use their default
+   * options, and not the ones the user stored with <code>SetOptions</code>. For a function like
+   * <code>Sum</code>, which also evaluates expressions of the user.
+   */
+  public @AllowNIL IExpr evalLibraryAlgorithm(ISymbol symbol, Supplier<IExpr> algorithm) {
+    return hasUserOptions() ? evalAsLibraryFunction(symbol, algorithm) : algorithm.get();
+  }
+
+  /**
+   * Evaluate a call of the built-in <code>symbol</code> into which its stored options are already
+   * written: the calls it makes of itself have the default options, the other functions have the ones
+   * of the user.
+   */
+  public @AllowNIL IExpr evalWithUsedOptions(ISymbol symbol, Supplier<IExpr> algorithm) {
+    final Set<ISymbol> used = Collections.newSetFromMap(new IdentityHashMap<>());
+    used.addAll(fUsedOptions);
+    used.add(symbol);
+    return evalWithUsedOptions(used, algorithm);
+  }
+
+  /**
+   * Evaluate the terms of a sum or product, which are expressions of the user, with all stored
+   * options.
+   *
+   * @see #evalWithUsedOptions(ISymbol, Supplier)
+   */
+  public @AllowNIL IExpr evalUserTerms(Supplier<IExpr> terms) {
+    return fUsedOptions.isEmpty() ? terms.get()
+        : evalWithUsedOptions(Collections.emptySet(), terms);
+  }
+
+  private @AllowNIL IExpr evalWithUsedOptions(Set<ISymbol> used, Supplier<IExpr> algorithm) {
+    final Set<ISymbol> outer = fUsedOptions;
+    fUsedOptions = used;
+    incEpoch();
+    try {
+      return algorithm.get();
+    } finally {
+      fUsedOptions = outer;
+      incEpoch();
+    }
+  }
+
+  private @AllowNIL IExpr evalAsLibraryFunction(ISymbol symbol, Supplier<IExpr> algorithm) {
+    final ISymbol outer = fLibraryFunction;
+    fLibraryFunction = symbol;
+    incEpoch();
+    try {
+      return algorithm.get();
+    } finally {
+      fLibraryFunction = outer;
+      incEpoch();
+    }
   }
 
   /**

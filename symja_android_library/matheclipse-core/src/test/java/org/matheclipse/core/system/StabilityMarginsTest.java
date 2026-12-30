@@ -1,6 +1,13 @@
 package org.matheclipse.core.system;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
+import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISymbol;
 
 /**
  * Tests for <code>GainMargins</code>, <code>PhaseMargins</code> and <code>GainPhaseMargins</code>.
@@ -86,5 +93,34 @@ public class StabilityMarginsTest extends ExprEvaluatorTestCase {
         "GainMargins(TransferFunctionModel({{{a}},-1+s},s))");
     check("GainMargins(TransferFunctionModel({{1/s,1}},s))",
         "GainMargins(TransferFunctionModel({{{1,1}},{{s,1}}},s))");
+  }
+
+  @Test
+  public void testExactModelWithThreeRealRoots() {
+    // the squared frequencies are the roots of a cubic with three real roots
+    check("PhaseMargins(TransferFunctionModel(3/(s*(s+1)*(s+7)),s))//N", "{{0.397606,1.13562}}");
+    check("GainPhaseMargins(TransferFunctionModel(1/(s*(s+1)*(s+2)),s))//N",
+        "{{{1.41421,6.0}},{{0.445748,0.932194}}}");
+    // the exact margin
+    check("PhaseMargins(TransferFunctionModel(3/(s*(s+1)*(s+7)),s))[[1,1]]",
+        "Sqrt(Root(-9+49*#1+50*#1^2+#1^3&,3,0))");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testExactGainMargins() {
+    check("(GainMargins(TransferFunctionModel(1/((s+1)*(s+2)*(s+3)*(s+4)*(s+5)*(s+6)*(s+7)),s))//N)"
+        + "[[All,1]]", "{1.46586,17.30746}");
+  }
+
+  @Test
+  public void testSolveForInternalVariable() {
+    // the functions above solve for a variable which isn't one of the user
+    ISymbol x = F.Dummy("x");
+    EvalEngine engine = evaluator.getEvalEngine();
+    IExpr cubic = F.Equal(F.Plus(F.C1, F.Times(F.CN3, x), F.Power(x, F.C3)), F.C0);
+    assertEquals(3, engine.evaluate(F.ternaryAST3(S.Solve, cubic, x, S.Reals)).argSize());
+    assertEquals(2, engine
+        .evaluate(F.ternaryAST3(S.Solve, F.And(cubic, F.Greater(x, F.C0)), x, S.Reals)).argSize());
   }
 }

@@ -1119,8 +1119,7 @@ public class RootsFunctions {
   private static IAST realRoots(IExpr polynomial, IExpr variable, boolean highDegreeOnly,
       EvalEngine engine) {
     try {
-      if (!variable.isSymbol() || ((ISymbol) variable).getContext() == Context.DUMMY
-          || !polynomial.isPolynomial(F.list(variable))) {
+      if (!variable.isSymbol() || !polynomial.isPolynomial(F.list(variable))) {
         return F.NIL;
       }
       IExpr body = F.subst(polynomial, variable, F.Slot1);

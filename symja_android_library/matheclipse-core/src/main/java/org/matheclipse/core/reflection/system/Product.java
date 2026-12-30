@@ -62,6 +62,13 @@ public class Product extends ListFunctions.Table implements ProductRules {
    */
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    return engine.hasUserOptions()
+        ? Sum.evaluateWithStoredOptions(S.Product, ast,
+            x -> evaluateProductCall((IAST) x, engine), engine)
+        : evaluateProductCall(ast, engine);
+  }
+
+  private @AllowNIL IExpr evaluateProductCall(final IAST ast, EvalEngine engine) {
     {
       // Product[..., {Subscript[k, 1], 1, n}]: a subscript as the iterator variable, or a formal
       // symbol
@@ -105,7 +112,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
     if (Sum.isTermByTerm(ast, engine)) {
       // the factor isn't evaluated with symbolic iterator variables: OddQ(i) would be False for
       // each i of Product(If(OddQ(i),2,3), {i,1,4})
-      IExpr factors = evaluateTableThrow(ast, Times(), Times(), engine);
+      IExpr factors = Sum.evaluateTerms(ast, Times(), engine);
       return factors.isPresent() ? factors : F.NIL;
     }
     if (!Sum.hasNumericIterators(ast)) {
@@ -736,7 +743,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
 
       // === 2. NUMERICAL UNROLLING FALLBACK ===
       try {
-        IExpr temp = evaluateTableThrow(preevaledProduct, Times(), Times(), engine);
+        IExpr temp = Sum.evaluateTerms(preevaledProduct, Times(), engine);
         if (temp.isPresent()) {
           return temp;
         }
