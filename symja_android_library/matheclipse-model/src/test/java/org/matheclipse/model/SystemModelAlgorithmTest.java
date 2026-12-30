@@ -392,4 +392,61 @@ public class SystemModelAlgorithmTest extends ModelicaTestCase {
         """);
     checkValues("House", "c.T_inner,T,g_inner", "1", "6, 1, 3");
   }
+
+  /** The element which gets a value depends on a variable. */
+  @Test
+  public void testAssignmentToVariableElement() {
+    load("""
+        model Buffer
+          Real b[3]; Integer k(start = 0); Real y;
+        algorithm
+          when sample(0.5, 0.5) then
+            k := pre(k) + 1; y := 10*time; if k <= 3 then b[k] := y; end if;
+          end when;
+        end Buffer;
+        """);
+    checkValues("Buffer", "k,b[1],b[2],b[3]", "1/4", "0, 0, 0, 0");
+    checkValues("Buffer", "k,b[1],b[2],b[3]", "5/4", "2, 5, 10, 0");
+    checkValues("Buffer", "k,b[1],b[2],b[3]", "9/4", "4, 5, 10, 15");
+  }
+
+  @Test
+  public void testVariableElementInFunction() {
+    load("""
+        model Unit
+          function digits
+            input Integer n; output Real r; protected Real a[3];
+          algorithm
+            a := {0, 0, 0}; a[n] := 5; r := a[1] + 10*a[2] + 100*a[3];
+          end digits;
+          Integer k(start = 1); Real y = digits(k);
+        equation
+          when sample(0.5, 0.5) then k = if pre(k) >= 3 then 1 else pre(k) + 1; end when;
+        end Unit;
+        """);
+    checkValues("Unit", "k,y", "3/4", "2, 50");
+    checkValues("Unit", "k,y", "7/4", "1, 5");
+  }
+
+  /** A function whose loop ends at a computed number gives an array. */
+  @Test
+  public void testArrayOfNumericFunction() {
+    load("""
+        model Halves
+          function halve
+            input Real x; output Real r[2];
+          protected
+            Real a; Integer n;
+          algorithm
+            a := x; n := 0;
+            while a > 1 loop a := a/2; n := n + 1; end while;
+            r := {a, n};
+          end halve;
+          Real y[2];
+        equation
+          y = halve(10 + time);
+        end Halves;
+        """);
+    checkValues("Halves", "y[1],y[2]", "1", "11/16, 4");
+  }
 }

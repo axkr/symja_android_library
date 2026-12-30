@@ -1,0 +1,225 @@
+package org.matheclipse.model;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Models with constraints between states or with equations which have no closed solution. The
+ * expected values come from a Runge-Kutta calculation with the constraints solved by hand.
+ */
+public class SystemModelImplicitTest extends ModelicaTestCase {
+
+  @Test
+  public void testPendulum() {
+    load("""
+        model Pendulum
+          Real x(start = 1, fixed = true), y(start = 0), vx, vy(start = 0, fixed = true), f;
+        equation
+          der(x) = vx; der(y) = vy; der(vx) = -f*x; der(vy) = -f*y - 9.81; x^2 + y^2 = 1;
+        end Pendulum;
+        """);
+    checkValues("Pendulum", "x,y", "3/10", "0.9053429, -0.4246814");
+    checkValues("Pendulum", "x,y", "1", "-0.9862918, -0.1650109");
+  }
+
+  /** The sum of the currents of three inductors is zero. */
+  @Test
+  public void testStar() {
+    load("""
+        model Star
+          Real i[3](each start = 0), vn, v[3];
+        equation
+          v = {sin(10*time), sin(10*time - 2), sin(10*time + 2)};
+          for k in 1:3 loop 0.5*der(i[k]) = v[k] - vn - i[k]; end for;
+          i[1] + i[2] + i[3] = 0;
+        end Star;
+        """);
+    checkValues("Star", "i[1],i[2],i[3]", "3/10", "0.2845054, -0.1131131, -0.1713923");
+    checkValues("Star", "i[1],i[2],i[3]", "1", "0.1571565, 0.0506299, -0.2077863");
+  }
+
+  @Test
+  public void testSliderCrank() {
+    load("""
+        model Slider
+          Real phi(start = 0, fixed = true), w(start = 5, fixed = true), psi(start = 0);
+          Real x, f, v, a;
+        equation
+          der(phi) = w; 0.3*sin(phi) = sin(psi); x = 0.3*cos(phi) + cos(psi);
+          v = der(x); a = der(v); 2*a = f; 0.1*der(w)*w = -f*v;
+        end Slider;
+        """);
+    checkValues("Slider", "phi,w,x,psi,v", "1/5",
+        "0.8135713, 3.2311577, 1.1820157, 0.2197888, -0.8532180");
+    checkValues("Slider", "phi,w,x,psi,v", "7/10",
+        "2.4148367, 4.1202195, 0.7557313, 0.2006789, -0.6333953");
+  }
+
+  /** The free rotation of a body, whose orientation is a quaternion of the length 1. */
+  @Test
+  public void testQuaternion() {
+    load("""
+        model Spin
+          Real q[4](start = {1, 0, 0, 0}), w[3](each fixed = true, start = {0.3, 0.1, 2});
+        equation
+          der(w[1]) + w[2]*w[3] = 0; der(w[2]) - w[1]*w[3] = 0; 3*der(w[3]) + w[1]*w[2] = 0;
+          w = 2*{q[1]*der(q[2]) - q[2]*der(q[1]) + q[3]*der(q[4]) - q[4]*der(q[3]),
+            q[1]*der(q[3]) - q[3]*der(q[1]) + q[4]*der(q[2]) - q[2]*der(q[4]),
+            q[1]*der(q[4]) - q[4]*der(q[1]) + q[2]*der(q[3]) - q[3]*der(q[2])};
+          q*q = 1;
+        end Spin;
+        """);
+    checkValues("Spin", "w[1],w[2],w[3]", "1", "-0.2146127, 0.2322529, 1.9963349");
+    checkValues("Spin", "q[1],q[4]", "1", "0.5356429, 0.8296350");
+    checkValues("Spin", "q[1],q[4]", "3", "-0.8800135, 0.1302036");
+  }
+
+  /** The start value is minus infinity: the comparison is true until the event at 0.5. */
+  @Test
+  public void testInfiniteStartValue() {
+    load("""
+        model Pause
+          discrete Real t0(start = -Modelica.Constants.inf);
+          Real x(start = 0, fixed = true), y(start = 1), z;
+        equation
+          when time > 0.5 then t0 = time; end when;
+          der(x) = if time - t0 > 0.2 then 0.3 else 0; x^2 + y^2 = 1; z*y = 1;
+        end Pause;
+        """);
+    checkValues("Pause", "x,y,z", "2/5", "3/25, Sqrt(616)/25, 25/Sqrt(616)");
+    checkValues("Pause", "x,y,z", "1", "6/25, Sqrt(589)/25, 25/Sqrt(589)");
+  }
+
+  /** The flow <code>q</code> has no simple closed form, and is a derivative. */
+  @Test
+  public void testNonlinearInUnknown() {
+    load("""
+        model Drain
+          Real x(start = 2, fixed = true), q(start = 1);
+        equation
+          der(x) = -q; q + q^3 = x/2;
+        end Drain;
+        """);
+    checkValues("Drain", "x,q", "1/2", "1.6767183, 0.6106508");
+    checkValues("Drain", "x,q", "3", "0.5881149, 0.2735809");
+  }
+
+  /** The output of an amplifier with feedback stays inside of its limits. */
+  @Test
+  public void testLimitedFeedback() {
+    load("""
+        model Amplifier
+          Real u = 2*sin(time), y, x(start = 0, fixed = true);
+        equation
+          y = max(-1, min(1, 100*(u - y))); der(x) = y;
+        end Amplifier;
+        """);
+    checkValues("Amplifier", "y", "1/4", "200*Sin(1/4)/101");
+    checkValues("Amplifier", "y,x", "3/2",
+        "1, 200/101*(1-Cos(ArcSin(101/200)))+3/2-ArcSin(101/200)");
+  }
+
+  /** A bridge of diodes: the current changes from one diode to the other at zero voltage. */
+  @Test
+  public void testBridge() {
+    load("""
+        model Diode
+          Real v, i, s; Boolean off(start = true);
+        equation
+          off = s < 0; v = s*(if off then 1 else 1e-5); i = s*(if off then 1e-5 else 1);
+        end Diode;
+        model Bridge
+          Diode d[4]; Real u = sin(5*time), vp, vn, i(start = 0, fixed = true), vl;
+        equation
+          d[1].v = u - vp; d[2].v = -vp; d[3].v = vn - u; d[4].v = vn;
+          d[1].i + d[2].i = i; d[3].i + d[4].i = i; vl = vp - vn; 0.1*der(i) = vl - i;
+        end Bridge;
+        """);
+    checkValues("Bridge", "i,vl", "1/2", "0.8019140, 0.5984561");
+    checkValues("Bridge", "i,vl", "2", "0.3532504, 0.5440140");
+  }
+
+  /**
+   * A bridge of six diodes between three inductors and a load. When a diode starts to conduct, its
+   * current may be zero up to a rounding error, and it may not block for that. The expected values
+   * come from OpenModelica.
+   */
+  @Test
+  @Tag("slow")
+  public void testRectifier() {
+    load("""
+        model Diode
+          Real v, i, s; Boolean off(start = true);
+        equation
+          off = s < 0; v = s*(if off then 1 else 1e-5); i = s*(if off then 1e-5 else 1);
+        end Diode;
+        model Rectifier
+          Diode p[3], n[3]; Real e[3], j[3](each start = 0), vp, vn, i(start = 0, fixed = true);
+        equation
+          for k in 1:3 loop
+            0.005*der(j[k]) = 100*sin(10*time + 0.3 - 2.0943951*(k - 1)) - e[k] - 0.5*j[k];
+            p[k].v = e[k] - vp; n[k].v = vn - e[k]; j[k] = p[k].i - n[k].i;
+          end for;
+          i = p[1].i + p[2].i + p[3].i; j[1] + j[2] + j[3] = 0; 0.1*der(i) = vp - vn - 5*i;
+        end Rectifier;
+        """);
+    checkValues("Rectifier", "i,j[1],j[2]", "1/50", "17.5491, 1.16564, -17.5531");
+    checkValues("Rectifier", "i,j[1],j[2]", "1", "27.3589, -27.3623, 27.3628");
+  }
+
+  private static final String PENDULUM = """
+        Real x(start = 1, fixed = true), y(start = 0), vx, vy(start = 0, fixed = true), F;
+      equation
+        der(x) = vx; der(y) = vy; der(vx) = -F*x; der(vy) = -F*y - 9.81; x^2 + y^2 = 1;
+      """;
+
+  /** Equations without a solution are found, although no state depends on them. */
+  @Test
+  public void testNoSolution() {
+    load("model Singular Real a, b; " + PENDULUM + " a + b = x; a + b = 2*x; end Singular;");
+    checkError("have no solution for a at the time 0.0", "Singular");
+    load("model Root Real a(start = 2); " + PENDULUM + " a^2 = x; end Root;");
+    check("res = SystemModelSimulate(\"Root\", 1/2); Round(1000*res({\"x\",\"a\"}, 1/2))",
+        "{391,625}");
+    // x becomes negative at 0.595
+    checkError("have no solution for a at the time 0.59", "Root");
+  }
+
+  /** The solution for a tiny value is found, and equations may be singular at the start. */
+  @Test
+  public void testTinySolution() {
+    load("model Tiny Real g, r, q; " + PENDULUM
+        + " r*(1 + x^2) = 2*10^8; r = 1/g; q*time = y; end Tiny;");
+    check("res = SystemModelSimulate(\"Tiny\", 1/2); Round(10^12*res(\"g\", 0))", "10000");
+    check("Round(10^4*res(\"q\", 1/2) - 2*10^4*res(\"y\", 1/2))", "0");
+  }
+
+  /** The conditions of small signals switch as the ones of large signals do. */
+  @Test
+  public void testSmallSignals() {
+    load("""
+        model Hysteresis
+          parameter Real s = 1; Real x(start = 0, fixed = true);
+          Boolean b(start = false, fixed = true); Integer n(start = 0, fixed = true);
+        equation
+          der(x) = s*cos(time); b = x > 0.5*s or pre(b) and x > -0.5*s;
+          when b then n = pre(n) + 1; end when;
+        end Hysteresis;
+        """);
+    for (String size : new String[] {"1", "10^-7", "10^-12"}) {
+      check("sim = SystemModelSimulate(\"Hysteresis\", 6, <|\"ParameterValues\"->{\"s\"->" + size
+          + "}|>); Map(sim({\"b\",\"n\"}, #)&, {3/10,1,3,4,5})",
+          "{{0.0,0.0},{1.0,1.0},{1.0,1.0},{0.0,1.0},{0.0,1.0}}");
+    }
+    load("""
+        model Tank
+          Real q(start = 1e-7, fixed = true), f, r = 1e7*q; Boolean open(start = true, fixed = true);
+        equation
+          f = if open then 1e-7 else 0; der(q) = f - 2e-7*(if open then 0 else 1);
+          open = q < 1.2e-7 or pre(open) and q < 2e-7;
+        end Tank;
+        """);
+    checkValues("Tank", "r", "9/10", "19/10");
+    checkValues("Tank", "r", "6/5", "8/5");
+  }
+}

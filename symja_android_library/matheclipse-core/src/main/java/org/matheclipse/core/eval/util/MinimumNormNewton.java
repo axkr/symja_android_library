@@ -101,6 +101,19 @@ public final class MinimumNormNewton {
           jacobian[j][i] = (above[j] - below[j]) / (2.0 * h);
         }
       }
+      // equations between large and between small numbers count the same
+      double[] rowScale = new double[m];
+      for (int j = 0; j < m; j++) {
+        for (double value : jacobian[j]) {
+          rowScale[j] = Math.max(rowScale[j], Math.abs(value));
+        }
+        if (rowScale[j] > 1.0) {
+          for (int i = 0; i < n; i++) {
+            jacobian[j][i] /= rowScale[j];
+          }
+          residual[j] /= rowScale[j];
+        }
+      }
       double[] delta = linearSolve(jacobian, residual);
       if (delta == null) {
         return null;
@@ -113,8 +126,10 @@ public final class MinimumNormNewton {
         largestValue = Math.max(largestValue, Math.abs(x[i]));
       }
       if (largestStep <= STEP_TOLERANCE * largestValue) {
-        for (double value : values(equations, machine, variables, x, engine)) {
-          if (!(Math.abs(value) <= RESIDUAL_TOLERANCE * largestValue)) {
+        double[] left = values(equations, machine, variables, x, engine);
+        for (int j = 0; j < m; j++) {
+          if (!(Math.abs(left[j]) <= RESIDUAL_TOLERANCE * largestValue
+              * Math.max(1.0, rowScale[j]))) {
             return null;
           }
         }

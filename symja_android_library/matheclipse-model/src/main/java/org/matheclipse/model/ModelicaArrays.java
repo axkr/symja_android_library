@@ -184,6 +184,20 @@ final class ModelicaArrays {
    * complex number stays one.
    */
   static IExpr withPart(IExpr value, List<IExpr> subscripts, IExpr newValue) {
+    return withPart(value, subscripts, newValue, null);
+  }
+
+  /** Gives the value of an element which only changes if a condition is true. */
+  interface Joined {
+    IExpr apply(IExpr condition, IExpr newValue, IExpr oldValue);
+  }
+
+  /**
+   * The array with other values of the elements which the subscripts mean.
+   *
+   * @param joined gives the elements for a subscript which changes during the simulation
+   */
+  static IExpr withPart(IExpr value, List<IExpr> subscripts, IExpr newValue, Joined joined) {
     if (subscripts.isEmpty()) {
       if (!hasSameSizes(value, newValue)) {
         throw sizes(value, newValue);
@@ -198,11 +212,20 @@ final class ModelicaArrays {
       throw sizes(subscript, newValue);
     }
     IASTAppendable result = ((IAST) value).copyAppendable();
+    if (joined != null && isUnknown(subscript)) {
+      for (int k = 1; k < result.size(); k++) {
+        IExpr condition = F.Equal(subscript, F.ZZ(k));
+        IExpr old = result.get(k);
+        result.set(k, map(withPart(old, subscripts.subList(1, subscripts.size()), newValue, joined),
+            old, (x, y) -> joined.apply(condition, x, y)));
+      }
+      return result;
+    }
     IAST indices = subscript.makeList();
     for (int i = 1; i < indices.size(); i++) {
       int k = indices.get(i).toIntDefault();
       result.set(k, withPart(result.get(k), subscripts.subList(1, subscripts.size()),
-          subscript.isList() ? ((IAST) newValue).get(i) : newValue));
+          subscript.isList() ? ((IAST) newValue).get(i) : newValue, joined));
     }
     return result;
   }

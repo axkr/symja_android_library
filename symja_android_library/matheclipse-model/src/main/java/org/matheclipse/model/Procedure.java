@@ -171,6 +171,11 @@ final class Procedure {
     }
 
     @Override
+    public boolean isFunction(String function) {
+      return outer.isFunction(function);
+    }
+
+    @Override
     public IExpr sample(IExpr start, IExpr interval, IExpr t) {
       return outer.sample(start, interval, t);
     }
@@ -411,7 +416,9 @@ final class Procedure {
     }
     checkSize(target, value);
     values.put(variable.name(), ModelicaArrays.withPart(old, variable.subscripts(),
-        converted(value, types.get(variable.name()))));
+        converted(value, types.get(variable.name())),
+        (condition, x, y) -> ModelicaComplex.mapParts(x, y,
+            (a, b) -> joined(target, condition, a, b))));
   }
 
   private void checkSize(String variable, IExpr value) {

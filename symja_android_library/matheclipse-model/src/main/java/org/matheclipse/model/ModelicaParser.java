@@ -208,6 +208,11 @@ final class ModelicaParser {
       return function;
     }
 
+    /** Whether a loaded function has this name. */
+    default boolean isFunction(String function) {
+      return false;
+    }
+
     /** The value of <code>initial()</code>, which is only true at the start. */
     default IExpr initial() {
       throw new ArgumentTypeException("initial() is only possible in a simulation");
@@ -215,6 +220,10 @@ final class ModelicaParser {
 
     /** The condition which is true at the times <code>start + i*interval</code>. */
     default IExpr sample(IExpr start, IExpr interval, IExpr time) {
+      if (!start.isFree(time) || ClockOperators.isClock(interval, x -> false)) {
+        // the value of a variable when a clock ticks
+        return ClockOperators.sampled(start, interval);
+      }
       return F.Equal(F.Mod(start.equals(interval) ? time : F.Subtract(time, start), interval),
           F.C0);
     }
@@ -376,6 +385,7 @@ final class ModelicaParser {
     ModelicaParser parser = new ModelicaParser(source, time, names);
     String name = parser.identifier();
     IExpr value = names.local(name);
+    parser.isValueRead = true;
     Target target =
         new Target(name, value == null ? List.of() : parser.localSubscripts(name, value));
     if (parser.peek().kind() != Kind.END) {
@@ -1815,10 +1825,7 @@ final class ModelicaParser {
           expect(")");
         } else if (accept("terminate")) {
           expect("(");
-          if (peek().kind() != Kind.STRING) {
-            throw unexpected();
-          }
-          terminate = next().text();
+          terminate = expressionText();
           expect(")");
         } else {
           block(body, false);
@@ -2536,10 +2543,13 @@ final class ModelicaParser {
     return subscripts;
   }
 
-  /** The subscripts in the source code, which may be fewer than the array has. */
-  /** Whether the elements of an array are read, and not only their names. */
+  /**
+   * Whether the elements of an array are read or get values, so that a subscript may change during the
+   * simulation.
+   */
   private boolean isValueRead;
 
+  /** The subscripts in the source code, which may be fewer than the array has. */
   private List<IExpr> writtenSubscripts(int[] dimensions) {
     List<IExpr> subscripts = new ArrayList<>();
     if (accept("[")) {
@@ -2616,6 +2626,12 @@ final class ModelicaParser {
     expect(")");
     if (isSkipping()) {
       return S.None;
+    }
+    // a function of the model may have the name of an operator for clocks
+    IExpr clocked = ClockOperators.isName(name) && names.isFunction(name) ? null
+        : ClockOperators.of(name, arguments, named);
+    if (clocked != null) {
+      return clocked;
     }
     if (dimensions != null && named.isEmpty()) {
       return ModelicaArrays.size(name, dimensions, arguments, this::integer);

@@ -337,4 +337,13 @@ public class NDSolveMethodsTest extends ExprEvaluatorTestCase {
         + "\"StopIntegration\")},x,{t,0,2}))", //
         "NDSolveValue");
   }
+
+  /** The product of two values of the function is too small for a machine number. */
+  @Test
+  public void testEventNextToZero() {
+    check("NDSolveValue({x'(t)==If(t<1,1-t,0),x(0)==0,n(0)==0,"
+        + "WhenEvent(If(t<1,1-t,0)<2.0*10^-308&&n(t)<=1/2,{n(t)->1})},{n(1/2),n(3/2)},{t,0,2},"
+        + "DiscreteVariables->{n})", //
+        "{0.0,1.0}");
+  }
 }

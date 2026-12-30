@@ -71,6 +71,13 @@ The classes in `org.matheclipse.model`:
 - `TableSignal`: the interpolated signal of a table component.
 - `Simulation`: finds the values of the parameters, uses the equations which define a variable, finds linear
   constraints between states and the initial values, and runs `NDSolve` with a `WhenEvent` for each branch of a `when` equation.
+- `ImplicitSystem`: the numeric way for equations without a solution for the derivatives in closed form. It
+  differentiates the constraints between states, orders the equations, and solves the coupled ones with Newton's
+  method in each step. `NDSolve` calls it as a function of the states.
+- `ClockedPartitions`: the variables which only change at the ticks of a clock, with the clocks which follow from
+  `subSample`, `superSample`, `shiftSample`, `backSample` and `noClock`. `ClockOperators` are the clocked operators, and
+  `ClockFunction` calculates the values of a partition at its ticks.
+- `StronglyConnected`: the order of equations and the ones which have to be solved together.
 - `SimulationDataExpr`: the result object.
 - `Partial`: partial derivatives of an expression with branches such as `If`, `Abs` and `Max`.
 - `LocalModel`: a model near an operating point: Newton's method for an equilibrium, and the matrices of the
@@ -135,10 +142,11 @@ Models of Symja, and `.mo` files which are read completely. The components are l
 
 They have no heat ports, supports and kinds of initialization (`initType`); the ones of the imported library do.
 
-208 of the 295 examples of the version 4.2 in `Blocks`, `StateGraph`, `Thermal`, `Mechanics.Rotational`,
-`Mechanics.Translational`, `Magnetic.FluxTubes` and `Electrical` can be simulated within 12 seconds each, with ideal diodes and
-thyristors, friction which sticks, `delay` and expandable connectors. Of 210 which were compared with
-OpenModelica 188 have the same results. Not possible are:
+383 of the 489 examples of the version 4.2 in `Blocks`, `Clocked`, `ComplexBlocks`, `Electrical`, `Magnetic`, `Math`,
+`Mechanics`, `StateGraph`, `Thermal` and `Utilities` can be simulated within 30 seconds each, among them all of
+`Mechanics.MultiBody`, with ideal diodes and thyristors, friction which sticks, `delay`, clocks and expandable
+connectors. Of 306 which were compared with OpenModelica 258 have the same results. Most of the 106 examples which
+don't finish need more time, such as machines at an inverter. Not possible are:
 
 - `stream` connectors, media and fluids, the operators of an `operator record` other than `Complex`
 - strings as variables, functions as arguments, `impureRandom`, `external` functions other than the ones for
@@ -165,13 +173,14 @@ Things to know:
   which don't exist if the condition is false; the equations are then made for its value, too.
 - A function is replaced by the expression of its result. If this expression gets too long, or the number of the
   steps of a `while` loop depends on variables, the function is computed for the numbers at each time. It then
-  has no derivative, and its results have to be single numbers. The depth of a recursion may not depend on
+  has no derivative, and the sizes of its results may not depend on variables. The depth of a recursion may not depend on
   variables.
 - `assert` is checked if its condition is known before the simulation. Otherwise, and in a branch whose own
   condition isn't known, it is ignored.
 - An Integer or Boolean variable which an algorithm sets only under a condition keeps its last value. The values
   which it gets there have to be constants, or the algorithm only uses and sets Integer and Boolean variables: its
   statements are then executed whenever one of these variables changes. The statements can use the last value.
+  The element `b[k]` which gets a value may depend on a variable `k`.
 - `edge` and `change` may be conditions of a `when` equation, also in a list or with `or` between them, but not
   with other conditions. An equation `b = edge(u)` gives other events their time, while `b` itself is always
   false in the result of a simulation. A discrete variable whose
@@ -183,7 +192,8 @@ Things to know:
   The values of a parameter with `fixed = false` for which there is an initial equation `p = ...` with other
   parameters and the start time are calculated directly.
 - The branches of an `if` equation whose condition changes may contain loops and other `if` equations, but no
-  `connect`.
+  `connect`. If the condition only contains parameters or `Connections.isRoot`, they may.
+- Bodies and lines which only draw something in `Modelica.Mechanics.MultiBody` are left out.
 - The values of a whole array of parameters are given as a list, `"p" -> {3, 4}`. A list of such lists gives a
   list of simulations.
 - `size(a, 2)` of an argument `a` of a function without rows isn't known.
@@ -204,9 +214,16 @@ Things to know:
   have the same condition, are periodic or happen at a given time, there is another branch for the times
   at which they happen together. That two other conditions, such as `x(t)>1` and `y(t)>2`, become true at
   the same time isn't known in advance; then only the first event acts.
-- A constraint between states, such as the ones of two connected inertias, is found if it is linear with numbers
-  as factors, also if it is hidden in several equations. There is no index reduction for nonlinear constraints,
-  such as the ones of a pendulum in Cartesian coordinates.
+- A constraint between states, such as the ones of two connected inertias or of a pendulum in Cartesian
+  coordinates, is found if the names of the variables in the equations show it, or if it is linear with numbers as factors. If
+  the equations can't be solved for the derivatives in closed form, they are solved numerically in each step. `SystemModelSimulateSensitivity`
+  and `SystemModelLinearize` give a message for such a model.
+- `stateSelect` is a hint for the choice of the states in the numeric solution.
+- Clocks may be periodic, `Clock(1, 10)`, `Clock(0.1)`, have an interval which changes, `Clock(n, 10)`, or
+  tick at events, `Clock(x > 1, 0.1)`. A clocked variable keeps its value until the next tick.
+  `sample(u, c)` is the value of `u` just before the tick. Differential equations in a clocked partition need a
+  `solverMethod` such as `"ExplicitEuler"`, `"ExplicitRungeKutta4"` or `"ImplicitTrapezoid"`.
+  `SystemModelSimulateSensitivity` gives a message for a model with clocks.
 - A circuit without a `Ground` has infinitely many solutions; the message names variables which aren't determined.
 - A table with an input makes `NDSolve` search the time at which each of its points is passed. A thousand
   points take some seconds. A table of the time has no such limit.

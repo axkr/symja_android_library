@@ -10,6 +10,7 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.DelayedValueExpr;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 
 /**
@@ -56,7 +57,7 @@ public final class MachineExpression {
       indices.putIfAbsent(variables[i], i);
     }
     try {
-      Node root = node(expr, indices, variables, engine);
+      Node root = node(expr, indices, engine);
       return root == null ? null : new MachineExpression(root);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
@@ -72,17 +73,7 @@ public final class MachineExpression {
     return Double.isFinite(value) ? value : Double.NaN;
   }
 
-  private static boolean isFree(IExpr expr, IExpr[] variables) {
-    for (IExpr variable : variables) {
-      if (!expr.isFree(variable, true)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private static Node node(IExpr expr, Map<IExpr, Integer> indices, IExpr[] variables,
-      EvalEngine engine) {
+  private static Node node(IExpr expr, Map<IExpr, Integer> indices, EvalEngine engine) {
     Integer index = indices.get(expr);
     if (index != null) {
       final int i = index;
@@ -92,7 +83,7 @@ public final class MachineExpression {
       final double c = expr.evalf();
       return x -> c;
     }
-    if (isFree(expr, variables)) {
+    if (expr.isFree(indices::containsKey, true)) {
       IExpr value = engine.evalN(expr);
       if (value.isReal()) {
         final double c = value.evalf();
@@ -108,20 +99,20 @@ public final class MachineExpression {
     switch (expr.headID()) {
       case ID.If:
         return size == 4
-            ? choice(new Node[] {condition(ast.arg1(), indices, variables, engine)},
-                new Node[] {node(ast.arg2(), indices, variables, engine)},
-                node(ast.arg3(), indices, variables, engine))
+            ? choice(new Node[] {condition(ast.arg1(), indices, engine)},
+                new Node[] {node(ast.arg2(), indices, engine)},
+                node(ast.arg3(), indices, engine))
             : null;
       case ID.Boole:
-        return size == 2 ? condition(ast.arg1(), indices, variables, engine) : null;
+        return size == 2 ? condition(ast.arg1(), indices, engine) : null;
       case ID.Piecewise:
-        return size == 2 || size == 3 ? piecewise(ast, indices, variables, engine) : null;
+        return size == 2 || size == 3 ? piecewise(ast, indices, engine) : null;
       default:
         break;
     }
     final Node[] args = new Node[size - 1];
     for (int i = 1; i < size; i++) {
-      args[i - 1] = node(ast.get(i), indices, variables, engine);
+      args[i - 1] = node(ast.get(i), indices, engine);
       if (args[i - 1] == null) {
         return null;
       }
@@ -129,6 +120,16 @@ public final class MachineExpression {
     if (expr.head() instanceof DelayedValueExpr delayed && args.length == 1) {
       final Node time = args[0];
       return x -> delayed.machineValue(time.value(x));
+    }
+    if (expr.head() instanceof IBuiltInSymbol symbol
+        && symbol.getEvaluator() instanceof MachineFunction function) {
+      return x -> {
+        final double[] values = new double[args.length];
+        for (int i = 0; i < values.length; i++) {
+          values[i] = args[i].value(x);
+        }
+        return function.machineValue(values);
+      };
     }
     switch (expr.headID()) {
       case ID.Plus:
@@ -181,8 +182,7 @@ public final class MachineExpression {
     }
   }
 
-  private static Node piecewise(IAST piecewise, Map<IExpr, Integer> indices, IExpr[] variables,
-      EvalEngine engine) {
+  private static Node piecewise(IAST piecewise, Map<IExpr, Integer> indices, EvalEngine engine) {
     if (!piecewise.arg1().isListOfLists()) {
       return null;
     }
@@ -195,11 +195,11 @@ public final class MachineExpression {
       if (branch.argSize() != 2) {
         return null;
       }
-      values[i] = node(branch.arg1(), indices, variables, engine);
-      conditions[i] = condition(branch.arg2(), indices, variables, engine);
+      values[i] = node(branch.arg1(), indices, engine);
+      conditions[i] = condition(branch.arg2(), indices, engine);
     }
     return choice(conditions, values,
-        piecewise.argSize() == 2 ? node(piecewise.arg2(), indices, variables, engine) : x -> 0.0);
+        piecewise.argSize() == 2 ? node(piecewise.arg2(), indices, engine) : x -> 0.0);
   }
 
   /** The value whose condition is the first one that holds. Only this value is evaluated. */
@@ -225,9 +225,8 @@ public final class MachineExpression {
    *
    * @return <code>null</code> if the condition isn't made of inequalities
    */
-  private static Node condition(IExpr expr, Map<IExpr, Integer> indices, IExpr[] variables,
-      EvalEngine engine) {
-    if (isFree(expr, variables)) {
+  private static Node condition(IExpr expr, Map<IExpr, Integer> indices, EvalEngine engine) {
+    if (expr.isFree(indices::containsKey, true)) {
       IExpr value = engine.evalN(expr);
       return value.isTrue() ? x -> 1.0 : value.isFalse() ? x -> 0.0 : null;
     }
@@ -244,8 +243,8 @@ public final class MachineExpression {
     }
     final Node[] args = new Node[ast.argSize()];
     for (int i = 0; i < args.length; i++) {
-      args[i] = isLogical ? condition(ast.get(i + 1), indices, variables, engine)
-          : node(ast.get(i + 1), indices, variables, engine);
+      args[i] = isLogical ? condition(ast.get(i + 1), indices, engine)
+          : node(ast.get(i + 1), indices, engine);
       if (args[i] == null) {
         return null;
       }

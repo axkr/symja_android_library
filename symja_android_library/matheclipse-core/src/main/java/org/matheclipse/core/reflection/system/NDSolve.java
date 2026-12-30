@@ -6458,9 +6458,22 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       fThreshold = threshold;
     }
 
+    /**
+     * The smallest absolute value of the function which the solver sees: it finds the changes of the
+     * sign by products of two values, and the product of smaller ones is zero.
+     */
+    private static final double SMALLEST_VALUE = 1.0e-150;
+
+    private static double withoutUnderflow(double value) {
+      return value != 0.0 && Math.abs(value) < SMALLEST_VALUE
+          ? Math.copySign(SMALLEST_VALUE, value)
+          : value;
+    }
+
     @Override
-    public Interval solveInterval(int maxEval, UnivariateFunction f, double min, double max,
+    public Interval solveInterval(int maxEval, UnivariateFunction function, double min, double max,
         double startValue) {
+      final UnivariateFunction f = x -> withoutUnderflow(function.value(x));
       if (maxEval <= BISECTIONS) {
         return super.solveInterval(maxEval, f, min, max, startValue);
       }
@@ -6965,6 +6978,23 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private boolean fIsSignKnown = false;
     /** Whether the integrator sees the function with the opposite sign. */
     private boolean fIsNegated = false;
+    /**
+     * The value which the function of a late event has to pass, although its condition holds. The
+     * events at one time may end with a state which contradicts the condition by a rounding error:
+     * then the event has to happen as soon as the contradiction grows.
+     */
+    private double fLevel = 0.0;
+    /**
+     * The largest absolute value of the terms in the comparisons of a late event until now, but at
+     * most 1: a rounding error of a small quantity is small, too.
+     */
+    private double fScale = 0.0;
+    /** The terms for {@link #fScale}, translated; empty if that isn't possible for all of them. */
+    private java.util.List<MachineExpression> fTerms = java.util.Collections.emptyList();
+    /** The smallest value of {@link #fLevel} which isn't 0, relative to {@link #fScale}. */
+    private static final double SMALLEST_LEVEL = 1.0e-6;
+    /** A function with a larger value than this doesn't differ from zero by rounding errors. */
+    private static final double LARGEST_LEVEL = 1.0e-3;
     /** All detectors of the equations. */
     private java.util.List<WhenEventDetector> fAll = java.util.Collections.singletonList(this);
     /** The alternative events this one belongs to, or {@link F#NIL}. */
@@ -7032,6 +7062,16 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     /** The differences of the sides of the comparisons in a condition, if there are several. */
     private java.util.List<MachineExpression> parts(IExpr condition) {
+      final java.util.Set<IExpr> comparisons = comparisons(condition);
+      if (comparisons.size() < 2) {
+        return java.util.Collections.emptyList();
+      }
+      return comparisons.stream().map(x -> fSettings.machineExpression(x, fSystem, fEngine))
+          .filter(java.util.Objects::nonNull).toList();
+    }
+
+    /** The differences of the sides of the comparisons which depend on continuous functions. */
+    private java.util.Set<IExpr> comparisons(IExpr condition) {
       final java.util.Set<IExpr> comparisons = new java.util.LinkedHashSet<IExpr>();
       condition.has(x -> {
         if (x.isAST2() && (x.isAST(S.Greater) || x.isAST(S.GreaterEqual) || x.isAST(S.Less)
@@ -7040,15 +7080,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         }
         return false;
       }, false);
-      if (comparisons.size() < 2) {
-        return java.util.Collections.emptyList();
-      }
-      return comparisons.stream().map(x -> fSettings.machineExpression(x, fSystem, fEngine))
-          .filter(java.util.Objects::nonNull).toList();
+      return comparisons;
     }
 
     /** The longest time to the next look at the function after a state. */
     private double checkInterval(ODEStateAndDerivative state) {
+      updateScale(state);
       if (fParts.isEmpty()) {
         return fCheckInterval;
       }
@@ -7226,6 +7263,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         fAlternatives = alternative.arg1();
         fRank = alternative.arg2().toIntDefault(0);
         fIsLate = isLateEvent(whenEvent);
+        fTerms = fIsLate && fSystem.layout == null ? terms() : fTerms;
         fIsInLoop = fIsLate && fSystem.constraints != null
             && (!fCondition.isFree(x -> fSystem.constraints.isAlgebraic(x), false)
                 || !fCondition.isFree(S.Derivative, true));
@@ -7346,10 +7384,77 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     public void init(ODEStateAndDerivative initialState, double finalTime) {
       fZeros = 0;
       fIsStarted = false;
+      fLevel = fBecomesTrue && !fIsEquation && !fIsDiscrete
+          ? level(value(initialState), initialState)
+          : 0.0;
       fLast.fIsZero = false;
       fIsSignKnown = false;
       fIsNegated = false;
       ODEEventDetector.super.init(initialState, finalTime);
+    }
+
+    /**
+     * The value for {@link #fLevel} where the function of the event has this value. A zero just
+     * after the state would count as the event there, so the level is above the values until then.
+     */
+    private double level(double value, ODEStateAndDerivative state) {
+      if (!fIsLate || !(2.0 * value < LARGEST_LEVEL)) {
+        return 0.0;
+      }
+      updateScale(state);
+      final double smallest = SMALLEST_LEVEL * fScale;
+      final double next = value(justAfter(state));
+      return Math.max(value >= -smallest ? Math.max(smallest, 2.0 * value) : 0.0,
+          next > 0.0 && next < HUGE_VALUE ? 4.0 * next : 0.0);
+    }
+
+    /** The state at the end of the time in which another zero counts as the same event. */
+    private ODEStateAndDerivative justAfter(ODEStateAndDerivative state) {
+      return shifted(state,
+          (fForward ? SAME_CROSSING : -SAME_CROSSING) * fSettings.timeSize(state.getTime()));
+    }
+
+    /** Take the size of the terms at a state into account. */
+    private void updateScale(ODEStateAndDerivative state) {
+      if (!fIsLate || fScale >= 1.0) {
+        return;
+      }
+      if (fTerms.isEmpty()) {
+        fScale = 1.0;
+        return;
+      }
+      final double[] point =
+          point(fIsAlgebraic ? fSystem.constraints.project(state) : state);
+      for (MachineExpression term : fTerms) {
+        final double size = Math.abs(term.value(point));
+        if (size > fScale) {
+          fScale = Math.min(1.0, size);
+        }
+      }
+    }
+
+    /** The terms of the sides of the comparisons in the condition. */
+    private java.util.List<MachineExpression> terms() {
+      final java.util.Set<IExpr> terms = new java.util.LinkedHashSet<IExpr>();
+      comparisons(fCondition).forEach(difference -> {
+        for (IExpr side : (IAST) difference) {
+          final IExpr sum = side.isTimes() && side.first().isMinusOne() ? side.second() : side;
+          if (sum.isPlus()) {
+            ((IAST) sum).forEach(term -> terms.add(term));
+          } else {
+            terms.add(sum);
+          }
+        }
+      });
+      final java.util.List<MachineExpression> machines = new java.util.ArrayList<>();
+      for (IExpr term : terms) {
+        final MachineExpression machine = fSettings.machineExpression(term, fSystem, fEngine);
+        if (machine == null) {
+          return java.util.Collections.emptyList();
+        }
+        machines.add(machine);
+      }
+      return machines;
     }
 
     /**
@@ -7359,10 +7464,18 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     @Override
     public void reset(ODEStateAndDerivative newState, double finalTime) {
-      if (fBecomesTrue && !fIsEquation && !fIsDiscrete && fIsSignKnown) {
-        final double h =
-            (fForward ? SAME_CROSSING : -SAME_CROSSING) * fSettings.timeSize(newState.getTime());
-        fIsNegated = fIsPositive && value(newState) < 0.0 && value(shifted(newState, h)) < 0.0;
+      if (fBecomesTrue && !fIsEquation && !fIsDiscrete) {
+        final double value = value(newState);
+        final double lastLevel = isLastEvent(newState.getTime()) ? fLevel : 0.0;
+        // a zero just after this event would count as the same event
+        fLevel = level(value, newState);
+        if (fLevel > 0.0) {
+          fLevel = Math.max(fLevel, Math.min(4.0 * lastLevel, LARGEST_LEVEL * fScale));
+        }
+        if (fIsSignKnown) {
+          fIsNegated =
+              fIsPositive && value < fLevel && value(justAfter(newState)) < fLevel;
+        }
       }
       ODEEventDetector.super.reset(newState, finalTime);
     }
@@ -7375,7 +7488,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     @Override
     public double g(ODEStateAndDerivative state) {
-      final double value = signedValue(state);
+      final double value = signedValue(state) - fLevel;
       if (!fIsSignKnown && value != 0.0) {
         fIsSignKnown = true;
         fIsPositive = value > 0.0;
@@ -7739,12 +7852,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           }
         }
         if (triggered.isEmpty()) {
-          for (WhenEventDetector detector : fAll) {
-            if (detector.fIsLate && !detector.fIsInLoop && !detector.fLast.fRemoved
-                && detector.holds(nextRules)) {
-              triggered.add(detector);
-            }
-          }
+          triggered.addAll(withoutHugeValues(
+              fAll.stream().filter(detector -> detector.fIsLate && !detector.fIsInLoop
+                  && !detector.fLast.fRemoved && detector.holds(nextRules)).toList(),
+              nextRules));
         }
         boolean changed = false;
         boolean isNext = false;
@@ -7825,7 +7936,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         nextRules = nextRules(before, current);
         final IAST rules = nextRules;
         final java.util.List<WhenEventDetector> open =
-            late.stream().filter(detector -> detector.holds(rules)).toList();
+            withoutHugeValues(late.stream().filter(detector -> detector.holds(rules)).toList(),
+                rules);
         if (open.isEmpty() && (failure[0] == null || single.isEmpty())) {
           break;
         }
@@ -7865,6 +7977,30 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       System.arraycopy(state, 0, newState, 0, state.length);
       return nextRules;
+    }
+
+    /** A function with a greater value has no meaningful one in the current state. */
+    private static final double HUGE_VALUE = 1.0e40;
+
+    /**
+     * The events which decide first. While the variables contradict each other, a function may only
+     * give a huge number in place of a value; its comparison counts after the other ones.
+     */
+    private static java.util.List<WhenEventDetector> withoutHugeValues(
+        java.util.List<WhenEventDetector> open, IAST rules) {
+      if (open.size() < 2) {
+        return open;
+      }
+      final java.util.List<WhenEventDetector> others =
+          open.stream().filter(detector -> !detector.hasHugeValue(rules)).toList();
+      return others.isEmpty() ? open : others;
+    }
+
+    private boolean hasHugeValue(IAST rules) {
+      final IAST parts = fCondition.isAnd() ? (IAST) fCondition : F.And(fCondition);
+      return parts.exists(part -> part.isAST2() && !(Math.abs(
+          fEngine.evalN(F.subst(F.Subtract(part.first(), part.second()), rules)).evalfNaN())
+          < HUGE_VALUE));
     }
 
     /** The state after the action of this late event. */

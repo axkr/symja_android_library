@@ -370,6 +370,9 @@ final class SystemModelRegistry {
   }
 
   private Found lookUp(String type, SystemModel enclosing) {
+    if (type.startsWith(".")) {
+      return byFullName(type.substring(1));
+    }
     for (String scope = enclosing.name(); !scope.isEmpty(); scope = SystemModel.enclosing(scope)) {
       SystemModel model = findExactly(scope + "." + type);
       if (model != null) {
@@ -385,7 +388,8 @@ final class SystemModelRegistry {
       }
     }
     Found found = byFullName(type);
-    SystemModel model = found != null ? null : find(type);
+    // the class of another package doesn't hide a predefined name
+    SystemModel model = found != null || ClockOperators.isName(type) ? null : find(type);
     return model == null ? found : new Found(model);
   }
 
@@ -560,9 +564,25 @@ final class SystemModelRegistry {
     return variable(component, enclosing, new HashSet<>());
   }
 
+  /** Whether a type is a predefined one, and not a class with the name <code>Clock</code>. */
+  boolean isPredefined(String type, SystemModel enclosing) {
+    return SystemModel.isVariableType(type)
+        && (!type.equals(SystemModel.CLOCK) || found(type, enclosing) == null);
+  }
+
+  /** The element with the full name of its type if that is a class named like a predefined type. */
+  private Declaration withClass(Declaration element, SystemModel enclosing) {
+    if (!SystemModel.isVariableType(element.type()) || isPredefined(element.type(), enclosing)) {
+      return element;
+    }
+    String type = found(element.type(), enclosing).model().name();
+    return element.withType(SystemModel.isVariableType(type) ? "." + type : type,
+        element.modifiers());
+  }
+
   /** @param aliases the names of the classes which were already used */
   private Declaration variable(Declaration component, SystemModel enclosing, Set<String> aliases) {
-    if (SystemModel.isVariableType(component.type())) {
+    if (isPredefined(component.type(), enclosing)) {
       return component;
     }
     Found found =
@@ -727,19 +747,20 @@ final class SystemModelRegistry {
       }
       return parts.build();
     }
-    for (Declaration component : model.components()) {
+    parts.variables.clear();
+    Stream.concat(model.variables().stream(), model.components().stream()).forEach(component -> {
       Declaration variable = variable(component, model);
       if (variable == null) {
-        parts.components.add(component);
+        parts.components.add(withClass(component, model));
       } else {
         parts.variables.add(variable);
       }
-    }
+    });
     parts.parameters.replaceAll(parameter -> {
       Declaration variable = variable(parameter, model);
       return variable == null ? parameter : variable;
     });
-    return parts.components.size() == model.components().size()
+    return parts.components.equals(model.components())
         && parts.parameters.equals(model.parameters()) ? model : parts.build();
   }
 
@@ -747,7 +768,7 @@ final class SystemModelRegistry {
   synchronized List<Declaration> elements(SystemModel model) {
     return model.variables().stream().map(element -> {
       Declaration variable = variable(element, model);
-      return variable == null ? element : variable;
+      return variable == null ? withClass(element, model) : variable;
     }).toList();
   }
 
@@ -760,7 +781,7 @@ final class SystemModelRegistry {
       if (names.add(part.name())) {
         Stream.concat(
             Stream.concat(part.components().stream(), part.variables().stream())
-                .map(Declaration::type).filter(type -> !SystemModel.isVariableType(type)),
+                .map(Declaration::type).filter(type -> !isPredefined(type, part)),
             part.extendsModels().stream().map(SystemModel.Extension::model))
             .map(type -> find(type, part)).filter(Objects::nonNull).forEach(open::push);
       }

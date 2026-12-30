@@ -144,7 +144,7 @@ final class ModelMove {
   private void changeNames(SystemModel.Parts parts, SystemModel model, String name) {
     UnaryOperator<String> type = text -> {
       SystemModelRegistry.Found target =
-          SystemModel.isVariableType(text) || TableSignal.isTable(text) ? null
+          registry.isPredefined(text, model) || TableSignal.isTable(text) ? null
               : registry.found(text, model);
       return target == null ? text
           : shortest(nameOf(target), name, text, shorter -> {
@@ -237,7 +237,7 @@ final class ModelMove {
     return new Event(event.branches().stream()
         .map(b -> new Branch(expression.apply(b.condition()),
             b.assignments().stream().map(e -> map(e, expression)).toList(),
-            b.reinits().stream().map(e -> map(e, expression)).toList(), b.terminate(),
+            b.reinits().stream().map(e -> map(e, expression)).toList(), expression.apply(b.terminate()),
             b.blocks().stream().map(block -> map(block, names, inLoops)).toList()))
         .toList());
   }

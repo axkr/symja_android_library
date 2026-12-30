@@ -673,13 +673,14 @@ public record SystemModel(String name, String specialization, String description
   /**
    * Whether the model has as many equations as unknowns. Empty if that isn't known: the numbers
    * of a model with components or connectors, or one which extends another model, depend on these
-   * models, an array stands for several variables and a loop for several equations.
+   * models, <code>Clock</code> may be the name of such a model, an array stands for several variables and a loop for several equations.
    */
   public Optional<Boolean> isBalanced() {
     boolean isFlat = isParsed && isModel() && components.isEmpty() && extendsModels.isEmpty()
         && blockEquations(false) != null && algorithms.stream().allMatch(Algorithm::isInitial)
         && equations.stream().allMatch(e -> ModelicaParser.parseTargets(e.lhs()) == null)
-        && variables.stream().allMatch(v -> isVariableType(v.type()) && v.name().indexOf('[') < 0);
+        && variables.stream().allMatch(v -> isVariableType(v.type()) && !v.type().equals(CLOCK)
+            && v.name().indexOf('[') < 0);
     return isFlat ? Optional.of(unknownCount() == equationCount()) : Optional.empty();
   }
 
@@ -687,10 +688,13 @@ public record SystemModel(String name, String specialization, String description
   private static final Pattern UNIT =
       Pattern.compile("Modelica\\.(Units|SIunits)\\.(.*\\.)?(?!Complex)[^.]+");
 
+  /** The predefined type of clocks. A loaded class may have the same name. */
+  static final String CLOCK = "Clock";
+
   /** Whether a declaration of this type is a single variable, and not a component. */
   static boolean isVariableType(String type) {
     return switch (type) {
-      case "Real", "Integer", "Boolean", "String" -> true;
+      case "Real", "Integer", "Boolean", "String", CLOCK -> true;
       default -> UNIT.matcher(type).matches()
           || type.matches("Modelica\\.Blocks\\.Interfaces\\.(Real|Integer|Boolean)(In|Out)put");
     };

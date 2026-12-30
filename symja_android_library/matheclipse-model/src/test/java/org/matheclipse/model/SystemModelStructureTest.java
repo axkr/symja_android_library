@@ -573,4 +573,87 @@ public class SystemModelStructureTest extends ModelicaTestCase {
         """);
     checkValues("Names.Whole", "part.y,other.y", "1/2", "1, 0");
   }
+
+  @Test
+  public void testConditionWithParameterOfComponent() {
+    load("""
+        model Motor
+          parameter Boolean cage = true; parameter Real r = 2; Real i = r*time;
+        end Motor;
+        """);
+    load("""
+        model Caged
+          output Real j = m.i if m.cage; Motor m(r = 3);
+        end Caged;
+        """);
+    load("""
+        model Uncaged
+          output Real j = m.i if m.cage; Real k = 2*m.i; Motor other(r = 5) if m.cage;
+          Motor m(cage = false, r = 3);
+        end Uncaged;
+        """);
+    checkValues("Caged", "j", "1/2", "1.5");
+    checkValues("Uncaged", "k", "1/2", "3.0");
+  }
+
+  /** An inner component is known to the other ones although its condition needs a component. */
+  @Test
+  public void testConditionOfInnerComponent() {
+    load("""
+        model World
+          parameter Boolean flag = true; parameter Real g = 5;
+        end World;
+        """);
+    load("""
+        model Shared
+          parameter Real k = 3;
+        end Shared;
+        """);
+    load("""
+        model User
+          outer Shared s; Real y = s.k*time;
+        end User;
+        """);
+    load("""
+        model Around
+          outer World world; inner Shared s if world.flag; User u;
+        end Around;
+        """);
+    load("""
+        model Whole
+          inner World world; Around m;
+        end Whole;
+        """);
+    load("""
+        model Checker
+          outer World world; parameter Boolean heavy = world.g > 3;
+        end Checker;
+        """);
+    load("""
+        model Later
+          User u; inner Shared s(k = 4) if c.heavy; Checker c; inner World world;
+        end Later;
+        """);
+    checkValues("Whole", "m.u.y", "1/2", "1.5");
+    checkValues("Later", "u.y", "1/2", "2.0");
+  }
+
+  /** The message of <code>terminate</code> gets the new names, too. */
+  @Test
+  public void testRenameInTerminate() {
+    load("""
+        package Ends
+          constant String message = "done";
+          model End
+            Real x(start = 0, fixed = true);
+          equation
+            der(x) = 1;
+            when x > 0.5 then terminate(Ends.message); end when;
+          end End;
+        end Ends;
+        """);
+    check("SetSystemModel(\"Ends\", {\"ModelName\"->\"Stops\"})", "SystemModel(Stops)");
+    check("StringContainsQ(ExportString(SystemModel(\"Stops\"), \"MO\"), \"Ends\")", "False");
+    check("SystemModelSimulate(\"Stops.End\", 1)[\"SimulationInterval\"]", "{0.0,0.5}");
+  }
 }

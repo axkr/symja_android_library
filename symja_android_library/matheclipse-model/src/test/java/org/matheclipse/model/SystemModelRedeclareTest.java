@@ -729,4 +729,33 @@ public class SystemModelRedeclareTest extends ModelicaTestCase {
     assertTrue(count > 0 && count <= 256, String.valueOf(count));
     checkValues("Kin.Extended", "c.y", "1", "10");
   }
+
+  /** The value of a whole record wins over the values of its elements in an inner model. */
+  @Test
+  public void testValueOfRecordInOuterModel() {
+    load("""
+        record Data
+          parameter Real a = 1; parameter Real b = 2; final parameter Real c = a + b;
+        end Data;
+        partial model Base parameter Real q = 5; parameter Data r(b = 10*q); end Base;
+        model Part extends Base(r(a = 20)); Real x = r.c; end Part;
+        model Whole
+          parameter Data d(a = 3, b = 4); Part m(r = d); Part n(r(a = 7)); Part p;
+        end Whole;
+        """);
+    checkValues("Whole", "m.x,n.x,p.x", "1", "7, 57, 70");
+  }
+
+  /** The modifiers of a function belong to the function which replaces another one. */
+  @Test
+  public void testModifiedFunction() {
+    load("""
+        model Laws
+          function law input Real x; input Real a = 1; output Real y; algorithm y := a*x; end law;
+          model Part replaceable function f = law; Real y = f(time); end Part;
+          parameter Real p = 3; Part m; Part n(redeclare function f = law(a = p));
+        end Laws;
+        """);
+    checkValues("Laws", "m.y,n.y", "1/2", "1/2, 3/2");
+  }
 }
