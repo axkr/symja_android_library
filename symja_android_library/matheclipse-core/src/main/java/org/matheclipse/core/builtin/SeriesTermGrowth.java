@@ -86,6 +86,16 @@ final class SeriesTermGrowth {
   private boolean enclosed = false;
   /** Is there a factor which is 0 for every large <code>n</code>, as <code>Pochhammer(-2,n)</code>? */
   private boolean terminates = false;
+  /** The parameter <code>a</code> of a factor <code>Pochhammer(a,n)</code>. */
+  private IExpr pochhammer = F.NIL;
+  /** The parameter <code>b</code> of a factor <code>Binomial(b,n)</code>. */
+  private IExpr binomial = F.NIL;
+  /** Is there a factor which has a pole for every large <code>n</code>, as <code>Gamma(-n)</code>? */
+  private boolean hasPoles = false;
+  /** The logarithm of the factor of <code>r</code> with a symbolic exponent, as (1/4)^(n*p). */
+  private IExpr ratioLogarithm = F.C0;
+  /** The factor <code>E^(c*n^p)</code> with a parameter in <code>p</code>, as <code>{p, c}</code>. */
+  private IExpr[] symbolicExponential = null;
 
   private SeriesTermGrowth(ISymbol n, EvalEngine engine) {
     this.n = n;
@@ -231,7 +241,8 @@ final class SeriesTermGrowth {
    */
   private boolean hasPositiveValues(IExpr f) {
     return !bounded && waves == null && symbolicWave.isNIL() && phase.isNIL()
-        && smallDivisor.isZero() && ratioBase.isNIL()
+        && smallDivisor.isZero()
+        && (ratioBase.isNIL() || isAssumed(F.Greater(ratioBase, F.C0)))
         && exponentials.stream().allMatch(x -> isReal(F.Times(x[2], F.Log(x[1]))))
         && compareToOne(engine.evaluate(F.Divide(ratio, F.Abs(ratio)))) == 0
         && isRealOrParameter(power) && isRealOrParameter(logPower)
@@ -251,7 +262,45 @@ final class SeriesTermGrowth {
     if (!growth.multiply(f, F.C1)) {
       return F.NIL;
     }
-    return growth.withDivisorConditions(f, growth.decide());
+    return growth.withDivisorConditions(f, growth.withTermination(growth.decide()));
+  }
+
+  /**
+   * The series with a factor <code>Pochhammer(a,n)</code> ends for <code>a==0,-1,-2,...</code>. The
+   * condition <code>Re(a)&lt;0</code> leaves out only the first of these numbers.
+   */
+  private @AllowNIL IExpr withTermination(IExpr converges) {
+    if (converges.isNIL() || converges.isTrue()) {
+      return converges;
+    }
+    if (binomial.isPresent()) {
+      // the series with a factor Binomial(b,n) ends for b==0,1,2,...
+      if (isAssumed(F.And(F.Element(binomial, S.Integers), F.GreaterEqual(binomial, F.C0)))) {
+        return S.True;
+      }
+      if (binomial.isSymbol() && engine.evaluate(F.subst(converges, binomial, F.C0)).isFalse()
+          && engine.evaluate(F.subst(converges, binomial, F.C1)).isTrue()
+          && engine.evaluate(F.subst(converges, binomial, F.C2)).isTrue()) {
+        return engine.evaluate(F.Or(converges, F.Equal(binomial, F.C0)));
+      }
+    }
+    if (pochhammer.isNIL()) {
+      return converges;
+    }
+    if (isAssumed(F.And(F.Element(pochhammer, S.Integers), F.LessEqual(pochhammer, F.C0)))) {
+      return S.True;
+    }
+    if (pochhammer.isSymbol() && engine.evaluate(F.subst(converges, pochhammer, F.C0)).isFalse()
+        && engine.evaluate(F.subst(converges, pochhammer, F.CN1)).isTrue()
+        && engine.evaluate(F.subst(converges, pochhammer, F.CN2)).isTrue()) {
+      return engine.evaluate(F.Or(converges, F.Equal(pochhammer, F.C0)));
+    }
+    return converges;
+  }
+
+  /** Does the condition on the parameters hold under the assumptions? */
+  private boolean isAssumed(IExpr condition) {
+    return engine.evalQuiet(F.Refine(condition)).isTrue();
   }
 
   /**
@@ -467,6 +516,18 @@ final class SeriesTermGrowth {
     if (factor.isPower()) {
       return multiplyPower(factor.base(), factor.exponent(), exponent);
     }
+    if (factor.isAST(S.Factorial, 2) || factor.isAST(S.Gamma, 2)) {
+      final IExpr[] line = line(factor.first());
+      if (line != null && line[0].isInteger() && line[0].isNegative() && line[1].isInteger()) {
+        // Gamma(-n) has a pole for every n, and 1/Gamma(-n) is 0
+        if (exponent.isPositive()) {
+          hasPoles = true;
+        } else if (exponent.isNegative()) {
+          terminates = true;
+          return true;
+        }
+      }
+    }
     if (factor.isAST(S.Factorial, 2)) {
       return multiplyGamma(F.Plus(factor.first(), F.C1), exponent);
     }
@@ -478,6 +539,9 @@ final class SeriesTermGrowth {
       if (isNonPositiveInteger(x)) {
         return multiplyVanishing(factor.second(), exponent);
       }
+      if (!x.isNumericFunction(true) && exponent.isPositive()) {
+        pochhammer = x;
+      }
       return multiplyGamma(F.Plus(x, factor.second()), exponent)
           && multiplyGamma(x, F.Negate(exponent));
     }
@@ -486,6 +550,18 @@ final class SeriesTermGrowth {
       IExpr lower = factor.second();
       if (upper.isInteger() && !upper.isNegative()) {
         return multiplyVanishing(lower, exponent);
+      }
+      final IExpr[] line = line(lower);
+      if (upper.isFree(n) && !upper.isNumericFunction(true) && exponent.isPositive()
+          && line != null && line[0].isPositive()) {
+        binomial = upper;
+      }
+      if (upper.isFree(n) && line != null && line[0].isOne() && line[1].isInteger()
+          && exponent.isInteger()) {
+        // Binomial(a,k) is (-1)^k*Pochhammer(-a,k)/k!
+        ratio = engine.evaluate(F.Times(ratio, F.Power(F.CN1, exponent)));
+        return multiplyGamma(F.Subtract(lower, upper), exponent)
+            && multiplyGamma(F.Plus(lower, F.C1), F.Negate(exponent));
       }
       return multiplyGamma(F.Plus(upper, F.C1), exponent)
           && multiplyGamma(F.Plus(lower, F.C1), F.Negate(exponent))
@@ -843,9 +919,13 @@ final class SeriesTermGrowth {
   private boolean vanishes() {
     if (bounded || waves != null || symbolicWave.isPresent() || phase.isPresent()
         || !smallDivisor.isZero() || !exponentials.isEmpty() || terminates || ratioBase.isPresent()
-        || !factorialRate.isReal() || !power.isReal() || !logPower.isReal()
-        || !logLogPower.isReal()) {
+        || !factorialRate.isReal() || !ratioLogarithm.isZero() || symbolicExponential != null) {
       return false;
+    }
+    if (!power.isReal() || !logPower.isReal() || !logLogPower.isReal()) {
+      // Sin(1/n^p) for p>0
+      return factorialRate.isZero() && compareToOne(engine.evaluate(F.Abs(ratio))) == 0
+          && isAssumed(tendsToZero().orElse(S.False));
     }
     if (!factorialRate.isZero()) {
       return factorialRate.isNegative();
@@ -857,7 +937,8 @@ final class SeriesTermGrowth {
   /** Is it known that the term doesn't tend to 0, whatever its oscillating factors are? */
   private boolean isAwayFromZero() {
     if (bounded || !smallDivisor.isZero() || !exponentials.isEmpty() || terminates
-        || ratioBase.isPresent() || !factorialRate.isZero()) {
+        || ratioBase.isPresent() || !factorialRate.isZero() || !ratioLogarithm.isZero()
+        || symbolicExponential != null) {
       return false;
     }
     final int size = compareToOne(engine.evaluate(F.Abs(ratio)));
@@ -871,7 +952,11 @@ final class SeriesTermGrowth {
     }
     IExpr[] line = line(x);
     if (!exponent.isReal()) {
-      return false;
+      if (line == null || !base.isPositive() || !line[0].isReal()) {
+        return false;
+      }
+      ratioLogarithm = add(ratioLogarithm, F.Times(line[0], exponent, F.Log(base)));
+      return true;
     }
     if (line == null) {
       return multiplyExponential(base, x, exponent);
@@ -925,7 +1010,7 @@ final class SeriesTermGrowth {
       final IExpr monomial = isLogarithmic ? engine.evaluate(F.Divide(term, logarithm)) : term;
       final IExpr degree = engine.evaluate(F.Divide(F.Times(n, F.D(monomial, n)), monomial));
       if (!degree.isReal()) {
-        return false;
+        return !isLogarithmic && multiplySymbolicExponential(degree, base, monomial, exponent);
       }
       final IExpr coefficient =
           engine.evaluate(F.Times(F.Divide(monomial, F.Power(n, degree)), exponent));
@@ -950,6 +1035,36 @@ final class SeriesTermGrowth {
       }
     }
     return true;
+  }
+
+  /** Multiply the term by <code>base^(c*n^p)</code> with a parameter in <code>p</code>. */
+  private boolean multiplySymbolicExponential(IExpr p, IExpr base, IExpr monomial,
+      IExpr exponent) {
+    final IExpr c = engine.evaluate(
+        F.Times(F.Divide(monomial, F.Power(n, p)), F.Log(base), exponent));
+    if (symbolicExponential != null || !p.isFree(n) || !isRealNumber(c)) {
+      return false;
+    }
+    symbolicExponential = new IExpr[] {p, c};
+    return true;
+  }
+
+  /**
+   * The condition with the factor <code>E^(c*n^p)</code>, which tends to a number other than 0 for
+   * <code>p&lt;=0</code>. The values of <code>E^(-n^p)</code> are unbounded for a number
+   * <code>p</code> with a positive real part which isn't real.
+   */
+  private @AllowNIL IExpr symbolicExponential() {
+    final IExpr[] entry = symbolicExponential;
+    if (!isPlain() || !factorialRate.isZero() || !exponentials.isEmpty() || ratioBase.isPresent()
+        || !ratio.isOne()) {
+      return F.NIL;
+    }
+    symbolicExponential = null;
+    final boolean diverges = decide().isFalse();
+    symbolicExponential = entry;
+    return !diverges ? F.NIL
+        : entry[1].isNegativeResult() ? engine.evaluate(F.Greater(entry[0], F.C0)) : S.False;
   }
 
   /** Multiply the term by <code>base^(c*n^e)</code>. */
@@ -1076,12 +1191,13 @@ final class SeriesTermGrowth {
       return false;
     }
     IExpr slope = engine.evaluate(F.Times(line[0], exponent));
-    if (!slope.isReal()) {
-      return false;
-    }
     factorialRate = add(factorialRate, slope);
-    ratio = engine
-        .evaluate(F.Times(ratio, F.Power(line[0], slope), F.Exp(F.Negate(slope))));
+    if (slope.isReal()) {
+      ratio = engine
+          .evaluate(F.Times(ratio, F.Power(line[0], slope), F.Exp(F.Negate(slope))));
+    } else {
+      ratioLogarithm = add(ratioLogarithm, F.Times(slope, F.Subtract(F.Log(line[0]), F.C1)));
+    }
     power = add(power, F.Times(F.Subtract(line[1], F.C1D2), exponent));
     return true;
   }
@@ -1132,8 +1248,19 @@ final class SeriesTermGrowth {
   }
 
   private @AllowNIL IExpr decide() {
+    if (terminates && hasPoles) {
+      // 0*ComplexInfinity
+      return F.NIL;
+    }
     if (terminates || waves != null && waves.kind() == PeriodicFactor.VANISHES) {
       return S.True;
+    }
+    if (symbolicExponential != null) {
+      return symbolicExponential();
+    }
+    if (!ratioLogarithm.isZero()
+        && !engine.evalQuiet(F.PowerExpand(ratioLogarithm)).isZero()) {
+      return F.NIL;
     }
     final int rate = compareRealPart(factorialRate, F.C0);
     if (rate == UNDECIDED) {
@@ -1209,6 +1336,12 @@ final class SeriesTermGrowth {
     final IExpr small = size.isPresent() ? realPart(S.Less, size, F.C0) : absoluteValue(S.Less, entry);
     final IExpr constant = next.apply(turning);
     final IExpr turns = next.apply(highest);
+    if (constant.isPresent() && size.isPresent() && !size.isNumericFunction(true)
+        && !constant.isTrue() && isAssumed(F.Element(size, S.Reals))) {
+      // E^(-c*n^2) has no phase for a real c
+      return constant.isFalse() ? small
+          : engine.evaluate(F.Or(small, F.And(F.Equal(size, F.C0), constant)));
+    }
     if (constant.isNIL() || turns.isNIL()) {
       return F.NIL;
     }
@@ -1442,6 +1575,13 @@ final class SeriesTermGrowth {
       return F.NIL;
     }
     if (tendsToZero().isFalse()) {
+      return S.False;
+    }
+    if (engine.evalTrue(F.Less(e, F.C2)) && phase.isNIL()
+        && below(engine.evaluate(F.Plus(power, F.C1, F.Times(F.CN1D2, e))), F.C0,
+            () -> logarithmTendsToZero()).isFalse()) {
+      // the terms around a point where the phase is stationary have nearly the same direction,
+      // these n^(1-e/2) terms have a sum which doesn't tend to 0
       return S.False;
     }
     IExpr bound = F.NIL;

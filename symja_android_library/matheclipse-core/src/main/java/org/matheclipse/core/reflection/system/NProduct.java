@@ -260,6 +260,9 @@ public class NProduct extends AbstractFunctionEvaluator {
   /** The number of factors which are looked at for a zero or a pole. */
   private static final long FIRST_FACTORS = 1000L;
 
+  /** The number of factors which are looked at with an exact index. */
+  private static final long EXACT_FACTORS = 64L;
+
   /** Indices at which factors without a limit are sampled. */
   private static final long[] SAMPLES = {10_000L, 10_001L, 100_002L, 100_003L, 1_000_004L};
 
@@ -325,7 +328,9 @@ public class NProduct extends AbstractFunctionEvaluator {
       if ((n & 63L) == 0L) {
         engine.checkTimeLimit();
       }
-      final IExpr index = F.ZZ(n);
+      // an exact zero like Sin(Pi*k) needs an exact index, (1+1/k^2)^(k^2) of a large one is a
+      // number of millions of digits
+      final IExpr index = n < start + EXACT_FACTORS ? F.ZZ(n) : F.num(n);
       try {
         Complex factor = function.evalfc(x -> x.equals(k) ? index : F.NIL);
         if (factor == null || factor.isNaN() || factor.isInfinite()) {
@@ -479,6 +484,11 @@ public class NProduct extends AbstractFunctionEvaluator {
    */
   private static IExpr logOfFactor(IExpr function, IExpr variable, long start,
       EvalEngine engine) {
+    if (function.isPower() && !function.exponent().isFree(variable)) {
+      // the exact value of (1+1/k^3)^k is a fraction of thousands of digits
+      return F.Times(function.exponent(),
+          logOfFactor(function.base(), variable, start, engine));
+    }
     final IExpr log = F.Log(function);
     try {
       IExpr g = engine.evalBlock(() -> engine.evaluate(F.Together(F.Subtract(function, F.C1))),

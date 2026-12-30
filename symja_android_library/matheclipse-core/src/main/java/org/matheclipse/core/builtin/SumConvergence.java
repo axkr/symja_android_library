@@ -108,14 +108,26 @@ final class SumConvergence extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     final IAST range = ast.arg2().makeList();
+    if (range.isList3() && range.arg1().isVariable() && range.arg2().isNegativeInfinity()
+        && range.arg3().isInteger()) {
+      // {n, -Infinity, n1} with the terms of the negative index
+      final IExpr n = range.arg1();
+      return engine.evaluate(originalAST.setAtCopy(1, F.subst(ast.arg1(), n, F.Negate(n)))
+          .setAtCopy(2, F.list(n, ((IInteger) range.arg3()).negate(), F.CInfinity)));
+    }
     // {n, n0, Infinity}
     final boolean isRange = range.isList3() && range.arg1().isVariable()
         && range.arg2().isInteger() && range.arg3().isInfinity();
     if (isRange && !direction.isOne()) {
       return F.NIL;
     }
-    final IAST variables = isRange ? F.list(range.arg1()) : range;
-    if (!isRange) {
+    final boolean isBilateral = range.isList3() && range.arg1().isVariable()
+        && range.arg2().isNegativeInfinity() && range.arg3().isInfinity();
+    if (isBilateral && (!direction.isOne() || test != null)) {
+      return F.NIL;
+    }
+    final IAST variables = isRange || isBilateral ? F.list(range.arg1()) : range;
+    if (!isRange && !isBilateral) {
       if (!ast.arg2().isList() && !ast.arg2().isVariable()) {
         // `1` is not a valid variable.
         return Errors.printMessage(S.SumConvergence, "ivar", F.list(ast.arg2()), engine);
@@ -135,9 +147,19 @@ final class SumConvergence extends AbstractFunctionOptionEvaluator {
           IExpr condition = variables.argSize() == 1
               ? convergence(f, (ISymbol) variables.arg1(), test, engine)
               : multipleSum(f, variables, engine);
-          if (isRange && condition.isPresent() && !condition.isFalse()) {
-            final IExpr isFinite =
-                hasFiniteTerms(f, (ISymbol) range.arg1(), (IInteger) range.arg2(), engine);
+          if (isBilateral && condition.isPresent() && !condition.isFalse()) {
+            // the terms with a negative index are a series of their own
+            final ISymbol n = (ISymbol) range.arg1();
+            final IExpr negative =
+                convergence(engine.evaluate(F.subst(f, n, F.Negate(n))), n, null, engine);
+            if (!negative.equals(condition)) {
+              condition =
+                  negative.isNIL() ? negative : engine.evaluate(F.And(condition, negative));
+            }
+          }
+          if ((isRange || isBilateral) && condition.isPresent() && !condition.isFalse()) {
+            final IExpr isFinite = hasFiniteTerms(f, (ISymbol) range.arg1(),
+                isRange ? (IInteger) range.arg2() : null, engine);
             condition = isFinite.isNIL() ? isFinite : engine.evaluate(F.And(condition, isFinite));
           }
           return underAssumptions(condition, assumptions, engine);
@@ -148,6 +170,7 @@ final class SumConvergence extends AbstractFunctionOptionEvaluator {
    * The condition under which no term <code>f</code> with <code>n&gt;=start</code> has a pole:
    * <code>-a∉Integers||a&gt;-1</code> for <code>1/(n+a)</code> and <code>n&gt;=1</code>.
    *
+   * @param start <code>null</code> for all integers
    * @return {@link F#NIL} if the poles of <code>f</code> aren't known
    */
   private static @AllowNIL IExpr hasFiniteTerms(IExpr f, ISymbol n, IInteger start,
@@ -157,11 +180,18 @@ final class SumConvergence extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     final IASTAppendable conditions = F.ast(S.And, divisors.size());
-    for (IExpr divisor : divisors) {
+    for (IExpr divisor : factorized(divisors, n, engine)) {
       final IExpr[] line = divisor.linear(n);
       if (line != null && line[1].isRational() && !line[0].isNumericFunction(true)) {
         final IExpr root = engine.evaluate(F.Expand(F.Divide(line[0], F.Negate(line[1]))));
-        conditions.append(F.Or(F.NotElement(root, S.Integers), F.Less(root, start)));
+        final IExpr isNoIndex = F.NotElement(root, S.Integers);
+        conditions.append(start == null ? isNoIndex : F.Or(isNoIndex, F.Less(root, start)));
+        continue;
+      }
+      if (line == null && !divisor.isFree(x -> x.isVariable() && !x.equals(n), false)
+          && engine.evalQuiet(F.Refine(F.Greater(divisor, F.C0),
+              F.And(S.$Assumptions, F.Element(n, S.Integers)))).isTrue()) {
+        // (n-a)^2+1 for a real a
         continue;
       }
       if (!divisor.isPolynomial(F.list(n))
@@ -178,13 +208,35 @@ final class SumConvergence extends AbstractFunctionOptionEvaluator {
         if (!root.isInteger()) {
           return F.NIL;
         }
-        if (((IInteger) root).compareTo(start) >= 0) {
+        if (start == null || ((IInteger) root).compareTo(start) >= 0) {
           final IExpr value = engine.evalQuiet(F.subst(f, n, root));
           return value.isSpecialsFree() ? F.NIL : S.False;
         }
       }
     }
     return engine.evaluate(conditions);
+  }
+
+  /** The divisors with the factors of the polynomials which have a parameter: n^2-a^2. */
+  private static Set<IExpr> factorized(Set<IExpr> divisors, ISymbol n, EvalEngine engine) {
+    final Set<IExpr> result = new LinkedHashSet<IExpr>();
+    for (IExpr divisor : divisors) {
+      if (divisor.isPolynomial(F.list(n)) && divisor.linear(n) == null
+          && !divisor.isFree(x -> x.isVariable() && !x.equals(n), false)) {
+        final IExpr product = TimeLimits.evaluateOrNil(F.Factor(divisor), LIMIT_MILLIS);
+        if (product.isTimes() || product.isPower()) {
+          for (IExpr factor : product.isTimes() ? (IAST) product : F.Times(product)) {
+            final IExpr base = factor.isPower() ? factor.base() : factor;
+            if (!base.isFree(n)) {
+              result.add(base);
+            }
+          }
+          continue;
+        }
+      }
+      result.add(divisor);
+    }
+    return result;
   }
 
   /**
@@ -200,6 +252,11 @@ final class SumConvergence extends AbstractFunctionOptionEvaluator {
     if (f.isPower()) {
       final IExpr base = f.base();
       final IExpr exponent = f.exponent();
+      if (exponent.isInteger() && exponent.isNegative() && base.isAST1()
+          && base.isFunctionID(ID.Factorial, ID.Gamma)) {
+        // 1/Gamma(x) is 0 at the poles of Gamma(x)
+        return collectDivisors(base.first(), n, start, divisors, engine);
+      }
       if (!collectDivisors(base, n, start, divisors, engine)
           || !collectDivisors(exponent, n, start, divisors, engine)) {
         return false;
@@ -224,7 +281,7 @@ final class SumConvergence extends AbstractFunctionOptionEvaluator {
     }
     if (f.isFunctionID(ID.Factorial, ID.Gamma) && f.isAST1()) {
       final IExpr[] line = f.first().linear(n);
-      return line != null && line[0].isRational() && line[1].isPositive()
+      return start != null && line != null && line[0].isRational() && line[1].isPositive()
           && engine.evalTrue(F.Greater(F.subst(f.first(), n, start),
               f.isFunctionID(ID.Gamma) ? F.C0 : F.CN1));
     }
@@ -254,6 +311,7 @@ final class SumConvergence extends AbstractFunctionOptionEvaluator {
     final IExpr reduced = TimeLimits
         .evaluateOrNil(F.Reduce(F.And(refined, assumptions), parameters, S.Reals), REDUCE_MILLIS);
     return reduced.isPresent() && reduced.isFreeAST(S.Reduce)
+        && reduced.isFree(x -> x.isAST1() && x.first().equals(parameters.arg1()), false)
         ? engine.evaluate(F.Refine(reduced, assumptions))
         : refined;
   }
@@ -262,12 +320,19 @@ final class SumConvergence extends AbstractFunctionOptionEvaluator {
       EvalEngine engine) {
     final IExpr f = withoutSteps(term, n, engine).orElse(term);
     if (test != null) {
-      return SeriesTermGrowth.convergence(f, n, test, engine);
+      final IExpr tested = SeriesTermGrowth.convergence(f, n, test, engine);
+      return tested.isNIL() && test == SeriesTermGrowth.Test.INTEGRAL
+          ? logarithmicTest(f, n, engine)
+          : tested;
     }
     if (f.isZero()) {
       return S.True;
     }
     IExpr decided = SeriesTermGrowth.convergence(f, n, engine);
+    if (decided.isPresent()) {
+      return decided;
+    }
+    decided = logarithmicTest(f, n, engine);
     if (decided.isPresent()) {
       return decided;
     }
@@ -333,6 +398,146 @@ final class SumConvergence extends AbstractFunctionOptionEvaluator {
     return F.NIL;
   }
 
+
+  /** The most logarithms <code>Log(Log(...))</code> in {@link #logarithmicTest}. */
+  private static final int MAX_LOGARITHMS = 5;
+
+  /**
+   * Compare the logarithm of a positive term with the ones of
+   * <code>1/n, 1/(n*Log(n)), 1/(n*Log(n)*Log(Log(n))),...</code>: the series converges, if the
+   * limit of <code>Log(f)/Log(n)</code> is smaller than <code>-1</code>, and it diverges, if it is
+   * greater. If it is <code>-1</code>, <code>Log(n*f)/Log(Log(n))</code> decides, and so on.
+   *
+   * @return {@link F#NIL} if <code>f</code> has a parameter or isn't known to be positive
+   */
+  private static @AllowNIL IExpr logarithmicTest(IExpr f, ISymbol n, EvalEngine engine) {
+    if (!f.isFree(x -> x.isVariable() && !x.equals(n), false)) {
+      return F.NIL;
+    }
+    IExpr logarithm = logarithm(f, n, engine);
+    if (logarithm.isNIL()) {
+      return F.NIL;
+    }
+    IExpr scale = n;
+    for (int i = 0; i < MAX_LOGARITHMS; i++) {
+      scale = F.Log(scale);
+      final IExpr limit = limitAtInfinity(F.Divide(logarithm, scale), n, engine);
+      if (limit.isNegativeInfinity()) {
+        return S.True;
+      }
+      if (limit.isInfinity()) {
+        return S.False;
+      }
+      if (!limit.isNumericFunction(true) || !limit.isRealResult()) {
+        return F.NIL;
+      }
+      final IExpr difference = engine.evaluate(F.Plus(limit, F.C1));
+      if (!difference.isZero()) {
+        return difference.isNegativeResult() ? S.True
+            : difference.isPositiveResult() ? S.False : F.NIL;
+      }
+      logarithm = engine.evaluate(F.Expand(F.Plus(logarithm, scale)));
+    }
+    return F.NIL;
+  }
+
+  private static @AllowNIL IExpr limitAtInfinity(IExpr f, ISymbol n, EvalEngine engine) {
+    return TimeLimits.callOrNil(engine, () -> AsymptoticComparisonFunctions
+        .limit(engine.evaluate(F.Expand(f)), F.Rule(n, F.CInfinity), F.NIL, engine), LIMIT_MILLIS);
+  }
+
+  /**
+   * The logarithm of <code>f</code> up to a bounded summand.
+   *
+   * @return {@link F#NIL} if <code>f</code> isn't known to be positive for large <code>n</code>
+   */
+  private static @AllowNIL IExpr logarithm(IExpr f, ISymbol n, EvalEngine engine) {
+    if (f.isFree(n)) {
+      return f.isPositiveResult() ? F.C0 : F.NIL;
+    }
+    if (f.equals(n)) {
+      return F.Log(n);
+    }
+    if (f.isTimes()) {
+      final IASTAppendable sum = F.PlusAlloc(f.argSize());
+      for (IExpr factor : (IAST) f) {
+        final IExpr x = logarithm(factor, n, engine);
+        if (x.isNIL()) {
+          return F.NIL;
+        }
+        sum.append(x);
+      }
+      return sum;
+    }
+    if (f.isPower()) {
+      final IExpr exponent = f.exponent();
+      if (!isExpLogFunction(exponent, n)) {
+        return F.NIL;
+      }
+      if (f.base().isFree(n) || !exponent.isFree(n)) {
+        // the constant factors of the base count here
+        return hasPositiveValues(f.base(), n, engine) ? F.Times(exponent, F.Log(f.base())) : F.NIL;
+      }
+      final IExpr x = logarithm(f.base(), n, engine);
+      return x.isNIL() ? x : F.Times(exponent, x);
+    }
+    if (f.isAST(S.Floor, 2) || f.isAST(S.Ceiling, 2) || f.isAST(S.Round, 2)) {
+      return isExpLogFunction(f.first(), n)
+          && limitAtInfinity(f.first(), n, engine).isInfinity() ? F.Log(f.first()) : F.NIL;
+    }
+    return hasPositiveValues(f, n, engine) ? F.Log(f) : F.NIL;
+  }
+
+  /** Is <code>f</code> positive for all large <code>n</code>? */
+  private static boolean hasPositiveValues(IExpr f, ISymbol n, EvalEngine engine) {
+    if (f.isFree(n)) {
+      return f.isPositiveResult();
+    }
+    if (f.equals(n)) {
+      return true;
+    }
+    if (f.isTimes()) {
+      return ((IAST) f).forAll(x -> hasPositiveValues(x, n, engine));
+    }
+    if (f.isPower()) {
+      return hasPositiveValues(f.base(), n, engine) && isExpLogFunction(f.exponent(), n);
+    }
+    if (f.isSin() || f.isCos()) {
+      return isExpLogFunction(f.first(), n) && limitAtInfinity(f.first(), n, engine).isZero()
+          && (f.isCos() || hasPositiveValues(f.first(), n, engine));
+    }
+    if (!isExpLogFunction(f, n)) {
+      return false;
+    }
+    final IExpr limit = limitAtInfinity(f, n, engine);
+    return limit.isInfinity() || limit.isNumericFunction(true) && limit.isPositiveResult();
+  }
+
+  /**
+   * Is <code>f</code> a real function made of <code>n</code>, real numbers, sums, products, powers
+   * and logarithms? It has one sign for all large <code>n</code>.
+   */
+  private static boolean isExpLogFunction(IExpr f, ISymbol n) {
+    if (f.isFree(n)) {
+      return f.isNumericFunction(true) && f.isRealResult();
+    }
+    if (f.equals(n)) {
+      return true;
+    }
+    if (f.isPlus() || f.isTimes()) {
+      return ((IAST) f).forAll(x -> isExpLogFunction(x, n));
+    }
+    if (f.isPower()) {
+      return isExpLogFunction(f.exponent(), n)
+          && (f.base().isPositiveResult() || f.base().equals(n) || isIteratedLogarithm(f.base(), n)
+              || f.exponent().isInteger() && isExpLogFunction(f.base(), n));
+    }
+    return isIteratedLogarithm(f, n);
+  }
+
+  private static boolean isIteratedLogarithm(IExpr f, ISymbol n) {
+    return f.isLog() && (f.first().equals(n) || isIteratedLogarithm(f.first(), n));
+  }
 
   /**
    * The condition for a sum over several variables: the conjunction of the conditions for the

@@ -332,6 +332,13 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
           }
         }
       }
+      if (!orEvaled && orResult.argSize() > 0) {
+        // alternatives like 1<E^x<2 aren't in the interval
+        if (!cdEvaled) {
+          return F.NIL;
+        }
+        orEvaled = true;
+      }
       if (orEvaled) {
         if (cdEvaled && cd.intervalData.argSize() > 0) {
           // don't lose the interval data accumulated from other Or terms, but avoid
@@ -3481,7 +3488,8 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     final IASTAppendable result = F.OrAlloc(or.argSize());
     for (IExpr alternative : or) {
       engine.checkTimeLimit();
-      final IExpr reduced = reduceRecursive(alternative, variable, S.Reals, options, engine);
+      final IExpr reduced =
+          reduceRecursive(withKnownValue(alternative, engine), variable, S.Reals, options, engine);
       if (!reduced.isFree(S.Reduce, true) || !(reduced.isTrue() || reduced.isFalse()
           || isSolvedFor(reduced, F.list(variable)))) {
         return F.NIL;
@@ -3489,6 +3497,53 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       result.append(reduced);
     }
     return engine.evaluate(result);
+  }
+
+  /**
+   * <code>Cos(x)==1&amp;&amp;Cos(x)&gt;=0</code> is <code>Cos(x)==1</code>: the conjunction with the
+   * number which a part of it is equal to instead of this part in the other relations.
+   */
+  private static IExpr withKnownValue(IExpr condition, EvalEngine engine) {
+    if (!condition.isAnd()) {
+      return condition;
+    }
+    final IAST and = (IAST) condition;
+    for (IExpr equation : and) {
+      if (equation.isEqual() && equation.isAST2() && equation.first().isAST()
+          && !equation.first().isNumericFunction(true) && equation.second().isNumericFunction(true)) {
+        final IExpr left = equation.first();
+        final boolean isMultiple = left.isTimes() && left.first().isNumber();
+        final IExpr f = isMultiple ? ((IAST) left).rest().oneIdentity1() : left;
+        final IExpr value = isMultiple
+            ? engine.evaluate(F.Divide(equation.second(), left.first()))
+            : equation.second();
+        return engine.evaluate(
+            and.map(part -> part.equals(equation) ? F.Equal(f, value) : F.subst(part, f, value), 1));
+      }
+    }
+    return condition;
+  }
+
+  /** Is it a combination of relations of the real <code>variable</code> alone? */
+  private static boolean isJunctionOfRelations(IExpr part, IExpr variable) {
+    if (part.isAnd() || part.isOr()) {
+      return ((IAST) part).forAll(x -> isJunctionOfRelations(x, variable));
+    }
+    if (!part.isFunctionID(ID.Less, ID.LessEqual, ID.Greater, ID.GreaterEqual, ID.Unequal)
+        || part.argSize() != 2 || part.isFree(variable)) {
+      return false;
+    }
+    final IAST variables = new VariablesSet(part).getVarList();
+    return variables.argSize() == 1 && variables.arg1().equals(variable);
+  }
+
+  /** Is there a relation of a function which isn't rational? */
+  private static boolean hasTranscendentalRelation(IExpr part, IExpr variable) {
+    if (part.isAnd() || part.isOr()) {
+      return ((IAST) part).exists(x -> hasTranscendentalRelation(x, variable));
+    }
+    return !isRationalFunctionOf(part.first(), variable)
+        || !isRationalFunctionOf(part.second(), variable);
   }
 
   /**
@@ -3501,20 +3556,8 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
   @AllowNIL
   private static IExpr reduceTranscendentalParts(IAST junction, IExpr variable,
       SolveOptions options, EvalEngine engine) {
-    boolean transcendental = false;
-    for (IExpr part : junction) {
-      if (!part.isFunctionID(ID.Less, ID.LessEqual, ID.Greater, ID.GreaterEqual, ID.Unequal)
-          || part.argSize() != 2 || part.isFree(variable)) {
-        return F.NIL;
-      }
-      IAST variables = new VariablesSet(part).getVarList();
-      if (variables.argSize() != 1 || !variables.arg1().equals(variable)) {
-        return F.NIL;
-      }
-      transcendental = transcendental || !isRationalFunctionOf(part.first(), variable)
-          || !isRationalFunctionOf(part.second(), variable);
-    }
-    if (!transcendental) {
+    if (!isJunctionOfRelations(junction, variable)
+        || !hasTranscendentalRelation(junction, variable)) {
       return F.NIL;
     }
     IAST result = F.NIL;
@@ -8162,6 +8205,9 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         // by the case analysis of its branches
         IExpr caseSplit = piecewiseCaseSplit(expr, variable, engine);
         if (caseSplit.isPresent()) {
+          caseSplit = caseSplit.isOr()
+              ? engine.evaluate(((IAST) caseSplit).map(x -> withKnownValue(x, engine), 1))
+              : withKnownValue(caseSplit, engine);
           if (caseSplit.isTrue() || caseSplit.isFalse()) {
             return caseSplit;
           }

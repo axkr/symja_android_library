@@ -1041,6 +1041,15 @@ public class AlgebraUtil {
         : new IExpr[] {quotients.numerator(), quotients.denominator()};
   }
 
+  /** The largest exponent of a sum which is multiplied out in {@link #rationalQuotients}. */
+  private static final int MAX_EXPANDED_EXPONENT = 20000;
+
+  /** Whether the expression has a power like <code>(1+x)^1000000</code>. */
+  private static boolean hasLargePowerOfSum(IExpr expr) {
+    return expr.has(x -> x.isPower() && x.base().isPlus() && x.exponent().isInteger()
+        && ((IInteger) x.exponent()).abs().isGT(F.ZZ(MAX_EXPANDED_EXPONENT)), false);
+  }
+
   /**
    * Numerator and denominator divided by their greatest common divisor, taken by the modular GCD
    * over the integers.
@@ -1048,6 +1057,9 @@ public class AlgebraUtil {
    * @return <code>null</code> if one of them is no polynomial with rational coefficients
    */
   private static RationalQuotients rationalQuotients(IExpr numerator, IExpr denominator) {
+    if (hasLargePowerOfSum(numerator) || hasLargePowerOfSum(denominator)) {
+      return null;
+    }
     if (!numerator.isFree(x -> x instanceof IComplex || x.isInexactNumber(), false)
         || !denominator.isFree(x -> x instanceof IComplex || x.isInexactNumber(), false)) {
       return null;

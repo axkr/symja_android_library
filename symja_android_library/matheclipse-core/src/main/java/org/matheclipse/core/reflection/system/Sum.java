@@ -7,6 +7,7 @@ import static org.matheclipse.core.expression.F.Plus;
 import static org.matheclipse.core.expression.F.Subtract;
 import static org.matheclipse.core.expression.F.Times;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,6 +46,7 @@ import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.Matcher;
 import org.matheclipse.core.reflection.system.rulesets.SumRules;
+import org.matheclipse.parser.client.ParserConfig;
 import com.google.common.base.Suppliers;
 
 public class Sum extends ListFunctions.Table implements SumRules {
@@ -759,7 +761,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr p = poly;
       // a polynomial Solve can't split only means the method doesn't apply: no message
       IExpr solutions = engine.evalQuiet(F.SolveDistinct(F.Equal(poly, F.C0), var));
-      if (!solutions.isList()) {
+      if (!solutions.isList() || !solutions.isFree(S.Root, true)) {
+        // no closed form with a parameter Root(...), and the division by x-Root(...) is slow
         return null;
       }
       for (IExpr sol : (IAST) solutions) {
@@ -1536,6 +1539,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (delta.isPresent()) {
         return delta;
       }
+      IExpr absoluteIndex = seriesOfAbsoluteIndex(ast, engine);
+      if (absoluteIndex.isPresent()) {
+        return absoluteIndex;
+      }
       if (hasZeroToZeroAtStart(ast, engine)) {
         // Indeterminate expression 0^0 encountered.
         engine.evaluate(F.Power(F.C0, F.C0));
@@ -1638,6 +1645,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (byPolynomial.isPresent()) {
         return byPolynomial;
       }
+      IExpr fromLowerIndex = sumFromLowerIndex(preevaledSum, engine);
+      if (fromLowerIndex.isPresent()) {
+        return fromLowerIndex;
+      }
+      IExpr inexact = inexactRationalSeries(preevaledSum, engine);
+      if (inexact.isPresent()) {
+        return inexact;
+      }
     }
     final IExpr result = evaluateSum(preevaledSum, forcedMethod, engine);
     if (forcedMethod == null
@@ -1652,6 +1667,137 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
     }
     return result;
+  }
+
+  /**
+   * The terms of a sum from <code>0</code> with a factor <code>Binomial(k,j)</code> are 0 for
+   * <code>k&lt;j</code> and an integer <code>j&gt;=0</code>, so the sum starts at <code>j</code>. The quotient of two terms doesn't show
+   * this: with the first term <code>Binomial(0,j)</code> the sum would be 0.
+   *
+   * @return {@link F#NIL} if there is no such factor or no closed form
+   */
+  private static @AllowNIL IExpr sumFromLowerIndex(IAST sum, EvalEngine engine) {
+    if (!sum.arg2().isList3() || !sum.arg2().first().isSymbol() || !sum.arg2().second().isZero()) {
+      return F.NIL;
+    }
+    final IExpr k = sum.arg2().first();
+    final IExpr to = ((IAST) sum.arg2()).arg3();
+    final IExpr f = sum.arg1();
+    final IAST factors = f.isTimes() ? (IAST) f : F.Times(f);
+    final int index = factors.indexOf(x -> x.isAST(S.Binomial, 3) && x.first().equals(k)
+        && x.second().isVariable() && !x.second().equals(k));
+    if (index < 0 || to.isNumber() || !to.isFree(k, true)) {
+      return F.NIL;
+    }
+    final IExpr j = factors.get(index).second();
+    if (!engine.evalQuiet(F.Refine(F.And(F.Element(j, S.Integers), F.GreaterEqual(j, F.C0))))
+        .isTrue()) {
+      // Binomial(0,1/2) isn't 0
+      return F.NIL;
+    }
+    final boolean isSymbolic = to.isVariable() && !to.equals(j);
+    IExpr shifted = F.subst(f, k, F.Plus(k, j));
+    if (isSymbolic) {
+      // up to n-j, which is the new n
+      shifted = F.subst(shifted, to, F.Plus(to, j));
+    }
+    IExpr result = engine.evalQuiet(F.Sum(engine.evaluate(shifted),
+        F.list(k, F.C0, to.isInfinity() || isSymbolic ? to : F.Subtract(to, j))));
+    if (isSymbolic) {
+      result = F.subst(result, to, F.Subtract(to, j));
+    }
+    return result.isFree(S.Sum, true) && result.isSpecialsFree()
+        && result.isFree(S.DifferenceRoot, true) ? engine.evaluate(F.Simplify(result)) : F.NIL;
+  }
+
+  /** The precision of the value of a closed form in {@link #inexactRationalSeries}. */
+  private static final int INEXACT_SERIES_DIGITS = 40;
+
+  /**
+   * The series of a rational function with inexact coefficients, computed with exact ones: the
+   * closed form of <code>1/(k^2-10.^-12)</code> loses the digits of machine numbers.
+   *
+   * @return {@link F#NIL} if the summand has another form or the exact series has no closed form
+   */
+  private static @AllowNIL IExpr inexactRationalSeries(IAST sum, EvalEngine engine) {
+    if (!isInfiniteSeries(sum) || sum.arg1().isFree(IExpr::isInexactNumber, true)) {
+      return F.NIL;
+    }
+    final IAST range = (IAST) sum.arg2();
+    final IExpr f = sum.arg1();
+    if (!f.isFree(x -> x.isVariable() && !x.equals(range.arg1()), false)
+        || !isRationalFunction(engine.evaluate(F.Rationalize(f, F.C0)), (ISymbol) range.arg1(),
+            engine)
+        || range.isAST3() && !range.arg2().isInteger()) {
+      return F.NIL;
+    }
+    final IExpr exact = engine.evaluate(F.Rationalize(f, F.C0));
+    final IExpr closed = engine.evalQuiet(sum.setAtCopy(1, exact));
+    if (!closed.isNumericFunction(true) || !closed.isFree(S.Sum, true)
+        || !closed.isSpecialsFree()) {
+      return F.NIL;
+    }
+    final IExpr precision = engine.evaluate(F.unaryAST1(S.Precision, f));
+    // N(closed, 40) sets the significant figures of the output, which are the caller's
+    final int significantFigures = engine.getSignificantFigures();
+    final IExpr value;
+    try {
+      value = engine.evalN(closed, INEXACT_SERIES_DIGITS);
+    } finally {
+      engine.setSignificantFigures(significantFigures);
+    }
+    if (!value.isNumber()) {
+      return F.NIL;
+    }
+    final boolean isReal = exact.isFree(IExpr::isComplex, true);
+    final IExpr number = isReal ? engine.evaluate(F.Re(value)) : value;
+    return precision.isReal() && precision.evalf() > ParserConfig.MACHINE_PRECISION
+        ? engine.evaluate(F.binaryAST2(S.SetPrecision, number, precision))
+        : engine.evaluate(F.unaryAST1(S.N, number));
+  }
+
+  /**
+   * An infinite sum over a function of <code>Abs(k)</code>, which is <code>k</code> for the
+   * <code>k&gt;=0</code>: <code>Sum(x^Abs(k), {k, -Infinity, Infinity})</code> is
+   * <code>(1+x)/(1-x)</code>.
+   *
+   * @return {@link F#NIL} for other sums, and if one of the series has no closed form
+   */
+  private static @AllowNIL IExpr seriesOfAbsoluteIndex(IAST ast, EvalEngine engine) {
+    if (!ast.isAST2() || !ast.arg2().isAST(S.List, 4) || !ast.arg2().first().isSymbol()
+        || !ast.arg2().last().isInfinity()) {
+      return F.NIL;
+    }
+    final IExpr k = ast.arg2().first();
+    final IExpr from = ast.arg2().second();
+    final IExpr f = ast.arg1();
+    final IExpr modulus = F.Abs(k);
+    if (f.isFree(modulus, true)) {
+      return F.NIL;
+    }
+    final IExpr nonNegative = F.subst(f, modulus, k);
+    if (from.isInteger() && !from.isNegative()) {
+      return closedSeries(nonNegative, k, from, F.CInfinity, engine);
+    }
+    if (!from.isInteger() && !from.isNegativeInfinity()) {
+      return F.NIL;
+    }
+    final IExpr upper = closedSeries(nonNegative, k, F.C0, F.CInfinity, engine);
+    if (upper.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr reflected =
+        engine.evaluate(F.subst(F.subst(f, modulus, F.Slot1), x -> x.equals(k) ? F.Negate(k)
+            : x.equals(F.Slot1) ? k : F.NIL));
+    final IExpr lower = closedSeries(reflected, k, F.C1, engine.evaluate(F.Negate(from)), engine);
+    return lower.isNIL() ? F.NIL : engine.evaluate(F.Together(F.Plus(upper, lower)));
+  }
+
+  /** The value of the sum, {@link F#NIL} if it has no closed form. */
+  private static @AllowNIL IExpr closedSeries(IExpr f, IExpr k, IExpr from, IExpr to,
+      EvalEngine engine) {
+    final IExpr value = engine.evalQuiet(F.Sum(f, F.list(k, from, to)));
+    return value.isFreeAST(S.Sum) && value.isSpecialsFree() ? value : F.NIL;
   }
 
   /**
@@ -5107,6 +5253,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr s = F.C0;
     IExpr arithmetic = F.NIL;
     IExpr secondDivisorSigma = F.NIL;
+    final IExpr sign = F.Power(F.CN1, n);
+    final boolean isAlternatingLogarithm = factors.contains(sign) && factors.contains(F.Log(n));
     for (IExpr factor : factors) {
       if (factor.isFree(n, true)) {
         constant.append(factor);
@@ -5114,6 +5262,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
         s = engine.evaluate(F.Subtract(s, F.C1));
       } else if (factor.isPower() && factor.base().equals(n) && factor.exponent().isFree(n, true)) {
         s = engine.evaluate(F.Subtract(s, factor.exponent()));
+      } else if (isAlternatingLogarithm && factor.equals(sign)) {
+        continue;
       } else if (arithmetic.isNIL()) {
         arithmetic = factor;
       } else if (secondDivisorSigma.isNIL() && isDivisorSigma(arithmetic, n)
@@ -5134,7 +5284,33 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr generating;
     IExpr abscissa = F.C1;
     boolean conditionalAtOne = false;
-    if (secondDivisorSigma.isPresent()) {
+    final IExpr logarithm = arithmetic.isPower() ? arithmetic.base() : arithmetic;
+    if (isAlternatingLogarithm) {
+      if (!arithmetic.isLog()) {
+        return F.NIL;
+      }
+      // the derivative of (2^(1-s)-1)*Zeta(s), which has a removable singularity at 1
+      final IExpr power = F.Power(F.C2, F.Subtract(F.C1, s));
+      generating = s.isOne()
+          ? F.Subtract(F.Times(S.EulerGamma, F.Log(F.C2)), F.Times(F.C1D2, F.Sqr(F.Log(F.C2))))
+          : F.Plus(F.Times(F.Log(F.C2), power, F.Zeta(s)),
+              F.Times(F.Subtract(F.C1, power), F.unaryAST1(
+                  F.unaryAST1(F.unaryAST1(S.Derivative, F.C1), S.Zeta), s)));
+      abscissa = F.C0;
+    } else if (logarithm.equals(F.Log(n)) && (arithmetic.isLog() || arithmetic.exponent().isInteger()
+        && arithmetic.exponent().isPositive())) {
+      // the derivatives of 1/n^s
+      final IExpr m = arithmetic.isLog() ? F.C1 : arithmetic.exponent();
+      generating = F.Times(F.Power(F.CN1, m), F.unaryAST1(
+          F.unaryAST1(F.unaryAST1(S.Derivative, m), S.Zeta), s));
+    } else if (arithmetic.equals(F.Power(F.CN1, n))) {
+      generating =
+          F.Times(F.Subtract(F.Power(F.C2, F.Subtract(F.C1, s)), F.C1), F.Zeta(s));
+      abscissa = F.C0;
+      if (s.isOne()) {
+        return F.NIL;
+      }
+    } else if (secondDivisorSigma.isPresent()) {
       // Ramanujan's formula
       final IExpr a = arithmetic.first();
       final IExpr b = secondDivisorSigma.first();
@@ -5730,13 +5906,74 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
       if (infinite) {
         // the first order parts cancel against each other, which Together() carries out
-        return engine.evaluate(F.Together(result));
+        final IExpr polyGammas = engine.evaluate(F.Together(result));
+        if (!from.isNumber()) {
+          return withoutIntegerShifts(polyGammas, engine).orElse(polyGammas);
+        }
+        return polyGammas;
       }
       return engine.evaluate(result);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
+  }
+
+  /** The largest difference of two arguments in {@link #withoutIntegerShifts}. */
+  private static final int MAX_SHIFT = 32;
+
+  /**
+   * The expression without the functions <code>PolyGamma(m,x+d)</code>, if there is
+   * <code>PolyGamma(m,x)</code> for a positive integer <code>d</code>, too:
+   * <code>PolyGamma(0,x+1)-PolyGamma(0,x)</code> is <code>1/x</code>.
+   *
+   * @return {@link F#NIL} if there are no such functions or if none cancels
+   */
+  private static @AllowNIL IExpr withoutIntegerShifts(IExpr f, EvalEngine engine) {
+    final Set<IExpr> functions = new LinkedHashSet<IExpr>();
+    f.has(x -> {
+      if (x.isAST(S.PolyGamma, 3) && x.first().isInteger()) {
+        functions.add(x);
+      }
+      return false;
+    }, true);
+    final IExpr shifted = f.replaceAll(x -> {
+      if (!functions.contains(x)) {
+        return F.NIL;
+      }
+      IExpr base = F.NIL;
+      int shift = 0;
+      for (IExpr y : functions) {
+        final int d = y.first().equals(x.first())
+            ? engine.evaluate(F.Expand(F.Subtract(x.second(), y.second()))).toIntDefault()
+            : 0;
+        if (d > shift && d <= MAX_SHIFT) {
+          base = y;
+          shift = d;
+        }
+      }
+      if (base.isNIL()) {
+        return F.NIL;
+      }
+      final IInteger order = (IInteger) x.first();
+      final IASTAppendable sum = F.PlusAlloc(shift);
+      for (int i = 0; i < shift; i++) {
+        sum.append(
+            F.Power(F.Plus(base.second(), F.ZZ(i)), F.Subtract(F.CN1, order)));
+      }
+      return F.Plus(base, F.Times(F.Power(F.CN1, order), F.Factorial(order), sum));
+    });
+    if (shifted.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr result = engine.evaluate(F.Expand(shifted));
+    if (result.isFree(S.PolyGamma, true)) {
+      return engine.evaluate(F.Factor(result));
+    }
+    functions.removeIf(x -> !result.isFree(x, true));
+    return !functions.isEmpty()
+        ? result
+        : F.NIL;
   }
 
   /**

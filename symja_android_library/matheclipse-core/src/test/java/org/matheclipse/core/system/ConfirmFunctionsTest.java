@@ -50,6 +50,27 @@ public class ConfirmFunctionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testNamedMessageParameters() {
+    check("Success(\"Saved\", <|\"MessageTemplate\" -> \"Wrote `Lines` lines to `File`\", "
+        + "\"MessageParameters\" -> <|\"File\" -> \"a.txt\", \"Lines\" -> 12|>|>)[\"Message\"]", //
+        "Wrote 12 lines to a.txt");
+    check("Failure(\"Range\", <|\"MessageTemplate\" -> \"`Value` is not below `Limit`\", "
+        + "\"MessageParameters\" -> <|\"Value\" -> x^2, \"Limit\" -> 3/4|>|>)[\"Message\"]", //
+        "x^2 is not below 3/4");
+    // a name without a parameter leaves no text
+    check("Failure(\"Range\", <|\"MessageTemplate\" -> \"`Value`, `Other`.\", "
+        + "\"MessageParameters\" -> <|\"Value\" -> 5|>|>)[\"Message\"]", //
+        "5, .");
+    // numbers as keys, and a name with a list of parameters
+    check("Failure(\"Range\", <|\"MessageTemplate\" -> \"`2` and `1`\", "
+        + "\"MessageParameters\" -> <|1 -> a, 2 -> b|>|>)[\"Message\"]", //
+        "b and a");
+    check("Failure(\"Range\", <|\"MessageTemplate\" -> \"`` and `Value`\", "
+        + "\"MessageParameters\" -> {a, b}|>)[\"Message\"]", //
+        "a and ");
+  }
+
+  @Test
   public void testTags() {
     check("Enclose(Enclose(Confirm($Failed, \"i\", t1), \"Tag\"), \"Expression\", t1)", //
         "$Failed");

@@ -6,6 +6,7 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.util.AssumedBounds;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
@@ -1052,6 +1053,13 @@ public class AssumptionFunctions {
         positive || d.isNonNegativeResult() || keySum(d, false, assumptions, engine);
     boolean nonPositive =
         negative || d.isNonPositiveResult() || keySum(minusD, false, assumptions, engine);
+    if (!positive && !negative) {
+      final int sign = AssumedBounds.sign(d, assumptions, engine);
+      positive = sign == 2;
+      negative = sign == -2;
+      nonNegative |= sign > 0;
+      nonPositive |= sign < 0;
+    }
     if (head == S.Greater) {
       return positive ? S.True : nonPositive ? S.False : F.NIL;
     }

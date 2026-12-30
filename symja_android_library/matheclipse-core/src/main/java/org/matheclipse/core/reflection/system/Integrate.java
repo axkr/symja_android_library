@@ -5406,8 +5406,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       poleConditions.append(rootSumPoles);
     }
 
+    IExpr growth = S.True;
     if (upper.isInfinity()) {
-      final IExpr growth = LogarithmicSubstitution.growthCondition(integrand, x, engine);
+      growth = LogarithmicSubstitution.growthCondition(integrand, x, engine);
       if (growth.isFalse()) {
         return F.NIL;
       }
@@ -5450,6 +5451,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     // quiet: an Infinity-Infinity inside of the limit is no message of the integral
     IExpr upperLimit = limitTermwise(function, x, upper, upperDirection, engine)
         .orElseGet(() -> engine.evalQuiet(F.Limit(function, F.Rule(x, upper), upperDirection)));
+    if (!growth.isTrue() && !upperLimit.isFreeAST(S.Limit)) {
+      // Cosh(w*x)/E^(3*x) has a limit under the condition of the integral only
+      upperLimit = IAssumptions.withExtended(growth, engine,
+          () -> engine.evalQuiet(F.Limit(function, F.Rule(x, upper), upperDirection)));
+    }
     if (upperLimit.isIndeterminate()) {
       // The limit of the antiderivative was not found, which says nothing about the integral:
       // Log(x)/(x^2+a^2) converges on {x,0,Infinity}, and was said not to.

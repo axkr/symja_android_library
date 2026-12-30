@@ -497,6 +497,17 @@ public class SimplifyFunctions {
         Function<IExpr, Long> complexityFunction =
             SimplifyUtil.createComplexityFunction(complexityFunctionHead, engine);
 
+        if (arg1.isAST() && arg1.isRelationalBinary() && assumptionExpr.isPresent()
+            && assumptionExpr.isAST()) {
+          // Abs(x)<1 is False for x>1
+          final IAssumptions assumptions = Assumptions.getInstance(assumptionExpr);
+          final IExpr decided = assumptions == null ? F.NIL
+              : AssumptionFunctions.refineAssumptions(arg1, assumptions, engine);
+          if (decided.isTrue() || decided.isFalse()) {
+            engine.putCacheForKey(cacheKey, decided);
+            return decided;
+          }
+        }
         if (arg1.isAST()) {
           IExpr relational = simplifyRelational((IAST) arg1, ast, complexityFunction, engine);
           if (relational.isPresent()) {
