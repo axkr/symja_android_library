@@ -5389,16 +5389,26 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    * product, also with an integer exponent, go to <code>1</code> or <code>-1</code> if
    * <code>u</code> is infinite. The limit of the product is the limit of the other factors with
    * that sign: the exponentials of <code>Tanh(x)</code> would bring a quotient of growing functions
-   * into <code>(Sqrt(x^2+3*x)-x)*Tanh(x)</code>.
+   * into <code>(Sqrt(x^2+3*x)-x)*Tanh(x)</code>. A sum with such a term and a finite limit which
+   * isn't <code>0</code>, like <code>Tanh(x)+E^(-x)</code>, is taken as that limit as well.
    *
    * @return {@link F#NIL} if there is no such factor or the limit of the other factors isn't found
    */
   private static @AllowNIL IExpr saturatedFactorsLimit(IAST times, LimitData data,
       EvalEngine engine) {
     boolean negative = false;
+    IExpr constant = F.C1;
     IASTAppendable rest = F.TimesAlloc(times.argSize());
     for (IExpr factor : times) {
       IExpr base = factor.isPower() && factor.exponent().isInteger() ? factor.base() : factor;
+      if (base.isPlus() && ((IAST) base).exists(Limit::isSaturatedTerm)) {
+        IExpr limit = evalLimitQuiet(base, data);
+        if (limit.isNumericFunction(true) && limit.isRealResult()
+            && !engine.evaluate(F.PossibleZeroQ(limit)).isTrue()) {
+          constant = F.Times(constant, base == factor ? limit : F.Power(limit, factor.exponent()));
+          continue;
+        }
+      }
       if (base.isAST(S.Tanh, 2) || base.isAST(S.Coth, 2)) {
         IExpr argument = evalLimitQuiet(base.first(), data);
         if (argument.isInfinity()) {
@@ -5421,7 +5431,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         || !limit.isFree(data.variable())) {
       return F.NIL;
     }
-    return negative ? engine.evaluate(F.Negate(limit)) : limit;
+    return engine.evaluate(F.Times(negative ? F.CN1 : F.C1, constant, limit));
+  }
+
+  /** <code>Tanh(u)</code> or <code>Coth(u)</code>, also with a constant factor. */
+  private static boolean isSaturatedTerm(IExpr term) {
+    return term.isAST(S.Tanh, 2) || term.isAST(S.Coth, 2)
+        || term.isTimes() && ((IAST) term).exists(Limit::isSaturatedTerm);
   }
 
   /**

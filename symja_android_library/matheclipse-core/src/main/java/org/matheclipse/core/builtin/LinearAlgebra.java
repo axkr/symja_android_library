@@ -9325,7 +9325,9 @@ public final class LinearAlgebra {
         }
         IExpr u = arg1;
         IExpr v = arg2;
-        return v.times(dotProduct(head, u, v, engine).divide(dotProduct(head, v, v, engine)));
+        // evaluated as a product: 0 times a list is a list of zeros
+        return engine.evaluate(
+            F.Times(dotProduct(head, u, v, engine).divide(dotProduct(head, v, v, engine)), v));
       }
       if (dim1 > 0 && dim2 < 0) {
         int[] dims = arg2.isMatrix(false);

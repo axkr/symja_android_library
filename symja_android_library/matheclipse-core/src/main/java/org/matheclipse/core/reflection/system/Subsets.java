@@ -60,6 +60,9 @@ public class Subsets extends AbstractFunctionEvaluator {
       // Parse the third argument (subset index constraints) against the calculated bounds
       if (ast.isAST3()) {
         IExpr arg3 = ast.arg3();
+        if (arg3.isList() && !((IAST) arg3).forAll(IExpr::isInteger)) {
+          return Errors.printMessage(S.Subsets, "seq", F.List(F.C3, ast), engine);
+        }
         if (arg3.isList1()) {
           long s = arg3.first().toLongDefault();
           if (s < 0)
@@ -103,6 +106,19 @@ public class Subsets extends AbstractFunctionEvaluator {
 
       if (sliceStep == 0) {
         return Errors.printMessage(S.Subsets, "seq", F.List(F.C3, ast), engine);
+      }
+
+      // only the positions 1..total exist: Subsets({a}, {1}, 4) has the element {a} only
+      if (sliceStep > 0) {
+        if (start < 1) {
+          start += ((-start) / sliceStep + 1) * sliceStep;
+        }
+        end = Math.min(end, T_long);
+      } else {
+        if (start > T_long) {
+          start += ((start - T_long - 1) / -sliceStep + 1) * sliceStep;
+        }
+        end = Math.max(end, 1);
       }
 
       long expectedSize = 0;

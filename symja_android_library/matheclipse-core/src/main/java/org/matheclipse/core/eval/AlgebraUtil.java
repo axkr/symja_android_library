@@ -6193,7 +6193,7 @@ public class AlgebraUtil {
    *
    * @return <code>null</code> if the content is not found
    */
-  private static IExpr[] primitiveWithPositiveLead(IAST sum, EvalEngine engine) {
+  public static IExpr[] primitiveWithPositiveLead(IAST sum, EvalEngine engine) {
     IExpr list = engine.evalQuiet(F.unaryAST1(S.FactorTermsList, sum));
     if (!list.isList2() || !list.first().isRational() || list.first().isZero()) {
       return null;

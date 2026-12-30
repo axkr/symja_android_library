@@ -2460,7 +2460,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * <code>1.0*f</code> evaluates to <code>f</code> for a symbolic <code>f</code>, the summand
    * isn't evaluated with symbolic iterator variables first: it's evaluated term by term as it is
    * written, where <code>1.0*f</code> is a machine number. A number which is still exact, like
-   * <code>1.0*Sqrt(2)</code>, becomes a machine number at the end.
+   * <code>1.0*Sqrt(2)</code>, becomes a machine number at the end. A rational number stays exact:
+   * the terms of <code>Sum(Floor(2.3+k), {k,1,3})</code> are integers.
    *
    * @param ast <code>Sum(f, iter1, ...)</code> or <code>Product(f, iter1, ...)</code>
    * @param prototype the empty <code>Plus()</code> or <code>Times()</code>
@@ -2474,8 +2475,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr result = evaluateTerms(ast, prototype, engine);
       if (result.isPresent()) {
         result = engine.evaluate(result);
-        // an exact 0 stays exact: 0*1.5 is 0
-        if (!result.isZero() && result.isNumericFunction(true)
+        // a rational number stays exact: 0*1.5 is 0, and Floor(2.3) is 2
+        if (!result.isRational() && result.isNumericFunction(true)
             && result.isFree(x -> x.isInexactNumber(), false)) {
           return engine.evalN(result);
         }

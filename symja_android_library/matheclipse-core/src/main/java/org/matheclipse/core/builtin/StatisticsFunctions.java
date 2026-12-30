@@ -7154,7 +7154,7 @@ public class StatisticsFunctions {
           IAST list1 = (IAST) arg1;
           int[] matrixDimensions = list1.isMatrix();
           if (matrixDimensions != null) {
-            if (list1.isRealMatrix()) {
+            if (list1.isRealMatrix() && hasInexactColumns(list1, matrixDimensions[1])) {
               double[][] matrix = list1.toDoubleMatrix(true);
               if (matrix == null) {
                 return F.NIL;
@@ -7253,6 +7253,23 @@ public class StatisticsFunctions {
       }
 
       return F.NIL;
+    }
+
+    /**
+     * Whether every column has an inexact number. The variance of a column with exact numbers only
+     * is exact, whatever the other columns are.
+     */
+    private static boolean hasInexactColumns(IAST matrix, int columns) {
+      if (matrix instanceof ASTRealMatrix) {
+        return true;
+      }
+      for (int j = 1; j <= columns; j++) {
+        final int column = j;
+        if (!matrix.exists(row -> ((IAST) row).get(column).isInexactNumber())) {
+          return false;
+        }
+      }
+      return true;
     }
 
     /**

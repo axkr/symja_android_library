@@ -17,6 +17,7 @@ import static org.matheclipse.core.expression.S.Pi;
 import static org.matheclipse.core.expression.S.Power;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Optional;
@@ -4334,6 +4335,11 @@ public class Algebra {
           return F.List(rationalGCD,
               engine.evaluate(F.Expand(F.Times(rationalGCD.inverse(), expanded))));
         }
+        IRational content = rationalContent((IAST) expanded);
+        if (content != null && !content.isOne()) {
+          return F.List(content,
+              engine.evaluate(F.Expand(F.Times(content.inverse(), expanded))));
+        }
       }
       if (variableList.isNIL()) {
         eVar = new VariablesSet(arg1);
@@ -4344,7 +4350,7 @@ public class Algebra {
               return F.List(arg1.first(), arg1.rest()).eval(engine);
             }
           }
-          return F.List(F.C1, arg1);
+          return F.List(F.C1, expanded);
         }
         variableList = eVar.getVarList();
       }
@@ -4359,6 +4365,28 @@ public class Algebra {
         return pair;
       }
       return F.List(F.C1, arg1);
+    }
+
+    /**
+     * The greatest common divisor of the numerators of the coefficients over the least common
+     * multiple of their denominators. A term without a number has the coefficient <code>1</code>:
+     * the content of <code>x+2/3*y</code> is <code>1/3</code>.
+     *
+     * @return <code>null</code> if a coefficient isn't rational
+     */
+    private static IRational rationalContent(IAST sum) {
+      IInteger numerator = F.C0;
+      IInteger denominator = F.C1;
+      for (IExpr term : sum) {
+        IExpr coefficient = term.isTimes() ? term.first() : term;
+        if (coefficient.isNumber() && !coefficient.isRational()) {
+          return null;
+        }
+        IRational value = coefficient.isRational() ? (IRational) coefficient : F.C1;
+        numerator = numerator.gcd(value.numerator());
+        denominator = denominator.lcm(value.denominator());
+      }
+      return numerator.isZero() ? null : F.QQ(numerator, denominator);
     }
 
     /**
@@ -7756,9 +7784,51 @@ public class Algebra {
         return quotientRemainder(JASModular.of((IInteger) option, variable.makeList()), arg1, arg2,
             remainderOnly);
       } catch (JASConversionException e) {
-        // LOGGER.debug("PolynomialQuotientRemainder.quotientRemainderModInteger() failed", e);
+        // the coefficients may have other variables
+        return quotientRemainderModPrimeWithParameters(arg1, arg2, variable, (IInteger) option);
+      }
+    }
+
+    /**
+     * The quotient and the remainder over the field <code>GF(p)(parameters)</code> of the rational
+     * functions in the other symbols: <code>x^2+u</code> divided by <code>x-1</code> modulo
+     * <code>7</code> is <code>1+x</code> with the remainder <code>1+u</code>.
+     *
+     * @return {@link Optional#empty()} if there are no other symbols or the arguments are no
+     *         polynomials in <code>variable</code>
+     */
+    private static Optional<IExpr[]> quotientRemainderModPrimeWithParameters(IExpr arg1,
+        IExpr arg2, IExpr variable, IInteger prime) {
+      final EvalEngine engine = EvalEngine.get();
+      final IAST variables = F.list(variable);
+      final IExpr dividend = F.evalExpandAll(arg1, engine);
+      final IExpr divisor = F.evalExpandAll(arg2, engine);
+      final IAST parameters = JASQuotient.parametersOf(F.list(dividend, divisor), variables);
+      if (parameters.isEmpty() || !dividend.isPolynomial(variables)
+          || !divisor.isPolynomial(variables)) {
+        return Optional.empty();
+      }
+      try {
+        return quotientRemainder(JASQuotient.modular(variables, parameters, null, prime.abs()),
+            new ExprPolynomialRing(variables), dividend, divisor);
+      } catch (LimitException le) {
+        throw le;
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
       }
       return Optional.empty();
+    }
+
+    private static <C extends GcdRingElem<C>> Optional<IExpr[]> quotientRemainder(
+        JASQuotient<C> jas, ExprPolynomialRing ring, IExpr dividend, IExpr divisor) {
+      final GenPolynomial<Quotient<C>> p = jas.expr2JAS(ring.create(dividend));
+      final GenPolynomial<Quotient<C>> q = jas.expr2JAS(ring.create(divisor));
+      if (p == null || q == null || q.isZERO()) {
+        return Optional.empty();
+      }
+      final GenPolynomial<Quotient<C>>[] divRem = p.quotientRemainder(q);
+      return Optional
+          .of(new IExpr[] {jas.quotientPoly2Expr(divRem[0]), jas.quotientPoly2Expr(divRem[1])});
     }
 
     private static <C extends GcdRingElem<C> & Modular> Optional<IExpr[]> quotientRemainder(
@@ -8207,14 +8277,20 @@ public class Algebra {
           }
         }
         if (arg1.isPlus()) {
-          if (!arg1.isFree(x -> isPositiveRadical(x), false) && arg1.isNumericFunction()) {
-            // multiples of one radical: Sqrt(2/3)+Sqrt(3/2) is 5/Sqrt(6)
-            IExpr multiple = Factor.factorRadicalGenerators(arg1, false, true, engine);
-            if (multiple.isPresent()) {
-              arg1 = multiple;
-              if (!arg1.isAST()) {
-                return arg1;
-              }
+          IExpr multiple = multipleOfRadical((IAST) arg1, engine);
+          if (multiple.isPresent()) {
+            arg1 = multiple;
+            if (!arg1.isAST()) {
+              return arg1;
+            }
+          }
+        }
+        if (arg1.isPlus()) {
+          IExpr quotients = sameNumericDenominators((IAST) arg1, engine);
+          if (quotients.isPresent()) {
+            arg1 = quotients;
+            if (!arg1.isAST()) {
+              return arg1;
             }
           }
         }
@@ -8272,6 +8348,79 @@ public class Algebra {
         return together;
       }
       return arg1;
+    }
+
+    /**
+     * The sum of multiples of one radical: <code>Sqrt(2/3)+Sqrt(3/2)</code> is
+     * <code>5/Sqrt(6)</code>.
+     *
+     * @return {@link F#NIL} if <code>sum</code> isn't a number or has several radicals
+     */
+    public static @AllowNIL IExpr multipleOfRadical(IAST sum, EvalEngine engine) {
+      return !sum.isFree(x -> isPositiveRadical(x), false) && sum.isNumericFunction()
+          ? Factor.factorRadicalGenerators(sum, false, true, engine)
+          : F.NIL;
+    }
+
+    /** Whether every term is a rational multiple of radicals of positive rational numbers. */
+    public static boolean isSumOfRadicals(IAST sum) {
+      return sum.forAll(term -> isPositiveRadical(term) || term.isTimes()
+          && ((IAST) term).forAll(x -> x.isRational() || isPositiveRadical(x)));
+    }
+
+    /** <code>1/(a+b)^n</code> for a positive integer <code>n</code>. */
+    private static boolean isReciprocalOfSum(IExpr factor) {
+      return factor.isPower() && factor.base().isPlus() && factor.exponent().isInteger()
+          && factor.exponent().isNegative();
+    }
+
+    /**
+     * Add the quotients of a number whose denominators are rational multiples of the same sum:
+     * <code>1/(1/2+Sqrt(2))+1/(1+2*Sqrt(2))</code> is <code>3/(1+2*Sqrt(2))</code>. The common
+     * denominator doesn't see it, because the radicals are coefficients and no variables.
+     *
+     * @return {@link F#NIL} if <code>sum</code> isn't an exact number, has {@link S#Root} objects,
+     *         whose products make the numerators large, or no two terms share a denominator
+     */
+    public static @AllowNIL IExpr sameNumericDenominators(IAST sum, EvalEngine engine) {
+      if (sum.count(x -> isReciprocalOfSum(x)
+          || x.isTimes() && ((IAST) x).exists(Together::isReciprocalOfSum)) < 2
+          || !sum.isNumericFunction(true)
+          || !sum.isFree(x -> x.isInexactNumber() || x.isAST(S.Root), false)) {
+        return F.NIL;
+      }
+      final Map<IExpr, IASTAppendable> numerators = new LinkedHashMap<IExpr, IASTAppendable>();
+      final IASTAppendable others = F.PlusAlloc(sum.argSize());
+      int quotients = 0;
+      for (IExpr term : sum) {
+        final IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+        final int i = factors.indexOf(Together::isReciprocalOfSum);
+        final IExpr[] parts = i > 0
+            ? AlgebraUtil.primitiveWithPositiveLead((IAST) factors.get(i).base(), engine)
+            : null;
+        if (parts == null) {
+          others.append(term);
+          continue;
+        }
+        final IExpr exponent = factors.get(i).exponent();
+        numerators.computeIfAbsent(F.Power(parts[1], exponent), d -> F.PlusAlloc(4)).append(
+            F.Times(F.Power(parts[0], exponent), factors.removeAtCopy(i).oneIdentity1()));
+        quotients++;
+      }
+      if (numerators.size() == quotients) {
+        return F.NIL;
+      }
+      for (Map.Entry<IExpr, IASTAppendable> entry : numerators.entrySet()) {
+        final IExpr denominator = entry.getKey();
+        final IExpr numerator = engine.evaluate(F.Expand(entry.getValue()));
+        final IExpr[] parts = numerator.isPlus()
+            ? AlgebraUtil.primitiveWithPositiveLead((IAST) numerator, engine)
+            : null;
+        others.append(parts != null && parts[1].equals(denominator.base())
+            ? F.Times(parts[0], F.Power(parts[1], F.Plus(F.C1, denominator.exponent())))
+            : F.Times(numerator, denominator));
+      }
+      return engine.evaluate(others);
     }
 
     /**
