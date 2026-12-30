@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import org.hipparchus.linear.FieldMatrix;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.expression.AbstractFractionSym;
@@ -81,6 +82,7 @@ import org.matheclipse.core.reduce.IntegerReduceEngine;
 import org.matheclipse.core.reduce.IntegerSolveResult;
 import org.matheclipse.core.reduce.IntegerSystem;
 import org.matheclipse.core.reduce.LinearFactors;
+import org.matheclipse.core.reduce.LambertEquation;
 import org.matheclipse.core.reduce.LogarithmicEquation;
 import org.matheclipse.core.reduce.QuadraticDiophantine;
 import org.matheclipse.core.sympy.core.traversal.Traversal;
@@ -9123,6 +9125,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         return factors;
       }
     }
+    if (complexOrReal && variable.isVariable()
+        && isAllRootsWanted(SolveOptions.of(SolveOptions.SOLVE_KEYS, options))) {
+      final IExpr real = realLambertSolutions(ast.arg1(), variable,
+          argSize == 3 && ast.arg3() == S.Reals,
+          () -> withSignedRoots(evaluateSolve(ast, argSize, options, engine, originalAST), engine),
+          engine);
+      if (real.isPresent()) {
+        return real;
+      }
+    }
     final IExpr solutions = withSignedRoots(DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
         () -> evaluateSolve(ast, argSize, options, engine, originalAST)), engine);
     if (complexOrReal && everyRoot && variable.isVariable()
@@ -9134,6 +9146,67 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
     }
     return solutions;
+  }
+
+  /**
+   * The real solutions of an equation with a power of the variable and an exponential or a logarithm
+   * of it, if the rules for inverse functions see only some of them:
+   * <code>E^(-x^2)==x^2</code> has two real solutions, <code>(3-x)*E^x==3</code> has
+   * <code>0</code> and <code>3+ProductLog(-3/E^3)</code>. Inequalities of the variable select among
+   * them.
+   *
+   * @param real the domain is <code>Reals</code>
+   * @param evaluation the solutions from the general methods
+   * @return the solutions of the general methods for the domain <code>Reals</code>, or
+   *         {@link F#NIL} for other domains, if the general methods have as many solutions;
+   *         {@link F#NIL} if the system isn't of this form
+   */
+  static @AllowNIL IExpr realLambertSolutions(IExpr system, IExpr variable, boolean real,
+      Supplier<IExpr> evaluation, EvalEngine engine) {
+    final IAST relations =
+        system.isAnd() || system.isList() ? (IAST) system : F.List(system);
+    if (relations.count(x -> x.isAST(S.Equal, 3)) != 1
+        || !relations.forAll(x -> x.isAST(S.Equal, 3) || SolveConditions.isOrdering(x))
+        || !system.isFree(x -> x.isInexactNumber(), true)
+        || system.isFree(x -> x.isLog() || x.isPower() && !x.exponent().isFree(variable), false)) {
+      return F.NIL;
+    }
+    final IAST equation = (IAST) relations.select(x -> x.isAST(S.Equal, 3)).first();
+    final IAST roots = LambertEquation
+        .realRoots(F.Subtract(equation.arg1(), equation.arg2()), variable, engine);
+    if (roots.isNIL()) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.ListAlloc(roots.argSize());
+    for (IExpr root : roots) {
+      boolean valid = true;
+      for (IExpr relation : relations) {
+        if (relation != equation) {
+          final IExpr value = engine.evalQuiet(F.subst(relation, variable, root));
+          if (!value.isTrue() && !value.isFalse()) {
+            return F.NIL;
+          }
+          valid &= value.isTrue();
+        }
+      }
+      if (valid) {
+        result.append(F.list(F.Rule(variable, root)));
+      }
+    }
+    if (result.isEmpty()) {
+      return real || relations.argSize() > 1 ? result : F.NIL;
+    }
+    final IExpr solutions = engine.withQuietMode(evaluation);
+    if (solutions.isListOfLists() && (((IAST) solutions).argSize() >= result.argSize()
+        || !solutions.isFree(S.ConditionalExpression, true))) {
+      // real solutions need no message about lost ones
+      return real ? solutions : F.NIL;
+    }
+    if (!real && relations.argSize() == 1) {
+      // there may be complex solutions, too
+      Errors.printMessage(S.InverseFunction, "ifun", F.CEmptyList, engine);
+    }
+    return result;
   }
 
   /**
@@ -9352,13 +9425,15 @@ public class Solve extends AbstractFunctionOptionEvaluator {
 
   /**
    * Whether the exponential form of an equation with circular functions of a real variable has lost
-   * its real solutions: there are none, or they are written as <code>-I*Log(...)</code>.
+   * its real solutions: there are none, or they are written as <code>-I*Log(...)</code> or with the
+   * machine numbers of the roots of a polynomial.
    */
   private static boolean isDoubtfulTrigonometricResult(IExpr solutions, IExpr system,
       IExpr variable) {
     return solutions.isList()
-        && (solutions.isEmpty() || !solutions.isFree(x -> x.isLog(), false)
-            && !solutions.isFree(x -> x.isComplex() || x.isImaginaryUnit(), false))
+        && (solutions.isEmpty() || !solutions.isFree(IExpr::isInexactNumber, true)
+            || !solutions.isFree(x -> x.isLog(), false)
+                && !solutions.isFree(x -> x.isComplex() || x.isImaginaryUnit(), false))
         && system.isFree(IExpr::isInexactNumber, true)
         && !system.isFree(x -> x.isAST1() && !x.isFree(variable) && x.isTrigFunction(), false)
         && new VariablesSet(system).getVarList().equals(F.list(variable));
@@ -9610,9 +9685,13 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    * these are the roots of the factors together.
    */
   static boolean isEveryRootWanted(SolveOptions options) {
+    return isAllRootsWanted(options) && !options.method().isString(DISTINCT_ROOTS);
+  }
+
+  /** Whether the options ask for all roots over the complex numbers, repeated or not. */
+  static boolean isAllRootsWanted(SolveOptions options) {
     final IExpr maxRoots = options.maxRoots();
-    return (maxRoots.isAutomatic() || maxRoots.isInfinity()) && options.modulus().isZero()
-        && !options.method().isString(DISTINCT_ROOTS);
+    return (maxRoots.isAutomatic() || maxRoots.isInfinity()) && options.modulus().isZero();
   }
 
   private static IExpr evaluateSolve(IAST ast, final int argSize, final IExpr[] options,

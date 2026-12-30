@@ -2,6 +2,7 @@ package org.matheclipse.core.reduce;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.hipparchus.util.ArithmeticUtils;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -24,6 +25,8 @@ import org.matheclipse.core.interfaces.ISymbol;
  * <li><code>a*x^k*b^(p*x+q)+c*x^m == 0</code>, like <code>x^2*E^x == 2</code>
  * <li><code>a*x^k*Log(r*x)+c*x^m+d*x^k == 0</code> with <code>r&gt;0</code>, like
  * <code>Log(x)/x == 1/5</code>
+ * <li><code>x^k*(c*x+d)*b^(p*x+q)+a*x^k == 0</code>, like <code>(3-x)*E^x == 3</code>
+ * <li>an equation of one of these forms in <code>x^m</code>, like <code>E^(-x^2) == x^2</code>
  * </ul>
  *
  * The parameters are real numbers.
@@ -65,8 +68,125 @@ public final class LambertEquation {
         return logarithms.isPresent() ? logarithms.map(t -> engine.evaluate(F.Exp(t)), 1) : F.NIL;
       }
     }
+    final int m = commonExponent(f, x);
+    if (m > 1) {
+      final ISymbol u = F.Dummy("u");
+      final IAST powers = realRoots(inPowerOf(f, x, m, u), u, engine);
+      return powers.isPresent() ? realRadicals(powers, m, engine) : F.NIL;
+    }
+    final IAST roots = rootsOfSum(f, x, engine);
+    if (roots.isPresent()) {
+      return roots;
+    }
+    final IExpr quotient = engine.evaluate(F.Together(f));
+    final IExpr denominator = engine.evaluate(F.Denominator(quotient));
+    if (denominator.isFree(x, true)) {
+      return F.NIL;
+    }
+    // a root of the numerator where f has no value is no root of f: x/(E^x-1)
+    final IAST numeratorRoots = rootsOfSum(engine.evaluate(F.Numerator(quotient)), x, engine);
+    return numeratorRoots.isNIL() ? F.NIL
+        : numeratorRoots.select(root -> !engine.evalQuiet(F.subst(denominator, x, root)).isPossibleZero(false)
+            && engine.evalQuiet(F.N(F.subst(f, x, root))).isNumber());
+  }
+
+  /**
+   * The greatest common divisor <code>m</code> of the exponents, if <code>x</code> occurs in
+   * <code>f</code> only in integer powers of itself, else <code>1</code>.
+   */
+  private static int commonExponent(IExpr f, IExpr x) {
+    if (f.equals(x)) {
+      return 1;
+    }
+    if (f.isPower() && f.base().equals(x)) {
+      final int exponent = f.exponent().toIntDefault();
+      return F.isPresent(exponent) ? Math.abs(exponent) : 1;
+    }
+    int gcd = 0;
+    if (f.isAST()) {
+      for (IExpr argument : (IAST) f) {
+        gcd = ArithmeticUtils.gcd(gcd, commonExponent(argument, x));
+        if (gcd == 1) {
+          return 1;
+        }
+      }
+    }
+    return gcd;
+  }
+
+  /** <code>f</code> with <code>u</code> in place of <code>x^m</code>. */
+  private static IExpr inPowerOf(IExpr f, IExpr x, int m, IExpr u) {
+    return F.subst(f, t -> t.isPower() && t.base().equals(x)
+        ? F.Power(u, F.ZZ(t.exponent().toIntDefault() / m))
+        : F.NIL);
+  }
+
+  /** The real numbers whose <code>m</code>-th power is one of the values, in ascending order. */
+  private static @AllowNIL IAST realRadicals(IAST values, int m, EvalEngine engine) {
+    final IASTAppendable negative = F.ListAlloc(values.argSize());
+    final IASTAppendable result = F.ListAlloc(2 * values.argSize());
+    final IExpr exponent = F.QQ(1, m);
+    for (IExpr value : values) {
+      final double number = engine.evalQuiet(F.N(value)).evalfNaN();
+      if (value.isZero()) {
+        result.append(F.C0);
+      } else if (number > 0.0) {
+        final IExpr root = engine.evaluate(F.Power(value, exponent));
+        result.append(root);
+        if (m % 2 == 0) {
+          negative.append(engine.evaluate(F.Negate(root)));
+        }
+      } else if (!(number < 0.0)) {
+        return F.NIL;
+      } else if (m % 2 != 0) {
+        result.append(engine.evaluate(F.Negate(F.Power(F.Negate(value), exponent))));
+      }
+    }
+    final IASTAppendable sorted = F.ListAlloc(negative.argSize() + result.argSize());
+    for (int i = negative.argSize(); i > 0; i--) {
+      sorted.append(negative.get(i));
+    }
+    sorted.appendArgs(result);
+    return sorted;
+  }
+
+  /**
+   * <code>sum</code> divided by the exponential <code>E^(p*x)</code> if several terms contain it:
+   * <code>3*E^x-x*E^x-3</code> is <code>3-x-3*E^(-x)</code>.
+   */
+  private static IExpr withSingleExponential(IExpr sum, IExpr x, EvalEngine engine) {
+    if (!sum.isPlus()) {
+      return sum;
+    }
+    IExpr logarithmicSlope = F.NIL;
+    int count = 0;
+    for (IExpr term : (IAST) sum) {
+      for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+        if (factor.isPower() && factor.base().isFree(x, true)
+            && !factor.exponent().isFree(x, true)) {
+          final IExpr slope = engine.evaluate(
+              F.Times(F.D(factor.exponent(), x), F.Log(factor.base())));
+          if (!slope.isFree(x, true)
+              || logarithmicSlope.isPresent() && !logarithmicSlope.equals(slope)) {
+            return sum;
+          }
+          logarithmicSlope = slope;
+          count++;
+        }
+      }
+    }
+    if (count < 2) {
+      return sum;
+    }
+    final IExpr factor = F.Exp(F.Times(F.CN1, logarithmicSlope, x));
+    return engine.evaluate(F.Expand(((IAST) sum).map(t -> F.Times(t, factor), 1)));
+  }
+
+  /** The real roots of a sum of one of the forms with powers of <code>x</code>. */
+  private static @AllowNIL IAST rootsOfSum(IExpr f, IExpr x, EvalEngine engine) {
     final LambertEquation equation = new LambertEquation(x, engine);
-    final IExpr expanded = engine.evaluate(F.Expand(f));
+    final IExpr expanded =
+        withSingleExponential(engine.evaluate(F.Expand(f)), x, engine);
     if (!expanded.isPlus()) {
       return F.NIL;
     }
@@ -80,7 +200,8 @@ public final class LambertEquation {
         || equation.c.isZero()) {
       return F.NIL;
     }
-    if (equation.r.isNIL() && !power.isZero() && !equation.d.isZero()) {
+    if (equation.r.isNIL() && !power.isZero() && !equation.d.isZero()
+        && !equation.n.isOne()) {
       return F.NIL;
     }
     final List<IExpr> roots = equation.roots();
@@ -89,7 +210,7 @@ public final class LambertEquation {
     }
     if (equation.r.isNIL() && power.isPositiveResult()
         && F.Plus(equation.n, power).eval(engine).isPositiveResult()) {
-      // both terms have a power of x as factor
+      // every term has a power of x as factor
       roots.add(F.C0);
     }
     final List<IExpr> sorted = new ArrayList<IExpr>();
@@ -112,6 +233,9 @@ public final class LambertEquation {
       int i = 0;
       while (i < sorted.size() && engine.evalQuiet(F.N(sorted.get(i))).evalfNaN() < value) {
         i++;
+      }
+      if (i < sorted.size() && sorted.get(i).equals(root)) {
+        continue;
       }
       sorted.add(i, root);
     }

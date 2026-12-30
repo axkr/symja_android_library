@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.function.Supplier;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -83,9 +84,19 @@ public class SolveValues extends AbstractFunctionOptionEvaluator {
         return Solve.solutionValues(factors, variables);
       }
     }
-    final IExpr solutions = DataPrecision.solve(ast.arg1(), variables, engine,
-        () -> Solve.withRootMultiplicities(call,
-            new SolveData(solveOptions).of(call, isNumericArgument, engine), solveOptions, engine));
+    final Supplier<IExpr> evaluation = () -> Solve.withRootMultiplicities(call,
+        new SolveData(solveOptions).of(call, isNumericArgument, engine), solveOptions, engine);
+    final IExpr variable = variables.isList1() ? variables.first() : variables;
+    final boolean reals = argSize == 3 && ast.arg3() == S.Reals;
+    if (variable.isVariable() && Solve.isAllRootsWanted(solveOptions)
+        && (argSize == 2 || reals || argSize == 3 && ast.arg3() == S.Complexes)) {
+      final IExpr real =
+          Solve.realLambertSolutions(ast.arg1(), variable, reals, evaluation, engine);
+      if (real.isPresent()) {
+        return Solve.solutionValues(real, variables);
+      }
+    }
+    final IExpr solutions = DataPrecision.solve(ast.arg1(), variables, engine, evaluation);
     return Solve.solutionValues(solutions, variables);
   }
 

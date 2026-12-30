@@ -30,9 +30,13 @@ public class ExponentialSolveDomainTest extends ExprEvaluatorTestCase {
         "{}");
     check("Solve(9^x - 12*3^x + 27 == 0, x, Integers)", //
         "{{x->1},{x->2}}");
-    // the real solutions -2*ProductLog(...)/Log(3) aren't proven, the integer 3 isn't missed
+    // all real solutions are known, the integers are selected from them
     check("Solve(3^x == x^3, x, Integers)", //
-        "Solve(3^x==x^3,x,Integers)");
+        "{{x->3}}");
+    check("Solve(2^x == x^4, x, Integers)", //
+        "{{x->16}}");
+    check("Solve(x*3^x == 18, x, Integers)", //
+        "{{x->2}}");
   }
 
   @Test

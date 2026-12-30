@@ -226,10 +226,16 @@ public class AnalyticZerosTest extends ExprEvaluatorTestCase {
   /** The messages of the first attempt are shown if its solutions are the result. */
   @Test
   public void testMessagesOfARealEquation() {
-    check("Check(Solve(t*E^t==3&&0<t<4,t,Reals),noted)", //
+    check("Check(Solve(Log(t)^2==3&&0<t<9,t,Reals),noted)", //
         "noted");
-    check("Quiet(Solve(t*E^t==3&&0<t<4,t,Reals))", //
+    check("Quiet(Solve(Log(t)^2==3&&0<t<9,t,Reals))", //
+        "{{t->E^(-Sqrt(3))},{t->E^Sqrt(3)}}");
+    // no real solution can be lost
+    check("Check(Solve(t*E^t==3&&0<t<4,t,Reals),noted)", //
         "{{t->ProductLog(3)}}");
+    // there are complex solutions
+    check("Check(Solve(t*E^t==3&&0<t<4,t),noted)", //
+        "noted");
     // the attempt fails, but all zeros are found
     check("Check(Length(Solve(Sin(t)==t/3&&-3<t<3,t,Reals)),noted)", //
         "3");

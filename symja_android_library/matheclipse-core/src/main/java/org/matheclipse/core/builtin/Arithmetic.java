@@ -4347,9 +4347,6 @@ public final class Arithmetic {
               // the exact 1, not the series 1+O(x)^n; a machine 0.0 isn't an exact exponent
               return F.C1;
             }
-            if (F.isPresent(exp)) {
-              return ((ASTSeriesData) base).powerSeries(exp);
-            }
             if (exponent.isRational()) {
               IExpr power = ((ASTSeriesData) base).powerSeries((IRational) exponent, engine);
               return power instanceof ASTSeriesData ? power : F.NIL;

@@ -115,7 +115,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
               engine.evaluate(F.Negate(stop)), engine);
           if (closed.isPresent()) {
             IExpr count = engine.evaluate(F.Negate(stop));
-            IExpr candidate = cancelBoundBinomials(engine.evaluate(F.Times(firstTerm, closed)),
+            IExpr candidate = cancelBoundBinomials(
+                reflectedPochhammers(engine.evaluate(F.Times(firstTerm, closed)), count, engine),
                 count, engine);
             candidate = refineForIntegers(candidate, to, engine);
             if (candidate.isFreeAST(S.Sum)
@@ -138,6 +139,43 @@ public class Sum extends ListFunctions.Table implements SumRules {
       } catch (RuntimeException rex) {
         return F.NIL;
       }
+    }
+
+    /**
+     * <code>result</code> with each <code>Pochhammer(c-count, count)</code> written as
+     * <code>(-1)^count*Pochhammer(1-c, count)</code> for a <code>c</code> without
+     * <code>count</code>, and <code>Pochhammer(1/2, count)</code> by
+     * <code>Binomial(2*count, count)</code>. The first form has a parameter which depends on the
+     * bound, and hides that <code>Binomial(2*n,n)*n!/Pochhammer(1/2,n)</code> is <code>4^n</code>.
+     */
+    private static IExpr reflectedPochhammers(IExpr result, IExpr count, EvalEngine engine) {
+      final IExpr reflected = result.replaceAll(x -> {
+        if (x.isAST(S.Pochhammer, 3) && x.second().equals(count)
+            && !x.first().isFree(count, true)) {
+          final IExpr c = engine.evaluate(F.Expand(F.Plus(x.first(), count)));
+          if (c.isFree(count, true)) {
+            return F.Times(F.Power(F.CN1, count), F.Pochhammer(F.Subtract(F.C1, c), count));
+          }
+        }
+        return F.NIL;
+      });
+      if (reflected.isNIL()) {
+        return result;
+      }
+      final IExpr factorials = F.subst(engine.evaluate(reflected), x -> {
+        if (x.isAST(S.Pochhammer, 3) && x.second().equals(count)) {
+          if (x.first().isOne()) {
+            return F.Factorial(count);
+          }
+          if (x.first().equals(F.C1D2)) {
+            return F.Times(F.Binomial(F.Times(F.C2, count), count), F.Factorial(count),
+                F.Power(F.C4, F.Negate(count)));
+          }
+        }
+        return F.NIL;
+      });
+      final IExpr simplified = engine.evaluate(factorials);
+      return simplified.leafCount() < result.leafCount() ? simplified : result;
     }
 
     /**
@@ -314,6 +352,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
         IExpr firstTerm = engine.evaluate(F.xreplace(term, var, from));
         // the first term 0 with a pole of the series isn't the result
         IExpr result = engine.evalQuiet(F.Times(firstTerm, hyper));
+        if (!result.isFree(
+            x -> x.isAST(S.Gamma, 3) && x.first().isZero() && x.second().isNegativeResult(),
+            false)) {
+          // the real value: -I*Pi-Gamma(0,-2) is ExpIntegralEi(2)
+          result = engine.evalQuiet(F.FunctionExpand(result));
+        }
         if (!isClosedForm(result)) {
           // a lower limit past 0 adds parameters: y^k/k!^2 from 2 is 1F2(1; 3, 3; y)
           return fromZero(term, var, from, engine);
@@ -4448,6 +4492,35 @@ public class Sum extends ListFunctions.Table implements SumRules {
   }
 
   /**
+   * The series of a product with a power <code>b^(e0+e1*k)</code> whose exponent has a symbolic
+   * constant part <code>e0</code>, as <code>b^e0</code> times the series with
+   * <code>b^(e1*k)</code>: <code>(-1)^(i+j)/j^2</code> for the index <code>j</code>.
+   *
+   * @return {@link F#NIL} if there is no such power or the series isn't found
+   */
+  private static @AllowNIL IExpr withoutConstantPower(IExpr term, ISymbol k, IExpr from,
+      EvalEngine engine) {
+    final IASTAppendable constant = F.TimesAlloc(2);
+    final IASTAppendable rest = F.TimesAlloc(4);
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+      if (factor.isPower() && factor.base().isFree(k, true) && factor.exponent().isPlus()) {
+        final IExpr[] linear = factor.exponent().linear(k);
+        if (linear != null && !linear[1].isZero() && !linear[0].isNumber()) {
+          constant.append(F.Power(factor.base(), linear[0]));
+          rest.append(F.Power(factor.base(), F.Times(linear[1], k)));
+          continue;
+        }
+      }
+      rest.append(factor);
+    }
+    if (constant.isEmpty()) {
+      return F.NIL;
+    }
+    final IExpr sum = engine.evaluateNIL(F.Sum(rest.oneIdentity1(), F.list(k, from, F.CInfinity)));
+    return sum.isPresent() && sum.isFreeAST(S.Sum) ? F.Times(constant, sum) : F.NIL;
+  }
+
+  /**
    * The summand with every factor <code>b^(e0 + e1*k)</code>, whose base is free of the index
    * <code>k</code> and whose exponent is linear in <code>k</code> but not <code>k</code> itself,
    * written as <code>b^e0*(b^e1)^k</code>. For an integer <code>k</code> both are the same.
@@ -5192,6 +5265,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
         if (sum.isPresent() && sum.isFreeAST(S.Sum)) {
           return sum;
         }
+      }
+    }
+    if (to.isInfinity()) {
+      final IExpr sum = withoutConstantPower(expr, var, from, engine);
+      if (sum.isPresent()) {
+        return sum;
       }
     }
     if (to.isInfinity() && from.isInteger() && !from.isNegative() && !engine.isNumericMode()) {
@@ -7487,6 +7566,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
    */
   private static Integer shiftSlope(IExpr arg, ISymbol var) {
     IExpr[] lin = arg.linear(var);
+    if (lin == null && arg.isTimes()) {
+      // 2*(n-k)
+      lin = F.evalExpand(arg).linear(var);
+    }
     if (lin == null) {
       return null;
     }

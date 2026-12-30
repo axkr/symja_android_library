@@ -27,7 +27,10 @@ import org.matheclipse.core.interfaces.ISymbol;
  * <li><code>w^k/(q*k+j)</code>, where <code>w</code> is the q-th power of a rational number:
  * logarithms and arcustangents
  * <li><code>p(k)*w^k/Binomial(2*k, k)</code> with a polynomial <code>p</code>
- * <li><code>HarmonicNumber(k, s)/k^s</code> and <code>HarmonicNumber(k)/(k*(k+m))</code>
+ * <li><code>HarmonicNumber(k, s)/k^s</code>, <code>HarmonicNumber(k)/(k*(k+m))</code> and the
+ * other linear sums of {@link SumEuler}
+ * <li><code>k^s/(E^(2*Pi*k)-1)</code> with an odd <code>s</code>: Eisenstein series at the
+ * lemniscatic point
  * </ul>
  */
 final class SumStructured {
@@ -96,6 +99,11 @@ final class SumStructured {
           // an identity for all exponents: the terms for 3/2 converge too slowly for a comparison
           return engine.evaluate(result);
         }
+        result = SumEuler.sum(term, k, start, engine);
+        if (result.isPresent()) {
+          return result;
+        }
+        result = series.lemniscaticSeries(start);
       }
     }
     if (result.isNIL()) {
@@ -579,6 +587,75 @@ final class SumStructured {
       }
     }
     return F.NIL;
+  }
+
+  /** The largest exponent <code>s</code> in {@link #lemniscaticSeries(int)}. */
+  private static final int MAX_EISENSTEIN_EXPONENT = 99;
+
+  /**
+   * <code>Sum(c*k^s/(E^(2*Pi*k)-1))</code> for an odd <code>s</code>. The series is
+   * <code>(1-e)*BernoulliB(s+1)/(2*(s+1))</code> with the normalized Eisenstein series <code>e</code>
+   * of the weight <code>s+1</code> at <code>I</code>, which is <code>3/Pi</code> for the weight
+   * <code>2</code>, <code>0</code> if <code>4</code> doesn't divide the weight, and a rational
+   * multiple of a power of <code>3*Gamma(1/4)^8/(2*Pi)^6</code> otherwise.
+   */
+  private @AllowNIL IExpr lemniscaticSeries(int start) {
+    int s = 0;
+    boolean found = false;
+    final IASTAppendable constant = F.TimesAlloc(3);
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+      if (factor.isFree(k, true)) {
+        constant.append(factor);
+      } else if (factor.equals(k)) {
+        s = 1;
+      } else if (factor.isPower() && factor.base().equals(k)) {
+        s = factor.exponent().toIntDefault();
+      } else if (!found && factor.isPower() && factor.exponent().isMinusOne()
+          && engine.evaluate(F.Plus(factor.base(), F.C1, F.Negate(F.Exp(F.Times(F.C2, S.Pi, k)))))
+              .isZero()) {
+        found = true;
+      } else {
+        return F.NIL;
+      }
+    }
+    if (!found || start < 1 || s < 1 || s % 2 == 0 || s > MAX_EISENSTEIN_EXPONENT) {
+      return F.NIL;
+    }
+    final int weight = s + 1;
+    final IExpr eisenstein;
+    if (weight == 2) {
+      eisenstein = F.Divide(F.C3, S.Pi);
+    } else if (weight % 4 != 0) {
+      eisenstein = F.C0;
+    } else {
+      final IExpr e4 = F.Times(F.C3, F.Power(F.Gamma(F.C1D4), F.C8),
+          F.Power(F.Times(F.C2, S.Pi), F.ZZ(-6)));
+      eisenstein = F.Times(eisensteinRatio(weight / 4), F.Power(e4, F.ZZ(weight / 4)));
+    }
+    return F.Times(constant, withStart(F.Expand(F.Times(F.BernoulliB(F.ZZ(weight)),
+        F.QQ(1, 2L * weight), F.Subtract(F.C1, eisenstein))), 1, start));
+  }
+
+  /**
+   * The rational number <code>r</code> with <code>E(4*n) == r*E(4)^n</code> for the normalized
+   * Eisenstein series at <code>I</code>, from the recurrence
+   * <code>(2*m+1)*(m-3)*c(m) == 3*Sum(c(i)*c(m-i), {i, 2, m-2})</code> of the Laurent coefficients of
+   * the Weierstrass function, where <code>c(m)</code> is a multiple of <code>E(2*m)</code>.
+   */
+  private IExpr eisensteinRatio(int n) {
+    final IRational[] c = new IRational[n + 1];
+    // c(2) without the powers of Pi, for E(4) == 1
+    c[1] = F.QQ(1, 15);
+    for (int i = 2; i <= n; i++) {
+      IRational sum = F.C0;
+      for (int j = 1; j < i; j++) {
+        sum = sum.add(c[j].multiply(c[i - j]));
+      }
+      c[i] = sum.multiply(F.QQ(3, (4L * i + 1) * (2L * i - 3)));
+    }
+    // c(2*n) == (4*n-1)*2*Zeta(4*n)*E(4*n)
+    return F.Divide(F.Times(c[n], F.Power(S.Pi, F.ZZ(4 * n))),
+        F.Times(F.ZZ(2 * (4 * n - 1)), F.Zeta(F.ZZ(4 * n))));
   }
 
   /**
