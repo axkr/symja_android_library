@@ -344,4 +344,15 @@ public class SystemModelEventsTest extends ModelicaTestCase {
         + "when n > 2 then m = v+10*pre(n); end when; end Together;\", \"MO\")");
     check("SystemModelSimulate(\"Together\", 2)[{\"n\",\"m\"}, 1.45]", "{3.0,2.0}");
   }
+
+  /** A <code>when</code> of a derivative counts a zero once, also next to a clock of samples. */
+  @Test
+  public void testDerivativeNextToSamples() {
+    evaluator.eval("ImportString(\"model Turns Real x(start = 0, fixed = true); "
+        + "Integer n(start = 0, fixed = true); Integer k(start = 0, fixed = true); "
+        + "equation der(x) = cos(3*time); when sample(0, 0.1) then k = pre(k)+1; end when; "
+        + "when der(x) < 0 then n = pre(n)+1; end when; end Turns;\", \"MO\")");
+    check("SystemModelSimulate(\"Turns\", 1)[{\"n\",\"k\"}, {0.45, 0.55, 0.95}]",
+        "{{0.0,1.0,1.0},{5.0,6.0,10.0}}");
+  }
 }

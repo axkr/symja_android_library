@@ -361,6 +361,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     java.util.function.BiFunction<Double, double[], double[]> rates = null;
 
     /**
+     * Whether the solution may slide along a jump of the right hand sides. Then its slope lies between
+     * the values on the two sides.
+     */
+    boolean isSwitching = false;
+
+    /**
      * This system started at <code>start</code> from <code>state</code>, with the right hand
      * sides <code>derivatives</code>.
      */
@@ -464,6 +470,28 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       rules.appendArgs(substitutions(t, state));
       return rules;
+    }
+
+    /**
+     * Replace the highest derivatives in <code>expr</code>, <code>x'(t)</code> of a first order
+     * equation, by their right hand sides. Between the steps the integrator only knows the slope of
+     * an interpolation, whose zeros differ from the ones of the right hand side. The derivatives stay
+     * where there is no explicit right hand side, or where the solution doesn't always follow it.
+     */
+    IExpr withExplicitRates(IExpr expr) {
+      if (curve != null || massMatrix != null || rates != null || layout != null || isSwitching
+          || expr.isFree(S.Derivative, true)) {
+        return expr;
+      }
+      final IASTAppendable rules = F.ListAlloc(functions.length);
+      for (int j = 0; j < functions.length; j++) {
+        final int blockEnd = (j + 1 < functions.length ? offset[j + 1] : dimension()) - 1;
+        if (constraints == null || !constraints.isAlgebraic(stateExpressions[blockEnd])) {
+          rules.append(F.Rule(ODEUtils.derivative(functions[j], blockEnd - offset[j] + 1, timeVar),
+              derivatives[blockEnd]));
+        }
+      }
+      return F.subst(expr, rules);
     }
 
     /** The index of the state component <code>expr</code>, e.g. <code>y'(t)</code>, or -1. */
@@ -4801,6 +4829,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    */
   private static DenseOutputModel propagate(ISymbol head, FirstOrderSystem system, double target,
       MethodSettings method, EvalEngine engine) {
+    method.occurrences.clear();
+    method.isSwitching = false;
     if (method.discontinuityProcessing && system.nodes == null) {
       final IExpr[] floors = new IExpr[system.derivatives.length];
       boolean changed = false;
@@ -5162,6 +5192,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     if (method.discontinuityProcessing) {
       final NDSolveSwitching switching =
           NDSolveSwitching.create(system, target >= system.t0, engine);
+      method.isSwitching = switching != null;
       if (switching != null) {
         return switching.propagate(head, system, target, method, end);
       }
@@ -6335,6 +6366,27 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
 
     /**
+     * What the detectors of the <code>WhenEvent</code> entries remember of their events, in the
+     * order in which the detectors are created. The ones of the next stretch of an integration go on
+     * with it: an event at the end of a stretch doesn't happen again at the start of the next one.
+     */
+    private final java.util.List<WhenEventDetector.Occurrence> occurrences =
+        new java.util.ArrayList<>();
+
+    /** The {@link FirstOrderSystem#isSwitching} of the current stretch. */
+    private boolean isSwitching = false;
+
+    /** The number of {@link #occurrences} which the detectors created last use. */
+    private int usedOccurrences = 0;
+
+    private WhenEventDetector.Occurrence nextOccurrence() {
+      if (usedOccurrences == occurrences.size()) {
+        occurrences.add(new WhenEventDetector.Occurrence());
+      }
+      return occurrences.get(usedOccurrences++);
+    }
+
+    /**
      * One detector per <code>"Event"</code> expression, and the detectors of the
      * <code>WhenEvent</code> entries. They remember the events they acted on, so an integration
      * which is restarted keeps adding the same ones.
@@ -6346,6 +6398,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       java.util.List<ODEEventDetector> result = new java.util.ArrayList<ODEEventDetector>();
       final java.util.List<WhenEventDetector> whenEventDetectors =
           new java.util.ArrayList<WhenEventDetector>();
+      usedOccurrences = 0;
+      system.isSwitching = isSwitching;
       for (IAST whenEvent : whenEvents) {
         // the condition is evaluated, which expands a form like Or @@ (x(t) > # &) /@ {1, 2};
         // the action stays held until an event
@@ -6921,6 +6975,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private final boolean fIsEquation;
     /** The condition the function is made of. */
     private final IExpr fCondition;
+    /** The condition and {@link #fGuard} with the right hand sides of the derivatives. */
+    private final IExpr fExplicitCondition;
+    private final IExpr fExplicitGuard;
     /**
      * <code>true</code> if the condition depends on discrete variables only: then there is no zero
      * to look for, it changes only at other events.
@@ -7028,10 +7085,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       this.fSystem = system;
       this.fEngine = engine;
       this.fCondition = condition;
+      this.fExplicitCondition = system.withExplicitRates(condition);
+      this.fExplicitGuard = guard.isPresent() ? system.withExplicitRates(guard) : guard;
       this.fIsDiscrete = system.isDiscrete(condition);
+      this.fFunction = system.withExplicitRates(function);
       this.fIsAlgebraic = system.constraints != null
-          && !function.isFree(x -> system.constraints.isAlgebraic(x), false);
-      this.fFunction = function;
+          && !fFunction.isFree(x -> system.constraints.isAlgebraic(x), false);
       this.fBecomesTrue = becomesTrue;
       this.fIsEquation = isEquation;
       this.fLast = last;
@@ -7041,9 +7100,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       this.fSettings = settings;
       this.fSolver = settings.createSolver();
       this.fMachine =
-          system.layout == null ? settings.machineExpression(function, system, engine) : null;
+          system.layout == null ? settings.machineExpression(fFunction, system, engine) : null;
       this.fMachineCondition = system.layout == null
-          ? settings.machineExpression(F.If(guardedCondition(), F.C1, F.C0), system, engine)
+          ? settings.machineExpression(F.If(explicitCondition(), F.C1, F.C0), system, engine)
           : null;
       // a discrete function only changes in the events, which look at it themselves
       double interval = fIsDiscrete ? Double.POSITIVE_INFINITY : settings.eventCheckInterval;
@@ -7125,7 +7184,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       IExpr function = inequalityFunction(condition);
       if (function.isPresent()) {
         detectors.add(new WhenEventDetector(system, engine, condition, function, true, false,
-            new Occurrence(), guard, action, forward, settings));
+            settings.nextOccurrence(), guard, action, forward, settings));
         return;
       }
       if (condition.isOr() || condition.isList()) {
@@ -7153,15 +7212,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       // any other condition: the event is where its truth value turns from false to true
       detectors.add(new WhenEventDetector(system, engine, condition,
-          F.If(condition, F.C1, F.CN1), true, false, new Occurrence(), guard, action, forward,
-          settings));
+          F.If(condition, F.C1, F.CN1), true, false, settings.nextOccurrence(), guard, action,
+          forward, settings));
     }
 
     /** Add the detectors of the zeros which a function crosses, and of the ones where it stays. */
     private static void addEquation(IExpr condition, IExpr function, IExpr guard, IExpr action,
         FirstOrderSystem system, EvalEngine engine, boolean forward, MethodSettings settings,
         java.util.List<WhenEventDetector> detectors) {
-      final Occurrence last = new Occurrence();
+      final Occurrence last = settings.nextOccurrence();
       detectors.add(new WhenEventDetector(system, engine, condition, function, false, true, last,
           guard, action, forward, settings));
       detectors.add(new WhenEventDetector(system, engine, condition, function, true, true, last,
@@ -7372,7 +7431,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
 
     private boolean isGuardTrue(IAST rules) {
-      return !fGuard.isPresent() || fEngine.evaluate(F.subst(fGuard, rules)).isTrue();
+      return !fGuard.isPresent() || fEngine.evaluate(F.subst(fExplicitGuard, rules)).isTrue();
     }
 
     private IAST substitutions(ODEStateAndDerivative state) {
@@ -7473,8 +7532,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           fLevel = Math.max(fLevel, Math.min(4.0 * lastLevel, LARGEST_LEVEL * fScale));
         }
         if (fIsSignKnown) {
-          fIsNegated =
-              fIsPositive && value < fLevel && value(justAfter(newState)) < fLevel;
+          final boolean isFalse = value < fLevel && value(justAfter(newState)) < fLevel;
+          // the opposite sign has to stay after another event while the condition still holds
+          fIsNegated = fIsPositive ? isFalse : fIsNegated && !isFalse;
         }
       }
       ODEEventDetector.super.reset(newState, finalTime);
@@ -7519,7 +7579,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         return value;
       }
       final boolean holds = !fIsEquation
-          && fEngine.evalN(F.subst(fCondition, substitutions(state))).isTrue();
+          && fEngine.evalN(F.subst(fExplicitCondition, substitutions(state))).isTrue();
       return holds ? NEARLY_ZERO : -NEARLY_ZERO;
     }
 
@@ -8068,7 +8128,41 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         isUsed |= !F.List(detector.fCondition, detector.fGuard.orElse(F.C0), detector.fAction)
             .isFree(S.Derivative, true);
       }
-      return isUsed ? ratesAfter(before, state) : before.getPrimaryDerivative();
+      return !isUsed || staysSliding(before, state) ? before.getPrimaryDerivative()
+          : ratesAfter(before, state);
+    }
+
+    /** The slope of a solution which slides along a jump differs at least by this from both sides. */
+    private static final double SLIDING = 1.0e-3;
+
+    /**
+     * Whether the solution slides along a jump of the right hand sides, and still does so with the
+     * state after an event. Then the right hand sides have the value of one of the sides, but not the
+     * slope of the solution.
+     */
+    private boolean staysSliding(ODEStateAndDerivative before, double[] state) {
+      if (!fSystem.isSwitching) {
+        return false;
+      }
+      final double[] slope = before.getPrimaryDerivative();
+      final double[] rates = ratesAfter(before, before.getPrimaryState());
+      if (!isOtherSlope(slope, rates)) {
+        return false;
+      }
+      // the right hand sides may also jump at this time, and the solution followed them until now
+      final ODEStateAndDerivative earlier = shifted(before,
+          (fForward ? -SAME_CROSSING : SAME_CROSSING) * fSettings.timeSize(before.getTime()));
+      return isOtherSlope(slope, ratesAfter(earlier, earlier.getPrimaryState()))
+          && java.util.Arrays.equals(rates, ratesAfter(before, state));
+    }
+
+    private static boolean isOtherSlope(double[] slope, double[] rates) {
+      for (int i = 0; i < rates.length; i++) {
+        if (Math.abs(rates[i] - slope[i]) > SLIDING * Math.max(1.0, Math.abs(rates[i]))) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /**
@@ -8087,10 +8181,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           return fSystem.substitutions(t, current, rates(before, current));
         }
       }
-      final double[] rates = ratesAfter(before, current);
+      final boolean isSliding = staysSliding(before, current);
+      final double[] rates =
+          isSliding ? before.getPrimaryDerivative().clone() : ratesAfter(before, current);
       limitShift(rates, current, h);
       final ODEStateAndDerivative first =
           shifted(new ODEStateAndDerivative(t, current, rates), h);
+      if (isSliding) {
+        return substitutions(first);
+      }
       try {
         final double[] nextRates = ratesAfter(first, first.getPrimaryState());
         limitShift(nextRates, current, h);
@@ -8194,12 +8293,16 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           return value == 1.0 ? 1 : 0;
         }
       }
-      final IExpr value = fEngine.evalN(F.subst(guardedCondition(), rules));
+      final IExpr value = fEngine.evalN(F.subst(explicitCondition(), rules));
       return value.isTrue() ? 1 : value.isFalse() ? 0 : -1;
     }
 
     private IExpr guardedCondition() {
       return fGuard.isPresent() ? F.And(fGuard, fCondition) : fCondition;
+    }
+
+    private IExpr explicitCondition() {
+      return fGuard.isPresent() ? F.And(fExplicitGuard, fExplicitCondition) : fExplicitCondition;
     }
 
     /**

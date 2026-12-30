@@ -528,4 +528,44 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
         + "{n(1/2),n(2)},{t,0,3},DiscreteVariables->{n})", //
         "{0,-68}");
   }
+
+  /** A zero of a derivative is one event, also if another event comes after it. */
+  @Test
+  public void testDerivativeInConditionHappensOnce() {
+    checkValue("NDSolveValue({x'(t)==Cos(3*t),x(0)==0,n(0)==0,h(0)==0,"
+        + "WhenEvent(Mod(t,1/10)==0,h(t)->h(t)+1),WhenEvent(x'(t)<0,n(t)->n(t)+1)},"
+        + "{n(0.5),n(0.53),n(0.7),n(0.95),h(0.95)},{t,0,1},DiscreteVariables->{n,h})", //
+        "{0,1,1,1,9}");
+    checkValue("NDSolveValue({x''(t)==-x(t),x(0)==0,x'(0)==1,n(0)==0,"
+        + "WhenEvent(x''(t)>0,n(t)->n(t)+1)},{n(3),n(4),n(10),n(16)},{t,0,20},"
+        + "DiscreteVariables->{n},PrecisionGoal->4,AccuracyGoal->4)", //
+        "{0,1,2,3}");
+    checkValue("NDSolveValue({x''(t)==-x(t),x(0)==0,x'(0)==1,n(0)==0,"
+        + "WhenEvent(x''(t)>0,n(t)->n(t)+1)},{n(3),n(4),n(10),n(16)},{t,0,20},"
+        + "DiscreteVariables->{n},Method->\"BDF\")", //
+        "{0,1,2,3}");
+  }
+
+  /** An event where a right hand side jumps happens once, and a removed one stays removed. */
+  @Test
+  public void testEventAtJumpHappensOnce() {
+    checkValue("NDSolveValue({x'(t)==If(t<1,1,-1),x(0)==0,n(0)==0,h(0)==0,"
+        + "WhenEvent(Mod(t,1/4)==0,h(t)->h(t)+1),WhenEvent(t>1,n(t)->n(t)+1)},"
+        + "{n(0.9),n(1.1),n(2.1),h(1.1),h(2.1)},{t,0,3},DiscreteVariables->{n,h})", //
+        "{0,1,1,4,8}");
+    checkValue("NDSolveValue({x'(t)==If(t<1,1,-1),x(0)==0,h(0)==0,"
+        + "WhenEvent(Mod(t,1/4)==0,{h(t)->h(t)+1,\"RemoveEvent\"})},"
+        + "{h(0.3),h(1.1),h(2.9)},{t,0,3},DiscreteVariables->{h})", //
+        "{1,1,1}");
+  }
+
+  /** While the solution slides along a jump, its slope is the one of the surface. */
+  @Test
+  public void testDerivativeWhileSliding() {
+    checkValue("NDSolveValue({x'(t)==-Sign(x(t)-Sin(t)),x(0)==1/2,n(0)==0,m(0)==0,h(0)==0,"
+        + "WhenEvent(Mod(t,1/10)==0,h(t)->h(t)+1),WhenEvent(x'(t)<0,m(t)->m(t)+1),"
+        + "WhenEvent(x'(t)>0,n(t)->n(t)+1)},{m(1.5),m(1.65),m(4.5),n(1.65),n(4.65),n(4.95)},"
+        + "{t,0,5},DiscreteVariables->{n,m,h})", //
+        "{0,1,1,0,0,1}");
+  }
 }
