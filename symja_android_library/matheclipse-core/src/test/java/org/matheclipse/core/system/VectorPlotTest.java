@@ -161,6 +161,15 @@ public class VectorPlotTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testStreamPointsCoarseAndFine() {
+    check(
+        "n = Table(Length(Cases(StreamPlot({-y, x}, {x, -2, 2}, {y, -2, 2}, StreamPoints -> s), "
+            + "_Arrow, Infinity)), {s, {None, Coarse, Automatic, Fine}}); "
+            + "{First(n) == 0, Less @@ n}", //
+        "{True,True}");
+  }
+
+  @Test
   public void testStreamPlotColors() {
     // a field which is equally fast everywhere has the weakest colour
     check(

@@ -153,11 +153,10 @@ final class StreamLines {
     if (spec == S.Coarse) {
       return Math.max(2, (int) Math.round(automatic * COARSE));
     }
+    if (spec == S.Fine) {
+      return (int) Math.round(automatic * FINE);
+    }
     if (spec.isSymbol()) {
-      // Fine has no built-in symbol yet
-      if (((ISymbol) spec).getSymbolName().equals("Fine")) {
-        return (int) Math.round(automatic * FINE);
-      }
       return 0;
     }
     int n = spec.toIntDefault();
