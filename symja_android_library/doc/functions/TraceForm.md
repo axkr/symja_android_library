@@ -74,13 +74,13 @@ An integration reads as a derivation: each integral is rewritten until nothing i
 ```
 >> TraceForm(Integrate(Sin(x)/x^3,x))
 -Cos(x)/(2*x)-Sin(x)/(2*x^2)-SinIntegral(x)/2
-Rubi integration rule 3790. If LtQ[m,-1], rewrite Integrate((c+d*x)^m*Sin(e+f*x),x) as ...
+Rubi integration rule 3791. If LtQ[m,-1], rewrite Integrate((c+d*x)^m*Sin(e+f*x),x) as (c+d*x)^(m+1)*(Sin(e+f*x)/(d*(m+1)))-(f/(d*(m+1)))*Integrate((c+d*x)^(m+1)*Cos(e+f*x),x).
 Integrate(Sin(x)/x^3,x) -> Integrate(Cos(x)/x^2,x)/2-Sin(x)/(2*x^2)
-  Rubi integration rule 3790. If LtQ[m,-1], rewrite ...
+  Rubi integration rule 3791. If LtQ[m,-1], rewrite Integrate((c+d*x)^m*Sin(e+f*x),x) as (c+d*x)^(m+1)*(Sin(e+f*x)/(d*(m+1)))-(f/(d*(m+1)))*Integrate((c+d*x)^(m+1)*Cos(e+f*x),x).
   Integrate(Cos(x)/x^2,x) -> -Cos(x)/x+Integrate(-Sin(x)/x,x)
     Move the constant factor -1 out of the integral.
     Integrate(-Sin(x)/x,x) -> -Integrate(Sin(x)/x,x)
-      Rubi integration rule 3792. If EqQ[d e-c f,0], rewrite Integrate(Sin(e+f*x)/(c+d*x),x) as SinIntegral(e+f*x)/d.
+      Rubi integration rule 3793. If EqQ[d e-c f,0], rewrite Integrate(Sin(e+f*x)/(c+d*x),x) as SinIntegral(e+f*x)/d.
       Integrate(Sin(x)/x,x) -> SinIntegral(x)
 ```
 
@@ -89,7 +89,7 @@ Where a rule substitutes, the substituted variable is given a name of its own an
 ```
 >> TraceForm(Integrate(Cos(x)*Sin(x)^2,x))
 Sin(x)^3/3
-Rubi integration rule 3056. If IntegerQ[(n-1)/(2)]&&..., rewrite Integrate(Cos(e+f*x)^n*(a*Sin(e+f*x))^m,x) as subst(Integrate(x^m*(1-x^2/a^2)^(1/2*(-1+n)),x),x,a*Sin(e+f*x))/(a*f).
+Rubi integration rule 3057. If IntegerQ[(n-1)/(2)]&&!(IntegerQ[(m-1)/(2)]&&LtQ[0,m,n]), rewrite Integrate(Cos(e+f*x)^n*(a*Sin(e+f*x))^m,x) as subst(Integrate(x^m*(1-x^2/a^2)^(1/2*(n-1)),x),x,a*Sin(e+f*x))/(a*f).
 Integrate(Cos(x)*Sin(x)^2,x) -> Integrate(u^2,u)
   Substituting u = Sin(x).
   Apply the power rule $\int x^n\,dx = \frac{x^{n+1}}{n+1}$ for $n \neq -1$, with n = 2.
@@ -100,7 +100,7 @@ An integral that Symja answers with an algorithm of its own is worked through to
 
 ```
 >> TraceForm(Integrate((x^2+x+1)/(x^4+x^3+x+1),x))
--1/(3*(1+x))+4/3*ArcTan((2*(-1/2+x))/Sqrt(3))/Sqrt(3)
+-1/(3*(1+x))+4/3*ArcTan((-1+2*x)/Sqrt(3))/Sqrt(3)
 Split the denominator into the part with repeated factors, x+1, and the square-free part x^3+1.
 x^4+x^3+x+1 -> (x+1)*(x^3+1)
 By the Horowitz-Ostrogradsky reduction the rational part of the answer is -1/(3*(x+1)), and what is left to integrate has a square-free denominator.
@@ -108,7 +108,7 @@ Integrate((x^2+x+1)/(x^4+x^3+x+1),x) -> -1/(3*(x+1))+Integrate((2/3*x+2/3)/(x^3+
 Factor the square-free denominator over the rationals - x^3+1 becomes (x+1)*(x^2-x+1).
 x^3+1 -> (x+1)*(x^2-x+1)
 The quadratic factor x^2-x+1 has no real root, so completing the square gives an arc tangent.
-Integrate(2/(3*(x^2-x+1)),x) -> 2/3*ArcTan((-1/2+x)/Sqrt(3/4))/Sqrt(3/4)
+Integrate(2/(3*(x^2-x+1)),x) -> 2/3*ArcTan((1*(-1+2*x))/Sqrt(3))/Sqrt(3/4)
 ```
 
 Every arithmetic operation of the quadratic formula:
@@ -145,4 +145,4 @@ As TeX, one row per step, indented by how deep the step is nested:
 
 ### Github
 
-* [Implementation of TraceForm](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java)
+* [Implementation of TraceForm](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java#L3927)

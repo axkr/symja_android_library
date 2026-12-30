@@ -4,13 +4,13 @@
 Ceiling(expr)
 ```
 
-> gives the first integer greater than or equal `expr`. 
+> rounds `expr` up to an integer. 
 
 ```
 Ceiling(expr, a)
 ```
 
-> gives the first multiple of `a` greater than or equal to `expr`. 
+> rounds `expr` up to a multiple of the positive number `a`. 
 
 
 See:  

@@ -4,7 +4,7 @@
 AlgebraicNumberDenominator(a)
 ```
 
-> gives the smallest positive integer `n` such that `n*a` is an algebraic integer.
+> is the smallest positive integer whose product with `a` is an algebraic integer.
 
 It is computed prime by prime from the minimal polynomial of `a`; the leading coefficient of the
 primitive integer minimal polynomial can be larger (`25*x^2-10*x-49` for `1/5+Sqrt(2)`, whose

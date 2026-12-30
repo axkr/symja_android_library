@@ -18,11 +18,19 @@ BioSequence("type", n)
 
 > a sequence of `n` wildcard letters: `N` for a nucleotide type, `X` for `"Peptide"`.
 
+```
+BioSequence("type", "letters", {bond1, bond2, ...})
+```
+
+> a sequence with bonds between its letters, given as pairs `{i, j}` of positions between `1` and the length. This is also the input form of a sequence.
+
 The types are `"DNA"`, `"RNA"`, `"CircularDNA"`, `"CircularRNA"`, `"Peptide"` and `"HybridStrand"`. The nucleotide letters may be IUPAC ambiguity letters like `R` (`A` or `G`) or `N` (any base); they are read case-insensitively and a nucleotide `X` is stored as `N`. In a `"Peptide"` sequence the stop `*` is stored as `.`. Many amino acid letters are also IUPAC nucleotide letters, so a peptide is best given with its type `"Peptide"`.
 
-A sequence prints with its type, its letters (only the first six and the last three of a longer sequence) and its length. String functions like [StringLength](StringLength.md), [StringTake](StringTake.md), [StringReplace](StringReplace.md) or [StringCount](StringCount.md) accept a sequence in place of a string; a string in their result becomes a sequence of the same type again. In a string pattern an ambiguity letter matches every letter it stands for.
+A sequence prints with its type, its letters (only the first six and the last three of a longer sequence) and its length. String functions like [StringLength](StringLength.md), [StringTake](StringTake.md), [StringReplace](StringReplace.md) or [StringCount](StringCount.md), and distances like [EditDistance](EditDistance.md) and [HammingDistance](HammingDistance.md), accept a sequence in place of a string; a string in their result becomes a sequence of the same type again. In a string pattern an ambiguity letter matches every letter it stands for.
 
-[Import](Import.md) reads the sequences of a FASTA or GenBank file, and [Export](Export.md) writes sequences to a FASTA file.
+`seq("prop")` gives a property of the sequence `seq`, written as `seq["prop"]`: `"SequenceType"`, `"SequenceString"`, `"SequenceLength"`, `"SequenceBondList"` or `"SequenceBondCount"`; `"Properties"` gives the list of these names.
+
+[Import](Import.md) and [ImportString](ImportString.md) read the sequences of a FASTA or GenBank file, and [Export](Export.md) and [ExportString](ExportString.md) write sequences in FASTA format.
 
 The function is part of the `matheclipse-bio` module, which is based on [BioJava](https://biojava.org).
 
@@ -47,6 +55,16 @@ BioSequence[Type: DNA, Content: ACGT (4 letters)]
 
 >> BioSequence("ACGU")
 BioSequence[Type: RNA, Content: ACGU (4 letters)]
+```
+
+Properties:
+
+```
+>> BioSequence("DNA", "acgt")["SequenceString"]
+ACGT
+
+>> BioSequence("DNA", "acgt")["SequenceLength"]
+4
 ```
 
 Wildcard letters:
@@ -101,4 +119,4 @@ BioSequence(DNA,ACGTZ)
 
 ### Github
 
-* [Implementation of BioSequence](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-bio/src/main/java/org/matheclipse/bio/builtin/BioSequenceFunctions.java)
+* [Implementation of BioSequence](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-bio/src/main/java/org/matheclipse/bio/builtin/BioSequenceFunctions.java#L94)

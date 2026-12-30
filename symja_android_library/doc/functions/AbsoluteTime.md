@@ -4,15 +4,15 @@
 AbsoluteTime()
 ```
 
-> returns the number of seconds since the beginning of January 1, 1900, as a real number.
+> returns the total seconds since January 1 1900 as a real number.
 
 ```
 AbsoluteTime(date)
 ```
 
-> returns the number of seconds from the beginning of January 1, 1900, to `date`.
+> returns the seconds between the start of the year 1900 and `date`.
 
-A date can be given as a date list `{y, m, d, h, min, s}` (trailing elements may be left out), a `DateObject`, a date string or a number of seconds since the beginning of January 1, 1900. A date string can be given together with its format as `{"string", {e1, e2, ...}}`.
+A date can be given as a date list `{y, m, d, h, min, s}` (trailing elements may be left out), a `DateObject`, a date string or a number of seconds counted from the start of the year 1900. A date string can be given together with its format as `{"string", {e1, e2, ...}}`.
 
 ### Examples
 

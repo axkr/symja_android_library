@@ -10,7 +10,7 @@ Wronskian({y1, y2, ...}, x)
 Wronskian(equation, y, x)
 ```
 
-> returns the Wronskian determinant of a basis of the solutions of the linear differential `equation` with dependent variable `y` and independent variable `x`.
+> returns the Wronskian determinant of linearly independent functions `y(x)` which generate all solutions of the linear differential `equation`.
 
 ```
 Wronskian(equations, {y1, y2, ...}, x)

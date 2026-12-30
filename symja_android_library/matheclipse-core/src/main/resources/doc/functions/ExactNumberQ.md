@@ -2,7 +2,7 @@
 ```
 ExactNumberQ(expr)
 ```
-> returns `True` if `expr` is an exact number, and `False` otherwise.
+> tests if an expression is an exact number, for example an integer or a fraction.
 
 ### Examples
 

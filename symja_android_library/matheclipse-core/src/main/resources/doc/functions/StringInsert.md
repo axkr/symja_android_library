@@ -4,13 +4,13 @@
 StringInsert(string, new-string, position)
 ```
 
-> returns a string with `new-string` inserted starting at `position` in `string`.
+> inserts a string at a specified position: `new-string` starts at the character with the number `position`.
 
 ```
 StringInsert(string, new-string, -position)
 ```
 
-> returns a string with `new-string` inserted starting at `position` from the end of `string`.
+> counts the position from the end of `string`; with `-1` the new string is appended.
 
 ```
 StringInsert(string, new-string, {pos1, pos2,...})
@@ -19,10 +19,10 @@ StringInsert(string, new-string, {pos1, pos2,...})
 > returns a string with `new-string` inserted at each position `posN` in `string`.
 
 ```
-StringInsert({str1, strr2,...}, new-string, position)
+StringInsert({str1, str2,...}, new-string, position)
 ```
 
-> gives the list of results for each of the strings `strN`
+> inserts `new-string` into all the strings and returns them in a list.
 
 ### Examples
 

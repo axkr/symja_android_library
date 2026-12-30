@@ -9,7 +9,7 @@ ComplexExpand(expr)
 ```
 ComplexExpand(expr, {x1, x2, ...})
 ```
-> expands `expr` assuming that variables matching any of the `xi` are complex.
+> treats the variables which match one of the `xi` as complex and all other variables as real.
 
 See  
 * [Wikipedia - List of trigonometric identities](http://en.wikipedia.org/wiki/List_of_trigonometric_identities)

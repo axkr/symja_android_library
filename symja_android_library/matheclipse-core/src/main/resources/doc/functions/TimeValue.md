@@ -4,7 +4,7 @@
 TimeValue(p, i, n)
 ```
 
-> returns a time value calculation.
+> returns a time value calculation: the value at the time `n` of an amount, an `Annuity`, an `AnnuityDue` or a `Cashflow` at the interest rate `i`.
   
 
 See
@@ -22,15 +22,13 @@ See
 
 >> TimeValue(AnnuityDue(100, 12), 0.1, 0) 
 749.5061
+
+>> TimeValue(Cashflow({-100,30,40,50}), 0.05)
+8.04449
 ```
 
 ### Related terms 
-[Annuity](Annuity.md), [AnnuityDue](AnnuityDue.md), [EffectiveInterest](EffectiveInterest.md)
-
-
-
-
-
+[Annuity](Annuity.md), [AnnuityDue](AnnuityDue.md), [EffectiveInterest](EffectiveInterest.md), [Cashflow](Cashflow.md)
 
 ### Implementation status
 
@@ -38,4 +36,4 @@ See
 
 ### Github
 
-* [Implementation of TimeValue](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/FinancialFunctions.java#L113) 
+* [Implementation of TimeValue](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/FinancialFunctions.java#L118)

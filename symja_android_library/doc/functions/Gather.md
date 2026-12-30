@@ -26,10 +26,12 @@ The order of the items inside the sub lists is the same as in the original list.
 {{1/3,1/3},{1/9}}
 ```
 
+An element goes into the first sub list whose first element it matches:
 
-
-
-
+```
+>> Gather({1,2,3,4,5,6,8}, Abs(#1-#2)<=1&)
+{{1,2},{3,4},{5,6},{8}}
+```
 
 ### Implementation status
 
@@ -37,4 +39,4 @@ The order of the items inside the sub lists is the same as in the original list.
 
 ### Github
 
-* [Implementation of Gather](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ListFunctions.java#L3424) 
+* [Implementation of Gather](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ListFunctions.java#L5090)

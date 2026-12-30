@@ -4,7 +4,7 @@
 AlgebraicUnitQ(a)
 ```
 
-> returns `True`, if `a` is an algebraic unit, and `False` otherwise.
+> tests whether a number is an algebraic unit.
 
 An algebraic unit is an algebraic integer whose norm is `1` or `-1`, equivalently an
 algebraic integer whose inverse is again an algebraic integer.

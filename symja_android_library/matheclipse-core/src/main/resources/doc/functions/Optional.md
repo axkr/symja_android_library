@@ -10,7 +10,7 @@ or
 patt : default
 ```
 
-> is a pattern which matches `patt`, which if omitted should be replaced by `default`.
+> represents a pattern with an optional default value: it matches `patt`, and `default` is used if there is no argument for it.
 	 
 ### Examples
 

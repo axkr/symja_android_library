@@ -4,7 +4,7 @@
 Sign(x)
 ```
 
-> gives `-1`, `0` or `1` depending on whether `x` is negative, zero or positive. For complex numbers `Sign` is defined as `x/Abs(x)`, if x is nonzero.
+> returns the sign of a number: `1` for a positive number, `-1` for a negative one and `0` for zero. The sign of any other complex number `x` is `x/Abs(x)`.
  
 See
 * [Wikipedia - Sign function](https://en.wikipedia.org/wiki/Sign_function)

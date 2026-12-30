@@ -10,7 +10,7 @@ or
 s_1 ~~ s_2 ~~ ...
 ```
 
-> represents a sequence of strings and symbolic string objects `s_i`.
+> represents a string pattern formed by concatenating the strings and patterns `s_i`.
   
 ### Examples
 

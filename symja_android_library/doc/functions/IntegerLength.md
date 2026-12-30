@@ -4,13 +4,13 @@
 IntegerLength(x)
 ```
 
-> gives the number of digits in the base-10 representation of `x`.
+> returns the number of decimal digits in an integer. The sign is not counted.
 
 ```
 IntegerLength(x, b)
 ```
 
-> gives the number of base-`b` digits in `x`.
+> counts the digits of `x` when it is written in base `b`.
 
 See
 * [Wikipedia - Radix](https://en.wikipedia.org/wiki/Radix)

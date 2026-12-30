@@ -4,7 +4,7 @@
 FromContinuedFraction({n1, n2, ...})
 ```
 
-> reconstructs a number from the list of its continued fraction terms `{n1, n2, ...}`.
+> converts a continued fraction to a number. The list holds the terms of `n1 + 1/(n2 + 1/(n3 + ...))`.
   
 See
 * [Wikipedia - Continued fraction](https://en.wikipedia.org/wiki/Continued_fraction)

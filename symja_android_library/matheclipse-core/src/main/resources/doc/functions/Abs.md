@@ -4,7 +4,7 @@
 Abs(expr)
 ```
 
-> returns the absolute value of the real or complex number `expr`.
+> returns the absolute value of a complex number, its distance from `0`.
   
 
 See:

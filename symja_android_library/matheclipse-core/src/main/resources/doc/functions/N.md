@@ -4,7 +4,7 @@
 N(expr)
 ```
 
-> gives the numerical value of `expr`.  
+> gives the numerical value of `expr`. A number with a precision of its own becomes a machine number, too.  
 
 
 ```
@@ -22,29 +22,23 @@ An exact `expr` is evaluated with more digits than `precision`, where its evalua
 
 ``` 
 >> N(Pi)
-3.141592653589793
+3.14159
 
 >> N(Pi, 50)
 3.1415926535897932384626433832795028841971693993751
 
 >> N(1/7)
-0.14285714285714285
+0.142857
 
 >> N(1/7, 5)
-1.4285714285714285714e-1
+0.14286
 
 >> N(Exp(Pi*Sqrt(163))-262537412640768744, 30)
--7.49927402801814311120646143662*10^-13
+-0.000000000000749927402801814311120646143663
 ```
  
 ### Related terms 
 [EvalF](EvalF.md)
- 
-
-
-
-
-
 
 ### Implementation status
 
@@ -52,4 +46,4 @@ An exact `expr` is evaluated with more digits than `precision`, where its evalua
 
 ### Github
 
-* [Implementation of N](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/N.java#L62) 
+* [Implementation of N](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/N.java#L85)

@@ -4,7 +4,7 @@
 MathieuS(a, q, z)
 ```
 
-> returns the odd Mathieu function with characteristic value `a` and parameter `q`.
+> is the odd Mathieu function, a solution of the differential equation below.
 
 The Mathieu functions solve `y''(z) + (a - 2*q*Cos(2*z))*y(z) == 0` for an arbitrary characteristic value `a`. They are the even and the odd part of the Floquet solution `Sum(c(k)*Exp(I*(nu+2*k)*z), {k,-Infinity,Infinity})` with `Sum(Abs(c(k))^2, k) == 1`, so that `MathieuC(a, 0, z) == Cos(Sqrt(a)*z)` and `MathieuS(a, 0, z) == Sin(Sqrt(a)*z)`.
 

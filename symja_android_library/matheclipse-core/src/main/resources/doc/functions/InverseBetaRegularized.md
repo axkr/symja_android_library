@@ -4,7 +4,7 @@
 InverseBetaRegularized(s, a, b)
 ```
 
-> returns the inverse of the regularized incomplete beta function: the solution `z` of `BetaRegularized(z, a, b) == s`.
+> inverts `BetaRegularized`: the result is the solution `z` of `BetaRegularized(z, a, b) == s`.
 
 ```
 InverseBetaRegularized(z0, s, a, b)

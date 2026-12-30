@@ -4,25 +4,25 @@
 FindRoot(f, {x, xmin, xmax})
 ```
 
-> searches for a numerical root of `f` for the variable `x`, in the range `xmin` to `xmax`. 
+> looks for a value of `x` between `xmin` and `xmax` at which `f` is zero. 
 
 ```
 FindRoot(f, {x, xmin, xmax}, MaxIterations->maxiter)
 ```
 
-> searches for a numerical root of `f` for the variable `x`, with `maxiter` iterations. The default maximum iteraton is `100`.
+> allows at most `maxiter` iterations. The default is `100`.
 
 ```
 FindRoot(f, {x, xmin, xmax}, AccuracyGoal->n)
 ```
 
-> searches for a numerical root of `f` for the variable `x`, with accuracy `1*^-n`
+> asks for the accuracy `1*^-n`.
 
 ```
 FindRoot(f, {x, xmin, xmax}, Method->methodName)
 ```
 
-> searches for a numerical root of `f` for the variable `x`, with one of the method names listed below.
+> uses one of the methods listed below.
 
 
 ```
@@ -41,20 +41,23 @@ A start specification may name a second value, `{x, initialValue, secondValue}`.
 
 ```
 >> FindRoot({x + y - 1 == 0, x - y - 0.5 == 0}, {x, 0.1, 0.2}, {y, 0.1, 0.2})
+{x->0.75,y->0.25}
 
 {x->0.75,y->0.25}
 ```
 
-The default method differentiates the equations. A function which is only defined for numeric arguments - one guarded by `NumericQ`, or one which wraps a numerical solver like `NDSolve` - has no derivative to differentiate, so the difference quotient is used instead: for one variable that is the secant method, and for several it is a jacobian matrix built by finite differences once and then kept up to date with the rank one updates of [Broyden's method](https://en.wikipedia.org/wiki/Broyden%27s_method) - one evaluation of the equations per step, where a fresh finite difference matrix would cost one per entry. This matters when evaluating the equations is expensive. Steps are halved until they make the residual smaller. Complex start values keep the differentiated jacobian matrix.
+The default method differentiates the equations. A function which is only defined for numeric arguments - one guarded by `NumericQ`, or one which wraps a numerical solver like `NDSolve` - has no derivative to differentiate, so the difference quotient is used instead: for one variable that is the secant method, and for several it is a jacobian matrix built by finite differences once and then kept up to date with the rank one updates of [Broyden's method](https://en.wikipedia.org/wiki/Broyden%27s_method) - one evaluation of the equations per step, where a fresh finite difference matrix would cost one per entry. This matters when evaluating the equations is expensive. Steps are halved until they make the residual smaller. With a complex start value the same steps are done with complex numbers, and with two start values `{x, x0, x1}` one of which is complex the secant method starts from them. A function which has a symbolic parameter without a value gives no number at the start value, and `FindRoot` stays unevaluated with a message.
 
 ```
 >> f(a_?NumericQ) := a^2-2;FindRoot(f(x)==0, {x, 1, 1.2})
+{x->1.41421}
 
 {x->1.41421}
 ```
 
 ```
 >> f(a_?NumericQ) := a^2-2; g(a_?NumericQ,b_?NumericQ) := a+b-3;FindRoot({f(x)==0, g(x,y)==0}, {x,1,1.2}, {y,1,1.2})
+{x->1.41421,y->1.58579}
 
 {x->1.41421,y->1.58579}
 ```
@@ -63,6 +66,7 @@ The same iteration takes over when the derivative is not a finite number at the 
 
 ```
 >> FindRoot(Sqrt(x)-2, {x, 0})
+Power: Infinite expression 1/Sqrt(0) encountered.{x->4.0}
 
 {x->4.0}
 ```
@@ -146,7 +150,7 @@ The Pegasus method assumes that the function is continuous, but not necessarily 
 
 ```
 >> FindRoot(Exp(x)==Pi^3,{x,-1,10}, Method->Bisection)
-{x->3.434189647436142}
+{x->3.43419}
 
 >> FindRoot(Sin(x), {x, -0.5, 0.5})
 {x->0.0} 
@@ -165,15 +169,10 @@ Using Newton's method for finding the root of a differentiable, multivariate, ve
 ### Related terms 
 [Factor](Factor.md), [Eliminate](Eliminate.md), [NRoots](NRoots.md), [Solve](Solve.md)
 
-
-
-
-
-
 ### Implementation status
 
 * &#x2611; - partially implemented
 
 ### Github
 
-* [Implementation of FindRoot](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/FindRoot.java#L204) 
+* [Implementation of FindRoot](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/FindRoot.java#L251)

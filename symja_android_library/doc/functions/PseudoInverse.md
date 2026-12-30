@@ -13,16 +13,23 @@ See
 
 ```
 >> PseudoInverse({{1, 2}, {2, 3}, {3, 4}})
-{{1.0000000000000002,2.000000000000001},
- {1.9999999999999976,2.999999999999996},
- {3.000000000000001,4.0}}
+{{-11/6,-1/3,7/6},
+ {4/3,1/3,-2/3}}
 >> PseudoInverse({{1, 2, 0}, {2, 3, 0}, {3, 4, 1}})
-{{-2.999999999999998,1.9999999999999967,4.440892098500626E-16},
- {1.999999999999999,-0.9999999999999982,-2.7755575615628914E-16},
- {0.9999999999999999,-1.9999999999999991,1.0}}
+{{-3,2,0},
+ {2,-1,0},
+ {1,-2,1}}
 >> PseudoInverse({{1.0, 2.5}, {2.5, 1.0}}) 
-{{-0.19047619047619038,0.47619047619047616},
- {0.47619047619047616,-0.1904761904761904}}
+{{-0.190476,0.47619},
+ {0.47619,-0.190476}}
+```
+
+The option `Tolerance->t` treats the singular values below `t` times the largest one as zero:
+
+```
+>> PseudoInverse({{1.0, 0.0}, {0.0, 0.001}}, Tolerance->0.01)
+{{1.0,0.0},
+ {0.0,0.0}}
 ```
 
 Argument {1, {2}} at position 1 is not a non-empty rectangular matrix.
@@ -32,15 +39,10 @@ Argument {1, {2}} at position 1 is not a non-empty rectangular matrix.
 PseudoInverse({1, {2}})
 ```
 
-
-
-
-
-
 ### Implementation status
 
 * &#x2705; - full supported
 
 ### Github
 
-* [Implementation of PseudoInverse](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L5118) 
+* [Implementation of PseudoInverse](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L9518)

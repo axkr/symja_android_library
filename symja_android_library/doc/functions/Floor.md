@@ -4,13 +4,13 @@
 Floor(expr)
 ```
 
-> gives the smallest integer less than or equal `expr`. 
+> rounds `expr` down to an integer. 
 
 ```
 Floor(expr, a)
 ```
 
-> gives the smallest multiple of `a` less than or equal to `expr`. 
+> rounds `expr` down to a multiple of the positive number `a`. 
 
 See
 * [Wikipedia - Floor and ceiling functions](https://en.wikipedia.org/wiki/Floor_and_ceiling_functions)

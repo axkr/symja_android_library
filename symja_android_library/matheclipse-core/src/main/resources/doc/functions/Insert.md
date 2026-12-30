@@ -4,7 +4,7 @@
 Insert(list, elem, n)
 ```
 
-> inserts `elem` at position `n` in `list`. When `n` is negative, the position is counted from the end.
+> inserts an element at a specified position in a list: `elem` is the `n`-th element of the result. A negative `n` counts from the end of the result, so `-1` appends `elem`.
 
 ### Examples
 

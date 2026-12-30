@@ -13,9 +13,8 @@ See
 
 ```
 >> N(WhittakerW(2, 1/2, 2*2*I)) 
--0.6160300298511752+I*17.877933521588048
+-0.61603+I*17.87793
 ```
-  
 
 ### Implementation status
 
@@ -23,6 +22,4 @@ See
 
 ### Github
 
-* [Implementation of WhittakerW](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/HypergeometricFunctions.java#L2395) 
-
-* [Rule definitions of WhittakerW](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/WhittakerWRules.m) 
+* [Implementation of WhittakerW](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/HypergeometricFunctions.java#L4095)

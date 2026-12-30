@@ -4,7 +4,7 @@
 BooleanQ(expr) 
 ```
 
-> returns `True` if `expr` is either `True` or `False`.
+> tests if an expression is `True` or `False`. For every other expression the result is `False`.
 
 ### Examples
  

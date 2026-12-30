@@ -58,4 +58,4 @@ Step through an integration, showing every level:
 
 ### Github
 
-* [Implementation of TraceDialog](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java)
+* [Implementation of TraceDialog](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java#L4063)

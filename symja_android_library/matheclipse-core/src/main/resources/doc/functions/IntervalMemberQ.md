@@ -4,7 +4,7 @@
 IntervalMemberQ(interval, intervalOrRealNumber)
 ```
 
-> returns `True`, if `intervalOrRealNumber` is completly sourrounded by `interval`
+> returns `True`, if `intervalOrRealNumber` is completely surrounded by `interval`. An interval with several parts is surrounded, if each of its parts lies in one part of `interval`.
 
 
 See 
@@ -19,15 +19,13 @@ True
 
 >> IntervalMemberQ(Interval({4,10}), Interval({2*Pi, 4*Pi})) 
 False
+
+>> IntervalMemberQ(Interval({-1, 0}, {1, 3}), Interval({-3/4, -1/4}, {2, 3}))
+True
 ```
 
 ### Related terms 
 [Interval](Interval.md), [IntervalIntersection](IntervalIntersection.md), [IntervalUnion](IntervalUnion.md) 
-
-
-
-
-
 
 ### Implementation status
 
@@ -35,4 +33,4 @@ False
 
 ### Github
 
-* [Implementation of IntervalMemberQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/IntervalFunctions.java#L235) 
+* [Implementation of IntervalMemberQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/IntervalFunctions.java#L253)

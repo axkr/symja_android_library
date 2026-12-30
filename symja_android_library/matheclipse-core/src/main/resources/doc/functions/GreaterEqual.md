@@ -6,7 +6,7 @@ GreaterEqual(x, y)
 x >= y
 ```
 
-> yields `True` if `x` is known to be greater than or equal to `y`.
+> checks if one value is greater than or equal to another. The result is `True` or `False` if this can be decided.
 
 ```
 lhs >= rhs

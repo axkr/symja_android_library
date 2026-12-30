@@ -4,7 +4,7 @@
 EllipticK(z)
 ```
 
-> returns the complete elliptic integral of the first kind. 
+> is the integral of `1/Sqrt(1-z*Sin(t)^2)` over `t` from `0` to `Pi/2`. It is called the complete elliptic integral `K`. 
    
 
 See

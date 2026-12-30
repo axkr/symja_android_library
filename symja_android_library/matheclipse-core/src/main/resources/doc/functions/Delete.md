@@ -4,7 +4,7 @@
 Delete(expr, n)
 ```
       
-> deletes the element at position `n` in `expr`. The position is counted from the end if `n` is negative.
+> deletes an element at a given position: the `n`-th element of `expr`, or the `n`-th element from its end for a negative `n`.
 
 ```
 Delete(expr, {m,n, ...})

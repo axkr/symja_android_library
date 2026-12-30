@@ -4,7 +4,7 @@
 ListVectorPlot3D(array)
 ```
 
-> generates a 3D vector plot from an array of vector field values: `array[[i, j, k]]` is drawn at `{k, j, i}`.
+> draws an arrow for each vector in a three-dimensional array: `array[[i, j, k]]` is drawn at `{k, j, i}`.
 
 ```
 ListVectorPlot3D({{{x1, y1, z1}, {vx1, vy1, vz1}}, {{x2, y2, z2}, {vx2, vy2, vz2}}, ...})

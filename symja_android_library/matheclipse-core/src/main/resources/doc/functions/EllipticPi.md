@@ -4,13 +4,13 @@
 EllipticPi(n,m)
 ```
 
-> returns the complete elliptic integral of the third kind.
+> is the integral of `1/((1-n*Sin(t)^2)*Sqrt(1-m*Sin(t)^2))` over `t` from `0` to `Pi/2`, the complete elliptic integral `Pi` of the third kind.
 
 ```
-EllipticPi(n,m,z)
+EllipticPi(n, phi, m)
 ```
 
-> returns the complete elliptic integral of the third kind. 
+> is the incomplete elliptic integral: the same integral with the upper limit `phi`. 
    
 
 See

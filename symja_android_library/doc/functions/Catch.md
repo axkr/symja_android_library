@@ -4,13 +4,13 @@
 Catch(expr)
 ```
 
-> returns the value argument of the first `Throw(value)` generated in the evaluation of `expr`.
+> catches a value thrown by `Throw`: if `Throw(value)` is evaluated inside `expr`, the result is `value`, otherwise it is the value of `expr`.
 
 ```
 Catch(expr, form)
 ```
 
-> returns value from the first `Throw(value, tag)` for which `form` matches `tag`. 
+> catches only a `Throw(value, tag)` whose `tag` matches the pattern `form`. 
 
 ```
 Catch(expr, form, f)

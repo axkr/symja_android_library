@@ -4,7 +4,7 @@
 Check(expr, failure)
 ```
 
-> evaluates `expr`, and returns the result, unless messages were generated, in which case  `failure` will be returned.
+> evaluates an expression and returns a fallback if messages are generated: the result is `failure` in this case and the value of `expr` otherwise.
 
 ### Examples
  

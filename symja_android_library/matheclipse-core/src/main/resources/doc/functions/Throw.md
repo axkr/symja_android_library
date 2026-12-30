@@ -5,7 +5,7 @@
 Throw(value)
 ```
 
-> stops evaluation and returns `value` as the value of the nearest enclosing `Catch`. `Catch(value, tag)` is caught only by `Catch(expr, form)`, where `tag` matches `form`.
+> throws a value to be caught by `Catch`: the evaluation ends, and the innermost `Catch` around it returns `value`. `Throw(value, tag)` goes only to a `Catch(expr, form)` whose `form` matches the `tag`.
  
 
 ### Examples

@@ -14,7 +14,7 @@ GammaRegularized(a, z0, z1)
 
 `GammaRegularized(a, z)` is the upper tail: the integral of `t^(a-1)*E^(-t)/Gamma(a)` from `z` to `Infinity`. `GammaRegularized(a, 0, z)` is the lower tail `P(a, z)`, so `GammaRegularized(a, 0, z) + GammaRegularized(a, z) == 1`. It is the `CDF` of the `GammaDistribution`, and `GammaRegularized(k+1, m)` the `CDF` of the `PoissonDistribution` at `k`.
 
-For a positive integer `a` and for `a == 1/2`, `GammaRegularized(a, z)` is written in elementary functions and `Erfc`. At `a == 0` and at a negative integer `a`, the pole of `Gamma(a)` makes it `0`. `GammaRegularized(a, 0)` is `1` if `Re(a) > 0`. With numbers, one of them inexact, or in `N(..., n)`, both forms evaluate numerically, also for complex arguments. `FunctionExpand` writes them with `Gamma`.
+For a positive integer `a` and for `a == 1/2`, `GammaRegularized(a, z)` is written in elementary functions and `Erfc`. At `a == 0` and at a negative integer `a`, the pole of `Gamma(a)` makes it `0`. `GammaRegularized(a, 0)` is `1` if `Re(a) > 0`. `GammaRegularized(a, Infinity)` is `0` for a finite `a`. With numbers, one of them inexact, or in `N(..., n)`, both forms evaluate numerically, also for complex arguments. `FunctionExpand` writes them with `Gamma`.
 
 `GammaRegularized` is `Listable`. The inverse function is [InverseGammaRegularized](InverseGammaRegularized.md).
 
@@ -80,4 +80,4 @@ Piecewise({{GammaRegularized(a,0,x/b),x>0}},0)
 
 ### Github
 
-* [Implementation of GammaRegularized](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SpecialFunctions.java)
+* [Implementation of GammaRegularized](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SpecialFunctions.java#L1508)

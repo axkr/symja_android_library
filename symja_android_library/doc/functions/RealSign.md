@@ -4,7 +4,7 @@
 RealSign(x)
 ```
 
-> gives `-1`, `0` or `1` depending on whether `x` is negative, zero or positive. For complex number arguments the function will be left unevaluated.
+> returns the sign assuming real input: `1` for a positive number, `-1` for a negative one and `0` for zero. With a complex number it stays unevaluated.
  
 See
 * [Wikipedia - Sign function](https://en.wikipedia.org/wiki/Sign_function)

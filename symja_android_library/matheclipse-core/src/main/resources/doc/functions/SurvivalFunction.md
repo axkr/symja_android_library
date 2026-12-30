@@ -4,7 +4,7 @@
 SurvivalFunction(dist, x)
 ```
 
-> returns the survival function for the distribution `dist` evaluated at `x`. 
+> returns the probability of a value greater than `x` in the distribution `dist`, which is `1 - CDF(dist, x)`. 
 
 ```
 SurvivalFunction(dist, {x1, x2, ...})

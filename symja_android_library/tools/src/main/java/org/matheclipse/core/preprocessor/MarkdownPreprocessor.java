@@ -24,10 +24,10 @@ import org.matheclipse.core.expression.ImplementationStatus;
  * <code>matheclipse-core</code>.
  *
  * <p>
- * Each index lists the pages in the <code>functions</code> folder beside it and the names which it
- * already contains, in alphabetical order. A name without a page is listed without a link. The icon
- * is the one in the section <code>### Implementation status</code> of the page. A page without this
- * section and a name without a page keep the icon which they have in the index.
+ * Each index lists the pages in the <code>functions</code> folder beside it in alphabetical order. A
+ * name without a page is removed from the index. The icon is the one in the section
+ * <code>### Implementation status</code> of the page. A page without this section keeps the icon
+ * which it has in the index.
  *
  * <pre>
  * MarkdownPreprocessor [--root dir] [--dry-run]
@@ -137,7 +137,6 @@ public class MarkdownPreprocessor {
    */
   static String createIndex(Map<String, String> pages, Map<String, String> oldEntries) {
     Map<String, String> icons = new TreeMap<>(ALPHABETICAL);
-    icons.putAll(oldEntries);
     pages.forEach((name, page) -> {
       String icon = statusIcon(page);
       if (icon != null) {
@@ -145,7 +144,7 @@ public class MarkdownPreprocessor {
       } else if (AST2Expr.PREDEFINED_ALIASES_MAP.containsKey(F.symbolNameNormalized(name))) {
         icons.put(name, ImplementationStatus.STATUS_EMOJIS[ImplementationStatus.ALIAS].strip());
       } else {
-        icons.putIfAbsent(name, "");
+        icons.put(name, oldEntries.getOrDefault(name, ""));
       }
     });
     StringBuilder index = new StringBuilder(HEADER);
@@ -154,13 +153,8 @@ public class MarkdownPreprocessor {
       if (!icon.isEmpty()) {
         index.append(icon).append(' ');
       }
-      if (pages.containsKey(name)) {
-        index.append('[').append(name).append("](functions/").append(name).append(PAGE_SUFFIX)
-            .append(')');
-      } else {
-        index.append(name);
-      }
-      index.append('\n');
+      index.append('[').append(name).append("](functions/").append(name).append(PAGE_SUFFIX)
+          .append(")\n");
     });
     return index.toString();
   }
@@ -179,9 +173,9 @@ public class MarkdownPreprocessor {
     Map<String, String> pages = pagesIn(doc.resolve("functions"));
     String newText = createIndex(pages, oldEntries);
 
-    List<String> withoutPage = new ArrayList<>(oldEntries.keySet());
-    withoutPage.removeAll(pages.keySet());
-    withoutPage.sort(ALPHABETICAL);
+    List<String> removed = new ArrayList<>(oldEntries.keySet());
+    removed.removeAll(pages.keySet());
+    removed.sort(ALPHABETICAL);
     List<String> added = new ArrayList<>(pages.keySet());
     added.removeAll(oldEntries.keySet());
     added.sort(ALPHABETICAL);
@@ -190,7 +184,7 @@ public class MarkdownPreprocessor {
     System.out.println("  pages: " + pages.size());
     System.out.println("  new names: " + added.size() + " " + String.join(" ", added));
     System.out.println(
-        "  names without a page: " + withoutPage.size() + " " + String.join(" ", withoutPage));
+        "  removed, no page: " + removed.size() + " " + String.join(" ", removed));
     if (changed && !dryRun) {
       Files.writeString(file, newText, StandardCharsets.UTF_8);
     }

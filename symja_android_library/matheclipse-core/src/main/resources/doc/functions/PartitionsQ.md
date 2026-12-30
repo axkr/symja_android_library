@@ -3,7 +3,7 @@
 ```
 PartitionsQ(n)
 ```
-> gives the number of partitions of the integer `n` into distinct parts
+> counts the ways to write `n` as a sum of different positive integers. The order of the summands does not matter.
 
 `PartitionsP` and `PartitionsQ` use Euler's pentagonal number recurrences; `n` may be up to `200000`.
 

@@ -10,12 +10,6 @@ See
 * [Wikipedia - Bessel function - Spherical Bessel function](https://en.wikipedia.org/wiki/Bessel_function#Spherical_Bessel_functions)
 
 ### Examples
- 
-
-
-
-
-
 
 ### Implementation status
 
@@ -23,6 +17,4 @@ See
 
 ### Github
 
-* [Implementation of SphericalBesselY](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BesselFunctions.java#L1521) 
-
-* [Rule definitions of SphericalBesselY](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/SphericalBesselYRules.m) 
+* [Implementation of SphericalBesselY](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BesselFunctions.java#L1844)

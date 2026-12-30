@@ -4,21 +4,23 @@
 RootApproximant(x)
 ```
 
-> converts the number `x` to one of the "nearby" algebraic numbers.
+> finds an algebraic number approximating a numeric value `x`.
 
 ```
 RootApproximant(x, n)
 ```
 
-> converts the number `x` to an algebraic number of degree at most `n`.
+> tries only algebraic numbers up to degree `n`.
 
-The candidate polynomials are found with lattice basis reduction. For a degree `d` the rows
+The candidates of degree 1 are the convergents of the continued fraction of `x`. The polynomials of
+higher degree are found with lattice basis reduction. For a degree `d` the rows
 `(e(i) | round(K * Re(x^i)) | round(K * Im(x^i)))` span a lattice whose short vectors are the
 coefficient vectors of the polynomials which nearly vanish at `x`. The scaling factor `K` is
 derived from the precision of `x`.
 
-A candidate is only accepted if its coefficients are much smaller than the ones a meaningless short
-vector would have. If nothing is accepted, `x` is returned unchanged. Increasing the precision of
+There are about `2^b` polynomials whose coefficients take `b` bits to write down, so a candidate says
+something about `x` only if its root agrees with `x` to clearly more bits than that. The candidate with
+the largest excess is returned, whatever its degree. If there is none, `x` is returned unchanged. Increasing the precision of
 the input therefore increases the chance of finding the algebraic number, and reduces the chance of
 a wrong answer.
 
@@ -49,11 +51,25 @@ Root(-1-#1+#1^3&,1,0)
 Root(-2+#1^5&,1,0)
 ```
 
+The error of a candidate is relative to the size of the number:
+
+```
+>> RootApproximant({0.00002, N(700*Sqrt(3))})
+{1/50000,700*Sqrt(3)}
+```
+
 A transcendental number is returned unchanged:
 
 ```
 >> RootApproximant(N(Pi,30))
-3.14159265358979323846264338327
+3.14159265358979323846264338328
+```
+
+With a given degree bound it is approximated by a rational number:
+
+```
+>> RootApproximant(N(Pi), 1)
+80143857/25510582
 ```
 
 `RootApproximant` is `Listable`:
@@ -65,7 +81,7 @@ A transcendental number is returned unchanged:
 
 ### Related terms
 
-[AlgebraicNumberQ](AlgebraicNumberQ.md), [LatticeReduce](LatticeReduce.md), [MinimalPolynomial](MinimalPolynomial.md), [Rationalize](Rationalize.md), [Root](Root.md), [RootReduce](RootReduce.md)
+[AlgebraicNumberQ](AlgebraicNumberQ.md), [LatticeReduce](LatticeReduce.md), `MinimalPolynomial`, [Rationalize](Rationalize.md), `Root`, `RootReduce`
 
 ### Implementation status
 
@@ -73,4 +89,4 @@ A transcendental number is returned unchanged:
 
 ### Github
 
-* [Implementation of RootApproximant](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/RootApproximant.java#L39)
+* [Implementation of RootApproximant](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/RootApproximant.java#L52)

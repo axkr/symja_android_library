@@ -10,13 +10,13 @@ FindIndependentVertexSet(graph)
 FindIndependentVertexSet(graph, n)
 ```
 
-> finds a largest independent vertex set with at most `n` vertices.
+> does the same, but the set may not have more than `n` vertices.
 
 ```
 FindIndependentVertexSet(graph, {n})
 ```
 
-> finds an independent vertex set with exactly `n` vertices.
+> looks for an independent vertex set of the size `n`, neither smaller nor larger.
 
 ```
 FindIndependentVertexSet(graph, {min, max})

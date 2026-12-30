@@ -4,7 +4,7 @@
 LeafCount(expr)
 ```
 
-> returns the total number of indivisible subexpressions in `expr`.
+> returns the number of leaves in an expression: every symbol, string and integer counts, also a symbol which is a head.
 
 ### Examples
 

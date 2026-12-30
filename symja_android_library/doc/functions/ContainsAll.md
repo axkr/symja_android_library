@@ -4,7 +4,7 @@
 ContainsAll(list1, list2)
 ```
 
-> returns `True` if `list1` contains all of the elements that appear in `list2`.
+> tests if a list contains all elements of another list: the result is `True` if every element of `list2` also occurs in `list1`.
 
 
 ### Examples

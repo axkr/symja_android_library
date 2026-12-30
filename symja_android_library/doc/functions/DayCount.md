@@ -4,7 +4,7 @@
 DayCount(date1, date2)
 ```
 
-> returns the number of days from `date1` to `date2`.
+> counts days between two dates. `date1` itself is not counted, `date2` is.
 
 ```
 DayCount(date1, date2, dayspec)

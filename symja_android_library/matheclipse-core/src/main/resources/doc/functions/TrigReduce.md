@@ -4,7 +4,7 @@
 TrigReduce(expr)
 ```
 
-> rewrites products and powers of trigonometric functions in `expr` in terms of trigonometric functions with combined arguments.
+> reduces products and powers of trigonometric functions to sums. A product such as `Sin(x)*Cos(y)` becomes a sum of functions of `x+y` and `x-y`.
  
 ### Examples
 

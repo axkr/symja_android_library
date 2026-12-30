@@ -4,7 +4,7 @@
 RegionCentroid(reg)
 ```
 
-> gives the centroid of the region `reg`.
+> computes the centroid of a geometric region.
 
 The centroid is the mean of the points of the region: the center of mass of a solid or a plane region of uniform density, of a curve of uniform density along its length, or the mean of the points of a `Point` with several points.
 

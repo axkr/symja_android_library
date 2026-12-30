@@ -4,7 +4,7 @@
 InverseCDF(dist, q)
 ```
 
-> returns the inverse cumulative distribution for the distribution `dist` as a function of `q` 
+> returns the quantile of a distribution: the smallest value at which the `CDF` of `dist` reaches `q`. 
 
 
 ```

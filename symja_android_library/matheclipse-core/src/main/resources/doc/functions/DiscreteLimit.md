@@ -43,10 +43,20 @@ E
 >> DiscreteLimit((-1)^n, n -> Infinity) 
 Indeterminate
 
+>> DiscreteLimit(Mod(3*n, 5), n -> Infinity) 
+Indeterminate
+
 >> DiscreteLimit((n / (n + 2)) * E^(-m / (m + 1)), {m -> Infinity, n -> Infinity}) 
 1/E
 ```
 
 ### Related terms 
 [DiscreteRatio](DiscreteRatio.md), [DiscreteShift](DiscreteShift.md), [Limit](Limit.md)
- 
+
+### Implementation status
+
+* &#x2611; - partially implemented
+
+### Github
+
+* [Implementation of DiscreteLimit](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/DiscreteLimit.java#L56)

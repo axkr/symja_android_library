@@ -34,6 +34,16 @@ Drop a submatrix:
 {2, 3, 5, 6, 8, 9}
 ```
 
+`UpTo(n)` drops `n` elements, or all if there are fewer:
+
+```
+>> Drop({a, b, c, d}, UpTo(3))
+{d}
+
+>> Drop({a, b}, UpTo(3))
+{}
+```
+
 Cannot drop positions `-5` through `-2` in `{1, 2, 3, 4, 5, 6}`.
 
 ```
@@ -41,15 +51,10 @@ Cannot drop positions `-5` through `-2` in `{1, 2, 3, 4, 5, 6}`.
 Drop({1, 2, 3, 4, 5, 6}, {-5, -2, -2})
 ```
 
-
-
-
-
-
 ### Implementation status
 
 * &#x2705; - full supported
 
 ### Github
 
-* [Implementation of Drop](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ListFunctions.java#L2502) 
+* [Implementation of Drop](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ListFunctions.java#L3737)

@@ -4,13 +4,13 @@
 AlgebraicNumberTrace(a)
 ```
 
+> is the sum of the conjugates of `a` over the rationals, the trace in the field `Q(a)`.
+
 ```
 AlgebraicNumberTrace(a, Extension -> theta)
 ```
 
 > gives the trace of `a` relative to the field `Q(theta)`, which has to contain `a`.
-
-> gives the trace of the algebraic number `a` in the field `Q(a)` it generates.
 
 The trace is the negated second highest coefficient of the monic minimal polynomial of `a`.
 It is defined for an algebraic number of any degree.

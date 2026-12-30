@@ -4,7 +4,7 @@
 Nand(arg1, arg2, ...)
 ```
 
-> Logical NAND function. It evaluates its arguments in order, giving `True` immediately if any of them are `False`, and `False` if they are all `True`.
+> implements the logical NAND function, the same as `Not(And(arg1, arg2, ...))`. The arguments are evaluated from left to right, and the first one which is `False` ends the evaluation with the result `True`.
 
 See 
 * [Wikipedia - Sheffer stroke](https://en.wikipedia.org/wiki/Sheffer_stroke)

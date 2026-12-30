@@ -4,7 +4,7 @@
 InverseGammaRegularized(a, s)
 ```
 
-> returns the inverse of the regularized incomplete gamma function: the solution `z` of `GammaRegularized(a, z) == s`.
+> inverts `GammaRegularized`: the result is the solution `z` of `GammaRegularized(a, z) == s`.
 
 ```
 InverseGammaRegularized(a, z0, s)

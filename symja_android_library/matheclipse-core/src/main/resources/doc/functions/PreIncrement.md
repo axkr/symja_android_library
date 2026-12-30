@@ -6,7 +6,7 @@ PreIncrement(x)
 ++x
 ```
 
-> increments `x` by `1`, returning the new value of `x`. 
+> increments a variable by `1` and returns the new value. 
 
 ### Examples
 

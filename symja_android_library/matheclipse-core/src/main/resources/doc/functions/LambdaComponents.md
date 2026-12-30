@@ -10,7 +10,7 @@ LambdaComponents(graph)
 LambdaComponents(graph, {v1, v2, ...})
 ```
 
-> returns only the lambda components which contain at least one of the vertices `v1, v2, ...`.
+> leaves out the lambda components in which none of the vertices `v1, v2, ...` lies.
 
 The number of edge-independent paths between two vertices is the smallest number of edges whose removal separates them. Lambda components do not overlap partially: two of them are either disjoint, or one contains the other, so a vertex can belong to several lambda components of different sizes.
 

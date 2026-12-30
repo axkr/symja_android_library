@@ -4,19 +4,19 @@
 MapAt(f, expr, n)
 ```
 
-> applies `f` to the element at position `n` in `expr`. If `n` is negative, the position is counted from the end.
+> replaces the `n`-th element `e` of `expr` by `f(e)`. With a negative `n` the last element is number `-1`.
 	
 ```
 MapAt(f, expr, {i, j, ...})
 ```
 
-> applies `f` to the part of `expr` at position `{i, j, ...}`.
+> does the same for a nested element: the `j`-th element of the `i`-th one, and so on.
 
 ```
 MapAt(f, pos)
 ```
 
-> represents an operator form of `MapAt` that can be applied to an expression..
+> is the operator form: `MapAt(f, pos)[expr]` is the same as `MapAt(f, expr, pos)`.
 
 ### Examples
 

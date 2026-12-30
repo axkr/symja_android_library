@@ -4,7 +4,7 @@
 VertexEccentricity(graph, vertex)
 ```
 
-> compute the eccentricity of `vertex` in the `graph`. It's the length of the longest shortest path from the `vertex` to every other vertex in the `graph`.
+> returns the maximum distance from a vertex, that is the distance between `vertex` and the vertex of `graph` which is farthest away from it.
 
 See
 * [Wikipedia - Distance (graph_theory)](https://en.wikipedia.org/wiki/Distance_(graph_theory))

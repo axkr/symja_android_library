@@ -33,21 +33,19 @@ public class MarkdownPreprocessorTest {
   }
 
   @Test
-  public void sortsAndKeepsNamesWithoutPage() {
+  public void sortsAndRemovesNamesWithoutPage() {
     String index = MarkdownPreprocessor.createIndex(
         Map.of("Foo", FULL, "bar", PARTIAL, "$Foo", NO_STATUS, "Foo2", NO_STATUS), //
         Map.of("Foo", "&#x274C;", "Foo2", "&#x1F9EA;", "Baz", "&#x2615;", "Zoo", ""));
     assertEquals("""
         * [$Foo](functions/$Foo.md)
         * &#x2611; [bar](functions/bar.md)
-        * &#x2615; Baz
         * &#x2705; [Foo](functions/Foo.md)
         * &#x1F9EA; [Foo2](functions/Foo2.md)
-        * Zoo
         """, listOf(index));
     // the index is read back without a loss
-    assertEquals(Map.of("$Foo", "", "bar", "&#x2611;", "Baz", "&#x2615;", "Foo", "&#x2705;",
-        "Foo2", "&#x1F9EA;", "Zoo", ""), MarkdownPreprocessor.entriesOf(index));
+    assertEquals(Map.of("$Foo", "", "bar", "&#x2611;", "Foo", "&#x2705;", "Foo2", "&#x1F9EA;"),
+        MarkdownPreprocessor.entriesOf(index));
   }
 
   @Test
@@ -72,10 +70,9 @@ public class MarkdownPreprocessorTest {
         listOf(Files.readString(index)));
     assertFalse(MarkdownPreprocessor.updateIndex(doc, false));
 
-    // the name of a deleted page stays without a link
+    // the name of a deleted page is removed
     Files.delete(functions.resolve("Bar.md"));
     assertTrue(MarkdownPreprocessor.updateIndex(doc, false));
-    assertEquals("* &#x2611; Bar\n* &#x2705; [Foo](functions/Foo.md)\n",
-        listOf(Files.readString(index)));
+    assertEquals("* &#x2705; [Foo](functions/Foo.md)\n", listOf(Files.readString(index)));
   }
 }

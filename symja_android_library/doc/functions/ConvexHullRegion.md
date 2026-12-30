@@ -10,7 +10,7 @@ ConvexHullRegion({p1, p2, ...})
 ConvexHullRegion(reg)
 ```
 
-> gives the convex hull of the region `reg`.
+> gives the smallest convex region which contains `reg`.
 
 The points can have one, two or three numeric coordinates. The hull is the simplest region which describes it:
 

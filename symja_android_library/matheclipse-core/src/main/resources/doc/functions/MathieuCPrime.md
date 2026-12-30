@@ -4,7 +4,7 @@
 MathieuCPrime(a, q, z)
 ```
 
-> returns the derivative with respect to `z` of the even Mathieu function `MathieuC(a, q, z)`.
+> is the derivative of `MathieuC(a, q, z)` in the variable `z`.
 
 The Mathieu functions solve `y''(z) + (a - 2*q*Cos(2*z))*y(z) == 0` for an arbitrary characteristic value `a`. They are the even and the odd part of the Floquet solution `Sum(c(k)*Exp(I*(nu+2*k)*z), {k,-Infinity,Infinity})` with `Sum(Abs(c(k))^2, k) == 1`, so that `MathieuC(a, 0, z) == Cos(Sqrt(a)*z)` and `MathieuS(a, 0, z) == Sin(Sqrt(a)*z)`.
 

@@ -4,7 +4,7 @@
 PrimePi(x)
 ```
 
-> gives the number of primes less than or equal to `x`.
+> counts the primes `p` with `p <= x`.
 
 ```
 PrimePi(x, Method -> "...")

@@ -4,7 +4,7 @@
 ChebyshevU(n, x)
 ```
 
-> returns the Chebyshev polynomial of the second kind `U_n(x)`.
+> is the polynomial `U_n(x)` with `U_n(Cos(t)) = Sin((n+1)*t)/Sin(t)`. These polynomials are known as the Chebyshev polynomials of the second kind.
 
 See:  
 * [Wikipedia - Chebyshev polynomials](https://en.wikipedia.org/wiki/Chebyshev_polynomials)

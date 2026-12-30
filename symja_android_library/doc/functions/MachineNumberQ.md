@@ -4,7 +4,7 @@
 MachineNumberQ(expr)
 ```
 
-> returns `True` if `expr` is a machine-precision real or complex number.
+> tests whether `expr` is an inexact number, real or complex, which is stored in machine precision.
 
 ### Examples
 

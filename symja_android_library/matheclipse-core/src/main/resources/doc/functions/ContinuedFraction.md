@@ -10,7 +10,7 @@ ContinuedFraction(number)
 ContinuedFraction(number, n)
 ```
  
-> generate the first `n` terms in the continued fraction representation of `number`. 
+> returns only the first `n` terms. This also works for other numbers such as `Pi`. 
 
 See:  
 * [Wikipedia - Continued fraction](https://en.wikipedia.org/wiki/Continued_fraction)

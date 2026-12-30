@@ -4,13 +4,13 @@
 UnitStep(expr)
 ```
 
-> returns `0`, if `expr` is less than `0` and returns `1`, if `expr` is greater equal than `0`.
+> is the unit step function: `0` for a negative number and `1` for every other real number.
 
 ```
 UnitStep(x1, x2, ...)
 ```
 
-> return the multidimensional unit step function which is `1` only if none of the `xi` are negative.
+> is `0` if at least one of the numbers `xi` is negative, and `1` otherwise.
   
 See
 * [Wikipedia - Heaviside step function](https://en.wikipedia.org/wiki/Heaviside_step_function)  

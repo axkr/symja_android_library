@@ -4,7 +4,7 @@
 PlanarGraphQ(g)
 ```
 
-> Returns `True` if `g` is a planar graph and `False` otherwise.
+> tests whether a graph is planar, which means that it can be drawn in the plane without crossing edges.
 
 See
 * [Wikipedia - Planar graph](https://en.wikipedia.org/wiki/Planar_graph) 

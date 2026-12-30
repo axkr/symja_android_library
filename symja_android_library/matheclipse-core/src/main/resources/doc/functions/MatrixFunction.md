@@ -22,5 +22,20 @@ An example from Wikipedia:
 {{2.81144,0.407999},{0.271999,2.81144}}
 ```
 
+A matrix with fewer eigenvectors than rows:
+
+```
+>> MatrixFunction(Log, {{5.0,1.0,0},{-1,3,0},{0,1,4}})
+{{1.63629,0.25,0.0},{-0.25,1.13629,0.0},{0.03125,0.28125,1.38629}}
+```
+
 ### Related terms 
 [JordanDecomposition](JordanDecomposition.md), [MatrixExp](MatrixExp.md), [MatrixLog](MatrixLog.md), [SchurDecomposition](SchurDecomposition.md)
+
+### Implementation status
+
+* &#x2705; - full supported
+
+### Github
+
+* [Implementation of MatrixFunction](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/MatrixFunction.java#L42)

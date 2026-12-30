@@ -28,10 +28,12 @@ For a negative integer `a` the series ends, and the result is a polynomial:
 1-2*x+x^2/2
 ```
 
+The number of ways to place any number of rooks which don't attack each other on a board of `n` rows and `n` columns, for `n = 0, 1, 2, ...`: [OEIS - A002720](https://oeis.org/A002720)
 
-
-
-
+```
+>> Table(n!*Hypergeometric1F1(-n, 1, -1), {n, 0, 10})
+{1,2,7,34,209,1546,13327,130922,1441729,17572114,234662231}
+```
 
 ### Implementation status
 
@@ -39,6 +41,4 @@ For a negative integer `a` the series ends, and the result is a polynomial:
 
 ### Github
 
-* [Implementation of Hypergeometric1F1](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/HypergeometricFunctions.java#L1058) 
-
-* [Rule definitions of Hypergeometric1F1](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/Hypergeometric1F1Rules.m) 
+* [Implementation of Hypergeometric1F1](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/HypergeometricFunctions.java#L1428)

@@ -4,7 +4,7 @@
 ParallelMap(f, expr)
 ```
 
-> applies `f` in parallel to each element of `expr`: `h(f(e1), f(e2), ...)` for `expr = h(e1, e2, ...)`.
+> applies a function in parallel to the elements of `expr`: `h(f(e1), f(e2), ...)` for `expr = h(e1, e2, ...)`.
 
 ```
 ParallelMap(f, expr, levelspec)

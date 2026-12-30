@@ -10,7 +10,7 @@ LuccioSamiComponents(graph)
 LuccioSamiComponents(graph, {v1, v2, ...})
 ```
 
-> returns only the Luccio-Sami components which contain at least one of the vertices `v1, v2, ...`.
+> leaves out the Luccio-Sami components in which none of the vertices `v1, v2, ...` lies.
 
 Every Luccio-Sami component is also a lambda component.
 

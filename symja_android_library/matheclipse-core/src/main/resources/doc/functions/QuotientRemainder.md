@@ -4,7 +4,7 @@
 QuotientRemainder(m, n)
 ```
 
-> computes a list of the quotient and remainder from division of `m` and `n`.
+> returns the quotient and remainder of integer division as `{Quotient(m, n), Mod(m, n)}`.
 
 See 
 * [Wikipedia - Quotient](https://en.wikipedia.org/wiki/Quotient)

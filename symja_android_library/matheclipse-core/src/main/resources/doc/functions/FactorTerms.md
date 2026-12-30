@@ -4,7 +4,7 @@
 FactorTerms(poly)
 ```
 
-> pulls out any overall numerical factor in `poly`.
+> pulls out the greatest common numerical factor from the terms of `poly`.
 
 ### Examples
 

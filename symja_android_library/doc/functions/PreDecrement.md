@@ -6,7 +6,7 @@ PreDecrement(x)
 --x
 ```
 
-> decrements `x` by `1`, returning the new value of `x`. 
+> decrements a variable by `1` and returns the new value. 
 
 ### Examples
 

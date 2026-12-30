@@ -4,13 +4,13 @@
 Discriminant(poly, var)
 ```
 
-> computes the discriminant of the polynomial `poly` with respect to the variable `var`.
+> combines the coefficients of `poly` to an expression which is zero exactly when `poly`, as a polynomial in `var`, has a multiple root.
 
 ```
 Discriminant(poly, var, Modulus->n)
 ```
 
-> computes the discriminant with its integer coefficients reduced modulo `n`.
+> reduces the integer coefficients of the discriminant modulo `n`.
 
 See:  
 * [Wikipedia - Discriminant](https://en.wikipedia.org/wiki/Discriminant)

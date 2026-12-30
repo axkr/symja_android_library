@@ -4,13 +4,13 @@
 AlgebraicNumberNorm(a)
 ```
 
+> is the product of the conjugates of `a` over the rationals, the norm in the field `Q(a)`.
+
 ```
 AlgebraicNumberNorm(a, Extension -> theta)
 ```
 
 > gives the norm of `a` relative to the field `Q(theta)`, which has to contain `a`.
-
-> gives the norm of the algebraic number `a` in the field `Q(a)` it generates.
 
 The norm is `(-1)^n` times the constant coefficient of the monic minimal polynomial of `a`,
 where `n` is its degree. It is defined for an algebraic number of any degree.

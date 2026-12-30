@@ -2,9 +2,10 @@
 
 ```
 FindLinearRecurrence(list)
+FindLinearRecurrence(list, k)
 ```
 
-> compute a minimal linear recurrence which returns list.
+> compute a minimal linear recurrence of order at most `k` which returns list. A recurrence of order `l` must be confirmed by at least one element beyond the `2*l` elements it is fitted to; otherwise the function stays unevaluated.
 
 See
 * [Wikipedia - Recurrence relation](https://en.wikipedia.org/wiki/Recurrence_relation)
@@ -17,15 +18,10 @@ See
 {5,-2,6,-11}
 ```
 
-
-
-
-
-
 ### Implementation status
 
 * &#x2611; - partially implemented
 
 ### Github
 
-* [Implementation of FindLinearRecurrence](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L3028) 
+* [Implementation of FindLinearRecurrence](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L4405)

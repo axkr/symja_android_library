@@ -4,7 +4,7 @@
 RealAbs(x)
 ```
 
-> returns the absolute value of the real number `x`. For complex number arguments the function will be left unevaluated.
+> returns the absolute value assuming real input. With a complex number it stays unevaluated.
   
 
 See:

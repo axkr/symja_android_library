@@ -11,13 +11,13 @@ StringRiffle({s1, s2, s3, ...})
 StringRiffle(list, "sep")
 ```
 
-> inserts the separator `sep` between all elements in list.
+> joins a list of strings with the separator `sep`.
 
 ```
 StringRiffle(list, {"left", "sep", "right"})
 ```
 
-> use `left` and `right` as delimiters after concatenation.
+> also puts `left` in front of the result and `right` behind it.
 
 ### Examples
 
