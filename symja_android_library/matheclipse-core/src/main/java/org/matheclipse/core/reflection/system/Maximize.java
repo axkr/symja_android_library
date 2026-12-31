@@ -26,6 +26,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.eval.TimeLimits;
+import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -1278,7 +1279,8 @@ public class Maximize extends AbstractFunctionEvaluator {
       engine.setQuietMode(quiet);
     }
     if (result.isPresent()) {
-      return withNumericPoint(result, engine);
+      final IExpr exactPoint = result;
+      return DataPrecision.with(ast.arg1(), engine, () -> withNumericPoint(exactPoint, engine));
     }
     IExpr numeric = engine.evaluate(F.binaryAST2(numericHead, ast.arg1(), ast.arg2()));
     if (numeric.isAST(numericHead)
@@ -1289,22 +1291,28 @@ public class Maximize extends AbstractFunctionEvaluator {
   }
 
   /**
-   * The extremum <code>{value, {x-&gt;x0, ...}}</code> of a problem with machine numbers with the
-   * exact coordinates <code>x0</code> of its point evaluated to machine numbers, too.
+   * The extremum <code>{value, {x-&gt;x0, ...}}</code> of a problem with machine numbers with an
+   * exact value and the exact coordinates <code>x0</code> of its point evaluated to machine
+   * numbers, too, or to numbers with the precision of the engine.
    */
   private static IExpr withNumericPoint(IExpr result, EvalEngine engine) {
     if (!result.isList2() || !result.second().isListOfRules()) {
       return result;
     }
-    IAST point = (IAST) result.second();
-    IASTMutable numericPoint = point.copy();
-    for (int i = 1; i < point.size(); i++) {
-      IExpr coordinate = point.get(i).second();
-      if (!coordinate.isInexactNumber() && coordinate.isNumericFunction(true)) {
-        numericPoint.set(i, F.Rule(point.get(i).first(), engine.evalN(coordinate)));
-      }
+    return F.list(numericValue(result.first(), engine), ((IAST) result.second())
+        .map(rule -> F.Rule(rule.first(), numericValue(rule.second(), engine)), 1));
+  }
+
+  /** The inexact number of an exact numeric value, or <code>value</code> itself. */
+  private static IExpr numericValue(IExpr value, EvalEngine engine) {
+    if (value.isInexactNumber() || value.isDirectedInfinity() || value.isIndeterminate()) {
+      return value;
     }
-    return F.list(result.first(), numericPoint);
+    // N(x) of one argument gives a machine number whatever the precision of the engine is
+    final IExpr number =
+        engine.isArbitraryMode() ? engine.evalN(value, engine.getNumericPrecision())
+            : engine.evalN(value);
+    return number.isNumber() ? number : value;
   }
 
   /**
@@ -2401,8 +2409,15 @@ public class Maximize extends AbstractFunctionEvaluator {
         }
         derivative = factors.oneIdentity1();
       }
-      IExpr solution = derivative.isNumber() && !derivative.isZero() ? F.CEmptyList
-          : engine.evalQuiet(F.SolveDistinct(F.Equal(derivative, F.C0), x, S.Reals));
+      IExpr solution = derivative.isNumber() && !derivative.isZero() ? F.CEmptyList : F.NIL;
+      if (solution.isNIL() && derivative.has(y -> y.isInexactNumber(), false)
+          && Double.isFinite(endValue(lo, engine)) && Double.isFinite(endValue(hi, engine))) {
+        // infinitely many zeros on the real line may be finitely many in the interval
+        solution = NSolve.rootsBetween(derivative, x, lo, hi, engine);
+      }
+      if (solution.isNIL()) {
+        solution = engine.evalQuiet(F.SolveDistinct(F.Equal(derivative, F.C0), x, S.Reals));
+      }
       if (!solution.isList() || !solution.isFree(S.Solve)
           || !realPointsAndFamilies((IAST) solution, stationary, families, engine)) {
         return false;

@@ -280,9 +280,8 @@ public final class AntiderivativeCheck {
 
   /**
    * Does <code>D(antiderivative, x)</code> differ from <code>integrand</code> at one of the points
-   * of {@link #agreesOffTheRealLine} in the right half plane, one above and one below the real
-   * line? Rewrites like <code>Log(x^2) -&gt; 2*Log(x)</code> hold there, a branch which is right on
-   * one side of the positive reals only, like <code>Log(-x) -&gt; Log(x)+I*Pi</code>, fails on the
+   * of {@link #agreesOffTheRealLine}? A branch which is right on one side of a cut only, like
+   * <code>Log(-x) -&gt; Log(x)+I*Pi</code> or <code>Log(x^2) -&gt; 2*Log(x)</code>, fails on the
    * other side. A point where either side is no number decides nothing, so an antiderivative of
    * functions which are only defined on the real line passes.
    */
@@ -290,9 +289,6 @@ public final class AntiderivativeCheck {
       EvalEngine engine) {
     IExpr derivative = engine.evalQuiet(F.D(antiderivative, x));
     for (int[] point : OFF_LINE_POINTS) {
-      if (point[0] <= 0) {
-        continue;
-      }
       IExpr machine = F.complexNum(point[0] / 100.0, point[1] / 100.0);
       IExpr.COMPARE_TERNARY agrees = compareAt(derivative, integrand, x, machine, 0, 1e-8, engine);
       if (agrees == IExpr.COMPARE_TERNARY.FALSE) {

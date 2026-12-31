@@ -22,6 +22,7 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.numerics.functions.BesselIK;
 import org.matheclipse.core.numerics.functions.BesselJY;
 import org.matheclipse.core.numerics.functions.ComplexGamma;
+import org.matheclipse.core.numerics.functions.RealAiry;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
@@ -304,6 +305,9 @@ public class DMath {
       return Math.exp(-zeta) / (2.0 * Math.sqrt(Math.PI) * Math.sqrt(Math.sqrt(value)))
           * airySeries(zeta, -1, false);
     }
+    if (Math.abs(value) <= RealAiry.MAX_ARGUMENT) {
+      return RealAiry.value(value, false, false);
+    }
     try {
       return EvalEngine.getApfloatDouble().airyAi(apfloatOf(value)).doubleValue();
     } catch (LossOfPrecisionException lpe) {
@@ -323,6 +327,9 @@ public class DMath {
       double zeta = 2.0 / 3.0 * value * Math.sqrt(value);
       return -Math.sqrt(Math.sqrt(value)) * Math.exp(-zeta) / (2.0 * Math.sqrt(Math.PI))
           * airySeries(zeta, -1, true);
+    }
+    if (Math.abs(value) <= RealAiry.MAX_ARGUMENT) {
+      return RealAiry.value(value, false, true);
     }
     try {
       return EvalEngine.getApfloatDouble().airyAiPrime(apfloatOf(value)).doubleValue();
@@ -350,6 +357,9 @@ public class DMath {
       return Math.exp(zeta) / (Math.sqrt(Math.PI) * Math.sqrt(Math.sqrt(value)))
           * airySeries(zeta, 1, false);
     }
+    if (Math.abs(value) <= RealAiry.MAX_ARGUMENT) {
+      return RealAiry.value(value, true, false);
+    }
     try {
       return EvalEngine.getApfloatDouble().airyBi(apfloatOf(value)).doubleValue();
     } catch (LossOfPrecisionException lpe) {
@@ -370,6 +380,9 @@ public class DMath {
       return Math.sqrt(Math.sqrt(value)) * Math.exp(zeta) / Math.sqrt(Math.PI)
           * airySeries(zeta, 1, true);
     }
+    if (Math.abs(value) <= RealAiry.MAX_ARGUMENT) {
+      return RealAiry.value(value, true, true);
+    }
     try {
       return EvalEngine.getApfloatDouble().airyBiPrime(apfloatOf(value)).doubleValue();
     } catch (LossOfPrecisionException lpe) {
@@ -379,6 +392,10 @@ public class DMath {
 
   public static double angerJ(double v, double z) {
     return EvalEngine.getApfloatDouble().angerJ(apfloatOf(v), apfloatOf(z)).doubleValue();
+  }
+
+  private static boolean isInteger(double v) {
+    return !Double.isInfinite(v) && v == Math.rint(v);
   }
 
   /**
@@ -394,6 +411,9 @@ public class DMath {
     }
     if (x > 0.0) {
       return besselGuarded(ApcomplexBesselMath::besselI, v, x);
+    }
+    if (x < 0.0 && isInteger(v)) {
+      return v % 2.0 == 0.0 ? besselI(v, -x) : -besselI(v, -x);
     }
     return EvalEngine.getApfloatDouble().besselI(apfloatOf(v), apfloatOf(x)).doubleValue();
   }
@@ -479,6 +499,10 @@ public class DMath {
       // beyond the validated domain: the expansion for a large argument, which keeps the phase
       double[] hankel = BesselJY.hankel(v, x);
       return hankel != null ? hankel[0] : besselGuarded(ApcomplexBesselMath::besselJ, v, x);
+    }
+    if (x < 0.0 && isInteger(v)) {
+      // an even or odd function: the series below takes milliseconds for each value
+      return v % 2.0 == 0.0 ? besselJ(v, -x) : -besselJ(v, -x);
     }
     return EvalEngine.getApfloatDouble().besselJ(apfloatOf(v), apfloatOf(x)).doubleValue();
   }

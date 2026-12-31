@@ -1305,6 +1305,62 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return value.isFree(dummy) ? value : F.NIL;
   }
 
+  /**
+   * The definite integral of a function with dependent logarithms for positive values of a limit
+   * with a parameter: <code>1/(x*Log(x)*Log(x^2))</code> from <code>2</code> to <code>b</code> for
+   * <code>b&gt;0</code>.
+   */
+  private static @AllowNIL IExpr withPositiveLimits(IAST integral, IExpr integrand, IAST range,
+      EvalEngine engine) {
+    final IASTAppendable conditions = F.ast(S.And);
+    PrimitiveTowerIntegration.withDependentLogs(integrand, range.arg1(), range.arg2(),
+        range.arg3(), conditions, engine);
+    if (conditions.isEmpty()) {
+      return F.NIL;
+    }
+    final IExpr condition = conditions.oneIdentity0();
+    final IExpr value = IAssumptions.withExtended(condition, engine,
+        () -> engine.evaluate(integral.setAtCopy(1, integrand).setAtCopy(2, range)));
+    if (!value.isFreeAST(S.Integrate)) {
+      return F.NIL;
+    }
+    if (value.isConditionalExpression()) {
+      // b>0 follows from b>1
+      final IExpr open = IAssumptions.withExtended(value.second(), engine,
+          () -> conditions.select(c -> !engine.evalQuiet(F.Refine(c)).isTrue()));
+      return F.ConditionalExpression(value.first(), F.And(open, value.second()));
+    }
+    return F.ConditionalExpression(value, condition);
+  }
+
+  /**
+   * The integral of a function with several logarithms over a range of negative numbers by
+   * <code>x == -u</code>: with <code>Log(-u) == Log(u)+I*Pi</code> for <code>u&gt;0</code> the
+   * function <code>1/(x*Log(x)*Log(x^4))</code> has one logarithm <code>Log(u)</code>.
+   */
+  private static @AllowNIL IExpr overNegativeRange(IAST integral, IExpr integrand, IAST range,
+      EvalEngine engine) {
+    final IExpr lower = range.arg2();
+    final IExpr upper = range.arg3();
+    if (!lower.isNumericFunction(true) || !upper.isNumericFunction(true)
+        || !engine.evalTrue(F.And(F.LessEqual(lower, F.C0), F.LessEqual(upper, F.C0)))) {
+      return F.NIL;
+    }
+    final ISymbol u = F.Dummy("u");
+    final IExpr from = engine.evaluate(F.Negate(lower));
+    final IExpr to = engine.evaluate(F.Negate(upper));
+    final IExpr reflected =
+        engine.evaluate(F.Negate(F.subst(integrand, range.arg1(), F.Negate(u))));
+    final IExpr positive =
+        PrimitiveTowerIntegration.withPositiveArguments(reflected, u, from, to, engine);
+    if (positive == reflected) {
+      return F.NIL;
+    }
+    final IExpr value = engine.evalQuiet(
+        integral.setAtCopy(1, positive).setAtCopy(2, F.List(u, from, to)));
+    return value.isFreeAST(S.Integrate) && value.isFree(u) ? value : F.NIL;
+  }
+
   private IExpr evaluateIntegrate(IAST holdallAST, final int argSize, final IExpr[] option,
       final EvalEngine engine, IAST originalAST) {
     if (Config.JAS_NO_THREADS) {
@@ -1853,7 +1909,22 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           }
           // Integrate(f(x), {x,a,b})
           IAST copy = holdallAST.setAtCopy(2, xList.arg1());
+          final IExpr collapsed = PrimitiveTowerIntegration.withDependentLogs(arg1, variable,
+              xList.arg2(), xList.arg3(), null, engine);
+          if (collapsed != arg1) {
+            copy = copy.setAtCopy(1, collapsed);
+          }
           IExpr temp = engine.evaluate(copy);
+          if (!temp.isFreeAST(S.Integrate)) {
+            final IExpr conditional = withPositiveLimits(holdallAST, arg1, xList, engine);
+            if (conditional.isPresent()) {
+              return conditional;
+            }
+            final IExpr reflected = overNegativeRange(holdallAST, arg1, xList, engine);
+            if (reflected.isPresent()) {
+              return reflected;
+            }
+          }
           // a Boole factor free of the variable is a constant factor of the antiderivative
           boolean antiderivative = temp.isFreeAST(h -> h == S.Integrate) //
               && temp.isFree(e -> e.isAST(S.Boole) && !e.isFree(variable), true) //

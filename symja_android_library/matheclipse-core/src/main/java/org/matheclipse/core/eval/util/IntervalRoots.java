@@ -4,7 +4,9 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import org.hipparchus.special.Erf;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.expression.DMath;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
@@ -105,6 +107,11 @@ public final class IntervalRoots {
   private final boolean onlyReals;
   /** A function in the equations, like <code>Log</code>, isn't real for all real arguments. */
   private boolean hasDomain;
+  /**
+   * The proved solutions are only counted: a box without a decision, like the one at the end of the
+   * domain of <code>x*Log(x)</code>, is left out.
+   */
+  private boolean onlyCount;
   /** The box of the last evaluation contains points at which a function isn't real. */
   private boolean leavesReals;
 
@@ -182,6 +189,7 @@ public final class IntervalRoots {
       }
     }
     // in a smaller region the solutions are only counted
+    roots.onlyCount = true;
     return roots.n <= 2 && roots.search(COUNTED_REGION) == TOO_MANY ? TOO_MANY : null;
   }
 
@@ -270,6 +278,17 @@ public final class IntervalRoots {
       return base == null || factor == null ? null
           : new Node(ID.Exp, new Node(ID.Times, factor, base));
     }
+    if (ast.isAST(S.BesselJ, 3)) {
+      final int order = ast.arg1().toIntDefault();
+      if (order == Integer.MIN_VALUE || Math.abs(order) > MAX_BESSEL_ORDER) {
+        return null;
+      }
+      final Node bessel = unary(ID.BesselJ, ast.arg2());
+      if (bessel != null) {
+        bessel.index = order;
+      }
+      return bessel;
+    }
     if (!ast.isAST1()) {
       return null;
     }
@@ -285,7 +304,10 @@ public final class IntervalRoots {
       case ID.ArcCos:
       case ID.ArcSinh:
       case ID.Abs:
+      case ID.Erf:
         return unary(ast.headID(), ast.arg1());
+      case ID.Erfc:
+        return compile(F.Subtract(F.C1, F.Erf(ast.arg1())));
       case ID.Tan:
         return quotient(ast.arg1(), ID.Sin, ID.Cos);
       case ID.Cot:
@@ -387,6 +409,8 @@ public final class IntervalRoots {
       case ID.Sin:
       case ID.Cos:
       case ID.Tanh:
+      case ID.Erf:
+      case ID.BesselJ:
         return 0.0;
       default:
         return Double.POSITIVE_INFINITY;
@@ -556,6 +580,41 @@ public final class IntervalRoots {
         d1 = up(1.0 / small / small, 4);
         break;
       }
+      case ID.Erf: {
+        v.lo = Math.max(-1.0, widened(erf(x0), -ERF_ERROR));
+        v.hi = Math.min(1.0, widened(erf(x1), ERF_ERROR));
+        final double large = Math.max(Math.abs(x0), Math.abs(x1));
+        final double small = x0 <= 0.0 && x1 >= 0.0 ? 0.0 : Math.min(Math.abs(x0), Math.abs(x1));
+        d0 = Math.max(0.0, widened(erfSlope(large), -10.0 * ERF_ERROR));
+        d1 = up(widened(erfSlope(small), 10.0 * ERF_ERROR), 1);
+        break;
+      }
+      case ID.BesselJ: {
+        final double small = x0 <= 0.0 && x1 >= 0.0 ? 0.0 : Math.min(Math.abs(x0), Math.abs(x1));
+        final double bound = besselBound(node.index, small);
+        final double slopeBound = up((besselBound(node.index - 1, small)
+            + besselBound(node.index + 1, small)) / 2.0, 2);
+        v.lo = -bound;
+        v.hi = bound;
+        d0 = -slopeBound;
+        d1 = slopeBound;
+        final double radius = up((x1 - x0) / 2.0, 1);
+        if (radius < 2.0) {
+          // all derivatives have absolute values up to 1, by the integral of Bessel
+          final double middle = x0 + (x1 - x0) / 2.0;
+          final double distance = up(Math.max(middle - x0, x1 - middle), 1);
+          final double value = DMath.besselJ(node.index, middle);
+          final double slope = (DMath.besselJ(node.index - 1, middle)
+              - DMath.besselJ(node.index + 1, middle)) / 2.0;
+          final double change = up(BESSEL_ERROR + distance
+              * Math.min(1.0, Math.abs(slope) + BESSEL_ERROR + distance / 2.0), 4);
+          v.lo = Math.max(v.lo, down(value - change, 1));
+          v.hi = Math.min(v.hi, up(value + change, 1));
+          d0 = Math.max(d0, down(slope - distance - BESSEL_ERROR, 2));
+          d1 = Math.min(d1, up(slope + distance + BESSEL_ERROR, 2));
+        }
+        break;
+      }
       case ID.ArcTan: {
         v.lo = down(Math.atan(x0), 2);
         v.hi = up(Math.atan(x1), 2);
@@ -626,6 +685,42 @@ public final class IntervalRoots {
       v.dhi[i] = productHigh(a.dlo[i], a.dhi[i], d0, d1);
     }
     return v;
+  }
+
+  /** A bound of the relative error of the machine number <code>Erf(x)</code>. */
+  private static final double ERF_ERROR = 2.0e-14;
+
+  /** The largest order for which the machine numbers have {@link #BESSEL_ERROR}. */
+  private static final int MAX_BESSEL_ORDER = 16;
+
+  /** A bound of the absolute error of the machine number <code>BesselJ(n,x)</code>. */
+  private static final double BESSEL_ERROR = 2.0e-13;
+
+  /**
+   * An upper bound of <code>Abs(BesselJ(n,t))</code> for <code>Abs(t)&gt;=x</code>. The product of
+   * <code>Sqrt(t^2-n^2)</code> and the square of the modulus of the functions <code>J</code> and
+   * <code>Y</code> increases to <code>2/Pi</code>.
+   */
+  private static double besselBound(int n, double x) {
+    if (!(x > Math.abs(n))) {
+      return 1.0;
+    }
+    final double root = Math.sqrt(x - Math.abs(n)) * Math.sqrt(x + Math.abs(n));
+    return Math.min(1.0, up(Math.sqrt(2.0 / Math.PI / root), 8));
+  }
+
+  private static double widened(double value, double relativeError) {
+    return value + relativeError * Math.abs(value);
+  }
+
+  private static double erf(double x) {
+    // the square of a small number underflows
+    return Math.abs(x) < 1.0e-8 ? 2.0 / Math.sqrt(Math.PI) * x : Erf.erf(x);
+  }
+
+  /** The derivative of <code>Erf(x)</code>. */
+  private static double erfSlope(double x) {
+    return 2.0 / Math.sqrt(Math.PI) * Math.exp(-x * x);
   }
 
   private static double lowSum(double a, double b) {
@@ -746,6 +841,9 @@ public final class IntervalRoots {
         // the solutions at which a function isn't real aren't found
         final int widest = widest(box);
         if (widest < 0 || Arrays.stream(values).anyMatch(v -> v == null) && isAllowed(box)) {
+          if (onlyCount) {
+            continue;
+          }
           return null;
         }
         pushHalves(box, widest, middle(box[0][widest], box[1][widest]), stack);
@@ -812,6 +910,9 @@ public final class IntervalRoots {
       }
       final int widest = widest(rest);
       if (widest < 0) {
+        if (onlyCount) {
+          continue;
+        }
         if (n != 1) {
           return null;
         }

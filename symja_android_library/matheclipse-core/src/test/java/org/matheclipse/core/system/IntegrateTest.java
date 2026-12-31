@@ -255,15 +255,17 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
    * verified by differentiating back rather than by pinning them.
    */
   /**
-   * The structure-theorem step for rationally dependent logarithms: {@code Log(x^2) = 2*Log(x)}, so
-   * {@code Log(x)+Log(x^2) = 3*Log(x)} and the integral is {@code LogIntegral(x)/3}. Without
-   * collapsing the dependent monomials the integrand stayed unevaluated.
+   * Dependent logarithms: {@code Log(x^2) = 2*Log(x)+k} with a {@code k} which is constant between
+   * the branch cuts, 0 for positive and {@code -2*I*Pi} for negative {@code x}. The integral
+   * {@code LogIntegral(x)/3} holds for positive {@code x} only.
    */
   @Test
   public void testIntegrateDependentLogs() {
     check("Integrate(1/(Log(x)+Log(x^2)), x)", //
+        "(x^(2/3)*ExpIntegralEi(1/3*(Log(x)+Log(x^2))))/(3*(x^2)^(1/3))");
+    check("Integrate(1/(Log(x)+Log(x^2)), x, Assumptions->x>0)", //
         "LogIntegral(x)/3");
-    check("Integrate(1/(Log(x)+2*Log(x^3)), x)", //
+    check("Integrate(1/(Log(x)+2*Log(x^3)), x, Assumptions->x>0)", //
         "LogIntegral(x)/7");
   }
 

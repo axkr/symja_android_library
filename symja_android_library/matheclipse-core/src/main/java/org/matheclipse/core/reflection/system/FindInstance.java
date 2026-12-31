@@ -1,5 +1,8 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.BooleanFunctions;
 import org.matheclipse.core.convert.VariablesSet;
@@ -207,6 +210,13 @@ public class FindInstance extends Solve {
         if (solutions.isEmptyList() || isNumericInstances(solutions, vars)) {
           return firstInstances((IAST) solutions, maxChoices);
         }
+        if (!solutions.isList() && vars.argSize() == 1
+            && !ast.arg1().isFree(IExpr::isInexactNumber, true)) {
+          final IExpr nearest = nearestRoots(ast.arg1(), vars, maxChoices, engine);
+          if (nearest.isPresent()) {
+            return nearest;
+          }
+        }
       }
       IASTMutable termsEqualZeroList = Validate.checkEquations(ast, 1);
       if (termsEqualZeroList.argSize() > 0 && termsEqualZeroList.forAll(x -> x.isZero())) {
@@ -272,6 +282,45 @@ public class FindInstance extends Solve {
     Errors.printMessage(ast.topHead(), "exvar", F.list(parameters.arg1(), vars), engine);
     return true;
   }
+
+  /**
+   * Real solutions near 0 of an equation with inexact numbers which has too many of them for a
+   * list, as <code>x*Tan(x)==2.0</code>. The interval grows until it contains enough solutions.
+   */
+  private static @AllowNIL IExpr nearestRoots(IExpr system, IAST vars, int maxChoices,
+      EvalEngine engine) {
+    final IExpr x = vars.arg1();
+    final IASTAppendable relations = F.ListAlloc();
+    relations.appendArgs(system.isList() || system.isAnd() ? (IAST) system : F.list(system));
+    IExpr found = F.NIL;
+    for (int bound = 10; bound <= 1000; bound *= 10) {
+      final IASTAppendable bounded = relations.copyAppendable();
+      bounded.append(F.LessEqual(F.ZZ(-bound), x));
+      bounded.append(F.LessEqual(x, F.ZZ(bound)));
+      final IExpr roots = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.ternaryAST3(S.NSolve, bounded, vars, S.Reals)),
+          NEAREST_MILLIS);
+      if (isNumericInstances(roots, vars)) {
+        found = roots;
+        if (roots.argSize() >= maxChoices) {
+          break;
+        }
+      }
+    }
+    if (found.isNIL()) {
+      return F.NIL;
+    }
+    final List<IExpr> sorted = new ArrayList<IExpr>();
+    ((IAST) found).forEach(solution -> sorted.add(solution));
+    sorted.sort(Comparator
+        .comparingDouble(solution -> Math.abs(solution.first().second().evalfNaN())));
+    final IASTAppendable result = F.ListAlloc(maxChoices);
+    sorted.stream().limit(maxChoices).forEach(result::append);
+    return result;
+  }
+
+  /** The first search of a cold JVM on a busy machine takes several seconds. */
+  private static final int NEAREST_MILLIS = 10000;
 
   /** The largest parameter of the members which {@link #familyInstances} looks at. */
   private static final int MAX_FAMILY_PARAMETER = 100;

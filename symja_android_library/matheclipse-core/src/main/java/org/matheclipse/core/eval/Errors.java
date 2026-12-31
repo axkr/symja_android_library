@@ -590,6 +590,9 @@ public class Errors {
       "idim", "`1` and `2` must have the same length.", //
       "idir", "Direction vector `1` has zero magnitude.", //
       "idiv", "Integral of `1` does not converge on `2`.", //
+      "incs", "The set of solutions may not be complete: only the real solutions are proved.", //
+      "incr",
+      "The set of solutions may not be complete: a bounded part of the real line was searched.", //
       "ifun", "Inverse functions are being used. Values may be lost for multivalued inverses.", //
       "ilsmn",
       "Single or list of non-negative machine-sized integers expected at position `1` of `2`.", //

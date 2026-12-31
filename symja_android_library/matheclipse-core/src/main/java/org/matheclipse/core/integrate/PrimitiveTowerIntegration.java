@@ -1,9 +1,14 @@
 package org.matheclipse.core.integrate;
 
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -96,35 +101,326 @@ public class PrimitiveTowerIntegration {
    *
    * <p>
    * The relations are exposed by {@code PowerExpand} ({@code Log(u^n) -> n*Log(u)},
-   * {@code Log(u*v) -> Log(u)+Log(v)}). That is only valid up to a branch constant, which is
-   * constant on one side of a cut only, so the result is diff-back verified against the
-   * <em>original</em> integrand on the real line and off it, and an incorrect expansion is
-   * rejected. Fires only when the tower
-   * genuinely has several monomials that the expansion collapses to fewer, so it cannot disturb an
-   * integrand whose logs are already independent.
+   * {@code Log(u*v) -> Log(u)+Log(v)}). They hold up to a term which is constant between the branch
+   * cuts only: {@code Log(x^2)-2*Log(x)} is 0 for positive and {@code -2*I*Pi} for negative
+   * {@code x}. So every such logarithm is replaced by its expansion plus a parameter {@code k}, and
+   * the difference is put back for {@code k} in the antiderivative, which then holds on all sides
+   * of the cuts. Fires only when the tower genuinely has several monomials that the expansion
+   * collapses to fewer, so it cannot disturb an integrand whose logs are already independent.
    */
-  private static IExpr normalizeDependentLogs(IExpr integrand, IExpr x, EvalEngine engine) {
+  private static @AllowNIL IExpr normalizeDependentLogs(IExpr integrand, IExpr x,
+      EvalEngine engine) {
     DifferentialTower tower = DifferentialTower.build(integrand, x, engine);
     if (tower.monomials().size() < 2) {
       return F.NIL;
     }
-    IExpr normalized = engine.evaluate(F.PowerExpand(integrand));
-    if (normalized.equals(integrand)) {
+    // the parameters with the differences Log(u)-expansion they stand for, and Log(u)->expansion
+    final IASTAppendable differences = F.ListAlloc();
+    final IASTAppendable expansions = F.ListAlloc();
+    final IExpr replaced = F.subst(integrand, log -> {
+      if (!log.isLog() || log.isFree(x)) {
+        return F.NIL;
+      }
+      final IExpr expansion = dependentPart(engine.evaluate(F.PowerExpand(log)), x);
+      if (expansion.equals(log)) {
+        return F.NIL;
+      }
+      final IExpr difference = F.Subtract(log, expansion);
+      final int index = differences.indexOf(rule -> rule.second().equals(difference));
+      if (index > 0) {
+        return F.Plus(expansion, differences.get(index).first());
+      }
+      final ISymbol k = F.Dummy("k");
+      differences.append(F.Rule(k, difference));
+      expansions.append(F.Rule(log, expansion));
+      return F.Plus(expansion, k);
+    });
+    if (differences.isEmpty()) {
       return F.NIL;
     }
+    final IExpr normalized = engine.evaluate(replaced);
     DifferentialTower normalizedTower = DifferentialTower.build(normalized, x, engine);
     if (normalizedTower.monomials().size() >= tower.monomials().size()) {
       return F.NIL; // the logs were independent - nothing collapsed
     }
-    IExpr result = integrateByEngine(normalized, x, engine);
-    // the expansion may hold on one side of a branch cut only: Log(-x) is Log(x)+I*Pi below the
-    // positive reals and Log(x)-I*Pi above them, which changes the integrand by a multiple of 1/x
-    // there, no constant
-    return result.isPresent()
-        && AntiderivativeCheck.verifyWithNumericFallback(result, integrand, x, SAMPLE_POINTS,
-            engine)
-        && !AntiderivativeCheck.contradictedOffTheRealLine(result, integrand, x, engine) ? result
-            : F.NIL;
+    if (differences.argSize() == 1) {
+      final IExpr shifted = integrateShifted(integrand, expansions.first().first(),
+          expansions.first().second(), differences.first().first(), x, engine);
+      if (shifted.isPresent()) {
+        final IExpr antiderivative = withDifferences(shifted, differences, engine);
+        if (isAntiderivative(antiderivative, integrand, x, engine)) {
+          return antiderivative;
+        }
+      }
+    }
+    final IExpr result = integrateByEngine(normalized, x, engine);
+    if (result.isNIL()) {
+      return F.NIL;
+    }
+    final IAST zeros = differences.map(rule -> F.Rule(rule.first(), F.C0), 1);
+    if (!isFinite(engine.evalQuiet(F.subst(result, zeros)))) {
+      // an antiderivative like Log(x)/k has no value where the difference k is 0: if that is the
+      // whole real line, the integral is the one without the parameter
+      if (!differences.forAll(rule -> isZeroOnTheReals(rule.second(), x, engine))) {
+        return F.NIL;
+      }
+      final IExpr collapsed =
+          integrateByEngine(engine.evaluate(F.subst(normalized, zeros)), x, engine);
+      return AntiderivativeCheck.verifyWithNumericFallback(collapsed, integrand, x, SAMPLE_POINTS,
+          engine) ? collapsed : F.NIL;
+    }
+    final IExpr antiderivative = withDifferences(result, differences, engine);
+    return isAntiderivative(antiderivative, integrand, x, engine) ? antiderivative : F.NIL;
+  }
+
+  /** The antiderivative with the differences put back for the parameters. */
+  private static IExpr withDifferences(IExpr result, IAST differences, EvalEngine engine) {
+    final IExpr direct = engine.evaluate(F.subst(result, differences));
+    final IExpr expanded = engine.evaluate(F.Expand(direct));
+    return expanded.leafCount() < direct.leafCount() ? expanded : direct;
+  }
+
+  /** The check by differentiation on the real line and on both sides of the branch cuts. */
+  private static boolean isAntiderivative(IExpr antiderivative, IExpr integrand, IExpr x,
+      EvalEngine engine) {
+    return AntiderivativeCheck.verifyWithNumericFallback(antiderivative, integrand, x,
+        SAMPLE_POINTS, engine)
+        && !AntiderivativeCheck.contradictedOffTheRealLine(antiderivative, integrand, x, engine);
+  }
+
+  /**
+   * The integral for a logarithm <code>Log(u)==c*Log(v)+r+k</code> which is under a root or in a
+   * denominator, while <code>Log(v)</code> is not, as in <code>Sqrt(Log(x*E^x))*Log(x)</code>.
+   * <code>Log(v)+k/c</code> has the same derivative as <code>Log(v)</code>. With it as the
+   * logarithm the parameter <code>k</code> occurs in the coefficients of a polynomial only:
+   * <code>Sqrt(x+Log(x))*(Log(x)-k)</code> is integrated, and <code>Log(x)</code> in the result
+   * stands for <code>Log(x*E^x)-x</code>. The caller has to check the result: it is wrong if the
+   * integration made use of <code>E^Log(x)==x</code>, as for <code>Erfi(Sqrt(Log(x)))</code>.
+   *
+   * @param compound <code>Log(u)</code>
+   * @param expansion <code>c*Log(v)+r</code>
+   * @param k the parameter for <code>compound-expansion</code>
+   */
+  private static @AllowNIL IExpr integrateShifted(IExpr integrand, IExpr compound,
+      IExpr expansion, IExpr k, IExpr x, EvalEngine engine) {
+    final IAST terms = expansion.isPlus() ? (IAST) expansion : F.Plus(expansion);
+    final IAST logarithmic = terms.select(term -> !term.isFree(e -> e.isLog(), false));
+    if (logarithmic.argSize() != 1) {
+      return F.NIL;
+    }
+    final IExpr term = logarithmic.arg1();
+    final IExpr log = term.isTimes() ? ((IAST) term).select(e -> e.isLog()).oneIdentity1() : term;
+    if (!log.isLog() || integrand.isFree(log)) {
+      return F.NIL;
+    }
+    final IExpr factor = engine.evaluate(F.Divide(term, log));
+    final ISymbol simple = F.Dummy("s");
+    final ISymbol other = F.Dummy("c");
+    final IExpr f = F.subst(F.subst(integrand, compound, other), log, simple);
+    if (!factor.isFree(x) || !factor.isFree(e -> e.isLog(), false)
+        || !engine.evalTrue(F.PolynomialQ(f, simple))
+        || engine.evalTrue(F.PolynomialQ(f, other))) {
+      return F.NIL;
+    }
+    final IExpr polynomial = engine.evaluate(F.subst(
+        F.subst(f, simple, F.Subtract(log, F.Divide(k, factor))), other, expansion));
+    final IExpr integral = integrateCoefficients(polynomial, k, x, engine);
+    final IExpr rest = engine.evaluate(F.Subtract(expansion, term));
+    return integral.isPresent()
+        ? engine.evaluate(F.subst(integral, log, F.Divide(F.Subtract(compound, rest), factor)))
+        : F.NIL;
+  }
+
+  /** The integral of a polynomial in the parameter <code>k</code>, coefficient by coefficient. */
+  private static @AllowNIL IExpr integrateCoefficients(IExpr polynomial, IExpr k, IExpr x,
+      EvalEngine engine) {
+    final IExpr coefficients = engine.evaluate(F.CoefficientList(polynomial, k));
+    if (!coefficients.isList()) {
+      return F.NIL;
+    }
+    final IASTAppendable sum = F.PlusAlloc(coefficients.argSize());
+    for (int i = 1; i <= coefficients.argSize(); i++) {
+      final IExpr coefficient = ((IAST) coefficients).get(i);
+      final IExpr integral =
+          coefficient.isZero() ? F.C0 : integrateByEngine(coefficient, x, engine);
+      if (integral.isNIL()) {
+        return F.NIL;
+      }
+      sum.append(F.Times(integral, F.Power(k, F.ZZ(i - 1))));
+    }
+    return engine.evaluate(sum);
+  }
+
+  private static boolean isFinite(IExpr expr) {
+    return expr.isSpecialsFree() && expr.isFreeOfInfinityOrIndeterminate();
+  }
+
+  /** Whether <code>difference</code> is 0 at sample points on both sides of 0. */
+  private static boolean isZeroOnTheReals(IExpr difference, IExpr x, EvalEngine engine) {
+    for (double point : SAMPLE_POINTS) {
+      if (!isZeroAt(difference, x, point, engine) || !isZeroAt(difference, x, -point, engine)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isZeroAt(IExpr difference, IExpr x, double point, EvalEngine engine) {
+    return engine.evalQuiet(F.N(F.Abs(F.subst(difference, x, F.num(point)))))
+        .evalfNaN() < 1.0e-10;
+  }
+
+  /**
+   * The integrand of an integral from <code>lower</code> to <code>upper</code> with one logarithm
+   * in place of several dependent ones: between positive limits <code>Log(x^2)</code> is
+   * <code>2*Log(x)</code>, and <code>1/(x*Log(x)*Log(x^2))</code> has a simpler antiderivative than
+   * for all <code>x</code>. A logarithm is expanded if the arguments of the logarithms in its
+   * expansion are proved to be positive on the whole range.
+   *
+   * @param conditions gets the conditions <code>limit&gt;0</code> for limits with a parameter whose
+   *        sign isn't known, or <code>null</code> if a logarithm which needs one isn't expanded
+   * @return <code>integrand</code> itself if it has less than two logarithms of <code>x</code> or
+   *         if none is expanded
+   */
+  public static IExpr withDependentLogs(IExpr integrand, IExpr x, IExpr lower, IExpr upper,
+      IASTAppendable conditions, EvalEngine engine) {
+    final Set<IExpr> logs = new HashSet<>();
+    integrand.has(e -> e.isLog() && !e.isFree(x) && logs.add(e) && false, false);
+    if (logs.size() < 2) {
+      return integrand;
+    }
+    final IAST limits = F.List(lower, upper);
+    final IExpr collapsed = F.subst(integrand, log -> {
+      if (!logs.contains(log) || !isRealPowerProduct(log, x, engine)) {
+        return F.NIL;
+      }
+      final IExpr expansion = engine.evaluate(F.PowerExpand(log));
+      if (expansion.equals(log)) {
+        return F.NIL;
+      }
+      final Set<IExpr> arguments = new LinkedHashSet<>();
+      expansion.has(e -> e.isLog() && arguments.add(e.first()) && false, false);
+      final IASTAppendable open = F.ListAlloc();
+      for (IExpr argument : arguments) {
+        if (!isPositiveBetween(argument, x, limits, open, engine)) {
+          return F.NIL;
+        }
+      }
+      if (!open.isEmpty()) {
+        if (conditions == null) {
+          return F.NIL;
+        }
+        open.forEach(condition -> {
+          if (!conditions.contains(condition)) {
+            conditions.append(condition);
+          }
+        });
+      }
+      return expansion;
+    });
+    return collapsed == integrand ? integrand : engine.evaluate(collapsed);
+  }
+
+  /**
+   * The integrand of an integral from <code>lower</code> to <code>upper</code> with
+   * <code>Log(-f)+I*Pi</code> in place of <code>Log(f)</code> for functions <code>f</code> which
+   * are proved to be negative on the whole range.
+   *
+   * @return <code>integrand</code> itself if it has less than two logarithms of <code>x</code> or
+   *         if none is replaced
+   */
+  public static IExpr withPositiveArguments(IExpr integrand, IExpr x, IExpr lower, IExpr upper,
+      EvalEngine engine) {
+    final Set<IExpr> logs = new HashSet<>();
+    integrand.has(e -> e.isLog() && !e.isFree(x) && logs.add(e) && false, false);
+    if (logs.size() < 2) {
+      return integrand;
+    }
+    final IAST limits = F.List(lower, upper);
+    return F.subst(integrand, log -> {
+      if (!logs.contains(log) || !isRealPowerProduct(log, x, engine)) {
+        return F.NIL;
+      }
+      final IExpr opposite = engine.evaluate(F.Negate(log.first()));
+      final IASTAppendable open = F.ListAlloc();
+      return isPositiveBetween(opposite, x, limits, open, engine) && open.isEmpty()
+          ? F.Plus(F.Log(opposite), F.Times(F.CI, S.Pi))
+          : F.NIL;
+    });
+  }
+
+  /**
+   * Whether <code>log</code> consists of real numbers, <code>x</code> and real parameters in sums,
+   * products, powers and logarithms: with positive arguments of the logarithms in its expansion
+   * <code>PowerExpand</code> doesn't change its value then.
+   */
+  private static boolean isRealPowerProduct(IExpr log, IExpr x, EvalEngine engine) {
+    if (log.isAST()) {
+      return (log.isLog() || log.isPlus() || log.isTimes() || log.isPower())
+          && ((IAST) log).forAll(arg -> isRealPowerProduct(arg, x, engine));
+    }
+    return log.isReal() || log.equals(x) || log.isRealConstant()
+        || log.isVariable() && engine.evalTrue(F.Element(log, S.Reals));
+  }
+
+  private static final int POSITIVE_MILLIS = 500;
+
+  /**
+   * Whether <code>f</code> is positive for all <code>x</code> between the <code>limits</code>, in
+   * either order. For a function linear in <code>x</code> the values at the limits decide.
+   *
+   * @param open gets the condition for a limit where the sign depends on a parameter
+   */
+  private static boolean isPositiveBetween(IExpr f, IExpr x, IAST limits, IASTAppendable open,
+      EvalEngine engine) {
+    if (f.isFree(x)) {
+      return isTrue(F.Greater(f, F.C0), engine);
+    }
+    if (f.isLog()) {
+      return isPositiveBetween(engine.evaluate(F.Subtract(f.first(), F.C1)), x, limits, open,
+          engine);
+    }
+    final IExpr slope = engine.evaluate(F.D(f, x));
+    if (slope.isFree(x)) {
+      for (IExpr limit : limits) {
+        if (limit.isInfinity() || limit.isNegativeInfinity()) {
+          if (!isTrue(limit.isInfinity() ? F.Greater(slope, F.C0) : F.Less(slope, F.C0),
+              engine)) {
+            return false;
+          }
+          continue;
+        }
+        final IExpr value = engine.evaluate(F.subst(f, x, limit));
+        if (isTrue(F.GreaterEqual(value, F.C0), engine)) {
+          continue;
+        }
+        if (limit.isNumericFunction(true) || isTrue(F.LessEqual(value, F.C0), engine)) {
+          return false;
+        }
+        open.append(engine.evaluate(F.Greater(value, F.C0)));
+      }
+      return true;
+    }
+    if (!limits.forAll(limit -> limit.isRealResult() || limit.isInfinity()
+        || limit.isNegativeInfinity()) || !f.isNumericFunction(x)) {
+      return false;
+    }
+    final IExpr zeroOrLess = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Reduce(F.And(F.LessEqual(f, F.C0),
+            F.Less(F.Min(limits.arg1(), limits.arg2()), x),
+            F.Less(x, F.Max(limits.arg1(), limits.arg2()))), x, S.Reals)),
+        POSITIVE_MILLIS);
+    return zeroOrLess.isFalse();
+  }
+
+  /** Whether the assumptions in force prove <code>condition</code>. */
+  private static boolean isTrue(IExpr condition, EvalEngine engine) {
+    return engine.evalQuiet(F.Refine(condition)).isTrue();
+  }
+
+  /** The terms of <code>sum</code> which depend on <code>x</code>. */
+  private static IExpr dependentPart(IExpr sum, IExpr x) {
+    return sum.isPlus() ? ((IAST) sum).select(term -> !term.isFree(x)).oneIdentity0() : sum;
   }
 
   private static IExpr integrateTower(IExpr integrand, IExpr x, EvalEngine engine) {

@@ -25713,6 +25713,99 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // TODO implement for multiple variables
     check("FunctionPeriod(Cos(x) + Sin(y), {x, y})", //
         "FunctionPeriod(Cos(x)+Sin(y),{x,y})");
+    // an exponential with an imaginary exponent
+    check("FunctionPeriod(E^(3*I*x), x)", //
+        "2/3*Pi");
+    check("FunctionPeriod(E^(-7*I*t/2), t)", //
+        "4/7*Pi");
+    check("FunctionPeriod(3^(I*x), x)", //
+        "(2*Pi)/Log(3)");
+    check("FunctionPeriod(E^(2*I*b*x), x)", //
+        "Pi/Abs(b)");
+    // no period
+    check("FunctionPeriod(E^((2+I)*x), x)", //
+        "0");
+    check("FunctionPeriod(x^3-x, x)", //
+        "0");
+  }
+
+  @Test
+  public void testFunctionPeriodOfComposition() {
+    // the inner function decides, not the outer one
+    check("FunctionPeriod(Sin(x^2), x)", //
+        "0");
+    check("FunctionPeriod(Cos(Log(x)), x)", //
+        "FunctionPeriod(Cos(Log(x)),x)");
+    check("FunctionPeriod(E^Cos(5*x), x)", //
+        "2/5*Pi");
+    check("FunctionPeriod(Log(3+Sin(4*x)), x)", //
+        "Pi/2");
+    check("FunctionPeriod(Sin(x+Cos(x)), x)", //
+        "2*Pi");
+    check("FunctionPeriod(Sin(x/3+Cos(x)), x)", //
+        "6*Pi");
+    check("FunctionPeriod(Max(Sin(x),Cos(2*x)), x)", //
+        "2*Pi");
+  }
+
+  @Test
+  public void testFunctionPeriodMod() {
+    check("FunctionPeriod(Mod(x,5), x)", //
+        "5");
+    check("FunctionPeriod(Mod(3*x,4), x)", //
+        "4/3");
+    check("FunctionPeriod(Mod(x,5)+Cos(Pi*x), x)", //
+        "10");
+    check("FunctionPeriod(Cos(Mod(x,3)), x)", //
+        "3");
+    check("FunctionPeriod(TriangleWave(x/4), x)", //
+        "4");
+  }
+
+  @Test
+  public void testFunctionPeriodIntegers() {
+    check("FunctionPeriod(Cos(2*Pi*n/9), n, Integers)", //
+        "9");
+    // 9/2 on the reals
+    check("FunctionPeriod(Cos(4*Pi*n/9), n, Integers)", //
+        "9");
+    check("FunctionPeriod((-1)^n+Mod(n,6), n, Integers)", //
+        "6");
+    check("FunctionPeriod(Cos(n), n, Integers)", //
+        "0");
+    check("FunctionPeriod(Cos(x), x, Reals)", //
+        "2*Pi");
+  }
+
+  @Test
+  public void testFunctionPeriodModularPolynomial() {
+    // the same value at all integers
+    check("FunctionPeriod(Sin(3*Pi*n), n, Integers)", //
+        "1");
+    check("FunctionPeriod(Mod(n^2+1,5), n, Integers)", //
+        "5");
+    // smaller than the modulus
+    check("FunctionPeriod(Mod(n^2,12), n, Integers)", //
+        "6");
+    check("FunctionPeriod(Cos(Pi*n^2/5), n, Integers)", //
+        "10");
+    check("FunctionPeriod(Mod(n^2,3)+n, n, Integers)", //
+        "FunctionPeriod(n+Mod(n^2,3),n,Integers)");
+  }
+
+  @Test
+  public void testFunctionPeriodProvedNotPeriodic() {
+    check("FunctionPeriod(3*Cos(x^2-x)+2, x)", //
+        "0");
+    check("FunctionPeriod(Cos(x)+Cos(Sqrt(3)*x), x)", //
+        "0");
+    check("FunctionPeriod(Sin(x)+x/(1+x^2), x)", //
+        "0");
+    check("FunctionPeriod(E^(2*x)-Cos(3*x), x)", //
+        "0");
+    // the period depends on a
+    check("FunctionPeriod(Sin(x)+Sin(a*x), x)", //
+        "FunctionPeriod(Sin(x)+Sin(a*x),x)");
   }
 
   @Test

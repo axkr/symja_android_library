@@ -960,19 +960,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             engine.incOptimizeExpressionDepth();
             try {
               Set<IExpr> solutionSet = new TreeSet<>(comparator);
-              // prefer the exact symbolic optimizers Maximize/Minimize (they may yield exact
-              // roots),
-              // fall back to the numeric NMaximize/NMinimize only if nothing was found.
-              IExpr maximum = engine.evalQuiet(F.Maximize(originalExpr, variable));
-              findRootsFromExtremum(maximum, originalExpr, variable, solutionSet, engine);
-              IExpr minimum = engine.evalQuiet(F.Minimize(originalExpr, variable));
-              findRootsFromExtremum(minimum, originalExpr, variable, solutionSet, engine);
-              if (solutionSet.isEmpty()) {
-                maximum = engine.evalQuiet(F.NMaximize(originalExpr, variable));
-                findRootsFromExtremum(maximum, originalExpr, variable, solutionSet, engine);
-                minimum = engine.evalQuiet(F.NMinimize(originalExpr, variable));
-                findRootsFromExtremum(minimum, originalExpr, variable, solutionSet, engine);
-              }
+              TimeLimits.callOrNil(engine, () -> {
+                rootsNextToExtrema(originalExpr, variable, solutionSet, engine);
+                return F.NIL;
+              }, EXTREMA_MILLIS);
               if (!solutionSet.isEmpty()) {
                 return F.ListAlloc(solutionSet);
               }
@@ -990,6 +981,29 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         }
       }
       return F.NIL;
+    }
+
+    /**
+     * The time for the searches of extrema, which only give starting points: they may evaluate a
+     * function like <code>StruveH</code> thousands of times at large arguments.
+     */
+    private static final long EXTREMA_MILLIS = 3000L;
+
+    /** Add the roots which are found from the largest and the smallest value of the function. */
+    private static void rootsNextToExtrema(IExpr function, IExpr variable, Set<IExpr> solutionSet,
+        EvalEngine engine) {
+      // prefer the exact symbolic optimizers Maximize/Minimize (they may yield exact roots),
+      // fall back to the numeric NMaximize/NMinimize only if nothing was found.
+      IExpr maximum = engine.evalQuiet(F.Maximize(function, variable));
+      findRootsFromExtremum(maximum, function, variable, solutionSet, engine);
+      IExpr minimum = engine.evalQuiet(F.Minimize(function, variable));
+      findRootsFromExtremum(minimum, function, variable, solutionSet, engine);
+      if (solutionSet.isEmpty()) {
+        maximum = engine.evalQuiet(F.NMaximize(function, variable));
+        findRootsFromExtremum(maximum, function, variable, solutionSet, engine);
+        minimum = engine.evalQuiet(F.NMinimize(function, variable));
+        findRootsFromExtremum(minimum, function, variable, solutionSet, engine);
+      }
     }
 
     /**
@@ -9722,8 +9736,21 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         return real;
       }
     }
-    final IExpr solutions = withSignedRoots(DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
-        () -> evaluateSolve(ast, argSize, options, engine, originalAST)), engine);
+    final Supplier<IExpr> general =
+        () -> withSignedRoots(DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
+            () -> evaluateSolve(ast, argSize, options, engine, originalAST)), engine);
+    if (complexOrReal && everyRoot && !isModular && variable.isVariable()) {
+      final IExpr inexact = NSolve.solveInexact(SolveOptions.of(SolveOptions.SOLVE_KEYS, options),
+          argSize < ast.argSize() ? ast.copyUntil(argSize + 1) : ast, general, engine);
+      if (inexact == S.$Failed) {
+        // The system cannot be solved with the methods available to Solve.
+        return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
+      }
+      if (inexact.isPresent()) {
+        return inexact;
+      }
+    }
+    final IExpr solutions = general.get();
     if (complexOrReal && everyRoot && variable.isVariable()
         && isDoubtfulTrigonometricResult(solutions, ast.arg1(), variable)) {
       final IExpr real = reducedRealSolutions(ast.arg1(), variable,
