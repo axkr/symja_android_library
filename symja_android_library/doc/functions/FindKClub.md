@@ -61,4 +61,4 @@ In a cycle of length `6` the set `{1,3,5}` is a 2-clique, but not a 2-club, beca
 
 ### Github
 
-* [Implementation of FindKClub](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindKClub.java)
+* [Implementation of FindKClub](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindKClub.java#L42)

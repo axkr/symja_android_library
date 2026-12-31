@@ -65,4 +65,4 @@ FindEdgeColoring(Graph({1,2,3,4,5},{1<->2,1<->5,2<->3,3<->4,4<->5}),2)
 
 ### Github
 
-* [Implementation of FindEdgeColoring](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindEdgeColoring.java)
+* [Implementation of FindEdgeColoring](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindEdgeColoring.java#L32)

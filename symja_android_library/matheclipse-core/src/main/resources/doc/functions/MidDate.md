@@ -60,4 +60,4 @@ DateObject({2024,10,4,16},Hour,Gregorian,0.0)
 
 ### Github
 
-* [Implementation of MidDate](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/DateTimeFunctions.java)
+* [Implementation of MidDate](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/DateTimeFunctions.java#L3929)

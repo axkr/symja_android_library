@@ -1339,7 +1339,6 @@ Functions in alphabetical order:
 * &#x1F9EA; [MathieuSPrime](functions/MathieuSPrime.md)
 * &#x2611; [MathMLForm](functions/MathMLForm.md)
 * &#x2611; [Matrices](functions/Matrices.md)
-* &#x1F9EA; [MatrixD](functions/MatrixD.md)
 * &#x2705; [MatrixExp](functions/MatrixExp.md)
 * [MatrixForm](functions/MatrixForm.md)
 * &#x2705; [MatrixFunction](functions/MatrixFunction.md)

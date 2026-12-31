@@ -44,4 +44,4 @@ True
 
 ### Github
 
-* [Implementation of VertexCoverQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/VertexCoverQ.java)
+* [Implementation of VertexCoverQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/VertexCoverQ.java#L31)

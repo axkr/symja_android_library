@@ -40,4 +40,4 @@ A grid graph is bipartite:
 
 ### Github
 
-* [Implementation of VertexChromaticNumber](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/VertexChromaticNumber.java)
+* [Implementation of VertexChromaticNumber](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/VertexChromaticNumber.java#L23)

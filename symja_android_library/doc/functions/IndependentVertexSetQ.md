@@ -41,4 +41,4 @@ True
 
 ### Github
 
-* [Implementation of IndependentVertexSetQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/IndependentVertexSetQ.java)
+* [Implementation of IndependentVertexSetQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/IndependentVertexSetQ.java#L24)

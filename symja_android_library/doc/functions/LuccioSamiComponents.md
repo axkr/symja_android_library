@@ -43,4 +43,4 @@ Two triangles joined by the bridge `3<->4`:
 
 ### Github
 
-* [Implementation of LuccioSamiComponents](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/LuccioSamiComponents.java)
+* [Implementation of LuccioSamiComponents](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/LuccioSamiComponents.java#L36)

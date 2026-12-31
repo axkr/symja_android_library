@@ -30,7 +30,7 @@ False
 
 ### Related terms
 
-[AlgebraicIntegerQ](AlgebraicIntegerQ.md), [AlgebraicNumberNorm](AlgebraicNumberNorm.md), [AlgebraicNumberQ](AlgebraicNumberQ.md), [NumberFieldFundamentalUnits](NumberFieldFundamentalUnits.md)
+`AlgebraicIntegerQ`, [AlgebraicNumberNorm](AlgebraicNumberNorm.md), [AlgebraicNumberQ](AlgebraicNumberQ.md), [NumberFieldFundamentalUnits](NumberFieldFundamentalUnits.md)
 
 ### Implementation status
 
@@ -38,4 +38,4 @@ False
 
 ### Github
 
-* [Implementation of AlgebraicUnitQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java)
+* [Implementation of AlgebraicUnitQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java#L325)

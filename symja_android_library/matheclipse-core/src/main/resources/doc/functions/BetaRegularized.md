@@ -78,4 +78,4 @@ Piecewise({{BetaRegularized(1-p,n-Floor(k),1+Floor(k)),0<=k&&k<n},{1,k>=n}},0)
 
 ### Github
 
-* [Implementation of BetaRegularized](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SpecialFunctions.java)
+* [Implementation of BetaRegularized](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SpecialFunctions.java#L585)

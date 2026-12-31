@@ -31,4 +31,4 @@ Ratios({x1, x2,...}, {n1, n2,...,nk})
 
 ### Github
 
-* [Implementation of Ratios](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Ratios.java#L22) 
+* [Implementation of Ratios](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Ratios.java#L16) 

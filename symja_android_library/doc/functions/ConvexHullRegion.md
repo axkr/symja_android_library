@@ -76,4 +76,4 @@ Polygon({{0,0},{2,0},{2,2},{0,2}},{1,2,3,4})
 
 ### Github
 
-* [Implementation of ConvexHullRegion](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ComputationalGeometryFunctions.java#L1166)
+* [Implementation of ConvexHullRegion](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ComputationalGeometryFunctions.java#L1232)

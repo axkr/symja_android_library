@@ -41,4 +41,4 @@ WignerD({1,1/2,1/2},ps,th,ph)
 
 ### Github
 
-* [Implementation of WignerD](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/QuantumPhysicsFunctions.java#L168) 
+* [Implementation of WignerD](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/QuantumPhysicsFunctions.java#L277) 

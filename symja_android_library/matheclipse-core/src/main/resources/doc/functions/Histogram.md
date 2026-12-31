@@ -24,4 +24,4 @@ Histogram(list-of-values)
 
 ### Github
 
-* [Implementation of Histogram](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/graphics/Histogram.java#L23) 
+* [Implementation of Histogram](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/graphics/Histogram.java#L30) 

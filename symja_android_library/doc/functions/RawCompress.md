@@ -27,4 +27,4 @@ The WLJS notebook sends large objects - plots - to the browser as `BaseEncode(By
 
 ### Github
 
-* [Implementation of RawCompress](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/WXFFunctions.java)
+* [Implementation of RawCompress](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/WXFFunctions.java#L205)

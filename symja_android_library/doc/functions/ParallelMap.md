@@ -58,4 +58,4 @@ Side effects stay on the kernels:
 
 ### Github
 
-* [Implementation of ParallelMap](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StructureFunctions.java)
+* [Implementation of ParallelMap](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StructureFunctions.java#L2073)

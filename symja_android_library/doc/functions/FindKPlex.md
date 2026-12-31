@@ -64,4 +64,4 @@ All 2-plexes with `3` vertices of a cycle of length `6`:
 
 ### Github
 
-* [Implementation of FindKPlex](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindKPlex.java)
+* [Implementation of FindKPlex](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindKPlex.java#L40)

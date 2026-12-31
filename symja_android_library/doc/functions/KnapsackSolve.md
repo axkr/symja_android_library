@@ -47,7 +47,7 @@ Weight and volume:
 ```
 
 ### Related terms
-[LinearOptimization](LinearOptimization.md), [LinearProgramming](LinearProgramming.md), [Maximize](Maximize.md)
+`LinearOptimization`, [LinearProgramming](LinearProgramming.md), [Maximize](Maximize.md)
 
 ### Implementation status
 

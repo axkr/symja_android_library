@@ -25,4 +25,4 @@ DiscreteRatio(f(var), {var, n, step})
 
 ### Github
 
-* [Implementation of DiscreteRatio](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/DiscreteRatio.java#L18) 
+* [Implementation of DiscreteRatio](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/DiscreteRatio.java#L19) 

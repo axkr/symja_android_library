@@ -49,4 +49,4 @@ Tr(a)+Tr(b)
 
 ### Github
 
-* [Implementation of ArrayExpand](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SymbolicArrayFunctions.java#L692)
+* [Implementation of ArrayExpand](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SymbolicArrayFunctions.java#L694)

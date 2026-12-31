@@ -65,4 +65,4 @@ FindPlanarColoring(Graph({1,2,3,4},{1<->2,1<->3,1<->4,2<->3,2<->4,3<->4}),3)
 
 ### Github
 
-* [Implementation of FindPlanarColoring](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindPlanarColoring.java)
+* [Implementation of FindPlanarColoring](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindPlanarColoring.java#L31)

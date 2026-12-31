@@ -20,7 +20,7 @@ Colour every vertex by its closeness centrality:
 ```
 
 ### Related terms
-[Graph](Graph.md), [GraphPlot](GraphPlot.md), [GraphStyle](GraphStyle.md)
+[Graph](Graph.md), `GraphPlot`, [GraphStyle](GraphStyle.md)
 
 ### Implementation status
 

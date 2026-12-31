@@ -2,7 +2,6 @@ package org.matheclipse.io.servlet;
 
 import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.URL;
@@ -159,32 +158,37 @@ public class AJAXDocServlet extends HttpServlet {
     private void link(Link link) {
       String destination = link.getDestination();
       int index = destination.indexOf(".md");
-      // an autolinked or written out URL - https://.../README.md - stays a link to that URL
-      if (index > 0 && !destination.contains(":")) {
+      if (destination.length() > 1 && destination.charAt(0) == '#') {
+        // a section of this page; the hash of the notebook's own URL holds a link to a worksheet
+        javascriptLink(link, "showDocSection('" + sectionId(destination.substring(1)) + "')");
+      } else if (index > 0 && !destination.contains(":")) {
         String functionName = destination.substring(0, index);
         ClassLoader classloader = Thread.currentThread().getContextClassLoader();
-        try (InputStream is = classloader.getResourceAsStream("doc/functions/" + destination)) {
-          if (is != null) {
-            destination = "javascript:loadDoc('/functions/" + functionName + "')";
-          } else {
-            destination = "javascript:loadDoc('/" + functionName + "')";
-          }
-          link.setDestination(destination);
-
-          Map<String, String> attrs = new HashMap<>();
-          attrs.put("href", destination);
-          html.tag("a", attrs);
-          // html.text(link.getTitle());
-          if (link.getFirstChild() != null) {
-            super.render(link.getFirstChild());
-          }
-          html.tag("/a");
-        } catch (Exception e) {
-          e.printStackTrace();
-        }
+        String folder =
+            classloader.getResource("doc/functions/" + functionName + ".md") != null //
+                ? FUNCTIONS_PREFIX1
+                : "/";
+        int hash = destination.indexOf('#', index);
+        String section = hash > 0 && hash < destination.length() - 1
+            ? ", '" + sectionId(destination.substring(hash + 1)) + "'"
+            : "";
+        javascriptLink(link, "loadDoc('" + folder + functionName + "'" + section + ")");
       } else {
+        // also an autolinked or written out URL - https://.../README.md - stays a link to that URL
         visit(link);
       }
+    }
+
+    private void javascriptLink(Link link, String call) {
+      Map<String, String> attrs = new HashMap<>();
+      attrs.put("href", "javascript:" + call);
+      html.tag("a", attrs);
+      visitChildren(link);
+      html.tag("/a");
+    }
+
+    private static String sectionId(String fragment) {
+      return StringEscapeUtils.escapeEcmaScript(SectionAnchors.ID_PREFIX + fragment);
     }
 
 
@@ -370,6 +374,7 @@ public class AJAXDocServlet extends HttpServlet {
     HtmlRenderer renderer = HtmlRenderer.builder() //
         .extensions(EXTENSIONS) //
         .attributeProviderFactory(GitHubMarkdown.taskListAttributes()) //
+        .attributeProviderFactory(context -> new SectionAnchors()) //
         .nodeRendererFactory(new HtmlNodeRendererFactory() {
           @Override
           public NodeRenderer create(HtmlNodeRendererContext context) {

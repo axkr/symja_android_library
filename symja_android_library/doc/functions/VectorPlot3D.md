@@ -15,7 +15,7 @@ Each arrow is centred on its grid point; the longest spans `VectorScale` (defaul
 ```
 
 ### Related terms 
-[VectorPlot](VectorPlot.md)
+`VectorPlot`
 
 ### Implementation status
 
@@ -23,4 +23,4 @@ Each arrow is centred on its grid point; the longest spans `VectorScale` (defaul
 
 ### Github
 
-* [Implementation of VectorPlot3D](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/graphics/VectorPlot.java)
+* [Implementation of VectorPlot3D](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/graphics/VectorPlot.java#L40)

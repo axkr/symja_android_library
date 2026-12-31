@@ -80,4 +80,4 @@ False
 ```
 
 ### Related terms
-[EmptyRegion](EmptyRegion.md), [FullRegion](FullRegion.md), [ImplicitRegion](ImplicitRegion.md), [RegionMember](RegionMember.md)
+`EmptyRegion`, `FullRegion`, `ImplicitRegion`, [RegionMember](RegionMember.md)

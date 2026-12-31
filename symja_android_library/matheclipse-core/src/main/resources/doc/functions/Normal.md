@@ -50,7 +50,7 @@ Substitute the point indices of a graphics complex with the points they stand fo
 ```
 
 ### Related terms  
-[Association](Association.md), [ByteArray](ByteArray.md), [GraphicsComplex](GraphicsComplex.md), [SeriesData](SeriesData.md), [SparseArray](SparseArray.md) 
+[Association](Association.md), [ByteArray](ByteArray.md), `GraphicsComplex`, [SeriesData](SeriesData.md), [SparseArray](SparseArray.md) 
 
 
 
@@ -63,4 +63,4 @@ Substitute the point indices of a graphics complex with the points they stand fo
 
 ### Github
 
-* [Implementation of Normal](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Normal.java#L32) 
+* [Implementation of Normal](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Normal.java#L33) 

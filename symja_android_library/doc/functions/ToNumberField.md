@@ -48,7 +48,7 @@ Root(9-2*#1^2+#1^4&,4,0)
 
 ### Related terms
 
-[AlgebraicNumber](AlgebraicNumber.md), [MinimalPolynomial](MinimalPolynomial.md), [RootReduce](RootReduce.md)
+[AlgebraicNumber](AlgebraicNumber.md), `MinimalPolynomial`, `RootReduce`
 
 ### Implementation status
 
@@ -56,4 +56,4 @@ Root(9-2*#1^2+#1^4&,4,0)
 
 ### Github
 
-* [Implementation of ToNumberField](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java)
+* [Implementation of ToNumberField](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java#L152)

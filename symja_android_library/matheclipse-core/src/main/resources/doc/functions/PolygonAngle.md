@@ -94,4 +94,4 @@ The interior angles of a polygon with `n` vertices add up to `(n-2)*Pi`, and the
 
 ### Github
 
-* [Implementation of PolygonAngle](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/PolygonAngle.java)
+* [Implementation of PolygonAngle](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/PolygonAngle.java#L27)

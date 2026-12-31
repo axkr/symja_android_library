@@ -98,4 +98,4 @@ CircularArcThrough({{0,0},{1,0},{2,0}})
 
 ### Github
 
-* [Implementation of CircularArcThrough](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ComputationalGeometryFunctions.java#L2403)
+* [Implementation of CircularArcThrough](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ComputationalGeometryFunctions.java#L2696)

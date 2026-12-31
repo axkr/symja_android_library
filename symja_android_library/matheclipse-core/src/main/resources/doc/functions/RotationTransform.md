@@ -34,6 +34,6 @@ TransformationFunction({{0,-1,1},{1,0,-1},{0,0,1}})
 ```
 
 ### Related terms
-[AffineTransform](AffineTransform.md), [ReflectionTransform](ReflectionTransform.md), 
+`AffineTransform`, `ReflectionTransform`, 
 [ScalingTransform](ScalingTransform.md), [ShearingTransform](ShearingTransform.md), 
 [TransformationFunction](TransformationFunction.md), [TranslationTransform](TranslationTransform.md)

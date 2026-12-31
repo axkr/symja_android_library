@@ -49,7 +49,7 @@ True
 
 ### Related terms
 
-[AlgebraicIntegerQ](AlgebraicIntegerQ.md), [Element](Element.md), [MinimalPolynomial](MinimalPolynomial.md), [Root](Root.md), [RootApproximant](RootApproximant.md), [RootReduce](RootReduce.md)
+`AlgebraicIntegerQ`, [Element](Element.md), `MinimalPolynomial`, `Root`, [RootApproximant](RootApproximant.md), `RootReduce`
 
 ### Implementation status
 
@@ -57,4 +57,4 @@ True
 
 ### Github
 
-* [Implementation of AlgebraicNumberQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/AlgebraicNumberQ.java#L19)
+* [Implementation of AlgebraicNumberQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/AlgebraicNumberQ.java#L18)

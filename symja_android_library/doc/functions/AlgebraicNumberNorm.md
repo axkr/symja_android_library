@@ -46,7 +46,7 @@ With `Extension -> theta` the norm is taken in the tower `Q <= Q(a) <= Q(theta)`
 
 ### Related terms
 
-[AlgebraicNumberTrace](AlgebraicNumberTrace.md), [AlgebraicUnitQ](AlgebraicUnitQ.md), [MinimalPolynomial](MinimalPolynomial.md), [NumberFieldSignature](NumberFieldSignature.md)
+[AlgebraicNumberTrace](AlgebraicNumberTrace.md), [AlgebraicUnitQ](AlgebraicUnitQ.md), `MinimalPolynomial`, [NumberFieldSignature](NumberFieldSignature.md)
 
 ### Implementation status
 
@@ -54,4 +54,4 @@ With `Extension -> theta` the norm is taken in the tower `Q <= Q(a) <= Q(theta)`
 
 ### Github
 
-* [Implementation of AlgebraicNumberNorm](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java)
+* [Implementation of AlgebraicNumberNorm](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java#L235)

@@ -75,4 +75,4 @@ The `"DSatur"` algorithm of JGraphT:
 
 ### Github
 
-* [Implementation of FindVertexColoring](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindVertexColoring.java)
+* [Implementation of FindVertexColoring](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindVertexColoring.java#L30)

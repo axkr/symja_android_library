@@ -75,4 +75,4 @@ A list of expressions:
 
 ### Github
 
-* [Implementation of NResidue](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NResidue.java)
+* [Implementation of NResidue](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NResidue.java#L63)

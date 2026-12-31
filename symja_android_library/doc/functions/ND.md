@@ -35,4 +35,4 @@ See:
 
 ### Github
 
-* [Implementation of ND](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/ND.java#L66) 
+* [Implementation of ND](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/ND.java#L59) 

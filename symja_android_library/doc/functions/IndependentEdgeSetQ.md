@@ -39,4 +39,4 @@ True
 
 ### Github
 
-* [Implementation of IndependentEdgeSetQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/IndependentEdgeSetQ.java)
+* [Implementation of IndependentEdgeSetQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/IndependentEdgeSetQ.java#L25)

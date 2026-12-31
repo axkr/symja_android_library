@@ -68,4 +68,4 @@ SymbolicIdentityArray({m,n})
 
 ### Github
 
-* [Implementation of SymbolicIdentityArray](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L2346)
+* [Implementation of SymbolicIdentityArray](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L2941)

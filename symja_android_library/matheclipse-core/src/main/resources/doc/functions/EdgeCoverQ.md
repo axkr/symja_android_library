@@ -37,4 +37,4 @@ True
 
 ### Github
 
-* [Implementation of EdgeCoverQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/EdgeCoverQ.java)
+* [Implementation of EdgeCoverQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/EdgeCoverQ.java#L29)

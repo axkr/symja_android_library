@@ -28,7 +28,7 @@ denominator is 5). It threads over lists.
 
 ### Related terms
 
-[AlgebraicIntegerQ](AlgebraicIntegerQ.md), [AlgebraicNumber](AlgebraicNumber.md), [MinimalPolynomial](MinimalPolynomial.md)
+`AlgebraicIntegerQ`, [AlgebraicNumber](AlgebraicNumber.md), `MinimalPolynomial`
 
 ### Implementation status
 
@@ -36,4 +36,4 @@ denominator is 5). It threads over lists.
 
 ### Github
 
-* [Implementation of AlgebraicNumberDenominator](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java)
+* [Implementation of AlgebraicNumberDenominator](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java#L80)

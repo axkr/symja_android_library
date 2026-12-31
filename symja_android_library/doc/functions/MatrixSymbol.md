@@ -106,4 +106,4 @@ Indexed(MatrixSymbol(g,{2,2}),{1,1})+Indexed(MatrixSymbol(g,{2,2}),{2,2})
 
 ### Github
 
-* [Implementation of MatrixSymbol](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/MatrixSymbol.java)
+* [Implementation of MatrixSymbol](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/MatrixSymbol.java#L34)

@@ -12,7 +12,7 @@ Area({x1, ..., xn}, {s, smin, smax}, {t, tmin, tmax})
 
 > returns the area of the surface parametrized by `{x1, ..., xn}` over the parameter rectangle.
 
-The area of a region whose [RegionDimension](RegionDimension.md) is not two is `Undefined` - the
+The area of a region whose `RegionDimension` is not two is `Undefined` - the
 area of a point, of a curve and of a solid alike. For a two dimensional region which is embedded in
 three dimensions, such as a `Sphere` or a planar `Polygon`, the area is the surface area.
 
@@ -144,8 +144,8 @@ disk just fits inside the rectangle:
 ```
 
 ### Related terms
-[ArcLength](ArcLength.md), [Perimeter](Perimeter.md), [RegionMeasure](RegionMeasure.md),
-[SurfaceArea](SurfaceArea.md), [Volume](Volume.md)
+[ArcLength](ArcLength.md), [Perimeter](Perimeter.md), `RegionMeasure`,
+`SurfaceArea`, `Volume`
 
 Several disjoint components add up:
 
@@ -174,4 +174,4 @@ A single hole may be given bare, and the polygon may be embedded in space:
 
 ### Github
 
-* [Implementation of Area](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Area.java)
+* [Implementation of Area](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Area.java#L30)

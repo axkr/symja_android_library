@@ -81,4 +81,4 @@ A vector of integer length can be written out in its components:
 
 ### Github
 
-* [Implementation of VectorSymbol](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/VectorSymbol.java)
+* [Implementation of VectorSymbol](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/VectorSymbol.java#L34)

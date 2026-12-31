@@ -61,4 +61,4 @@ In a cycle of length `6` the vertices `1`, `3` and `5` are at the distance `2` f
 
 ### Github
 
-* [Implementation of FindKClique](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindKClique.java)
+* [Implementation of FindKClique](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindKClique.java#L36)

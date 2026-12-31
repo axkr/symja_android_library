@@ -26,7 +26,7 @@ See
 ```
 
 ### Related terms
-[ConnectedComponents](ConnectedComponents.md), [ConnectedGraphComponents](ConnectedGraphComponents.md), [VertexConnectivity](VertexConnectivity.md)
+`ConnectedComponents`, `ConnectedGraphComponents`, [VertexConnectivity](VertexConnectivity.md)
 
 ### Implementation status
 

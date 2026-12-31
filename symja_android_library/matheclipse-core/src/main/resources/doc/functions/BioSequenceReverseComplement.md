@@ -39,4 +39,4 @@ BioSequence[Type: DNA, Content: ACGT (4 letters)]
 
 ### Github
 
-* [Implementation of BioSequenceReverseComplement](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-bio/src/main/java/org/matheclipse/bio/builtin/BioSequenceFunctions.java)
+* [Implementation of BioSequenceReverseComplement](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-bio/src/main/java/org/matheclipse/bio/builtin/BioSequenceFunctions.java#L193)

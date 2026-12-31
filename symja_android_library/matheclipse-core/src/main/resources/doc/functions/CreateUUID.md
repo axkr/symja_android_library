@@ -25,4 +25,4 @@ test-8029ae50-5db7-4bda-80e5-56eab144f5da
 
 ### Github
 
-* [Implementation of CreateUUID](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StringFunctions.java#L294) 
+* [Implementation of CreateUUID](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StringFunctions.java#L784) 

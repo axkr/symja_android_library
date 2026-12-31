@@ -22,4 +22,4 @@ ArrayPlot( matrix-of-values )
 
 ### Github
 
-* [Implementation of ArrayPlot](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/graphics/ArrayPlot.java#L22) 
+* [Implementation of ArrayPlot](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/graphics/ArrayPlot.java#L23) 

@@ -30,4 +30,4 @@ Graph({1,2,3,4},{1->2,1->3,2->3,4->2})
 
 ### Github
 
-* [Implementation of AdjacencyGraph](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/AdjacencyGraph.java#L22) 
+* [Implementation of AdjacencyGraph](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/AdjacencyGraph.java#L24) 

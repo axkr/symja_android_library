@@ -22,4 +22,4 @@ Sqrt(3/5)/2
 
 ### Github
 
-* [Implementation of ThreeJSymbol](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/QuantumPhysicsFunctions.java#L70) 
+* [Implementation of ThreeJSymbol](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/QuantumPhysicsFunctions.java#L42) 

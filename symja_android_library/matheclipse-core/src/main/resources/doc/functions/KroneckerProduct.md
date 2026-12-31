@@ -43,4 +43,4 @@ Unlike `TensorProduct`, `KroneckerProduct` is neither `Flat` nor `OneIdentity`:
 
 ### Github
 
-* [Implementation of KroneckerProduct](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L337) 
+* [Implementation of KroneckerProduct](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L752) 

@@ -50,5 +50,5 @@ Root(-1-#1+#1^5&,1)
 
 ### Related terms
 
-[Root](Root.md), [Roots](Roots.md), [Solve](Solve.md)
+`Root`, [Roots](Roots.md), [Solve](Solve.md)
  

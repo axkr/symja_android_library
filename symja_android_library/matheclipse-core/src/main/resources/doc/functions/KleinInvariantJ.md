@@ -48,6 +48,6 @@ Numeric values with machine or arbitrary precision:
 
 ### Github
 
-* [Implementation of KleinInvariantJ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/EllipticIntegrals.java#L2884)
+* [Implementation of KleinInvariantJ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/EllipticIntegrals.java#L3259)
 
 * [Rule definitions of KleinInvariantJ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/KleinInvariantJRules.m)

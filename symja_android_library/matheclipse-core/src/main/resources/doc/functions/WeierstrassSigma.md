@@ -61,4 +61,4 @@ WeierstrassSigma(z,{g2,g3})*WeierstrassZeta(z,{g2,g3})
 
 ### Github
 
-* [Implementation of WeierstrassSigma](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/EllipticIntegrals.java)
+* [Implementation of WeierstrassSigma](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/EllipticIntegrals.java#L3792)

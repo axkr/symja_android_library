@@ -57,4 +57,4 @@ DualPlanarGraph(Graph({1,2,3,4,5},{1<->2,1<->3,1<->4,1<->5,2<->3,2<->4,2<->5,3<-
 
 ### Github
 
-* [Implementation of DualPlanarGraph](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/DualPlanarGraph.java)
+* [Implementation of DualPlanarGraph](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/DualPlanarGraph.java#L26)
