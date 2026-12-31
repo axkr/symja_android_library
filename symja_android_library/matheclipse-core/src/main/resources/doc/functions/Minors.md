@@ -27,12 +27,11 @@ See:
 ```
 >> Minors({{1,4,7},{3,0,5},{-1,9,11}})
 {{-12,-16,20},{13,18,-19},{27,38,-45}}
+
+>> Minors({{4},{-2}}, 1)
+{{4},
+ {-2}}
 ```
-
-
-
-
-
 
 ### Implementation status
 
@@ -40,4 +39,4 @@ See:
 
 ### Github
 
-* [Implementation of Minors](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L4277) 
+* [Implementation of Minors](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L7874)

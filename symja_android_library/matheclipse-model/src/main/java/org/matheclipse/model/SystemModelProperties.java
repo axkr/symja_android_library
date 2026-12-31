@@ -299,7 +299,7 @@ final class SystemModelProperties {
     }
   }
 
-  private static boolean hasConnections(Block block) {
+  static boolean hasConnections(Block block) {
     return block.parts().stream().anyMatch(part -> !part.connections().isEmpty()
         || part.blocks().stream().anyMatch(SystemModelProperties::hasConnections));
   }
@@ -307,7 +307,9 @@ final class SystemModelProperties {
   private IExpr systemEquations() {
     List<Equation> others = model.blockEquations(false);
     if (!model.components().isEmpty() || !model.extendsModels().isEmpty() || others == null
-        || !model.algorithms().stream().allMatch(Algorithm::isInitial)) {
+        || !model.algorithms().stream().allMatch(Algorithm::isInitial)
+        || model.events().stream().flatMap(event -> event.branches().stream())
+            .anyMatch(branch -> !branch.blocks().isEmpty())) {
       // the other equations are in the models of the components, in loops or algorithms
       return notAvailable();
     }
@@ -389,7 +391,8 @@ final class SystemModelProperties {
     }
     for (Declaration component : model.components()) {
       component.modifiers().forEach((name, value) -> list
-          .append(F.Rule(F.stringx(component.name() + "." + name), expression(value))));
+          .append(F.Rule(F.stringx(component.name() + "." + name),
+              name.contains(SystemModel.REDECLARE) ? F.stringx(value) : expression(value))));
     }
     return list;
   }

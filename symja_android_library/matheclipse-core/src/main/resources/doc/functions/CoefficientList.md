@@ -72,7 +72,14 @@ One can't get the result above directly from CoefficientList. Instead pieces of 
 * `Part(coeff,6,2,2)` is `(-84*c^5)` the coefficient of `(x^(6 - 1) * y^(2 - 1) * z^(2 - 1)) = (x^5 * y * z)` in poly. 
 * `Part(coeff,6,3,1)` is `(84*c^5)` the coeficient of `(x^(6 - 1) * y^(3 - 1) * z^(1 - 1)) = (x^5 * y^2)` in poly.
 
-All other coefficients under `coeff[[6]]` are zero which agrees with the result of `Coefficient(poly, x^5)`. 
+All other coefficients under `coeff[[6]]` are zero which agrees with the result of `Coefficient(poly, x^5)`.
+
+The coefficients of the powers of `1 + x + x^2`: [OEIS - A027907](https://oeis.org/A027907)
+
+```
+>> Flatten(Table(CoefficientList((1 + x + x^2)^n, x), {n, 0, 4}))
+{1,1,1,1,1,2,3,2,1,1,3,6,7,6,3,1,1,4,10,16,19,16,10,4,1}
+```
 
 ### Related terms
 
@@ -90,4 +97,4 @@ All other coefficients under `coeff[[6]]` are zero which agrees with the result 
 
 ### Github
 
-* [Implementation of CoefficientList](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PolynomialFunctions.java#L408) 
+* [Implementation of CoefficientList](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PolynomialFunctions.java#L1233) 

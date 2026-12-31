@@ -10,7 +10,7 @@ WeaklyConnectedComponents(graph)
 WeaklyConnectedComponents(graph, {v1, v2, ...})
 ```
 
-> gives the weakly connected components which contain one of the vertices `v1, v2, ...`.
+> leaves out the components in which none of the vertices `v1, v2, ...` lies.
 
 See
 * [Wikipedia - Connectivity (graph theory)](https://en.wikipedia.org/wiki/Connectivity_(graph_theory))
@@ -26,7 +26,7 @@ See
 ```
 
 ### Related terms
-[ConnectedComponents](ConnectedComponents.md), [ConnectedGraphComponents](ConnectedGraphComponents.md), [VertexConnectivity](VertexConnectivity.md)
+`ConnectedComponents`, `ConnectedGraphComponents`, [VertexConnectivity](VertexConnectivity.md)
 
 ### Implementation status
 

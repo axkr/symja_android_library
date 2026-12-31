@@ -18,7 +18,13 @@ See
 >> 2^3+3^3+4^3+6^3+10^3+19^3
 8174
 ```
- 
+
+The number of ways to write `n` as a sum of two squares, without regard to the order: [OEIS - A000161](https://oeis.org/A000161)
+
+```
+>> Table(Length(PowersRepresentations(n, 2, 2)), {n, 0, 26})
+{1,1,1,0,1,1,0,0,1,1,1,0,0,1,0,0,1,1,1,0,1,0,0,0,0,2,1}
+```
 
 ### Implementation status
 
@@ -26,4 +32,4 @@ See
 
 ### Github
 
-* [Implementation of PowersRepresentations](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L6074) 
+* [Implementation of PowersRepresentations](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L8463) 

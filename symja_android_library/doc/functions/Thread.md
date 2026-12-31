@@ -1,16 +1,16 @@
 ## Thread
 
 ```
-Thread(f(args)
+Thread(f(args))
 ```
 
-> threads `f` over any lists that appear in `args`.
+> threads a function over corresponding list elements: `f({a, b}, {c, d})` becomes `{f(a, c), f(b, d)}`.
 	
 ```
 Thread(f(args), h)
 ```
 
-> threads over any parts with head `h`. 
+> does the same with expressions `h(...)` in place of lists. 
 
 ### Examples
 
@@ -46,4 +46,4 @@ Functions with attribute `Listable` are automatically threaded over lists:
 
 ### Github
 
-* [Implementation of Thread](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StructureFunctions.java#L2162) 
+* [Implementation of Thread](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StructureFunctions.java#L3036) 

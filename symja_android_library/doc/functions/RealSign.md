@@ -4,7 +4,7 @@
 RealSign(x)
 ```
 
-> gives `-1`, `0` or `1` depending on whether `x` is negative, zero or positive. For complex number arguments the function will be left unevaluated.
+> returns the sign assuming real input: `1` for a positive number, `-1` for a negative one and `0` for zero. With a complex number it stays unevaluated.
  
 See
 * [Wikipedia - Sign function](https://en.wikipedia.org/wiki/Sign_function)
@@ -30,4 +30,4 @@ See
 
 ### Github
 
-* [Implementation of RealSign](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PiecewiseFunctions.java#L812) 
+* [Implementation of RealSign](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PiecewiseFunctions.java#L1010) 

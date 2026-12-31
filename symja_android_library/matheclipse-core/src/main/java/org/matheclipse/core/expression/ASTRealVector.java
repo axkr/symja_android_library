@@ -70,8 +70,9 @@ public final class ASTRealVector extends AbstractAST
     double[] vector = astVector.toDoubleVector();
     for (int i = 0; i < vector.length; i++) {
       vector[i] = function.applyAsDouble(vector[i]);
-      if (Double.isNaN(vector[i])) {
-        // outside the real domain, e.g. ArcCos(2.0); the caller evaluates element-wise
+      if (!Double.isFinite(vector[i])) {
+        // outside the real domain, e.g. ArcCos(2.0), beyond the machine range, e.g. Sinh(800.0), or a
+        // pole, e.g. Csch(0.0); the caller evaluates element-wise
         return null;
       }
     }

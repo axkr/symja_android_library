@@ -48,4 +48,8 @@ m+(a*Sqrt(2/Pi)*s)/Sqrt(1+a^2)
 
 ### Implementation status
 
-* &#x1F9EA; - experimental
+* &#x2705; - full supported
+
+### Github
+
+* [Implementation of SkewNormalDistribution](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StatisticsContinousDistribution.java#L8826)

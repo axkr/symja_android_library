@@ -43,6 +43,7 @@ public class IOFunctions {
       S.Echo.setEvaluator(new Echo());
       S.EchoLabel.setEvaluator(new EchoLabel());
       S.EchoFunction.setEvaluator(new EchoFunction());
+      S.EchoTiming.setEvaluator(new EchoTiming());
       S.Message.setEvaluator(new Message());
       S.Messages.setEvaluator(new Messages());
       S.Names.setEvaluator(new Names());
@@ -146,6 +147,54 @@ public class IOFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_3;
+    }
+  }
+
+  /**
+   * <code>EchoTiming(expr)</code> - print the seconds the evaluation of <code>expr</code> takes and
+   * return the result; <code>EchoTiming(expr, label)</code> - print the label in front of them. The
+   * option <code>Method</code> is a function which gives <code>{time, result}</code> for the
+   * unevaluated <code>expr</code>, <code>AbsoluteTiming</code> by default.
+   */
+  private static final class EchoTiming extends Print implements IEvaluatedArguments {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      int argSize = ast.argSize();
+      IExpr method = S.AbsoluteTiming;
+      if (argSize >= 2 && ast.get(argSize).isRuleAST()
+          && ast.get(argSize).first() == S.Method) {
+        method = ast.get(argSize).second();
+        argSize--;
+      }
+      if (argSize < 1 || argSize > 2) {
+        return Errors.printArgMessage(ast, ARGS_1_2, engine);
+      }
+      final IExpr timing = engine.evaluate(F.unaryAST1(method, ast.arg1()));
+      if (!timing.isList2()) {
+        return F.NIL;
+      }
+      final StringBuilder buf = new StringBuilder();
+      final OutputFormFactory out = OutputFormFactory.get(engine.isRelaxedSyntax());
+      final boolean[] convert = new boolean[] {true};
+      if (argSize == 2) {
+        printExpression(engine.evaluate(ast.arg2()), out, buf, convert, engine);
+        buf.append(' ');
+      }
+      printExpression(timing.first(), out, buf, convert, engine);
+      printLine(engine.getOutPrintStream(), buf.toString(), engine);
+      return timing.second();
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.setAttributes(Attribute.HOLDFIRST, Attribute.SEQUENCEHOLD);
+      setOptions(newSymbol, F.list(F.Rule(S.Method, S.AbsoluteTiming)));
     }
   }
 

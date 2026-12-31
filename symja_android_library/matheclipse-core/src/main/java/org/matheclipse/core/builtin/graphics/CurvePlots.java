@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin.graphics;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TreeMap;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.Errors;
@@ -11,6 +12,8 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -503,32 +506,227 @@ public final class CurvePlots {
    */
   public static final class AnglePath3D extends AbstractFunctionEvaluator {
 
+    /** The number of leaves above which the terms of an exact matrix or point are combined. */
+    private static final int MAX_LEAVES = 1000;
+
+    /** The largest common denominator of the angles for which {@link CosineFrame} is used. */
+    private static final int MAX_DENOMINATOR = 10000;
+
+    /**
+     * An exact value which is built up step by step. Every step multiplies the sums of the steps
+     * before by new sines and cosines, which makes the value about three times as large if nothing
+     * is combined. A value above the limit is expanded, if this makes it smaller.
+     */
+    private static final class ExactValue {
+      private IExpr value;
+      private long limit = MAX_LEAVES;
+
+      ExactValue(IExpr value) {
+        this.value = value;
+      }
+
+      void set(IExpr newValue, EvalEngine engine) {
+        value = engine.evaluate(newValue);
+        final long leaves = value.leafCount();
+        if (leaves > limit) {
+          final IExpr expanded = engine.evaluate(F.Expand(value));
+          final long expandedLeaves = expanded.leafCount();
+          if (expandedLeaves < leaves) {
+            value = expanded;
+            limit = Math.max(MAX_LEAVES, 2 * expandedLeaves);
+          } else {
+            // the products have too little in common, and expanding a larger value takes long
+            limit = Long.MAX_VALUE;
+          }
+        }
+      }
+    }
+
+    /**
+     * The sum of <code>c(k)*Cos(k*Pi/n)</code> with rational <code>c(k)</code> and
+     * <code>0 &lt;= k &lt; n/2</code>, for an even <code>n</code>. A product of two cosines is a sum
+     * of two cosines of this kind, so that a sum never has more than <code>n/2</code> terms.
+     */
+    private static final class CosineSum {
+      private final int n;
+      private final TreeMap<Integer, IRational> terms = new TreeMap<>();
+
+      CosineSum(int n) {
+        this.n = n;
+      }
+
+      /** Add <code>c*Cos(k*Pi/n)</code>. */
+      void add(int k, IRational c) {
+        int index = Math.floorMod(k, 2 * n);
+        if (index > n) {
+          index = 2 * n - index;
+        }
+        if (2 * index == n) {
+          return;
+        }
+        final IRational term = 2 * index > n ? c.negate() : c;
+        terms.merge(2 * index > n ? n - index : index, term, (x, y) -> {
+          final IRational sum = x.add(y);
+          return sum.isZero() ? null : sum;
+        });
+      }
+
+      /** Add <code>sum*Cos(k*Pi/n)</code>. */
+      void addProduct(CosineSum sum, int k) {
+        sum.terms.forEach((j, c) -> {
+          final IRational half = c.multiply(F.C1D2);
+          add(j + k, half);
+          add(j - k, half);
+        });
+      }
+
+      IExpr toExpr() {
+        final IASTAppendable plus = F.PlusAlloc(terms.size());
+        terms.forEach((k, c) -> plus.append(F.Times(c, F.Cos(F.Times(F.QQ(k, n), S.Pi)))));
+        return plus;
+      }
+    }
+
+    /**
+     * The frame for angles which are rational multiples of <code>Pi</code>. Its entries are
+     * {@link CosineSum}s, so that their size doesn't depend on the number of steps.
+     */
+    private static final class CosineFrame {
+      /** The angles are multiples of <code>Pi/n</code>. */
+      private final int n;
+      private final CosineSum[][] columns = new CosineSum[3][3];
+
+      private CosineFrame(int n) {
+        this.n = n;
+        for (int i = 0; i < 3; i++) {
+          for (int j = 0; j < 3; j++) {
+            columns[i][j] = new CosineSum(n);
+          }
+          columns[i][i].add(0, F.C1);
+        }
+      }
+
+      /**
+       * The start frame for a path.
+       *
+       * @return {@code null} if an angle is no rational multiple of <code>Pi</code> or if the common
+       *         denominator is too large
+       */
+      static CosineFrame of(IAST steps) {
+        // even, so that a sine is a cosine of this kind too
+        IInteger denominator = F.C2;
+        for (IExpr step : steps) {
+          final IExpr angles = angles(step);
+          for (int i = 1; i <= 3; i++) {
+            final IRational multiple = multipleOfPi(angles.getAt(i));
+            if (multiple == null) {
+              return null;
+            }
+            denominator = denominator.lcm(multiple.denominator());
+            if (denominator.isGT(F.ZZ(MAX_DENOMINATOR))) {
+              return null;
+            }
+          }
+        }
+        return new CosineFrame(denominator.toIntDefault());
+      }
+
+      /** The factor <code>q</code> of an angle <code>q*Pi</code>, else {@code null}. */
+      private static IRational multipleOfPi(IExpr angle) {
+        if (angle.isZero() && angle.isExactNumber()) {
+          return F.C0;
+        }
+        if (angle.isPi()) {
+          return F.C1;
+        }
+        return angle.isTimes2() && angle.first().isRational() && angle.second().isPi()
+            ? (IRational) angle.first()
+            : null;
+      }
+
+      /** Turn the frame by the angles about z, about the new y and about the new x. */
+      void turn(IExpr angles) {
+        rotate(0, 1, angles.first());
+        rotate(2, 0, angles.second());
+        rotate(1, 2, angles.getAt(3));
+      }
+
+      /** Turn column <code>i</code> towards column <code>j</code>. */
+      private void rotate(int i, int j, IExpr angle) {
+        final IRational multiple = multipleOfPi(angle).multiply(n);
+        final int k = multiple.numerator().mod(F.ZZ(2 * n)).toIntDefault();
+        if (k == 0) {
+          return;
+        }
+        // Sin(x) is Cos(x-Pi/2), and -Sin(x) is Cos(x+Pi/2)
+        final CosineSum[] first = new CosineSum[3];
+        final CosineSum[] second = new CosineSum[3];
+        for (int row = 0; row < 3; row++) {
+          first[row] = new CosineSum(n);
+          first[row].addProduct(columns[i][row], k);
+          first[row].addProduct(columns[j][row], k - n / 2);
+          second[row] = new CosineSum(n);
+          second[row].addProduct(columns[i][row], k + n / 2);
+          second[row].addProduct(columns[j][row], k);
+        }
+        columns[i] = first;
+        columns[j] = second;
+      }
+
+      /** The direction of a step, the first axis of the frame. */
+      IAST forward() {
+        return F.List(columns[0][0].toExpr(), columns[0][1].toExpr(), columns[0][2].toExpr());
+      }
+    }
+
+    /** The length of a step, 1 if only the angles are given. */
+    private static IExpr length(IExpr step) {
+      return step.isList2() && step.second().isList() ? step.first() : F.C1;
+    }
+
+    /** The angles of a step. */
+    private static IExpr angles(IExpr step) {
+      return step.isList2() && step.second().isList() ? step.second() : step;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       if (ast.argSize() != 1 || !ast.arg1().isList()) {
         return F.NIL;
       }
       IAST steps = (IAST) ast.arg1();
-      IExpr frame = F.IdentityMatrix(3);
-      IExpr position = F.List(F.C0, F.C0, F.C0);
+      if (!steps.forAll(step -> angles(step).isList() && angles(step).argSize() == 3)) {
+        return F.NIL;
+      }
+      final IAST origin = F.List(F.C0, F.C0, F.C0);
       IASTAppendable path = F.ListAlloc(steps.argSize() + 1);
-      path.append(position);
-      for (IExpr stepSpec : steps) {
-        IExpr length = F.C1;
-        IExpr angles = stepSpec;
-        if (stepSpec.isList2() && stepSpec.second().isList()) {
-          length = stepSpec.first();
-          angles = stepSpec.second();
+      path.append(origin);
+      // the points as products of the sines and cosines of the angles, as long as they are short
+      final ExactValue frame = new ExactValue(F.IdentityMatrix(3));
+      final ExactValue position = new ExactValue(origin);
+      boolean isProductForm = true;
+      // the same points as sums of cosines, for angles which are multiples of Pi
+      final CosineFrame cosineFrame = CosineFrame.of(steps);
+      IExpr cosinePosition = origin;
+      for (IExpr step : steps) {
+        final IExpr length = length(step);
+        final IExpr angles = angles(step);
+        if (cosineFrame != null) {
+          cosineFrame.turn(angles);
+          cosinePosition = engine.evaluate(
+              F.Expand(F.Plus(cosinePosition, F.Times(length, cosineFrame.forward()))));
         }
-        if (!angles.isList() || angles.argSize() != 3) {
-          return F.NIL;
+        if (isProductForm) {
+          IAST rotation = F.Dot(rotation(3, angles.first()), rotation(2, angles.second()),
+              rotation(1, angles.getAt(3)));
+          frame.set(F.Dot(frame.value, rotation), engine);
+          IExpr forward = engine.evaluate(F.Part(frame.value, S.All, F.C1));
+          position.set(F.Plus(position.value, F.Times(length, forward)), engine);
+          final long leaves = position.value.leafCount();
+          isProductForm = cosineFrame == null || leaves <= MAX_LEAVES
+              || leaves <= cosinePosition.leafCount();
         }
-        IAST rotation = F.Dot(rotation(3, angles.first()), rotation(2, angles.second()),
-            rotation(1, angles.getAt(3)));
-        frame = engine.evaluate(F.Dot(frame, rotation));
-        IExpr forward = engine.evaluate(F.Part(frame, S.All, F.C1));
-        position = engine.evaluate(F.Plus(position, F.Times(length, forward)));
-        path.append(position);
+        path.append(isProductForm ? position.value : cosinePosition);
         engine.checkTimeLimit();
       }
       return path;

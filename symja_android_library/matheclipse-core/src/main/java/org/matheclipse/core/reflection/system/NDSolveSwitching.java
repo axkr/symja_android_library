@@ -265,6 +265,15 @@ final class NDSolveSwitching {
   }
 
   /** The terms and conditionals in switching function <code>k</code> and its derivatives. */
+  /** The derivative of a real expression: <code>Abs</code> has the slope <code>Sign</code>. */
+  private static IExpr derivative(IExpr expr, IExpr variable, EvalEngine engine) {
+    return F.subst(engine.evaluate(F.D(expr, variable)),
+        x -> x.isAST1() && x.head().isAST1() && x.head().first().equals(S.Abs)
+            && x.head().head().isAST(S.Derivative, 2) && x.head().head().first().isOne()
+                ? F.Sign(x.first())
+                : F.NIL);
+  }
+
   private Nested nested(int k) {
     final Set<IExpr> symbols = new HashSet<IExpr>();
     collectSymbols(fArguments[k], symbols);
@@ -348,10 +357,10 @@ final class NDSolveSwitching {
           return null;
         }
       }
-      timeRates[k] = F.subst(engine.evaluate(F.D(argument, system.timeVar)), fromValues);
+      timeRates[k] = F.subst(derivative(argument, system.timeVar, engine), fromValues);
       for (int i = 0; i < dimension; i++) {
         if (!argument.isFree(values[i])) {
-          gradients[k][i] = F.subst(engine.evaluate(F.D(argument, values[i])), fromValues);
+          gradients[k][i] = F.subst(derivative(argument, values[i], engine), fromValues);
         }
       }
     }

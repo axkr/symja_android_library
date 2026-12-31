@@ -10,7 +10,7 @@ or
 s_1 ~~ s_2 ~~ ...
 ```
 
-> represents a sequence of strings and symbolic string objects `s_i`.
+> represents a string pattern formed by concatenating the strings and patterns `s_i`.
   
 ### Examples
 
@@ -33,4 +33,4 @@ s_1 ~~ s_2 ~~ ...
 
 ### Github
 
-* [Implementation of StringExpression](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StringFunctions.java#L1343) 
+* [Implementation of StringExpression](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StringFunctions.java#L2318) 

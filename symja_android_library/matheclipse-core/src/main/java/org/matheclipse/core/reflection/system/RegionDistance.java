@@ -20,7 +20,8 @@ import org.matheclipse.core.interfaces.IExpr;
  * 
  * <blockquote>
  * <p>
- * gives the shortest distance from point to the region.
+ * gives the shortest distance from point to the region. <code>RegionDistance(region)</code> is a
+ * function which can be applied to a point.
  * </p>
  * </blockquote>
  */
@@ -191,6 +192,6 @@ public class RegionDistance extends AbstractFunctionEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return ARGS_2_2;
+    return ARGS_2_2_2;
   }
 }

@@ -64,7 +64,7 @@ See
 ```
 
 ### Related terms
-[PolyhedronData](PolyhedronData.md)
+`PolyhedronData`
 
 ### Implementation status
 

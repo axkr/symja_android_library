@@ -278,7 +278,8 @@ public final class RandomFunctions {
         if (arg1.isBuiltInSymbol()) {
           switch (((IBuiltInSymbol) arg1).ordinal()) {
             case ID.Integer:
-              return S.RandomInteger.evalBuiltinStep(F.RandomInteger(arg2), engine);
+              return S.RandomInteger.evalBuiltinStep(F.RandomInteger(integerRange(arg2, engine)),
+                  engine);
             case ID.Real:
               return S.RandomReal.evalBuiltinStep(F.RandomReal(arg2), engine);
             case ID.Complex:
@@ -287,6 +288,18 @@ public final class RandomFunctions {
         }
       }
       return F.NIL;
+    }
+
+    /** The integers in a range with real ends, <code>{2,3}</code> for <code>{1.5,3.5}</code>. */
+    private static IExpr integerRange(IExpr range, EvalEngine engine) {
+      if (range.isList2() && range.first().isReal() && range.second().isReal()) {
+        final IExpr min = engine.evaluate(F.Ceiling(range.first()));
+        final IExpr max = engine.evaluate(F.Floor(range.second()));
+        return min.isInteger() && max.isInteger() && engine.evalTrue(F.LessEqual(min, max)) //
+            ? F.list(min, max)
+            : range;
+      }
+      return range.isReal() && !range.isInteger() ? engine.evaluate(F.IntegerPart(range)) : range;
     }
 
     @Override

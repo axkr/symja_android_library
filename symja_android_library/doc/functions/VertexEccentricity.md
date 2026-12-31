@@ -4,7 +4,7 @@
 VertexEccentricity(graph, vertex)
 ```
 
-> compute the eccentricity of `vertex` in the `graph`. It's the length of the longest shortest path from the `vertex` to every other vertex in the `graph`.
+> returns the maximum distance from a vertex, that is the distance between `vertex` and the vertex of `graph` which is farthest away from it.
 
 See
 * [Wikipedia - Distance (graph_theory)](https://en.wikipedia.org/wiki/Distance_(graph_theory))
@@ -25,4 +25,4 @@ See
 
 ### Github
 
-* [Implementation of VertexEccentricity](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/GraphFunctions.java#L2368) 
+* [Implementation of VertexEccentricity](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/builtin/GraphFunctions.java#L4704) 

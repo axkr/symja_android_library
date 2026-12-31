@@ -31,6 +31,13 @@ See
 2
 ```
 
+The Heegner numbers `d` are the squarefree numbers for which the field of `Sqrt(-d)` has the class number `1`: [OEIS - A003173](https://oeis.org/A003173)
+
+```
+>> Select(Range(170), SquareFreeQ(#) && NumberFieldClassNumber(Sqrt(-#)) == 1 &)
+{1,2,3,7,11,19,43,67,163}
+```
+
 ### Related terms
 
 [NumberFieldDiscriminant](NumberFieldDiscriminant.md), [NumberFieldRegulator](NumberFieldRegulator.md)
@@ -41,4 +48,4 @@ See
 
 ### Github
 
-* [Implementation of NumberFieldClassNumber](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java)
+* [Implementation of NumberFieldClassNumber](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java#L532)

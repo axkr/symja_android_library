@@ -61,7 +61,7 @@ public final class ApfloatNumbers {
   }
 
   /** Test for the exact zero, not within a tolerance as {@link ApfloatTolerance#isZero(Apcomplex)}. */
-  static boolean isZero(Apcomplex z) {
+  public static boolean isZero(Apcomplex z) {
     return z.real().signum() == 0 && z.imag().signum() == 0;
   }
 

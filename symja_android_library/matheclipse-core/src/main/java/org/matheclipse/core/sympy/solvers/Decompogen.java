@@ -1,5 +1,6 @@
 package org.matheclipse.core.sympy.solvers;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -154,12 +155,14 @@ public class Decompogen {
   }
 
   /**
-   * 
+   * The composition <code>g1(g2(...gn(symbol)))</code> of functions of <code>symbol</code>, the
+   * inverse of {@link #decompogen(IExpr, ISymbol)}: <code>{E^x,Sin(x),3*x}</code> gives
+   * <code>E^Sin(3*x)</code>.
+   *
    * @param g_s assumed to be a list of expressions which aren't free of symbol
-   * @param symbol
-   * @return
+   * @return {@link F#NIL} if the result isn't a function
    */
-  public static IAST compogen(IAST g_s, ISymbol symbol) {
+  public static @AllowNIL IAST compogen(IAST g_s, ISymbol symbol) {
     IAST result = F.NIL;
     if (g_s.argSize() > 0 && g_s.arg1().isAST()) {
       result = (IAST) g_s.arg1();
@@ -167,7 +170,7 @@ public class Decompogen {
         return result;
       }
       for (int i = 2; i < g_s.size(); i++) {
-        IExpr temp = result.subs(g_s.get(i), symbol);
+        IExpr temp = result.subs(symbol, g_s.get(i));
         if (!temp.isAST()) {
           return F.NIL;
         }

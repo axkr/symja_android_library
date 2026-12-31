@@ -37,4 +37,4 @@ An inexact argument makes the result numerical, at the precision of that argumen
 
 ### Github
 
-* [Implementation of SixJSymbol](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/QuantumPhysicsFunctions.java#L103) 
+* [Implementation of SixJSymbol](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/QuantumPhysicsFunctions.java#L225) 

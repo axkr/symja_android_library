@@ -30,6 +30,7 @@ import org.matheclipse.core.eval.util.SymjaDirectories;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.ContextPath;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.DateGranularity;
 import org.matheclipse.core.expression.data.DateObjectExpr;
@@ -400,6 +401,12 @@ public class ConstantDefinitions {
     public IExpr evaluateSet(IExpr rightHandSide, boolean setDelayed, final EvalEngine engine) {
       S.$ProgressReporting.assignValue(rightHandSide, setDelayed);
       return rightHandSide;
+    }
+
+    @Override
+    public int status() {
+      // no function shows its progress
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 

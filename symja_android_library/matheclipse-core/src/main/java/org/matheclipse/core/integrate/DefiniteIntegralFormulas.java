@@ -3,6 +3,7 @@ package org.matheclipse.core.integrate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
+import org.hipparchus.util.CombinatoricsUtils;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.convert.VariablesSet;
@@ -77,7 +78,19 @@ public final class DefiniteIntegralFormulas {
       return F.NIL;
     }
     DefiniteIntegralFormulas formulas = new DefiniteIntegralFormulas(f, x, lower, upper, engine);
-    IExpr value = formulas.powersOfBinomials();
+    IExpr value = formulas.singlePower();
+    if (value.isPresent()) {
+      return value;
+    }
+    value = formulas.exponentialOfSymbolicPower();
+    if (value.isPresent()) {
+      return value;
+    }
+    value = formulas.gaussian();
+    if (value.isPresent()) {
+      return value;
+    }
+    value = formulas.powersOfBinomials();
     if (value.isPresent()) {
       return value;
     }
@@ -110,7 +123,9 @@ public final class DefiniteIntegralFormulas {
       return false;
     }
     DefiniteIntegralFormulas formulas = new DefiniteIntegralFormulas(f, x, lower, upper, engine);
-    return formulas.hasPoleOnComplexPath() || formulas.hasSymbolicPoleAtZero();
+    return formulas.hasPoleOnComplexPath() || formulas.hasSymbolicPoleAtZero()
+        // x^p for every p
+        || lower.isZero() && upper.isInfinity() && formulas.symbolicPower(null).isPresent();
   }
 
   /**
@@ -128,7 +143,35 @@ public final class DefiniteIntegralFormulas {
     if (value.isPresent()) {
       return value;
     }
+    value = formulas.exponentialOverLinear();
+    if (value.isPresent()) {
+      return value;
+    }
     value = formulas.trigonometricLogarithms();
+    if (value.isPresent()) {
+      return value;
+    }
+    value = formulas.scaledTrigonometricLogarithms();
+    if (value.isPresent()) {
+      return value;
+    }
+    value = formulas.betaLogarithms();
+    if (value.isPresent()) {
+      return value;
+    }
+    value = formulas.powerOverExponential();
+    if (value.isPresent()) {
+      return value;
+    }
+    value = formulas.polynomialOverExponential();
+    if (value.isPresent()) {
+      return value;
+    }
+    value = formulas.integerPartOfReciprocal();
+    if (value.isPresent()) {
+      return value;
+    }
+    value = formulas.tangentOfDifference();
     if (value.isPresent()) {
       return value;
     }
@@ -232,6 +275,195 @@ public final class DefiniteIntegralFormulas {
         MachineProfile.millis(INTEGRAL_MILLIS));
     return value.isPresent() && value.isFree(S.Integrate, true) && value.isSpecialsFree()
         && !value.isAST(S.ConditionalExpression) ? value : F.NIL;
+  }
+
+  // ------------------------------------------------------------ symbolic powers and Gaussians
+
+  /**
+   * <code>Integrate(c*x^p, {x,0,b}) == c*b^(p+1)/(p+1)</code> for <code>Re(p) &gt; -1</code> and
+   * <code>Integrate(c*x^p, {x,a,Infinity}) == -c*a^(p+1)/(p+1)</code> for
+   * <code>Re(p) &lt; -1</code>, with a symbolic <code>p</code> and positive limits.
+   */
+  private @AllowNIL IExpr singlePower() {
+    final IASTAppendable c = F.TimesAlloc(3);
+    final IExpr p = symbolicPower(c);
+    if (p.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr q = eval(F.Plus(p, F.C1));
+    if (lower.isZero() && !upper.isInfinity() && isPositive(upper)) {
+      return withPositiveRealParts(F.Times(c, F.Power(upper, q), F.Power(q, F.CN1)), q);
+    }
+    if (upper.isInfinity() && isPositive(lower)) {
+      return withPositiveRealParts(F.Times(F.CN1, c, F.Power(lower, q), F.Power(q, F.CN1)),
+          eval(F.Expand(F.Negate(q))));
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The symbolic exponent <code>p</code> of an integrand <code>c*x^p</code>.
+   *
+   * @param c the factors without the variable are appended, may be <code>null</code>
+   * @return {@link F#NIL} if the integrand has another form or <code>p</code> is a number
+   */
+  private @AllowNIL IExpr symbolicPower(IASTAppendable c) {
+    IExpr p = F.NIL;
+    for (IExpr factor : factors(f)) {
+      if (factor.isFree(x)) {
+        if (c != null) {
+          c.append(factor);
+        }
+      } else if (factor.isPower() && factor.base().equals(x) && factor.exponent().isFree(x)
+          && !factor.exponent().isNumericFunction(true)) {
+        p = p.isNIL() ? factor.exponent() : F.Plus(p, factor.exponent());
+      } else if (factor.equals(x)) {
+        p = p.isNIL() ? F.C1 : F.Plus(p, F.C1);
+      } else {
+        return F.NIL;
+      }
+    }
+    if (p.isNIL()) {
+      return F.NIL;
+    }
+    p = eval(p);
+    return p.isNumericFunction(true) ? F.NIL : p;
+  }
+
+  /**
+   * <code>Integrate(c*x^p*E^(-a*x^n), {x,0,Infinity}) ==
+   * c*Gamma((p+1)/n)/(n*a^((p+1)/n))</code> for a symbolic <code>n &gt; 0</code>,
+   * <code>Re(a) &gt; 0</code> and <code>Re(p) &gt; -1</code>, by <code>u == x^n</code>.
+   */
+  private @AllowNIL IExpr exponentialOfSymbolicPower() {
+    if (!lower.isZero() || !upper.isInfinity()) {
+      return F.NIL;
+    }
+    final IASTAppendable c = F.TimesAlloc(3);
+    final IASTAppendable p = F.PlusAlloc(2);
+    p.append(F.C1);
+    IExpr a = F.NIL;
+    IExpr n = F.NIL;
+    for (IExpr factor : factors(f)) {
+      final IExpr power = factor.powerExponentOf(x);
+      if (factor.isFree(x)) {
+        c.append(factor);
+      } else if (power.isPresent()) {
+        p.append(power);
+      } else if (a.isNIL() && factor.isExp()) {
+        final IASTAppendable rate = F.TimesAlloc(2);
+        rate.append(F.CN1);
+        for (IExpr part : factors(factor.exponent())) {
+          if (part.isFree(x)) {
+            rate.append(part);
+          } else if (n.isNIL() && part.isPower() && part.base().equals(x)
+              && part.exponent().isFree(x) && !part.exponent().isNumericFunction(true)) {
+            n = part.exponent();
+          } else {
+            return F.NIL;
+          }
+        }
+        a = eval(rate);
+      } else {
+        return F.NIL;
+      }
+    }
+    if (n.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr s = eval(p);
+    final IExpr q = eval(F.Divide(s, n));
+    final IExpr value = withPositiveRealParts(
+        F.Times(c, F.Gamma(q), F.Power(n, F.CN1), F.Power(a, F.Negate(q))), a, s);
+    if (value.isNIL() || isPositive(n)) {
+      return value;
+    }
+    return withCondition(value, F.Greater(n, F.C0));
+  }
+
+  /**
+   * The integrand with <code>(-1)^r*c^r*x^r</code> for a power <code>(-c*x)^r</code> with
+   * <code>c &gt; 0</code> and a symbolic <code>r</code>, where <code>x</code> is not negative.
+   *
+   * @return {@link F#NIL} if the integrand has no such power or the lower limit may be negative
+   */
+  public static @AllowNIL IExpr onPositiveInterval(IExpr f, IExpr x, IExpr lower, IExpr upper,
+      EvalEngine engine) {
+    if (!x.isSymbol() || !(lower.isZero() || lower.isPositiveResult())
+        || !(upper.isInfinity() || upper.isPositiveResult())) {
+      return F.NIL;
+    }
+    final DefiniteIntegralFormulas formulas =
+        new DefiniteIntegralFormulas(f, x, lower, upper, engine);
+    final IExpr result = f.replaceAll(e -> {
+      if (!e.isPower() || !e.base().isTimes() || !e.exponent().isFree(x)
+          || e.exponent().isNumericFunction(true)) {
+        return F.NIL;
+      }
+      final IExpr c = formulas.eval(F.Divide(F.Negate(e.base()), x));
+      return c.isFree(x) && formulas.isPositive(c)
+          ? F.Times(F.Power(F.CN1, e.exponent()), F.Power(c, e.exponent()),
+              F.Power(x, e.exponent()))
+          : F.NIL;
+    });
+    return result.isPresent() ? formulas.eval(result) : F.NIL;
+  }
+
+  /** The largest degree of the polynomial factor of a Gaussian function. */
+  private static final int MAX_GAUSSIAN_DEGREE = 12;
+
+  /**
+   * <code>Integrate(p(x)*E^(-a*x^2+b*x+c), {x,-Infinity,Infinity})</code> for a polynomial
+   * <code>p</code> and a symbolic <code>a</code> with <code>Re(a) &gt; 0</code>. With
+   * <code>x == y+m</code> and <code>m == b/(2*a)</code> it is
+   * <code>Sqrt(Pi/a)*E^(c+b^2/(4*a))</code> times the sum of
+   * <code>Coefficient(p(y+m), y, 2*j)*(2*j-1)!!/(2*a)^j</code>.
+   */
+  private @AllowNIL IExpr gaussian() {
+    if (!lower.isNegativeInfinity() || !upper.isInfinity()) {
+      return F.NIL;
+    }
+    final IASTAppendable constant = F.TimesAlloc(3);
+    final IASTAppendable polynomial = F.TimesAlloc(3);
+    final IASTAppendable exponent = F.PlusAlloc(2);
+    for (IExpr factor : factors(f)) {
+      if (factor.isFree(x)) {
+        constant.append(factor);
+      } else if (factor.isExp()) {
+        exponent.append(factor.exponent());
+      } else {
+        polynomial.append(factor);
+      }
+    }
+    final IAST variable = F.list(x);
+    final IExpr quadratic = eval(F.Expand(exponent));
+    if (!quadratic.isPolynomial(variable) || !eval(F.Exponent(quadratic, x)).equals(F.C2)) {
+      return F.NIL;
+    }
+    final IExpr a = eval(F.Negate(F.Together(F.Coefficient(quadratic, x, F.C2))));
+    final IExpr b = eval(F.Together(F.Coefficient(quadratic, x, F.C1)));
+    if (a.isNumericFunction(true) || b.isZero() && polynomial.isEmpty()) {
+      return F.NIL;
+    }
+    final IExpr p = eval(polynomial.oneIdentity1());
+    if (!p.isPolynomial(variable)) {
+      return F.NIL;
+    }
+    final int degree = eval(F.Exponent(p, x)).toIntDefault();
+    if (degree < 0 || degree > MAX_GAUSSIAN_DEGREE || degree > 0 && b.isZero()) {
+      return F.NIL;
+    }
+    final IExpr mean = eval(F.Together(F.Divide(b, F.Times(F.C2, a))));
+    final IExpr shifted = eval(F.Expand(F.subst(p, x, F.Plus(x, mean))));
+    final IASTAppendable moments = F.PlusAlloc(degree / 2 + 1);
+    for (int j = 0; 2 * j <= degree; j++) {
+      moments.append(F.Times(F.Coefficient(shifted, x, F.ZZ(2 * j)), F.Factorial2(F.ZZ(2 * j - 1)),
+          F.Power(F.Times(F.C2, a), F.ZZ(-j))));
+    }
+    final IExpr c = eval(F.Coefficient(quadratic, x, F.C0));
+    final IExpr atMean = eval(F.Together(F.Plus(c, F.Divide(F.Sqr(b), F.Times(F.C4, a)))));
+    return withPositiveRealParts(F.Times(constant, F.Together(moments), F.Exp(atMean),
+        F.Sqrt(S.Pi), F.Power(a, F.CN1D2)), a);
   }
 
   // ------------------------------------------------------------------- powers of binomials
@@ -488,6 +720,57 @@ public final class DefiniteIntegralFormulas {
         F.Times(c, F.Power(b.n, F.CN1), F.Power(b.a, q), F.Power(upper, p1), beta), p1, q1);
   }
 
+  /**
+   * <code>E^(-b*x)/(x+c)</code> over <code>{0, Infinity}</code> for a symbolic <code>b</code> whose
+   * real part has no known sign: with <code>E1(z) = ExpIntegralE(1,z)</code> the value is
+   * <code>E^(b*c)*(E1(b*c)+Log(b*c)-Log(b)-Log(c))</code> for <code>Re(b)&gt;0</code>, as
+   * <code>E1(z)+Log(z)</code> has no branch cut. The logarithms cancel for <code>c&gt;0</code>.
+   */
+  private @AllowNIL IExpr exponentialOverLinear() {
+    if (!lower.isZero() || !upper.isInfinity() || !f.isTimes()) {
+      return F.NIL;
+    }
+    final IASTAppendable constant = F.TimesAlloc(4);
+    IExpr[] exponent = null;
+    IExpr[] linear = null;
+    for (IExpr factor : (IAST) f) {
+      if (factor.isFree(x)) {
+        constant.append(factor);
+      } else if (factor.isExp() && exponent == null) {
+        exponent = eval(F.Expand(factor.exponent())).linear(x);
+        if (exponent == null) {
+          return F.NIL;
+        }
+      } else if (factor.isPower() && factor.exponent().isMinusOne() && linear == null) {
+        linear = factor.base().linear(x);
+        if (linear == null) {
+          return F.NIL;
+        }
+      } else {
+        return F.NIL;
+      }
+    }
+    if (exponent == null || linear == null || linear[1].isZero()) {
+      return F.NIL;
+    }
+    final IExpr b = eval(F.Negate(exponent[1]));
+    final IExpr c = eval(F.Divide(linear[0], linear[1]));
+    if (b.isNumericFunction(true) || c.isZero()
+        || eval(F.Refine(F.Greater(F.Re(b), F.C0))).isTrue()
+        || eval(F.Refine(F.Greater(b, F.C0))).isTrue()) {
+      return F.NIL;
+    }
+    final IExpr bc = eval(F.Times(b, c));
+    final IExpr logarithms = isPositive(c) ? F.C0
+        : F.Subtract(F.Log(bc), F.Plus(F.Log(b), F.Log(c)));
+    final IExpr pole = isPositive(c) || c.isNumericFunction(true) && !c.isRealResult() ? S.True
+        : F.Or(F.NotElement(c, S.Reals), F.Greater(c, F.C0));
+    return withCondition(
+        F.Times(constant, F.Power(linear[1], F.CN1), F.Exp(F.Plus(exponent[0], bc)),
+            F.Plus(F.ExpIntegralE(F.C1, bc), logarithms)),
+        F.And(F.Greater(F.Re(b), F.C0), pole));
+  }
+
   /** <code>Csc(Pi*s)</code>, which is <code>Sec(Pi*w)</code> for <code>s == 1/2+w</code>. */
   private static IExpr cosecant(IExpr s) {
     return s.isPlus() && s.first().equals(F.C1D2)
@@ -505,7 +788,11 @@ public final class DefiniteIntegralFormulas {
     final IASTAppendable conditions = F.ast(S.And, numbers.length);
     for (IExpr number : numbers) {
       if (!isPositive(number)) {
-        conditions.append(F.Greater(F.Re(number), F.C0));
+        // Re(1/z)>0 is Re(z)>0
+        final IExpr z = number.isPower() && number.exponent().isNegative()
+            ? eval(F.Power(number, F.CN1))
+            : number;
+        conditions.append(F.Greater(F.Re(z), F.C0));
       }
     }
     return withCondition(value, conditions.isEmpty() ? S.True : conditions);
@@ -1229,6 +1516,424 @@ public final class DefiniteIntegralFormulas {
     IExpr value = valueOfDerivative(F.subst(eval(sum), v, b), u, a,
         F.Power(F.C2, F.ZZ(-order - 1)));
     return value.isPresent() ? eval(F.Times(constant, value)) : F.NIL;
+  }
+
+  /**
+   * {@link #trigonometricLogarithms()} for functions of <code>s*x</code> with a rational number
+   * <code>s</code> over <code>{0, Pi/(2*s)}</code>, or over <code>{0, Pi/s}</code> if only sines
+   * occur, and for logarithms like <code>Log(2*Sin(x))</code> or <code>Log(Sin(x)^2)</code>, which are
+   * the sum of the logarithms of the factors.
+   */
+  private @AllowNIL IExpr scaledTrigonometricLogarithms() {
+    if (!lower.isZero() || f.isFree(S.Log, true)) {
+      return F.NIL;
+    }
+    final IExpr[] scale = {F.NIL};
+    final boolean[] onlySines = {true};
+    final boolean other = f.has(e -> {
+      if (e.isAST1() && e.isTrigFunction() && !e.isFree(x, true)) {
+        final IExpr s = eval(F.Divide(e.first(), x));
+        onlySines[0] &= e.isSin() || e.isAST(S.Csc);
+        if (scale[0].isNIL()) {
+          scale[0] = s;
+        }
+        return !s.equals(scale[0]);
+      }
+      return false;
+    }, false);
+    if (other || !scale[0].isRational() || !scale[0].isPositive()) {
+      return F.NIL;
+    }
+    final IExpr end = eval(F.Times(scale[0], upper));
+    final boolean symmetric = end.equals(S.Pi);
+    if (!end.equals(F.CPiHalf) && !(symmetric && onlySines[0])) {
+      return F.NIL;
+    }
+    final ISymbol t = F.Dummy("t");
+    final IExpr g = eval(F.subst(f, x, F.Divide(t, scale[0])));
+    final IExpr separated = F.subst(g, e -> e.isLog() ? logarithmOfProduct(e.first(), t) : F.NIL);
+    if (scale[0].isOne() && !symmetric && separated.equals(g)
+        || !F.subst(separated, e -> e.isAST1() && (e.isTrigFunction() || e.isLog()) ? F.C1 : F.NIL)
+            .isFree(t, true)) {
+      return F.NIL;
+    }
+    final IExpr expanded = eval(F.Expand(separated));
+    final IASTAppendable sum = F.PlusAlloc(8);
+    for (IExpr term : expanded.isPlus() ? (IAST) expanded : F.List(expanded)) {
+      engine.checkTimeLimit();
+      final IExpr value = term.isFree(t, true) ? F.Times(term, F.CPiHalf)
+          : term.isFree(S.Log, true) ? innerIntegral(term, t, F.C0, F.CPiHalf)
+              : new DefiniteIntegralFormulas(term, t, F.C0, F.CPiHalf, engine)
+                  .trigonometricLogarithms();
+      if (value.isNIL()) {
+        return F.NIL;
+      }
+      sum.append(value);
+    }
+    return eval(F.Expand(F.Times(symmetric ? F.C2 : F.C1, F.Power(scale[0], F.CN1), sum)));
+  }
+
+  /**
+   * <code>Log(c*Sin(t)^p*...)</code> as <code>Log(c)+p*Log(Sin(t))+...</code> for positive numbers
+   * <code>c</code> and functions which are positive for <code>0&lt;t&lt;Pi/2</code>.
+   */
+  private @AllowNIL IExpr logarithmOfProduct(IExpr argument, IExpr t) {
+    final IASTAppendable sum = F.PlusAlloc(4);
+    for (IExpr factor : factors(argument)) {
+      if (factor.isFree(t, true)) {
+        if (!isPositive(factor)) {
+          return F.NIL;
+        }
+        sum.append(F.Log(factor));
+        continue;
+      }
+      final boolean isPower = factor.isPower() && factor.exponent().isRational();
+      final IExpr base = isPower ? factor.base() : factor;
+      final IExpr exponent = isPower ? factor.exponent() : F.C1;
+      if (!base.isAST1() || !base.first().equals(t)) {
+        return F.NIL;
+      }
+      if (base.isSin() || base.isCos() || base.isTan()) {
+        sum.append(F.Times(exponent, F.Log(base)));
+      } else if (base.isAST(S.Csc)) {
+        sum.append(F.Times(F.CN1, exponent, F.Log(F.Sin(t))));
+      } else if (base.isAST(S.Sec)) {
+        sum.append(F.Times(F.CN1, exponent, F.Log(F.Cos(t))));
+      } else if (base.isAST(S.Cot)) {
+        sum.append(F.Times(F.CN1, exponent, F.Log(F.Tan(t))));
+      } else {
+        return F.NIL;
+      }
+    }
+    return sum.oneIdentity0();
+  }
+
+  /**
+   * <code>Integrate(x^a*(1-x)^b*Log(x)^j*Log(1-x)^k, {x,0,1})</code> with integers
+   * <code>a, b &gt;= -1</code>: <code>j!*k!</code> times the coefficient of <code>u^j*v^k</code> in
+   *
+   * <pre>
+   * Beta(u+a+1, v+b+1) == E^s * (u+v)/(u*v) * Pochhammer(u, a+1)*Pochhammer(v, b+1)
+   *                      / Pochhammer(u+v, a+b+2)
+   * s == Sum((-1)^n*Zeta(n)*(u^n+v^n-(u+v)^n)/n, {n, 2, Infinity})
+   * </pre>
+   */
+  private @AllowNIL IExpr betaLogarithms() {
+    if (!lower.isZero() || !upper.isOne() || f.isFree(S.Log, true)) {
+      return F.NIL;
+    }
+    final int[] exponents = new int[4];
+    final IASTAppendable constant = F.TimesAlloc(3);
+    for (RationalPower power : rationalPowers(constant)) {
+      final int q = power.exponent.toIntDefault();
+      final boolean isLog = power.base.isLog();
+      final IExpr base = isLog ? power.base.first() : power.base;
+      final IExpr reflected = eval(F.Plus(base, x));
+      final boolean negated = !isLog && eval(F.Subtract(base, x)).isMinusOne();
+      if (F.isNotPresent(q) || !(base.equals(x) || reflected.isOne() || negated)) {
+        return F.NIL;
+      }
+      if (negated && q % 2 != 0) {
+        constant.append(F.CN1);
+      }
+      exponents[(isLog ? 2 : 0) + (base.equals(x) ? 0 : 1)] += q;
+    }
+    final int a = exponents[0];
+    final int b = exponents[1];
+    final int j = exponents[2];
+    final int k = exponents[3];
+    if (a < -1 || b < -1 || a + b > MAX_BETA_EXPONENT || j < 0 || k < 0 || j + k > MAX_LOG_POWER
+        || a == -1 && k == 0 || b == -1 && j == 0) {
+      return F.NIL;
+    }
+    // the coefficients of u^p*v^q for p<=m, q<=n
+    final int m = a < 0 ? j + 1 : j;
+    final int n = b < 0 ? k + 1 : k;
+    IExpr[][] c = new IExpr[m + 1][n + 1];
+    for (int q = 0; q <= n; q++) {
+      c[0][q] = q == 0 ? F.C1 : F.C0;
+    }
+    // u*D(E^s, u) == u*D(s, u)*E^s
+    for (int p = 1; p <= m; p++) {
+      for (int q = 0; q <= n; q++) {
+        final IASTAppendable sum = F.PlusAlloc(p * q + 1);
+        for (int i = 1; i <= p; i++) {
+          for (int l = 1; l <= q; l++) {
+            // the coefficient of u^i*v^l in u*D(s, u)
+            final IRational s = F.QQ(((i + l) & 1) == 0 ? -i : i, i + l)
+                .multiply(F.ZZ(CombinatoricsUtils.binomialCoefficient(i + l, i)));
+            sum.append(F.Times(s, F.Zeta(F.ZZ(i + l)), c[p - i][q - l]));
+          }
+        }
+        c[p][q] = eval(F.Expand(F.Times(F.QQ(1, p), sum)));
+      }
+    }
+    for (int i = 1; i <= a; i++) {
+      c = timesLinear(c, i, 1, 0);
+    }
+    for (int i = 1; i <= b; i++) {
+      c = timesLinear(c, i, 0, 1);
+    }
+    if (a + b == -2) {
+      c = timesLinear(c, 0, 1, 1);
+    }
+    for (int i = 1; i <= a + b + 1; i++) {
+      // divide by u+v+i
+      for (int p = 0; p <= m; p++) {
+        for (int q = 0; q <= n; q++) {
+          c[p][q] = eval(F.Expand(F.Times(F.QQ(1, i), F.Plus(c[p][q],
+              p > 0 ? F.Negate(c[p - 1][q]) : F.C0, q > 0 ? F.Negate(c[p][q - 1]) : F.C0))));
+        }
+      }
+    }
+    return eval(F.Expand(
+        F.Times(constant, F.Factorial(F.ZZ(j)), F.Factorial(F.ZZ(k)), c[m][n])));
+  }
+
+  /**
+   * The integral of a function with the factor
+   * <code>(a*Sin(x)+b*Cos(x))/(c*Sin(x)+d*Cos(x))</code>, whose numerator is a multiple of the
+   * derivative of the denominator. The factor is a multiple of <code>Tan(x-t)</code> with
+   * <code>t == ArcTan(d,c)</code>, which is used if <code>t/Pi</code> is a rational number.
+   */
+  private @AllowNIL IExpr tangentOfDifference() {
+    if (!f.isTimes()) {
+      return F.NIL;
+    }
+    IExpr[] numerator = null;
+    IExpr[] denominator = null;
+    final IASTAppendable rest = F.TimesAlloc(4);
+    for (IExpr factor : (IAST) f) {
+      if (numerator == null && factor.isPlus()) {
+        numerator = sineAndCosine((IAST) factor);
+      } else if (denominator == null && factor.isPower() && factor.exponent().isMinusOne()
+          && factor.base().isPlus()) {
+        denominator = sineAndCosine((IAST) factor.base());
+        if (denominator == null) {
+          return F.NIL;
+        }
+        continue;
+      }
+      if (numerator == null || !factor.isPlus()) {
+        rest.append(factor);
+      }
+    }
+    if (numerator == null || denominator == null || rest.isEmpty()
+        || !eval(F.Plus(F.Times(numerator[0], denominator[0]),
+            F.Times(numerator[1], denominator[1]))).isZero()) {
+      return F.NIL;
+    }
+    final IExpr angle = eval(F.ArcTan(denominator[1], denominator[0]));
+    if (!eval(F.Divide(angle, S.Pi)).isRational()) {
+      return F.NIL;
+    }
+    final IExpr value = innerIntegral(
+        eval(F.Times(rest, F.Tan(F.Subtract(x, angle)))), x, lower, upper);
+    return value.isPresent()
+        ? eval(F.Expand(F.Times(F.CN1, numerator[1], F.Power(denominator[0], F.CN1), value)))
+        : F.NIL;
+  }
+
+  /** The numbers <code>{a, b}</code> of <code>a*Sin(x)+b*Cos(x)</code>, or <code>null</code>. */
+  private IExpr[] sineAndCosine(IAST sum) {
+    if (!sum.isPlus2()) {
+      return null;
+    }
+    final IExpr[] result = {F.NIL, F.NIL};
+    for (IExpr term : sum) {
+      final IASTAppendable coefficient = F.TimesAlloc(2);
+      int index = -1;
+      for (IExpr factor : factors(term)) {
+        if (factor.isFree(x, true)) {
+          coefficient.append(factor);
+        } else if (index < 0 && (factor.isSin() || factor.isCos()) && factor.first().equals(x)) {
+          index = factor.isSin() ? 0 : 1;
+        } else {
+          return null;
+        }
+      }
+      if (index < 0 || result[index].isPresent()) {
+        return null;
+      }
+      result[index] = eval(coefficient);
+      if (!result[index].isNumericFunction(true)) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  /** The largest sum of the exponents in {@link #betaLogarithms()}. */
+  private static final int MAX_BETA_EXPONENT = 30;
+
+  /** The product of a truncated series in <code>u, v</code> with <code>i+du*u+dv*v</code>. */
+  private IExpr[][] timesLinear(IExpr[][] c, int i, int du, int dv) {
+    final IExpr[][] result = new IExpr[c.length][c[0].length];
+    for (int p = 0; p < c.length; p++) {
+      for (int q = 0; q < c[0].length; q++) {
+        result[p][q] = eval(F.Expand(F.Plus(F.Times(F.ZZ(i), c[p][q]),
+            du != 0 && p > 0 ? c[p - 1][q] : F.C0, dv != 0 && q > 0 ? c[p][q - 1] : F.C0)));
+      }
+    }
+    return result;
+  }
+
+  /** The largest number of summands of {@link #polynomialOverExponential()}. */
+  private static final int MAX_POLYNOMIAL_TERMS = 30;
+
+  /**
+   * The integrand of {@link #powerOverExponential()} with a polynomial instead of the power, as the
+   * sum over its powers.
+   */
+  private @AllowNIL IExpr polynomialOverExponential() {
+    if (!lower.isZero() || !upper.isInfinity()) {
+      return F.NIL;
+    }
+    final IASTAppendable polynomial = F.TimesAlloc(4);
+    final IASTAppendable rest = F.TimesAlloc(4);
+    for (IExpr factor : factors(f)) {
+      (factor.isPolynomial(F.list(x)) ? polynomial : rest).append(factor);
+    }
+    if (rest.isEmpty() || rest.isFree(e -> e.isExp(), true)) {
+      return F.NIL;
+    }
+    final IExpr expanded = eval(F.Expand(polynomial));
+    if (!expanded.isPlus() || expanded.argSize() > MAX_POLYNOMIAL_TERMS) {
+      return F.NIL;
+    }
+    final IASTAppendable sum = F.PlusAlloc(expanded.argSize());
+    for (IExpr term : (IAST) expanded) {
+      final IExpr value = new DefiniteIntegralFormulas(eval(F.Times(term, rest)), x, lower, upper,
+          engine).powerOverExponential();
+      if (value.isNIL()) {
+        return F.NIL;
+      }
+      sum.append(value);
+    }
+    return eval(sum);
+  }
+
+  /**
+   * <code>Integrate(x^p*Log(x)^k*Floor(1/x), {x,0,1})</code> and the same with
+   * <code>FractionalPart(1/x)</code>: with <code>Floor(1/x) == Sum(UnitStep(1/n-x))</code> the first
+   * one is a derivative of <code>Zeta(p+1)/(p+1)</code>, and the second one is that of
+   * <code>1/p-Zeta(p+1)/(p+1)</code>, with <code>1-EulerGamma</code> for <code>p == 0</code>.
+   */
+  private @AllowNIL IExpr integerPartOfReciprocal() {
+    if (!lower.isZero() || !upper.isOne()) {
+      return F.NIL;
+    }
+    final PowerForm form = new PowerForm();
+    IExpr step = F.NIL;
+    for (IExpr factor : factors(f)) {
+      if (step.isNIL() && (factor.isAST(S.Floor, 2) || factor.isAST(S.IntegerPart, 2)
+          || factor.isAST(S.FractionalPart, 2)) && eval(F.Times(factor.first(), x)).isOne()) {
+        step = factor;
+      } else if (!form.multiply(factor, F.C1)) {
+        return F.NIL;
+      }
+    }
+    if (step.isNIL() || !form.binomials.isEmpty()) {
+      return F.NIL;
+    }
+    final boolean fractional = step.isAST(S.FractionalPart, 2);
+    final IExpr value;
+    if (form.p.isZero()) {
+      if (!fractional || form.k > 0) {
+        return F.NIL;
+      }
+      value = F.Subtract(F.C1, S.EulerGamma);
+    } else {
+      if (fractional ? !form.p.isGT(F.CN1) : !form.p.isPositive()) {
+        return F.NIL;
+      }
+      final ISymbol t = F.Dummy("t");
+      final IExpr floor =
+          F.Times(F.Zeta(F.Plus(t, F.C1)), F.Power(F.Plus(t, F.C1), F.CN1));
+      final IExpr mellin = fractional ? F.Subtract(F.Power(t, F.CN1), floor) : floor;
+      value = valueOfDerivative(form.k == 0 ? mellin : F.D(mellin, F.List(t, F.ZZ(form.k))), t,
+          form.p, F.C1);
+      if (value.isNIL()) {
+        return F.NIL;
+      }
+    }
+    return eval(F.Times(form.c, value));
+  }
+
+  /**
+   * <code>Integrate(x^(s-1)*Log(x)^k/(E^(a*x)+e), {x,0,Infinity})</code> for <code>e == 1</code> and
+   * <code>e == -1</code>, the derivatives of <code>a^(-s)*Gamma(s)*Zeta(s)</code>, with the factor
+   * <code>1-2^(1-s)</code> for <code>e == 1</code>, and
+   * <code>Integrate(x^s*E^(a*x)/(E^(a*x)+e)^2, {x,0,Infinity})</code>, which is <code>s/a</code> times
+   * the integral with <code>k == 0</code>.
+   */
+  private @AllowNIL IExpr powerOverExponential() {
+    if (!lower.isZero() || !upper.isInfinity()) {
+      return F.NIL;
+    }
+    final PowerForm form = new PowerForm();
+    IExpr a = F.NIL;
+    IExpr numerator = F.NIL;
+    IExpr sign = F.NIL;
+    int order = 0;
+    for (IExpr factor : factors(f)) {
+      if (factor.isExp() && !factor.isFree(x, true)) {
+        if (numerator.isPresent()) {
+          return F.NIL;
+        }
+        numerator = eval(F.Divide(factor.exponent(), x));
+      } else if (factor.isPower() && factor.base().isPlus2()
+          && !factor.base().isFree(e -> e.isExp(), true)) {
+        order = -factor.exponent().toIntDefault();
+        final IAST sum = (IAST) factor.base();
+        if (a.isPresent() || order < 1 || order > 2 || !sum.arg1().isFree(x, true)) {
+          return F.NIL;
+        }
+        final IASTAppendable coefficient = F.TimesAlloc(2);
+        for (IExpr part : factors(sum.arg2())) {
+          if (part.isFree(x, true)) {
+            coefficient.append(part);
+          } else if (part.isExp() && a.isNIL()) {
+            a = eval(F.Divide(part.exponent(), x));
+          } else {
+            return F.NIL;
+          }
+        }
+        sign = eval(F.Divide(sum.arg1(), coefficient));
+        form.c.append(F.Power(coefficient, F.ZZ(-order)));
+      } else if (!form.multiply(factor, F.C1)) {
+        return F.NIL;
+      }
+    }
+    if (a.isNIL() || !a.isFree(x, true) || !isPositive(a) || !form.binomials.isEmpty()
+        || !(sign.isOne() || sign.isMinusOne())
+        || (order == 1 ? numerator.isPresent() : !numerator.equals(a) || form.k > 0)) {
+      return F.NIL;
+    }
+    final IRational s = order == 1 ? form.p.add(F.C1) : form.p;
+    if (!s.isPositive() || sign.isMinusOne() && !s.isGT(F.C1)) {
+      return F.NIL;
+    }
+    final IExpr value;
+    if (s.isOne()) {
+      // the pole of Zeta(s) and the zero of 1-2^(1-s)
+      if (form.k > 1) {
+        return F.NIL;
+      }
+      value = form.k == 0 ? F.Divide(F.Log(F.C2), a)
+          : F.Times(F.CN1, F.Log(F.C2), F.Power(a, F.CN1),
+              F.Plus(F.Times(F.C1D2, F.Log(F.C2)), F.Log(a)));
+    } else {
+      final ISymbol t = F.Dummy("t");
+      final IExpr mellin = F.Times(F.Power(a, F.Negate(t)), F.Gamma(t), F.Zeta(t),
+          sign.isOne() ? F.Subtract(F.C1, F.Power(F.C2, F.Subtract(F.C1, t))) : F.C1);
+      value = valueOfDerivative(
+          form.k == 0 ? mellin : F.D(mellin, F.List(t, F.ZZ(form.k))), t, s, F.C1);
+      if (value.isNIL()) {
+        return F.NIL;
+      }
+    }
+    return eval(F.Times(form.c, order == 1 ? F.C1 : F.Divide(s, a), value));
   }
 
   /**

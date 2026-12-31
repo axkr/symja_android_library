@@ -1,5 +1,8 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.BooleanFunctions;
 import org.matheclipse.core.convert.VariablesSet;
@@ -91,6 +94,11 @@ public class FindInstance extends Solve {
         }
       }
 
+      if (ast.arg1().isTrue() && (argSize == 2 || argSize == 3 && ast.arg3().isInteger())
+          && vars.forAll(v -> v.isVariable())) {
+        // no condition: the domain are the complex numbers
+        return F.mapRange(0, maxChoices, i -> vars.map(v -> F.Rule(v, freeValue(i))));
+      }
       try {
         if (ast.arg1().isBooleanFormula()) {
           formula = ast.arg1().isBooleanFormula();
@@ -135,10 +143,14 @@ public class FindInstance extends Solve {
             // options[1] is the Method option
             final IExpr instances = Solve.solveIntegers(ast, vars, vars, maxChoices, domain, false,
                 options.length > 1 && options[1] != null ? options[1] : S.Automatic, engine);
-            return instances.isNIL() && engine
-                .evalQuiet(F.Reduce(ast.arg1().isList() ? ((IAST) ast.arg1()).apply(S.And)
-                    : ast.arg1(), vars, domain))
-                .isFalse() ? F.CEmptyList : instances;
+            if (instances.isPresent()) {
+              return instances;
+            }
+            final IExpr condition =
+                ast.arg1().isList() ? ((IAST) ast.arg1()).apply(S.And) : ast.arg1();
+            final IExpr reduced = engine.evalQuiet(F.Reduce(condition, vars, domain));
+            return reduced.isFalse() ? F.CEmptyList
+                : familyInstances(reduced, condition, vars, maxChoices, domain, engine);
           }
           domain = (ISymbol) ast.arg3();
           if (domain == S.Rationals) {
@@ -198,8 +210,20 @@ public class FindInstance extends Solve {
         if (solutions.isEmptyList() || isNumericInstances(solutions, vars)) {
           return firstInstances((IAST) solutions, maxChoices);
         }
+        if (!solutions.isList() && vars.argSize() == 1
+            && !ast.arg1().isFree(IExpr::isInexactNumber, true)) {
+          final IExpr nearest = nearestRoots(ast.arg1(), vars, maxChoices, engine);
+          if (nearest.isPresent()) {
+            return nearest;
+          }
+        }
       }
       IASTMutable termsEqualZeroList = Validate.checkEquations(ast, 1);
+      if (termsEqualZeroList.argSize() > 0 && termsEqualZeroList.forAll(x -> x.isZero())) {
+        // every point is a solution
+        return F.mapRange(0, maxChoices,
+            i -> F.mapList(vars, v -> F.Rule(v, v.equals(vars.first()) ? F.ZZ(i) : F.C0)));
+      }
       SolveData solveData = new Solve.SolveData(solveOptions);
       IExpr instances;
       if (domain == S.Reals) {
@@ -257,6 +281,91 @@ public class FindInstance extends Solve {
     // The system contains a nonconstant expression `1` independent of variables `2`.
     Errors.printMessage(ast.topHead(), "exvar", F.list(parameters.arg1(), vars), engine);
     return true;
+  }
+
+  /**
+   * Real solutions near 0 of an equation with inexact numbers which has too many of them for a
+   * list, as <code>x*Tan(x)==2.0</code>. The interval grows until it contains enough solutions.
+   */
+  private static @AllowNIL IExpr nearestRoots(IExpr system, IAST vars, int maxChoices,
+      EvalEngine engine) {
+    final IExpr x = vars.arg1();
+    final IASTAppendable relations = F.ListAlloc();
+    relations.appendArgs(system.isList() || system.isAnd() ? (IAST) system : F.list(system));
+    IExpr found = F.NIL;
+    for (int bound = 10; bound <= 1000; bound *= 10) {
+      final IASTAppendable bounded = relations.copyAppendable();
+      bounded.append(F.LessEqual(F.ZZ(-bound), x));
+      bounded.append(F.LessEqual(x, F.ZZ(bound)));
+      final IExpr roots = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.ternaryAST3(S.NSolve, bounded, vars, S.Reals)),
+          NEAREST_MILLIS);
+      if (isNumericInstances(roots, vars)) {
+        found = roots;
+        if (roots.argSize() >= maxChoices) {
+          break;
+        }
+      }
+    }
+    if (found.isNIL()) {
+      return F.NIL;
+    }
+    final List<IExpr> sorted = new ArrayList<IExpr>();
+    ((IAST) found).forEach(solution -> sorted.add(solution));
+    sorted.sort(Comparator
+        .comparingDouble(solution -> Math.abs(solution.first().second().evalfNaN())));
+    final IASTAppendable result = F.ListAlloc(maxChoices);
+    sorted.stream().limit(maxChoices).forEach(result::append);
+    return result;
+  }
+
+  /** The first search of a cold JVM on a busy machine takes several seconds. */
+  private static final int NEAREST_MILLIS = 10000;
+
+  /** The largest parameter of the members which {@link #familyInstances} looks at. */
+  private static final int MAX_FAMILY_PARAMETER = 100;
+
+  /**
+   * Members of the families of integer solutions with one parameter <code>C(1)</code> in a reduced
+   * condition, such as the solutions of a Pell equation with inequalities: those with the smallest
+   * parameters which fulfill the <code>condition</code>.
+   */
+  private static @AllowNIL IExpr familyInstances(IExpr reduced, IExpr condition, IAST vars,
+      int maxChoices, ISymbol domain, EvalEngine engine) {
+    final IExpr parameter = F.C(1);
+    final IAST families = reduced.isOr() ? (IAST) reduced : F.Or(reduced);
+    if (!families.forAll(family -> family.isAnd() && !family.isFree(parameter, true)
+        && family.isFree(x -> x.isAST(S.C) && !x.equals(parameter), false))) {
+      return F.NIL;
+    }
+    final IASTAppendable instances = F.ListAlloc(maxChoices);
+    for (int i = 0; i <= 2 * MAX_FAMILY_PARAMETER; i++) {
+      engine.checkTimeLimit();
+      // 0, 1, -1, 2, -2, ...
+      final IExpr member = F.ZZ((i & 1) == 1 ? (i + 1) / 2 : -i / 2);
+      for (IExpr family : families) {
+        final IASTAppendable instance = F.ListAlloc(vars.argSize());
+        for (IExpr v : vars) {
+          final int position =
+              ((IAST) family).indexOf(x -> x.isAST(S.Equal, 3) && x.first().equals(v));
+          if (position > 0) {
+            final IExpr value = engine.evalQuiet(
+                F.Expand(F.subst(((IAST) family).get(position).second(), parameter, member)));
+            if (value.isInteger() && (domain != S.Primes || engine.evalTrue(F.PrimeQ(value)))) {
+              instance.append(F.Rule(v, value));
+            }
+          }
+        }
+        if (instance.argSize() == vars.argSize() && !instances.contains(instance)
+            && engine.evalQuiet(F.subst(condition, instance)).isTrue()) {
+          instances.append(instance);
+          if (instances.argSize() >= maxChoices) {
+            return instances;
+          }
+        }
+      }
+    }
+    return F.NIL;
   }
 
   private static IAST firstInstances(IAST instances, int maxChoices) {

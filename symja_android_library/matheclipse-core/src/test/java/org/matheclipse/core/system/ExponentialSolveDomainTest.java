@@ -20,8 +20,8 @@ public class ExponentialSolveDomainTest extends ExprEvaluatorTestCase {
         "{{x->4}}");
     // a periodic family with a real period keeps its members in the interval
     check("Solve(Sin(x) == 0 && x > 1, x)", //
-        "{{x->ConditionalExpression(2*Pi*C(1),C(1)∈Integers&&C(1)>1/(2*Pi))},{x->ConditionalExpression(Pi+\n"
-            + "2*Pi*C(1),C(1)∈Integers&&C(1)>(1-Pi)/(2*Pi))}}");
+        "{{x->ConditionalExpression(2*Pi*C(1),C(1)∈Integers&&C(1)>=1)},{x->ConditionalExpression(Pi+\n"
+            + "2*Pi*C(1),C(1)∈Integers&&C(1)>=0)}}");
   }
 
   @Test
@@ -30,9 +30,13 @@ public class ExponentialSolveDomainTest extends ExprEvaluatorTestCase {
         "{}");
     check("Solve(9^x - 12*3^x + 27 == 0, x, Integers)", //
         "{{x->1},{x->2}}");
-    // the real solutions -2*ProductLog(...)/Log(3) aren't proven, the integer 3 isn't missed
+    // all real solutions are known, the integers are selected from them
     check("Solve(3^x == x^3, x, Integers)", //
-        "Solve(3^x==x^3,x,Integers)");
+        "{{x->3}}");
+    check("Solve(2^x == x^4, x, Integers)", //
+        "{{x->16}}");
+    check("Solve(x*3^x == 18, x, Integers)", //
+        "{{x->2}}");
   }
 
   @Test
@@ -40,7 +44,7 @@ public class ExponentialSolveDomainTest extends ExprEvaluatorTestCase {
     // |x| < 10 doesn't make x real: Log(3)-2*I*Pi and Log(3)+2*I*Pi are solutions too, and
     // the real member Log(3) alone would be a wrong answer
     check("Solve(E^x == 3 && Abs(x) < 10, x)", //
-        "Solve(E^x==3&&Abs(x)<10,x)");
+        "{{x->-I*2*Pi+Log(3)},{x->Log(3)},{x->I*2*Pi+Log(3)}}");
   }
 
   @Test

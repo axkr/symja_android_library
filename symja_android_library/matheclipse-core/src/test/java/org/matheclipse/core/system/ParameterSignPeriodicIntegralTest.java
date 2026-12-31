@@ -54,8 +54,9 @@ public class ParameterSignPeriodicIntegralTest extends ExprEvaluatorTestCase {
   @Test
   @Tag(TestTags.SLOW)
   public void testNoFalseDivergence() {
-    // the unevaluated Limit(..., x->Infinity) of the antiderivative isn't a divergence
-    check("Check(Integrate(Log(1+5*x^2)/(1+3*x^2)^2, {x,0,Infinity}), failed)", //
-        "Integrate(Log(1+5*x^2)/(1+3*x^2)^2,{x,0,Infinity})");
+    // converges: no message of a divergence, and the value of the quadrature
+    check("Chop(N(Check(Integrate(Log(1+5*x^2)/(1+3*x^2)^2, {x,0,Infinity}), failed)) - "
+        + "NIntegrate(Log(1+5*x^2)/(1+3*x^2)^2, {x,0,Infinity}), 10^-8)", //
+        "0");
   }
 }

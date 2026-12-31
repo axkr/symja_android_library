@@ -147,6 +147,27 @@ public class KernelLinkTest {
   }
 
   @Test
+  public void testUncaughtThrow() throws Exception {
+    try (Child child = new Child()) {
+      child.link.write(F.unaryAST1(S.EvaluatePacket, F.Throw(F.C3)));
+      assertEquals(F.unaryAST1(S.ReturnPacket, F.Hold(F.Throw(F.C3))),
+          child.readUntil(S.ReturnPacket));
+    }
+  }
+
+  @Test
+  public void testAnInterruptWithoutEvaluation() throws Exception {
+    try (Child child = new Child()) {
+      child.link.write(F.unaryAST1(S.EvaluatePacket, F.Plus(F.C1, F.C1)));
+      assertEquals(F.unaryAST1(S.ReturnPacket, F.C2), child.readUntil(S.ReturnPacket));
+      // the next evaluation isn't the one which was meant
+      child.link.interrupt();
+      child.link.write(F.unaryAST1(S.EvaluatePacket, F.Plus(F.C1, F.C2)));
+      assertEquals(F.unaryAST1(S.ReturnPacket, F.C3), child.readUntil(S.ReturnPacket));
+    }
+  }
+
+  @Test
   public void testAnInterruptStopsAnEvaluationThatIsRunning() throws Exception {
     try (Child child = new Child()) {
       // something long enough to interrupt: a loop which does not finish on its own
@@ -196,5 +217,58 @@ public class KernelLinkTest {
     } finally {
       Config.OS_ACCESS_ENABLED = osAccess;
     }
+  }
+
+  /** <code>Pause(seconds);value</code> for a kernel. */
+  private static IExpr later(double seconds, int value) {
+    return F.unaryAST1(S.EvaluatePacket,
+        F.CompoundExpression(F.unaryAST1(S.Pause, F.num(seconds)), F.ZZ(value)));
+  }
+
+  @Test
+  public void testInterruptOfOneExpression() throws Exception {
+    try (Child child = new Child()) {
+      child.link.write(later(0.3, 1));
+      child.link.write(later(60.0, 2));
+      child.link.write(later(60.0, 3));
+      child.link.write(later(0.0, 4));
+      // the first expression is evaluated, the others wait
+      child.link.interrupt(3);
+      child.link.interrupt(2);
+      assertEquals(F.unaryAST1(S.ReturnPacket, F.C1), child.readUntil(S.ReturnPacket));
+      assertEquals(F.unaryAST1(S.ReturnPacket, S.$Aborted), child.readUntil(S.ReturnPacket));
+      assertEquals(F.unaryAST1(S.ReturnPacket, S.$Aborted), child.readUntil(S.ReturnPacket));
+      assertEquals(F.unaryAST1(S.ReturnPacket, F.C4), child.readUntil(S.ReturnPacket));
+      // too late for the fourth one
+      child.link.interrupt(4);
+      child.link.write(later(0.05, 5));
+      assertEquals(F.unaryAST1(S.ReturnPacket, F.C5), child.readUntil(S.ReturnPacket));
+    }
+  }
+
+  @Test
+  public void testInterruptRightAfterExpression() throws Exception {
+    try (Child child = new Child()) {
+      for (int i = 0; i < 20; i++) {
+        child.link.write(later(0.2, i));
+        child.link.interrupt();
+        assertEquals(F.unaryAST1(S.ReturnPacket, S.$Aborted), child.readUntil(S.ReturnPacket));
+      }
+    }
+  }
+
+  @Test
+  public void testEvaluationEndsWithTheLink() throws Exception {
+    final Thread thread;
+    try (Child child = new Child()) {
+      child.link.write(later(0.0, 1));
+      child.readUntil(S.ReturnPacket);
+      child.link.write(later(30.0, 2));
+      child.link.write(later(30.0, 3));
+      Thread.sleep(50);
+      thread = child.thread;
+    }
+    thread.join(5_000);
+    assertEquals(false, thread.isAlive());
   }
 }

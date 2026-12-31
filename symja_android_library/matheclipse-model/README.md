@@ -62,11 +62,27 @@ The classes in `org.matheclipse.model`:
   there is an equation that their sum is zero. Each element of an array is a variable of its own, and loops are
   written out.
 - `ModelicaArrays`: the operators and functions for arrays, which are lists of expressions.
+- `ModelicaComplex`: the operators for complex numbers, which are pairs of expressions.
 - `Procedure`: executes the statements of a function or an algorithm with expressions as values, so a call is
   replaced by the expressions of the results.
+- `NumericProcedure`: the same for numbers, by a translation into operations with machine numbers, such as for the
+  properties of water. What it can't translate is left to `Procedure`.
+- `MatrixFunctions`: `solve`, `inv`, `eigenValues` and other functions of `Modelica.Math.Matrices`, which the library
+  calls from LAPACK.
+- `ConnectionGraph`: the spanning tree of the connectors with more variables than equations need, such as the
+  reference angle of an AC circuit, for `Connections.root` and similar functions.
+- `RandomNumbers`: the generators of `Modelica.Math.Random` with the same numbers as in the library.
 - `TableSignal`: the interpolated signal of a table component.
 - `Simulation`: finds the values of the parameters, uses the equations which define a variable, finds linear
   constraints between states and the initial values, and runs `NDSolve` with a `WhenEvent` for each branch of a `when` equation.
+- `ImplicitSystem`: the numeric way for equations without a solution for the derivatives in closed form. It
+  differentiates the constraints between states, orders the equations, and solves the coupled ones with Newton's
+  method in each step. `NDSolve` calls it as a function of the states.
+- `StartValues`: guesses for the values at the start, one after the other from equations with a single unknown.
+- `ClockedPartitions`: the variables which only change at the ticks of a clock, with the clocks which follow from
+  `subSample`, `superSample`, `shiftSample`, `backSample` and `noClock`. `ClockOperators` are the clocked operators, and
+  `ClockFunction` calculates the values of a partition at its ticks.
+- `StronglyConnected`: the order of equations and the ones which have to be solved together.
 - `SimulationDataExpr`: the result object.
 - `Partial`: partial derivatives of an expression with branches such as `If`, `Abs` and `Max`.
 - `LocalModel`: a model near an operating point: Newton's method for an equilibrium, and the matrices of the
@@ -94,16 +110,32 @@ Not translated by `CreateSystemModel` yet: `"ExtendsModels"`, `Indexed` arrays, 
 `p.v`, functions, records, discrete-time systems, and `WhenEvent(x(t)==c, ...)`, whose direction of
 crossing isn't known (write `x(t)<=c`).
 
-Packages, nested classes, imports of names, arrays, loops, `if` equations, functions, algorithms, records,
-conditional components, `inner` and `outer` are read completely. Imported names are replaced by the full ones. A model can
-use the constants of the packages around it, or of another package by its name. Each class
+Packages, nested classes, imports, arrays, loops, `if` equations, functions, algorithms, records, enumerations,
+conditional components, `inner` and `outer`, `replaceable`, `redeclare` and `constrainedby` are read completely. A model can
+use the constants of the packages around it, or of another package by its name. The modifiers of a package, such as
+`redeclare package Medium = Water(k = 7)`, also change the constants which its functions and models use. Each class
 of a package is a model of its own; if one is changed, only its definition is written again in the source code of
 the package.
 
-Source code with imports with `.*`, `replaceable`, `redeclare`, `external` functions or `stream` connectors is
+A package may extend a class which it inherits, `redeclare model extends Volume(...)`, and `Export` writes it that way.
+
+Source code with `external` functions or the class `operator` is
 loaded and written unchanged, but its contents aren't available as properties, and it can't be simulated. The
 models of a package with such an element are still read. A model can't get another name if a class that uses it
 has such an element.
+
+`Import` of the file `package.mo` of a package which is stored as a folder loads all files of the folder. The
+classes in them belong to the package: `Export` writes them into one file, and they are renamed, copied and deleted with it.
+Nothing is loaded if one of the files can't be read, or if the session would have more than 10,000 models. The
+Modelica Standard Library is loaded in about a second:
+
+```
+Import("/path/to/ModelicaStandardLibrary/Modelica/package.mo")
+SystemModelSimulate("Modelica.Mechanics.Rotational.Examples.First", 1)
+```
+
+Its classes replace the ones with the same name in Symja. `Complex.mo` and `ModelicaServices/package.mo` are files of
+their own.
 
 ## What can be simulated
 
@@ -115,32 +147,74 @@ Models of Symja, and `.mo` files which are read completely. The components are l
 - `Modelica.Mechanics.Rotational` and `Translational`: `Components`, `Sources`, `Sensors`
 - `Modelica.Thermal.HeatTransfer`: `Components`, `Sources`, `Sensors`
 
-They have no heat ports, supports and kinds of initialization (`initType`). A message names what is missing:
+They have no heat ports, supports and kinds of initialization (`initType`); the ones of the imported library do.
 
-- other components of the Modelica Standard Library
-- enumerations, `delay`, strings as variables
+413 of the 489 examples of the version 4.2 in `Blocks`, `Clocked`, `ComplexBlocks`, `Electrical`, `Magnetic`, `Math`,
+`Mechanics`, `StateGraph`, `Thermal` and `Utilities` can be simulated within 45 seconds each, among them all of
+`Mechanics.MultiBody`, with ideal diodes and thyristors, friction which sticks, `delay`, clocks and expandable
+connectors. Of 306 which were compared with OpenModelica 258 have the same results. Most of the 76 examples which
+don't finish need more time, such as machines at an inverter.
+
+24 of the 44 examples in `Fluid` and `Media` can be simulated within 35 seconds, such as tanks, valves, a heating
+system and mixtures of gases. The other ones mostly need more time, such as pipes which are divided into many
+segments, refrigerants and moist air. `DrumBoiler` and `PumpingSystem` find no values for the start, and
+`ControlledTanks` stops when the second tank runs empty for the last time.
+
+Not possible are:
+
+- the operators of an `operator record` other than `Complex`
+- strings as variables, `impureRandom`, `external` functions other than the ones for tables, matrices and random
+  numbers, such as reading a file
 
 Things to know:
 
+- If two bodies which are connected stick at the same time, the equations don't determine how they share the
+  force. The values are then other ones than in other tools; the motion is the same.
+- `delay(x, d)` is the value at the start as long as the time `d` isn't over. `d` may depend on the time and on
+  variables; the simulation stops where it becomes negative. A delay of `0` is the value itself.
+  `x` may be a truth value.
+  `SystemModelLinearize` and `FindSystemModelEquilibrium` give a message for a model with a delay.
+- An element of an expandable connector exists if it is connected or used in an equation. An element which
+  isn't declared gets the type of the variable or connector to which it is connected. A `flow` variable can't be
+  such an element. An array `s[:]` in an expandable connector has the elements which are connected.
+- Two flows with `semiLinear` which meet in one place don't determine the temperature there while nothing flows. It is then
+  the one upstream, as for a flow in the positive direction. If three or more flows meet, the value at the flow zero has no meaning.
 - The size of an array, the range of a loop, the condition of a component and the one of an `if` equation whose
   branches have different numbers of equations are calculated before the simulation. The equations are made for
   the values of the parameters in them, also of the ones in `"ParameterValues"`. They are the same for all
   values of the parameters of `SystemModelParametricSimulate` and `SystemModelSimulateSensitivity`, so these
   can't be such parameters. A branch whose condition only contains parameters may use elements of an array
   which don't exist if the condition is false; the equations are then made for its value, too.
-- A function is replaced by the expression of its result. The number of the steps of a `while` loop and the
-  depth of a recursion may not depend on variables, and neither may a `return` or `break`.
-  A function which searches the largest of many variables with an `if` in a loop gets too long an expression;
-  `max(v)` has no such limit.
+- A function is replaced by the expression of its result. If this expression gets too long, or the number of the
+  steps of a `while` loop depends on variables, the function is computed for the numbers at each time. Its
+  derivative is then a difference quotient, so it should be exact to more than ten digits, and the sizes of its results
+  may not depend on variables. The depth of a recursion may not depend on variables. An argument may be a function,
+  also with some of its own arguments, `area(function parabola(a = 3), 2)`.
+- `inStream` and `actualStream` of a connector with several connections is the mixture of what flows into it.
+  While nothing flows it is the mean value of the others. A connector with `stream` variables needs a `flow` variable.
+- The properties of real media are calculated by long functions, so models with water or refrigerants take
+  much more time than the ones with a liquid of constant density.
 - `assert` is checked if its condition is known before the simulation. Otherwise, and in a branch whose own
-  condition isn't known, it is ignored.
+  condition isn't known, it is ignored. One in a function which is computed for numbers is checked at each time.
 - An Integer or Boolean variable which an algorithm sets only under a condition keeps its last value. The values
-  which it gets there have to be constants. The statements can use the last value.
+  which it gets there have to be constants, or the algorithm only uses and sets Integer and Boolean variables: its
+  statements are then executed whenever one of these variables changes. The statements can use the last value.
+  The element `b[k]` which gets a value may depend on a variable `k`.
 - `edge` and `change` may be conditions of a `when` equation, also in a list or with `or` between them, but not
-  with other conditions. `pre`, `edge` and `change` aren't possible in the equations outside of events.
-  A jump of an Integer which isn't set by an event isn't seen by `change` if it is a multiple of 65536.
+  with other conditions. An equation `b = edge(u)` gives other events their time, while `b` itself is always
+  false in the result of a simulation. A discrete variable whose
+  equation contains its own last value `pre(x)`, also by way of other variables, keeps its value until the equation
+  gives another one. Such a variable is checked just behind the other events at the same time.
+- A subscript which changes during the simulation, `v[i]`, is a `Piecewise` expression with a branch for each element.
+- Values at the start which `initial equation` or `fixed = false` parameters need are searched near the start
+  values. If the equations have several solutions, this may be another one than in other tools.
+  A state without a start value gets the one which gives a variable with
+  `stateSelect = StateSelect.prefer` its start value.
+  The values of a parameter with `fixed = false` for which there is an initial equation `p = ...` with other
+  parameters and the start time are calculated directly.
 - The branches of an `if` equation whose condition changes may contain loops and other `if` equations, but no
-  `connect`.
+  `connect`. If the condition only contains parameters or `Connections.isRoot`, they may.
+- Bodies and lines which only draw something in `Modelica.Mechanics.MultiBody` are left out.
 - The values of a whole array of parameters are given as a list, `"p" -> {3, 4}`. A list of such lists gives a
   list of simulations.
 - `size(a, 2)` of an argument `a` of a function without rows isn't known.
@@ -154,13 +228,23 @@ Things to know:
 - Of the branches of one `when` equation whose conditions become true at the same time only the first one
   runs. `NDSolve` gets such branches with a third argument, `WhenEvent(cond, action, "Alternative" ->
   {group, rank})`. The property `"SystemEquations"` has one independent `WhenEvent` for each branch.
+- If several `when` equations act at the same time, each one uses the new values of the variables which the others set,
+  and `pre(b)` is the value before all of them. `NDSolve` then gets `"Alternative" -> {group, rank, late, {s -> b(t)}}`,
+  where the symbol `s` stands for the old value.
 - `CreateSystemModel` writes events which set the same variable as branches of one `when` equation. If they
   have the same condition, are periodic or happen at a given time, there is another branch for the times
   at which they happen together. That two other conditions, such as `x(t)>1` and `y(t)>2`, become true at
   the same time isn't known in advance; then only the first event acts.
-- A constraint between states, such as the ones of two connected inertias, is found if it is linear with numbers
-  as factors, also if it is hidden in several equations. There is no index reduction for nonlinear constraints,
-  such as the ones of a pendulum in Cartesian coordinates.
+- A constraint between states, such as the ones of two connected inertias or of a pendulum in Cartesian
+  coordinates, is found if the names of the variables in the equations show it, or if it is linear with numbers as factors. If
+  the equations can't be solved for the derivatives in closed form, they are solved numerically in each step. `SystemModelSimulateSensitivity`
+  and `SystemModelLinearize` give a message for such a model.
+- `stateSelect` is a hint for the choice of the states in the numeric solution.
+- Clocks may be periodic, `Clock(1, 10)`, `Clock(0.1)`, have an interval which changes, `Clock(n, 10)`, or
+  tick at events, `Clock(x > 1, 0.1)`. A clocked variable keeps its value until the next tick.
+  `sample(u, c)` is the value of `u` just before the tick. Differential equations in a clocked partition need a
+  `solverMethod` such as `"ExplicitEuler"`, `"ExplicitRungeKutta4"` or `"ImplicitTrapezoid"`.
+  `SystemModelSimulateSensitivity` gives a message for a model with clocks.
 - A circuit without a `Ground` has infinitely many solutions; the message names variables which aren't determined.
 - A table with an input makes `NDSolve` search the time at which each of its points is passed. A thousand
   points take some seconds. A table of the time has no such limit.

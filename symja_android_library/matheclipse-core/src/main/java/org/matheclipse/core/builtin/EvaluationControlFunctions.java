@@ -15,6 +15,7 @@ import org.matheclipse.core.eval.interfaces.AbstractSymbolEvaluator;
 import org.matheclipse.core.eval.interfaces.ISetEvaluator;
 import org.matheclipse.core.eval.interfaces.ISetValueEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
@@ -631,6 +632,12 @@ public final class EvaluationControlFunctions {
     Sequential(IBuiltInSymbol sequential, Attribute... attributes) {
       this.sequential = sequential;
       this.attributes = attributes;
+    }
+
+    @Override
+    public int status() {
+      // the evaluation runs in one thread
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
 
     @Override

@@ -53,4 +53,4 @@ The graph can also be given as a list of edges:
 
 ### Github
 
-* [Implementation of EdgeChromaticNumber](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/EdgeChromaticNumber.java)
+* [Implementation of EdgeChromaticNumber](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/EdgeChromaticNumber.java#L28)

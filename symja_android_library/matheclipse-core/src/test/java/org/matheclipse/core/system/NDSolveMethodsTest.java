@@ -268,4 +268,82 @@ public class NDSolveMethodsTest extends ExprEvaluatorTestCase {
         + "-3*(1-Exp(-1)))<10^(-6)", //
         "True");
   }
+
+  @Test
+  public void testDelayedAlgebraicFunctions() {
+    // z(t) is t until 1/2 and 1-t after it
+    check("Chop(NDSolveValue({x'(t)==z(t-1/4),z(t)==If(t<1/2,t,1-t),x(0)==0,z(0)==0},x(1),"
+        + "{t,0,1})-7/32,10^-9)", //
+        "0");
+    // the function depends on its own earlier values, 1+1/2+1/4+1/8
+    check("Chop(NDSolveValue({x'(t)==1,z(t)==1/2*z(t-1/4)+UnitStep(t-1/10),x(0)==0,z(0)==0},z(1),"
+        + "{t,0,1})-15/8,10^-9)", //
+        "0");
+    // the delay depends on the state
+    check("Chop(NDSolveValue({x'(t)==1,z(t)==x(t-(3/10+x(t)^2/10)),x(0)==0,z(0)==0},z(1),"
+        + "{t,0,1})-3/5,10^-9)", //
+        "0");
+    // a very short range of time
+    check("Chop(NDSolveValue({10^-9*x'(t)==z(t-1/4*10^-9),z(t)==If(t<1/2*10^-9,1,-1),x(0)==0,"
+        + "z(0)==1},x(10^-9),{t,0,10^-9})-1/2,10^-7)", //
+        "0");
+  }
+
+  @Test
+  public void testDelayedValueStartsToMove() {
+    // z(t) is 0 until 1/4, where its slope jumps; the kink returns in w(t) at 1/2
+    check("Chop(NDSolveValue({x'(t)==1,z(t)==x(t-1/4),w(t)==z(t-1/4)^2,y'(t)==w(t),x(0)==0,"
+        + "z(0)==0,w(0)==0,y(0)==0},{z(3/8),w(3/4),y(1)},{t,0,1})-{1/8,1/16,1/24},10^-8)", //
+        "{0,0,0}");
+  }
+
+  /** The solution of <code>x'(t) == -x(q*t)</code> with <code>x(0) == 1</code>. */
+  private static String pantograph(String q, String t) {
+    return "Sum((-1)^k*(" + q + ")^(k*(k-1)/2)*(" + t + ")^k/k!,{k,0,40})";
+  }
+
+  @Test
+  public void testDelayShorterThanAStep() {
+    // the delay grows from 0
+    check("Chop(NDSolveValue({x'(t)==-z(t),z(t)==x(t/2),x(0)==1,z(0)==1},{x(1),x(5)},{t,0,5})-{"
+        + pantograph("1/2", "1") + "," + pantograph("1/2", "5") + "},10^-8)", //
+        "{0,0}");
+    check("Chop(NDSolveValue({x'(t)==-z(t),z(t)==x(9/10*t),x(0)==1,z(0)==1},x(2),{t,0,2},"
+        + "Method->\"BDF\")-" + pantograph("9/10", "2") + ",10^-6)", //
+        "0");
+    // the delay is 0 at t == 1
+    check("Chop(NDSolveValue({x'(t)==1,z(t)==x(t-Abs(1-t)),x(0)==0,z(0)==0},{z(3/4),z(1),z(5/4)},"
+        + "{t,0,2})-{1/2,1,1},10^-8)", //
+        "{0,0,0}");
+    // the delay is constant, but much shorter than the range
+    check("Chop(NDSolveValue({x'(t)==-z(t),z(t)==x(t-10^-6),x(0)==1,z(0)==1},{x(1),x(10)},"
+        + "{t,0,10})-{Exp(-1),Exp(-10)},10^-6)", //
+        "{0,0}");
+    // steps of any size give the same solution
+    check("Chop(Subtract@@(NDSolveValue({x'(t)==-5*z(t),z(t)==x(t-1/10*(1+Sin(t)/2)),x(0)==1,"
+        + "z(0)==1},{x(1),x(2)},{t,0,2},MaxStepSize->#)&/@{1/50,1}),10^-8)", //
+        "{0,0}");
+  }
+
+  @Test
+  public void testDelayedValuesInEvents() {
+    check("NDSolveValue({x'(t)==1,z(t)==x(t-1/4),x(0)==0,z(0)==0,n(0)==0,"
+        + "WhenEvent(x(t-1/4)>1/2,n(t)->1)},{n(0.74),n(0.76)},{t,0,1},DiscreteVariables->{n})", //
+        "{0.0,1.0}");
+    check("Chop(NDSolveValue({x'(t)==1,x(0)==0,n(0)==0,WhenEvent(x(t)>1/2,n(t)->x(t-1/4))},"
+        + "n(1),{t,0,1},DiscreteVariables->{n})-1/4,10^-9)", //
+        "0");
+    check("Head(NDSolveValue({x'(t)==-x(t-1/4),x(t/;t<=0)==1,WhenEvent(x(t-1/4)<1/2,"
+        + "\"StopIntegration\")},x,{t,0,2}))", //
+        "NDSolveValue");
+  }
+
+  /** The product of two values of the function is too small for a machine number. */
+  @Test
+  public void testEventNextToZero() {
+    check("NDSolveValue({x'(t)==If(t<1,1-t,0),x(0)==0,n(0)==0,"
+        + "WhenEvent(If(t<1,1-t,0)<2.0*10^-308&&n(t)<=1/2,{n(t)->1})},{n(1/2),n(3/2)},{t,0,2},"
+        + "DiscreteVariables->{n})", //
+        "{0.0,1.0}");
+  }
 }

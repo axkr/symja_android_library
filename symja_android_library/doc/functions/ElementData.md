@@ -72,4 +72,4 @@ All the known properties:
 
 ### Github
 
-* [Implementation of ElementData](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/data/ElementData.java#L94) 
+* [Implementation of ElementData](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/data/ElementData.java#L42) 

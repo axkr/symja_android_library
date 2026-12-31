@@ -858,6 +858,13 @@ public class Config {
   public static long MAX_EXTRA_PRECISION = 50;
 
   /**
+   * The largest number of digits which <code>$MaxExtraPrecision</code> can allow
+   * <code>N(expr, precision)</code> to add. A larger value of <code>$MaxExtraPrecision</code> has
+   * the effect of this one.
+   */
+  public static long MAX_EXTRA_PRECISION_LIMIT = 10_000;
+
+  /**
    * If <code>true</code> the {@link S#N} function truncates a requested precision which is greater
    * than {@link #MAX_PRECISION_APFLOAT} down to {@link #MAX_PRECISION_APFLOAT}, instead of printing
    * the <code>N::precgt</code> message and leaving the expression unevaluated.

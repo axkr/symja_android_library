@@ -1784,10 +1784,11 @@ public final class BooleanFunctions {
     @AllowNIL
     private IExpr minimize(final IAST ast, EvalEngine engine) {
       try {
-        if (ast.isAST2() && (ast.arg2().isString("NAND") || ast.arg2().isString("NOR"))) {
+        if (ast.isAST2() && ast.arg2().isString()
+            && OPERATOR_FORMS.contains(ast.arg2().toString())) {
           // written from the minimal disjunctive or conjunctive normal form
-          final IExpr minimal = engine.evaluate(ast.setAtCopy(2,
-              F.stringx(ast.arg2().isString("NAND") ? "DNF" : "CNF")));
+          final IExpr minimal = engine.evaluate(ast.setAtCopy(2, F.stringx(
+              CONJUNCTIVE_FORMS.contains(ast.arg2().toString()) ? "CNF" : "DNF")));
           return F.BooleanConvert(minimal, ast.arg2());
         }
         LogicFormula lf = new LogicFormula();
@@ -1798,7 +1799,10 @@ public final class BooleanFunctions {
           return F.NIL;
         }
 
-        final Formula simplified = formula.transform(simplifier).transform(transformation);
+        // the minimal conjunctive form is the negation of the minimal disjunctive form of !formula
+        final Formula simplified = transformation instanceof BDDCNFTransformation
+            ? formula.negate().transform(simplifier).transform(new DNFFactorization()).negate().nnf()
+            : formula.transform(simplifier).transform(transformation);
         IExpr result = lf.booleanFunction2Expr(simplified);
         return result;
       } catch (final ValidateException ve) {
@@ -6076,6 +6080,9 @@ public final class BooleanFunctions {
 
   /** The forms which are written from the terms of a disjunctive normal form. */
   private static final Set<String> DISJUNCTIVE_FORMS = Set.of("DNF", "SOP", "OR", "NAND");
+
+  /** The forms with a single operator beside <code>Not</code>. */
+  private static final Set<String> OPERATOR_FORMS = Set.of("AND", "OR", "NAND", "NOR");
 
   private static FormulaTransformation transformation(final IAST ast, EvalEngine engine) {
     int size = ast.argSize();

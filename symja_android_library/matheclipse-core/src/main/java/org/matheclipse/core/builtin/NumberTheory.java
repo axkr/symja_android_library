@@ -2047,7 +2047,7 @@ public final class NumberTheory {
    * False
    * </pre>
    */
-  private static class CoprimeQ extends AbstractFunctionEvaluator {
+  private static class CoprimeQ extends AbstractFunctionOptionEvaluator {
 
     /**
      * The integers a and b are said to be <i>coprime</i> or <i>relatively prime</i> if they have no
@@ -2057,8 +2057,16 @@ public final class NumberTheory {
      * See <a href="http://en.wikipedia.org/wiki/Coprime">Wikipedia:Coprime</a>
      */
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      final int size = ast.size();
+    public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
+        final EvalEngine engine, final IAST originalAST) {
+      if (ast.exists(IExpr::isComplex) && originalAST
+          .exists(x -> x.isRuleAST() && x.first() == S.GaussianIntegers && x.second().isFalse())) {
+        // Inappropriate parameter: `1`.
+        return Errors.printMessage(S.CoprimeQ, "par",
+            F.list(F.Rule(S.GaussianIntegers, S.False)), engine);
+      }
+      // integers without a common integer factor have no common Gaussian factor
+      final int size = argSize + 1;
       if (size < 2) {
         return S.False;
       }
@@ -2089,8 +2097,14 @@ public final class NumberTheory {
     }
 
     @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_0_INFINITY;
+    }
+
+    @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.LISTABLE);
+      setOptions(newSymbol, S.GaussianIntegers, S.False);
     }
   }
 
@@ -4249,6 +4263,21 @@ public final class NumberTheory {
             F.Plus(F.Times(F.Power(F.C1D2, n), F.Power(v1, n)), F.Times(F.CN1, F.Power(F.C2, n),
                 F.Power(F.Power(v1, F.CN1), n), F.Cos(F.Times(n, F.Pi)))));
       }
+      if (ast.isAST2() && !ast.arg1().isIntegerResult()) {
+        final IExpr n = ast.arg1();
+        final IExpr z = ast.arg2();
+        // (((z+Sqrt(4+z^2))/2)^n-(2/(z+Sqrt(4+z^2)))^n*Cos(n*Pi))/Sqrt(4+z^2)
+        final IExpr square = engine.evaluate(F.Plus(F.C4, F.Sqr(z)));
+        if (square.isPossibleZero(true)) {
+          // Fibonacci(n,2*I) is finite for an integer n
+          return F.NIL;
+        }
+        final IExpr root = F.Sqrt(square);
+        final IExpr v1 = F.Plus(z, root);
+        return F.Times(F.Power(root, F.CN1),
+            F.Subtract(F.Times(F.Power(F.C1D2, n), F.Power(v1, n)),
+                F.Times(F.Power(F.C2, n), F.Power(v1, F.Negate(n)), F.Cos(F.Times(n, F.Pi)))));
+      }
       return F.NIL;
     }
 
@@ -4550,7 +4579,12 @@ public final class NumberTheory {
               return Errors.printMessage(S.FromContinuedFraction, "root", F.CEmptyList, engine);
             }
 
-            return continuedFractionReduce(list, engine);
+            final IExpr value = continuedFractionReduce(list, engine);
+            if (value.isComplexInfinity() && list.forAll(x -> x.isReal())) {
+              // Infinite expression `1` encountered.
+              Errors.printMessage(S.Divide, "infy", F.List(F.stringx("1/0")), engine);
+            }
+            return value;
           } catch (ArithmeticException aex) {
             // java.lang.ArithmeticException: Inverse root of zero
             // at org.apfloat.ApfloatMath.inverseRoot(ApfloatMath.java:280)
@@ -4656,6 +4690,12 @@ public final class NumberTheory {
         if (continuedFractionList.forAll(x -> x.isReal())) {
           IExpr result = continuedFractionList.get(size--);
           for (int i = size; i >= 1; i--) {
+            if (result.isZero() || !result.isNumber()) {
+              // 1/0 is ComplexInfinity, and its reciprocal 0 again
+              result = engine.evalQuiet(
+                  F.Plus(continuedFractionList.get(i), F.Power(result, F.CN1)));
+              continue;
+            }
             result = continuedFractionList.get(i).plus(result.power(-1));
           }
           return result;
@@ -4715,7 +4755,8 @@ public final class NumberTheory {
         }
         IASTAppendable list = F.ListAlloc(7);
         long steps = 0;
-        for (IInteger i = F.C3; nHalf.isGE(i); i = i.add(2)) {
+        // the candidates are 2 (only 4 has the pair {2,2}) and then the odd numbers
+        for (IInteger i = F.C2; nHalf.isGE(i); i = i.isEven() ? F.C3 : i.add(2)) {
           if ((++steps & INTERRUPT_CHECK_MASK) == 0 && Thread.currentThread().isInterrupted()) {
             // a search over a billion candidates outlives the deadline that started it, and the
             // thread would go on running after the caller already has its $Aborted
@@ -4740,7 +4781,6 @@ public final class NumberTheory {
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
     }
-
 
     @Override
     public int status() {

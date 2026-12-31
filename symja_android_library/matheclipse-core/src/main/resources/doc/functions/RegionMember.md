@@ -14,7 +14,9 @@ RegionMember(reg)
 
 For a point with symbolic coordinates the result is the condition which the coordinates have to satisfy, for example `x^2+y^2<=1` for the unit disk. The point needs as many coordinates as the region has; a point of another dimension leaves the expression unevaluated. The boundary belongs to a closed region like a `Disk`.
 
-`RegionMember` knows the region primitives, for example `Point`, `Line`, `InfiniteLine`, `HalfLine`, `Interval`, `Triangle`, `Polygon`, `Rectangle`, `Cuboid`, `Disk`, `Circle`, `Annulus`, `Ball`, `Sphere`, `SphericalShell`, `Ellipsoid`, `Simplex`, `Parallelogram`, `Parallelepiped`, `HalfPlane`, `HalfSpace`, `Cone` and `Cylinder`, sectors of a `Disk` or a `Circle`, `ImplicitRegion`, mesh regions in the plane and in space, and the combinations `RegionUnion`, `RegionIntersection`, `RegionDifference` and `RegionSymmetricDifference`.
+A triangle or a simplex with fewer corners than its space needs, like a triangle in space, contains the points of its plane only.
+
+`RegionMember` knows the region primitives, for example `Point`, `Line`, `InfiniteLine`, `HalfLine`, `Interval`, `Triangle`, `Polygon`, `Rectangle`, `Cuboid`, `Disk`, `Circle`, `Annulus`, `Ball`, `Sphere`, `SphericalShell`, `Ellipsoid`, `Simplex`, `Parallelogram`, `Parallelepiped`, `HalfPlane`, `HalfSpace`, `Cone` and `Cylinder`, sectors of a `Disk` or a `Circle`, `ImplicitRegion`, mesh regions in the plane and in space, and the combinations `RegionUnion`, `RegionIntersection`, `RegionDifference`, `RegionSymmetricDifference` and `RegionProduct`.
 
 ### Examples
 
@@ -46,6 +48,9 @@ x^2+y^2<=1
 
 >> RegionMember(Line({{0,0},{1,1}}), {x,y})
 x==y&&0<=x+y&&x+y<=2
+
+>> RegionMember(Triangle({{0,0,0},{1,0,0},{0,1,0}}), {x,y,z})
+x>=0&&y>=0&&x+y<=1&&z==0
 ```
 
 The concave polygon doesn't contain the point `{2,3}` in its notch:
@@ -74,6 +79,9 @@ a^2+b^2<=1
 >> RegionMember(RegionUnion(Disk(), Disk({3,0},1)), {x,y})
 x^2+y^2<=1||(3-x)^2+y^2<=1
 
+>> RegionMember(RegionProduct(Interval({1,3}), Circle()), {x,y,z})
+1<=x&&x<=3&&y^2+z^2==1
+
 >> RegionMember(RegionDifference(Disk({0,0},2), Disk({0,0},1)), {1/2,0})
 False
 
@@ -100,4 +108,4 @@ RegionMemberFunction(Disk({0,0}))
 
 ### Github
 
-* [Implementation of RegionMember](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/RegionMember.java)
+* [Implementation of RegionMember](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/RegionMember.java#L33)

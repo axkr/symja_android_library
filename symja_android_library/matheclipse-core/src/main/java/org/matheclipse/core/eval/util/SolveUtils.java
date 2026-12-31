@@ -25,6 +25,7 @@ import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reduce.ModularSystemSolver;
 import org.matheclipse.parser.client.ParserConfig;
@@ -445,7 +446,8 @@ public class SolveUtils {
     int i = 1;
     while (i < list.size()) {
       IExpr arg = list.get(i);
-      if (arg.isTrue()) {
+      if (arg.isTrue() || (arg.isEqual() && arg.first().isZero() && arg.second().isZero())) {
+        // holds for every value of the variables
       } else if (arg.isFalse()) {
         // no solution possible
         result[2] = F.ListAlloc();
@@ -856,6 +858,13 @@ public class SolveUtils {
       return Errors.printOptionValue(reportingSymbol, "modp", S.Modulus, modulusOption, engine);
     }
     IInteger modulusValue = (IInteger) modulusOption;
+    // Solve multiplies an equation by its denominators
+    final IExpr invalid = fractionWithoutResidue(reportingSymbol == S.Reduce ? termsList
+        : termsList.select(x -> x.isAST(S.Unequal)), modulusValue);
+    if (invalid.isPresent()) {
+      // `1` is not valid modulo `2`.
+      return Errors.printMessage(reportingSymbol, "nmod", F.list(invalid, modulusValue), engine);
+    }
 
     IASTMutable[] lists = SolveUtils.filterSolveLists(termsList, F.NIL, new boolean[] {false});
     if (lists[2].isPresent()) {
@@ -942,7 +951,9 @@ public class SolveUtils {
       ModularSystemSolver.Solution solution = ModularSystemSolver.solve(numerators,
           allDenominators, nonzeroNumerators, searchVariables, modulusValue, reduceForm, engine);
       // with free variables the enumeration of a small residue system lists every residue
-      if (solution != null && (solution.isFinite() || !enumerable || reduceForm)) {
+      if (solution != null && (solution.isFinite() || !enumerable || reduceForm)
+          && !(enumerable && searchSpace <= MAX_LISTED_RESIDUES
+              && hasInequationOfTwo(solution.branches(), searchVariables))) {
         return solution.branches();
       }
     }
@@ -965,6 +976,45 @@ public class SolveUtils {
       }
     } while (nextResidues(residues, modulus));
     return result;
+  }
+
+  /**
+   * A rational number in a relation or a coefficient whose denominator has no inverse modulo
+   * <code>m</code>: <code>1/5</code> has no value modulo <code>5</code>, nor <code>1/2</code>
+   * modulo <code>4</code>.
+   *
+   * @return {@link F#NIL} if there is none
+   */
+  private static @AllowNIL IExpr fractionWithoutResidue(IExpr expr, IInteger m) {
+    if (expr.isRational()) {
+      return ((IRational) expr).denominator().gcd(m).isOne() ? F.NIL : expr;
+    }
+    if (expr.isPower()) {
+      return fractionWithoutResidue(expr.base(), m);
+    }
+    if (expr.isList() || expr.isRelational() || expr.isPlus() || expr.isTimes()) {
+      for (IExpr x : (IAST) expr) {
+        final IExpr invalid = fractionWithoutResidue(x, m);
+        if (invalid.isPresent()) {
+          return invalid;
+        }
+      }
+    }
+    return F.NIL;
+  }
+
+  /** The most assignments which are tried for the inequation of two variables. */
+  private static final long MAX_LISTED_RESIDUES = 1000L;
+
+  /**
+   * Whether a branch keeps an inequation of two variables: with the values <code>1+2*C(1)</code>
+   * and <code>C(1)</code> of <code>x</code> and <code>y</code>, <code>x-y!=0</code> holds for the
+   * integers <code>C(1)==2</code>, though it doesn't in the ring modulo <code>3</code>.
+   */
+  private static boolean hasInequationOfTwo(IExpr branches, IAST variables) {
+    return branches.isList() && ((IAST) branches).exists(branch -> branch.isList()
+        && ((IAST) branch).exists(relation -> relation.isAST(S.Unequal, 3)
+            && variables.count(v -> !relation.isFree(v, true)) > 1));
   }
 
   /**

@@ -314,6 +314,16 @@ The Night Vision port makes this module GPL. See `matheclipse-astro/NOTICE.md`.
 | --- | --- | --- |
 | [ICU4J](https://icu.unicode.org/) | Unicode, locale, transliteration and unit data | Unicode License v3 |
 
+#### matheclipse-semantic
+
+| Project | Purpose | License |
+| --- | --- | --- |
+| [Eclipse RDF4J](https://rdf4j.org/) | RDF graphs and SPARQL queries | Eclipse Distribution License 1.0 (BSD 3-Clause) |
+| [QUDT](https://www.qudt.org/) (data) | names and dimensions of physical quantities | CC BY 4.0 |
+| [Wikidata](https://www.wikidata.org/) (item numbers) | links of formulas, functions and quantities | CC0 1.0 |
+
+See `matheclipse-semantic/NOTICE.md`.
+
 #### matheclipse-dataset
 
 | Project | Purpose | License |
@@ -353,7 +363,7 @@ The Night Vision port makes this module GPL. See `matheclipse-astro/NOTICE.md`.
 
 #### matheclipse-io
 
-This module aggregates `image, nlp, astro, gpl, bio, chem, graphtheory, compile` and `dataset` and therefore inherits all libraries listed above. In addition it bundles the JavaScript libraries listed in the License section, including KaTeX for math typesetting.
+This module aggregates `image, nlp, astro, gpl, bio, chem, graphtheory, compile, dataset` and `semantic` and therefore inherits all libraries listed above. In addition it bundles the JavaScript libraries listed in the License section, including KaTeX for math typesetting.
 
 [1]: mailto:axelclk@gmail.com
 [2]: http://www.vogella.com/tutorials/EclipseGit/article.html

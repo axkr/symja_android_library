@@ -15,7 +15,7 @@ ConstantImage(v, size)
 ```
 
 ### Related terms
-[ImageApply](ImageApply.md), [ImageData](ImageData.md)
+[ImageApply](ImageApply.md), `ImageData`
 
 ### Implementation status
 

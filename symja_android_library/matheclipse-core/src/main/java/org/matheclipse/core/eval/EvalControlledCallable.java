@@ -2,8 +2,7 @@ package org.matheclipse.core.eval;
 
 import java.util.concurrent.Callable;
 import org.apfloat.ApfloatInterruptedException;
-import org.matheclipse.core.eval.exception.IterationLimitExceeded;
-import org.matheclipse.core.eval.exception.RecursionLimitExceeded;
+import org.matheclipse.core.eval.exception.ReturnException;
 import org.matheclipse.core.eval.exception.TimeoutException;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.expression.F;
@@ -51,13 +50,16 @@ public class EvalControlledCallable implements Callable<IExpr> {
     this.fNumericPrecision = numericPrecision;
   }
 
-  /** Evaluate the input, through <code>$PreRead</code> if it is set. */
+  /**
+   * Evaluate the input, through <code>$PreRead</code> if it is set, with the same treatment of a
+   * <code>Throw</code>, <code>Break</code>, <code>Continue</code>, <code>Goto</code> or an exceeded
+   * limit which reaches the top level as without a time limit.
+   */
   private IExpr evaluateInput() {
     IExpr preRead = S.$PreRead.assignedValue();
-    if (preRead != null && preRead.isPresent()) {
-      return fEngine.evaluate(F.unaryAST1(preRead, fExpr));
-    }
-    return fEngine.evaluate(fExpr);
+    return ExprEvaluator.evalUncaught(
+        preRead != null && preRead.isPresent() ? F.unaryAST1(preRead, fExpr) : fExpr, fExpr,
+        fEngine);
   }
 
   @Override
@@ -70,8 +72,6 @@ public class EvalControlledCallable implements Callable<IExpr> {
       fEngine.setNumericPrecision(fNumericPrecision);
     }
     final StringBuilder buf = new StringBuilder();
-    final int recursionCounter = fEngine.getRecursionCounter();
-    final int stackSize = fEngine.getEvaluationStackSize();
     try {
       // fEngine.reset();<>
       IExpr temp;
@@ -81,21 +81,9 @@ public class EvalControlledCallable implements Callable<IExpr> {
               throw TimeoutException.TIMED_OUT;
             }) //
             : evaluateInput();
-      } catch (final IterationLimitExceeded e) {
-        // Iteration limit of `1` exceeded.
-        int iterationLimit = e.getIterationLimit();
-        Errors.printMessage(S.$IterationLimit, "itlim",
-            F.list(iterationLimit < 0 ? F.CInfinity : F.ZZ(iterationLimit), fExpr), fEngine);
-        temp = F.Hold(fExpr);
-      } catch (final RecursionLimitExceeded e) {
-        // Recursion depth of `1` exceeded during evaluation of `2`.
-        int recursionLimit = e.getRecursionLimit();
-        Errors.printMessage(S.$RecursionLimit, "reclim2",
-            F.list(recursionLimit < 0 ? F.CInfinity : F.ZZ(recursionLimit), fExpr), fEngine);
-        temp = F.Hold(fExpr);
-      } catch (final StackOverflowError soe) {
-        // the Java stack ran out before $RecursionLimit was reached
-        temp = fEngine.afterStackOverflow(soe, fExpr, recursionCounter, stackSize);
+      } catch (final ReturnException rex) {
+        // a Return which reaches the top level is shown as the Return it is
+        temp = F.Return(rex.getValue());
       }
       // IExpr temp = fEngine.evaluate(fExpr);
       if (!fEngine.isOutListDisabled()) {

@@ -3,6 +3,7 @@ package org.matheclipse.external.apfloat;
 import java.math.BigDecimal;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
+import org.apfloat.ApfloatMath;
 
 /**
  * Operations on arrays of arbitrary precision numbers.
@@ -78,5 +79,10 @@ public final class ApfloatArrays {
         precise[b + 1] = p;
       }
     }
+  }
+
+  /** The machine number of <code>x</code>, or <code>0.0</code> if it isn't above a bound. */
+  public static double significant(Apfloat x, Apfloat negligible) {
+    return ApfloatMath.abs(x).compareTo(negligible) <= 0 ? 0.0 : x.doubleValue();
   }
 }

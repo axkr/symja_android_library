@@ -75,4 +75,4 @@ A cycle of length `5` contains no triangle:
 
 ### Github
 
-* [Implementation of FindClique](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindClique.java)
+* [Implementation of FindClique](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindClique.java#L36)

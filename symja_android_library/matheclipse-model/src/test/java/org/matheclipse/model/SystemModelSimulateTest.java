@@ -55,12 +55,12 @@ public class SystemModelSimulateTest {
     check("sim(\"VariableNames\")", "{x,y}");
     check("sim(\"StateVariables\")", "{x}");
     check("sim(\"ParameterNames\")", "{a}");
-    check("sim(\"ParameterValues\")", "{a->1}");
+    check("sim(\"ParameterValues\")", "{a->1.0}");
     check("sim(\"SimulationInterval\")", "{0.0,2.0}");
     check("sim(\"SimulationLength\")", "2.0");
     check("sim(\"Events\")", "{}");
     check("sim({\"VariableNames\", \"y*\"})", "{y}");
-    check("sim({x, \"y\", a}, 0.0)", "{1.0,2.0,1}");
+    check("sim({x, \"y\", a}, 0.0)", "{1.0,2.0,1.0}");
     checkClose("sim(\"x\", 2), sim(x)[2], sim(\"y\", {1, 2})",
         "Exp(-2), Exp(-2), 2*Exp(-1), 2*Exp(-2)");
     checkClose("sim(\"x\"')[1]", "-Exp(-1)");
@@ -178,7 +178,7 @@ public class SystemModelSimulateTest {
         + "WhenEvent(x(t)>1, up(t)->False), WhenEvent(x(t)<0, up(t)->True)}, t, "
         + "{up \\[Element] \"Boolean\"}, <|\"DiscreteVariables\"->{up}|>)", "SystemModel(Switch)");
     check("sim = SystemModelSimulate(\"Switch\", 2.5); sim[\"up\", {0.5, 1.5, 2.4}]",
-        "{1.0,0.0,1.0}");
+        "{True,False,True}");
     checkClose("sim(\"x\", {0.5, 1.5, 2.4})", "0.5, 0.5, 0.4");
   }
 
@@ -190,7 +190,7 @@ public class SystemModelSimulateTest {
         + "<|\"ParameterValues\"->{\"b.a\"->2}|>)", "SystemModel(Line)");
     check("sim = SystemModelSimulate(\"Line\", 1, <|\"Inputs\"->{\"a.u\"->1}|>); "
         + "sim[\"VariableNames\"]", "{a.x,a.u,a.y,b.x,b.u,b.y}");
-    check("sim(\"ParameterValues\")", "{a.a->1,b.a->2}");
+    check("sim(\"ParameterValues\")", "{a.a->1.0,b.a->2.0}");
     checkClose("sim({\"a.y\",\"b.y\"}, 1)", "1-Exp(-1), 1/2-Exp(-1)+Exp(-2)/2");
     // feedback
     check("ConnectSystemModelComponents(\"Loop\", {\"a\" \\[Element] SystemModel(\"Lag\")}, "
@@ -285,42 +285,42 @@ public class SystemModelSimulateTest {
   public void testFirstBranchWins() {
     simulate(COUNTER, "when sample(0.5,2) then n = pre(n)+10; elsewhen sample(0.5,1) then "
         + "n = pre(n)+1; end when;", "3");
-    check("sim(\"n\", {0.4, 0.6, 1.6, 2.6})", "{0.0,10.0,11.0,21.0}");
+    check("sim(\"n\", {0.4, 0.6, 1.6, 2.6})", "{0,10,11,21}");
     // the first sample is at the start
-    check("SystemModelSimulate(\"M\", {1/2, 3})[\"n\", {0.6, 1.6, 2.6}]", "{10.0,11.0,21.0}");
+    check("SystemModelSimulate(\"M\", {1/2, 3})[\"n\", {0.6, 1.6, 2.6}]", "{10,11,21}");
     simulate(COUNTER, "when x >= 1 then n = 5; elsewhen time >= 1 then n = 7; end when;", "2");
-    check("sim(\"n\", 1.5)", "5.0");
+    check("sim(\"n\", 1.5)", "5");
     check("sim(\"NumberOfEvents\")", "1");
     // one event sets off the other branch
     simulate(COUNTER, "when sample(1,1) then n = pre(n)+1; elsewhen n >= 3 then n = 0; end when;",
         "5");
-    check("sim(\"n\", {1.5, 2.5, 3.2, 4.5})", "{1.0,2.0,0.0,1.0}");
+    check("sim(\"n\", {1.5, 2.5, 3.2, 4.5})", "{1,2,0,1}");
   }
 
   @Test
   public void testConditionWithSamples() {
     // the condition stays true after x > 1.5
     simulate(COUNTER, "when sample(0,1) or x > 1.5 then n = pre(n)+1; end when;", "4.5");
-    check("sim(\"n\", {0.5, 1.2, 1.7, 2.5, 4.4})", "{1.0,2.0,3.0,3.0,3.0}");
+    check("sim(\"n\", {0.5, 1.2, 1.7, 2.5, 4.4})", "{1,2,3,3,3}");
     // each condition of a list triggers, but only once at x == 2
     simulate(COUNTER, "when {sample(0,1), x > 1.5, x > 2} then n = pre(n)+1; end when;", "4.5");
-    check("sim(\"n\", {0.5, 1.2, 1.7, 2.5, 4.4})", "{1.0,2.0,3.0,4.0,6.0}");
+    check("sim(\"n\", {0.5, 1.2, 1.7, 2.5, 4.4})", "{1,2,3,4,6}");
     simulate(COUNTER, "when sample(0,2) or sample(0,3) then n = pre(n)+1; end when;", "7");
-    check("sim(\"n\", {0.5, 2.1, 3.1, 4.1, 6.1})", "{1.0,2.0,3.0,4.0,5.0}");
+    check("sim(\"n\", {0.5, 2.1, 3.1, 4.1, 6.1})", "{1,2,3,4,5}");
     simulate(COUNTER, "when sample(0,2) and sample(0,3) and x > 5 then n = pre(n)+1; end when;",
         "13");
-    check("sim(\"n\", {0.5, 5.9, 6.1, 11.9, 12.1})", "{0.0,0.0,1.0,1.0,2.0}");
+    check("sim(\"n\", {0.5, 5.9, 6.1, 11.9, 12.1})", "{0,0,1,1,2}");
     // only one of the times is in the range, or none
     simulate(COUNTER, "when sample(1,1E60) then n = pre(n)+1; end when;", "3");
-    check("sim(\"n\", {0.5, 1.5, 3.0})", "{0.0,1.0,1.0}");
+    check("sim(\"n\", {0.5, 1.5, 3.0})", "{0,1,1}");
     simulate(COUNTER, "when sample(0,5) then n = pre(n)+1; end when;", "3");
-    check("sim(\"n\", {0.5, 1.5, 3.0})", "{1.0,1.0,1.0}");
+    check("sim(\"n\", {0.5, 1.5, 3.0})", "{1,1,1}");
     simulate(COUNTER, "when sample(3,5) then n = pre(n)+1; end when;", "3");
-    check("sim(\"n\", {0.5, 1.5, 3.0})", "{0.0,0.0,1.0}");
+    check("sim(\"n\", {0.5, 1.5, 3.0})", "{0,0,1}");
     // a relation between integers
     simulate(COUNTER + " Integer m(start = 0, fixed = true);", "when sample(1,1) then "
         + "n = pre(n)+1; end when; when n == 2 or x > 3.5 then m = pre(m)+1; end when;", "5");
-    check("sim(\"m\", {1.5, 2.5, 3.2, 3.7})", "{0.0,1.0,1.0,2.0}");
+    check("sim(\"m\", {1.5, 2.5, 3.2, 3.7})", "{0,1,1,2}");
   }
 
   @Test
@@ -328,16 +328,16 @@ public class SystemModelSimulateTest {
     String declarations = COUNTER + " Boolean b(start = false, fixed = true); Boolean c;";
     String equations = "when x > 1 then b = true; end when; c = b == (x > 0.5); ";
     simulate(declarations, equations + "when c then n = pre(n)+1; end when;", "2");
-    check("sim({\"n\", \"c\"}, {0.3, 0.7, 1.5})", "{{0.0,0.0,1.0},{1,0,1}}");
+    check("sim({\"n\", \"c\"}, {0.3, 0.7, 1.5})", "{{0,0,1},{True,False,True}}");
     simulate(declarations, equations + "when b <> (x > 0.5) then n = pre(n)+1; end when;", "2");
-    check("sim(\"n\", {0.3, 0.7, 1.5})", "{0.0,1.0,1.0}");
+    check("sim(\"n\", {0.3, 0.7, 1.5})", "{0,1,1}");
   }
 
   @Test
   public void testBooleanInput() {
     simulate("input Boolean b; Boolean c;", "c = b == (time > 0.75);", "1");
     check("SystemModelSimulate(\"M\", 1, <|\"Inputs\"->{b->Function(s, s>1/2)}|>)"
-        + "[{\"b\", \"c\"}, {0.25, 0.6, 0.9}]", "{{0,1,1},{1,0,1}}");
+        + "[{\"b\", \"c\"}, {0.25, 0.6, 0.9}]", "{{False,True,True},{True,False,True}}");
   }
 
   @Test

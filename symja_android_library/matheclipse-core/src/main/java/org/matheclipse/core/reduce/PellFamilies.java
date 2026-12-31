@@ -390,8 +390,9 @@ public final class PellFamilies {
       lower = BigInteger.valueOf((long) Math.floor(Math.sqrt(nAbs / d.doubleValue())));
       upper = BigInteger.valueOf((long) Math.floor(vValue * Math.sqrt(nAbs / (2.0 * (uValue - 1.0)))) + 1);
     }
-    if (Double.isInfinite(uValue) || upper.subtract(lower).longValue() > MAX_CLASS_SEARCH) {
-      return null;
+    if (Double.isInfinite(uValue)
+        || upper.subtract(lower).compareTo(BigInteger.valueOf(MAX_CLASS_SEARCH)) > 0) {
+      return classesByContinuedFractions();
     }
     List<BigInteger[]> result = new ArrayList<BigInteger[]>();
     for (BigInteger y0 = lower; y0.compareTo(upper) <= 0; y0 = y0.add(BigInteger.ONE)) {
@@ -410,6 +411,134 @@ public final class PellFamilies {
       }
     }
     return result;
+  }
+
+  /**
+   * The classes of the solutions by the continued fractions of <code>(z+Sqrt(D))/Abs(m)</code>
+   * (the algorithm of Lagrange, Matthews and Mollin): a solution with the common divisor
+   * <code>f</code> of <code>x</code> and <code>y</code> is <code>f</code> times a solution for
+   * <code>m == N/f^2</code>, which belongs to a <code>z</code> with <code>z^2 == D</code> modulo
+   * <code>Abs(m)</code>. The search depends on <code>N</code> and the length of the periods, and not
+   * on the size of the solutions.
+   *
+   * @return <code>null</code> if <code>N</code> is too large or a period is too long
+   */
+  private List<BigInteger[]> classesByContinuedFractions() {
+    if (n.abs().compareTo(BigInteger.valueOf(MAX_CLASS_SEARCH)) > 0) {
+      return null;
+    }
+    final BigInteger[] negativeUnit = negativeUnit();
+    List<BigInteger[]> result = new ArrayList<BigInteger[]>();
+    final long size = n.abs().longValue();
+    for (long f = 1; f * f <= size; f++) {
+      if (size % (f * f) != 0) {
+        continue;
+      }
+      final long modulus = size / (f * f);
+      final long dModulus = d.mod(BigInteger.valueOf(modulus)).longValue();
+      for (long z = -((modulus - 1) / 2); z <= modulus / 2; z++) {
+        engine.checkTimeLimit();
+        if (Math.floorMod(z * z - dModulus, modulus) != 0) {
+          continue;
+        }
+        BigInteger[] found = smallestRepresentation(z, modulus, negativeUnit);
+        if (found == null) {
+          return null;
+        }
+        if (found.length == 2) {
+          final BigInteger factor = BigInteger.valueOf(f);
+          addClass(result,
+              reduced(new BigInteger[] {found[0].multiply(factor), found[1].multiply(factor)}));
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * A solution of <code>x^2-D*y^2 == m</code> with <code>Abs(m) == modulus</code> and the sign of
+   * <code>N</code> from the first convergent of <code>(z+Sqrt(D))/modulus</code> whose norm is
+   * <code>m</code> or <code>-m</code>.
+   *
+   * @return an empty array if there is none, <code>null</code> if the period is too long
+   */
+  private BigInteger[] smallestRepresentation(long z, long modulus, BigInteger[] negativeUnit) {
+    final BigInteger m = BigInteger.valueOf(n.signum() * modulus);
+    final BigInteger root = d.sqrt();
+    BigInteger p = BigInteger.valueOf(z);
+    BigInteger q = BigInteger.valueOf(modulus);
+    // the numbers G and B with G^2-D*B^2 == (-1)^i*Q(i)*Q(0)
+    BigInteger g1 = p.negate();
+    BigInteger g = q;
+    BigInteger b1 = BigInteger.ONE;
+    BigInteger b = BigInteger.ZERO;
+    final Set<List<BigInteger>> seen = new java.util.HashSet<List<BigInteger>>();
+    for (int i = 0; i < 2 * MAX_PERIOD; i++) {
+      if (!seen.add(List.of(p, q))) {
+        return new BigInteger[0];
+      }
+      // the integer part of (p+Sqrt(D))/q
+      final BigInteger a =
+          floorDivide(q.signum() > 0 ? p.add(root) : p.add(root).add(BigInteger.ONE), q);
+      final BigInteger gNext = a.multiply(g).add(g1);
+      final BigInteger bNext = a.multiply(b).add(b1);
+      g1 = g;
+      g = gNext;
+      b1 = b;
+      b = bNext;
+      p = a.multiply(q).subtract(p);
+      q = d.subtract(p.multiply(p)).divide(q);
+      if (q.abs().equals(BigInteger.ONE)) {
+        final BigInteger norm = g.multiply(g).subtract(d.multiply(b).multiply(b));
+        if (norm.equals(m)) {
+          return new BigInteger[] {g, b};
+        }
+        if (norm.equals(m.negate()) && negativeUnit != null) {
+          return new BigInteger[] {
+              g.multiply(negativeUnit[0]).add(d.multiply(b).multiply(negativeUnit[1])),
+              g.multiply(negativeUnit[1]).add(b.multiply(negativeUnit[0]))};
+        }
+      }
+    }
+    return null;
+  }
+
+  private static BigInteger floorDivide(BigInteger a, BigInteger b) {
+    final BigInteger[] qr = a.divideAndRemainder(b);
+    return qr[1].signum() != 0 && qr[1].signum() != b.signum() ? qr[0].subtract(BigInteger.ONE)
+        : qr[0];
+  }
+
+  /**
+   * The smallest positive solution of <code>u^2-D*v^2 == -1</code>, whose square is the fundamental
+   * unit <code>u+v*Sqrt(D)</code>, or <code>null</code> if there is none.
+   */
+  private BigInteger[] negativeUnit() {
+    // u == 2*s^2+1 and v == 2*s*t for s^2-D*t^2 == -1
+    final BigInteger[] square = u.subtract(BigInteger.ONE).divideAndRemainder(BigInteger.TWO);
+    if (square[1].signum() != 0) {
+      return null;
+    }
+    final BigInteger s = square[0].sqrt();
+    if (s.signum() == 0 || !s.multiply(s).equals(square[0])) {
+      return null;
+    }
+    final BigInteger t = v.divide(s.shiftLeft(1));
+    return s.multiply(s).subtract(d.multiply(t).multiply(t)).equals(BigInteger.ONE.negate())
+        ? new BigInteger[] {s, t}
+        : null;
+  }
+
+  /** The member of a class with the smallest <code>Abs(y)</code>. */
+  private BigInteger[] reduced(BigInteger[] alpha) {
+    for (int step : new int[] {1, -1}) {
+      BigInteger[] next = member(alpha, step);
+      while (next[1].abs().compareTo(alpha[1].abs()) < 0) {
+        alpha = next;
+        next = member(alpha, step);
+      }
+    }
+    return alpha;
   }
 
   /** Add a fundamental solution unless one of the same class is there already. */
@@ -505,11 +634,11 @@ public final class PellFamilies {
    */
   private boolean holdsInLimit(BigInteger[] alpha, int direction, IAST only) {
     // the sign of x and y in the limit: x+y*Sqrt(D) dominates for k -> Infinity, its conjugate
-    // for k -> -Infinity
-    double conjugate = alpha[0].doubleValue() - alpha[1].doubleValue() * Math.sqrt(d.doubleValue());
-    double main = alpha[0].doubleValue() + alpha[1].doubleValue() * Math.sqrt(d.doubleValue());
-    int xSign = direction > 0 ? (int) Math.signum(main) : (int) Math.signum(conjugate);
-    int ySign = direction > 0 ? (int) Math.signum(main) : -(int) Math.signum(conjugate);
+    // for k -> -Infinity. For x^2 > D*y^2 both have the sign of x, else those of y and -y
+    final int main = n.signum() > 0 ? alpha[0].signum() : alpha[1].signum();
+    final int conjugate = n.signum() > 0 ? main : -main;
+    int xSign = direction > 0 ? main : conjugate;
+    int ySign = direction > 0 ? main : -conjugate;
     for (IAST condition : new IAST[] {only}) {
       boolean variableFirst = condition.arg1().equals(x) || condition.arg1().equals(y);
       IExpr variable = variableFirst ? condition.arg1() : condition.arg2();
@@ -532,10 +661,13 @@ public final class PellFamilies {
    */
   private boolean addFamily(BigInteger[] alpha, Set<IExpr> points, List<IExpr> families) {
     double logUnit = Math.log(u.doubleValue() + v.doubleValue() * Math.sqrt(d.doubleValue()));
-    double main =
-        Math.abs(alpha[0].doubleValue() + alpha[1].doubleValue() * Math.sqrt(d.doubleValue()));
-    double conjugate =
-        Math.abs(alpha[0].doubleValue() - alpha[1].doubleValue() * Math.sqrt(d.doubleValue()));
+    // x+y*Sqrt(D) and x-y*Sqrt(D): the smaller one, whose terms cancel, is N divided by the other
+    final double larger = Math.abs(alpha[0].doubleValue())
+        + Math.abs(alpha[1].doubleValue()) * Math.sqrt(d.doubleValue());
+    final double smaller = Math.abs(n.doubleValue()) / larger;
+    final boolean sameSign = alpha[0].signum() * alpha[1].signum() >= 0;
+    final double main = sameSign ? larger : smaller;
+    final double conjugate = sameSign ? smaller : larger;
     // where the two terms are equal, x or y may change its sign
     double crossing = Math.log(conjugate / main) / (2.0 * logUnit);
     if (Double.isNaN(crossing) || Double.isInfinite(crossing)) {

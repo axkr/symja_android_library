@@ -4,7 +4,7 @@
 AlgebraicNumberDenominator(a)
 ```
 
-> gives the smallest positive integer `n` such that `n*a` is an algebraic integer.
+> is the smallest positive integer whose product with `a` is an algebraic integer.
 
 It is computed prime by prime from the minimal polynomial of `a`; the leading coefficient of the
 primitive integer minimal polynomial can be larger (`25*x^2-10*x-49` for `1/5+Sqrt(2)`, whose
@@ -28,7 +28,7 @@ denominator is 5). It threads over lists.
 
 ### Related terms
 
-[AlgebraicIntegerQ](AlgebraicIntegerQ.md), [AlgebraicNumber](AlgebraicNumber.md), [MinimalPolynomial](MinimalPolynomial.md)
+`AlgebraicIntegerQ`, [AlgebraicNumber](AlgebraicNumber.md), `MinimalPolynomial`
 
 ### Implementation status
 
@@ -36,4 +36,4 @@ denominator is 5). It threads over lists.
 
 ### Github
 
-* [Implementation of AlgebraicNumberDenominator](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java)
+* [Implementation of AlgebraicNumberDenominator](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java#L80)

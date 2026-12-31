@@ -6,10 +6,14 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.dsolve.DSolveEngine;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.util.SolveUtils;
@@ -22,6 +26,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IPattern;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.polynomials.QuarticSolver;
 
 /**
  * <pre>
@@ -596,6 +601,14 @@ public class RSolve extends AbstractFunctionEvaluator {
           boundaryConditions, engine, startC);
       if (factored.isPresent()) {
         return formatResult(arg2, nVar, factored);
+      }
+
+      if (isConstant && f_n.isZero()) {
+        IExpr exact =
+            solveHighOrder(coeffs, nVar, uFunction1Arg, boundaryConditions, engine, startC);
+        if (exact.isPresent()) {
+          return formatResult(arg2, nVar, exact);
+        }
       }
 
       // the characteristic roots below give the simpler form for these backward recurrences
@@ -1616,6 +1629,177 @@ public class RSolve extends AbstractFunctionEvaluator {
     // (useCanonicalForms=false) so the explicit Binet form is produced; RSolve canonicalizes
     // special sequences (Fibonacci/LucasL) in a later applyFibonacciLucas pass.
     return AlgebraUtil.generalizedBinet(a, b, nVar, engine, false);
+  }
+
+  /** The order from which on the characteristic polynomial may have no roots in radicals. */
+  private static final int ROOT_OBJECT_DEGREE = 5;
+
+  /** The time limit for the constants of a solution with {@link S#Root} objects. */
+  private static final long ROOT_CONDITIONS_MILLIS = 5000;
+
+  /**
+   * A homogeneous recurrence of an order of at least five with rational coefficients. The general
+   * solution is the sum of the terms <code>C(j)*n^m*r^n</code>, where the roots <code>r</code> of an
+   * irreducible factor without roots in radicals are {@link S#Root} objects. With the values
+   * <code>a(k), ..., a(k+order-1)</code> the solution is the sum of <code>c(r)*r^n</code>: the
+   * polynomial <code>c</code> comes from the partial fractions of the generating function, so there
+   * is no system of linear equations with the roots as coefficients.
+   *
+   * @return {@link F#NIL} if the recurrence has another form or its characteristic polynomial has
+   *         only roots which the general method handles as well
+   */
+  private @AllowNIL IExpr solveHighOrder(Map<Integer, IExpr> coeffs, IExpr nVar,
+      IAST uFunction1Arg, IAST boundaryConditions, EvalEngine engine, int startC) {
+    final int minShift = Collections.min(coeffs.keySet());
+    final int order = Collections.max(coeffs.keySet()) - minShift;
+    if (order < ROOT_OBJECT_DEGREE || !coeffs.values().stream().allMatch(IExpr::isRational)
+        || coeffs.get(minShift).isZero()) {
+      return F.NIL;
+    }
+    final ISymbol x = F.Dummy("x");
+    final IASTAppendable sum = F.PlusAlloc(coeffs.size());
+    coeffs.forEach((shift, c) -> sum.append(F.Times(c, F.Power(x, F.ZZ(shift - minShift)))));
+    final IExpr characteristic = engine.evaluate(sum);
+    final IExpr factorList = engine.evaluate(F.FactorList(characteristic));
+    if (!factorList.isListOfLists()) {
+      return F.NIL;
+    }
+    final IAST factors = ((IAST) factorList).select(factor -> !factor.first().isFree(x));
+    final IExpr[] values = boundaryConditions.isEmpty() ? null
+        : consecutiveValues(boundaryConditions, uFunction1Arg.head(), order);
+    final boolean isSquareFree = factors.forAll(factor -> factor.second().isOne());
+    final boolean isInitialValueProblem = values != null && isSquareFree;
+    if (!factors.exists(factor -> isInitialValueProblem ? degree(factor.first(), x, engine) > 2
+        : hasRootObjects(factor.first(), x, engine))) {
+      return F.NIL;
+    }
+
+    final IASTAppendable solution = F.PlusAlloc(order);
+    int cIndex = startC;
+    for (IExpr entry : factors) {
+      engine.checkTimeLimit();
+      final IExpr factor = entry.first();
+      final IAST roots = factorRoots(factor, x, engine);
+      if (roots.argSize() != degree(factor, x, engine)) {
+        return F.NIL;
+      }
+      final IExpr coefficient = isInitialValueProblem
+          ? partialFractionCoefficient(characteristic, factor, values, order, x, engine)
+          : F.NIL;
+      if (isInitialValueProblem && coefficient.isNIL()) {
+        return F.NIL;
+      }
+      final int multiplicity = entry.second().toIntDefault();
+      for (IExpr root : roots) {
+        if (isInitialValueProblem) {
+          solution.append(F.Times(F.subst(coefficient, x, root), F.Power(root, nVar)));
+          continue;
+        }
+        for (int m = 0; m < multiplicity; m++) {
+          solution.append(F.Times(F.C(cIndex++), F.Power(nVar, F.ZZ(m)), F.Power(root, nVar)));
+        }
+      }
+    }
+    if (boundaryConditions.isEmpty() || isInitialValueProblem) {
+      return engine.evaluate(solution);
+    }
+    return TimeLimits.callOrNil(engine, () -> applyUnaryBCs(engine.evaluate(solution),
+        uFunction1Arg, nVar, boundaryConditions, engine), ROOT_CONDITIONS_MILLIS);
+  }
+
+  private static int degree(IExpr polynomial, IExpr x, EvalEngine engine) {
+    return engine.evaluate(F.Exponent(polynomial, x)).toIntDefault();
+  }
+
+  /**
+   * Whether the roots of the irreducible <code>factor</code> are written as {@link S#Root} objects:
+   * it is neither a binomial nor cyclotomic, and its degree is at least five.
+   */
+  private static boolean hasRootObjects(IExpr factor, ISymbol x, EvalEngine engine) {
+    return degree(factor, x, engine) >= ROOT_OBJECT_DEGREE && factor.argSize() > 2
+        && QuarticSolver.cyclotomicRoots(factor, x).isNIL();
+  }
+
+  /** The roots of an irreducible polynomial with rational coefficients. */
+  private static IAST factorRoots(IExpr factor, ISymbol x, EvalEngine engine) {
+    if (hasRootObjects(factor, x, engine)) {
+      return RootsFunctions.realRootObjects(factor, x, degree(factor, x, engine));
+    }
+    final IAST roots = QuarticSolver.cyclotomicRoots(factor, x);
+    if (roots.isPresent()) {
+      return roots;
+    }
+    final IExpr rules = engine.evaluate(F.SolveDistinct(F.Equal(factor, F.C0), F.List(x)));
+    return rules.isListOfLists() ? F.mapList((IAST) rules, rule -> rule.first().second())
+        : F.CEmptyList;
+  }
+
+  /**
+   * The values <code>v(0), ..., v(order-1)</code> of the conditions
+   * <code>a(k)==v(0), ..., a(k+order-1)==v(order-1)</code> followed by the integer <code>k</code>.
+   *
+   * @return <code>null</code> if the conditions are other ones
+   */
+  private static IExpr[] consecutiveValues(IAST conditions, IExpr head, int order) {
+    if (conditions.argSize() != order) {
+      return null;
+    }
+    final TreeMap<Integer, IExpr> values = new TreeMap<>();
+    for (IExpr condition : conditions) {
+      if (!condition.isAST(S.Equal, 3)) {
+        return null;
+      }
+      final boolean left = condition.first().isAST(head, 2);
+      final IExpr a = left ? condition.first() : condition.second();
+      final IExpr value = left ? condition.second() : condition.first();
+      final int index = a.isAST(head, 2) ? a.first().toIntDefault() : Config.INVALID_INT;
+      if (F.isNotPresent(index) || !value.isFree(head, true)
+          || !value.isFree(IExpr::isInexactNumber, true) || values.put(index, value) != null) {
+        return null;
+      }
+    }
+    if (values.lastKey() - values.firstKey() != order - 1) {
+      return null;
+    }
+    final IExpr[] result = new IExpr[order + 1];
+    values.values().toArray(result);
+    result[order] = F.ZZ(values.firstKey());
+    return result;
+  }
+
+  /**
+   * The polynomial <code>c</code> for which the roots <code>r</code> of <code>factor</code> give the
+   * terms <code>c(r)*r^n</code> of the solution. For the first value at <code>0</code> it is
+   * <code>q/p'</code> modulo the factor, where <code>p</code> is the characteristic polynomial and
+   * <code>q</code> the polynomial part of <code>p(x)*(v(0)/x+v(1)/x^2+...)</code>.
+   *
+   * @param values see {@link #consecutiveValues(IAST, IExpr, int)}
+   */
+  private static @AllowNIL IExpr partialFractionCoefficient(IExpr characteristic, IExpr factor,
+      IExpr[] values, int order, ISymbol x, EvalEngine engine) {
+    final IASTAppendable q = F.PlusAlloc(order * order);
+    for (int i = 1; i <= order; i++) {
+      final IExpr c = engine.evaluate(F.Coefficient(characteristic, x, F.ZZ(i)));
+      if (!c.isZero()) {
+        for (int j = 0; j < i; j++) {
+          q.append(F.Times(c, values[j], F.Power(x, F.ZZ(i - 1 - j))));
+        }
+      }
+    }
+    final int first = values[order].toIntDefault();
+    final IExpr power = F.PolynomialMod(F.Power(x, F.ZZ(Math.abs(first))), factor);
+    final IExpr derivative = F.D(characteristic, x);
+    final IExpr denominator = first > 0 ? F.Times(power, derivative) : derivative;
+    final IExpr gcd = engine.evaluate(F.ternaryAST3(S.PolynomialExtendedGCD,
+        F.PolynomialRemainder(F.Expand(denominator), factor, x), factor, x));
+    if (!gcd.isList2() || !gcd.first().isOne() || !gcd.second().isList2()) {
+      return F.NIL;
+    }
+    final IExpr inverse = gcd.second().first();
+    final IExpr numerator = first < 0 ? F.Times(q, power) : q;
+    return engine.evaluate(F.Collect(F.PolynomialRemainder(
+        F.Expand(F.Times(F.PolynomialRemainder(F.Expand(numerator), factor, x), inverse)), factor,
+        x), x));
   }
 
   /**

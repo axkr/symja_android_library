@@ -24,14 +24,14 @@ ListInterpolation(matrix, {{xmin, xmax}, {ymin, ymax}})
 
 > gives an `InterpolatingFunction` of two variables through the values placed evenly over the two ranges.
 
-A matrix is interpolated by a bicubic spline where it has at least 5 values along each axis, and bilinearly otherwise; outside its domain the function takes the value at the nearest edge. A list is interpolated as `Interpolation` interpolates the points `{{x1, f1}, {x2, f2}, ...}`.
+The function is a polynomial between neighbouring points along each axis, through the values nearest to them, as `Interpolation` gives it for the points `{{x1, f1}, {x2, f2}, ...}`. Exact values at exact points give exact values of the function.
 
 See
-* [Wikipedia - Bicubic interpolation](https://en.wikipedia.org/wiki/Bicubic_interpolation)
+* [Wikipedia - Polynomial interpolation](https://en.wikipedia.org/wiki/Polynomial_interpolation)
 
 ### Options
 
-* `InterpolationOrder -> 1` - interpolates a matrix bilinearly; the default, `3`, uses a bicubic spline
+* `InterpolationOrder -> 1` - interpolates linearly along each axis; the default is `3`
 
 ### Examples
 
@@ -52,4 +52,8 @@ True
 
 ### Implementation status
 
-* &#x1F9EA; - experimental
+* &#x2611; - partially implemented
+
+### Github
+
+* [Implementation of ListInterpolation](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/ListInterpolation.java#L36)

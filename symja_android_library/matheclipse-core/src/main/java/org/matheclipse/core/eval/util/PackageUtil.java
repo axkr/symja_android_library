@@ -49,6 +49,8 @@ public class PackageUtil {
           }
           result = S.Null;
           Errors.printMessage(S.Get, rex, engine);
+        } finally {
+          engine.inputEvaluated();
         }
       }
       i++;

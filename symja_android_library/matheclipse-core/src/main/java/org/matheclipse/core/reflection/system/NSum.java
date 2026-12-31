@@ -24,6 +24,8 @@ import org.matheclipse.core.numerics.series.OscillatingSum;
 import org.matheclipse.core.numerics.series.PrecisionSum;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.parser.client.ParserConfig;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.TimeLimits;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
@@ -471,11 +473,17 @@ public class NSum extends Sum {
         IAST preevaledSum = engine.preevalForwardBackwardAST(sum, 1);
 
         IExpr temp = evaluateSum(preevaledSum, engine);
-        if (temp.isPresent()) {
+        if (temp.isPresent() && !temp.isAST(S.Sum)) {
+          // a sum which is only written in another way, with Gamma(Prime(k)+1), isn't a value
           if (temp.isNumericFunction(true) || (arithmeticSummand && temp.isFree(S.Sum, true))) {
             // Zeta'(s) of -Zeta'(s)/Zeta(s) isn't a numeric function, but has a value
             IExpr value = digits > ParserConfig.MACHINE_PRECISION ? engine.evalN(temp, digits)
                 : engine.evalN(temp);
+            if (value instanceof org.matheclipse.core.expression.ComplexNum) {
+              // the rounding errors of PolyGamma(0, 1/3+I/3)+PolyGamma(0, 1/3-I/3)
+              final Complex c = chopImaginary(value.evalfc());
+              value = c.getImaginary() == 0.0 ? F.num(c.getReal()) : value;
+            }
             if (value.isNumber() || temp.isNumericFunction(true)) {
               return value;
             }
@@ -487,6 +495,33 @@ public class NSum extends Sum {
         }
       }
 
+      if (variable.isSymbol() && upperLimit.isInfinity() && F.isPresent(start) && start >= 0L
+          && arg1.isFree(S.NSum, true)) {
+        final ISymbol period = F.Dummy("j");
+        final IExpr terms = SumStructured.periodSum(exactValue(summand, engine),
+            (ISymbol) variable, F.ZZ(start), period, engine);
+        if (terms.isIndeterminate() && !arithmeticSummand) {
+          // Sum does not converge.
+          return Errors.printMessage(S.NSum, "div", F.CEmptyList, engine);
+        }
+        if (terms.isPlus()) {
+          // KroneckerSymbol(k, 23)/k^2: a period of terms is a smooth function
+          final long resultDigits = digits;
+          final IExpr value = TimeLimits.callOrNil(engine,
+              () -> sumOfPeriods((IAST) terms, period, resultDigits, engine),
+              MachineProfile.millis(PERIODS_MILLIS));
+          if (value.isPresent()) {
+            return value;
+          }
+        }
+        if (isDoublyExponential(arg1, (ISymbol) variable)) {
+          final Apfloat value = IntegerSeriesSum.sumOfFastTerms(arg1, (ISymbol) variable, start,
+              Math.max(digits, ParserConfig.MACHINE_PRECISION), engine);
+          if (value != null) {
+            return toNumber(new Apcomplex(value), digits);
+          }
+        }
+      }
       if (arithmeticSummand) {
         // no closed form: any extrapolation would only give a wrong number. Terms bounded by a
         // geometrically decreasing majorant are added one by one
@@ -1025,6 +1060,22 @@ public class NSum extends Sum {
     return F.NIL;
   }
 
+  /**
+   * Whether the index <code>k</code> is in an exponent of an exponent, as in <code>2^(-2^k)</code>
+   * or <code>Fibonacci(2^k)</code>: only the first few of such terms can be evaluated.
+   */
+  private static boolean isDoublyExponential(IExpr term, ISymbol k) {
+    return term.has(x -> {
+      final IExpr argument = x.isPower() ? x.exponent()
+          : x.isAST(S.Fibonacci, 2) || x.isAST(S.LucasL, 2) || x.isAST(S.Factorial, 2)
+              || x.isAST(S.Gamma, 2) ? x.first() : F.NIL;
+      return argument.isPresent() && argument.has(
+          y -> y.isPower() && y.base().isFree(k, true) && !y.exponent().isFree(k, true)
+              || y.isAST(S.Factorial, 2) && !y.first().isFree(k, true),
+          false);
+    }, false);
+  }
+
   /** The value of a sum as a machine number, or as a number of <code>digits</code> digits. */
   private static IExpr toNumber(Apcomplex value, long digits) {
     if (digits <= ParserConfig.MACHINE_PRECISION) {
@@ -1058,6 +1109,46 @@ public class NSum extends Sum {
   /** Test if the term with index <code>n</code> has a numeric value. */
   private static boolean numericTerm(IExpr function, IExpr variable, long n, EvalEngine engine) {
     return engine.evalN(F.subst(function, x -> x.equals(variable) ? F.ZZ(n) : F.NIL)).isNumber();
+  }
+
+  /** The time for the numerical sum over the periods; the other methods follow it. */
+  private static final long PERIODS_MILLIS = 10_000L;
+
+  /**
+   * The value of <code>Sum(classes, {j, 0, Infinity})</code> for the terms of one period, see
+   * {@link SumStructured#periodSum}. Each residue class which converges is summed on its own: the
+   * derivatives and the integral of a single term are much simpler than those of the whole period,
+   * which is only needed for a series like <code>KroneckerSymbol(k,5)/k</code>.
+   */
+  private static @AllowNIL IExpr sumOfPeriods(IAST classes, ISymbol j, long digits,
+      EvalEngine engine) {
+    final long resultDigits = Math.max(digits, ParserConfig.MACHINE_PRECISION);
+    // the terms E^(I*t*j)*g(j) don't decrease smoothly
+    final OscillatingSum oscillating = new OscillatingSum(j, resultDigits, engine);
+    final Apcomplex value = oscillating.sum(classes, 0L);
+    if (value == PrecisionSum.INFINITE_TERM) {
+      return F.CComplexInfinity;
+    }
+    if (value != null) {
+      return toNumber(value, digits);
+    }
+    Apcomplex sum = Apcomplex.ZERO;
+    for (IExpr term : classes) {
+      if (term.isZero()) {
+        continue;
+      }
+      engine.checkTimeLimit();
+      final Apcomplex part = PrecisionSum.diverges(term, j, 0L, engine) ? null
+          : PrecisionSum.sum(term, j, 0L, resultDigits, engine);
+      if (part == null) {
+        return precisionSum(classes, j, F.C0, F.CInfinity, digits, engine);
+      }
+      if (part == PrecisionSum.INFINITE_TERM) {
+        return F.CComplexInfinity;
+      }
+      sum = sum.add(part);
+    }
+    return toNumber(sum, digits);
   }
 
   /**

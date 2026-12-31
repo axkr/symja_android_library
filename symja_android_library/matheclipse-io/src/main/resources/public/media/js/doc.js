@@ -37,7 +37,21 @@ function showPage(response) {
 	symjaRenderMathIn($('doc'));
 }
 
-function loadDoc(page) {
+/**
+ * Scroll the documentation to a heading, the target of a link like [Logic](#logic). The pane
+ * scrolls by itself; scrollIntoView of utils.js scrolls the window.
+ */
+function showDocSection(id) {
+	var pane = $('doc');
+	var section = $(id);
+	if (section) {
+		// 30 pixels lower than the edge of the pane, which the header of the page overlaps
+		pane.scrollTop += section.getBoundingClientRect().top - pane.getBoundingClientRect().top - 30;
+	}
+}
+
+/** Load a page of the documentation; section is the optional id of a heading in it. */
+function loadDoc(page, section) {
 	new Ajax.Request('/ajax/doc' + page, {
 		method: 'get',
 		onSuccess: function(transport) {
@@ -45,6 +59,10 @@ function loadDoc(page) {
 			var response = transport.responseText.evalJSON();
 			showPage(response);
 			$$('#doc *')[0].scrollIntoView();
+			$('doc').scrollTop = 0;
+			if (section) {
+				showDocSection(section);
+			}
 		}
 	});
 }

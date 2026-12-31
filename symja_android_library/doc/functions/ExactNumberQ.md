@@ -2,7 +2,7 @@
 ```
 ExactNumberQ(expr)
 ```
-> returns `True` if `expr` is an exact number, and `False` otherwise.
+> tests if an expression is an exact number, for example an integer or a fraction.
 
 ### Examples
 
@@ -25,4 +25,4 @@ False
 
 ### Github
 
-* [Implementation of ExactNumberQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/expression/BuiltInSymbol.java#L460) 
+* [Implementation of ExactNumberQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/expression/BuiltInSymbol.java#L139) 

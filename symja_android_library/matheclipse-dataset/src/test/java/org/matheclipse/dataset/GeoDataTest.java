@@ -40,6 +40,17 @@ public class GeoDataTest {
   }
 
   @Test
+  public void testCountryClasses() {
+    check("Complement(CountryData(\"G8\"), CountryData(\"G7\"))", //
+        "{Entity(\"Country\",\"Russia\")}");
+    check("CountryData(\"G7\", \"UNCode\")", //
+        "{\"CAN\",\"FRA\",\"DEU\",\"ITA\",\"JPN\",\"GBR\",\"USA\"}");
+    check("Length /@ {CountryData(\"EconomicAndMonetaryUnion\"), "
+        + "CountryData(EntityClass(\"Country\", \"OrganizationOfPetroleumExportingCountries\"))}", //
+        "{27,13}");
+  }
+
+  @Test
   public void testCountryProperties() {
     check("{CountryData(\"Norway\", \"CountryCode\"), CountryData(\"Norway\", \"UNCode\"), "
         + "CountryData(\"Kenya\", \"Continent\"), CountryData(\"Kenya\", \"FullName\")}", //

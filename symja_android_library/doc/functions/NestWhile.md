@@ -15,6 +15,11 @@ NestWhile(f, expr, test, All)
 ```
 > supplies all results gained so far to `test`.
 
+```
+NestWhile(f, expr, test, {mmin, mmax})
+```
+> begins with `test` when there are `mmin` results, and supplies the last `mmax` results or all of them if there are fewer. `mmax` can be `Infinity`.
+
 ### Examples
 
 Divide by 2 until the result is no longer an integer:
@@ -42,4 +47,4 @@ Divide by 2 until the result is no longer an integer:
 
 ### Github
 
-* [Implementation of NestWhile](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java#L1721) 
+* [Implementation of NestWhile](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java#L2264) 

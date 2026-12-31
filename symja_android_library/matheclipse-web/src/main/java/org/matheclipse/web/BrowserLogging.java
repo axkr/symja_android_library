@@ -11,6 +11,8 @@ import org.apache.logging.log4j.core.config.builder.api.AppenderComponentBuilder
 import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilder;
 import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFactory;
 import org.apache.logging.log4j.core.config.builder.impl.BuiltConfiguration;
+import org.apache.logging.log4j.core.selector.BasicContextSelector;
+import org.apache.logging.log4j.core.util.Constants;
 
 /**
  * The log4j configuration of the notebook kernel in the browser, set in code before anything logs.
@@ -33,6 +35,13 @@ import org.apache.logging.log4j.core.config.builder.impl.BuiltConfiguration;
  * it misses nothing by that.
  *
  * <p>
+ * There is one logger context for the whole kernel. By default log4j keeps one context per class
+ * loader and finds the class loader through the calling class; the shrunk jars have only the Java 8
+ * version of that lookup (<code>StackLocator</code>), which finds no caller. This configuration
+ * would then belong to the default context, while the loggers of the servlets belong to the context
+ * of their class loader and print with <code>log4j2.properties</code>.
+ *
+ * <p>
  * Swapping log4j-core for log4j-api's <code>SimpleLoggerContextFactory</code> (as the spike's
  * <code>SymjaCheerpJ</code> does) was measured and rejected: the cells then lose those messages,
  * and without log4j-core on the class path every evaluation fails in ServletLogging.
@@ -50,6 +59,8 @@ final class BrowserLogging {
    * <code>log4j2.properties</code>; if something has, its configuration is replaced.
    */
   static void configure() {
+    // read once, when log4j creates its context factory
+    System.setProperty(Constants.LOG4J_CONTEXT_SELECTOR, BasicContextSelector.class.getName());
     Configuration configuration = build();
     LoggerContext context = Configurator.initialize(configuration);
     if (context != null && context.getConfiguration() != configuration) {

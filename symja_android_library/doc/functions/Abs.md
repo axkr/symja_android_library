@@ -4,7 +4,7 @@
 Abs(expr)
 ```
 
-> returns the absolute value of the real or complex number `expr`.
+> returns the absolute value of a complex number, its distance from `0`.
   
 
 See:
@@ -44,6 +44,6 @@ x/RealAbs(x)
 
 ### Github
 
-* [Implementation of Abs](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Arithmetic.java#L165) 
+* [Implementation of Abs](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Arithmetic.java#L193) 
 
 * [Rule definitions of Abs](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/AbsRules.m) 

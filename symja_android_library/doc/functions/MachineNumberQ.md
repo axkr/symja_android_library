@@ -4,7 +4,7 @@
 MachineNumberQ(expr)
 ```
 
-> returns `True` if `expr` is a machine-precision real or complex number.
+> tests whether `expr` is an inexact number, real or complex, which is stored in machine precision.
 
 ### Examples
 
@@ -27,4 +27,4 @@ True
 
 ### Github
 
-* [Implementation of MachineNumberQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/expression/BuiltInSymbol.java#L3521) 
+* [Implementation of MachineNumberQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/expression/BuiltInSymbol.java#L139) 

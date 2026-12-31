@@ -10,7 +10,7 @@ Casoratian({y1, y2, ...}, n)
 Casoratian(equation, y, n)
 ```
 
-> returns the Casoratian determinant of a basis of the solutions of the linear difference `equation` with dependent variable `y` and independent variable `n`.
+> returns the Casoratian determinant of linearly independent functions `y(n)` which generate all solutions of the linear difference `equation`.
 
 ```
 Casoratian(equations, {y1, y2, ...}, n)

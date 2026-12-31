@@ -4,7 +4,7 @@
 TrigToExp(expr)
 ```
 
-> converts trigonometric functions in `expr` to exponentials.
+> converts trigonometric and hyperbolic functions to exponentials, and their inverse functions to logarithms.
 
 See
 * [Wikipedia - Euler's formula](https://en.wikipedia.org/wiki/Euler%27s_formula)  

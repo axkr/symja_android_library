@@ -43,7 +43,7 @@ TransformationFunction({{1,0,-a},{0,1,-b},{0,0,1}})
 ```
 
 ### Related terms
-[AffineTransform](AffineTransform.md), [ReflectionTransform](ReflectionTransform.md), 
+`AffineTransform`, `ReflectionTransform`, 
 [RotationTransform](RotationTransform.md), [ScalingTransform](ScalingTransform.md), 
 [ShearingTransform](ShearingTransform.md), [TranslationTransform](TranslationTransform.md)
 
@@ -58,4 +58,4 @@ TransformationFunction({{1,0,-a},{0,1,-b},{0,0,1}})
 
 ### Github
 
-* [Implementation of TransformationFunction](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L1981)
+* [Implementation of TransformationFunction](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L3150)

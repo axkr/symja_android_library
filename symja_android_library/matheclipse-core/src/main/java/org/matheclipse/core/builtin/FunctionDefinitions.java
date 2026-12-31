@@ -227,6 +227,8 @@ public final class FunctionDefinitions {
           new org.matheclipse.core.reflection.system.SpectralFunctions.Spectrogram());
       S.Cepstrogram.setEvaluator(
           new org.matheclipse.core.reflection.system.SpectralFunctions.Cepstrogram());
+      S.CepstrumArray.setEvaluator(
+          new org.matheclipse.core.reflection.system.SpectralFunctions.CepstrumArray());
       S.WaveletScalogram.setEvaluator(
           new org.matheclipse.core.reflection.system.WaveletPlots.WaveletScalogram());
       S.WaveletListPlot.setEvaluator(

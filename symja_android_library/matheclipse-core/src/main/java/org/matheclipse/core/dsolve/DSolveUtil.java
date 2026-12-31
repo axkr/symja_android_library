@@ -246,6 +246,9 @@ final class DSolveUtil {
    */
   static IExpr absorbConstants(IExpr expr, IAST cVector, boolean aggressiveStrip,
       EvalEngine engine) {
+    if (cVector.argSize() == 1 && isQuotientSum(expr, cVector.arg1())) {
+      return expr;
+    }
     IExpr expanded = S.ExpandAll.of(engine, expr);
     IAST terms;
     if (expanded.isPlus()) {
@@ -317,6 +320,26 @@ final class DSolveUtil {
     }
 
     return engine.evaluate(resultPlus);
+  }
+
+  /**
+   * Whether <code>expr</code> is <code>q/p+c/p</code> with a power <code>p</code> of a sum: there
+   * is nothing to absorb, and expanding the denominators would only blow it up.
+   */
+  private static boolean isQuotientSum(IExpr expr, IExpr c) {
+    if (!expr.isPlus() || expr.argSize() != 2) {
+      return false;
+    }
+    final int position = expr.first().isFree(c, true) ? 2 : 1;
+    final IExpr constant = ((IAST) expr).get(position);
+    final IExpr quotient = ((IAST) expr).get(3 - position);
+    if (!constant.isTimes() || constant.argSize() != 2 || !quotient.isTimes()
+        || !quotient.isFree(c, true)) {
+      return false;
+    }
+    final IExpr reciprocal = constant.first().equals(c) ? constant.second() : constant.first();
+    return ((IAST) constant).contains(c) && reciprocal.isPower() && reciprocal.base().isPlus()
+        && reciprocal.exponent().isNegative() && ((IAST) quotient).contains(reciprocal);
   }
 
   /**

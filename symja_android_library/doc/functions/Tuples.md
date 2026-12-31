@@ -43,10 +43,12 @@ However, when specifying multiple expressions, `List` is always used:
 {{a,x},{a,y},{b,x},{b,y}}
 ```
 
+The numbers from `0` to `15` in the binary system: [OEIS - A007088](https://oeis.org/A007088)
 
-
-
-
+```
+>> Map(FromDigits, Tuples({0, 1}, 4))
+{0,1,10,11,100,101,110,111,1000,1001,1010,1011,1100,1101,1110,1111}
+```
 
 ### Implementation status
 
@@ -54,4 +56,4 @@ However, when specifying multiple expressions, `List` is always used:
 
 ### Github
 
-* [Implementation of Tuples](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Combinatoric.java#L2636) 
+* [Implementation of Tuples](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Combinatoric.java#L1532) 

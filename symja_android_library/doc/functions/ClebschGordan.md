@@ -23,4 +23,4 @@ See:
 
 ### Github
 
-* [Implementation of ClebschGordan](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/QuantumPhysicsFunctions.java#L31) 
+* [Implementation of ClebschGordan](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/QuantumPhysicsFunctions.java#L42) 

@@ -144,6 +144,73 @@ final class RuleGenerality {
     return result;
   }
 
+  /**
+   * Is <code>specific</code> a rule with the conditions of <code>general</code>, but a left-hand side
+   * which matches less: <code>f[n_, 1] := a /; n > 3</code> and
+   * <code>f[m_, k_] := b /; m > 3</code>? The names of the patterns may differ. The conditions
+   * <code>5 > b</code> of <code>f[5, b_]</code> and <code>a > b</code> of <code>f[a_, b_]</code>
+   * aren't the same: these rules keep their order.
+   */
+  static boolean narrowsWithSameConditions(IPatternMatcher general, IPatternMatcher specific) {
+    final List<IExpr> generalConditions = new ArrayList<IExpr>();
+    final IExpr generalLHS = stripConditions(general.getOrderingLHS(), generalConditions);
+    final List<IExpr> specificConditions = new ArrayList<IExpr>();
+    final IExpr specificLHS = stripConditions(specific.getOrderingLHS(), specificConditions);
+    if (generalConditions.isEmpty() || generalConditions.size() != specificConditions.size()
+        || !covers(generalLHS, specificLHS) || covers(specificLHS, generalLHS)) {
+      return false;
+    }
+    final java.util.Map<IExpr, IExpr> places = new java.util.HashMap<IExpr, IExpr>();
+    if (!alignNames(generalLHS, specificLHS, places)) {
+      return false;
+    }
+    for (int i = 0; i < generalConditions.size(); i++) {
+      final IExpr condition = generalConditions.get(i);
+      final IExpr renamed = condition.replaceAll(x -> {
+        final IExpr place = places.get(x);
+        return place == null ? F.NIL : place;
+      }).orElse(condition);
+      if (!renamed.equals(specificConditions.get(i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Collect the names of the patterns which stand in <code>specific</code> at the places of the
+   * named patterns of <code>general</code>, {@link S#None} for another expression.
+   *
+   * @return <code>false</code> if a name has two different places
+   */
+  private static boolean alignNames(IExpr general, IExpr specific,
+      java.util.Map<IExpr, IExpr> places) {
+    if (general instanceof IPatternObject) {
+      final ISymbol name = ((IPatternObject) general).getSymbol();
+      if (name == null) {
+        return true;
+      }
+      IExpr place = specific instanceof IPatternObject ? ((IPatternObject) specific).getSymbol()
+          : null;
+      if (place == null) {
+        // no name which could stand in a condition
+        place = S.None;
+      }
+      final IExpr before = places.put(name, place);
+      return before == null || before.equals(place);
+    }
+    if (general.isAST() && specific.isAST() && general.size() == specific.size()) {
+      final IAST generalAST = (IAST) general;
+      final IAST specificAST = (IAST) specific;
+      for (int i = 0; i < generalAST.size(); i++) {
+        if (!alignNames(generalAST.get(i), specificAST.get(i), places)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   /** The left-hand side without its conditions, which are appended to <code>conditions</code>. */
   private static IExpr stripConditions(IExpr lhs, List<IExpr> conditions) {
     while (lhs.isCondition() || lhs.isAST(S.HoldPattern, 2)) {

@@ -10,7 +10,7 @@ or
 patt : default
 ```
 
-> is a pattern which matches `patt`, which if omitted should be replaced by `default`.
+> represents a pattern with an optional default value: it matches `patt`, and `default` is used if there is no argument for it.
 	 
 ### Examples
 
@@ -35,4 +35,4 @@ patt : default
 
 ### Github
 
-* [Implementation of Optional](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PatternMatching.java#L1234) 
+* [Implementation of Optional](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PatternMatching.java#L1771) 

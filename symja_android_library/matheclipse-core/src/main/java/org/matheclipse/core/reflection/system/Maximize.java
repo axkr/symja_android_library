@@ -21,10 +21,12 @@ import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.eval.TimeLimits;
+import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -1277,7 +1279,8 @@ public class Maximize extends AbstractFunctionEvaluator {
       engine.setQuietMode(quiet);
     }
     if (result.isPresent()) {
-      return withNumericPoint(result, engine);
+      final IExpr exactPoint = result;
+      return DataPrecision.with(ast.arg1(), engine, () -> withNumericPoint(exactPoint, engine));
     }
     IExpr numeric = engine.evaluate(F.binaryAST2(numericHead, ast.arg1(), ast.arg2()));
     if (numeric.isAST(numericHead)
@@ -1288,22 +1291,28 @@ public class Maximize extends AbstractFunctionEvaluator {
   }
 
   /**
-   * The extremum <code>{value, {x-&gt;x0, ...}}</code> of a problem with machine numbers with the
-   * exact coordinates <code>x0</code> of its point evaluated to machine numbers, too.
+   * The extremum <code>{value, {x-&gt;x0, ...}}</code> of a problem with machine numbers with an
+   * exact value and the exact coordinates <code>x0</code> of its point evaluated to machine
+   * numbers, too, or to numbers with the precision of the engine.
    */
   private static IExpr withNumericPoint(IExpr result, EvalEngine engine) {
     if (!result.isList2() || !result.second().isListOfRules()) {
       return result;
     }
-    IAST point = (IAST) result.second();
-    IASTMutable numericPoint = point.copy();
-    for (int i = 1; i < point.size(); i++) {
-      IExpr coordinate = point.get(i).second();
-      if (!coordinate.isInexactNumber() && coordinate.isNumericFunction(true)) {
-        numericPoint.set(i, F.Rule(point.get(i).first(), engine.evalN(coordinate)));
-      }
+    return F.list(numericValue(result.first(), engine), ((IAST) result.second())
+        .map(rule -> F.Rule(rule.first(), numericValue(rule.second(), engine)), 1));
+  }
+
+  /** The inexact number of an exact numeric value, or <code>value</code> itself. */
+  private static IExpr numericValue(IExpr value, EvalEngine engine) {
+    if (value.isInexactNumber() || value.isDirectedInfinity() || value.isIndeterminate()) {
+      return value;
     }
-    return F.list(result.first(), numericPoint);
+    // N(x) of one argument gives a machine number whatever the precision of the engine is
+    final IExpr number =
+        engine.isArbitraryMode() ? engine.evalN(value, engine.getNumericPrecision())
+            : engine.evalN(value);
+    return number.isNumber() ? number : value;
   }
 
   /**
@@ -2187,13 +2196,13 @@ public class Maximize extends AbstractFunctionEvaluator {
         if (hasKinkFunction(objective, x)
             && engine.evalQuiet(F.Denominator(F.Together(objective))).isFree(x)) {
           // smooth between the kinks and without poles: decided piece by piece
-          IExpr unbounded = unboundedUnivariateExtremum(objective, x, intervalData, isMax, engine);
+          IExpr unbounded = unboundedUnivariateExtremum(objective, x, intervalData, isMax, true, engine);
           if (unbounded.isPresent()) {
-            return unbounded;
+            return withLimitMessage(head, unbounded, objective, constraint, x, isMax, engine);
           }
           IExpr pieces = univariateIntervalExtremum(objective, x, intervalData, isMax, engine);
           if (pieces.isPresent()) {
-            return pieces;
+            return withLimitMessage(head, pieces, objective, constraint, x, isMax, engine);
           }
         }
         if (isPoleAwareQuotient(objective, x, engine)) {
@@ -2217,16 +2226,18 @@ public class Maximize extends AbstractFunctionEvaluator {
             }
           }
         }
-        IExpr unbounded = unboundedUnivariateExtremum(objective, x, intervalData, isMax, engine);
+        IExpr unbounded = unboundedUnivariateExtremum(objective, x, intervalData, isMax, true, engine);
         if (unbounded.isPresent()) {
-          return unbounded;
+          return withLimitMessage(head, unbounded, objective, constraint, x, isMax, engine);
         }
         IExpr interval = univariateIntervalExtremum(objective, x, intervalData, isMax, engine);
         if (interval.isPresent() || !isRationalObjective(objective, x, engine)) {
           // the Lagrange method drops periodic families of stationary points and misses limits
           // at the ends of the region; a non rational objective which cannot be decided here
           // stays unevaluated
-          return interval;
+          return interval.isPresent()
+              ? withLimitMessage(head, interval, objective, constraint, x, isMax, engine)
+              : F.NIL;
         }
       }
       // Delegate the finite (compact-region) case to the proven multivariate KKT / Lagrange
@@ -2235,6 +2246,38 @@ public class Maximize extends AbstractFunctionEvaluator {
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return Errors.printMessage(head, rex);
+    }
+  }
+
+  /**
+   * The result <code>{value, {x -> point}}</code>, with a message if the value is only a limit: the
+   * point violates the constraint or the objective has no value there.
+   */
+  private static IExpr withLimitMessage(ISymbol head, IExpr result, IExpr objective,
+      IExpr constraint, IExpr x, boolean isMax, EvalEngine engine) {
+    if ((head == S.Maximize || head == S.Minimize) && result.isList2()
+        && result.second().isList1() && result.second().first().isRuleAST()) {
+      final IExpr point = result.second().first().second();
+      if (point.isDirectedInfinity() || result.first().isDirectedInfinity()
+          || engine.evalQuiet(F.xreplace(constraint, x, point)).isFalse()
+          || !engine.evalQuiet(F.xreplace(objective, x, point)).isSpecialsFree()) {
+        printNotAttained(head, result.first(), point, isMax, engine);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The message for an extremum which is only a limit: a finite value at a finite point is a result
+   * on the boundary. An objective which is unbounded towards <code>Infinity</code> has no message.
+   */
+  private static void printNotAttained(ISymbol head, IExpr value, IExpr point, boolean isMax,
+      EvalEngine engine) {
+    final boolean isUnbounded = value.isDirectedInfinity();
+    final boolean atInfinity = point.isDirectedInfinity();
+    if (!isUnbounded || !atInfinity) {
+      Errors.printMessage(head, isUnbounded || atInfinity ? "natt" : "wksol",
+          F.List(isMax ? "maximum" : "minimum"), engine);
     }
   }
 
@@ -2356,7 +2399,25 @@ public class Maximize extends AbstractFunctionEvaluator {
     List<IExpr> stationary = new ArrayList<IExpr>();
     List<IExpr[]> families = new ArrayList<IExpr[]>();
     if (!engine.evalQuiet(F.Together(derivative)).isZero()) {
-      IExpr solution = engine.evalQuiet(F.SolveDistinct(F.Equal(derivative, F.C0), x, S.Reals));
+      if (derivative.isTimes()) {
+        // the factors without a zero: E^(1/x)/x^2
+        IASTAppendable factors = F.TimesAlloc(derivative.argSize());
+        for (IExpr factor : (IAST) derivative) {
+          if (!factor.isExp() && !(factor.isPower() && factor.exponent().isNegativeResult())) {
+            factors.append(factor);
+          }
+        }
+        derivative = factors.oneIdentity1();
+      }
+      IExpr solution = derivative.isNumber() && !derivative.isZero() ? F.CEmptyList : F.NIL;
+      if (solution.isNIL() && derivative.has(y -> y.isInexactNumber(), false)
+          && Double.isFinite(endValue(lo, engine)) && Double.isFinite(endValue(hi, engine))) {
+        // infinitely many zeros on the real line may be finitely many in the interval
+        solution = NSolve.rootsBetween(derivative, x, lo, hi, engine);
+      }
+      if (solution.isNIL()) {
+        solution = engine.evalQuiet(F.SolveDistinct(F.Equal(derivative, F.C0), x, S.Reals));
+      }
       if (!solution.isList() || !solution.isFree(S.Solve)
           || !realPointsAndFamilies((IAST) solution, stationary, families, engine)) {
         return false;
@@ -2377,6 +2438,18 @@ public class Maximize extends AbstractFunctionEvaluator {
       if (!familyCandidates(objective, x, family[0], family[1], lo, loClosed, hi, hiClosed, best,
           engine)) {
         return false;
+      }
+    }
+    // the limits at a point inside the interval where the objective has no value
+    for (IExpr pole : singularPointsInside(objective, x, lo, hi, engine)) {
+      if (!engine.evalQuiet(F.xreplace(objective, x, pole)).isRealResult()) {
+        for (String direction : new String[] {"FromAbove", "FromBelow"}) {
+          IExpr limit = oneSidedLimit(objective, x, pole, direction, engine);
+          if (!limit.isInfinity() && !limit.isNegativeInfinity()
+              && !best.consider(limit, pole, false, engine)) {
+            return false;
+          }
+        }
       }
     }
     return endCandidate(objective, x, lo, loClosed, F.CNInfinity, periodic, best, engine)
@@ -2943,7 +3016,9 @@ public class Maximize extends AbstractFunctionEvaluator {
     if (value.isRealResult() && !value.isDirectedInfinity() && !value.isIndeterminate()) {
       return best.consider(value, end, false, engine);
     }
-    IExpr limit = engine.evalQuiet(F.Limit(objective, F.Rule(x, end)));
+    // from the inside of the interval: Log(x)/x has another limit on the left of 0
+    IExpr limit = oneSidedLimit(objective, x, end,
+        infinity.isNegativeInfinity() ? "FromAbove" : "FromBelow", engine);
     if (limit.isInfinity() || limit.isNegativeInfinity()) {
       return true;
     }
@@ -2976,11 +3051,13 @@ public class Maximize extends AbstractFunctionEvaluator {
    * @param intervalData the feasible region as
    *        {@link org.matheclipse.core.expression.F#IntervalData}
    * @param isMax <code>true</code> for a maximum, <code>false</code> for a minimum
+   * @param realPoints whether the variable is real, so that finite ends of the region and poles
+   *        inside are approached too, <code>false</code> for an integer
    * @param engine the evaluation engine
    * @return the unbounded result or {@link F#NIL} if no end is objective-improving
    */
   private static IExpr unboundedUnivariateExtremum(IExpr objective, IExpr x, IAST intervalData,
-      boolean isMax, EvalEngine engine) {
+      boolean isMax, boolean realPoints, EvalEngine engine) {
     for (int i = 1; i < intervalData.size(); i++) {
       IAST sub = intervalEntry(intervalData, i);
       if (sub.isNIL()) {
@@ -3000,8 +3077,204 @@ public class Maximize extends AbstractFunctionEvaluator {
           return F.list(isMax ? F.CInfinity : F.CNInfinity, F.list(F.Rule(x, F.CNInfinity)));
         }
       }
+      if (!realPoints) {
+        // no integer comes close to a finite end or to a pole
+        continue;
+      }
+      if (!min.isNegativeInfinity() && isUnboundedEnd(objective, x, min,
+          sub.arg2() == S.LessEqual, true, isMax, engine)) {
+        return F.list(isMax ? F.CInfinity : F.CNInfinity, F.list(F.Rule(x, min)));
+      }
+      if (!max.isInfinity() && isUnboundedEnd(objective, x, max, sub.arg3() == S.LessEqual,
+          false, isMax, engine)) {
+        return F.list(isMax ? F.CInfinity : F.CNInfinity, F.list(F.Rule(x, max)));
+      }
+      for (IExpr pole : singularPointsInside(objective, x, min, max, engine)) {
+        if (isUnboundedEnd(objective, x, pole, false, true, isMax, engine)
+            || isUnboundedEnd(objective, x, pole, false, false, isMax, engine)) {
+          return F.list(isMax ? F.CInfinity : F.CNInfinity, F.list(F.Rule(x, pole)));
+        }
+      }
     }
     return F.NIL;
+  }
+
+  /**
+   * Whether the objective tends to <code>Infinity</code> for a maximum, or to
+   * <code>-Infinity</code> for a minimum, towards the finite point <code>end</code>.
+   *
+   * @param closed whether the point belongs to the region: with a real value there it is no pole
+   * @param fromAbove the side from which the point is approached
+   */
+  private static boolean isUnboundedEnd(IExpr objective, IExpr x, IExpr end, boolean closed,
+      boolean fromAbove, boolean isMax, EvalEngine engine) {
+    IExpr value = engine.evalQuiet(F.xreplace(objective, x, end));
+    if (value.isRealResult() && !value.isDirectedInfinity() && !value.isIndeterminate()) {
+      return false;
+    }
+    if (closed && value.isFree(e -> e.isDirectedInfinity() || e.isIndeterminate(), true)) {
+      return false;
+    }
+    IExpr limit = oneSidedLimit(objective, x, end, fromAbove ? "FromAbove" : "FromBelow", engine);
+    return isMax ? limit.isInfinity() : limit.isNegativeInfinity();
+  }
+
+  /**
+   * An interval of the length of one period of <code>objective</code> which starts or ends at the
+   * finite end of the infinite <code>interval</code>.
+   *
+   * @return {@link F#NIL} if the objective has no known period
+   */
+  private static @AllowNIL IAST onePeriod(IExpr objective, IExpr x, IAST interval,
+      EvalEngine engine) {
+    final IExpr lower = interval.arg1();
+    final IExpr upper = interval.arg4();
+    if (!lower.isNegativeInfinity() && !upper.isInfinity()) {
+      return F.NIL;
+    }
+    final IExpr period = engine.evalQuiet(F.binaryAST2(S.FunctionPeriod, objective, x));
+    if (!period.isNumericFunction(true) || !period.isPositiveResult()) {
+      return F.NIL;
+    }
+    if (lower.isNegativeInfinity()) {
+      final IExpr end = upper.isInfinity() ? F.C0 : upper;
+      final IExpr start = engine.evaluate(F.Subtract(end, period));
+      return F.List(start, relationAt(objective, x, start, engine),
+          upper.isInfinity() ? S.Less : interval.arg3(), end);
+    }
+    final IExpr end = engine.evaluate(F.Plus(lower, period));
+    return F.List(lower, interval.arg2(), relationAt(objective, x, end, engine), end);
+  }
+
+  /** {@link S#Less} if the objective has no value at <code>point</code>. */
+  private static IExpr relationAt(IExpr objective, IExpr x, IExpr point, EvalEngine engine) {
+    return engine.evalQuiet(F.xreplace(objective, x, point)).isSpecialsFree() ? S.LessEqual
+        : S.Less;
+  }
+
+  /**
+   * The intervals of a condition for <code>x</code>, split at the points inside where a function of
+   * the objective is singular: on every piece the objective is continuous, if its functions are.
+   * An infinite interval with infinitely many of these points is replaced by one period of a
+   * periodic objective, which has the same values.
+   *
+   * @return lists <code>{lo, Less|LessEqual, Less|LessEqual, hi}</code>, no list if the condition
+   *         isn't known as a union of intervals, or <code>null</code> if there are too many or
+   *         infinitely many pieces
+   */
+  static List<IAST> piecesBetweenSingularPoints(IExpr objective, IExpr x, IExpr condition,
+      EvalEngine engine) {
+    final List<IAST> pieces = new ArrayList<>();
+    if (!condition.isFree(
+        c -> c.isAST(S.NotElement) || (c.isAST(S.Element, 3) && c.second() != S.Reals), true)) {
+      // the integers of an interval aren't pieces of it
+      return pieces;
+    }
+    final IExpr region = IntervalDataSym.toIntervalData(condition, x, engine, true);
+    if (region == null || !region.isIntervalData()) {
+      return pieces;
+    }
+    final java.util.Set<IExpr> zeros = new java.util.LinkedHashSet<>();
+    collectSingularFunctions(objective, x, zeros);
+    final List<IExpr> points = new ArrayList<>();
+    final List<IExpr[]> families = new ArrayList<>();
+    for (IExpr zero : zeros) {
+      final IExpr solution = engine.evalQuiet(F.SolveDistinct(F.Equal(zero, F.C0), x, S.Reals));
+      if (!solution.isList() || !solution.isFree(S.Solve)
+          || !realPointsAndFamilies((IAST) solution, points, families, engine)) {
+        return new ArrayList<>();
+      }
+    }
+    for (int i = 1; i < ((IAST) region).size(); i++) {
+      IAST interval = intervalEntry((IAST) region, i);
+      if (interval.isNIL()) {
+        return new ArrayList<>();
+      }
+      List<IExpr> inside =
+          kinksInside(points, families, interval.arg1(), interval.arg4(), engine);
+      if (inside == null) {
+        interval = onePeriod(objective, x, interval, engine);
+        inside = interval.isNIL() ? null
+            : kinksInside(points, families, interval.arg1(), interval.arg4(), engine);
+        if (inside == null) {
+          return null;
+        }
+      }
+      IExpr lower = interval.arg1();
+      IExpr lowerRelation = interval.arg2();
+      for (IExpr point : inside) {
+        pieces.add(F.List(lower, lowerRelation, S.Less, point));
+        lower = point;
+        lowerRelation = S.Less;
+      }
+      pieces.add(F.List(lower, lowerRelation, interval.arg3(), interval.arg4()));
+    }
+    return pieces;
+  }
+
+  /**
+   * The points strictly between <code>lo</code> and <code>hi</code> where a part of the objective
+   * has a pole or a logarithmic singularity: <code>Pi/2</code> for <code>Tan(x)</code> on
+   * <code>0 &lt; x &lt; 2</code>. Parts whose singular points cannot be determined are left out.
+   */
+  private static List<IExpr> singularPointsInside(IExpr objective, IExpr x, IExpr lo, IExpr hi,
+      EvalEngine engine) {
+    java.util.Set<IExpr> zeros = new java.util.LinkedHashSet<>();
+    collectSingularFunctions(objective, x, zeros);
+    List<IExpr> inside = new ArrayList<>();
+    for (IExpr zero : zeros) {
+      IExpr solution = engine.evalQuiet(F.SolveDistinct(F.Equal(zero, F.C0), x, S.Reals));
+      List<IExpr> points = new ArrayList<>();
+      List<IExpr[]> families = new ArrayList<>();
+      if (!solution.isList() || !solution.isFree(S.Solve)
+          || !realPointsAndFamilies((IAST) solution, points, families, engine)) {
+        continue;
+      }
+      List<IExpr> breaks = kinksInside(points, families, lo, hi, engine);
+      if (breaks != null) {
+        inside.addAll(breaks);
+      } else if (!families.isEmpty()) {
+        // too many or infinitely many members: the ones next to the finite end
+        final List<IExpr> next = new ArrayList<>();
+        final IExpr end = lo.isNegativeInfinity() ? hi.isInfinity() ? F.C0 : hi : lo;
+        for (IExpr[] family : families) {
+          final IExpr step = engine.evaluate(F.Abs(family[1]));
+          final IExpr index =
+              engine.evaluate(F.Floor(F.Divide(F.Subtract(end, family[0]), step)));
+          for (int i = -1; i <= 1; i++) {
+            final IExpr point =
+                engine.evaluate(F.Plus(family[0], F.Times(F.Plus(index, F.ZZ(i)), step)));
+            if (isInside(point, lo, false, hi, false, engine)) {
+              next.add(point);
+            }
+          }
+        }
+        final double endValue = end.evalfNaN();
+        next.sort(java.util.Comparator
+            .comparingDouble((IExpr point) -> Math.abs(point.evalfNaN() - endValue)));
+        inside.addAll(next);
+      }
+    }
+    return inside;
+  }
+
+  /** The functions of <code>x</code> at whose zeros a part of the objective is singular. */
+  private static void collectSingularFunctions(IExpr expr, IExpr x, java.util.Set<IExpr> zeros) {
+    if (!expr.isAST() || expr.isFree(x)) {
+      return;
+    }
+    if (expr.isPower() && expr.exponent().isNegativeResult()) {
+      zeros.add(expr.base());
+    } else if (expr.isLog()) {
+      zeros.add(expr.first());
+    } else if (expr.isAST(S.Tan, 2) || expr.isAST(S.Sec, 2)) {
+      zeros.add(F.Cos(expr.first()));
+    } else if (expr.isAST(S.Cot, 2) || expr.isAST(S.Csc, 2)) {
+      zeros.add(F.Sin(expr.first()));
+    }
+    for (IExpr arg : (IAST) expr) {
+      collectSingularFunctions(arg, x, zeros);
+    }
   }
 
   /** Maximum number of integer points enumerated for an integer-domain optimization. */
@@ -3052,7 +3325,8 @@ public class Maximize extends AbstractFunctionEvaluator {
       }
 
       // an objective-improving unbounded end gives +/-Infinity (integer limit == real limit here)
-      IExpr unbounded = unboundedUnivariateExtremum(objective, x, intervalData, isMax, engine);
+      IExpr unbounded =
+          unboundedUnivariateExtremum(objective, x, intervalData, isMax, false, engine);
       if (unbounded.isPresent()) {
         return unbounded;
       }
@@ -4900,10 +5174,8 @@ public class Maximize extends AbstractFunctionEvaluator {
     if (extremum == null) {
       return F.NIL;
     }
-    boolean unboundedAtInfinity = extremum.unbounded
-        && (extremum.point.isInfinity() || extremum.point.isNegativeInfinity());
-    if (!extremum.attained && !unboundedAtInfinity) {
-      Errors.printMessage(head, "natt", F.List(isMax ? "maximum" : "minimum"), engine);
+    if (!extremum.attained) {
+      printNotAttained(head, extremum.value, extremum.point, isMax, engine);
     }
     return F.list(extremum.value, F.list(F.Rule(x, extremum.point)));
   }
@@ -4952,10 +5224,7 @@ public class Maximize extends AbstractFunctionEvaluator {
           return F.NIL;
         }
         if (inner.unbounded) {
-          boolean atInfinity = inner.point.isInfinity() || inner.point.isNegativeInfinity();
-          if (!atInfinity) {
-            Errors.printMessage(head, "natt", F.List(isMax ? "maximum" : "minimum"), engine);
-          }
+          printNotAttained(head, inner.value, inner.point, isMax, engine);
           return F.list(inner.value, F.list(F.Rule(x, inner.point)));
         }
         candidates.add(inner);
@@ -4999,7 +5268,7 @@ public class Maximize extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     if (!bestAttained) {
-      Errors.printMessage(head, "natt", F.List(isMax ? "maximum" : "minimum"), engine);
+      printNotAttained(head, bestValue, bestPoint, isMax, engine);
     }
     return F.list(bestValue, F.list(F.Rule(x, bestPoint)));
   }
@@ -5146,15 +5415,19 @@ public class Maximize extends AbstractFunctionEvaluator {
     if (poles == null) {
       return null;
     }
+    // the finite limits, which are not attained, and their points: Sin(x)/x at 0
+    List<IExpr[]> limits = new ArrayList<IExpr[]>();
     for (IExpr pole : poles) {
       double d = pole.evalf();
       if (d <= lowerValue || d >= upperValue) {
         continue;
       }
       for (String direction : new String[] {"FromBelow", "FromAbove"}) {
-        if (oneSidedLimit(g, x, pole, direction, engine).isNegativeInfinity()) {
+        IExpr value = oneSidedLimit(g, x, pole, direction, engine);
+        if (value.isNegativeInfinity()) {
           return new QuotientExtremum(worst, pole, false, true);
         }
+        limits.add(new IExpr[] {value, pole});
       }
     }
 
@@ -5227,11 +5500,13 @@ public class Maximize extends AbstractFunctionEvaluator {
       }
     }
 
-    // the smaller one of the limits at the ends, which is never attained
+    // the smallest one of the limits, which is never attained
+    limits.add(0, new IExpr[] {lowerLimit, lower});
+    limits.add(1, new IExpr[] {upperLimit, upper});
     IExpr limit = F.NIL;
     IExpr limitPoint = F.NIL;
-    for (int i = 0; i < 2; i++) {
-      IExpr value = i == 0 ? lowerLimit : upperLimit;
+    for (IExpr[] entry : limits) {
+      IExpr value = entry[0];
       if (value.isInfinity()) {
         continue;
       }
@@ -5240,7 +5515,7 @@ public class Maximize extends AbstractFunctionEvaluator {
       }
       if (limit.isNIL() || S.Less.ofQ(engine, value, limit)) {
         limit = value;
-        limitPoint = i == 0 ? lower : upper;
+        limitPoint = entry[1];
       }
     }
     if (bestValue.isPresent()) {
@@ -5717,8 +5992,130 @@ public class Maximize extends AbstractFunctionEvaluator {
    * @param engine the evaluation engine
    * @return {@link F#NIL} if the extremum is not decided
    */
-  static IExpr extremum(ISymbol head, IExpr function, IExpr x, boolean isMax,
+  static @AllowNIL IExpr extremum(ISymbol head, IExpr function, IExpr x, boolean isMax,
       EvalEngine engine) {
+    if (isTrigonometricPolynomial(function, x)) {
+      // the first attempt may fail for a stationary point which isn't found
+      final IExpr result =
+          engine.withQuietMode(() -> stationaryExtremum(head, function, x, isMax, engine));
+      return result.isPresent() || frequency(function, x) > MAX_FREQUENCY ? result
+          : TimeLimits.callOrNil(engine,
+              () -> halfAngleExtremum(head, function, x, isMax, engine),
+              MachineProfile.millis(HALF_ANGLE_MILLIS));
+    }
+    return stationaryExtremum(head, function, x, isMax, engine);
+  }
+
+  /** The largest frequency for {@link #halfAngleExtremum}, whose polynomials have twice the degree. */
+  private static final long MAX_FREQUENCY = 12L;
+
+  /** The time for {@link #halfAngleExtremum}. */
+  private static final long HALF_ANGLE_MILLIS = 10_000L;
+
+  /**
+   * An upper bound for the largest <code>n</code> in the sum of <code>Sin(n*x)</code> and
+   * <code>Cos(n*x)</code> to which a {@link #isTrigonometricPolynomial} expands.
+   */
+  private static long frequency(IExpr function, IExpr x) {
+    if (function.isFree(x)) {
+      return 0L;
+    }
+    if (function.isSin() || function.isCos()) {
+      final IExpr argument = function.first();
+      return argument.equals(x) ? 1L : bounded(Math.abs(argument.first().evalf()));
+    }
+    if (function.isPower()) {
+      return bounded(function.exponent().evalf() * frequency(function.base(), x));
+    }
+    long result = 0L;
+    for (IExpr f : (IAST) function) {
+      final long n = frequency(f, x);
+      result = function.isTimes() ? bounded((double) result + n) : Math.max(result, n);
+    }
+    return result;
+  }
+
+  private static long bounded(double n) {
+    return n <= MAX_FREQUENCY ? (long) n : MAX_FREQUENCY + 1L;
+  }
+
+  /**
+   * Whether <code>function</code> is a polynomial with rational coefficients in <code>Sin(n*x)</code>
+   * and <code>Cos(n*x)</code> with integers <code>n</code>.
+   */
+  private static boolean isTrigonometricPolynomial(IExpr function, IExpr x) {
+    if (function.isFree(x)) {
+      return function.isRational();
+    }
+    if (function.isSin() || function.isCos()) {
+      final IExpr argument = function.first();
+      return argument.equals(x) || argument.isTimes() && argument.argSize() == 2
+          && argument.first().isInteger() && argument.second().equals(x);
+    }
+    if (function.isPower()) {
+      return function.exponent().isInteger() && function.exponent().isPositive()
+          && isTrigonometricPolynomial(function.base(), x);
+    }
+    return (function.isPlus() || function.isTimes())
+        && ((IAST) function).forAll(f -> isTrigonometricPolynomial(f, x));
+  }
+
+  /**
+   * The extremum of a polynomial in <code>Sin(n*x)</code> and <code>Cos(n*x)</code> over one period
+   * <code>-Pi &lt; x &lt;= Pi</code>: a rational function of <code>t == Tan(x/2)</code>, whose limit
+   * for <code>t -> Infinity</code> is the value at <code>Pi</code>.
+   */
+  private static @AllowNIL IExpr halfAngleExtremum(ISymbol head, IExpr function, IExpr x,
+      boolean isMax, EvalEngine engine) {
+    // x itself is the variable t: the roots of a polynomial in a dummy variable are numbers
+    final IExpr denominator = F.Plus(F.C1, F.Sqr(x));
+    final IExpr expanded = engine.evalQuiet(F.TrigExpand(function));
+    final IExpr rational = engine.evalQuiet(F.Together(F.subst(expanded, e -> {
+      if (e.isSin() && e.first().equals(x)) {
+        return F.Divide(F.Times(F.C2, x), denominator);
+      }
+      if (e.isCos() && e.first().equals(x)) {
+        return F.Divide(F.Subtract(F.C1, F.Sqr(x)), denominator);
+      }
+      return F.NIL;
+    })));
+    if (rational.has(e -> (e.isSin() || e.isCos()) && !e.isFree(x), false)) {
+      return F.NIL;
+    }
+    final IExpr atPi = engine.evalQuiet(F.subst(function, x, S.Pi));
+    final IExpr optimum =
+        engine.evalQuiet(F.binaryAST2(isMax ? S.Maximize : S.Minimize, rational, x));
+    if (!optimum.isList2() || !optimum.second().isList1()
+        || !optimum.second().first().isRuleAST()) {
+      return F.NIL;
+    }
+    final IExpr point = optimum.second().first().second();
+    if (!optimum.isFree(e -> e.isInexactNumber(), false)) {
+      return F.NIL;
+    }
+    if (!point.isNumericFunction(true) || isBetter(atPi, optimum.first(), isMax, engine)) {
+      return holdsOnSamples(function, x, atPi, isMax, engine)
+          ? F.list(atPi, F.list(F.Rule(x, S.Pi)))
+          : F.NIL;
+    }
+    final IExpr reduced = TimeLimits.evaluateOrNil(F.RootReduce(optimum.first()),
+        MachineProfile.millis(MAX_REDUCED_VALUE_MILLIS));
+    final IExpr value =
+        reduced.isPresent() && reduced.isFree(S.RootReduce) ? reduced : optimum.first();
+    return holdsOnSamples(function, x, value, isMax, engine)
+        ? F.list(value, F.list(F.Rule(x, engine.evaluate(F.Times(F.C2, F.ArcTan(point))))))
+        : F.NIL;
+  }
+
+  /** The time for one <code>Root</code> object as the value of {@link #halfAngleExtremum}. */
+  private static final long MAX_REDUCED_VALUE_MILLIS = 2000L;
+
+  /**
+   * The global extremum of a univariate function from its shape, its limits and its stationary
+   * points, see {@link #extremum}.
+   */
+  private static @AllowNIL IExpr stationaryExtremum(ISymbol head, IExpr function, IExpr x,
+      boolean isMax, EvalEngine engine) {
     try {
       if (function.isFree(x) && (function.isRealResult() || !function.isNumericFunction(true))) {
         // a constant: attained everywhere
@@ -5732,7 +6129,7 @@ public class Maximize extends AbstractFunctionEvaluator {
           && engine.evalQuiet(F.Denominator(F.Together(function))).isFree(x)) {
         // smooth between the kinks and without poles: decided piece by piece
         final IAST realLine = F.CRealsIntervalData;
-        piecewise = unboundedUnivariateExtremum(function, x, realLine, isMax, engine);
+        piecewise = unboundedUnivariateExtremum(function, x, realLine, isMax, true, engine);
         if (piecewise.isNIL()) {
           piecewise = univariateIntervalExtremum(function, x, realLine, isMax, engine);
         }
@@ -5808,6 +6205,13 @@ public class Maximize extends AbstractFunctionEvaluator {
             // the second derivative test, which may use the assumptions
             if (isMax ? value.isNegativeResult() : value.isPositiveResult()) {
               IExpr functionValue = engine.evaluate(F.xreplace(function, x, candidate));
+              if (functionValue.has(y -> y.isTrigFunction(), false)) {
+                // Sin(1+5*(-1/5+Pi/10)) is Sin(Pi/2)
+                final IExpr expanded = engine.evaluate(F.ExpandAll(functionValue));
+                if (expanded.leafCount() < functionValue.leafCount()) {
+                  functionValue = expanded;
+                }
+              }
               if (isMax ? functionValue.greater(bestValue).isTrue()
                   : S.Less.ofQ(functionValue, bestValue)) {
                 bestValue = functionValue;

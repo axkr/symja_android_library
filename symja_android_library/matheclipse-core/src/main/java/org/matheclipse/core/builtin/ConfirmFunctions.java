@@ -10,6 +10,7 @@ import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFastFunctionEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -294,7 +295,7 @@ public final class ConfirmFunctions {
 
     @Override
     public int status() {
-      return org.matheclipse.core.expression.ImplementationStatus.PARTIAL_SUPPORT;
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 
@@ -361,7 +362,7 @@ public final class ConfirmFunctions {
 
     @Override
     public int status() {
-      return org.matheclipse.core.expression.ImplementationStatus.PARTIAL_SUPPORT;
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 
@@ -400,7 +401,7 @@ public final class ConfirmFunctions {
 
     @Override
     public int status() {
-      return org.matheclipse.core.expression.ImplementationStatus.PARTIAL_SUPPORT;
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 
@@ -427,7 +428,7 @@ public final class ConfirmFunctions {
 
     @Override
     public int status() {
-      return org.matheclipse.core.expression.ImplementationStatus.PARTIAL_SUPPORT;
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 
@@ -709,8 +710,10 @@ public final class ConfirmFunctions {
 
   /**
    * The <code>"MessageTemplate"</code> of the association with its <code>"MessageParameters"</code>
-   * filled in: <code>``</code> takes the next parameter, <code>`n`</code> the n-th one. A template
-   * given as <code>symbol::tag</code> is the text of that message, or of <code>General::tag</code>.
+   * filled in: <code>``</code> takes the next parameter, <code>`n`</code> the n-th one and
+   * <code>`name`</code> the one with this key, if the parameters are an association. A parameter
+   * which doesn't exist leaves no text. A template given as <code>symbol::tag</code> is the text of
+   * that message, or of <code>General::tag</code>.
    */
   private static String message(IAssociation assoc) {
     IExpr template = assoc.getValue(F.stringx("MessageTemplate"), () -> F.NIL);
@@ -729,7 +732,6 @@ public final class ConfirmFunctions {
       return template.isPresent() ? template.toString() : "";
     }
     IExpr parameters = assoc.getValue(F.stringx("MessageParameters"), () -> F.NIL);
-    IAST list = parameters.isList() ? (IAST) parameters : F.CEmptyList;
     String text = template.toString();
     StringBuilder buf = new StringBuilder();
     int next = 1;
@@ -750,8 +752,8 @@ public final class ConfirmFunctions {
           } else {
             next++;
           }
-          if (index >= 1 && index < list.size()) {
-            IExpr p = list.get(index);
+          IExpr p = parameter(parameters, index, inner);
+          if (p.isPresent()) {
             buf.append(p.isAST(S.HoldForm, 2) ? p.first().toString() : p.toString());
           }
           i = end + 1;
@@ -762,6 +764,25 @@ public final class ConfirmFunctions {
       i++;
     }
     return buf.toString();
+  }
+
+  /**
+   * The message parameter of a slot.
+   *
+   * @param parameters a list, or an association with the names or numbers of the slots as keys
+   * @param index the number of the slot, or <code>-1</code> if it has a name
+   * @param name the text of the slot
+   * @return {@link F#NIL} if there is no such parameter
+   */
+  private static @AllowNIL IExpr parameter(IExpr parameters, int index, String name) {
+    if (parameters.isAssociation()) {
+      return ((IAssociation) parameters).getValue(index >= 1 ? F.ZZ(index) : F.stringx(name),
+          () -> F.NIL);
+    }
+    if (parameters.isList() && index >= 1 && index < ((IAST) parameters).size()) {
+      return ((IAST) parameters).get(index);
+    }
+    return F.NIL;
   }
 
   public static void initialize() {

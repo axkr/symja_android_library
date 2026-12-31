@@ -66,11 +66,14 @@ public class NumericRangeEdgesTest extends ExprEvaluatorTestCase {
   public void testLogarithmOfNegativeMultipleInIntegrand() {
     // Log(-2*x) is no Log(2)+I*Pi+Log(x) for x<0
     check("Integrate(Log(-2*x)*Log(5*x)/x,x)", //
-        "-Log(-2*x)^3/6+1/2*Log(-2*x)^2*Log(5*x)");
+        "-1/2*Log(-2*x)*Log(x)^2+Log(x)^3/3+Log(-2*x)*Log(x)*Log(5*x)"
+            + "-1/2*Log(x)^2*Log(5*x)");
     check("Integrate((Log(-x)+Log(3*x))/x,x)", //
-        "Log(-x)^2/2+Log(3*x)^2/2");
-    // Log(x^3) is 3*Log(x) in the right half plane, where the antiderivative is checked
+        "(Log(-x)+Log(3*x))^2/4");
+    // Log(x^3) is 3*Log(x) for x>0, but not for all negative or complex x
     check("Integrate(1/(Log(x)+Log(x^3)),x)", //
+        "(x^(3/4)*ExpIntegralEi(1/4*(Log(x)+Log(x^3))))/(4*(x^3)^(1/4))");
+    check("Integrate(1/(Log(x)+Log(x^3)),x,Assumptions->x>0)", //
         "LogIntegral(x)/4");
   }
 

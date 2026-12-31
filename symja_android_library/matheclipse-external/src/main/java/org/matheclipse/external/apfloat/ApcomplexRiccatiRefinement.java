@@ -68,9 +68,11 @@ public final class ApcomplexRiccatiRefinement {
     for (int step = 0; step < maxSteps; step++) {
       checkpoint.run();
       Apcomplex[][] g = add(r, multiply(multiply(bh, x), b));
-      Apcomplex[][] rightGain = solve(g, add(multiply(multiply(bh, x), a), conjugateTranspose(s)));
+      Apcomplex[][] rightGain = ApfloatMatrixMath.solve(g,
+          add(multiply(multiply(bh, x), a), conjugateTranspose(s)), h);
       Apcomplex[][] axbs = add(multiply(multiply(ah, x), b), s);
-      Apcomplex[][] leftGainH = solve(conjugateTranspose(g), conjugateTranspose(axbs));
+      Apcomplex[][] leftGainH =
+          ApfloatMatrixMath.solve(conjugateTranspose(g), conjugateTranspose(axbs), h);
       if (rightGain == null || leftGainH == null) {
         return null;
       }
@@ -94,7 +96,7 @@ public final class ApcomplexRiccatiRefinement {
           }
         }
       }
-      Apcomplex[][] correction = solve(system, rhs);
+      Apcomplex[][] correction = ApfloatMatrixMath.solve(system, rhs, h);
       if (correction == null) {
         return null;
       }
@@ -187,64 +189,5 @@ public final class ApcomplexRiccatiRefinement {
       }
     }
     return result;
-  }
-
-  /**
-   * The solution <code>Y</code> of <code>M Y == C</code> by the LU decomposition with partial
-   * pivoting.
-   *
-   * @return <code>null</code> if <code>m</code> is singular
-   */
-  private Apcomplex[][] solve(Apcomplex[][] m, Apcomplex[][] c) {
-    final int size = m.length;
-    final int columns = c[0].length;
-    Apcomplex[][] lu = new Apcomplex[size][];
-    Apcomplex[][] y = new Apcomplex[size][];
-    for (int i = 0; i < size; i++) {
-      lu[i] = m[i].clone();
-      y[i] = c[i].clone();
-    }
-    for (int k = 0; k < size; k++) {
-      int pivot = k;
-      Apfloat largest = h.abs(lu[k][k]);
-      for (int i = k + 1; i < size; i++) {
-        Apfloat value = h.abs(lu[i][k]);
-        if (value.compareTo(largest) > 0) {
-          largest = value;
-          pivot = i;
-        }
-      }
-      if (largest.signum() == 0) {
-        return null;
-      }
-      Apcomplex[] swap = lu[k];
-      lu[k] = lu[pivot];
-      lu[pivot] = swap;
-      swap = y[k];
-      y[k] = y[pivot];
-      y[pivot] = swap;
-      for (int i = k + 1; i < size; i++) {
-        if (lu[i][k].equals(Apcomplex.ZERO)) {
-          continue;
-        }
-        Apcomplex factor = h.divide(lu[i][k], lu[k][k]);
-        for (int j = k + 1; j < size; j++) {
-          lu[i][j] = h.subtract(lu[i][j], h.multiply(factor, lu[k][j]));
-        }
-        for (int j = 0; j < columns; j++) {
-          y[i][j] = h.subtract(y[i][j], h.multiply(factor, y[k][j]));
-        }
-      }
-    }
-    for (int k = size - 1; k >= 0; k--) {
-      for (int j = 0; j < columns; j++) {
-        Apcomplex sum = y[k][j];
-        for (int i = k + 1; i < size; i++) {
-          sum = h.subtract(sum, h.multiply(lu[k][i], y[i][j]));
-        }
-        y[k][j] = h.divide(sum, lu[k][k]);
-      }
-    }
-    return y;
   }
 }

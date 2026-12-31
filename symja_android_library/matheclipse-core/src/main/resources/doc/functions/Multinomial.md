@@ -26,10 +26,12 @@ See
 10
 ```
 
+The number of ways to divide `3*n` objects into three named groups of the same size: [OEIS - A006480](https://oeis.org/A006480)
 
-
-
-
+```
+>> Table(Multinomial(n, n, n), {n, 0, 9})
+{1,6,90,1680,34650,756756,17153136,399072960,9465511770,227873431500}
+```
 
 ### Implementation status
 
@@ -37,4 +39,4 @@ See
 
 ### Github
 
-* [Implementation of Multinomial](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L4255) 
+* [Implementation of Multinomial](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L6053) 

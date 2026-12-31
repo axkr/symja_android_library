@@ -256,9 +256,9 @@ public class DefiniteIntegralFormulasTest extends ExprEvaluatorTestCase {
   @Tag(TestTags.SLOW)
   public void testConditionOfSymbolicPower() {
     check("Integrate(x^m*Cos(2*x), {x,0,1})[[2]]", //
-        "m>-1");
+        "Re(m)>-1");
     check("Integrate(x^(m-2)*Exp(x), {x,0,1})[[2]]", //
-        "m>1");
+        "Re(m)>1");
   }
 
   @Test

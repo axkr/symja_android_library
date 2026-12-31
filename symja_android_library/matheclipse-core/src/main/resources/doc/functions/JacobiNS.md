@@ -55,4 +55,4 @@ The special values for `m == 0`, `m == 1` and `u == 0`:
 
 ### Github
 
-* [Implementation of JacobiNS](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/EllipticIntegrals.java)
+* [Implementation of JacobiNS](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/EllipticIntegrals.java#L2462)

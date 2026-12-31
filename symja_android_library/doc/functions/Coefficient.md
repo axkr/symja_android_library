@@ -64,7 +64,14 @@ The line below can be used to get pieces of the result above.  Specifically `coe
 * `Part(coeff,6,2,2)` is `(-84*c^5)` the coefficient of `(x^(6 - 1) * y^(2 - 1) * z^(2 - 1)) = (x^5 * y * z)` in poly. 
 * `Part(coeff,6,3,1)` is `(84*c^5)` the coeficient of `(x^(6 - 1) * y^(3 - 1) * z^(1 - 1)) = (x^5 * y^2)` in poly.
 
-All other coefficients under `coeff[[6]]` are zero which agrees with the result of `Coefficient(poly, x^5)`. 
+All other coefficients under `coeff[[6]]` are zero which agrees with the result of `Coefficient(poly, x^5)`.
+
+The middle coefficients of the powers of `1 + x + x^2`: [OEIS - A002426](https://oeis.org/A002426)
+
+```
+>> Table(Coefficient((1 + x + x^2)^n, x, n), {n, 0, 12})
+{1,1,3,7,19,51,141,393,1107,3139,8953,25653,73789}
+```
 
 ### Related terms
 
@@ -81,4 +88,4 @@ All other coefficients under `coeff[[6]]` are zero which agrees with the result 
 
 ### Github
 
-* [Implementation of Coefficient](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PolynomialFunctions.java#L134) 
+* [Implementation of Coefficient](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PolynomialFunctions.java#L569) 

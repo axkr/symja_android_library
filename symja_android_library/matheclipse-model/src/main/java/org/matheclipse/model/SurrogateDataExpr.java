@@ -178,7 +178,7 @@ public final class SurrogateDataExpr extends ASTFunctionDataExpr {
     IAST samples = part(TIMES)
         .select(t -> t.evalf() >= range.arg1().evalf() && t.evalf() <= range.arg2().evalf());
     return new SimulationDataExpr((IStringX) toData().get(NAME), range, functions, parameters,
-        F.CEmptyList, outputs, F.CEmptyList, samples, F.CEmptyList);
+        F.CEmptyList, outputs, F.CEmptyList, samples, F.CEmptyList, F.CEmptyList);
   }
 
   private void set(Map<IExpr, IExpr> given, String kind, double[] values, EvalEngine engine) {

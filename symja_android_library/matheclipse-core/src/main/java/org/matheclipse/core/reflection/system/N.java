@@ -11,6 +11,7 @@ import org.apfloat.Apcomplex;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.builtin.NumberSequenceFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.SignificanceArithmetic;
 import org.matheclipse.core.eval.PrecisionLoss;
@@ -141,15 +142,18 @@ public final class N extends AbstractCoreFunctionEvaluator {
 
   /** Test if <code>x</code> is a head of a sum, product or integral. */
   private static boolean isNumericalSumHead(IExpr x) {
-    return x == S.Sum || x == S.Product || x == S.Integrate;
+    return x == S.Sum || x == S.Product || x == S.Integrate || x == S.ContinuedFractionK;
   }
 
   /**
    * Test if <code>x</code> is <code>Sum(f, {k, a, b}, ...)</code> or <code>Product(...)</code> with
-   * numeric limits, or <code>Integrate(...)</code> with numeric limits and an integrand which is a
+   * numeric limits, an infinite <code>ContinuedFractionK</code>, or <code>Integrate(...)</code> with numeric limits and an integrand which is a
    * numeric function of the integration variables.
    */
   static boolean isDefiniteSum(IExpr x) {
+    if (NumberSequenceFunctions.isInfiniteContinuedFraction(x)) {
+      return true;
+    }
     if (!(x.isAST(S.Sum) || x.isAST(S.Product) || x.isAST(S.Integrate)) || x.argSize() < 2) {
       return false;
     }
@@ -226,6 +230,11 @@ public final class N extends AbstractCoreFunctionEvaluator {
         return F.NIL;
       }
       IAST sum = (IAST) x;
+      if (sum.isAST(S.ContinuedFractionK)) {
+        final double digits = Math.min(lowestPrecision(sum), precision.evalf());
+        return NumberSequenceFunctions.numericContinuedFraction(sum,
+            machine ? ParserConfig.MACHINE_PRECISION : (long) digits, engine);
+      }
       IASTAppendable numerical = F.ast(sum.isAST(S.Sum) ? S.NSum
           : sum.isAST(S.Product) ? S.NProduct : S.NIntegrate, sum.size() + 1);
       numerical.appendArgs(sum);

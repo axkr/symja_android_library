@@ -1708,6 +1708,19 @@ public class ClusteringFunctions {
       S.ClassifierFunction
           .setEvaluator(new org.matheclipse.core.reflection.system.ClassifierFunction());
       S.ClusterClassify.setEvaluator(new ClusterClassify());
+      S.DimensionReduce.setEvaluator(
+          new org.matheclipse.core.reflection.system.DimensionReduction(S.DimensionReduce));
+      S.DimensionReducerFunction.setEvaluator(
+          new org.matheclipse.core.reflection.system.DimensionReduction.DimensionReducerFunction());
+      S.DimensionReduction.setEvaluator(
+          new org.matheclipse.core.reflection.system.DimensionReduction(S.DimensionReduction));
+      S.LearnDistribution
+          .setEvaluator(new org.matheclipse.core.reflection.system.LearnDistribution());
+      S.LearnedDistribution
+          .setEvaluator(new org.matheclipse.core.reflection.system.LearnedDistribution());
+      S.Predict.setEvaluator(new org.matheclipse.core.reflection.system.Predict());
+      S.PredictorFunction
+          .setEvaluator(new org.matheclipse.core.reflection.system.PredictorFunction());
       S.ClusteringComponents.setEvaluator(new ClusteringComponents());
       S.ClusteringTree.setEvaluator(new ClusteringTree());
       S.ClassifierMeasurements

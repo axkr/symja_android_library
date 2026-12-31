@@ -12,6 +12,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
+import org.matheclipse.model.ModelicaParser.Redeclaration;
 import org.matheclipse.model.SystemModel.Algorithm;
 import org.matheclipse.model.SystemModel.Block;
 import org.matheclipse.model.SystemModel.BlockKind;
@@ -25,6 +26,7 @@ import org.matheclipse.model.SystemModel.Part;
 import org.matheclipse.model.SystemModel.Statement;
 import org.matheclipse.model.SystemModel.StatementBranch;
 import org.matheclipse.model.SystemModel.StatementKind;
+import org.matheclipse.model.SystemModel.Variation;
 
 /**
  * Gives a model another full name, or makes a copy with another name.
@@ -74,6 +76,26 @@ final class ModelMove {
     return oldNames.contains(fullName) ? newName + fullName.substring(oldName.length()) : fullName;
   }
 
+  /** The new name of a class in one of the models whose names change, or in another one. */
+  private String pathOf(String path) {
+    for (String outer = path; !outer.isEmpty(); outer = SystemModel.enclosing(outer)) {
+      if (oldNames.contains(outer)) {
+        return nameOf(outer) + path.substring(outer.length());
+      }
+    }
+    return path;
+  }
+
+  /**
+   * The new full name for a class in the source code. An inherited class keeps its name in the class
+   * which inherits it, because this one may change the values of constants or replace classes.
+   */
+  private String nameOf(SystemModelRegistry.Found type) {
+    String path = pathOf(type.path());
+    // the class which was inherited may be the one which is moved away
+    return byFullName(path) != null ? path : nameOf(type.model().name());
+  }
+
   /**
    * The changed models.
    *
@@ -121,11 +143,14 @@ final class ModelMove {
 
   private void changeNames(SystemModel.Parts parts, SystemModel model, String name) {
     UnaryOperator<String> type = text -> {
-      SystemModel target =
-          SystemModel.isVariableType(text) || TableSignal.isTable(text) ? null
-              : registry.find(text, model);
+      SystemModelRegistry.Found target =
+          registry.isPredefined(text, model) || TableSignal.isTable(text) ? null
+              : registry.found(text, model);
       return target == null ? text
-          : shortest(nameOf(target.name()), name, text, shorter -> typeOf(shorter, name));
+          : shortest(nameOf(target), name, text, shorter -> {
+            Place place = typeOf(shorter, name);
+            return place == null ? null : place.name();
+          });
     };
     Set<String> elements = new HashSet<>();
     for (SystemModel base : registry.withBases(model)) {
@@ -137,9 +162,16 @@ final class ModelMove {
       SystemModelRegistry.Constant target =
           isElement.test(text) ? null : registry.constant(text, model);
       if (target == null) {
-        return text;
+        // an enumeration is the size of an array or the range of a loop
+        SystemModel enumeration =
+            isElement.test(text) || iterators.contains(text) ? null : registry.find(text, model);
+        return enumeration == null || registry.literals(enumeration) == null ? text
+            : type.apply(text);
       }
-      String fullName = nameOf(SystemModel.enclosing(target.name())) + "." + simpleName(text);
+      SystemModel owner = registry.get(SystemModel.enclosing(target.name()));
+      String fullName = (owner == null ? nameOf(SystemModel.enclosing(target.name()))
+          : nameOf(new SystemModelRegistry.Found(SystemModel.enclosing(target.path()), owner)))
+          + "." + simpleName(target.name());
       return shortest(fullName, name, text,
           shorter -> isElement.test(shorter) || iterators.contains(shorter.split("\\.", 2)[0]) ? null
               : constantOf(shorter, name));
@@ -158,18 +190,17 @@ final class ModelMove {
       list.replaceAll(d -> new Declaration(d.isProtected(), d.isFinal(), d.scoping(), d.prefix(),
           type.apply(d.type()), d.size() == null ? d.name()
               : d.baseName() + "[" + expression.apply(d.size()) + "]",
-          map(d.modifiers(), expression), expression.apply(d.value()),
-          expression.apply(d.condition())));
+          map(d.modifiers(), type, expression), expression.apply(d.value()),
+          expression.apply(d.condition()), map(d.variation(), type, expression)));
     }
-    parts.extendsModels
-        .replaceAll(e -> new Extension(type.apply(e.model()), map(e.modifiers(), expression)));
+    parts.extendsModels.replaceAll(e -> new Extension(e.prefix(),
+        e.isInherited() ? e.model() : type.apply(e.model()),
+        expression.apply(e.size()), map(e.modifiers(), type, expression)));
+    parts.imports.replaceAll(this::imported);
+    parts.variation = map(parts.variation, type, expression);
     parts.equations.replaceAll(e -> map(e, expression));
     parts.initialEquations.replaceAll(e -> map(e, expression));
-    parts.events.replaceAll(event -> new Event(event.branches().stream()
-        .map(b -> new Branch(expression.apply(b.condition()),
-            b.assignments().stream().map(e -> map(e, expression)).toList(),
-            b.reinits().stream().map(e -> map(e, expression)).toList(), b.terminate()))
-        .toList()));
+    parts.events.replaceAll(event -> map(event, Set.of(), inLoops));
     parts.connections.replaceAll(c -> map(c, expression));
     parts.blocks.replaceAll(b -> map(b, Set.of(), inLoops));
     parts.algorithms.replaceAll(a -> new Algorithm(a.isInitial(), map(a.statements(), Set.of(), inLoops)));
@@ -200,6 +231,18 @@ final class ModelMove {
     return new Connection(expression.apply(connection.from()), expression.apply(connection.to()));
   }
 
+  /** @param names the variables of the loops around the event */
+  private static Event map(Event event, Set<String> names,
+      Function<Set<String>, UnaryOperator<String>> inLoops) {
+    UnaryOperator<String> expression = inLoops.apply(names);
+    return new Event(event.branches().stream()
+        .map(b -> new Branch(expression.apply(b.condition()),
+            b.assignments().stream().map(e -> map(e, expression)).toList(),
+            b.reinits().stream().map(e -> map(e, expression)).toList(), expression.apply(b.terminate()),
+            b.blocks().stream().map(block -> map(block, names, inLoops)).toList()))
+        .toList());
+  }
+
   /** @param names the variables of the loops around the block */
   private static Block map(Block block, Set<String> names,
       Function<Set<String>, UnaryOperator<String>> inLoops) {
@@ -210,7 +253,8 @@ final class ModelMove {
       UnaryOperator<String> expression = inLoops.apply(inside);
       return new Part(header, part.equations().stream().map(e -> map(e, expression)).toList(),
           part.connections().stream().map(c -> map(c, expression)).toList(),
-          part.blocks().stream().map(b -> map(b, inside, inLoops)).toList());
+          part.blocks().stream().map(b -> map(b, inside, inLoops)).toList(),
+          part.events().stream().map(e -> map(e, inside, inLoops)).toList());
     }).toList());
   }
 
@@ -231,10 +275,45 @@ final class ModelMove {
   }
 
   private static Map<String, String> map(Map<String, String> modifiers,
-      UnaryOperator<String> expression) {
+      UnaryOperator<String> type, UnaryOperator<String> expression) {
     Map<String, String> result = new LinkedHashMap<>();
-    modifiers.forEach((key, value) -> result.put(key, expression.apply(value)));
+    modifiers.forEach((key, value) -> {
+      if (key.contains(SystemModel.REDECLARE)) {
+        Redeclaration element = ModelicaParser.parseRedeclaration(value);
+        Declaration d = element.declaration();
+        value = new Redeclaration(element.kind(),
+            new Declaration(false, false, "", d.prefix(), type.apply(d.type()),
+                d.size() == null ? d.name()
+                    : d.baseName() + "[" + expression.apply(d.size()) + "]",
+                map(d.modifiers(), type, expression), expression.apply(d.value()), null,
+                map(d.variation(), type, expression))).toModelica();
+        result.put(key, value);
+      } else {
+        result.put(key, expression.apply(value));
+      }
+    });
     return result;
+  }
+
+  /** The import <code>"a = P.a"</code> or <code>"P.*"</code> with the new name of the package. */
+  private String imported(String declaration) {
+    if (declaration.endsWith(".*")) {
+      return pathOf(declaration.substring(0, declaration.length() - 2)) + ".*";
+    }
+    String[] names = declaration.split(" = ");
+    return names[0] + " = " + pathOf(names[1]);
+  }
+
+  private static Variation map(Variation variation, UnaryOperator<String> type,
+      UnaryOperator<String> expression) {
+    if (variation.constraint() == null) {
+      return variation;
+    }
+    Extension constraint = ModelicaParser.parseConstraint(variation.constraint());
+    Map<String, String> modifiers = map(constraint.modifiers(), type, expression);
+    return new Variation(variation.isRedeclared(), variation.isReplaceable(),
+        type.apply(constraint.model())
+            + (modifiers.isEmpty() ? "" : SystemModel.argumentList(modifiers)));
   }
 
   private static Equation map(Equation equation, UnaryOperator<String> expression) {
@@ -265,22 +344,70 @@ final class ModelMove {
     return target;
   }
 
-  /** The full name of the class which a name will mean, or <code>null</code>. */
-  private String typeOf(String text, String scope) {
+  /**
+   * A class with its new full name, or the one in a class which inherits it.
+   *
+   * @param model the class as it is loaded now
+   */
+  private record Place(String name, SystemModel model) {
+  }
+
+  /** The class which a name will mean, or <code>null</code>. */
+  private Place typeOf(String text, String scope) {
     for (String outer = scope; !outer.isEmpty(); outer = SystemModel.enclosing(outer)) {
-      String fullName = outer + "." + text;
-      if (find(fullName) != null) {
-        return fullName;
+      Place place = place(outer, text);
+      if (place != null) {
+        return place;
       }
     }
-    return find(text) == null ? null : text;
+    return byFullName(text);
+  }
+
+  /** The class which will have a full name, also an inherited one, or <code>null</code>. */
+  private Place byFullName(String fullName) {
+    for (String outer = fullName; !outer.isEmpty(); outer = SystemModel.enclosing(outer)) {
+      SystemModel model = find(outer);
+      if (model != null) {
+        Place place = new Place(outer, model);
+        return outer.equals(fullName) ? place
+            : member(place, fullName.substring(outer.length() + 1));
+      }
+    }
+    return null;
+  }
+
+  /** The class which a name will mean in the class <code>outer</code>, or <code>null</code>. */
+  private Place place(String outer, String text) {
+    SystemModel model = find(outer + "." + text);
+    if (model != null) {
+      return new Place(outer + "." + text, model);
+    }
+    SystemModel around = find(outer);
+    return around == null ? null : member(new Place(outer, around), text);
+  }
+
+  private Place member(Place outer, String text) {
+    // the models outside of a copy still extend the original ones
+    boolean isRenamed = !isCopy || (outer.name() + ".").startsWith(newName + ".");
+    int dot = text.indexOf('.');
+    String first = dot < 0 ? text : text.substring(0, dot);
+    for (SystemModel base : registry.withBases(outer.model())) {
+      SystemModel model =
+          find((isRenamed ? nameOf(base.name()) : base.name()) + "." + first);
+      if (model != null) {
+        Place member = new Place(outer.name() + "." + first, model);
+        return dot < 0 ? member : member(member, text.substring(dot + 1));
+      }
+    }
+    return null;
   }
 
   /** The full name of the constant which a name will mean, or <code>null</code>. */
   private String constantOf(String text, String scope) {
     if (text.indexOf('.') >= 0) {
-      String type = typeOf(SystemModel.enclosing(text), scope);
-      return type != null && hasConstant(type, simpleName(text)) ? type + "." + simpleName(text)
+      Place type = typeOf(SystemModel.enclosing(text), scope);
+      return type != null && registry.constantOf(type.model(), simpleName(text)) != null
+          ? type.name() + "." + simpleName(text)
           : null;
     }
     for (String outer = scope; !outer.isEmpty(); outer = SystemModel.enclosing(outer)) {

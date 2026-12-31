@@ -4,7 +4,7 @@
 QuartileDeviation(list)
 ```
 
-> returns the quartile deviation or semi-interquartile range of `list`, which is half the interquartile range `(Q3 - Q1)/2`.
+> returns half the interquartile range of a list, `(Q3 - Q1)/2` with the first quartile `Q1` and the third quartile `Q3`.
 
 ```
 QuartileDeviation(list, {{a,b},{c,d}})

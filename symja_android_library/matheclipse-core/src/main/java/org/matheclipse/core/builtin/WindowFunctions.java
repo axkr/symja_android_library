@@ -71,6 +71,11 @@ public class WindowFunctions {
           (x, a) -> F.Exp(F.Times(F.CN2, a, F.Abs(x))), F.C3)
               .expansion((x, a) -> pieces(F.Exp(F.Times(F.C2, a, x)), x,
                   F.Exp(F.Times(F.CN2, a, x)), false)));
+      // (1 + Cos(2*Pi*x))/2 * E^(-2*a*Abs(x))
+      S.HannPoissonWindow.setEvaluator(new ParametricWindow(
+          (x, a) -> hannPoisson(x, F.Times(F.CN2, a, F.Abs(x))), F.C1)
+              .expansion((x, a) -> pieces(hannPoisson(x, F.Times(F.C2, a, x)), x,
+                  hannPoisson(x, F.Times(F.CN2, a, x)), false)));
       S.FlatTopWindow.setEvaluator(FLAT_TOP);
       // E^(-x^2/(2*a^2)) with the standard deviation a
       S.GaussianWindow.setEvaluator(new ParametricWindow(
@@ -317,6 +322,11 @@ public class WindowFunctions {
   private static IExpr bartlettHann(IExpr x, IExpr sign) {
     return F.Plus(F.QQ(31L, 50L), F.Times(F.QQ(-12L, 25L), sign, x),
         F.Times(F.QQ(19L, 50L), F.Cos(F.Times(F.C2, S.Pi, x))));
+  }
+
+  /** The Hann window times <code>E^exponent</code>. */
+  private static IExpr hannPoisson(IExpr x, IExpr exponent) {
+    return F.Times(F.C1D2, F.Exp(exponent), F.Plus(F.C1, F.Cos(F.Times(F.C2, S.Pi, x))));
   }
 
   /** The Bohman window on the side of <code>x</code> with the sign <code>sign</code>. */

@@ -11,13 +11,13 @@ StringRiffle({s1, s2, s3, ...})
 StringRiffle(list, "sep")
 ```
 
-> inserts the separator `sep` between all elements in list.
+> joins a list of strings with the separator `sep`.
 
 ```
 StringRiffle(list, {"left", "sep", "right"})
 ```
 
-> use `left` and `right` as delimiters after concatenation.
+> also puts `left` in front of the result and `right` behind it.
 
 ### Examples
 
@@ -46,4 +46,4 @@ a, b, c, d, e
 
 ### Github
 
-* [Implementation of StringRiffle](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StringFunctions.java#L2265) 
+* [Implementation of StringRiffle](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StringFunctions.java#L4009) 

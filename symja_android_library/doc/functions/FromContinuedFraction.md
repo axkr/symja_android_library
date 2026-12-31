@@ -4,7 +4,7 @@
 FromContinuedFraction({n1, n2, ...})
 ```
 
-> reconstructs a number from the list of its continued fraction terms `{n1, n2, ...}`.
+> converts a continued fraction to a number. The list holds the terms of `n1 + 1/(n2 + 1/(n3 + ...))`.
   
 See
 * [Wikipedia - Continued fraction](https://en.wikipedia.org/wiki/Continued_fraction)
@@ -23,7 +23,13 @@ See
  
 >> FromContinuedFraction(Range(5))
 225/157
-        
+```
+
+A term may be zero:
+
+```
+>> FromContinuedFraction({0, 0, 2})
+2
 ```
  
 ### Related terms 
@@ -40,4 +46,4 @@ See
 
 ### Github
 
-* [Implementation of FromContinuedFraction](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L3151) 
+* [Implementation of FromContinuedFraction](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L4548) 

@@ -42,7 +42,7 @@ Root(-8-2*#1-#1^2+#1^3&,1,0)/2+Root(-8-2*#1-#1^2+#1^3&,1,0)^2/2
 
 ### Related terms
 
-[NumberFieldDiscriminant](NumberFieldDiscriminant.md), [AlgebraicIntegerQ](AlgebraicIntegerQ.md)
+[NumberFieldDiscriminant](NumberFieldDiscriminant.md), `AlgebraicIntegerQ`
 
 ### Implementation status
 
@@ -50,4 +50,4 @@ Root(-8-2*#1-#1^2+#1^3&,1,0)/2+Root(-8-2*#1-#1^2+#1^3&,1,0)^2/2
 
 ### Github
 
-* [Implementation of NumberFieldIntegralBasis](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java)
+* [Implementation of NumberFieldIntegralBasis](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java#L427)

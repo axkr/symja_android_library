@@ -19,7 +19,7 @@ ProductLog(x_*Log(x_)) := Log(x)
 ProductLog(a_*Log(x_)) := -Log(x) 
   /; 0<x && x<=E && a<0 && (-x*a==1),
 ProductLog(x_*E^x_) := x 
-  /; x>=-1,
+  /; Im(x)==0 && x>=-1,
 ProductLog(-1, x_*E^x_) := x 
-  /; x<=-1  
+  /; Im(x)==0 && x<=-1  
 }

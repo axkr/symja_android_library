@@ -53,6 +53,7 @@ import edu.jas.poly.Monomial;
 import edu.jas.ps.PolynomialTaylorFunction;
 import edu.jas.ps.TaylorFunction;
 import edu.jas.ps.UnivPowerSeriesRing;
+import edu.jas.structure.NotInvertibleException;
 import edu.jas.ufd.PolyUfdUtil;
 import edu.jas.ufd.Quotient;
 import edu.jas.ufd.QuotientRing;
@@ -114,37 +115,71 @@ public class SeriesFunctions {
         if (function.isFree(x, true)) {
           return function;
         }
-        int zeroOrder = zeroOrder(function, x, x0, m, engine);
-        if (zeroOrder > m) {
+        final ISymbol t = F.Dummy("t");
+        final boolean atInfinity = x0.isInfinity() || x0.isNegativeInfinity();
+        // the approximant at Infinity is one in 1/x
+        final IExpr f =
+            atInfinity ? engine.evaluate(F.subst(function, x, F.Power(t, F.CN1))) : function;
+        final IExpr variable = atInfinity ? t : x;
+        final IExpr point = atInfinity ? F.C0 : x0;
+        final IExpr zeroOrder = zeroOrder(f, variable, point, m, engine);
+        if (zeroOrder.greater(F.ZZ(m)).isTrue()) {
           // The function `1` has a zero of order `2` at `3` that is greater than the requested
           // degree of the numerator.
           return Errors.printMessage(S.PadeApproximant, "degnum",
-              F.List(function, F.ZZ(zeroOrder), x0), engine);
+              F.List(function, zeroOrder, x0), engine);
         }
-
-        try {
-          // Exact fast path with rational arithmetic for polynomials and rational functions.
-          // Broaden fractional check beyond just `function.isTimes()`
-          Optional<IExpr[]> numeratorDenominatorParts =
-              AlgebraUtil.fractionalParts(function, false);
-
-          if (numeratorDenominatorParts.isPresent()) {
-            IExpr[] parts = numeratorDenominatorParts.get();
-            // Route to quotientTaylorFunction if a distinct denominator exists
-            if (!parts[1].isOne()) {
-              return quotientTaylorFunction(parts, x, x0, m, n, engine);
-            }
+        IExpr approximant = approximant(f, variable, point, m, n, engine);
+        if (atInfinity) {
+          if (approximant.isNIL()) {
+            // the expansion depends on the direction: ArcTan(x) is -Pi/2-1/x at -Infinity
+            approximant = seriesPade(
+                engine.evaluate(F.Series(function, F.List(x, x0, F.ZZ(m + n)))), function, x, x0,
+                t, m, n, engine);
           }
-
-          return taylorFunction(function, x, x0, m, n, engine);
-        } catch (JASConversionException | ArithmeticException | IllegalArgumentException ex) {
-          // `function` isn't a rational function with rational coefficients, it has a pole at
-          // `x0`, or its Taylor polynomial of degree m+n is 0. Fall back to the series expansion,
-          // which also copes with symbolic coefficients.
-          return seriesPade(function, x, x0, m, n, engine);
+          approximant =
+              approximant.isPresent() ? F.subst(approximant, t, F.Power(x, F.CN1)) : F.NIL;
         }
+        if (approximant.isNIL()) {
+          final int poleOrder = poleOrder(f, variable, point, engine);
+          if (poleOrder > n) {
+            // The function `1` has a pole of order `2` at `3` that is greater than the requested
+            // degree of the denominator.
+            return Errors.printMessage(S.PadeApproximant, "degden",
+                F.List(function, F.ZZ(poleOrder), x0), engine);
+          }
+          // A simple series expansion for `1` could not be found.
+          return Errors.printMessage(S.PadeApproximant, "nser", F.List(function), engine);
+        }
+        return approximant;
       }
       return F.NIL;
+    }
+
+    private static @AllowNIL IExpr approximant(IExpr function, IExpr x, IExpr x0, int m, int n,
+        EvalEngine engine) {
+      try {
+        // Exact fast path with rational arithmetic for polynomials and rational functions.
+        // Broaden fractional check beyond just `function.isTimes()`
+        Optional<IExpr[]> numeratorDenominatorParts =
+            AlgebraUtil.fractionalParts(function, false);
+
+        if (numeratorDenominatorParts.isPresent()) {
+          IExpr[] parts = numeratorDenominatorParts.get();
+          // Route to quotientTaylorFunction if a distinct denominator exists
+          if (!parts[1].isOne()) {
+            return quotientTaylorFunction(parts, x, x0, m, n, engine);
+          }
+        }
+
+        return taylorFunction(function, x, x0, m, n, engine);
+      } catch (JASConversionException | ArithmeticException | IllegalArgumentException
+          | NotInvertibleException ex) {
+        // `function` isn't a rational function with rational coefficients, it has a pole at
+        // `x0`, or its Taylor polynomial of degree m+n is 0. Fall back to the series expansion,
+        // which also copes with symbolic coefficients.
+        return seriesPade(function, x, x0, m, n, engine);
+      }
     }
 
     /** How far beyond <code>m</code> the order of a zero is searched. */
@@ -154,15 +189,16 @@ public class SeriesFunctions {
      * The order of the zero of <code>function</code> at <code>x0</code>, if it is greater than
      * <code>m</code>: then no numerator of degree <code>m</code> can match it.
      *
-     * @return the order, or <code>-1</code> if the function isn't 0 at <code>x0</code>, the
-     *         order is at most <code>m</code> or it can't be determined
+     * @return the order, which is a fraction for a series in fractional powers, or <code>-1</code>
+     *         if the function isn't 0 at <code>x0</code>, the order is at most <code>m</code> or it
+     *         can't be determined
      */
-    private static int zeroOrder(IExpr function, IExpr x, IExpr x0, int m, EvalEngine engine) {
+    private static IExpr zeroOrder(IExpr function, IExpr x, IExpr x0, int m, EvalEngine engine) {
       IExpr value = engine.evalQuiet(F.ReplaceAll(function, F.Rule(x, x0)));
       if (value.isNumericFunction(true)) {
         IExpr numericValue = engine.evalQuiet(F.N(value));
         if (numericValue.isNumber() && !numericValue.isZero()) {
-          return -1;
+          return F.CN1;
         }
       }
       // search up to m+8 first; while the expansion is 0, double the order
@@ -170,20 +206,38 @@ public class SeriesFunctions {
         engine.checkTimeLimit();
         IExpr seriesExpr = engine.evaluate(F.Series(function, F.List(x, x0, F.ZZ(order))));
         if (!(seriesExpr instanceof ASTSeriesData)) {
-          return -1;
+          return F.CN1;
         }
         ASTSeriesData series = (ASTSeriesData) seriesExpr;
-        if (series.puiseuxDenominator() != 1) {
-          return -1;
-        }
-        for (int k = series.minExponent(); k <= order; k++) {
+        final int d = series.puiseuxDenominator();
+        final int last = Math.min(d * order, series.truncateOrder() - 1);
+        for (int k = series.minExponent(); k <= last; k++) {
           if (!series.coefficient(k).isZero()) {
-            return k;
+            return F.QQ(k, d).normalize();
           }
         }
       }
       // the expansion is 0 up to MAX_ZERO_ORDER: an expression of 0 which isn't simplified
-      return -1;
+      return F.CN1;
+    }
+
+    /**
+     * The order of the pole of <code>function</code> at <code>x0</code>, or <code>0</code> if there
+     * is none or its series isn't one in integer powers.
+     */
+    private static int poleOrder(IExpr function, IExpr x, IExpr x0, EvalEngine engine) {
+      IExpr seriesExpr = engine.evaluate(F.Series(function, F.List(x, x0, F.C0)));
+      if (seriesExpr instanceof ASTSeriesData) {
+        ASTSeriesData series = (ASTSeriesData) seriesExpr;
+        if (series.puiseuxDenominator() == 1) {
+          for (int k = series.minExponent(); k < 0; k++) {
+            if (!series.coefficient(k).isZero()) {
+              return -k;
+            }
+          }
+        }
+      }
+      return 0;
     }
 
     /** The largest order of the expansion which searches the order of a zero. */
@@ -204,16 +258,18 @@ public class SeriesFunctions {
      * and the pole is factored back into the denominator. The numerator degree therefore stays
      * <code>&lt;= m</code> and the denominator degree stays <code>&lt;= n</code>.
      *
+     * <p>
+     * A series in powers of <code>s = (x-x0)^(1/d)</code> has the approximant of order
+     * <code>{d*m, d*n}</code> in <code>s</code>: <code>Sqrt(x)/(1-x)</code> of order
+     * <code>{1, 1}</code> for <code>Sqrt(x)*E^x</code>.
+     *
      * @return {@link F#NIL} if no approximant could be computed
      */
     private static @AllowNIL IExpr seriesPade(IExpr function, IExpr x, IExpr x0, int m, int n,
         EvalEngine engine) {
       IExpr seriesExpr = engine.evaluate(F.Series(function, F.List(x, x0, F.ZZ(m + n))));
-      if (!(seriesExpr instanceof ASTSeriesData)) {
-        return F.NIL;
-      }
-      ASTSeriesData series = (ASTSeriesData) seriesExpr;
-      if (series.puiseuxDenominator() != 1) {
+      if (seriesExpr instanceof ASTSeriesData
+          && ((ASTSeriesData) seriesExpr).puiseuxDenominator() != 1) {
         // The series is flagged Puiseux (e.g. because of a Sqrt), but functions such as
         // Sqrt(1+x) or Cos(Sqrt(x)) still expand into integer powers of x. When the normal
         // form is an ordinary polynomial in x, the rational approximant is well defined, so
@@ -224,10 +280,104 @@ public class SeriesFunctions {
           return engine
               .evaluate(F.PadeApproximant(normal, F.List(x, x0, F.List(F.ZZ(m), F.ZZ(n)))));
         }
-        // a genuine Puiseux series has fractional exponents a rational approximant can't represent
+      }
+      return seriesPade(seriesExpr, function, x, x0, x0.isZero() ? x : F.Subtract(x, x0), m, n,
+          engine);
+    }
+
+    /** The largest number of coefficients of a series in fractional powers. */
+    private static final int MAX_PUISEUX_TERMS = 200;
+
+    /**
+     * {@link #seriesPade(IExpr, IExpr, IExpr, int, int, EvalEngine)} from the series expansion
+     * <code>seriesExpr</code>.
+     *
+     * @param t the expansion variable: <code>x-x0</code> or <code>1/x</code>
+     */
+    private static @AllowNIL IExpr seriesPade(IExpr seriesExpr, IExpr function, IExpr x, IExpr x0,
+        IExpr t, int m, int n, EvalEngine engine) {
+      if (!(seriesExpr instanceof ASTSeriesData)) {
         return F.NIL;
       }
-      int poleOrder = series.minExponent() < 0 ? -series.minExponent() : 0;
+      final ASTSeriesData series = (ASTSeriesData) seriesExpr;
+      final int d = series.puiseuxDenominator();
+      if (d != 1) {
+        if ((long) d * (m + n) > MAX_PUISEUX_TERMS || series.truncateOrder() <= d * (m + n)) {
+          return F.NIL;
+        }
+        m *= d;
+        n *= d;
+      }
+      // the coefficients don't depend on `s`, so that the approximant keeps the powers of x-x0
+      final ISymbol s = F.Dummy("s");
+      final int minExponent = Math.min(0, series.minExponent());
+      final IExpr[] coefficients = new IExpr[m + n + 1 - minExponent];
+      final ISymbol logarithm = F.Dummy("log");
+      final IExpr logOfInverse = engine.evaluate(F.Log(F.Power(t, F.CN1)));
+      // the function has the logarithm of 1/x, if it is an expansion at Infinity
+      final IExpr log = series.isFree(logOfInverse, true) && function.isFree(logOfInverse, true)
+          ? engine.evaluate(F.Log(t))
+          : logOfInverse;
+      int logarithms = 0;
+      boolean isZeroSeries = true;
+      for (int k = 0; k < coefficients.length; k++) {
+        coefficients[k] =
+            F.subst(series.coefficient(k + minExponent), log, logarithm);
+        if (!coefficients[k].isFree(x, true)
+            || !coefficients[k].isPolynomial(logarithm)) {
+          return F.NIL;
+        }
+        isZeroSeries &= coefficients[k].isZero();
+        if (!coefficients[k].isFree(logarithm, true)) {
+          logarithms = Math.max(logarithms,
+              engine.evaluate(F.Exponent(coefficients[k], logarithm)).toIntDefault(0));
+        }
+      }
+      if (isZeroSeries) {
+        // the first term is beyond the order m+n
+        return F.NIL;
+      }
+      final IExpr root = d == 1 ? t : F.Power(t, F.QQ(1, d));
+      if (logarithms == 0) {
+        final IExpr approximant = seriesPade(coefficients, minExponent, s, m, n, engine);
+        return approximant.isPresent() ? F.subst(approximant, s, root) : F.NIL;
+      }
+      // the series beside each power of the logarithm has an approximant of its own
+      final IASTAppendable sum = F.PlusAlloc(logarithms + 1);
+      for (int j = 0; j <= logarithms; j++) {
+        final IExpr power = F.ZZ(j);
+        final IExpr[] part = new IExpr[coefficients.length];
+        boolean isZero = true;
+        for (int k = 0; k < part.length; k++) {
+          part[k] = engine.evaluate(F.Coefficient(coefficients[k], logarithm, power));
+          isZero &= part[k].isZero();
+        }
+        if (!isZero) {
+          final IExpr approximant = seriesPade(part, minExponent, s, m, n, engine);
+          if (approximant.isNIL()) {
+            return F.NIL;
+          }
+          sum.append(F.Times(F.subst(approximant, s, root), F.Power(log, power)));
+        }
+      }
+      return sum.oneIdentity0();
+    }
+
+    /**
+     * Compute the approximant of <code>Sum(c[k]*t^(k+minExponent), {k, 0, ...})</code>, see
+     * {@link #seriesPade(IExpr, IExpr, IExpr, int, int, EvalEngine)}.
+     *
+     * @param t a symbol which isn't in the coefficients
+     *
+     * @param c the coefficients up to the order <code>m+n</code>
+     */
+    private static @AllowNIL IExpr seriesPade(IExpr[] c, int minExponent, IExpr t, int m, int n,
+        EvalEngine engine) {
+      int first = 0;
+      while (first < -minExponent && c[first].isZero()) {
+        first++;
+      }
+      final int poleOrder = -minExponent - first;
       if (n < poleOrder) {
         // the requested denominator degree is too small to cover the pole
         return F.NIL;
@@ -237,10 +387,9 @@ public class SeriesFunctions {
       final int denominatorDegree = n - poleOrder;
       IExpr[] a = new IExpr[m + denominatorDegree + 1];
       for (int k = 0; k < a.length; k++) {
-        a[k] = series.coefficient(k - poleOrder);
+        a[k] = c[first + k];
       }
 
-      IExpr t = x0.isZero() ? x : F.Subtract(x, x0);
       IExpr[] q = padeDenominatorCoefficients(a, m, denominatorDegree, engine);
       if (q == null) {
         // q[0] == 1 has no solution: a nonzero solution of the homogeneous system with a
@@ -254,7 +403,7 @@ public class SeriesFunctions {
         if (poleOrder > 0) {
           den = engine.evaluate(F.Times(F.Power(t, F.ZZ(poleOrder)), den));
         }
-        return normalizePade(num, den, x, x0, engine);
+        return normalizePade(num, den, t, F.C0, engine);
       }
 
       // numerator: Sum(p[k]*t^k, {k, 0, m}) with p[k] = Sum(a[k-j]*q[j], {j, 0, Min(k, n)})
@@ -274,8 +423,8 @@ public class SeriesFunctions {
         denominator.append(F.Times(q[j], F.Power(t, F.ZZ(j))));
       }
 
-      IExpr num = collectCoefficients(engine.evaluate(numerator), x, engine);
-      IExpr den = collectCoefficients(engine.evaluate(denominator), x, engine);
+      IExpr num = collectCoefficients(engine.evaluate(numerator), t, engine);
+      IExpr den = collectCoefficients(engine.evaluate(denominator), t, engine);
       if (poleOrder > 0) {
         den = F.Times(F.Power(t, F.ZZ(poleOrder)), den);
       }
@@ -391,16 +540,21 @@ public class SeriesFunctions {
     }
 
     /**
-     * Helper method to evaluate the denominator at the expansion point x0 and normalize the Pade
-     * approximant fraction.
+     * Normalize the constant term of the denominator of the Pade approximant to <code>1</code>.
+     *
+     * @param num the numerator in powers of <code>x-x0</code>, with <code>x</code> in place of
+     *        <code>x-x0</code>
+     * @param den the denominator, likewise
      */
     private static IExpr normalizePade(IExpr num, IExpr den, IExpr x, IExpr x0, EvalEngine engine) {
-      IExpr constantFactor = engine.evaluate(F.ReplaceAll(den, F.Rule(x, x0)));
+      IExpr constantFactor = engine.evaluate(F.ReplaceAll(den, F.Rule(x, F.C0)));
       if (!constantFactor.isZero() && !constantFactor.isOne()) {
         num = engine.evaluate(F.Expand(F.Divide(num, constantFactor)));
         den = engine.evaluate(F.Expand(F.Divide(den, constantFactor)));
       }
-      return F.Divide(collectCoefficients(num, x, engine), collectCoefficients(den, x, engine));
+      final IExpr quotient =
+          F.Divide(collectCoefficients(num, x, engine), collectCoefficients(den, x, engine));
+      return x0.isZero() ? quotient : F.subst(quotient, x, F.Subtract(x, x0));
     }
 
     /**
@@ -3148,6 +3302,8 @@ public class SeriesFunctions {
           || f.isAST(S.BesselK, 3)) && f.first().isFraction()
           && !f.first().times(F.C2).isInteger()) {
         u = f.second();
+      } else if ((f.isAST(S.HankelH1, 3) || f.isAST(S.HankelH2, 3)) && f.first().isRational()) {
+        u = f.second();
       } else {
         return false;
       }
@@ -3171,6 +3327,8 @@ public class SeriesFunctions {
      * BesselJ(n, u) == (u/2)^n/Gamma(1+n)*Hypergeometric0F1(1+n, -u^2/4)
      * BesselY(n, u) == Cot(n*Pi)*BesselJ(n, u)-Csc(n*Pi)*BesselJ(-n, u)
      * BesselK(n, u) == Pi/2*Csc(n*Pi)*(BesselI(-n, u)-BesselI(n, u))
+     * HankelH1(n, u) == BesselJ(n, u)+I*BesselY(n, u)
+     * HankelH2(n, u) == BesselJ(n, u)-I*BesselY(n, u)
      * </pre>
      */
     private static IExpr withoutBranchPoint(IAST f, IExpr x, IExpr x0, EvalEngine engine) {
@@ -3185,6 +3343,15 @@ public class SeriesFunctions {
       }
       final IExpr n = f.arg1();
       final IExpr u = f.arg2();
+      if (f.isAST(S.HankelH1) || f.isAST(S.HankelH2)) {
+        IExpr j = F.BesselJ(n, u);
+        IExpr y = F.BesselY(n, u);
+        if (isBranchPointFunction(y, x, x0, engine)) {
+          j = withoutBranchPoint((IAST) j, x, x0, engine);
+          y = withoutBranchPoint((IAST) y, x, x0, engine);
+        }
+        return F.Plus(j, F.Times(f.isAST(S.HankelH1) ? F.CI : F.CNI, y));
+      }
       final IExpr angle = F.Times(n, S.Pi);
       if (f.isAST(S.BesselY)) {
         return F.Subtract(F.Times(F.Cot(angle), besselPowerSeries(n, u, F.CN1D4)),

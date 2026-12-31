@@ -43,6 +43,16 @@ Matrix product:
 a.b
 ```
 
+The entries of the result are sums of products. Use `Together`, `Expand` or `Simplify` to combine them:
+
+```
+>> {{x + 1, 2}} . {{x - 1}, {x}}
+{{2*x+(-1+x)*(1+x)}}
+
+>> Expand({{x + 1, 2}} . {{x - 1}, {x}})
+{{-1+2*x+x^2}}
+```
+
 Wrong dimensions print an error message:
 
 ```
@@ -61,4 +71,4 @@ Wrong dimensions print an error message:
 
 ### Github
 
-* [Implementation of Dot](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L1781) 
+* [Implementation of Dot](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L1856)

@@ -176,10 +176,10 @@ public class IntegrateDiffUnderIntTest {
    */
   @Test
   public void generalParameter() {
-    assertEquals(evaluator.eval("ConditionalExpression(Log(1+a), a>-1)"),
+    assertEquals(evaluator.eval("ConditionalExpression(Log(1+a), Re(a)>-1)"),
         engine.evaluate(generalValue("(x^a-1)/Log(x)", "0", "1")));
     // the base value is the other parameter, whose condition the answer needs as well
-    assertEquals(evaluator.eval("ConditionalExpression(Log(1+u)-Log(1+v), u>-1&&v>-1)"),
+    assertEquals(evaluator.eval("ConditionalExpression(Log(1+u)-Log(1+v), Re(u)>-1&&Re(v)>-1)"),
         engine.evaluate(generalValue("(x^u-x^v)/Log(x)", "0", "1")));
   }
 

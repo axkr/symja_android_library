@@ -25,6 +25,13 @@ Solve the diophantine equation `2*x + 3*y + 4*z == 29`:
 13,1,0}}
 ```
 
+The number of ways to pay the amount `n` with coins of the values `1`, `2`, `5` and `10`: [OEIS - A000008](https://oeis.org/A000008)
+
+```
+>> Table(Length(FrobeniusSolve({1, 2, 5, 10}, n)), {n, 0, 20})
+{1,1,2,2,3,4,5,6,7,8,11,12,15,16,19,22,25,28,31,34,40}
+```
+
 ### Related terms 
 [FrobeniusNumber](FrobeniusNumber.md), [IntegerPartitions](IntegerPartitions.md) 
 

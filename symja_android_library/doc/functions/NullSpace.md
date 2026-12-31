@@ -10,7 +10,8 @@ The options are those of `RowReduce`:
 
 - `Modulus -> n` - the null space over the integers modulo `n`
 - `Tolerance -> t` - entries of a numeric matrix smaller than `t` are taken as zero
-- `ZeroTest -> f` - an entry `e` is taken as zero when `f(e)` is `True`; by default `PossibleZeroQ`
+  and singular values smaller than `t` times the largest one
+- `ZeroTest -> f` - an entry `e` is taken as zero when `f(e)` is `True`; by default `PossibleZeroQ`, and for a matrix of machine numbers a tolerance for their rounding errors
 - `Method` - accepted and ignored
 
 See:     
@@ -29,9 +30,9 @@ See:
 
 ```
 >> NullSpace({{1,0,-3,0,2,-8},{0,1,5,0,-1,4},{0,0,0,1,7,-9},{0,0,0,0,0,0}})
-{{3,-5,1,0,0,0},
+{{8,-4,0,9,0,1},
  {-2,1,0,-7,1,0},
- {8,-4,0,9,0,1}}
+ {3,-5,1,0,0,0}}
 ```
  
 ```
@@ -39,6 +40,8 @@ See:
 {{1,-2,1}}
   
 >> A = {{1, 1, 0}, {1, 0, 1}, {0, 1, 1}}   
+{{1,1,0},{1,0,1},{0,1,1}}
+
 >> NullSpace(A)   
 {}   
 
@@ -53,15 +56,10 @@ Argument {1, {2}} at position 1 is not a non-empty rectangular matrix.
 NullSpace({1, {2}})   
 ```
 
-
-
-
-
-
 ### Implementation status
 
 * &#x2705; - full supported
 
 ### Github
 
-* [Implementation of NullSpace](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L4767) 
+* [Implementation of NullSpace](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L8632)

@@ -89,8 +89,8 @@ public class FindRootLineSearchTest extends ExprEvaluatorTestCase {
     // the slope of the function underflows with it far out: no root
     check("Solve(5.0/(E^x*(1.0+E^(-x))^2)==0, x)", //
         "Solve(5.0/(E^x*(1.0+E^(-x))^2)==0,x)");
-    // the numeric search of Solve stops at the singular point and gives no root
+    // the derivative has no zero: the values grow to the limit at Infinity
     check("Maximize({4.0/(1.0+E^(-x))-4.0, x>0}, x)", //
-        "Maximize({-4.0+4.0/(1.0+E^(-x)),x>0},x)");
+        "{0.0,{x->Infinity}}");
   }
 }

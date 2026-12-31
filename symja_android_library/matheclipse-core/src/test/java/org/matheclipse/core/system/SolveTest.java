@@ -63,11 +63,14 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "6");
   }
 
-  /** It isn't known which <code>Root</code> objects with parameters are real or positive. */
+  /**
+   * The factor <code>z^5+2*z+7-a</code> has one real root for every <code>a</code>. It isn't known
+   * which <code>Root</code> objects with parameters are positive.
+   */
   @Test
   public void testParametricFactorWithUndecidedRoots() {
     check("Solve((z-a)*(z^5+2*z+7-a)==0, z, Reals)", //
-        "Solve((-a+z)*(7-a+2*z+z^5)==0,z,Reals)");
+        "{{z->a},{z->Root(-7+a-2*#1-#1^5&,1,0)}}");
     check("Solve((z-a)*(z^5+2*z+7-a)==0&&z>0, z)", //
         "{{z->ConditionalExpression(a,a>0)}," //
             + "{z->ConditionalExpression(Root(7-a+2*#1+#1^5&,\n1,0),Root(7-a+2*#1+#1^5&,1,0)>0)}," //
@@ -1397,19 +1400,17 @@ public class SolveTest extends ExprEvaluatorTestCase {
 
     // x == 0 is below the bound, the periodic families keep it as their condition
     check("Solve({Cos(x)*x==0, x > 10}, x)", //
-        "{{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)>(10+Pi/2)/(2*Pi))},{x->ConditionalExpression(Pi/\n" + //
-        "2+2*Pi*C(1),C(1)∈Integers&&C(1)>(10-Pi/2)/(2*Pi))}}");
-    // TODO NSolve takes one principal value per periodic family, so the solutions above 10 are
-    // missing: 10.9956, 14.1372, ... (it used to ignore the bound and give 0.0 and 1.5708)
+        "{{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)>=2)},{x->ConditionalExpression(Pi/\n" + //
+        "2+2*Pi*C(1),C(1)∈Integers&&C(1)>=2)}}");
+    // infinitely many solutions: 10.9956, 14.1372, ...
     check("NSolve({Cos(x)*x==0, x > 10}, x)", //
-        "{}");
+        "NSolve({x*Cos(x)==0,x>10},x)");
 
     check("Solve({Cos(x)*x==0, x==0}, x)", //
         "{{x->0}}");
     check("Solve({Cos(x)*x==0, x < 10}, x)", //
-        "{{x->0},{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)<(10+Pi/2)/(\n" + //
-        "2*Pi))},{x->ConditionalExpression(Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)<(10-Pi/2)/(\n" + //
-        "2*Pi))}}");
+        "{{x->0},{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)<=1)},{x->ConditionalExpression(Pi/\n" //
+            + "2+2*Pi*C(1),C(1)∈Integers&&C(1)<=1)}}");
 
     // check("Solve((x^4 - 1)*(x^4 - 4) == 0, x, )", "");
     check("Solve(x == x, x)", //
@@ -1738,14 +1739,14 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("NSolve(30*x/0.000000002==30,x)", //
         "{{x->2.*10^-9}}");
 
-    check("NSolve((-3+E^(2*x))==0,x)", //
+    check("NSolve((-3+E^(2*x))==0,x,MaxRoots->Infinity)", //
         "{{x->ConditionalExpression(0.549306+(I*3.14159)*C(1),C(1)∈Integers)}}");
-    check("NSolve(E^(3*x)-4*E^x+3*E^(-x)==0,x)", //
+    check("NSolve(E^(3*x)-4*E^x+3*E^(-x)==0,x,MaxRoots->Infinity)", //
         "{{x->ConditionalExpression((I*6.28319)*C(1),C(1)∈Integers)},{x->ConditionalExpression(I*3.14159+(I*6.28319)*C(\n"
             + "1),C(1)∈Integers)},{x->ConditionalExpression(0.549306+(I*6.28319)*C(1),C(1)∈Integers)},{x->ConditionalExpression(0.549306+I*3.14159+(I*6.28319)*C(\n"
             + "1),C(1)∈Integers)}}");
 
-    check("NSolve(1+E^x==0,x)", //
+    check("NSolve(1+E^x==0,x,MaxRoots->1)", //
         "{{x->I*3.14159}}");
     check("Solve(1+E^x==0,x)", //
         "{{x->ConditionalExpression(I*Pi+I*2*Pi*C(1),C(1)∈Integers)}}");
@@ -2406,7 +2407,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve(2*Log(x)-Log(x+2)==0,x)", //
         "{{x->2}}");
     check("Solve(Log(x+1)-Log(x-1)==1,x)", //
-        "{{x->(-1-E)/(1-E)}}");
+        "{{x->-(1+E)/(1-E)}}");
     check("Solve(Log(2,x)+Log(2,x-2)==3,x)", //
         "{{x->4}}");
     // both roots of -x^2 == E are solutions
@@ -3501,8 +3502,8 @@ public class SolveTest extends ExprEvaluatorTestCase {
     // Solve: Inverse functions are being used. Values may be lost for multivalued inverses.
     // a periodic family above a bound keeps the bound as its condition
     check("Solve(Cos(x)==0&&x>0,x)", //
-        "{{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)>1/4)},{x->ConditionalExpression(Pi/\n" + //
-        "2+2*Pi*C(1),C(1)∈Integers&&C(1)>-1/4)}}");
+        "{{x->ConditionalExpression(-Pi/2+2*Pi*C(1),C(1)∈Integers&&C(1)>=1)},{x->ConditionalExpression(Pi/\n" + //
+        "2+2*Pi*C(1),C(1)∈Integers&&C(1)>=0)}}");
 
     check("Solve(Cos(x)==0&&(x>=2&&x<9||x>=10&&x<20),x)", //
         "{{x->3/2*Pi},{x->5/2*Pi},{x->7/2*Pi},{x->9/2*Pi},{x->11/2*Pi}}");
@@ -5086,5 +5087,39 @@ public class SolveTest extends ExprEvaluatorTestCase {
             + "4),{n,1,Infinity})>0)}}");
     check("Solve(x==Product(1+1/(n^4+Sqrt(n)),{n,1,Infinity}),x,Reals)", //
         "{{x->Product(1+1/(Sqrt(n)+n^4),{n,1,Infinity})}}");
+  }
+
+  /** An equation which holds identically is dropped, one which isn't constant is solved. */
+  @Test
+  public void testIdentityOrEquation() {
+    check("Solve(10^60*Cos(t)^2+10^60*Sin(t)^2==10^60,t)", //
+        "{{}}");
+    check("Solve(k*Cos(t)^2+k*Sin(t)^2==k,t)", //
+        "{{}}");
+    check("Solve(Tan(t)*Cos(t)-Sin(t)==0,t)", //
+        "{{}}");
+    check("Solve(3*Cosh(t)^2-3*Sinh(t)^2==5,t)", //
+        "{}");
+    check("Solve({Cosh(t)^2-Sinh(t)^2==1,t^2==9},t)", //
+        "{{t->-3},{t->3}}");
+    check("Solve(g(t)/g(t)^2-1/g(t)==0,t)", //
+        "{{}}");
+  }
+
+  /** Whether an equation is an identity is seen without expanding it in exponentials. */
+  @Test
+  public void testEquationIsNoIdentity() {
+    check("TimeConstrained(Table(Solve({Cos(t)^4*(2+Sqrt(m)*Tan(t)^2+Tan(t)^4)==0,t>=0,t<=1/4},t," //
+        + "Method->\"DistinctRoots\"),{m,{5,7,11,13}}),5,late)", //
+        "{{},{},{},{}}");
+  }
+
+  /** The numerical search may run to a huge number, where a quotient gets small but isn't zero. */
+  @Test
+  public void testNumericalSearchWithoutRoot() {
+    check("Solve(0==u-r-2.5*r/(1+Abs(r)),r)", //
+        "Solve(0==-r+u+(-2.5*r)/(1+Abs(r)),r)");
+    check("Solve(0==1.5-r-(2.5*r)/(1+Abs(r)),r)", //
+        "{{r->0.581139}}");
   }
 }

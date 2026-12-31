@@ -3226,4 +3226,21 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("N(Coefficient(AsymptoticIntegrate(Sqrt(2+x)*ArcTan(2*x),x,{x,0,2}),x,2))", //
         "1.41421");
   }
+
+  @Test
+  public void testSeriesPowerInexactWholeExponent() {
+    // a series without a constant term has integer powers, but no power 2.5
+    check("Series(Tan(x), {x,0,4})^2.0", //
+        "x^2+2/3*x^4+O(x)^6");
+    check("Series(Tan(x), {x,0,4})^2.0===Series(Tan(x), {x,0,4})^2", //
+        "True");
+    check("Series(x-x^2, {x,0,3})^(-1.0)", //
+        "1/x+1+x+O(x)^2");
+    check("Series(1/x+3, {x,0,2})^2.0", //
+        "1/x^2+6/x+9+O(x)^2");
+    check("Series(1+3*x, {x,0,3})^2.0", //
+        "1+6*x+9*x^2+O(x)^4");
+    check("Series(x+x^2, {x,0,2})^2.5", //
+        "(x+x^2+O(x)^3)^2.5");
+  }
 }

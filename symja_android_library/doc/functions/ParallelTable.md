@@ -4,13 +4,13 @@
 ParallelTable(expr, {imax})
 ```
 
-> generates in parallel a list of `imax` copies of `expr`.
+> is the parallel version of `Table`. It evaluates `expr` `imax` times and lists the results.
 
 ```
 ParallelTable(expr, {i, imax})
 ```
 
-> generates in parallel a list of the values of `expr` when `i` runs from `1` to `imax`.
+> evaluates `expr` in parallel for `i = 1, 2, ..., imax` and lists the results.
 
 ```
 ParallelTable(expr, {i, imin, imax})
@@ -34,7 +34,7 @@ ParallelTable(expr, {i, {i1, i2, ...}})
 ParallelTable(expr, {i, imin, imax}, {j, jmin, jmax}, ...)
 ```
 
-> gives a nested list. The list associated with `i` is outermost.
+> gives a list of lists; `i` belongs to the outer list.
 
 `ParallelTable` gives the same result as [Table](Table.md), except for side effects during the computation. The values of the outermost iterator are split into pieces which are evaluated on different threads ("kernels") at the same time; the inner iterators are evaluated as `Table` does it, so their bounds may depend on the outer variables.
 
@@ -99,4 +99,4 @@ Side effects stay on the kernels:
 
 ### Github
 
-* [Implementation of ParallelTable](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/ParallelTable.java)
+* [Implementation of ParallelTable](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/ParallelTable.java#L77)

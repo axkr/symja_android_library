@@ -302,12 +302,6 @@ final class NDSolveDelay {
     if (!system.collectDelays() || system.delays.isEmpty()) {
       return F.NIL;
     }
-    for (IAST whenEvent : settings.whenEvents) {
-      if (!whenEvent.isFree(system.delayed::contains, true)) {
-        // an event of a delayed value isn't located
-        return F.NIL;
-      }
-    }
     for (int i = 0; i < n; i++) {
       if (given[i] == null) {
         // Conditions given at `1` = `2` will be interpreted as initial history functions for
@@ -339,7 +333,7 @@ final class NDSolveDelay {
   }
 
   /** Whether the equation is a history <code>y(t /; t &lt;= t0) == h(t)</code>. */
-  private static boolean isHistoryCondition(IExpr equation) {
+  static boolean isHistoryCondition(IExpr equation) {
     return equation.isEqual() && equation.first().isAST1()
         && equation.first().first().isAST(S.Condition, 3);
   }

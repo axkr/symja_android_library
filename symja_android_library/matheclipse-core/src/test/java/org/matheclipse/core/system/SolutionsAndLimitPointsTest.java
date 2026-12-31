@@ -161,7 +161,9 @@ public class SolutionsAndLimitPointsTest extends ExprEvaluatorTestCase {
   @Test
   public void testSumConvergenceNearPoles() {
     check("SumConvergence(Csc(n)/n^17, n)", //
-        "SumConvergence(Csc(n)/n^17,n)");
+        "True");
+    check("SumConvergence(Csc(n)/n^6, n)", //
+        "SumConvergence(Csc(n)/n^6,n)");
     check("SumConvergence(1/((3 + 4*Cos(n))*n^15), n)", //
         "SumConvergence(1/(n^15*(3+4*Cos(n))),n)");
     check("SumConvergence(n*Tan(2*n), n)", //

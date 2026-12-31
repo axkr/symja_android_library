@@ -177,6 +177,16 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
         "1-3/2");
   }
 
+  /** The bound of the inner branch is a distance <code>Abs(v(t))</code>. */
+  @Test
+  public void testConditionWithAbs() {
+    checkValue("NDSolveValue({v'(t)==1-If(Abs(v(t))>=1/10,Sign(v(t))/2,0),v(0)==0},v(1),{t,0,3})", //
+        "11/20");
+    checkValue(
+        "NDSolveValue({v'(t)==1-If(Abs(v(t))>=1/10,Sign(v(t))/2,5*v(t)),v(0)==0},v(1),{t,0,3})", //
+        "1/10+(1-Log(2)/5)/2");
+  }
+
   @Test
   public void testEventWhichSetsOffAnother() {
     // n counts the seconds; nothing passes a zero when it becomes 3
@@ -412,5 +422,162 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
   public void testEventLocatorStaysAtZero() {
     check("Reap(NDSolve({x'(t)==1, x(0)==0}, x, {t, 0, 3}, Method->{\"EventLocator\", "
         + "\"Event\"->If(t>1,1,0)>0, \"EventAction\":>Sow(t)}))[[2]]", "{{1.0}}");
+  }
+
+  /** Interpolation finds the place of such a jump only slowly. */
+  @Test
+  public void testConditionWhichJumps() {
+    checkValue("Table(NDSolveValue({x'(t)==1,x(0)==0,n(0)==0,"
+        + "WhenEvent(If(x(t)<c,-3/1000,1/2)>0,n(t)->x(t))},n(10),{t,0,10},"
+        + "DiscreteVariables->{n}),{c,{1.234,3.007,5.5555,7.1,8.91}})", //
+        "{1.234,3.007,5.5555,7.1,8.91}");
+  }
+
+  /** What counts as the same time depends on the length of the integration. */
+  @Test
+  public void testEventsCloseTogetherInAShortRange() {
+    check("NDSolveValue({x'(t)==1,x(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>10^-7+n(t)*2*10^-11&&n(t)<20,n(t)->n(t)+1)},n(10^-6),{t,0,10^-6},"
+        + "DiscreteVariables->{n})", //
+        "20.0");
+  }
+
+  /**
+   * At <code>t=1</code> the condition holds for the old value of <code>s</code>, which the first
+   * event changes. It becomes true again shortly after.
+   */
+  @Test
+  public void testConditionWhichAnEventMakesFalse() {
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,s(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>1,s(t)->x(t),\"Alternative\"->{1,0,0,{}}),"
+        + "WhenEvent(x(t)>1&&x(t)-s(t)>10^-5&&n(t)<1/2,n(t)->x(t),\"Alternative\"->{2,0,1,{}})},"
+        + "n(3),{t,0,3},DiscreteVariables->{s,n})", //
+        "1+10^-5");
+  }
+
+  @Test
+  public void testConditionWhichHoldsForAShortTime() {
+    check("NDSolveValue({x'(t)==1,x(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>1.0001&&x(t)<1.001&&n(t)<5,n(t)->n(t)+1)},n(3),{t,0,3},"
+        + "DiscreteVariables->{n})", //
+        "1.0");
+  }
+
+  @Test
+  public void testStiffSystemWithAlgebraicEquation() {
+    // x(t) is Cos(t)
+    check("With({v=NDSolveValue({x'(t)==-10^6*(x(t)-Cos(t))-Sin(t),0==y(t)^3+y(t)-x(t),x(0)==1,"
+        + "y(0)==0.6},{x(1.0),y(1.0),x(2.0),y(2.0)},{t,0,2})},"
+        + "Max(Abs({v[[1]]-Cos(1.0),v[[2]]^3+v[[2]]-v[[1]],v[[3]]-Cos(2.0),"
+        + "v[[4]]^3+v[[4]]-v[[3]]}))<10^-6)", //
+        "True");
+    check("With({v=NDSolveValue({x'(t)==-10^6*(x(t)-Cos(t))-Sin(t),0==y(t)+Abs(y(t))*y(t)^3-x(t),"
+        + "x(0)==1,y(0)==0.6},{x(2.0),y(2.0)},{t,0,2})},"
+        + "Max(Abs({v[[1]]-Cos(2.0),v[[2]]+Abs(v[[2]])*v[[2]]^3-v[[1]]}))<10^-6)", //
+        "True");
+  }
+
+  @Test
+  public void testAlgebraicEquationWithEvent() {
+    // y(t) follows the jump of n(t)
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,0==y(t)+y(t)^3-n(t)*x(t),y(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>1,n(t)->1)},{y(1/2),y(2)},{t,0,3},DiscreteVariables->{n})", //
+        "{0,1}");
+    // the event depends on the algebraic function: y(t)==1 at t==2
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,0==y(t)+y(t)^3-x(t),y(0)==0,n(0)==0,"
+        + "WhenEvent(y(t)>1,n(t)->x(t))},n(3),{t,0,3},DiscreteVariables->{n})", //
+        "2");
+  }
+
+  /** An algebraic function jumps at a fixed time and sets off an event which stops there. */
+  @Test
+  public void testStopWhereAnAlgebraicFunctionJumps() {
+    check("f = NDSolveValue({x'(t)==1,x(0)==0,y(t)+y(t)^3/100==x(t)/5+If(t<1/2,0,3),y(0)==0,"
+        + "n(0)==0,WhenEvent(y(t)>1&&n(t)<1/2,{n(t)->n(t)+1,\"StopIntegration\"},"
+        + "\"Alternative\"->{1,0,1})},{x,y,n},{t,0,2},DiscreteVariables->{n}); "
+        + "{f[[1]](\"Domain\"),f[[1]](0.5),f[[2]](0.5),f[[3]](0.5),f[[3]](0.4)}", //
+        "{{{0.0,0.5}},0.5,2.86487,1.0,0.0}");
+    // the event stops the integration before the first step
+    check("f = NDSolveValue({x'(t)==1,x(0)==0,y(t)+y(t)^3/100==x(t)/5+3,y(0)==3,n(0)==0,"
+        + "WhenEvent(x(t)<1&&n(t)<1/2,{n(t)->n(t)+1,\"StopIntegration\"},"
+        + "\"Alternative\"->{1,0,1})},{x,y,n},{t,0,2},DiscreteVariables->{n}); "
+        + "{f[[1]](\"Domain\"),f[[1]](0),f[[2]](0),f[[3]](0)}", //
+        "{{{0.0,0.0}},0.0,2.78418,1.0}");
+  }
+
+  /** An action sees the values of integer functions after the jump which triggers it. */
+  @Test
+  public void testIntegerFunctionInAction() {
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,n(0)==5,WhenEvent(Mod(Floor(t),2)>1/2,"
+        + "n(t)->Floor(t)),WhenEvent(Mod(Floor(t),2)<1/2,n(t)->Floor(t))},"
+        + "{n(1/2),n(3/2),n(5/2),n(7/2)},{t,0,4},DiscreteVariables->{n})", //
+        "{5,1,2,3}");
+    checkValue("NDSolveValue({x'(t)==2,x(0)==0,n(0)==0,WhenEvent(Ceiling(x(t))>3/2,"
+        + "n(t)->Ceiling(x(t))+10*Round(x(t)))},{n(1/4),n(1)},{t,0,3},DiscreteVariables->{n})", //
+        "{0,12}");
+  }
+
+  /** An integer function which isn't a part of the condition has its value at the event. */
+  @Test
+  public void testOtherIntegerFunctionInAction() {
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,y'(t)==-1,y(0)==3,n(0)==0,"
+        + "WhenEvent(x(t)>1,n(t)->Floor(y(t)))},{n(1/2),n(2)},{t,0,3},DiscreteVariables->{n})", //
+        "{0,2}");
+    checkValue("NDSolveValue({x'(t)==1,x(0)==0,n(0)==0,"
+        + "WhenEvent(x(t)>1,n(t)->Floor(2*t)+10*Ceiling(3*t)+100*IntegerPart(-t))},"
+        + "{n(1/2),n(2)},{t,0,3},DiscreteVariables->{n})", //
+        "{0,-68}");
+  }
+
+  /** A zero of a derivative is one event, also if another event comes after it. */
+  @Test
+  public void testDerivativeInConditionHappensOnce() {
+    checkValue("NDSolveValue({x'(t)==Cos(3*t),x(0)==0,n(0)==0,h(0)==0,"
+        + "WhenEvent(Mod(t,1/10)==0,h(t)->h(t)+1),WhenEvent(x'(t)<0,n(t)->n(t)+1)},"
+        + "{n(0.5),n(0.53),n(0.7),n(0.95),h(0.95)},{t,0,1},DiscreteVariables->{n,h})", //
+        "{0,1,1,1,9}");
+    checkValue("NDSolveValue({x''(t)==-x(t),x(0)==0,x'(0)==1,n(0)==0,"
+        + "WhenEvent(x''(t)>0,n(t)->n(t)+1)},{n(3),n(4),n(10),n(16)},{t,0,20},"
+        + "DiscreteVariables->{n},PrecisionGoal->4,AccuracyGoal->4)", //
+        "{0,1,2,3}");
+    checkValue("NDSolveValue({x''(t)==-x(t),x(0)==0,x'(0)==1,n(0)==0,"
+        + "WhenEvent(x''(t)>0,n(t)->n(t)+1)},{n(3),n(4),n(10),n(16)},{t,0,20},"
+        + "DiscreteVariables->{n},Method->\"BDF\")", //
+        "{0,1,2,3}");
+  }
+
+  /** An event where a right hand side jumps happens once, and a removed one stays removed. */
+  @Test
+  public void testEventAtJumpHappensOnce() {
+    checkValue("NDSolveValue({x'(t)==If(t<1,1,-1),x(0)==0,n(0)==0,h(0)==0,"
+        + "WhenEvent(Mod(t,1/4)==0,h(t)->h(t)+1),WhenEvent(t>1,n(t)->n(t)+1)},"
+        + "{n(0.9),n(1.1),n(2.1),h(1.1),h(2.1)},{t,0,3},DiscreteVariables->{n,h})", //
+        "{0,1,1,4,8}");
+    checkValue("NDSolveValue({x'(t)==If(t<1,1,-1),x(0)==0,h(0)==0,"
+        + "WhenEvent(Mod(t,1/4)==0,{h(t)->h(t)+1,\"RemoveEvent\"})},"
+        + "{h(0.3),h(1.1),h(2.9)},{t,0,3},DiscreteVariables->{h})", //
+        "{1,1,1}");
+  }
+
+  /** While the solution slides along a jump, its slope is the one of the surface. */
+  @Test
+  public void testDerivativeWhileSliding() {
+    checkValue("NDSolveValue({x'(t)==-Sign(x(t)-Sin(t)),x(0)==1/2,n(0)==0,m(0)==0,h(0)==0,"
+        + "WhenEvent(Mod(t,1/10)==0,h(t)->h(t)+1),WhenEvent(x'(t)<0,m(t)->m(t)+1),"
+        + "WhenEvent(x'(t)>0,n(t)->n(t)+1)},{m(1.5),m(1.65),m(4.5),n(1.65),n(4.65),n(4.95)},"
+        + "{t,0,5},DiscreteVariables->{n,m,h})", //
+        "{0,1,1,0,0,1}");
+  }
+
+  /** Late events with <code>a || b</code> in their condition act together with the other ones. */
+  @Test
+  public void testLateEventsTogether() {
+    String events = "WhenEvent(t>1, {a(t)->1}, \"Alternative\"->{0,0}), "
+        + "WhenEvent(a(t)>1/2&&b(t)>1/2, {b(t)->0}, \"Alternative\"->{1,0,1}), "
+        + "WhenEvent((a(t)>1/2&&b(t)>1/2||d(t)>3/2)&&d(t)<=1/2, {d(t)->1}, "
+        + "\"Alternative\"->{2,0,1})";
+    check("Through(NDSolveValue({a(0)==0, b(0)==1, d(0)==0, c'(t)==1, c(0)==0, " + events
+        + "}, {a, b, d}, {t, 0, 2}, DiscreteVariables->{a, b, d})[1.5])", //
+        "{1.0,0.0,1.0}");
   }
 }

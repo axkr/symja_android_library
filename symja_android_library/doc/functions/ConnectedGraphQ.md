@@ -22,4 +22,4 @@ True
 
 ### Github
 
-* [Implementation of ConnectedGraphQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/GraphFunctions.java#L1457) 
+* [Implementation of ConnectedGraphQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/builtin/GraphFunctions.java#L3047) 

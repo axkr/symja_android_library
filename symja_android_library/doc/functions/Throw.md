@@ -5,7 +5,7 @@
 Throw(value)
 ```
 
-> stops evaluation and returns `value` as the value of the nearest enclosing `Catch`. `Catch(value, tag)` is caught only by `Catch(expr, form)`, where `tag` matches `form`.
+> throws a value to be caught by `Catch`: the evaluation ends, and the innermost `Catch` around it returns `value`. `Throw(value, tag)` goes only to a `Catch(expr, form)` whose `form` matches the `tag`.
  
 
 ### Examples
@@ -38,4 +38,4 @@ Hold(Throw(1))
 
 ### Github
 
-* [Implementation of Throw](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java#L3200) 
+* [Implementation of Throw](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java#L3785) 

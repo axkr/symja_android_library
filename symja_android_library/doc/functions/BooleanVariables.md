@@ -4,7 +4,7 @@
 BooleanVariables(logical-expr)
 ```
 
-> gives a list of the boolean variables that appear in the `logical-expr`.
+> collects the variables of the logical expression `logical-expr` in a list.
 
 ### Examples
 
@@ -27,4 +27,4 @@ BooleanVariables(logical-expr)
 
 ### Github
 
-* [Implementation of BooleanVariables](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BooleanFunctions.java#L1606) 
+* [Implementation of BooleanVariables](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BooleanFunctions.java#L2230) 

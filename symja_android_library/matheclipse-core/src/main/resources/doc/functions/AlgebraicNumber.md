@@ -40,7 +40,7 @@ Root(-1+10*#1-#1^2+#1^3&,3,0)
 
 ### Related terms
 
-[AlgebraicNumberPolynomial](AlgebraicNumberPolynomial.md), [MinimalPolynomial](MinimalPolynomial.md), [Root](Root.md), [RootReduce](RootReduce.md), [ToNumberField](ToNumberField.md)
+[AlgebraicNumberPolynomial](AlgebraicNumberPolynomial.md), `MinimalPolynomial`, `Root`, `RootReduce`, [ToNumberField](ToNumberField.md)
 
 ### Implementation status
 
@@ -48,4 +48,4 @@ Root(-1+10*#1-#1^2+#1^3&,3,0)
 
 ### Github
 
-* [Implementation of AlgebraicNumber](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java)
+* [Implementation of AlgebraicNumber](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java#L42)

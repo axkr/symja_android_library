@@ -766,8 +766,10 @@ public class RegionMember extends AbstractFunctionEvaluator {
     if (coordinates(point, dimension).isNIL()) {
       return F.NIL;
     }
-    if (vertices.argSize() != dimension + 1) {
-      // a simplex which does not fill its embedding space - the linear system is not square
+    if (vertices.argSize() <= dimension) {
+      return thinSimplexMember(vertices, point, engine);
+    }
+    if (vertices.argSize() > dimension + 1) {
       return F.NIL;
     }
     if (dimension == 2) {
@@ -783,12 +785,51 @@ public class RegionMember extends AbstractFunctionEvaluator {
     if (lambda.isNIL()) {
       return F.NIL;
     }
-    IAST coefficients = (IAST) lambda;
+    return barycentricCondition((IAST) lambda);
+  }
+
+  /** The coordinates of the inner points of a simplex aren't negative and have at most the sum 1. */
+  private static IASTAppendable barycentricCondition(IAST coefficients) {
     IASTAppendable and = F.ast(S.And, coefficients.argSize() + 1);
     for (int i = 1; i <= coefficients.argSize(); i++) {
       and.append(F.GreaterEqual(coefficients.get(i), F.C0));
     }
     and.append(F.LessEqual(F.Total(coefficients), F.C1));
+    return and;
+  }
+
+  /**
+   * A simplex which doesn't fill its embedding space, like a triangle in space: the barycentric
+   * coordinates are the ones of the nearest point in the plane of its corners, and the point has to
+   * be that point.
+   *
+   * @return {@link F#NIL} if the corners lie in a space of a lower dimension than the simplex
+   */
+  private static @AllowNIL IExpr thinSimplexMember(IAST vertices, IExpr point, EvalEngine engine) {
+    final IExpr edges = engine.evaluate(edges(vertices));
+    final IExpr offset = engine.evaluate(F.Subtract(point, vertices.arg1()));
+    if (vertices.argSize() < 2 || edges.isMatrix(false) == null || !offset.isList()) {
+      return F.NIL;
+    }
+    final IExpr gram = engine.evaluate(F.Dot(edges, F.Transpose(edges)));
+    if (engine.evalQuiet(F.Det(gram)).isPossibleZero(true)) {
+      return F.NIL;
+    }
+    final IExpr lambda = engine.evalQuiet(F.LinearSolve(gram, F.Dot(edges, offset)));
+    if (!lambda.isList() || lambda.argSize() != edges.argSize()) {
+      return F.NIL;
+    }
+    final IExpr rest =
+        engine.evaluate(F.Together(F.Subtract(offset, F.Dot(lambda, edges))));
+    if (!rest.isList()) {
+      return F.NIL;
+    }
+    final IExpr tolerance = roundingError(F.list(vertices, point),
+        F.Max(F.Abs(F.Flatten(F.list(vertices, point)))), engine);
+    final IASTAppendable and = barycentricCondition((IAST) lambda);
+    for (IExpr x : (IAST) rest) {
+      and.append(F.Equal(withoutRounding(x, F.C0, tolerance), F.C0));
+    }
     return and;
   }
 

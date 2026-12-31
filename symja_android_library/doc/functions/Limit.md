@@ -18,6 +18,12 @@ Limit(expr, x->x0, Direction->1)
 
 > gives the limit as `x` increases in value approaching `x0` (`x` approaches `x0` "from the left" or "from below")
 
+```
+Limit(expr, {x, y, ...} -> {x0, y0, ...})
+```
+
+> gives the limit as the variables approach the point together. The limit is `Indeterminate` if two paths to the point give different values.
+
 The strings `"FromAbove"` and `"FromBelow"` can be used instead of `-1` and `1`; `Reals`, `Automatic`
 or `"TwoSided"` select the default two-sided limit.
 
@@ -47,16 +53,24 @@ Infinity
 
 >> Limit(Floor(x), x->2)
 Indeterminate
+
+>> Limit((x^3+y^3)/(x^2+y^2), {x,y}->{0,0})
+0
+
+>> Limit(x*y/(x^2+2*y^2), {x,y}->{0,0})
+Indeterminate
 ```
 
 
+The real part of a function next to a pole:
+
+```
+>> Limit(Re(Gamma(I*w)), w->0)
+-EulerGamma
+```
+
 ### Related terms 
 [D](D.md), [DSolve](DSolve.md), [Integrate](Integrate.md), [ND](ND.md), [NIntegrate](NIntegrate.md) 
-
-
-
-
-
 
 ### Implementation status
 
@@ -64,6 +78,6 @@ Indeterminate
 
 ### Github
 
-* [Implementation of Limit](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SeriesFunctions.java#L98) 
+* [Implementation of Limit](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Limit.java#L47)
 
-* [Rule definitions of Limit](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/LimitRules.m) 
+* [Rule definitions of Limit](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/LimitRules.m)

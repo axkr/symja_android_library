@@ -17,8 +17,8 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
  * <em>index</em> as the id, so the name at index <code>i</code> has to be the name of the symbol
  * whose <code>ID</code> constant is <code>i</code>. Nothing in the compiler enforces that: inserting
  * a symbol without renumbering the constants after it, or without inserting into
- * {@link ID#FUNCTION_NAMES} and {@link ID#LINE_NUMBER_OF_JAVA_CLASS} at the same index, still
- * compiles and then silently resolves names to the wrong symbols.
+ * {@link ID#FUNCTION_NAMES} at the same index, still compiles and then silently resolves names to
+ * the wrong symbols.
  *
  * <p>
  * The class comment in <code>ID.java</code> points at a generator
@@ -34,12 +34,6 @@ public class SymbolTableTest {
       Thread.currentThread().interrupt();
       throw new IllegalStateException(e);
     }
-  }
-
-  @Test
-  public void parallelTablesHaveTheSameLength() {
-    assertEquals(ID.FUNCTION_NAMES.length, ID.LINE_NUMBER_OF_JAVA_CLASS.length,
-        "FUNCTION_NAMES and LINE_NUMBER_OF_JAVA_CLASS are indexed by the same id");
   }
 
   @Test

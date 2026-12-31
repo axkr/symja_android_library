@@ -3,7 +3,7 @@
  *
  * Renders the JSON scene description that org.matheclipse.core.graphics.WebGLGraphics3D produces,
  * using Three.js. Requires three.module.js and OrbitControls.js to have been loaded and exposed as
- * window.THREE.
+ * window.THREE. Where the browser provides no WebGL, SoftwareRenderer draws the same scene.
  *
  * The converter decides everything: the visible range, where the
  * ticks go and what they read, which lights are installed. This file turns that into geometry and
@@ -575,6 +575,729 @@
         return '#' + ('000000' + value.toString(16)).slice(-6);
     }
 
+    // ----------------------------------------------------- without WebGL
+
+    /** sRGB bytes for linear light in steps of 1/4095, three.js's output encoding. */
+    var SRGB = null;
+
+    function srgbTable() {
+        if (SRGB === null) {
+            SRGB = new Uint8Array(4096);
+            for (var i = 0; i < 4096; i++) {
+                var c = i / 4095;
+                SRGB[i] = Math.round(255 * (c <= 0.0031308 ? 12.92 * c
+                    : 1.055 * Math.pow(c, 1 / 2.4) - 0.055));
+            }
+        }
+        return SRGB;
+    }
+
+    /** Numbers per vertex: position and normal in the camera's frame, then the colour. */
+    var STRIDE = 9;
+
+    /** A triangle with a longer edge than this, in CSS pixels, is split before it is lit. */
+    var MAX_LIT_EDGE = 40;
+
+    /** Lines are drawn this fraction of their distance nearer, so that they clear their surface. */
+    var LINE_BIAS = 0.003;
+
+    /** Of two lines this close in depth the later one shows: an axis lies on an edge of the box. */
+    var SAME_DEPTH = 1e-6;
+
+    /** How long the camera has to rest before the picture is drawn again at full quality. */
+    var REST_MILLIS = 120;
+
+    /**
+     * Draws a scene without WebGL, on the processor and into an ordinary 2D canvas.
+     *
+     * <p>A browser may refuse WebGL altogether - hardware acceleration is off, or it does not trust
+     * the graphics driver - and every 3D graphic on the page is lost with it. This class stands in
+     * for THREE.WebGLRenderer in that case: it has the few members buildScene uses, takes the
+     * same scene and lights it with the same formulas, so everything else, the turning of the
+     * scene and the tooltips included, does not notice the difference.
+     *
+     * <p>Every pixel keeps the depth of what it shows, so surfaces that cut through one another
+     * come out right. What it leaves out is what the scenes built here do not contain: textures on
+     * surfaces, shadows, environment maps. The light is worked out at the corners of small
+     * triangles rather than at every pixel. While the camera moves the picture is drawn at half
+     * the resolution, and once more at the full one when it rests.
+     *
+     * <p>Nothing is ever read back from a canvas: a browser that protects against fingerprinting
+     * answers that with noise.
+     */
+    function SoftwareRenderer() {
+        this.domElement = document.createElement('canvas');
+        this.domElement.style.display = 'block';
+        this.isSoftwareRenderer = true;
+        this.localClippingEnabled = false;
+        this.pixelRatio = 1;
+        this.width = 300;
+        this.height = 150;
+        this.shownCamera = null;
+        this.movedAt = 0;
+        this.fine = false;
+        this.buffer = document.createElement('canvas');
+        this.scratch = document.createElement('canvas');
+        this.mask = document.createElement('canvas');
+    }
+
+    /**
+     * Whether two matrices show the same picture. The controls work the camera out anew for every
+     * frame, and the last digits differ each time although nobody touched it.
+     */
+    function sameMatrix(a, b) {
+        var largest = 0, difference = 0;
+        for (var i = 0; i < 16; i++) {
+            largest = Math.max(largest, Math.abs(a[i]));
+            difference = Math.max(difference, Math.abs(a[i] - b[i]));
+        }
+        return difference <= 1e-6 * largest;
+    }
+
+    SoftwareRenderer.prototype.setPixelRatio = function (ratio) {
+        this.pixelRatio = ratio;
+    };
+
+    SoftwareRenderer.prototype.setSize = function (width, height) {
+        this.width = Math.max(1, Math.floor(width));
+        this.height = Math.max(1, Math.floor(height));
+        this.domElement.width = Math.max(1, Math.floor(this.width * this.pixelRatio));
+        this.domElement.height = Math.max(1, Math.floor(this.height * this.pixelRatio));
+        this.domElement.style.width = this.width + 'px';
+        this.domElement.style.height = this.height + 'px';
+        this.shownCamera = null;
+    };
+
+    SoftwareRenderer.prototype.dispose = function () {
+        this.pixels = this.depth = this.image = null;
+        this.shownCamera = null;
+    };
+
+    /** There is no context to give back. */
+    SoftwareRenderer.prototype.forceContextLoss = function () { };
+
+    /**
+     * Draw the scene, unless the picture already shows it. The scenes built here only change
+     * together with the camera or the size, so an unmoved camera costs nothing.
+     */
+    SoftwareRenderer.prototype.render = function (scene, camera) {
+        scene.updateMatrixWorld();
+        if (camera.parent === null) { camera.updateMatrixWorld(); }
+        var shown = this.shownCamera;
+        var now = Date.now();
+        var fine;
+        if (shown === null) {
+            fine = true;
+        } else if (!sameMatrix(shown[0], camera.matrixWorldInverse.elements)
+            || !sameMatrix(shown[1], camera.projectionMatrix.elements)) {
+            this.movedAt = now;
+            fine = false;
+        } else if (!this.fine && now - this.movedAt >= REST_MILLIS) {
+            fine = true;
+        } else {
+            return;
+        }
+        this.shownCamera = [camera.matrixWorldInverse.elements.slice(),
+            camera.projectionMatrix.elements.slice()];
+        this.fine = fine;
+        this.draw(scene, camera, fine ? 2 : 1);
+    };
+
+    SoftwareRenderer.prototype.draw = function (scene, camera, quality) {
+        var w = this.w = this.width * quality;
+        var h = this.h = this.height * quality;
+        if (!this.pixels || this.pixels.length !== w * h) {
+            this.buffer.width = w;
+            this.buffer.height = h;
+            this.image = this.buffer.getContext('2d').createImageData(w, h);
+            this.pixels = new Uint32Array(this.image.data.buffer);
+            this.bytes = this.image.data;
+            this.depth = new Float32Array(w * h);
+        }
+        this.quality = quality;
+        // a hairline is one pixel of the finished picture
+        this.lineWidth = Math.max(1, Math.round(quality / this.pixelRatio));
+        this.camera = camera;
+        this.view = camera.matrixWorldInverse.elements;
+        this.projection = camera.projectionMatrix.elements;
+        this.translucent = [];
+
+        var background = scene.background ? scene.background.getHex() : 0xffffff;
+        var fill = new Uint8Array([background >> 16 & 255, background >> 8 & 255, background & 255, 255]);
+        this.pixels.fill(new Uint32Array(fill.buffer)[0]);
+        this.depth.fill(Infinity);
+
+        this.collectLights(scene);
+        var sprites = [];
+        var self = this;
+        scene.traverseVisible(function (object) {
+            if (object.isSprite) {
+                sprites.push(object);
+            } else if (object.isMesh) {
+                self.drawMesh(object);
+            } else if (object.isLine) {
+                self.drawLine(object);
+            }
+        });
+
+        // what can be seen through is laid over the rest from back to front
+        var list = this.translucent;
+        list.sort(function (a, b) { return a.z - b.z; });
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].c) {
+                this.fillTriangle(list[i].a, list[i].b, list[i].c, list[i].material);
+            } else {
+                this.strokeSegment(list[i].a, list[i].b, list[i].material);
+            }
+        }
+        this.translucent = [];
+
+        this.buffer.getContext('2d').putImageData(this.image, 0, 0);
+        var canvas = this.domElement;
+        var ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(this.buffer, 0, 0, canvas.width, canvas.height);
+        for (var s = 0; s < sprites.length; s++) { this.drawSprite(ctx, sprites[s]); }
+    };
+
+    /** Read the lights into plain numbers in the camera's frame. */
+    SoftwareRenderer.prototype.collectLights = function (scene) {
+        var THREE = global.THREE;
+        var view = this.camera.matrixWorldInverse;
+        var ambient = this.ambient = [0, 0, 0];
+        var lights = this.lights = [];
+        scene.traverseVisible(function (light) {
+            if (!light.isLight) { return; }
+            var r = light.color.r * light.intensity;
+            var g = light.color.g * light.intensity;
+            var b = light.color.b * light.intensity;
+            if (light.isAmbientLight) {
+                ambient[0] += r;
+                ambient[1] += g;
+                ambient[2] += b;
+                return;
+            }
+            var at = new THREE.Vector3().setFromMatrixPosition(light.matrixWorld);
+            var entry = { r: r, g: g, b: b, positional: !light.isDirectionalLight };
+            if (light.target) {
+                var aim = at.clone()
+                    .sub(new THREE.Vector3().setFromMatrixPosition(light.target.matrixWorld))
+                    .transformDirection(view);
+                entry.dx = aim.x;
+                entry.dy = aim.y;
+                entry.dz = aim.z;
+            }
+            if (entry.positional) {
+                at.applyMatrix4(view);
+                entry.x = at.x;
+                entry.y = at.y;
+                entry.z = at.z;
+                entry.distance = light.distance;
+                entry.decay = light.decay;
+                entry.spot = !!light.isSpotLight;
+                if (entry.spot) {
+                    entry.coneCos = Math.cos(light.angle);
+                    entry.penumbraCos = Math.cos(light.angle * (1 - light.penumbra));
+                }
+            }
+            lights.push(entry);
+        });
+    };
+
+    /**
+     * Replace the surface colour of a vertex by the light that reaches the viewer from it, with
+     * the Lambert and Blinn-Phong terms of three.js's MeshPhongMaterial.
+     */
+    SoftwareRenderer.prototype.light = function (v, o, material) {
+        var nx = v[o + 3], ny = v[o + 4], nz = v[o + 5];
+        var length = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+        nx /= length; ny /= length; nz /= length;
+        var ex = 0, ey = 0, ez = 1;
+        if (!this.camera.isOrthographicCamera) {
+            length = Math.sqrt(v[o] * v[o] + v[o + 1] * v[o + 1] + v[o + 2] * v[o + 2]) || 1;
+            ex = -v[o] / length; ey = -v[o + 1] / length; ez = -v[o + 2] / length;
+        }
+        var dr = this.ambient[0], dg = this.ambient[1], db = this.ambient[2];
+        var sr = 0, sg = 0, sb = 0;
+        var specular = material.specular, shininess = material.shininess;
+        for (var i = 0; i < this.lights.length; i++) {
+            var light = this.lights[i];
+            var lx = light.dx, ly = light.dy, lz = light.dz, strength = 1;
+            if (light.positional) {
+                lx = light.x - v[o]; ly = light.y - v[o + 1]; lz = light.z - v[o + 2];
+                var distance = Math.sqrt(lx * lx + ly * ly + lz * lz) || 1e-12;
+                lx /= distance; ly /= distance; lz /= distance;
+                strength = 1 / Math.max(Math.pow(distance, light.decay), 0.01);
+                if (light.distance > 0) {
+                    var reach = Math.max(0, 1 - Math.pow(distance / light.distance, 4));
+                    strength *= reach * reach;
+                }
+                if (light.spot) {
+                    var t = (lx * light.dx + ly * light.dy + lz * light.dz - light.coneCos)
+                        / ((light.penumbraCos - light.coneCos) || 1e-12);
+                    t = Math.max(0, Math.min(1, t));
+                    strength *= t * t * (3 - 2 * t);
+                }
+            }
+            var cosine = (nx * lx + ny * ly + nz * lz) * strength;
+            if (!(cosine > 0)) { continue; }
+            var r = light.r * cosine, g = light.g * cosine, b = light.b * cosine;
+            dr += r; dg += g; db += b;
+            var hx = lx + ex, hy = ly + ey, hz = lz + ez;
+            length = Math.sqrt(hx * hx + hy * hy + hz * hz) || 1;
+            var dotNH = Math.max(0, Math.min(1, (nx * hx + ny * hy + nz * hz) / length));
+            var dotVH = Math.max(0, Math.min(1, (ex * hx + ey * hy + ez * hz) / length));
+            var fresnel = Math.pow(2, (-5.55473 * dotVH - 6.98316) * dotVH);
+            var lobe = 0.25 * (shininess * 0.5 + 1) * Math.pow(dotNH, shininess);
+            sr += r * lobe * (specular.r * (1 - fresnel) + fresnel);
+            sg += g * lobe * (specular.g * (1 - fresnel) + fresnel);
+            sb += b * lobe * (specular.b * (1 - fresnel) + fresnel);
+        }
+        var emissive = material.emissive;
+        v[o + 6] = (v[o + 6] * dr + sr) / Math.PI + emissive.r;
+        v[o + 7] = (v[o + 7] * dg + sg) / Math.PI + emissive.g;
+        v[o + 8] = (v[o + 8] * db + sb) / Math.PI + emissive.b;
+    };
+
+    /** The half spaces to keep, in the camera's frame: near, far and the material's own planes. */
+    SoftwareRenderer.prototype.clipPlanes = function (material) {
+        var p = this.projection;
+        var planes = [
+            [p[3] + p[2], p[7] + p[6], p[11] + p[10], p[15] + p[14]],
+            [p[3] - p[2], p[7] - p[6], p[11] - p[10], p[15] - p[14]]
+        ];
+        var own = this.localClippingEnabled ? material.clippingPlanes : null;
+        for (var i = 0; own && i < own.length; i++) {
+            var plane = own[i].clone().applyMatrix4(this.camera.matrixWorldInverse);
+            planes.push([plane.normal.x, plane.normal.y, plane.normal.z, plane.constant]);
+        }
+        return planes;
+    };
+
+    /** Cut a convex polygon, or an open run of two points, down to the half spaces. */
+    function clipVertices(vertices, planes, open) {
+        for (var p = 0; p < planes.length && vertices.length > 0; p++) {
+            var plane = planes[p];
+            var kept = null;
+            var distances = [];
+            for (var i = 0; i < vertices.length; i++) {
+                var v = vertices[i];
+                distances.push(plane[0] * v[0] + plane[1] * v[1] + plane[2] * v[2] + plane[3]);
+                if (distances[i] < 0) { kept = kept || []; }
+            }
+            if (kept === null) { continue; }
+            for (i = 0; i < vertices.length; i++) {
+                var j = (i + 1) % vertices.length;
+                if (distances[i] >= 0) { kept.push(vertices[i]); }
+                if (distances[i] < 0 !== distances[j] < 0 && !(open && j === 0)) {
+                    kept.push(mix(vertices[i], vertices[j],
+                        distances[i] / (distances[i] - distances[j])));
+                }
+            }
+            vertices = kept;
+        }
+        return vertices;
+    }
+
+    function mix(a, b, t) {
+        var result = new Array(a.length);
+        for (var i = 0; i < a.length; i++) { result[i] = a[i] + (b[i] - a[i]) * t; }
+        return result;
+    }
+
+    /** A vertex on the screen, as x, y, depth and colour; bias draws it nearer to the viewer. */
+    SoftwareRenderer.prototype.project = function (v, bias) {
+        var p = this.projection;
+        var x = v[0], y = v[1], z = v[2];
+        var w = p[3] * x + p[7] * y + p[11] * z + p[15];
+        var sx = (p[0] * x + p[4] * y + p[8] * z + p[12]) / w;
+        var sy = (p[1] * x + p[5] * y + p[9] * z + p[13]) / w;
+        if (bias) {
+            z *= 1 - bias;
+            w = p[3] * x + p[7] * y + p[11] * z + p[15];
+        }
+        var depth = (p[2] * x + p[6] * y + p[10] * z + p[14]) / w;
+        return [(sx + 1) * 0.5 * this.w, (1 - sy) * 0.5 * this.h, depth,
+            v[STRIDE - 3], v[STRIDE - 2], v[STRIDE - 1]];
+    };
+
+    SoftwareRenderer.prototype.drawMesh = function (mesh) {
+        var material = mesh.material;
+        if (Array.isArray(material)) { material = material[0]; }
+        if (!material || !material.visible || (material.transparent && material.opacity <= 0)) {
+            return;
+        }
+        if (!mesh.isInstancedMesh) {
+            this.drawInstance(mesh.geometry, material, mesh.matrixWorld, null);
+            return;
+        }
+        var THREE = global.THREE;
+        var own = new THREE.Matrix4(), world = new THREE.Matrix4(), tint = new THREE.Color();
+        for (var i = 0; i < mesh.count; i++) {
+            mesh.getMatrixAt(i, own);
+            world.multiplyMatrices(mesh.matrixWorld, own);
+            if (mesh.instanceColor) { mesh.getColorAt(i, tint); }
+            var color = mesh.instanceColor ? tint : null;
+            if (!this.drawBall(mesh.geometry, material, world, color)) {
+                this.drawInstance(mesh.geometry, material, world, color);
+            }
+        }
+    };
+
+    /**
+     * Draw a small sphere pixel by pixel instead of through its triangles, which are smaller than
+     * a pixel by then. A plot of thousands of points is only quick enough this way.
+     *
+     * @returns whether it could be drawn like this
+     */
+    SoftwareRenderer.prototype.drawBall = function (geometry, material, world, tint) {
+        if (geometry.type !== 'SphereGeometry' || material.transparent || material.clippingPlanes) {
+            return false;
+        }
+        var THREE = global.THREE;
+        var scale = new THREE.Vector3().setFromMatrixScale(world);
+        if (Math.abs(scale.x - scale.y) + Math.abs(scale.x - scale.z) > 1e-6 * scale.x) { return false; }
+        var radius = geometry.parameters.radius * scale.x;
+        var at = new THREE.Vector3().setFromMatrixPosition(world)
+            .applyMatrix4(this.camera.matrixWorldInverse);
+        var color = this.surfaceColor(material, tint);
+        var v = [at.x, at.y, at.z, 0, 0, 1, color[0], color[1], color[2]];
+        if (clipVertices([v], this.clipPlanes(material), true).length === 0) { return true; }
+        var middle = this.project(v, 0);
+        var size = Math.abs(this.project([at.x, at.y + radius, at.z, 0, 0, 0, 0, 0, 0], 0)[1] - middle[1]);
+        if (size > 12 * this.quality) { return false; }
+        size = Math.max(size, 0.5);
+        var front = this.project([at.x, at.y, at.z + radius, 0, 0, 0, 0, 0, 0], 0)[2];
+        var y1 = Math.min(this.h - 1, Math.floor(middle[1] + size));
+        var x1 = Math.min(this.w - 1, Math.floor(middle[0] + size));
+        for (var y = Math.max(0, Math.floor(middle[1] - size)); y <= y1; y++) {
+            for (var x = Math.max(0, Math.floor(middle[0] - size)); x <= x1; x++) {
+                var nx = (x + 0.5 - middle[0]) / size, ny = (middle[1] - y - 0.5) / size;
+                var rest = 1 - nx * nx - ny * ny;
+                if (rest < 0) { continue; }
+                var nz = Math.sqrt(rest);
+                var depth = middle[2] + (front - middle[2]) * nz;
+                if (depth > this.depth[y * this.w + x]) { continue; }
+                var lit = [at.x + nx * radius, at.y + ny * radius, at.z + nz * radius,
+                    nx, ny, nz, color[0], color[1], color[2]];
+                this.light(lit, 0, material);
+                this.plot(y * this.w + x, depth, lit[6], lit[7], lit[8], material);
+            }
+        }
+        return true;
+    };
+
+    SoftwareRenderer.prototype.surfaceColor = function (material, tint) {
+        var c = material.color;
+        return tint ? [c.r * tint.r, c.g * tint.g, c.b * tint.b] : [c.r, c.g, c.b];
+    };
+
+    SoftwareRenderer.prototype.drawInstance = function (geometry, material, world, tint) {
+        var THREE = global.THREE;
+        var positions = geometry.getAttribute('position');
+        if (!positions || positions.count === 0) { return; }
+        var normals = geometry.getAttribute('normal');
+        var colors = material.vertexColors ? geometry.getAttribute('color') : null;
+        var lit = material.isMeshPhongMaterial && !!normals;
+        var modelView = new THREE.Matrix4().multiplyMatrices(this.camera.matrixWorldInverse, world);
+        var m = modelView.elements;
+        var n = new THREE.Matrix3().getNormalMatrix(modelView).elements;
+        var base = this.surfaceColor(material, tint);
+        var count = positions.count;
+        var vertices = new Array(count);
+        for (var i = 0; i < count; i++) {
+            var x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
+            var v = [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13],
+                m[2] * x + m[6] * y + m[10] * z + m[14], 0, 0, 0, base[0], base[1], base[2]];
+            if (lit) {
+                x = normals.getX(i); y = normals.getY(i); z = normals.getZ(i);
+                v[3] = n[0] * x + n[3] * y + n[6] * z;
+                v[4] = n[1] * x + n[4] * y + n[7] * z;
+                v[5] = n[2] * x + n[5] * y + n[8] * z;
+            }
+            if (colors) {
+                v[6] *= colors.getX(i); v[7] *= colors.getY(i); v[8] *= colors.getZ(i);
+            }
+            vertices[i] = v;
+        }
+        var planes = this.clipPlanes(material);
+        var index = geometry.getIndex();
+        var corners = index ? index.count : count;
+        var mirrored = world.determinant() < 0;
+        for (i = 0; i + 2 < corners; i += 3) {
+            var a = vertices[index ? index.getX(i) : i];
+            var b = vertices[index ? index.getX(i + 1) : i + 1];
+            var c = vertices[index ? index.getX(i + 2) : i + 2];
+            var polygon = clipVertices([a, b, c], planes, false);
+            if (polygon.length < 3) { continue; }
+            var screen = [];
+            var area = 0;
+            for (var j = 0; j < polygon.length; j++) { screen.push(this.project(polygon[j], 0)); }
+            for (j = 1; j + 1 < screen.length; j++) {
+                area += (screen[j][0] - screen[0][0]) * (screen[j + 1][1] - screen[0][1])
+                    - (screen[j + 1][0] - screen[0][0]) * (screen[j][1] - screen[0][1]);
+            }
+            // y points down on the screen, so a front face, counterclockwise, has a negative area
+            var front = area < 0 !== mirrored;
+            if (area === 0 || (material.side === THREE.FrontSide && !front)
+                || (material.side === THREE.BackSide && front)) {
+                continue;
+            }
+            for (j = 1; j + 1 < polygon.length; j++) {
+                this.litTriangle(polygon[0], polygon[j], polygon[j + 1], material, lit, !front, 0);
+            }
+        }
+    };
+
+    /**
+     * Light a triangle at its corners and draw it. A large one is halved along its longest edge
+     * first, or the light would be spread evenly over a big face that has a highlight in it.
+     */
+    SoftwareRenderer.prototype.litTriangle = function (a, b, c, material, lit, flipped, level) {
+        // a thick line drawn on a surface comes nearer too; the material asks for it this way
+        var bias = material.polygonOffset && material.polygonOffsetFactor < 0 ? LINE_BIAS : 0;
+        var pa = this.project(a, bias), pb = this.project(b, bias), pc = this.project(c, bias);
+        if (lit && level < 12) {
+            var limit = MAX_LIT_EDGE * this.quality;
+            var ab = Math.pow(pa[0] - pb[0], 2) + Math.pow(pa[1] - pb[1], 2);
+            var bc = Math.pow(pb[0] - pc[0], 2) + Math.pow(pb[1] - pc[1], 2);
+            var ca = Math.pow(pc[0] - pa[0], 2) + Math.pow(pc[1] - pa[1], 2);
+            if (Math.max(ab, bc, ca) > limit * limit) {
+                if (bc >= ab && bc >= ca) {
+                    var t = a; a = b; b = c; c = t;
+                } else if (ca >= ab) {
+                    t = a; a = c; c = b; b = t;
+                }
+                // a and b now span the longest edge
+                var middle = mix(a, b, 0.5);
+                this.litTriangle(a, middle, c, material, lit, flipped, level + 1);
+                this.litTriangle(middle, b, c, material, lit, flipped, level + 1);
+                return;
+            }
+        }
+        if (lit) {
+            pa = this.shaded(a, pa, material, flipped);
+            pb = this.shaded(b, pb, material, flipped);
+            pc = this.shaded(c, pc, material, flipped);
+        }
+        if (material.transparent && material.opacity < 1) {
+            this.translucent.push({ a: pa, b: pb, c: pc, material: material,
+                z: a[2] + b[2] + c[2] });
+        } else {
+            this.fillTriangle(pa, pb, pc, material);
+        }
+    };
+
+    SoftwareRenderer.prototype.shaded = function (v, screen, material, flipped) {
+        var lit = v.slice();
+        if (flipped) { lit[3] = -lit[3]; lit[4] = -lit[4]; lit[5] = -lit[5]; }
+        this.light(lit, 0, material);
+        screen[3] = lit[6]; screen[4] = lit[7]; screen[5] = lit[8];
+        return screen;
+    };
+
+    /** Colour one pixel, over what is there if the material can be seen through. */
+    SoftwareRenderer.prototype.plot = function (at, depth, r, g, b, material) {
+        var table = srgbTable();
+        var bytes = this.bytes;
+        var o = at * 4;
+        r = table[r <= 0 ? 0 : r >= 1 ? 4095 : (r * 4095 + 0.5) | 0];
+        g = table[g <= 0 ? 0 : g >= 1 ? 4095 : (g * 4095 + 0.5) | 0];
+        b = table[b <= 0 ? 0 : b >= 1 ? 4095 : (b * 4095 + 0.5) | 0];
+        if (material.transparent && material.opacity < 1) {
+            var alpha = material.opacity;
+            bytes[o] += (r - bytes[o]) * alpha;
+            bytes[o + 1] += (g - bytes[o + 1]) * alpha;
+            bytes[o + 2] += (b - bytes[o + 2]) * alpha;
+        } else {
+            bytes[o] = r;
+            bytes[o + 1] = g;
+            bytes[o + 2] = b;
+        }
+        if (material.depthWrite) { this.depth[at] = depth; }
+    };
+
+    SoftwareRenderer.prototype.fillTriangle = function (a, b, c, material) {
+        var w = this.w, depths = this.depth;
+        var area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        if (area < 0) {
+            var t = b; b = c; c = t;
+            area = -area;
+        }
+        if (!(area > 1e-9)) { return; }
+        var x0 = Math.max(0, Math.ceil(Math.min(a[0], b[0], c[0]) - 0.5));
+        var x1 = Math.min(w - 1, Math.floor(Math.max(a[0], b[0], c[0]) - 0.5));
+        var y0 = Math.max(0, Math.ceil(Math.min(a[1], b[1], c[1]) - 0.5));
+        var y1 = Math.min(this.h - 1, Math.floor(Math.max(a[1], b[1], c[1]) - 0.5));
+        // the share of b and of c in a pixel, and how both change along a row and down a column
+        var bx = (c[1] - a[1]) / area, by = (a[0] - c[0]) / area;
+        var cx = (a[1] - b[1]) / area, cy = (b[0] - a[0]) / area;
+        for (var y = y0; y <= y1; y++) {
+            var sb = (x0 + 0.5 - a[0]) * bx + (y + 0.5 - a[1]) * by;
+            var sc = (x0 + 0.5 - a[0]) * cx + (y + 0.5 - a[1]) * cy;
+            var at = y * w + x0;
+            for (var x = x0; x <= x1; x++, at++, sb += bx, sc += cx) {
+                // the small allowance closes the seam two rounded neighbours would leave
+                if (sb < -1e-7 || sc < -1e-7 || sb + sc > 1.0000001) { continue; }
+                var depth = a[2] + sb * (b[2] - a[2]) + sc * (c[2] - a[2]);
+                if (depth > depths[at]) { continue; }
+                this.plot(at, depth, a[3] + sb * (b[3] - a[3]) + sc * (c[3] - a[3]),
+                    a[4] + sb * (b[4] - a[4]) + sc * (c[4] - a[4]),
+                    a[5] + sb * (b[5] - a[5]) + sc * (c[5] - a[5]), material);
+            }
+        }
+    };
+
+    SoftwareRenderer.prototype.drawLine = function (line) {
+        var THREE = global.THREE;
+        var material = line.material;
+        if (!material.visible || (material.transparent && material.opacity <= 0)) { return; }
+        var positions = line.geometry.getAttribute('position');
+        var colors = material.vertexColors ? line.geometry.getAttribute('color') : null;
+        var along = material.isLineDashedMaterial ? line.geometry.getAttribute('lineDistance') : null;
+        var m = new THREE.Matrix4()
+            .multiplyMatrices(this.camera.matrixWorldInverse, line.matrixWorld).elements;
+        var c = material.color;
+        var planes = this.clipPlanes(material);
+        var previous = null;
+        for (var i = 0; i < positions.count; i++) {
+            var x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
+            var v = [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13],
+                m[2] * x + m[6] * y + m[10] * z + m[14], 0, 0, 0,
+                c.r * (colors ? colors.getX(i) : 1), c.g * (colors ? colors.getY(i) : 1),
+                c.b * (colors ? colors.getZ(i) : 1), along ? along.getX(i) : 0];
+            if (previous && (!line.isLineSegments || i % 2 === 1)) {
+                var ends = clipVertices([previous, v], planes, true);
+                if (ends.length === 2) {
+                    var a = this.project(ends[0], LINE_BIAS), b = this.project(ends[1], LINE_BIAS);
+                    // where the ends lie along a dashed line
+                    a.push(ends[0][STRIDE]);
+                    b.push(ends[1][STRIDE]);
+                    if (material.transparent && material.opacity < 1) {
+                        this.translucent.push({ a: a, b: b, c: null, material: material,
+                            z: (ends[0][2] + ends[1][2]) * 1.5 });
+                    } else {
+                        this.strokeSegment(a, b, material);
+                    }
+                }
+            }
+            previous = v;
+        }
+    };
+
+    SoftwareRenderer.prototype.strokeSegment = function (a, b, material) {
+        var w = this.w, h = this.h, width = this.lineWidth;
+        var dx = b[0] - a[0], dy = b[1] - a[1];
+        var steep = Math.abs(dy) > Math.abs(dx);
+        var major = steep ? 1 : 0, minor = 1 - major;
+        if (a[major] > b[major]) {
+            var t = a; a = b; b = t;
+            dx = -dx;
+            dy = -dy;
+        }
+        var length = steep ? dy : dx;
+        var from = Math.max(0, Math.floor(a[major]));
+        var to = Math.min((steep ? h : w) - 1, Math.floor(b[major]));
+        var dashed = material.isLineDashedMaterial;
+        var period = dashed ? material.dashSize + material.gapSize : 0;
+        var limit = steep ? w : h;
+        for (var i = from; i <= to; i++) {
+            var s = length > 0 ? Math.max(0, Math.min(1, (i + 0.5 - a[major]) / length)) : 0;
+            if (dashed && (a[6] + s * (b[6] - a[6])) % period > material.dashSize) { continue; }
+            var depth = a[2] + s * (b[2] - a[2]);
+            var first = Math.round(a[minor] + s * (b[minor] - a[minor]) - width / 2);
+            for (var k = first; k < first + width; k++) {
+                if (k < 0 || k >= limit) { continue; }
+                var at = steep ? i * w + k : k * w + i;
+                if (depth > this.depth[at] + SAME_DEPTH) { continue; }
+                this.plot(at, depth, a[3] + s * (b[3] - a[3]), a[4] + s * (b[4] - a[4]),
+                    a[5] + s * (b[5] - a[5]), material);
+            }
+        }
+    };
+
+    /**
+     * Lay a label over the finished picture, without the parts that something nearer hides.
+     *
+     * <p>Which parts those are goes into a mask that is multiplied into the label, so the label
+     * itself never has to be read back.
+     */
+    SoftwareRenderer.prototype.drawSprite = function (ctx, sprite) {
+        var THREE = global.THREE;
+        var image = sprite.material.map && sprite.material.map.image;
+        if (!image) { return; }
+        var at = new THREE.Vector3().setFromMatrixPosition(sprite.matrixWorld)
+            .applyMatrix4(this.camera.matrixWorldInverse);
+        var vertex = [at.x, at.y, at.z, 0, 0, 0, 0, 0, 0];
+        if (clipVertices([vertex], this.clipPlanes(sprite.material), true).length === 0) { return; }
+        var p = this.project(vertex, 0);
+        // both are in pixels of the page, which is what updateSpriteScales aims at
+        var width = sprite.userData.pixelWidth, height = sprite.userData.pixelHeight;
+        var left = p[0] / this.quality - width / 2, top = p[1] / this.quality - height / 2;
+        var ratio = this.pixelRatio;
+
+        var q = this.quality;
+        var x0 = Math.floor(left * q), y0 = Math.floor(top * q);
+        var mw = Math.ceil(width * q) + 1, mh = Math.ceil(height * q) + 1;
+        var mask = null, hidden = 0;
+        if (sprite.material.depthTest) {
+            mask = new Uint8ClampedArray(mw * mh * 4);
+            for (var y = 0; y < mh; y++) {
+                for (var x = 0; x < mw; x++) {
+                    var bx = x0 + x, by = y0 + y;
+                    if (bx >= 0 && by >= 0 && bx < this.w && by < this.h
+                        && this.depth[by * this.w + bx] < p[2]) {
+                        hidden++;
+                    } else {
+                        mask[(y * mw + x) * 4 + 3] = 255;
+                    }
+                }
+            }
+        }
+        if (hidden === 0) {
+            ctx.drawImage(image, left * ratio, top * ratio, width * ratio, height * ratio);
+            return;
+        }
+        if (hidden === mw * mh) { return; }
+        this.mask.width = mw;
+        this.mask.height = mh;
+        this.mask.getContext('2d').putImageData(new ImageData(mask, mw, mh), 0, 0);
+        var scale = ratio / q;
+        this.scratch.width = Math.ceil(mw * scale);
+        this.scratch.height = Math.ceil(mh * scale);
+        var pen = this.scratch.getContext('2d');
+        pen.drawImage(image, (left - x0 / q) * ratio, (top - y0 / q) * ratio,
+            width * ratio, height * ratio);
+        pen.globalCompositeOperation = 'destination-in';
+        pen.drawImage(this.mask, 0, 0, mw * scale, mh * scale);
+        ctx.drawImage(this.scratch, x0 * scale, y0 * scale);
+    };
+
+    /** Whether the page has been told once that it has to do without WebGL. */
+    var softwareAnnounced = false;
+
+    /**
+     * WebGL if the browser provides it, and the processor if it does not.
+     *
+     * <p>Asked again for every scene: a browser can lose WebGL, or get it back, while the page is
+     * open.
+     */
+    function createRenderer() {
+        try {
+            return new global.THREE.WebGLRenderer({ antialias: true, alpha: true });
+        } catch (error) {
+            if (hasWebGL()) { throw error; }
+            if (!softwareAnnounced) {
+                softwareAnnounced = true;
+                console.warn('symja_webgl: this browser did not provide WebGL (' + error
+                    + '), so 3D graphics are drawn without it, which is slower. The cause is'
+                    + ' usually hardware acceleration switched off, or a graphics driver the'
+                    + ' browser declines to use.');
+            }
+            return new SoftwareRenderer();
+        }
+    }
+
     // ------------------------------------------------------------------ scene
 
     /**
@@ -780,7 +1503,7 @@
             scene.background = new THREE.Color(0xffffff);
         }
 
-        var renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        var renderer = createRenderer();
         renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
         renderer.setSize(width, height);
         while (container.firstChild) { container.removeChild(container.firstChild); }
@@ -1278,7 +2001,9 @@
                 }
                 // taken first, while the scene is still whole: everything below frees the
                 // geometries and the context it would be drawn from
-                var still = snapshot(renderer, scene, camera);
+                // a software renderer holds no context, so its canvas can stay as the still
+                var software = renderer.isSoftwareRenderer === true;
+                var still = software ? null : snapshot(renderer, scene, camera);
                 disposed = true;
                 cancelAnimationFrame(frame);
                 if (resizeObserver) {
@@ -1301,7 +2026,9 @@
                 // frees the GPU context, which is the whole point of tearing the scene down
                 renderer.dispose();
                 renderer.forceContextLoss();
-                if (still) {
+                if (software) {
+                    renderer.domElement.className = 'symja-webgl-still';
+                } else if (still) {
                     showStill(container, renderer.domElement, still);
                 } else {
                     while (container.firstChild) { container.removeChild(container.firstChild); }
@@ -1320,7 +2047,8 @@
     function hasWebGL() {
         try {
             var probe = document.createElement('canvas');
-            return !!(probe.getContext('webgl2') || probe.getContext('webgl'));
+            // three.js draws with WebGL 2 only
+            return !!probe.getContext('webgl2');
         } catch (error) {
             return false;
         }
@@ -1331,7 +2059,8 @@
      *
      * Every way this can fail used to leave an empty bordered box and a line in the console, so
      * all anyone could report was that the graphic "does not show up" - and the causes need
-     * telling apart: no WebGL at all, a scene that would not build, or three.js never arriving.
+     * telling apart: a scene that would not build, or three.js never arriving. A browser without
+     * WebGL is no failure, see SoftwareRenderer.
      */
     function showFailure(container, message) {
         while (container.firstChild) { container.removeChild(container.firstChild); }
@@ -1347,11 +2076,6 @@
 
     /** What to say about a scene that would not build. */
     function failureMessage(error) {
-        if (!hasWebGL()) {
-            return 'This browser did not provide WebGL, which 3D graphics need. That is usually '
-                + 'hardware acceleration switched off, or a graphics driver the browser declines '
-                + 'to use.';
-        }
         return '3D graphics could not be drawn: ' + error;
     }
 

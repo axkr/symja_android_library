@@ -17,7 +17,12 @@ See
 {2,3,5,7,13,17,19,31,61,89,107,127,521,607,1279,2203,2281,3217,4253,4423}
 ```
 
+The first exponents `p` for which `2^p - 1` is prime: [OEIS - A000043](https://oeis.org/A000043)
 
+```
+>> Table(MersennePrimeExponent(n), {n, 1, 20})
+{2,3,5,7,13,17,19,31,61,89,107,127,521,607,1279,2203,2281,3217,4253,4423}
+```
 
 ### Implementation status
 
@@ -25,4 +30,4 @@ See
 
 ### Github
 
-* [Implementation of MersennePrimeExponent](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L3975) 
+* [Implementation of MersennePrimeExponent](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L5664) 

@@ -38,4 +38,4 @@ Minimize(..., Method -> "ORTools")
 
 ### Github
 
-* [Implementation of Minimize](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/MinMaxFunctions.java#L1582) 
+* [Implementation of Minimize](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Minimize.java#L54) 

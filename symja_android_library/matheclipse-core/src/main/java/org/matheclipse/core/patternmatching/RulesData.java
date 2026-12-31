@@ -1403,7 +1403,8 @@ public final class RulesData implements Serializable {
    * The new rule goes before the first rule it is to be tried before; otherwise it is appended. Of
    * two rules without a run of arguments (<code>__</code>, <code>___</code>) which can match the
    * same expression, the one with the lower priority value is tried first; a definition which isn't
-   * for a built-in function also goes before every more general one. A rule with such a run
+   * for a built-in function also goes before every more general one, if the two have no conditions
+   * or the same conditions. A rule with such a run
    * is tried before another rule only if that one is more general (see {@link RuleGenerality}), so
    * two rules of which neither is more general keep the order of their definitions. An equivalent
    * rule with the same priority is replaced instead.
@@ -1494,6 +1495,12 @@ public final class RulesData implements Serializable {
         && lhs == matcher.getLHS() && newLHS == newPatternMatcher.getLHS()
         && RuleGenerality.covers(lhs, newLHS) && !RuleGenerality.covers(newLHS, lhs)) {
       // f[x_*(a_+b_)] goes before f[x_*y_], whatever their priorities are
+      return true;
+    }
+    if (newConditional && positional && lhs != matcher.getLHS()
+        && !RuleGenerality.isBuiltInRule(newLHS)
+        && RuleGenerality.narrowsWithSameConditions(matcher, newPatternMatcher)) {
+      // f[n_, 1] := a /; n > 3 goes before f[n_, k_] := b /; n > 3
       return true;
     }
     return precedesByPriority(matcher, priority, newLHS, lhsPriority, positional)

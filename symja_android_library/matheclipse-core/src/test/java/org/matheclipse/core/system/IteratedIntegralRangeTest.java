@@ -45,7 +45,7 @@ public class IteratedIntegralRangeTest extends ExprEvaluatorTestCase {
         "ConditionalExpression(4/c,Re(c)>0)");
     // of two conditions the stronger one is left
     check("Integrate(x^s,{y,0,3},{x,0,y})", //
-        "ConditionalExpression(3^(2+s)/((1+s)*(2+s)),s>-1)");
+        "ConditionalExpression(3^(2+s)/((1+s)*(2+s)),Re(s)>-1)");
   }
 
   /** A condition which is linear in the outer variable has to hold at the ends of its range. */
@@ -58,6 +58,6 @@ public class IteratedIntegralRangeTest extends ExprEvaluatorTestCase {
     check("Integrate(Exp(-(c-3*x)*y),{x,1,2},{y,0,Infinity})", //
         "ConditionalExpression(1/3*(-Log(-6+c)+Log(-3+c)),Re(c)>6)");
     check("Integrate(x^(s+y),{y,0,2},{x,0,1})", //
-        "ConditionalExpression(-Log(1+s)+Log(3+s),s>-1)");
+        "ConditionalExpression(-Log(1+s)+Log(3+s),Re(s)>-1)");
   }
 }

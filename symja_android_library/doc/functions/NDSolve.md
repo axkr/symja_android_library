@@ -14,6 +14,7 @@ Example taken from [Tutorial — Differential Equations](https://socialinnovatio
 
 ```
 >> model=NDSolve({x'(t) == 10*(y(t) - x(t)), y'(t) == x(t)*(28 - z(t)) - y(t), z'(t) == x(t)*y(t) - 8/3*z(t), x(0)== 0, y(0) == 1, z(0) == 0}, {x, y, z}, {t, 0, 20})
+{{x->InterpolatingFunction({{0.0,20.0}},<>),y->InterpolatingFunction({{0.0,20.0}},<>),z->InterpolatingFunction({{0.0,20.0}},<>)}}
 
 {{x->InterpolatingFunction({{0.0,20.0}},<>),y->InterpolatingFunction({{0.0,20.0}},<>),z->InterpolatingFunction({{0.0,20.0}},<>)}}
 ```
@@ -22,6 +23,7 @@ An `InterpolatingFunction` prints as the range it is defined on. Bind one to a s
 
 ```
 >> m = NDSolve({y'(x) == y(x), y(0) == 1}, y, {x, 0, 1}); f = y /. Part(m, 1); f(0.5)
+1.64872
 
 1.64872
 ```
@@ -30,6 +32,7 @@ Equations of higher order are reduced automatically:
 
 ```
 >> s = NDSolve({y''(x) + y(x) == 0, y(0) == 1, y'(0) == 0}, y, {x, 0, 4}); g = y /. Part(s, 1); g(N(Pi))
+-1.0
 
 -1.0
 ```
@@ -38,6 +41,7 @@ The initial conditions may be given at any point of the range, not only at its s
 
 ```
 >> h = NDSolve({w'(t) == w(t), w(1) == 1}, w, {t, 0, 2}); fw = w /. Part(h, 1); {fw(0.0), fw(2.0)}
+{0.367879,2.71828}
 
 {0.367879,2.71828}
 ```
@@ -52,6 +56,7 @@ A solution which blows up before the end of the requested range comes back defin
 
 ```
 >> b = NDSolve({y'(t) == y(t)^2, y(0) == 1}, y, {t, 0, 2}); fb = y /. Part(b, 1); fb(0.5)
+NDSolve: At t == 1.0, step size is effectively zero; singularity or stiff system suspected.2.0
 
 2.0
 ```
@@ -64,17 +69,71 @@ This is what a shooting method needs: it guesses initial values whose trajectory
 
 ```
 >> f=NDSolveValue({y'(x)==y(x),y(0)==1},y,{x,0,1},AccuracyGoal->6,PrecisionGoal->6);f(1.0)
+2.71828
 
 2.71828
 ```
 
-`Method` selects the time integration method: `"ExplicitRungeKutta"`, `"Adams"`, `"Extrapolation"`, `"FixedStep"`, `"StiffnessSwitching"` or `"BDF"`. By default (and with `"StiffnessSwitching"`) an explicit Runge-Kutta method is used until its steps are bounded by stability rather than accuracy - a stiff system - and a linearly implicit Rosenbrock method of order 4 takes over from there; `"BDF"` uses the Rosenbrock method throughout. Without `AccuracyGoal` and `PrecisionGoal` the stiff method works to about 8 digits. A named explicit method never switches. `"IDA"`, `"ImplicitRungeKutta"` and the `"LinearlyImplicit..."` submethods are not available.
+`Method` selects the time integration method: `"ExplicitRungeKutta"`, `"Adams"`, `"Extrapolation"`, `"FixedStep"`, `"StiffnessSwitching"` or `"BDF"`. By default (and with `"StiffnessSwitching"`) an explicit Runge-Kutta method is used until its steps are bounded by stability rather than accuracy - a stiff system - and a linearly implicit Rosenbrock method of order 4 takes over from there; `"BDF"` uses the Rosenbrock method throughout. Without `AccuracyGoal` and `PrecisionGoal` the stiff method works to about 8 digits. A named explicit method never switches.
 
 ```
 >> f=NDSolveValue({y'(x)==y(x),y(0)==1},y,{x,0,1},Method->"Adams");f(1.0)
+2.71828
 
 2.71828
 ```
+
+Methods which are built of simple steps keep a property of the solution. With `StartingStepSize` their steps have this size, otherwise the step size is controlled. For `"DoubleStep"` it is only the size of the first step:
+
+* `"SymplecticPartitionedRungeKutta"` for Hamiltonian systems, with `"DifferenceOrder"` 1, 2, 3, 4, 6, 8 or 10 and `"PositionVariables"`
+* `{"Projection", Method->m, "Invariants"->{...}}` keeps the given expressions constant
+* `{"OrthogonalProjection", Method->m, "Dimensions"->{n,p}}` keeps the columns of a matrix orthonormal
+* `{"Splitting", "Equations"->{eqs1,eqs2}, Method->{m1,m2}, "DifferenceOrder"->n}`
+* `{"Composition", Method->{...}, "Coefficients"->{...}}`
+* `{"DoubleStep", Method->m}`, `"LocallyExact"` and `"ExplicitModifiedMidpoint"`
+
+```
+>> NDSolveValue({q''(t)==-q(t),q(0)==1,q'(0)==0},q(2),{t,0,2},Method->{"SymplecticPartitionedRungeKutta","DifferenceOrder"->4})
+-0.416147
+
+-0.416147
+```
+
+`DiscreteVariables -> {d1, d2, ...}` names functions which keep their value between the actions of `WhenEvent` entries. Each one is integrated with `d'(t) == 0`, so it needs an initial value and changes only where an event sets it. A discrete variable which isn't asked for is left out of the result.
+
+```
+>> s=NDSolve({x'(t)==a(t),x(0)==0,a(0)==1,WhenEvent(Mod(t,1)==0,a(t)->-a(t))},x,{t,0,3},DiscreteVariables->{a});{x(0.5),x(1.5)}/.s
+{{0.5,0.5}}
+
+{{0.5,0.5}}
+```
+
+### Discontinuous right hand sides
+
+The integration stops where a term such as `Sign`, `UnitStep`, `Floor`, `Mod`, `If` or `Piecewise` jumps and goes on with the new value. If the solutions on both sides lead back to the surface of the jump, the solution slides along it:
+
+```
+>> NDSolveValue({y'(t)==Floor(t),y(0)==0},y(3),{t,0,3})
+3.0
+
+3.0
+
+>> NDSolveValue({y'(t)==1/2-Sign(y(t)),y(0)==1},y(3),{t,0,3})
+0.0
+
+0.0
+```
+
+With a `WorkingPrecision` of more digits than a machine number the points where a term jumps are located with this precision:
+
+```
+>> NDSolveValue({y'(t)==y(t)+UnitStep(y(t)-2),y(0)==1},y(1),{t,0,1},WorkingPrecision->30)
+3.07742274268856785304043120703
+
+3.07742274268856785304043120703
+```
+
+`Method->{"DiscontinuityProcessing"->False}` switches this off.
 
 ### EventLocator
 
@@ -84,6 +143,7 @@ The action has to be given with `:>` rather than `->`, so that it is held until 
 
 ```
 >> NDSolve({y'(t)==-y(t),y(0)==1},y,{t,0,10},Method->{"EventLocator","Event"->y(t)-0.5,"EventAction":>Throw(stop=t,"StopIntegration")});stop
+0.693147
 
 0.693147
 ```
@@ -92,6 +152,7 @@ An action which does not throw lets the integration continue, so events can be c
 
 ```
 >> n=0;NDSolve({y''(t)+y(t)==0,y(0)==1,y'(0)==0},y,{t,0,10},Method->{"EventLocator","Event"->y(t),"Direction"->1,"EventAction":>(n=n+1)});n
+1
 
 1
 ```
@@ -101,15 +162,10 @@ Events are only looked for where the event expression changes sign between two s
 ### Related terms
 [DSolve](DSolve.md), [InterpolatingFunction](InterpolatingFunction.md), [NRoots](NRoots.md), [Solve](Solve.md)
 
-
-
-
-
-
 ### Implementation status
 
 * &#x2611; - partially implemented
 
 ### Github
 
-* [Implementation of NDSolve](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NDSolve.java#L28) 
+* [Implementation of NDSolve](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NDSolve.java#L73)

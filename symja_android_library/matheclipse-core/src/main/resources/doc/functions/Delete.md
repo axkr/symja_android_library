@@ -4,7 +4,7 @@
 Delete(expr, n)
 ```
       
-> deletes the element at position `n` in `expr`. The position is counted from the end if `n` is negative.
+> deletes an element at a given position: the `n`-th element of `expr`, or the `n`-th element from its end for a negative `n`.
 
 ```
 Delete(expr, {m,n, ...})
@@ -34,4 +34,4 @@ Delete(expr, {m,n, ...})
 
 ### Github
 
-* [Implementation of Delete](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ListFunctions.java#L2107) 
+* [Implementation of Delete](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ListFunctions.java#L3141) 

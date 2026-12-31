@@ -28,6 +28,7 @@ import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.DMath;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.numerics.functions.HurwitzZetaKernel;
@@ -7141,6 +7142,12 @@ public class StatisticsContinousDistribution {
       }
       return F.NIL;
     }
+
+    @Override
+    public int status() {
+      // Quantile is missing
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
   }
 
 
@@ -7647,6 +7654,12 @@ public class StatisticsContinousDistribution {
         return ifFinite(F.Times(F.Sqr(dist.arg1()), standardCentralMoment(n, 2)), n, 2);
       }
       return F.NIL;
+    }
+
+    @Override
+    public int status() {
+      // Quantile is missing
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 

@@ -212,6 +212,7 @@ public class StreamPlot extends AbstractFunctionEvaluator {
       EvalEngine engine) {
     double length = DEFAULT_LENGTH;
     boolean whole = false;
+    boolean heads = true;
     IExpr style = F.NIL;
     IExpr colorFunction = overVectors ? S.None : S.Automatic;
     IExpr scaling = S.True;
@@ -223,7 +224,12 @@ public class StreamPlot extends AbstractFunctionEvaluator {
         whole = first.isNone();
         length = streamLength(first, length);
       } else if (key == S.StreamStyle) {
-        style = value;
+        if (value.isString("Line")) {
+          // the shape of the streamlines: pieces of the usual length without a head
+          heads = false;
+        } else {
+          style = value;
+        }
       } else if (key == S.StreamColorFunction) {
         colorFunction = value;
       } else if (key == S.StreamColorFunctionScaling) {
@@ -254,7 +260,7 @@ public class StreamPlot extends AbstractFunctionEvaluator {
           : segments(line.points);
       for (List<double[]> piece : pieces) {
         IAST points = streams.points(piece);
-        IAST drawn = whole ? F.Line(points) : F.Arrow(points);
+        IAST drawn = whole || !heads ? F.Line(points) : F.Arrow(points);
         // a piece is coloured where it starts
         double[] start = piece.get(0);
         double[] vector = streams.vectorAt(start[0], start[1]);
@@ -270,7 +276,7 @@ public class StreamPlot extends AbstractFunctionEvaluator {
           drawn = F.list(VectorPlot.color(streams.scaledSpeed(whole ? line.seedSpeed : speed)),
               drawn);
         }
-        if (!whole) {
+        if (!whole && heads) {
           // every arrow carries its own head, a quarter of its length and at most HEAD_SIZE
           drawn = F.list(VectorPlot.arrowheads(Math.min(HEAD_SIZE, length(piece) / 4.0)), drawn);
         }

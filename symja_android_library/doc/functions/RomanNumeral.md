@@ -25,6 +25,13 @@ Zeros are represented by `N`
 N
 ```
 
+The number of letters in the Roman numerals from `1` to `20`: [OEIS - A006968](https://oeis.org/A006968)
+
+```
+>> Table(StringLength(RomanNumeral(n)), {n, 1, 20})
+{1,2,3,2,1,2,3,4,2,1,2,3,4,3,2,3,4,5,3,2}
+```
+
 ### Related terms 
 [FromRomanNumeral](FromRomanNumeral.md) 
 
@@ -34,4 +41,4 @@ N
 
 ### Github
 
-* [Implementation of RomanNumeral](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/OutputFunctions.java#L731) 
+* [Implementation of RomanNumeral](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/OutputFunctions.java#L853) 

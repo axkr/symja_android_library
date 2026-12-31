@@ -25,10 +25,12 @@ Symbolic determinant:
 -c*e*g+b*f*g+c*d*h-a*f*h-b*d*i+a*e*i 
 ```
 
+The determinant of the matrix of the greatest common divisors of the row and column numbers: [OEIS - A001088](https://oeis.org/A001088)
 
-
-
-
+```
+>> Table(Det(Table(GCD(i, j), {i, n}, {j, n})), {n, 1, 10})
+{1,1,2,4,16,32,192,768,4608,18432}
+```
 
 ### Implementation status
 
@@ -36,4 +38,4 @@ Symbolic determinant:
 
 ### Github
 
-* [Implementation of Det](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L1462) 
+* [Implementation of Det](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L1412) 

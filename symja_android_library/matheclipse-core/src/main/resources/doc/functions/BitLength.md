@@ -22,10 +22,12 @@ BitLength(x)
 0    
 ```
 
+The number of binary digits of `n = 1, 2, 3, ...`: [OEIS - A070939](https://oeis.org/A070939)
 
-
-
-
+```
+>> Table(BitLength(n), {n, 1, 24})
+{1,2,2,3,3,3,3,4,4,4,4,4,4,4,4,5,5,5,5,5,5,5,5,5}
+```
 
 ### Implementation status
 
@@ -33,4 +35,4 @@ BitLength(x)
 
 ### Github
 
-* [Implementation of BitLength](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/IntegerFunctions.java#L185) 
+* [Implementation of BitLength](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/IntegerFunctions.java#L197) 

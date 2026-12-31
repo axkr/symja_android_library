@@ -318,7 +318,11 @@ public class ExprParserTestCase extends ExprEvaluatorTestCase {
     // (what the parser makes of Sqrt depends on the configuration the suite left behind)
     assertEquals(scriptExpressions("Sqrt[x + 1]"),
         scriptExpressions("\\!\\(\\*SqrtBox[\\(x + 1\\)]\\)"));
-    assertEquals("Surd[x, 3]", scriptExpressions("\\!\\(\\*RadicalBox[\"x\", \"3\"]\\)"));
+    // a radical is the principal root unless it is marked as the real-valued one
+    assertEquals("Power[x, Rational[1,3]]",
+        scriptExpressions("\\!\\(\\*RadicalBox[\"x\", \"3\"]\\)"));
+    assertEquals("Surd[x, 3]",
+        scriptExpressions("\\!\\(\\*RadicalBox[\"x\", \"3\", SurdForm -> True]\\)"));
     assertEquals("4", scriptExpressions("\\!\\(\\*InterpretationBox[\"four\", 4]\\)"));
     assertEquals("List[List[a, b], List[c, d]]",
         scriptExpressions("\\!\\(\\*GridBox[{{\"a\", \"b\"}, {\"c\", \"d\"}}]\\)"));
@@ -332,10 +336,10 @@ public class ExprParserTestCase extends ExprEvaluatorTestCase {
         scriptExpressions("\\!\\(\\*SuperscriptBox[\"f\", \"\\[Prime]\\[Prime]\"]\\)[x]"));
     assertEquals("Derivative[1, 0][p]", scriptExpressions("\\!\\(\\*SuperscriptBox[\"p\", "
         + "TagBox[RowBox[{\"(\", RowBox[{\"1\", \",\", \"0\"}], \")\"}], Derivative]]\\)"));
-    // a script which is no expression stays the mark it is drawn as
-    assertEquals("Overscript[x, \"_\"]",
+    // a bar above is an accent; a single sign beside it is a mark
+    assertEquals("OverBar[x]",
         scriptExpressions("\\!\\(\\*OverscriptBox[\\(x\\), \\(_\\)]\\)"));
-    assertEquals("Superscript[H, \"-\"]",
+    assertEquals("SuperMinus[H]",
         scriptExpressions("\\!\\(\\*SuperscriptBox[\"H\", \"-\"]\\)"));
     // the escape is a factor like any other
     assertEquals("Plus[1, Times[Power[y, 3], z]]",

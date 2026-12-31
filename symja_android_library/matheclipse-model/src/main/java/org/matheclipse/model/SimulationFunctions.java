@@ -287,14 +287,15 @@ final class SimulationFunctions {
     IASTAppendable results = F.ListAlloc();
     for (Simulation.Settings settings : arguments.settings(model, engine)) {
       // the settings are written into the flat model
-      FlatModel flat = new FlatModel(model, registry, settings.parameterValues, engine);
-      Simulation simulation = new Simulation(flat, settings, List.of(), engine);
-      IExpr result = simulation.run(arguments.variables);
+      Simulation.Run run = Simulation.run(
+          () -> new FlatModel(model, registry, settings.parameterValues, engine), settings,
+          simulation -> simulation.run(arguments.variables), engine);
+      IExpr result = run.result();
       if (result.isNIL()) {
         return F.NIL;
       }
       if (isWhole) {
-        simulation.checkEnd(((SimulationDataExpr) result).interval());
+        run.simulation().checkEnd(((SimulationDataExpr) result).interval());
       }
       results.append(result);
     }
@@ -371,7 +372,8 @@ final class SimulationFunctions {
       }
       Simulation.Settings settings = arguments.settings(model, engine).get(0);
       FlatModel flat =
-          new FlatModel(model, SystemModelRegistry.of(engine), settings.parameterValues, engine);
+          new FlatModel(model, SystemModelRegistry.of(engine), settings.parameterValues, names,
+              engine);
       return new Simulation(flat, settings, names, engine)
           .parametric(ast.arg2());
     }

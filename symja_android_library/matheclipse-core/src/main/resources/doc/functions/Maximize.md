@@ -13,9 +13,16 @@ See
  
 ```
 >> Maximize(-x^4-7*x^3+2*x^2 - 42,x) 
-{-42-7*(-21/8-Sqrt(505)/8)^3+2*(21/8+Sqrt(505)/8)^2-(21/8+Sqrt(505)/8)^4,{x->-21/8-Sqrt(505)/8}}
+{1/512*(57947+3535*Sqrt(505)),{x->1/8*(-21-Sqrt(505))}}
 ```
 				
+The maximum of `x^2/(1+E^x)` between its ends:
+
+```
+>> Maximize({x^2/(1+E^x), x>0}, x)
+{(2+ProductLog(2/E^2))^2/(1+E^(2+ProductLog(2/E^2))),{x->2+ProductLog(2/E^2)}}
+```
+
 Print a message if no maximum can be found
 
 ```
@@ -34,15 +41,10 @@ Maximize(..., Method -> "ORTools")
 ### Related terms 
 [Minimize](Minimize.md) 
 
-
-
-
-
-
 ### Implementation status
 
-* &#x2705; - full supported
+* &#x2611; - partially implemented
 
 ### Github
 
-* [Implementation of Maximize](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/MinMaxFunctions.java#L1517) 
+* [Implementation of Maximize](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Maximize.java#L83)

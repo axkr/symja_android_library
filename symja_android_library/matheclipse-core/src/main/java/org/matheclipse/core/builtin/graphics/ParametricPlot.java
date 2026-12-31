@@ -419,10 +419,26 @@ public class ParametricPlot extends Plot {
    * @param drawnPoints <code>{x, y, w}</code> for every drawn point, <code>w</code> the stretch of
    *        the parameter it stands for
    */
-  private static IExpr withAutomaticRange(IExpr graphics, IAST originalAST,
+  static IExpr withAutomaticRange(IExpr graphics, IAST originalAST,
       List<double[]> drawnPoints) {
+    final double[][] ranges = automaticRanges(originalAST, drawnPoints);
+    return ranges == null ? graphics
+        : withPlotRange(graphics, originalAST,
+            F.list(F.num(ranges[0][0]), F.num(ranges[0][1])), true,
+            F.list(F.num(ranges[1][0]), F.num(ranges[1][1])), true);
+  }
+
+  /**
+   * The automatic range <code>{{xMin, xMax}, {yMin, yMax}}</code> of the drawn points <code>{x, y,
+   * w}</code>, or <code>null</code> if it is the extent of the curve or if the call gives a
+   * <code>PlotRange</code>.
+   */
+  static double[][] automaticRanges(IAST originalAST, List<double[]> drawnPoints) {
     if (!GraphicsOptions.optionValue(originalAST, S.PlotRange, S.Automatic).isAutomatic()) {
-      return graphics;
+      return null;
+    }
+    if (drawnPoints.isEmpty()) {
+      return null;
     }
     // the scaling functions of the axes: a list for both, a single one for the y axis
     IExpr scaling = GraphicsOptions.optionValue(originalAST, S.ScalingFunctions, S.None);
@@ -474,12 +490,7 @@ public class ParametricPlot extends Plot {
         }
       }
     }
-    if (!narrowed) {
-      return graphics;
-    }
-    return withPlotRange(graphics, originalAST,
-        F.list(F.num(ranges[0][0]), F.num(ranges[0][1])), true,
-        F.list(F.num(ranges[1][0]), F.num(ranges[1][1])), true);
+    return narrowed ? ranges : null;
   }
 
   private static IAST parametricPlotToListPoints(IExpr functionOrListOfFunctions,
@@ -664,13 +675,29 @@ public class ParametricPlot extends Plot {
    */
   private static boolean hasPoleBetween(IExpr f, ISymbol tSym, double t1, double f1, double t2,
       double f2, double scale, EvalEngine engine) {
+    return signChange(f, tSym, t1, f1, t2, f2, scale, engine) != SignChange.CONTINUOUS;
+  }
+
+  /** What is between two samples of a function. */
+  enum SignChange {
+    /** a zero, or no change of sign */
+    CONTINUOUS,
+    /** a jump between finite values */
+    JUMP,
+    /** the values grow without bound, or there is no value */
+    POLE
+  }
+
+  /** The kind of the change of sign, see {@link #hasPoleBetween}. */
+  static SignChange signChange(IExpr f, ISymbol tSym, double t1, double f1, double t2, double f2,
+      double scale, EvalEngine engine) {
     if (!(f1 * f2 < 0.0)) {
-      return false;
+      return SignChange.CONTINUOUS;
     }
     // at a zero the size shrinks below the smaller end, at a pole it stays above it
     final double ends = Math.min(Math.abs(f1), Math.abs(f2));
     if (!(ends > 1.0e-9 * scale)) {
-      return false;
+      return SignChange.CONTINUOUS;
     }
     double a = t1;
     double fa = f1;
@@ -686,18 +713,18 @@ public class ParametricPlot extends Plot {
         fm = engine.evalDouble(F.subst(f, F.Rule(tSym, F.num(mid))));
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
-        return true;
+        return SignChange.POLE;
       }
       if (!Double.isFinite(fm)) {
-        return true;
+        return SignChange.POLE;
       }
       if (fm == 0.0 || Math.abs(fm) < 1.0e-3 * ends) {
         // shrinking towards a zero
-        return false;
+        return SignChange.CONTINUOUS;
       }
       if (Math.abs(fm) > 1.0e3 * Math.max(Math.abs(f1), Math.abs(f2))) {
         // growing towards a pole
-        return true;
+        return SignChange.POLE;
       }
       if (fa * fm < 0.0) {
         b = mid;
@@ -706,7 +733,26 @@ public class ParametricPlot extends Plot {
         fa = fm;
       }
     }
-    return Math.abs(fm) > ends;
+    return Math.abs(fm) > ends ? SignChange.JUMP : SignChange.CONTINUOUS;
+  }
+
+  /**
+   * Whether <code>f</code> grows without bound from <code>t</code> towards <code>end</code>: a
+   * thousand times nearer to a pole the value is much larger, next to any other point it isn't.
+   */
+  static boolean isPoleAt(IExpr f, ISymbol tSym, double end, double t, double scale,
+      EvalEngine engine) {
+    try {
+      final double far =
+          engine.evalDouble(F.subst(f, F.Rule(tSym, F.num(end + (t - end) * 0x1p-10))));
+      final double near =
+          engine.evalDouble(F.subst(f, F.Rule(tSym, F.num(end + (t - end) * 0x1p-20))));
+      return Double.isFinite(far)
+          && Math.abs(near) > 5.0 * Math.max(Math.abs(far), Double.isFinite(scale) ? scale : 0.0);
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return false;
+    }
   }
 
   /**
@@ -714,7 +760,7 @@ public class ParametricPlot extends Plot {
    * <code>{x, y, w}</code>, <code>w</code> half the parameter distance between the neighbours of
    * the point on the polyline: a point next to a break stands for the stretch on its own side only.
    */
-  private static void addWeighted(List<double[]> run, List<double[]> drawnPoints) {
+  static void addWeighted(List<double[]> run, List<double[]> drawnPoints) {
     int size = run.size();
     for (int i = 0; i < size; i++) {
       double[] point = run.get(i);
@@ -726,7 +772,7 @@ public class ParametricPlot extends Plot {
   }
 
   /** The median size of the finite values of coordinate <code>index</code> of the samples. */
-  private static double medianSize(List<double[]> samples, int index) {
+  static double medianSize(List<double[]> samples, int index) {
     double[] sizes = samples.stream().mapToDouble(sample -> Math.abs(sample[index]))
         .filter(Double::isFinite).sorted().toArray();
     return sizes.length == 0 ? Double.NaN : sizes[sizes.length / 2];

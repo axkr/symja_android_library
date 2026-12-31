@@ -24,10 +24,19 @@ See
 3840
 ```
 
+The double factorials for `n = 0, 1, 2, ...`: [OEIS - A006882](https://oeis.org/A006882)
 
+```
+>> Table(n!!, {n, 0, 16})
+{1,1,2,3,8,15,48,105,384,945,3840,10395,46080,135135,645120,2027025,10321920}
+```
 
+The products of the odd numbers from `1` to `2*n - 1`: [OEIS - A001147](https://oeis.org/A001147)
 
-
+```
+>> Table((2*n - 1)!!, {n, 0, 11})
+{1,1,3,15,105,945,10395,135135,2027025,34459425,654729075,13749310575}
+```
 
 ### Implementation status
 
@@ -35,4 +44,4 @@ See
 
 ### Github
 
-* [Implementation of Factorial2](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L2678) 
+* [Implementation of Factorial2](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L3750) 

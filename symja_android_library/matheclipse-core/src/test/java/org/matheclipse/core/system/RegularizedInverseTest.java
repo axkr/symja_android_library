@@ -39,8 +39,9 @@ public class RegularizedInverseTest extends ExprEvaluatorTestCase {
         "1");
     check("N(BetaRegularized(10^-36,1/2,10^6),20)", //
         "0.0000000000000011283790260481255024");
-    check("BetaRegularized(1/2,3,900)", //
-        "BetaRegularized(1/2,3,900)");
+    // the finite sum is added up to the order 1000
+    check("BetaRegularized(1/2,3,1200)", //
+        "BetaRegularized(1/2,3,1200)");
     check("GammaRegularized(60.0,0.002)", //
         "1.0");
   }

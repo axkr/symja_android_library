@@ -755,6 +755,7 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
 
   /** Integer points of an unbounded region with an objective which grows in every direction. */
   @Test
+  @Tag(TestTags.SLOW)
   public void testIntegerExtremumWithGrowingObjective() {
     check("Minimize({u^2 + v^2 + w^2, 3*u + 5*v + 7*w == 11}, {u, v, w}, Integers)", //
         "{5,{u->-1,v->0,w->2}}");
@@ -777,9 +778,8 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
         "{0.0,{x->Infinity}}");
     check("Minimize({-1.0+Tanh(x), x<0}, x)", //
         "{-2.0,{x->-Infinity}}");
-    // a feasible point beats the point of the numeric search
     check("Maximize({100.0/(1.0+E^(-x))-100.0, x>0}, x)", //
-        "Maximize({-100.0+100.0/(1.0+E^(-x)),x>0},x)");
+        "{0.0,{x->Infinity}}");
     // bounded functions which the numeric search calls unbounded
     check("Minimize(-1.0+Tanh(x), x)", //
         "Minimize(-1.0+Tanh(x),x)");
@@ -803,7 +803,7 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
     check("FunctionRange(-1.0+Tanh(Abs(x)), x, y)", //
         "-1.0<=y<0.0");
     check("FunctionRange(100.0/(1.0+E^(-Abs(x)))-100.0, x, y)", //
-        "-50.0<=y<=0.0");
+        "-50.0<=y<0.0");
   }
 
   @Test

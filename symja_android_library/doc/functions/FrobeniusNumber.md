@@ -22,6 +22,12 @@ See:
 Infinity
 ```
 
+The largest amount which can't be paid with coins of the values `n` and `n + 1`, for `n` from `2`: [OEIS - A028387](https://oeis.org/A028387)
+
+```
+>> Table(FrobeniusNumber({n, n + 1}), {n, 2, 16})
+{1,5,11,19,29,41,55,71,89,109,131,155,181,209,239}
+```
 
 ### Related terms 
 [FrobeniusSolve](FrobeniusSolve.md), [IntegerPartitions](IntegerPartitions.md) 
@@ -37,4 +43,4 @@ Infinity
 
 ### Github
 
-* [Implementation of FrobeniusNumber](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L3091) 
+* [Implementation of FrobeniusNumber](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L4487) 

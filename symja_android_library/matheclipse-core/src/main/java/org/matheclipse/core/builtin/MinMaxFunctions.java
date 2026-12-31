@@ -1720,23 +1720,20 @@ public class MinMaxFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr function = ast.arg1();
       IExpr arg2 = ast.arg2();
-      // TODO implement different domains
-      // ISymbol domain = S.Reals;
-      // if (ast.argSize() >= 3) {
-      // if (!domain.equals(ast.arg3())) {
-      //
-      // }
-      // }
+      final IExpr domain = ast.isAST3() ? ast.arg3() : S.Reals;
+      if (domain != S.Reals && domain != S.Integers) {
+        return F.NIL;
+      }
       IAST variables = arg2.makeList();
       if (variables.argSize() != 1 || !variables.arg1().isSymbol()) {
         return F.NIL;
       }
-      return Util.periodicity(function, (ISymbol) variables.arg1());
+      return Util.functionPeriod(function, (ISymbol) variables.arg1(), domain, engine);
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_2_3;
     }
 
     @Override

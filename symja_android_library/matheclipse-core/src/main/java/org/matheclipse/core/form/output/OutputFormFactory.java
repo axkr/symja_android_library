@@ -5,6 +5,7 @@ import java.math.BigInteger;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import org.apache.commons.io.output.StringBuilderWriter;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.hipparchus.linear.RealMatrix;
@@ -15,6 +16,7 @@ import org.matheclipse.core.convert.AST2Expr;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TeXUtilities;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.steps.StepDescription;
 import org.matheclipse.core.eval.steps.StepsTree;
@@ -2579,6 +2581,15 @@ public class OutputFormFactory {
             case ID.Slot:
             case ID.SlotSequence:
               if (convertSlot(buf, list)) {
+                return;
+              }
+              break;
+            case ID.TeXForm:
+              // in a held expression, TeXForm(x) is evaluated to a string otherwise
+              if (list.isAST1() && !fInputForm) {
+                final StringBuilderWriter tex = new StringBuilderWriter();
+                new TeXUtilities(EvalEngine.get(), fRelaxedSyntax).toTeX(list.arg1(), tex, false);
+                append(buf, tex.toString());
                 return;
               }
               break;

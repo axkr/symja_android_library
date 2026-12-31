@@ -73,8 +73,9 @@ public final class ASTRealMatrix extends AbstractAST
     for (int i = 0; i < rows; i++) {
       for (int j = 0; j < cols; j++) {
         matrix[i][j] = function.applyAsDouble(matrix[i][j]);
-        if (Double.isNaN(matrix[i][j])) {
-          // outside the real domain, e.g. ArcCos(2.0); the caller evaluates element-wise
+        if (!Double.isFinite(matrix[i][j])) {
+          // outside the real domain, e.g. ArcCos(2.0), beyond the machine range, e.g. Sinh(800.0), or
+          // a pole, e.g. Csch(0.0); the caller evaluates element-wise
           return null;
         }
       }

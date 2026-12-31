@@ -6239,6 +6239,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testGoldbachList() {
+    // 4 is the only even number whose pair contains the prime 2
+    check("GoldbachList({0,2,4,6,8,10})", //
+        "{{},{},{{2,2}},{{3,3}},{{3,5}},{{3,7},{5,5}}}");
+    check("GoldbachList(4,1)", //
+        "{{2,2}}");
     check("GoldbachList(64)", //
         "{{3,61},{5,59},{11,53},{17,47},{23,41}}");
     check("GoldbachList(64,2)", //
@@ -7292,6 +7297,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "0");
     check("Expand(Discriminant((a*x+b)*(c*x+d),x)-(a*d-b*c)^2)", //
         "0");
+    check("Discriminant((3*x+a+b)^2*(x-c)^2*(x+1),x)", //
+        "0");
+    check("Discriminant((3*x+a+I*b)^2*(x-c/2)^2*(b*x+1),x)", //
+        "0");
+    // zero only at some values of the parameters
+    check("Discriminant((x+a)*(x+b),x)", //
+        "-4*a*b+(a+b)^2");
+    check("Discriminant((x+a)^2*(x+b),x)+Discriminant((x-a)*(x-1106),x)/.a->1106", //
+        "0");
   }
 
   @Test
@@ -8081,6 +8095,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
             + "ShortElectronicConfiguration),EntityProperty(Element,SpecificHeat),"
             + "EntityProperty(Element,StableIsotopes),"
             + "EntityProperty(Element,ThermalConductivity),EntityProperty(Element,"
+            + "Valence),EntityProperty(Element,"
             + "ValenceElectronCount),EntityProperty(Element,VanDerWaalsRadius),EntityProperty(Element,"
             + "VaporizationHeat),EntityProperty(Element,VickersHardness),EntityProperty(Element,"
             + "YoungModulus)}");
@@ -8285,7 +8300,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Length(EntityList(EntityClass(\"Element\", \"NobleGas\")))", //
         "6");
     check("Length(ElementData(\"Properties\"))", //
-        "43");
+        "44");
 
     // properties worked out from the table rather than stored in it
     check("ElementData(\"Carbon\", \"ProtonCount\")", //
@@ -23201,13 +23216,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Solve(2^x+5^x==7,x,Reals)", //
         "{{x->1}}");
     check("Solve(2^x+5^x==12,x,Reals)", //
-        "{{x->Root({-12+2^#1+5^#1&,1.390763747974537})}}");
+        "{{x->Root({-12+2^#1+5^#1&,1.39076})}}");
     check("Solve(3^x+7^x==10*x,x,Reals)", //
-        "{{x->1},{x->Root({3^#1+7^#1-10*#1&,0.3380095084620843})}}");
+        "{{x->1},{x->Root({3^#1+7^#1-10*#1&,0.33801})}}");
     check("Solve(E^x+3^x==-1,x,Reals)", //
         "{}");
     check("N(x/.Solve(2^x+5^x==12,x,Reals))", //
-        "{1.390763747974537}");
+        "{1.39076}");
     check("Solve(2^x+Sin(x)==3,x,Reals)", //
         "Solve(2^x+Sin(x)==3,x,Reals)");
     check("Solve(x*E^x==-1/5,x,Reals)", //
@@ -24323,7 +24338,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Length(Solve(E^x + E^(2*x)/10^8 == x^2/500, x, Reals))", //
         "1");
     check("N(x /. Solve(E^x + E^(2*x)/10^8 == x^2/500, x, Reals))", //
-        "{-3.6339614017154993}");
+        "{-3.63396}");
     // both ProductLog branches once
     check("Length(Solve(E^x == 200*x, x, Reals))", //
         "2");
@@ -25703,6 +25718,99 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // TODO implement for multiple variables
     check("FunctionPeriod(Cos(x) + Sin(y), {x, y})", //
         "FunctionPeriod(Cos(x)+Sin(y),{x,y})");
+    // an exponential with an imaginary exponent
+    check("FunctionPeriod(E^(3*I*x), x)", //
+        "2/3*Pi");
+    check("FunctionPeriod(E^(-7*I*t/2), t)", //
+        "4/7*Pi");
+    check("FunctionPeriod(3^(I*x), x)", //
+        "(2*Pi)/Log(3)");
+    check("FunctionPeriod(E^(2*I*b*x), x)", //
+        "Pi/Abs(b)");
+    // no period
+    check("FunctionPeriod(E^((2+I)*x), x)", //
+        "0");
+    check("FunctionPeriod(x^3-x, x)", //
+        "0");
+  }
+
+  @Test
+  public void testFunctionPeriodOfComposition() {
+    // the inner function decides, not the outer one
+    check("FunctionPeriod(Sin(x^2), x)", //
+        "0");
+    check("FunctionPeriod(Cos(Log(x)), x)", //
+        "FunctionPeriod(Cos(Log(x)),x)");
+    check("FunctionPeriod(E^Cos(5*x), x)", //
+        "2/5*Pi");
+    check("FunctionPeriod(Log(3+Sin(4*x)), x)", //
+        "Pi/2");
+    check("FunctionPeriod(Sin(x+Cos(x)), x)", //
+        "2*Pi");
+    check("FunctionPeriod(Sin(x/3+Cos(x)), x)", //
+        "6*Pi");
+    check("FunctionPeriod(Max(Sin(x),Cos(2*x)), x)", //
+        "2*Pi");
+  }
+
+  @Test
+  public void testFunctionPeriodMod() {
+    check("FunctionPeriod(Mod(x,5), x)", //
+        "5");
+    check("FunctionPeriod(Mod(3*x,4), x)", //
+        "4/3");
+    check("FunctionPeriod(Mod(x,5)+Cos(Pi*x), x)", //
+        "10");
+    check("FunctionPeriod(Cos(Mod(x,3)), x)", //
+        "3");
+    check("FunctionPeriod(TriangleWave(x/4), x)", //
+        "4");
+  }
+
+  @Test
+  public void testFunctionPeriodIntegers() {
+    check("FunctionPeriod(Cos(2*Pi*n/9), n, Integers)", //
+        "9");
+    // 9/2 on the reals
+    check("FunctionPeriod(Cos(4*Pi*n/9), n, Integers)", //
+        "9");
+    check("FunctionPeriod((-1)^n+Mod(n,6), n, Integers)", //
+        "6");
+    check("FunctionPeriod(Cos(n), n, Integers)", //
+        "0");
+    check("FunctionPeriod(Cos(x), x, Reals)", //
+        "2*Pi");
+  }
+
+  @Test
+  public void testFunctionPeriodModularPolynomial() {
+    // the same value at all integers
+    check("FunctionPeriod(Sin(3*Pi*n), n, Integers)", //
+        "1");
+    check("FunctionPeriod(Mod(n^2+1,5), n, Integers)", //
+        "5");
+    // smaller than the modulus
+    check("FunctionPeriod(Mod(n^2,12), n, Integers)", //
+        "6");
+    check("FunctionPeriod(Cos(Pi*n^2/5), n, Integers)", //
+        "10");
+    check("FunctionPeriod(Mod(n^2,3)+n, n, Integers)", //
+        "FunctionPeriod(n+Mod(n^2,3),n,Integers)");
+  }
+
+  @Test
+  public void testFunctionPeriodProvedNotPeriodic() {
+    check("FunctionPeriod(3*Cos(x^2-x)+2, x)", //
+        "0");
+    check("FunctionPeriod(Cos(x)+Cos(Sqrt(3)*x), x)", //
+        "0");
+    check("FunctionPeriod(Sin(x)+x/(1+x^2), x)", //
+        "0");
+    check("FunctionPeriod(E^(2*x)-Cos(3*x), x)", //
+        "0");
+    // the period depends on a
+    check("FunctionPeriod(Sin(x)+Sin(a*x), x)", //
+        "FunctionPeriod(Sin(x)+Sin(a*x),x)");
   }
 
   @Test
@@ -41861,7 +41969,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   public void testSign() {
 
     check("Sign(1.0+I)", //
-        "0.7071067811865475+I*0.7071067811865475");
+        "0.707107+I*0.707107");
     check("Sign(E - Pi)", //
         "-1");
     check(

@@ -61,4 +61,4 @@ The vertex `4` has an incoming, but no outgoing edge:
 
 ### Github
 
-* [Implementation of KCoreComponents](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/KCoreComponents.java)
+* [Implementation of KCoreComponents](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/KCoreComponents.java#L38)

@@ -788,6 +788,29 @@ public class SumTest extends ExprEvaluatorTestCase {
     // a polynomial summand is rejected by the Gosper-only method
     check("Sum(a^i, i, Method->\"Gosper\")", //
         "a^i/(-1+a)");
+    // the antidifference of a polynomial in the basis of the falling factorials
+    check("Sum(k^2, k, Method->\"Polynomial\")", //
+        "FactorialPower(k,2)/2+FactorialPower(k,3)/3");
+    check("Sum(k^3, {k,1,n}, Method->\"Polynomial\")", //
+        "FactorialPower(1+n,2)/2+FactorialPower(1+n,3)+FactorialPower(1+n,4)/4");
+    check("Table(Sum(k^5, {k,3,n}, Method->\"Polynomial\")-Sum(k^5, {k,3,n}), {n,3,9})", //
+        "{0,0,0,0,0,0,0}");
+  }
+
+  /** The polynomial part of an improper rational summand has the degree 2 or higher. */
+  @Test
+  public void testSumRationalWithPolynomialPart() {
+    check("Sum((k^3+1)/(k+1/2), {k,1,n})", //
+        "n/6+n^2/4+n^3/3+7/8*(-PolyGamma(0,3/2)+PolyGamma(0,3/2+n))");
+    // the closed form agrees with the sum of the terms
+    check("s=Sum(k^4/(k+a), {k,1,n});FreeQ(s,Sum)", //
+        "True");
+    check("Table(Simplify((s/.{a->2,n->m})-Total(Table(k^4/(k+2), {k,1,m}))), {m,1,6})", //
+        "{0,0,0,0,0,0}");
+    check("s=Sum(k^5/(k+a)^2, {k,2,n});FreeQ(s,Sum)", //
+        "True");
+    check("Table(Simplify((s/.{a->1,n->m})-Total(Table(k^5/(k+1)^2, {k,2,m}))), {m,2,6})", //
+        "{0,0,0,0,0}");
   }
 
   @Test

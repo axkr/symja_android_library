@@ -1556,6 +1556,60 @@ final class DSolveODE {
     return conditions;
   }
 
+  /**
+   * The general solution <code>Sqrt(x)*(C(1)*BesselJ(n,u)+C(2)*BesselY(n,u))</code> with
+   * <code>u=c*x^(1/(2*n))</code> of <code>y''(x)+k*x^m*y(x)==0</code>, <code>n=1/(m+2)</code>, in
+   * the power series <code>Hypergeometric0F1(1-n,-u^2/4)</code> and
+   * <code>x*Hypergeometric0F1(1+n,-u^2/4)</code>, which have values at <code>x==0</code>; with
+   * <code>u^2/4</code> for <code>BesselI</code> and <code>BesselK</code>.
+   *
+   * @return {@link F#NIL} for another function
+   */
+  private static @AllowNIL IExpr regularAtZero(IExpr root, IExpr xVar, EvalEngine engine) {
+    final IExpr expanded = engine.evaluate(F.Expand(root));
+    if (!expanded.isPlus() || expanded.argSize() != 2) {
+      return F.NIL;
+    }
+    IExpr order = F.NIL;
+    IExpr square = F.NIL;
+    final IExpr[] constants = new IExpr[2];
+    for (int i = 0; i < 2; i++) {
+      final IExpr term = ((IAST) expanded).get(i + 1);
+      final IAST factors = term.isTimes() ? (IAST) term : F.unaryAST1(S.Times, term);
+      final int bessel = factors.indexOf(e -> e.isAST(S.BesselJ, 3) || e.isAST(S.BesselY, 3)
+          || e.isAST(S.BesselI, 3) || e.isAST(S.BesselK, 3));
+      final int constant = factors.indexOf(e -> e.isAST(S.C, 2));
+      if (bessel <= 0 || constant <= 0) {
+        return F.NIL;
+      }
+      final IExpr function = factors.get(bessel);
+      final IExpr others = engine.evaluate(
+          F.Divide(term, F.Times(function, factors.get(constant), F.Sqrt(xVar))));
+      if (!others.isFree(xVar)) {
+        return F.NIL;
+      }
+      final boolean modified = function.isAST(S.BesselI) || function.isAST(S.BesselK);
+      final IExpr u2 = engine.evaluate(F.PowerExpand(
+          F.Times(modified ? F.C1D4 : F.CN1D4, F.Sqr(function.second()))));
+      if (i == 1 && !(order.equals(function.first()) && square.equals(u2))) {
+        return F.NIL;
+      }
+      order = function.first();
+      square = u2;
+      constants[i] = factors.get(constant);
+    }
+    final IExpr coefficient =
+        order.isFraction() ? engine.evaluate(F.Divide(square, F.Power(xVar, order.inverse())))
+            : F.NIL;
+    if (coefficient.isNIL() || !order.inverse().isInteger() || !order.isPositive()
+        || !coefficient.isFree(xVar)) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.Plus(
+        F.Times(constants[0], F.Hypergeometric0F1(F.Subtract(F.C1, order), square)),
+        F.Times(constants[1], xVar, F.Hypergeometric0F1(F.Plus(F.C1, order), square))));
+  }
+
   private static boolean isStepAtZero(IExpr x) {
     return x.isAST(S.HeavisideTheta, 2) && x.first().isZero();
   }
@@ -1763,6 +1817,12 @@ final class DSolveODE {
           limitedConditions(root, uFunction1Arg, xVar, boundaryConditions, engine);
       if (atLimit != null) {
         evaluatedBCs = atLimit;
+      } else {
+        final IExpr regular = regularAtZero(root, xVar, engine);
+        if (regular.isPresent()) {
+          return fitCandidates(regular, uFunction1Arg, xVar, boundaryConditions, provedEmpty,
+              engine);
+        }
       }
     }
 
@@ -2219,6 +2279,11 @@ final class DSolveODE {
           return F.NIL;
         }
         qIntegral = inertIntegral(engine.evaluate(integrand), xVar, lower, xVar, dummy);
+      }
+      final IExpr base = pInt.isPower() && pInt.exponent().isInteger() ? pInt.base() : pInt;
+      if (base.isPlus() && base.isPolynomial(xVar)) {
+        // (x^2/2+x^3/3)/(1+x)^2+C(1)/(1+x)^2 without expanding the denominators
+        return engine.evaluate(F.Plus(F.Divide(F.Expand(qIntegral), pInt), F.Divide(C_1, pInt)));
       }
       IExpr qInt = engine.evaluate(F.Plus(C_1, F.Expand(qIntegral)));
       return F.Expand(F.Divide(qInt, pInt)).eval(engine);

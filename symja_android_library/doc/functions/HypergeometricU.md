@@ -20,12 +20,17 @@ See:
 1
 ```
 
+The values `n!*LaguerreL(n, 1)` for `n = 0, 1, 2, ...`: [OEIS - A009940](https://oeis.org/A009940)
+
+```
+>> Table((-1)^n*HypergeometricU(-n, 1, 1), {n, 0, 9})
+{1,0,-1,-4,-15,-56,-185,-204,6209,112400}
+```
+
 ### Implementation status
 
 * &#x1F9EA; - experimental
 
 ### Github
 
-* [Implementation of HypergeometricU](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/HypergeometricFunctions.java#L1835) 
-
-* [Rule definitions of HypergeometricU](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/HypergeometricURules.m) 
+* [Implementation of HypergeometricU](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/HypergeometricFunctions.java#L3418)

@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.function.Supplier;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -68,6 +69,14 @@ public class SolveValues extends AbstractFunctionOptionEvaluator {
     IExpr variables = ast.arg2();
     SolveOptions solveOptions = SolveOptions.of(SolveOptions.SOLVE_KEYS, options);
     final IAST call = ast;
+    if (solveOptions.modulus().isZero()
+        && (argSize == 2 || argSize == 3 && (ast.arg3() == S.Reals || ast.arg3() == S.Complexes))) {
+      final IExpr everywhere = Solve.solveWithoutEquations(ast.arg1(), variables.makeList(),
+          argSize == 3 && ast.arg3() == S.Reals, engine);
+      if (everywhere.isPresent()) {
+        return Solve.solutionValues(everywhere, variables);
+      }
+    }
     if (Solve.isEveryRootWanted(solveOptions)) {
       final IExpr factors = DataPrecision.solveFactors(ast.arg1(), variables, engine,
           equation -> engine.evaluate(originalAST.setAtCopy(0, S.Solve).setAtCopy(1, equation)));
@@ -75,9 +84,26 @@ public class SolveValues extends AbstractFunctionOptionEvaluator {
         return Solve.solutionValues(factors, variables);
       }
     }
-    final IExpr solutions = DataPrecision.solve(ast.arg1(), variables, engine,
-        () -> Solve.withRootMultiplicities(call,
-            new SolveData(solveOptions).of(call, isNumericArgument, engine), solveOptions, engine));
+    if (Solve.isEveryRootWanted(solveOptions) && Solve.analyticProblem(call, engine) != null) {
+      // a transcendental equation in a bounded interval or region
+      final IExpr zeros = engine.evalQuiet(originalAST.setAtCopy(0, S.Solve));
+      if (zeros.isListOfLists() || zeros.isEmptyList()) {
+        return Solve.solutionValues(zeros, variables);
+      }
+    }
+    final Supplier<IExpr> evaluation = () -> Solve.withRootMultiplicities(call,
+        new SolveData(solveOptions).of(call, isNumericArgument, engine), solveOptions, engine);
+    final IExpr variable = variables.isList1() ? variables.first() : variables;
+    final boolean reals = argSize == 3 && ast.arg3() == S.Reals;
+    if (variable.isVariable() && Solve.isAllRootsWanted(solveOptions)
+        && (argSize == 2 || reals || argSize == 3 && ast.arg3() == S.Complexes)) {
+      final IExpr real =
+          Solve.realLambertSolutions(ast.arg1(), variable, reals, evaluation, engine);
+      if (real.isPresent()) {
+        return Solve.solutionValues(real, variables);
+      }
+    }
+    final IExpr solutions = DataPrecision.solve(ast.arg1(), variables, engine, evaluation);
     return Solve.solutionValues(solutions, variables);
   }
 

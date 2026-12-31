@@ -189,5 +189,5 @@ Missing(UnknownProperty,{Isotope,Nonsense})
 
 ### Related terms
 
-[ChemicalData](ChemicalData.md), [ElementData](ElementData.md), [Entity](Entity.md), [EntityList](EntityList.md),
-[EntityValue](EntityValue.md), [Quantity](Quantity.md)
+[ChemicalData](ChemicalData.md), [ElementData](ElementData.md), `Entity`, `EntityList`,
+`EntityValue`, [Quantity](Quantity.md)

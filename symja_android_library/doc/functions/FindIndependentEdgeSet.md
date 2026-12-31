@@ -44,4 +44,4 @@ A directed graph gives directed edges:
 
 ### Github
 
-* [Implementation of FindIndependentEdgeSet](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindIndependentEdgeSet.java)
+* [Implementation of FindIndependentEdgeSet](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindIndependentEdgeSet.java#L33)

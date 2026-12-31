@@ -4,7 +4,7 @@
 DateDifference(date1, date2)
 ```
 
-> returns the number of days from `date1` to `date2` as a `Quantity`.
+> returns the difference between two dates in days as a `Quantity`.
 
 ```
 DateDifference(date1, date2, "unit")
@@ -16,9 +16,9 @@ DateDifference(date1, date2, "unit")
 DateDifference(date)
 ```
 
-> returns the number of days from the current date to `date`.
+> returns the days between now and `date`.
 
-A date can be given as a date list `{y, m, d, h, min, s}` (trailing elements may be left out), a `DateObject`, a date string or a number of seconds since the beginning of January 1, 1900. The units are `"Year"`, `"Quarter"`, `"Month"`, `"Week"`, `"Day"`, `"Hour"`, `"Minute"` and `"Second"`. The result is negative if `date2` is before `date1`.
+A date can be given as a date list `{y, m, d, h, min, s}` (trailing elements may be left out), a `DateObject`, a date string or a number of seconds counted from the start of the year 1900. The units are `"Year"`, `"Quarter"`, `"Month"`, `"Week"`, `"Day"`, `"Hour"`, `"Minute"` and `"Second"`. The result is negative if `date2` is before `date1`.
 
 ### Examples
 
@@ -55,4 +55,4 @@ Quantity(2000,"Years")
 
 ### Github
 
-* [Implementation of DateDifference](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/DateTimeFunctions.java)
+* [Implementation of DateDifference](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/DateTimeFunctions.java#L3452)

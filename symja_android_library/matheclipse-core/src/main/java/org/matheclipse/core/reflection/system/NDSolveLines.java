@@ -576,7 +576,7 @@ final class NDSolveLines {
       final double length = t1 - t0;
       AdaptiveStepsizeIntegrator integrator = stiff
           ? new RosenbrockIntegrator(1.0e-13 * length, length / 10.0, TIME_TOLERANCE,
-              TIME_TOLERANCE, this, engine::checkTimeLimit)
+              TIME_TOLERANCE, this, engine::checkTimeLimit, null)
           : new DormandPrince853Integrator(1.0e-10 * length, length / 10.0, TIME_TOLERANCE,
               TIME_TOLERANCE);
       integrator.setMaxEvaluations(MAX_EVALUATIONS);

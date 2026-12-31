@@ -20,7 +20,7 @@ Sort(list, p)
 ```
 
 ### Related terms 
-[NumericalOrder](NumericalOrder.md), [NumericalSort](NumericalSort.md), [Order](Order.md), [ReversedSort](ReversedSort.md)
+[NumericalOrder](NumericalOrder.md), [NumericalSort](NumericalSort.md), [Order](Order.md), [ReverseSort](ReverseSort.md)
 
 
 ### Implementation status
@@ -29,4 +29,4 @@ Sort(list, p)
 
 ### Github
 
-* [Implementation of Sort](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StructureFunctions.java#L1876) 
+* [Implementation of Sort](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StructureFunctions.java#L2505) 

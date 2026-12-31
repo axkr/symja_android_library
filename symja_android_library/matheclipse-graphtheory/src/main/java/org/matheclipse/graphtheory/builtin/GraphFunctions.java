@@ -1572,6 +1572,12 @@ public class GraphFunctions {
   private static class AnnotationValue extends AbstractEvaluator {
 
     @Override
+    public int status() {
+      // for a whole graph only EdgeWeight and VertexWeight are supported
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
     public IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       IExpr name = ast.arg2();
@@ -2792,7 +2798,8 @@ public class GraphFunctions {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      GraphExpr<?> gex = GraphFunctions.getGraphExpr(ast.arg1());
+      // a graph or a list of edges or rules
+      GraphExpr<?> gex = GraphExpr.newInstance(ast.arg1());
       if (gex == null) {
         return F.NIL;
       }

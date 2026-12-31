@@ -621,11 +621,18 @@ public class WljsRegressionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
-  public void testWriteStringStillRefusesWhatIsNotAString() {
-    // it stays as it is, and says why - the stream's own name carries a serial number, so the
-    // head is what this asserts
-    check("Head[WriteString[$StandardOutputStream, 42]]", //
-        "WriteString");
+  public void testWriteStringOfOtherExpressions() {
+    // several expressions follow one another, those which aren't strings in output form
+    PrintStream out = System.out;
+    ByteArrayOutputStream written = new ByteArrayOutputStream();
+    try {
+      System.setOut(new PrintStream(written, true, StandardCharsets.UTF_8));
+      check("WriteString[$StandardOutputStream, 42, \" and \", {1, \"b\"}, \"\\n\"]", //
+          "");
+    } finally {
+      System.setOut(out);
+    }
+    assertEquals("42 and {1,b}\n", new String(written.toByteArray(), StandardCharsets.UTF_8));
   }
 
   @Test

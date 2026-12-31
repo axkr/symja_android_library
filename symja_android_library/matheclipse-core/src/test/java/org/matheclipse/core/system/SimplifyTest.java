@@ -1174,4 +1174,90 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
     check("Simplify(-k/(-1+Sin(t))^3)", //
         "-k/(-1+Sin(t))^3");
   }
+
+  /**
+   * <code>Sinh(ArcCosh(x))</code> is <code>Sqrt(x^2-1)</code> only where <code>x+1</code> isn't
+   * negative: at <code>x=-2</code> it is <code>-Sqrt(3)</code>.
+   */
+  @Test
+  public void testHyperbolicOfArcCosh() {
+    check("Simplify(Sinh(ArcCosh(x)), Assumptions->{x>=-1})", //
+        "Sqrt(-1+x^2)");
+    check("Simplify(Sinh(ArcCosh(x)), x>-1)", //
+        "Sqrt(-1+x^2)");
+    check("Simplify(Tanh(ArcCosh(x)), x>=-1)", //
+        "Sqrt(-1+x^2)/x");
+    check("Simplify(Coth(ArcCosh(x)), x>=-1)", //
+        "x/Sqrt(-1+x^2)");
+    check("Simplify(Csch(ArcCosh(x)), x>=-1)", //
+        "1/Sqrt(-1+x^2)");
+    // not without an assumption, and not left of the branch point
+    check("Simplify(Sinh(ArcCosh(x)))", //
+        "Sqrt((-1+x)/(1+x))*(1+x)");
+    check("Simplify(Sinh(ArcCosh(x)), x<-1)", //
+        "Sqrt((-1+x)/(1+x))*(1+x)");
+    check("Simplify(Sinh(ArcCosh(x)), x>=-3)", //
+        "Sqrt((-1+x)/(1+x))*(1+x)");
+    check("Sinh(ArcCosh(-2))", //
+        "-Sqrt(3)");
+  }
+
+  @Test
+  public void testMergeRoots() {
+    // one nonnegative radicand is enough
+    check("Simplify(Sqrt(t-5)*Sqrt(t+3), t>-3)", //
+        "Sqrt(-15-2*t+t^2)");
+    check("Simplify((t-5)^(1/3)*(t+5)^(1/3), t>=-5)", //
+        "(-25+t^2)^(1/3)");
+    // the roots aren't neighbours
+    check("Simplify(Sqrt(t-5)*Sqrt(t+5)/t, t>-5)", //
+        "Sqrt(-25+t^2)/t");
+    check("Simplify(Sqrt(t-5)*Sqrt(t+5))", //
+        "Sqrt(-5+t)*Sqrt(5+t)");
+    check("Simplify(Sqrt(t-5)*Sqrt(t+5), t>-6)", //
+        "Sqrt(-5+t)*Sqrt(5+t)");
+  }
+
+  @Test
+  public void testMergeSymbolicAndIntegerPowers() {
+    check("Simplify((t-5)^k*(t+5)^k, t>0)", //
+        "(-25+t^2)^k");
+    check("Simplify((t-5)^3*(t+5)^3, t>0)", //
+        "(-25+t^2)^3");
+    check("Simplify((p-q)^(-k)*(p+q)^(-k), p>0)", //
+        "(p^2-q^2)^(-k)");
+    check("Simplify((p-q)^(1/3+k)*(p+q)^(1/3+k), p>0)", //
+        "(p^2-q^2)^(1/3+k)");
+    check("Simplify((t-5)^k*(t+5)^k/t, t>0)", //
+        "(-25+t^2)^k/t");
+    // the sum of the bases may be negative
+    check("Simplify((t-5)^k*(t+5)^k)", //
+        "(-5+t)^k*(5+t)^k");
+    check("Simplify((t-5)^3*(t+5)^3)", //
+        "(-5+t)^3*(5+t)^3");
+  }
+
+  @Test
+  public void testMergeRootsKeepsNumericConstant() {
+    check("Simplify(Sqrt(2+Sqrt(7))*Sqrt(w))", //
+        "Sqrt(2+Sqrt(7))*Sqrt(w)");
+    check("Simplify(Sqrt(2+Sqrt(7))*Sqrt(w), w>0)", //
+        "Sqrt(2+Sqrt(7))*Sqrt(w)");
+    check("Simplify(Sqrt(-4+3*Sqrt(2))*Sqrt(w))", //
+        "Sqrt(-4+3*Sqrt(2))*Sqrt(w)");
+  }
+
+  @Test
+  public void testRefineRootOfNonNegativeQuotient() {
+    check("Refine(Sqrt(a/b), b>=0)", //
+        "Sqrt(a)/Sqrt(b)");
+    check("Refine((a/b)^c, b>=0)", //
+        "a^c/b^c");
+    check("Refine((a/b)^c, b>0)", //
+        "a^c/b^c");
+    check("Refine(Sqrt(a/b), b<=0)", //
+        "Sqrt(a/b)");
+    check("Refine(Sqrt(a/b), a>=0)===Sqrt(a)/Sqrt(b)", //
+        "False");
+  }
 }

@@ -24,4 +24,4 @@ Gorbacev, Mihail Sergeevic
 
 ### Github
 
-* [Implementation of Transliterate](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StringFunctions.java#L3230) 
+* [Implementation of Transliterate](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-nlp/src/main/java/org/matheclipse/nlp/builtin/Transliterate.java#L46) 

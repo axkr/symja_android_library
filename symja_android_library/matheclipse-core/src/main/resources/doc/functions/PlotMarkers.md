@@ -56,5 +56,5 @@ the markers are spaced out along the curve, and `Mesh` says how many of them the
 
 ### Related terms
 
-[Joined](Joined.md), [ListLinePlot](ListLinePlot.md), [ListPlot](ListPlot.md), [Mesh](Mesh.md),
-[Plot](Plot.md), [PlotStyle](PlotStyle.md)
+`Joined`, [ListLinePlot](ListLinePlot.md), [ListPlot](ListPlot.md), `Mesh`,
+[Plot](Plot.md), `PlotStyle`

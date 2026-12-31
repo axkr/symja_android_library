@@ -13,6 +13,12 @@ PadRight(list, n, x)
 > pads `list` to length `n` by adding `x` on the right. 
 
 ```
+PadRight(list, n, {x1, x2, ...}, m)
+```
+
+> pads `list` with the elements `x1, x2, ...` used cyclically and leaves a margin of `m` padding elements on the left. The cycle runs on under `list`: its first element meets the first element of `list`.
+
+```
 PadRight(list)
 ```
 
@@ -30,6 +36,9 @@ x(a,b,c,0,0)
 >> PadRight({1, 2, 3}, 2)    
 {1,2}   
 
+>> PadRight({4, 7}, 9, {1, 2, 3}, 2)
+{2,3,4,7,3,1,2,3,1}
+
 >> PadRight({{}, {1, 2}, {1, 2, 3}})    
 {{0,0,0},{1,2,0},{1,2,3}}
 ```
@@ -44,15 +53,10 @@ x(a,b,c,0,0)
 300,305,313,321,326,334,339,347,355,360,368,373}
 ```
 
-
-
-
-
-
 ### Implementation status
 
 * &#x2705; - full supported
 
 ### Github
 
-* [Implementation of PadRight](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ListFunctions.java#L4819) 
+* [Implementation of PadRight](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ListFunctions.java#L7116)

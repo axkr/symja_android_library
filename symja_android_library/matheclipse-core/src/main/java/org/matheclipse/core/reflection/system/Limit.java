@@ -3,7 +3,9 @@ package org.matheclipse.core.reflection.system;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -11,6 +13,7 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.VariablesSet;
+import org.matheclipse.core.builtin.AssumptionFunctions;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.TimeLimits;
@@ -465,6 +468,14 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return hit(Strategy.ROOT_SUM, rootSumLimit);
     }
 
+    if (evaledExpr.isFunctionID(ID.GammaRegularized, ID.BetaRegularized)
+        && limitValue.isDirectedInfinity()) {
+      final IExpr distribution = regularizedLimit((IAST) evaledExpr, data, engine);
+      if (distribution.isPresent()) {
+        return distribution;
+      }
+    }
+
     if (data.direction() == Direction.TWO_SIDED && !limitValue.isDirectedInfinity()) {
       return hit(Strategy.TWO_SIDED, evalLimitTwoSided(evaledExpr, data, engine));
     }
@@ -483,9 +494,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // a removable discontinuity whose limit is 0, not the spike value 1 that substitution reports.
     // SawtoothWave is the fractional part, so hand it to the step-function machinery below.
     // Tan(Pi*Floor(x)) and Sec(Pi*Round(x)) are taken at integers and have no poles.
+    final EvalEngine deltaEngine = engine;
     IExpr deltaRewritten = F.subst(evaledExpr, sub -> {
       if (sub.isAST1() && !sub.first().isFree(symbol, true)) {
-        if (sub.isAST(S.KroneckerDelta, 2) || sub.isAST(S.DiscreteDelta, 2)) {
+        if (sub.isAST(S.KroneckerDelta, 2) || sub.isAST(S.DiscreteDelta, 2)
+            || sub.isAST(S.DiracDelta, 2) && hasNoZeroNear(sub.first(), data, deltaEngine)) {
           return F.C0;
         }
         if (sub.isAST(S.SawtoothWave, 2)) {
@@ -506,10 +519,40 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // axis from one side has the value on that side of the branch cut, not the principal value
     // which substitution returns: Log(-3+I*y) for y -> 0 from below is Log(3)-I*Pi.
     if (data.direction() != Direction.TWO_SIDED && !limitValue.isDirectedInfinity()) {
+      final IExpr reflected = reflectedLogIntegrals(evaledExpr, data, engine);
+      if (reflected.isIndeterminate()) {
+        // the limit isn't found
+        return F.NIL;
+      }
+      if (reflected.isPresent()) {
+        evaledExpr = engine.evalQuiet(reflected);
+        features = LimitFeatures.refresh(features, evaledExpr, symbol);
+      }
+      final IExpr exponential = logIntegralAtZero(evaledExpr, data, engine);
+      if (exponential.isPresent()) {
+        return exponential;
+      }
       IExpr cutRewritten = cutSideNextTo(evaledExpr, symbol, limitValue, data.direction(), engine);
       if (cutRewritten.isPresent()) {
         evaledExpr = engine.evalQuiet(cutRewritten);
         features = LimitFeatures.refresh(features, evaledExpr, symbol);
+      }
+    }
+
+    if (limitValue.isInfinity() || limitValue.isNegativeInfinity()) {
+      final IExpr reflected =
+          offTheCutAtInfinity(evaledExpr, symbol, limitValue.isInfinity(), engine);
+      if (reflected.isPresent()) {
+        evaledExpr = engine.evalQuiet(reflected);
+        features = LimitFeatures.refresh(features, evaledExpr, symbol);
+      }
+    }
+
+    if (data.direction() == Direction.FROM_BELOW && !limitValue.isDirectedInfinity()
+        && hasParametricLog(evaledExpr, symbol)) {
+      final IExpr fromAbove = parametricLogFromBelow(evaledExpr, symbol, limitValue, engine);
+      if (fromAbove.isPresent()) {
+        return fromAbove;
       }
     }
 
@@ -554,10 +597,23 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // Sin and Cos oscillate without bound as their argument approaches ±Infinity.
     // We must intercept them here to prevent the series evaluator from endlessly
     // differentiating them into a fractal recursion explosion.
+    if (features.oscillator && evaledExpr.isTimes()
+        && (limitValue.isInfinity() || limitValue.isNegativeInfinity())) {
+      final IExpr divergent = boundedFactorsLimit((IAST) evaledExpr, data, engine);
+      if (divergent.isPresent()) {
+        return divergent;
+      }
+    }
     boolean hasOscillatingSpecial =
         features.oscillator && !hasBoundedTrigArguments(evaledExpr, symbol, limitValue, engine)
             && isOscillatingSpecial(evaledExpr, symbol, limitValue, data);
     if (hasOscillatingSpecial) {
+      if (limitValue.isInfinity() || limitValue.isNegativeInfinity()) {
+        final IExpr cancelled = sineDifferenceLimit(evaledExpr, data, engine);
+        if (cancelled.isPresent()) {
+          return cancelled;
+        }
+      }
       count(Strategy.OSCILLATING_SPECIAL);
       return S.Indeterminate;
     }
@@ -711,6 +767,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
     }
 
+    if (features.trigVar && evaledExpr.isTimes()
+        && (limitValue.isInfinity() || limitValue.isNegativeInfinity())) {
+      // the exponentials of (2+x^2/E^x)*x*Sin(3/x) don't matter
+      IExpr split = saturatedFactorsLimit((IAST) evaledExpr, data, engine);
+      if (split.isPresent()) {
+        return hit(Strategy.TIMES_LIMIT, split);
+      }
+    }
+
     // Certain shapes starve the L'Hopital heuristics while the Gruntz algorithm resolves
     // them in about a second when it can and fails fast when it cannot - consult Gruntz FIRST
     // for exactly those (see isGruntzFirstShape), but only at the TOP level: the algorithm's
@@ -824,7 +889,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    * a non-arithmetic function - e.g. the naive termwise sum <code>Infinity-Log(Infinity+a)</code> -
    * rather than standing alone or inside a top-level sum/product. Such results must not be accepted
    * as definitive; the Gruntz fallback usually resolves them properly. Structural containers (List,
-   * Interval, ConditionalExpression) that legitimately carry infinities are exempt.
+   * Interval, ConditionalExpression) that legitimately carry infinities are exempt, and so is the
+   * <code>x-&gt;Infinity</code> of a limit which is still to be taken.
    */
   private static boolean hasNestedDirectedInfinity(IExpr result) {
     if (result.isFree(S.DirectedInfinity)) {
@@ -837,14 +903,30 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return nested;
   }
 
+  /** The time for a result which is accepted only if numeric values confirm it. */
+  private static final long UNCONFIRMED_MILLIS = 5000L;
+
+  private static boolean isFiniteLimit(IExpr value) {
+    return value.isFree(S.Limit, true) && value.isIndeterminateFree()
+        && value.isFree(S.DirectedInfinity, true);
+  }
+
+  private static boolean isHankel(IExpr e) {
+    return e.isAST(S.HankelH1, 3) || e.isAST(S.HankelH2, 3);
+  }
+
   private static boolean hasNestedDirectedInfinityImpl(IExpr result) {
-    return result.has(sub -> {
-      if (!sub.isAST() || sub.isPlus() || sub.isTimes() || sub.isDirectedInfinity() || sub.isList()
-          || sub.isInterval() || sub.isIntervalData() || sub.isAST(S.ConditionalExpression)) {
-        return false;
-      }
-      return ((IAST) sub).exists(arg -> !arg.isFree(S.DirectedInfinity));
-    }, true);
+    if (!result.isAST() || result.isAST(S.Limit)) {
+      return false;
+    }
+    final IAST ast = (IAST) result;
+    if (!ast.isPlus() && !ast.isTimes() && !ast.isDirectedInfinity() && !ast.isList()
+        && !ast.isInterval() && !ast.isIntervalData() && !ast.isAST(S.ConditionalExpression)
+        && ast.exists(arg -> !arg.isFree(S.DirectedInfinity))) {
+      return true;
+    }
+    return hasNestedDirectedInfinityImpl(ast.head())
+        || ast.exists(arg -> hasNestedDirectedInfinityImpl(arg));
   }
 
   /**
@@ -2969,6 +3051,19 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         }
       }
 
+      if (!limit.isDirectedInfinity()
+          && function.has(y -> y.isAST(S.Hypergeometric2F1, 5) && !y.isFree(symbol), true)) {
+        final IExpr atOne = zeroBalancedAtOne(function, symbol, limit, engine);
+        if (atOne.isPresent()) {
+          final IExpr value = engine.evalQuiet(F.Limit(atOne, rule,
+              F.Rule(S.Direction, direction == Direction.FROM_BELOW ? F.C1
+                  : direction == Direction.FROM_ABOVE ? F.CN1 : S.Reals)));
+          if (value.isFree(S.Limit, true) && value.isIndeterminateFree()) {
+            return value;
+          }
+        }
+      }
+
       // HypergeometricPFQ of an argument z -> -Infinity in a product: its leading term
       if ((limit.isInfinity() || limit.isNegativeInfinity())
           && function.has(y -> y.isAST(S.HypergeometricPFQ, 4) && !y.isFree(symbol), true)) {
@@ -3493,6 +3588,99 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
   }
 
+  /**
+   * <code>GammaRegularized(a, z)</code> for <code>a -> Infinity</code> and
+   * <code>BetaRegularized(z, a, b)</code>, if a parameter tends to <code>Infinity</code>: the
+   * distribution functions of variables with the mean <code>a</code> and the variance
+   * <code>a</code>, and with the mean <code>a/(a+b)</code> and the variance
+   * <code>a*b/(a+b)^3</code>, which tend to the normal distribution.
+   *
+   * @return {@link F#NIL} if the parameters are bounded or a limit isn't known
+   */
+  private static @AllowNIL IExpr regularizedLimit(IAST f, LimitData data, EvalEngine engine) {
+    if (f.argSize() < 2 || f.argSize() > 3) {
+      return F.NIL;
+    }
+    if (f.isAST(S.GammaRegularized)) {
+      final IExpr a = f.arg1();
+      if (!evalLimitQuiet(a, data).isInfinity()) {
+        return F.NIL;
+      }
+      final IExpr upper = gammaTail(a, f.arg2(), data, engine);
+      if (f.isAST2() || upper.isNIL()) {
+        return upper;
+      }
+      final IExpr lower = gammaTail(a, f.arg3(), data, engine);
+      return lower.isPresent() ? engine.evaluate(F.Subtract(upper, lower)) : F.NIL;
+    }
+    if (!f.isAST3()) {
+      return F.NIL;
+    }
+    final IExpr z = f.arg1();
+    final IExpr a = f.arg2();
+    final IExpr b = f.arg3();
+    final IExpr z0 = evalLimitQuiet(z, data);
+    if (!z0.isPresent() || !z0.isRealResult() || z0.isNegativeResult()
+        || !engine.evalTrue(F.LessEqual(z0, F.C1))) {
+      return F.NIL;
+    }
+    final IExpr a0 = evalLimitQuiet(a, data);
+    final IExpr b0 = evalLimitQuiet(b, data);
+    if (a0.isInfinity() && b0.isInfinity()) {
+      final IExpr sum = F.Plus(a, b);
+      return normalDistribution(F.Times(F.Subtract(z, F.Divide(a, sum)),
+          F.Sqrt(F.Divide(F.Power(sum, F.C3), F.Times(a, b)))), data, engine);
+    }
+    final boolean isLower = b0.isInfinity() && a0.isPositiveResult();
+    if (!isLower && !(a0.isInfinity() && b0.isPositiveResult())) {
+      return F.NIL;
+    }
+    // the smallest and the largest of many values: a Gamma distribution next to 0 and 1
+    final IExpr c = evalLimitQuiet(
+        engine.evaluate(isLower ? F.Times(z, b) : F.Times(F.Subtract(F.C1, z), a)), data);
+    if (c.isInfinity()) {
+      return isLower ? F.C1 : F.C0;
+    }
+    if (!c.isRealResult() || c.isNegativeResult()) {
+      return F.NIL;
+    }
+    return engine.evaluate(isLower ? F.GammaRegularized(a0, F.C0, c)
+        : F.GammaRegularized(b0, c));
+  }
+
+  /** The limit of <code>GammaRegularized(a, z)</code> for <code>a -> Infinity</code>. */
+  private static @AllowNIL IExpr gammaTail(IExpr a, IExpr z, LimitData data, EvalEngine engine) {
+    final IExpr ratio = evalLimitQuiet(engine.evaluate(F.Divide(z, a)), data);
+    if (ratio.isZero()) {
+      return F.C1;
+    }
+    if (ratio.isInfinity()) {
+      return F.C0;
+    }
+    if (!ratio.isPositiveResult()) {
+      return F.NIL;
+    }
+    if (ratio.isOne()) {
+      return normalDistribution(F.Divide(F.Subtract(a, z), F.Sqrt(a)), data, engine);
+    }
+    final IExpr isSmall = engine.evaluate(F.Less(ratio, F.C1));
+    return isSmall.isTrue() ? F.C1 : isSmall.isFalse() ? F.C0 : F.NIL;
+  }
+
+  /** The normal distribution function at the limit of <code>x</code>. */
+  private static @AllowNIL IExpr normalDistribution(IExpr x, LimitData data, EvalEngine engine) {
+    final IExpr limit = evalLimitQuiet(engine.evaluate(x), data);
+    if (limit.isInfinity()) {
+      return F.C1;
+    }
+    if (limit.isNegativeInfinity()) {
+      return F.C0;
+    }
+    return limit.isPresent() && limit.isRealResult() && limit.isFree(data.variable(), true)
+        ? engine.evaluate(F.Times(F.C1D2, F.Erfc(F.Divide(limit, F.Negate(F.CSqrt2)))))
+        : F.NIL;
+  }
+
   private static boolean isTrigWithPoles(IExpr x) {
     return x.isFunctionID(ID.Tan, ID.Cot, ID.Sec, ID.Csc);
   }
@@ -3535,7 +3723,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     final ISymbol x = data.variable();
     if (!expr.isFree(t -> !t.isFree(x, true)
         && (t.isFunctionID(ID.Sinh, ID.Cosh, ID.Tanh, ID.Coth, ID.Sech, ID.Csch)
-            || t.isPower() && !t.exponent().isInteger() && !t.base().isFree(x, true)),
+            || t.isPower() && !t.exponent().isInteger()
+                && !t.base().isFree(b -> b.isTrigFunction() && !b.isFree(x, true), true)),
         true)) {
       return F.NIL;
     }
@@ -4575,13 +4764,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (isDifferentLimit(below, above, engine)) {
       return S.Indeterminate;
     }
-    if (below.isDirectedInfinity()) {
+    if (isInfiniteLimit(below)) {
       if (hasInfiniteModulus(function, rule, engine)) {
         return F.CComplexInfinity;
       }
     } else if (isMeromorphicNear(function, rule, engine)
         || isContinuousNear(function, rule, engine)) {
       return below;
+    } else if (below.isZero() && vanishesDespiteLogarithms(function, rule, engine)) {
+      return F.C0;
     }
     for (IExpr direction : new IExpr[] {F.CI, F.CNI, F.CC(1, 1)}) {
       final IExpr imaginary = complexDirectionLimit(function, rule, direction, engine);
@@ -4593,6 +4784,134 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Whether <code>f</code> is a sum of terms <code>c*x^p*E^(a*x)</code>, each of which tends to
+   * <code>0</code> for <code>x -> Infinity</code> because <code>Re(a)</code>, or without an
+   * exponential function <code>Re(p)</code>, is negative under the assumptions:
+   * <code>Cosh(w*x)/E^(3*x)</code> for <code>Abs(Re(w))&lt;3</code>.
+   */
+  private static boolean decaysUnderAssumptions(IExpr f, IExpr x, EvalEngine engine) {
+    if (f.isFree(e -> (e.isPower() || e.isHyperbolicFunction() || e.isTrigFunction())
+        && !e.isFree(x, true) && !e.isFree(y -> y.isVariable() && !y.equals(x), false), true)) {
+      // no parameter in an exponent
+      return false;
+    }
+    return TimeLimits.callOrNil(engine, () -> {
+      final IAST terms = extremeTerms(engine.evalQuiet(F.TrigToExp(f)), x, engine);
+      return terms.isPresent() && allTermsDecay(terms, x, engine) ? S.True : S.False;
+    }, DECAY_MILLIS).isTrue();
+  }
+
+  /** The time to compare the terms of a function under the assumptions. */
+  private static final long DECAY_MILLIS = 1000L;
+
+  /** The most terms which are compared in {@link #decaysUnderAssumptions}. */
+  private static final int MAX_DECAY_TERMS = 500;
+
+  /**
+   * Products of powers whose sum, up to constant factors, is an upper bound of <code>Abs(f)</code>:
+   * the terms of the expanded function, where only the powers <code>a^n</code> and
+   * <code>b^n</code> of <code>(a+b)^n</code> are kept, since the others lie between them.
+   *
+   * @return {@link F#NIL} if there are too many terms
+   */
+  private static @AllowNIL IAST extremeTerms(IExpr f, IExpr x, EvalEngine engine) {
+    if (f.isFree(x, true)) {
+      return F.list(f);
+    }
+    if (f.isPlus()) {
+      final IASTAppendable result = F.ListAlloc();
+      for (IExpr term : (IAST) f) {
+        final IAST terms = extremeTerms(term, x, engine);
+        if (terms.isNIL() || result.argSize() + terms.argSize() > MAX_DECAY_TERMS) {
+          return F.NIL;
+        }
+        result.appendArgs(terms);
+      }
+      return result;
+    }
+    if (f.isTimes()) {
+      IAST result = F.list(F.C1);
+      for (IExpr factor : (IAST) f) {
+        final IAST terms = extremeTerms(factor, x, engine);
+        if (terms.isNIL() || result.argSize() * terms.argSize() > MAX_DECAY_TERMS) {
+          return F.NIL;
+        }
+        final IASTAppendable products = F.ListAlloc(result.argSize() * terms.argSize());
+        for (IExpr a : result) {
+          for (IExpr b : terms) {
+            products.append(engine.evalQuiet(F.Times(a, b)));
+          }
+        }
+        result = products;
+      }
+      return result;
+    }
+    if (f.isPower() && f.exponent().isInteger() && f.exponent().isPositive()) {
+      final IAST terms = extremeTerms(f.base(), x, engine);
+      return terms.isNIL() ? terms
+          : terms.map(term -> engine.evalQuiet(F.PowerExpand(F.Power(term, f.exponent()))), 1);
+    }
+    return F.list(f);
+  }
+
+  /** Whether each of the products of powers tends to 0 under the assumptions. */
+  private static boolean allTermsDecay(IAST terms, IExpr x, EvalEngine engine) {
+    for (IExpr term : terms) {
+      IExpr rate = F.C0;
+      IExpr exponent = F.C0;
+      for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
+        if (factor.isFree(x, true)) {
+          continue;
+        }
+        if (factor.isExp()) {
+          final IExpr slope = engine.evalQuiet(F.D(F.Expand(factor.exponent()), x));
+          if (!slope.isFree(x, true)) {
+            return false;
+          }
+          rate = F.Plus(rate, slope);
+        } else if (factor.equals(x)
+            || factor.isPower() && factor.base().equals(x) && factor.exponent().isFree(x, true)) {
+          exponent = F.Plus(exponent, factor.isPower() ? factor.exponent() : F.C1);
+        } else {
+          return false;
+        }
+      }
+      rate = engine.evaluate(rate);
+      final IExpr decay = rate.isZero() ? exponent : rate;
+      if (!AssumptionFunctions.refineAssumptions(F.Less(F.Re(F.Expand(decay)), F.C0),
+          engine.getAssumptions(), engine).isTrue()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether each term is a product of a meromorphic function with the limit <code>0</code> and of
+   * positive powers of logarithms of meromorphic functions. The first one is
+   * <code>O(x-x0)</code> and the logarithms, on each branch, are <code>O(Log(Abs(x-x0)))</code>, so
+   * <code>x*Log(x)^2</code> tends to <code>0</code> in all directions.
+   */
+  private static boolean vanishesDespiteLogarithms(IExpr function, IAST rule, EvalEngine engine) {
+    if (function.isPlus()) {
+      return ((IAST) function)
+          .forAll(term -> vanishesDespiteLogarithms(term, rule, engine));
+    }
+    final IAST factors = function.isTimes() ? (IAST) function : F.Times(function);
+    final IASTAppendable meromorphic = F.TimesAlloc(factors.argSize());
+    for (IExpr factor : factors) {
+      final IExpr base = factor.isPower() && factor.exponent().isInteger()
+          && factor.exponent().isPositive() ? factor.base() : factor;
+      if (!base.isLog() || !isMeromorphicNear(base.first(), rule, engine)) {
+        meromorphic.append(factor);
+      }
+    }
+    final IExpr product = meromorphic.oneIdentity1();
+    return isMeromorphicNear(product, rule, engine)
+        && engine.evalQuiet(F.Limit(product, rule)).isZero();
+  }
+
+  /**
    * Whether two directional limits exclude a common limit in the complex plane, where all infinities
    * are the same.
    */
@@ -4601,11 +4920,17 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         || limit2.isInterval()) {
       return true;
     }
-    if (limit1.isDirectedInfinity() || limit2.isDirectedInfinity()) {
-      return !(limit1.isDirectedInfinity() && limit2.isDirectedInfinity());
+    if (isInfiniteLimit(limit1) || isInfiniteLimit(limit2)) {
+      return !(isInfiniteLimit(limit1) && isInfiniteLimit(limit2));
     }
     return !limit1.equals(limit2)
         && !engine.evalQuiet(F.PossibleZeroQ(F.Subtract(limit1, limit2))).isTrue();
+  }
+
+  /** Is it an infinity, or a multiple of one like <code>-Infinity*a</code>? */
+  private static boolean isInfiniteLimit(IExpr limit) {
+    return limit.isDirectedInfinity()
+        || limit.isTimes() && ((IAST) limit).exists(x -> x.isDirectedInfinity());
   }
 
   /**
@@ -4715,7 +5040,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return true;
     }
     if (!value.isNumericFunction(true)) {
-      return value.isZero();
+      return value.isZero() || head == S.Log && isNegativeConstant(value);
     }
     // the variable on the real axis for a cut on the real axis
     IExpr real = value;
@@ -5118,16 +5443,39 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    * product, also with an integer exponent, go to <code>1</code> or <code>-1</code> if
    * <code>u</code> is infinite. The limit of the product is the limit of the other factors with
    * that sign: the exponentials of <code>Tanh(x)</code> would bring a quotient of growing functions
-   * into <code>(Sqrt(x^2+3*x)-x)*Tanh(x)</code>.
+   * into <code>(Sqrt(x^2+3*x)-x)*Tanh(x)</code>. A sum with such a term and a finite limit which
+   * isn't <code>0</code>, like <code>Tanh(x)+E^(-x)</code>, is taken as that limit as well, and so is
+   * one with an exponential, like <code>2+x/E^x</code>.
    *
    * @return {@link F#NIL} if there is no such factor or the limit of the other factors isn't found
    */
   private static @AllowNIL IExpr saturatedFactorsLimit(IAST times, LimitData data,
       EvalEngine engine) {
     boolean negative = false;
+    IExpr constant = F.C1;
     IASTAppendable rest = F.TimesAlloc(times.argSize());
+    boolean changed = false;
     for (IExpr factor : times) {
+      if (factor.isPlus() || factor.isPower() && factor.base().isPlus()
+          && factor.exponent().isFree(data.variable())) {
+        IExpr algebraic =
+            algebraicPart((IAST) (factor.isPlus() ? factor : factor.base()), data, engine);
+        if (algebraic.isPresent()) {
+          rest.append(factor.isPlus() ? algebraic : F.Power(algebraic, factor.exponent()));
+          changed = true;
+          continue;
+        }
+      }
       IExpr base = factor.isPower() && factor.exponent().isInteger() ? factor.base() : factor;
+      if (base.isPlus() && ((IAST) base)
+          .exists(term -> isSaturatedTerm(term) || hasExponential(term, data.variable()))) {
+        IExpr limit = evalLimitQuiet(base, data);
+        if (limit.isNumericFunction(true) && limit.isRealResult()
+            && !engine.evaluate(F.PossibleZeroQ(limit)).isTrue()) {
+          constant = F.Times(constant, base == factor ? limit : F.Power(limit, factor.exponent()));
+          continue;
+        }
+      }
       if (base.isAST(S.Tanh, 2) || base.isAST(S.Coth, 2)) {
         IExpr argument = evalLimitQuiet(base.first(), data);
         if (argument.isInfinity()) {
@@ -5142,7 +5490,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
       rest.append(factor);
     }
-    if (rest.argSize() == times.argSize()) {
+    if (rest.argSize() == times.argSize() && !changed) {
       return F.NIL;
     }
     IExpr limit = evalLimitQuiet(rest.oneIdentity1(), data);
@@ -5150,7 +5498,62 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         || !limit.isFree(data.variable())) {
       return F.NIL;
     }
-    return negative ? engine.evaluate(F.Negate(limit)) : limit;
+    return engine.evaluate(F.Times(negative ? F.CN1 : F.C1, constant, limit));
+  }
+
+  /**
+   * At <code>+/-Infinity</code>: a sum with <code>1</code> or <code>-1</code> in place of
+   * <code>Tanh(u)</code> and <code>Coth(u)</code> for a polynomial <code>u</code>, and without its
+   * exponentially decreasing terms, if an algebraic function is left, like <code>5+x</code> for
+   * <code>5+x*Coth(x)+x^2/E^x</code>. An algebraic function other than <code>0</code> has a power of
+   * <code>x</code> as its order, so the quotient of the sum and this function goes to
+   * <code>1</code>.
+   *
+   * @return {@link F#NIL} if there is no such term, or something else is left
+   */
+  private static @AllowNIL IExpr algebraicPart(IAST plus, LimitData data, EvalEngine engine) {
+    final ISymbol x = data.variable();
+    if (!plus.exists(term -> isSaturatedTerm(term) || hasExponential(term, x))
+        || !plus.isNumericFunction(x)) {
+      return F.NIL;
+    }
+    final IExpr saturated = engine.evalQuiet(F.subst(plus, u -> {
+      if ((u.isAST(S.Tanh, 2) || u.isAST(S.Coth, 2)) && !u.isFree(x)
+          && u.first().isPolynomial(x)) {
+        final IExpr argument = evalLimitQuiet(u.first(), data);
+        return argument.isInfinity() ? F.C1 : argument.isNegativeInfinity() ? F.CN1 : F.NIL;
+      }
+      return F.NIL;
+    }));
+    final double sign = data.limitValue().isNegativeInfinity() ? -1.0 : 1.0;
+    final IASTAppendable rest = F.PlusAlloc(8);
+    for (IExpr term : saturated.isPlus() ? (IAST) saturated : F.unaryAST1(S.Plus, saturated)) {
+      if (hasExponential(term, x)) {
+        final double[] growth = exponentialGrowth(term, x);
+        if (growth == null || !(sign * growth[0] < 0.0)) {
+          return F.NIL;
+        }
+      } else if (term.has(t -> t.isAST() && !t.isFree(x) && !t.isPlus() && !t.isTimes()
+          && !(t.isPower() && t.exponent().isRational()), false)) {
+        return F.NIL;
+      } else {
+        rest.append(term);
+      }
+    }
+    final IExpr result = engine.evalQuiet(rest);
+    return result.isPossibleZero(false) || engine.evalQuiet(F.Together(result)).isZero() ? F.NIL
+        : result;
+  }
+
+  /** Whether the term has a power with <code>x</code> in its exponent. */
+  private static boolean hasExponential(IExpr term, ISymbol x) {
+    return !term.isFree(t -> t.isPower() && !t.exponent().isFree(x), false);
+  }
+
+  /** <code>Tanh(u)</code> or <code>Coth(u)</code>, also with a constant factor. */
+  private static boolean isSaturatedTerm(IExpr term) {
+    return term.isAST(S.Tanh, 2) || term.isAST(S.Coth, 2)
+        || term.isTimes() && ((IAST) term).exists(Limit::isSaturatedTerm);
   }
 
   /**
@@ -5467,6 +5870,198 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Whether <code>g</code> has no zeros close to the limit point, except the point itself: a rational
+   * or meromorphic function which isn't 0 everywhere, or one with a limit other than 0.
+   */
+  private static boolean hasNoZeroNear(IExpr g, LimitData data, EvalEngine engine) {
+    final IExpr together = engine.evalQuiet(F.Together(g));
+    if (together.isZero()) {
+      return false;
+    }
+    final ISymbol x = data.variable();
+    if (F.Numerator(together).eval(engine).isPolynomial(F.list(x))
+        && F.Denominator(together).eval(engine).isPolynomial(F.list(x))) {
+      return true;
+    }
+    if (!data.limitValue().isDirectedInfinity()
+        && isMeromorphicNear(g, F.Rule(x, data.limitValue()), engine)) {
+      return !engine.evalQuiet(F.PossibleZeroQ(g)).isTrue();
+    }
+    final IExpr limit = evalLimitQuiet(g, data);
+    return limit.isDirectedInfinity()
+        || limit.isNumericFunction(true) && !limit.isZero() && limit.isSpecialsFree();
+  }
+
+  /**
+   * An interval which contains the values of <code>e</code> for all real <code>x</code>, from
+   * <code>-1 &lt;= Sin(u) &lt;= 1</code> and the like.
+   *
+   * @return <code>null</code> if no such interval is found
+   */
+  static double[] boundedRange(IExpr e, ISymbol x) {
+    if (e.isFree(x, true)) {
+      if (!e.isNumericFunction(true) || !e.isRealResult()) {
+        return null;
+      }
+      final double value = e.evalfNaN();
+      return Double.isFinite(value) ? new double[] {value, value} : null;
+    }
+    if (e.isAST1()) {
+      if (!isRealOnReals(e.first(), x)) {
+        return null;
+      }
+      switch (((IAST) e).headID()) {
+        case ID.Sin:
+        case ID.Cos:
+        case ID.Tanh:
+          return new double[] {-1.0, 1.0};
+        case ID.ArcTan:
+          return new double[] {-Math.PI / 2.0, Math.PI / 2.0};
+        default:
+          return null;
+      }
+    }
+    if (e.isPlus() || e.isTimes()) {
+      double[] result = null;
+      for (IExpr arg : (IAST) e) {
+        final double[] range = boundedRange(arg, x);
+        if (range == null) {
+          return null;
+        }
+        result = result == null ? range
+            : e.isPlus() ? new double[] {result[0] + range[0], result[1] + range[1]}
+                : hull(result[0] * range[0], result[0] * range[1], result[1] * range[0],
+                    result[1] * range[1]);
+      }
+      return result;
+    }
+    if (e.isPower() && e.exponent().isReal()) {
+      final double[] range = boundedRange(e.base(), x);
+      final double exponent = e.exponent().evalf();
+      if (range == null) {
+        return null;
+      }
+      if (range[0] > 0.0) {
+        return hull(Math.pow(range[0], exponent), Math.pow(range[1], exponent));
+      }
+      if (e.exponent().isInteger() && (exponent > 0.0 || range[1] < 0.0)) {
+        final double low = Math.pow(range[0], exponent);
+        final double high = Math.pow(range[1], exponent);
+        return range[1] < 0.0 ? hull(low, high) : hull(low, high, 0.0);
+      }
+    }
+    return null;
+  }
+
+  private static double[] hull(double... values) {
+    double low = Double.POSITIVE_INFINITY;
+    double high = Double.NEGATIVE_INFINITY;
+    for (double value : values) {
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+    return new double[] {low, high};
+  }
+
+  /**
+   * Whether each factor of the coefficient <code>e</code> with a circular function whose argument
+   * depends on <code>x</code> is bounded away from <code>0</code>.
+   */
+  static boolean isBoundedAwayFromZero(IExpr e, ISymbol x) {
+    for (IExpr factor : e.isTimes() ? (IAST) e : F.Times(e)) {
+      if (factor.has(t -> t.isAST1() && t.isFunctionID(ID.Sin, ID.Cos, ID.Tan, ID.Cot, ID.Sec,
+          ID.Csc) && !t.first().isFree(x, true) && !hasFiniteLimitAtInfinity(t.first(), x), true)
+          && signOfRange(boundedRange(factor, x)) == 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** <code>Sin(1/x)</code> doesn't oscillate at infinity. */
+  private static boolean hasFiniteLimitAtInfinity(IExpr f, ISymbol x) {
+    final IExpr limit = finiteLimit(f, x, F.CInfinity, EvalEngine.get());
+    return limit.isPresent() && limit.isFree(x, true) && !limit.isConditionalExpression();
+  }
+
+  /** The sign of a {@link #boundedRange} which stays away from zero, otherwise <code>0</code>. */
+  static int signOfRange(double[] range) {
+    return range == null ? 0 : range[0] > 1.0e-9 ? 1 : range[1] < -1.0e-9 ? -1 : 0;
+  }
+
+  /**
+   * The infinite limit of a product like <code>E^x*(Sin(x)-2)</code>, whose factors with
+   * oscillations are bounded away from <code>0</code>.
+   *
+   * @return {@link F#NIL} if the product isn't of this form
+   */
+  private static @AllowNIL IExpr boundedFactorsLimit(IAST times, LimitData data,
+      EvalEngine engine) {
+    final IASTAppendable rest = F.TimesAlloc(times.argSize());
+    int sign = 1;
+    for (IExpr factor : times) {
+      final int factorSign = factor.isFree(data.variable(), true) || !containsBoundedHead(factor)
+          ? 0
+          : signOfRange(boundedRange(factor, data.variable()));
+      if (factorSign == 0) {
+        rest.append(factor);
+      } else {
+        sign *= factorSign;
+      }
+    }
+    if (rest.argSize() == times.argSize() || rest.argSize() == 0 || containsBoundedHead(rest)) {
+      return F.NIL;
+    }
+    final IExpr limit = evalLimitQuiet(rest.oneIdentity1(), data);
+    return limit.isInfinity() || limit.isNegativeInfinity()
+        ? limit.isInfinity() == (sign > 0) ? F.CInfinity : F.CNInfinity
+        : F.NIL;
+  }
+
+  /**
+   * The limit <code>0</code> of a sum of two sines or cosines, which cancel each other at infinity:
+   * <code>Sin(a)-Sin(b) == 2*Sin((a-b)/2)*Cos((a+b)/2)</code> with <code>a-b -> 0</code>.
+   *
+   * @return {@link F#NIL} if the sum isn't of this form
+   */
+  private static @AllowNIL IExpr sineDifferenceLimit(IExpr expr, LimitData data,
+      EvalEngine engine) {
+    if (!expr.isPlus2()) {
+      return F.NIL;
+    }
+    final IExpr[] trig = new IExpr[2];
+    final IExpr[] coefficient = new IExpr[2];
+    for (int i = 0; i < 2; i++) {
+      final IExpr term = ((IAST) expr).get(i + 1);
+      for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
+        if (factor.isSin() || factor.isCos()) {
+          trig[i] = factor;
+        }
+      }
+      if (trig[i] == null || !isRealOrRootOnReals(trig[i].first(), data.variable())) {
+        return F.NIL;
+      }
+      coefficient[i] = engine.evalQuiet(F.Divide(term, trig[i]));
+    }
+    if (!trig[0].head().equals(trig[1].head())
+        || !coefficient[0].isFree(data.variable(), true) || !coefficient[0].isNumericFunction(true)
+        || !engine.evalQuiet(F.Plus(coefficient[0], coefficient[1])).isZero()) {
+      return F.NIL;
+    }
+    return evalLimitQuiet(engine.evalQuiet(F.Subtract(trig[0].first(), trig[1].first())), data)
+        .isZero() ? F.C0 : F.NIL;
+  }
+
+  /** {@link #isRealOnReals} with roots, which are real next to <code>Infinity</code>. */
+  private static boolean isRealOrRootOnReals(IExpr e, ISymbol x) {
+    if (e.isPlus() || e.isTimes()) {
+      return ((IAST) e).forAll(arg -> isRealOrRootOnReals(arg, x));
+    }
+    return e.isPower() && e.exponent().isReal() ? isRealOrRootOnReals(e.base(), x)
+        : isRealOnReals(e, x);
+  }
+
+  /**
    * Returns an expression that pointwise dominates the magnitude of e(x) over the reals.
    */
   private static IExpr magnitudeUpperBound(IExpr e, ISymbol x) {
@@ -5489,6 +6084,14 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         case ID.ArcTan:
         case ID.ArcCot:
           return F.eval(F.Times(F.C1D2, S.Pi));
+        case ID.Log: {
+          final double[] range = boundedRange(ast.arg1(), x);
+          if (signOfRange(range) > 0) {
+            return F.ZZ((long) Math
+                .ceil(Math.max(Math.abs(Math.log(range[0])), Math.abs(Math.log(range[1])))));
+          }
+          break;
+        }
         case ID.Plus:
           IASTAppendable sum = F.PlusAlloc(ast.argSize());
           for (int i = 1; i <= ast.argSize(); i++) {
@@ -5507,6 +6110,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             IExpr exp = ast.arg2();
             if (base == S.E && containsBoundedHead(exp) && exp.isAST(S.Sin, 2)) {
               return S.E;
+            }
+            if (containsBoundedHead(base) && exp.isReal()) {
+              // 1/(2+Sin(x)) is between 1/3 and 1
+              final double[] range = boundedRange(e, x);
+              if (range != null) {
+                return F.ZZ((long) Math.ceil(Math.max(Math.abs(range[0]), Math.abs(range[1]))));
+              }
             }
             if (exp.isNegativeSigned() || (exp.isNumber() && !exp.isReal())) {
               // 1/Sqrt(1-Cos(x)): an upper bound of the base is no bound of its reciprocal
@@ -5732,6 +6342,258 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
       return F.NIL;
     });
+  }
+
+  /**
+   * <code>expr</code> for a real variable <code>x</code> next to the real or infinite point
+   * <code>x0</code>:
+   * <ul>
+   * <li><code>Re(g), Im(g), Conjugate(g)</code> of a real <code>g</code>, and of a <code>g</code>
+   * with complex numbers but no other symbols, whose parts are written out</li>
+   * <li><code>Abs(c^g) == Abs(c)^g</code> for a real <code>g</code>, and
+   * <code>Abs(g!) == g!</code> for <code>g -> Infinity</code></li>
+   * <li><code>h^e</code> for a real <code>e -> 0</code> at an infinite point as
+   * <code>Abs(h)^e</code>: the factor <code>E^(I*e*Arg(h))</code> tends to 1. An example is
+   * <code>(z^n/n)^(1/n)</code>, whose limit is <code>Abs(z)</code>.</li>
+   * </ul>
+   *
+   * @return {@link F#NIL} if there is nothing to rewrite
+   */
+  private static @AllowNIL IExpr onRealApproach(IExpr expr, ISymbol x, IExpr x0,
+      EvalEngine engine) {
+    final boolean isInfinite = x0.isDirectedInfinity();
+    IExpr result = expr;
+    if (result.has(e -> e.isAST1() && e.isFunctionID(ID.Re, ID.Im, ID.Conjugate, ID.Abs)
+        && !e.first().isFree(x, true), true)) {
+      // a second pass for Re(n) in 2^Re(n), the value of Abs(2^n)
+      for (int i = 0; i < 2; i++) {
+        final IExpr rewritten = F.subst(result, e -> e.isAST1() && !e.first().isFree(x, true)
+            ? realParts((IAST) e, x, x0, engine)
+            : F.NIL);
+        if (rewritten.isNIL() || rewritten.equals(result)) {
+          break;
+        }
+        result = engine.evalQuiet(rewritten);
+      }
+    }
+    if (isInfinite) {
+      final IExpr rewritten = withModulus(result, x, x0, true, engine);
+      if (!rewritten.equals(result)) {
+        result = engine.evalQuiet(rewritten);
+      }
+    }
+    return result.equals(expr) || !result.isIndeterminateFree() ? F.NIL : result;
+  }
+
+  /** <code>h^e</code> with a real <code>e -> 0</code> written as <code>Abs(h)^e</code>. */
+  private static @AllowNIL IExpr withModulus(IExpr e, ISymbol x, IExpr x0, EvalEngine engine) {
+    if (!e.isPower() || e.base().isFree(x, true) || !e.exponent().isPower()
+        && !e.exponent().isTimes() || !isRealOnReals(e.exponent(), x)
+        || !engine.evalQuiet(F.subst(e.exponent(), x, x0)).isZero()) {
+      return F.NIL;
+    }
+    return vanishingPowerOfModulus(e.base(), e.exponent(), x, engine);
+  }
+
+  /**
+   * <code>expr</code> with {@link #withModulus(IExpr, ISymbol, IExpr, EvalEngine)} where it doesn't
+   * change the limit. The ratio of both forms tends to 1, so the power may be a factor, but not a
+   * part of <code>x*((c^x)^(1/x)-c)</code>, and a term of a sum only if this term has a finite
+   * limit.
+   */
+  private static IExpr withModulus(IExpr expr, ISymbol x, IExpr x0, boolean isSumAllowed,
+      EvalEngine engine) {
+    if (expr.isFree(x, true)) {
+      return expr;
+    }
+    if (expr.isTimes()) {
+      return ((IAST) expr).map(factor -> withModulus(factor, x, x0, false, engine), 1);
+    }
+    if (expr.isPlus()) {
+      if (!isSumAllowed) {
+        return expr;
+      }
+      return ((IAST) expr).map(term -> {
+        final IExpr rewritten = withModulus(term, x, x0, false, engine);
+        return rewritten.equals(term) || finiteLimit(rewritten, x, x0, engine).isNIL() ? term
+            : rewritten;
+      }, 1);
+    }
+    if (expr.isAbs()) {
+      return F.Abs(withModulus(expr.first(), x, x0, false, engine));
+    }
+    if (isSumAllowed && (expr.isLog() || expr.isExp())) {
+      // continuous functions of a part with a finite limit
+      final IExpr part = expr.isLog() ? expr.first() : expr.exponent();
+      final IExpr rewritten = withModulus(part, x, x0, false, engine);
+      if (rewritten.equals(part)) {
+        return expr;
+      }
+      final IExpr limit = finiteLimit(rewritten, x, x0, engine);
+      if (expr.isLog()) {
+        return limit.isPresent() && limit.isPositiveResult() ? F.Log(rewritten) : expr;
+      }
+      return limit.isPresent() ? F.Exp(rewritten) : expr;
+    }
+    if (expr.isPower() && expr.exponent().isReal()) {
+      return F.Power(withModulus(expr.base(), x, x0, false, engine), expr.exponent());
+    }
+    return withModulus(expr, x, x0, engine).orElse(expr);
+  }
+
+  /** The limit of <code>f</code>, {@link F#NIL} if it isn't known or not finite. */
+  private static @AllowNIL IExpr finiteLimit(IExpr f, ISymbol x, IExpr x0, EvalEngine engine) {
+    final IExpr limit = engine.evalQuiet(F.Limit(f, F.Rule(x, x0)));
+    return limit.isFree(S.Limit, true) && limit.isSpecialsFree() && !limit.isInterval() ? limit
+        : F.NIL;
+  }
+
+  /**
+   * Whether there is a power <code>(c^x)^(1/x)</code> with a number <code>c</code> which isn't
+   * positive: its argument has jumps, so that it isn't <code>c</code>, and only its limit is known.
+   */
+  private static boolean hasTurningPower(IExpr expr, ISymbol x, IExpr x0, EvalEngine engine) {
+    return expr.has(e -> withModulus(e, x, x0, engine).isPresent()
+        && e.base().has(p -> p.isPower() && p.base().isNumericFunction(true)
+            && !p.base().isPositiveResult() && !p.exponent().isFree(x, true), true), true);
+  }
+
+  /** The value of <code>Re, Im, Conjugate</code> or <code>Abs</code> in {@link #onRealApproach}. */
+  private static @AllowNIL IExpr realParts(IAST ast, ISymbol x, IExpr x0, EvalEngine engine) {
+    final IExpr g = ast.arg1();
+    final boolean isReal = isRealOnReals(g, x);
+    switch (ast.headID()) {
+      case ID.Re:
+      case ID.Conjugate:
+        if (isReal) {
+          return g;
+        }
+        break;
+      case ID.Im:
+        if (isReal) {
+          return F.C0;
+        }
+        break;
+      case ID.Abs:
+        if (g.isPower() && g.base().isFree(x, true) && !g.base().isZero()
+            && isRealOnReals(g.exponent(), x)) {
+          return F.Power(F.Abs(g.base()), g.exponent());
+        }
+        if (g.isTimes() && ((IAST) g).exists(f -> f.isPower() && f.base().isFree(x, true)
+            && !f.exponent().isFree(x, true) && isRealOnReals(f.exponent(), x))) {
+          return ((IAST) g).map(f -> F.Abs(f), 1);
+        }
+        if ((g.isAST(S.Factorial, 2) || g.isAST(S.Gamma, 2) || g.isAST(S.Factorial2, 2))
+            && x0.isInfinity() && isRealOnReals(g.first(), x)
+            && engine.evalQuiet(F.Limit(g.first(), F.Rule(x, x0))).isInfinity()) {
+          return g;
+        }
+        return F.NIL;
+      default:
+        return F.NIL;
+    }
+    if (g.isTimes() && ((IAST) g).exists(f -> isRealOnReals(f, x))) {
+      // Re(r*h) == r*Re(h) for a real r
+      final IAST[] split = ((IAST) g).filter(f -> isRealOnReals(f, x));
+      return F.Times(split[0].oneIdentity1(),
+          F.unaryAST1(ast.head(), split[1].oneIdentity1()));
+    }
+    if (g.isFree(z -> z.isSymbol() && !z.equals(x) && !z.isConstantAttribute()
+        && !z.isBuiltInSymbol(), true)) {
+      final IExpr parts = engine.evalQuiet(F.ComplexExpand(ast));
+      if (parts.isFree(z -> z.isFunctionID(ID.Re, ID.Im, ID.Conjugate, ID.Arg), true)) {
+        return engine.evalQuiet(F.Together(parts));
+      }
+      final IExpr conjugate = reflected(g, x);
+      if (conjugate.isPresent()) {
+        switch (ast.headID()) {
+          case ID.Re:
+            return F.Times(F.C1D2, F.Plus(g, conjugate));
+          case ID.Im:
+            return F.Times(F.CN1D2, F.CI, F.Subtract(g, conjugate));
+          default:
+            return conjugate;
+        }
+      }
+    }
+    return F.NIL;
+  }
+
+  /** Meromorphic functions of one argument which are real for real arguments. */
+  private static final Set<ISymbol> REAL_MEROMORPHIC = Set.of(S.Gamma, S.Factorial, S.Zeta,
+      S.Sin, S.Cos, S.Tan, S.Cot, S.Sec, S.Csc, S.Sinh, S.Cosh, S.Tanh, S.Coth, S.Sech, S.Csch,
+      S.Erf, S.Erfc, S.Erfi, S.AiryAi, S.AiryBi, S.FresnelS, S.FresnelC, S.SinIntegral);
+
+  /**
+   * The conjugate <code>f(Conjugate(z))</code> of a meromorphic function <code>f(z)</code> for a
+   * real <code>x</code>: <code>Gamma(-I*x)</code> for <code>Gamma(I*x)</code>.
+   *
+   * @return {@link F#NIL} if <code>g</code> isn't built of such functions
+   */
+  private static @AllowNIL IExpr reflected(IExpr g, ISymbol x) {
+    if (g.isNumber()) {
+      return ((INumber) g).conjugate();
+    }
+    if (g.equals(x) || g.isRealConstant()) {
+      return g;
+    }
+    if (!g.isAST()) {
+      return F.NIL;
+    }
+    final IAST f = (IAST) g;
+    if (f.isPower()) {
+      final IExpr base = reflected(f.base(), x);
+      if (f.exponent().isInteger()) {
+        return base.isNIL() ? F.NIL : F.Power(base, f.exponent());
+      }
+      final IExpr exponent = f.base().isPositiveResult() ? reflected(f.exponent(), x) : F.NIL;
+      return exponent.isNIL() ? F.NIL : F.Power(f.base(), exponent);
+    }
+    final int first = f.isAST2() && f.first().isInteger()
+        && (f.isAST(S.PolyGamma) || f.isAST(S.BesselJ) || f.isAST(S.BesselI)) ? 2 : 1;
+    if (!f.isPlus() && !f.isTimes() && first == 1
+        && !(f.isAST1() && REAL_MEROMORPHIC.contains(f.head()))) {
+      return F.NIL;
+    }
+    final IASTMutable result = f.copy();
+    for (int i = first; i < f.size(); i++) {
+      final IExpr argument = reflected(f.get(i), x);
+      if (argument.isNIL()) {
+        return F.NIL;
+      }
+      result.set(i, argument);
+    }
+    return result;
+  }
+
+  /**
+   * <code>E^(e*Log(Abs(base)))</code> with the logarithm of a product written as a sum, for a
+   * <code>base</code> which has a factor <code>c^g(x)</code> with a <code>c</code> which isn't known
+   * to be positive.
+   *
+   * @return {@link F#NIL} if <code>base</code> has another form
+   */
+  private static @AllowNIL IExpr vanishingPowerOfModulus(IExpr base, IExpr e, ISymbol x,
+      EvalEngine engine) {
+    final IAST factors = base.isTimes() ? (IAST) base : F.Times(base);
+    final IASTAppendable logs = F.PlusAlloc(factors.argSize());
+    boolean found = false;
+    for (IExpr factor : factors) {
+      if (factor.isPower() && factor.base().isFree(x, true) && !factor.exponent().isFree(x, true)
+          && isRealOnReals(factor.exponent(), x)) {
+        final IExpr c = factor.base();
+        if (c.isZero()) {
+          return F.NIL;
+        }
+        found |= !c.isPositiveResult();
+        logs.append(F.Times(e, factor.exponent(), F.Log(F.Abs(c))));
+      } else if (factor.isFree(x, true) || isRealOnReals(factor, x)) {
+        logs.append(F.Times(e, F.Log(F.Abs(factor))));
+      } else {
+        return F.NIL;
+      }
+    }
+    return found ? F.Exp(engine.evalQuiet(logs)) : F.NIL;
   }
 
   /**
@@ -6106,6 +6968,18 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             }
           }
 
+          if ((limitExp.isInfinity() || limitExp.isNegativeInfinity())
+              && !base.isNumericFunction(true)) {
+            // a symbolic base inside or outside of the unit circle
+            final IExpr modulus = limitExp.isInfinity() ? F.Abs(base) : F.Abs(F.Power(base, F.CN1));
+            if (engine.evalTrue(F.Less(modulus, F.C1))) {
+              return F.C0;
+            }
+            if (engine.evalTrue(F.Greater(modulus, F.C1))) {
+              return F.CComplexInfinity;
+            }
+          }
+
           // Fallback for unresolved symbolic bases (e.g., a^Infinity -> ConditionalExpression)
           if (limitExp.isInfinity() || limitExp.isNegativeInfinity()) {
             IExpr evalLogBase = engine.evaluate(F.Log(base));
@@ -6213,8 +7087,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         }
         return F.Power(temp, exponent);
       }
-      if (temp.isNIL()) {
-        temp = base;
+      if (temp.isNIL() || !temp.isFree(data.variable())) {
+        // the base itself isn't its limit: 0 times a power of it would be 0
+        return F.NIL;
       }
       if (exponent.isInteger()) {
         IInteger n = (IInteger) exponent;
@@ -6912,9 +7787,31 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         return s == 0 ? F.NIL
             : F.Plus(F.ArcTan(F.Divide(e.second(), e.first())), F.Times(F.ZZ(s), S.Pi));
       }
-      IExpr u = e.isPower() ? e.base() : e.first();
+      final InverseCut inverse = inverseCut(e, x, x0, engine);
+      if (inverse != null) {
+        final int s = signNextTo(engine.evalQuiet(F.ComplexExpand(F.Im(inverse.argument))), x, x0,
+            direction, engine);
+        return s == 0 ? F.NIL : inverse.offTheCut(s);
+      }
+      IExpr u = e.isPower() ? e.base() : e.isAST(S.PolyLog, 3) ? e.second() : e.first();
+      if (e.isAST(S.Arg, 2)) {
+        final IExpr arcTan = argAsArcTan(u, x, x0, direction, engine);
+        if (arcTan.isPresent()) {
+          return arcTan;
+        }
+      }
       IExpr c = engine.evalQuiet(F.subst(u, x, x0));
-      if (!isNegativeConstant(c)) {
+      if (e.isAST(S.PolyLog, 3)) {
+        // Li2(u) == Pi^2/6-Log(u)*Log(1-u)-Li2(1-u) with the cut of Log(1-u) for u > 1
+        final IExpr oneMinusU = F.Subtract(F.C1, u);
+        final IExpr log = isNegativeConstant(engine.evalQuiet(F.Subtract(F.C1, c)))
+            ? cutSideNextTo(F.Log(oneMinusU), x, x0, direction, engine)
+            : F.NIL;
+        return log.isNIL() ? F.NIL
+            : F.Plus(F.Times(F.QQ(1, 6), F.Sqr(S.Pi)), F.Times(F.CN1, F.Log(u), log),
+                F.Negate(F.PolyLog(F.C2, oneMinusU)));
+      }
+      if (isInverseFunction(e) || !isNegativeConstant(c)) {
         // off the cut, or the branch point
         return F.NIL;
       }
@@ -6952,6 +7849,116 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * <code>function</code> with each <code>Log(a+b*x)</code> and power <code>(a+b*x)^p</code>, where
+   * <code>a+b*x</code> goes to <code>-Infinity</code> parallel to the real axis with
+   * <code>Im(a) != 0</code>, reflected: <code>Log(-a-b*x) + I*Pi*s</code> with
+   * <code>s == Sign(Im(a))</code>, which holds for every real <code>x</code>.
+   *
+   * @param isPositive whether <code>x</code> goes to <code>Infinity</code>
+   * @return {@link F#NIL} if there are no such functions
+   */
+  private static @AllowNIL IExpr offTheCutAtInfinity(IExpr function, ISymbol x,
+      boolean isPositive, EvalEngine engine) {
+    final IExpr result = function.replaceAll(e -> {
+      final boolean isRoot = e.isPower() && !e.exponent().isInteger() && e.exponent().isFree(x);
+      if (!isRoot && !e.isLog() || e.first().isFree(x)) {
+        return F.NIL;
+      }
+      final IExpr u = e.first();
+      final IExpr[] linear = u.linear(x);
+      if (linear == null || !(isPositive ? linear[1].isNegativeResult()
+          : linear[1].isPositiveResult())) {
+        return F.NIL;
+      }
+      final int s = signOfIm(linear[0], engine);
+      if (s == 0) {
+        return F.NIL;
+      }
+      final IExpr minusU = F.Negate(u);
+      final IExpr turn = F.Times(F.CI, F.ZZ(s), S.Pi);
+      return isRoot
+          ? F.Times(F.Power(minusU, e.exponent()), F.Exp(F.Times(e.exponent(), turn)))
+          : F.Plus(F.Log(minusU), turn);
+    });
+    return result.isPresent() && !result.equals(function) ? result : F.NIL;
+  }
+
+  /** The sign of the imaginary part of <code>a</code>; <code>0</code> if it isn't known. */
+  private static int signOfIm(IExpr a, EvalEngine engine) {
+    if (a.isRealResult() || a.isFree(e -> e.isNumber() && !e.isReal(), true)
+        && engine.getAssumptions() == null) {
+      return 0;
+    }
+    final IExpr im = engine.evalQuiet(F.Im(a));
+    if (im.isPositiveResult() || engine.evalTrue(F.Greater(im, F.C0))) {
+      return 1;
+    }
+    return im.isNegativeResult() || engine.evalTrue(F.Less(im, F.C0)) ? -1 : 0;
+  }
+
+  /**
+   * <code>Arg(u)</code> next to <code>x0</code> on the side of the approach for a polynomial
+   * <code>u</code> in the real <code>x</code> with complex numbers as coefficients: with
+   * <code>x-x0</code> as <code>-t</code> or <code>t</code>, the factor <code>t^p</code> of a zero is
+   * positive, and the argument of the rest <code>v+I*w</code> is an arcustangent of
+   * <code>w/v</code> or <code>v/w</code>, which has derivatives.
+   *
+   * @return {@link F#NIL} for other functions
+   */
+  private static @AllowNIL IExpr argAsArcTan(IExpr u, ISymbol x, IExpr x0, Direction direction,
+      EvalEngine engine) {
+    if (!u.isPolynomial(F.list(x)) || !x0.isRealResult()
+        || !u.isFree(z -> z.isVariable() && !z.equals(x), true)) {
+      return F.NIL;
+    }
+    final IInteger side = direction == Direction.FROM_BELOW ? F.CN1 : F.C1;
+    final IExpr coefficients = engine.evalQuiet(
+        F.CoefficientList(F.subst(u, x, F.Plus(x0, F.Times(side, x))), x));
+    if (!coefficients.isList()) {
+      return F.NIL;
+    }
+    final int order =
+        ((IAST) coefficients).indexOf(c -> !c.isZero() && !c.isPossibleZero(false));
+    if (order <= 0) {
+      return F.NIL;
+    }
+    final IExpr t = F.Times(side, F.Subtract(x, x0));
+    final IExpr[] parts = new IExpr[2];
+    final IExpr[] first = new IExpr[2];
+    for (int i = 0; i < 2; i++) {
+      final IASTAppendable sum = F.PlusAlloc(coefficients.argSize());
+      for (int j = order; j <= coefficients.argSize(); j++) {
+        final IExpr c = ((IAST) coefficients).get(j);
+        final IExpr part = engine.evalQuiet(F.ComplexExpand(i == 0 ? F.Re(c) : F.Im(c)));
+        if (!part.isRealResult() || !part.isFree(S.Re, true) || !part.isFree(S.Im, true)) {
+          return F.NIL;
+        }
+        if (j == order) {
+          first[i] = part;
+        }
+        sum.append(F.Times(part, F.Power(t, F.ZZ(j - order))));
+      }
+      parts[i] = engine.evalQuiet(sum);
+    }
+    if (first[0].isPositiveResult()) {
+      return F.ArcTan(F.Divide(parts[1], parts[0]));
+    }
+    if (first[1].isPositiveResult() || first[1].isNegativeResult()) {
+      return F.Subtract(first[1].isPositiveResult() ? F.CPiHalf : F.CNPiHalf,
+          F.ArcTan(F.Divide(parts[0], parts[1])));
+    }
+    if (!first[0].isNegativeResult() || !first[1].isZero()) {
+      return F.NIL;
+    }
+    if (parts[1].isZero()) {
+      return S.Pi;
+    }
+    final int s = signNextTo(parts[1], x, x0, direction, engine);
+    return s == 0 ? F.NIL
+        : F.Plus(F.ArcTan(F.Divide(parts[1], parts[0])), F.Times(F.ZZ(s), S.Pi));
+  }
+
+  /**
    * <code>u</code> with each root <code>r^e</code> of a radicand <code>r</code> which is real on
    * the reals and negative next to <code>x0</code> on the side of the approach written as
    * <code>(-1)^e*(-r)^e</code>, its principal value there.
@@ -6972,8 +7979,10 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   /**
    * A call with a branch cut along the negative real axis whose argument depends on <code>x</code>
    * and may be complex, with a complex number or a root in it: <code>Log</code>, <code>Arg</code>, <code>ExpIntegralEi</code>,
-   * <code>CosIntegral</code>, a power with a non-integer real exponent, or
-   * <code>ArcTan(u, v)</code>.
+   * <code>CosIntegral</code>, <code>PolyLog(2,u)</code>, a power with a non-integer real
+   * exponent, or
+   * <code>ArcTan(u, v)</code>; and an inverse circular or hyperbolic function, whose cuts are on
+   * the real or on the imaginary axis.
    */
   private static boolean isCutCall(IExpr e, ISymbol x) {
     if (e.isAST(S.ArcTan, 3)) {
@@ -6981,14 +7990,291 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
     IExpr u;
     if (e.isLog() || e.isAST(S.Arg, 2) || e.isAST(S.ExpIntegralEi, 2)
-        || e.isAST(S.CosIntegral, 2)) {
+        || e.isAST(S.CosIntegral, 2) || isInverseFunction(e)) {
       u = e.first();
+    } else if (e.isAST(S.PolyLog, 3) && e.first().isNumEqualInteger(F.C2)) {
+      u = e.second();
     } else if (e.isPower() && e.exponent().isReal() && !e.exponent().isInteger()) {
       u = e.base();
     } else {
       return false;
     }
     return !u.isFree(x) && !u.isFree(z -> z.isComplex() || z == S.I || isRootOf(z, x), true);
+  }
+
+  /**
+   * <code>function</code> with each <code>LogIntegral(u)</code>, whose real argument tends to
+   * <code>0</code> through negative values, as
+   * <code>I*Pi - LogIntegral(-u)*(1 + O(1/Log(-u)))</code>. The dropped term, of the size of
+   * <code>u/Log(-u)^2</code>, times the derivative of <code>function</code> by the call has to
+   * tend to <code>0</code>, or <code>function</code> has to be a multiple of
+   * <code>LogIntegral(u)-I*Pi</code>, where the term is relatively small.
+   *
+   * @return {@link F#NIL} if there are no such calls, {@link S#Indeterminate} if the dropped term
+   *         may change the value
+   */
+  private static @AllowNIL IExpr reflectedLogIntegrals(IExpr function, LimitData data,
+      EvalEngine engine) {
+    final ISymbol x = data.variable();
+    final IExpr x0 = data.limitValue();
+    final Set<IExpr> calls = new LinkedHashSet<IExpr>();
+    function.has(e -> {
+      if (e.isAST(S.LogIntegral, 2) && !e.first().isFree(x) && isRealOnReals(e.first(), x)
+          && engine.evalQuiet(F.subst(e.first(), x, x0)).isZero()
+          && signNextTo(e.first(), x, x0, data.direction(), engine) < 0) {
+        calls.add(e);
+      }
+      return false;
+    }, true);
+    if (calls.isEmpty()) {
+      return F.NIL;
+    }
+    final IExpr iPi = F.Times(F.CI, S.Pi);
+    final IExpr atLimit = F.subst(function, e -> calls.contains(e) ? iPi : F.NIL);
+    final boolean isMultiple = calls.size() == 1
+        && engine.evalQuiet(F.Together(atLimit)).isZero();
+    IExpr result = function;
+    for (IExpr call : calls) {
+      final IExpr minusU = engine.evalQuiet(F.Negate(call.first()));
+      final ISymbol t = F.Dummy("t");
+      final IExpr slope = engine.evalQuiet(F.D(F.subst(function, call, t), t));
+      if (!isMultiple || !slope.isFree(t)) {
+        final IExpr dropped = engine.evalQuiet(F.Limit(
+            F.Times(F.subst(slope, t, iPi), minusU, F.Power(F.Log(minusU), F.CN2)),
+            F.Rule(x, x0), F.Rule(S.Direction,
+                data.direction() == Direction.FROM_BELOW ? F.C1 : F.CN1)));
+        if (!dropped.isZero()) {
+          return S.Indeterminate;
+        }
+      }
+      result = F.subst(result, call, F.Subtract(iPi, F.LogIntegral(minusU)));
+    }
+    return result;
+  }
+
+  /**
+   * The limit at <code>0</code> of a function with <code>LogIntegral(c*x)</code> and
+   * <code>Log(c*x)</code> by <code>x = E^(-s)</code>: <code>LogIntegral(x)*Log(x)/x</code>
+   * becomes <code>s*E^s*ExpIntegralE(1, s)</code> for <code>s -&gt; Infinity</code>.
+   *
+   * @return {@link F#NIL} if the function has another form or the limit isn't found
+   */
+  private static @AllowNIL IExpr logIntegralAtZero(IExpr function, LimitData data,
+      EvalEngine engine) {
+    final ISymbol x = data.variable();
+    if (!data.limitValue().isZero()
+        || function.isFree(e -> e.isAST(S.LogIntegral, 2) && !e.isFree(x), true)
+        || function.isFree(e -> e.isLog() && !e.isFree(x), true)) {
+      return F.NIL;
+    }
+    final IExpr side = data.direction() == Direction.FROM_BELOW ? F.CN1 : F.C1;
+    final ISymbol s = F.Dummy("s");
+    final boolean[] isOther = {false};
+    final IExpr logarithms = F.subst(function, e -> {
+      if (!e.isAST(S.LogIntegral, 2) && !e.isLog() || e.isFree(x)) {
+        return F.NIL;
+      }
+      final IExpr c = engine.evaluate(F.Divide(F.Times(side, e.first()), x));
+      if (!c.isFree(x) || !c.isPositiveResult()) {
+        isOther[0] = true;
+        return F.NIL;
+      }
+      final IExpr log = F.Subtract(F.Log(c), s);
+      // Ei(u) == -E1(-u) for u < 0
+      return e.isLog() ? log : F.Negate(F.ExpIntegralE(F.C1, F.Negate(log)));
+    });
+    if (isOther[0]) {
+      return F.NIL;
+    }
+    final IExpr limit = engine.evalQuiet(
+        F.Limit(F.subst(logarithms, x, F.Times(side, F.Exp(F.Negate(s)))),
+            F.Rule(s, F.CInfinity)));
+    return limit.isFreeAST(S.Limit) && limit.isFree(s) && !limit.isIndeterminate() ? limit : F.NIL;
+  }
+
+  /** Whether <code>e</code> is an inverse circular or hyperbolic function of one argument. */
+  private static boolean isInverseFunction(IExpr e) {
+    return e.isAST1() && e.isFunctionID(ID.ArcSin, ID.ArcCos, ID.ArcTan, ID.ArcCot, ID.ArcSec,
+        ID.ArcCsc, ID.ArcSinh, ID.ArcCosh, ID.ArcTanh, ID.ArcCoth, ID.ArcSech, ID.ArcCsch);
+  }
+
+  /**
+   * An inverse function next to its branch cut, as <code>factor*head(argument)</code> with one of
+   * the functions <code>ArcSin, ArcCos, ArcCosh, ArcTanh, ArcCoth</code>, whose cuts are on the real
+   * axis.
+   *
+   * @param value the real value of the argument at the limit point, which is on the cut, or a
+   *        number on the same part of the cut for a symbolic value
+   */
+  private record InverseCut(IBuiltInSymbol head, IExpr argument, IExpr factor, double value) {
+
+    /**
+     * The function on the side <code>Sign(Im(argument)) == s</code> of the cut, written with a
+     * function which is analytic at the point of the cut.
+     */
+    IExpr offTheCut(int s) {
+      final IExpr turn = F.Times(F.ZZ(s), F.CI);
+      final IInteger side = value < 0.0 ? F.CN1 : F.C1;
+      final IExpr result;
+      switch (head.ordinal()) {
+        case ID.ArcSin:
+          result = F.Plus(F.Times(side, F.CPiHalf),
+              F.Times(turn, F.ArcCosh(F.Times(side, argument))));
+          break;
+        case ID.ArcCos:
+          result = F.Subtract(value < 0.0 ? S.Pi : F.C0,
+              F.Times(turn, F.ArcCosh(F.Times(side, argument))));
+          break;
+        case ID.ArcCosh:
+          result = value < -1.0 //
+              ? F.Plus(F.ArcCosh(F.Negate(argument)), F.Times(turn, S.Pi))
+              : F.Times(turn, F.ArcCos(argument));
+          break;
+        case ID.ArcTanh:
+          result = F.Plus(F.ArcCoth(argument), F.Times(turn, F.CPiHalf));
+          break;
+        default:
+          result = F.Subtract(F.ArcTanh(argument), F.Times(turn, F.CPiHalf));
+          break;
+      }
+      return factor.isOne() ? result : F.Expand(F.Times(factor, result));
+    }
+  }
+
+  /**
+   * The inverse function <code>e</code> of an argument which is on the branch cut, but not at a
+   * branch point, for <code>x == x0</code>.
+   *
+   * @return <code>null</code> if <code>e</code> isn't such a function
+   */
+  private static InverseCut inverseCut(IExpr e, ISymbol x, IExpr x0, EvalEngine engine) {
+    if (!isInverseFunction(e)) {
+      return null;
+    }
+    final IExpr u = e.first();
+    IBuiltInSymbol head;
+    IExpr argument = u;
+    IExpr factor = F.C1;
+    switch (((IAST) e).headID()) {
+      case ID.ArcSin:
+      case ID.ArcCos:
+      case ID.ArcCosh:
+      case ID.ArcTanh:
+      case ID.ArcCoth:
+        head = (IBuiltInSymbol) e.head();
+        break;
+      case ID.ArcCsc:
+        head = S.ArcSin;
+        argument = F.Power(u, F.CN1);
+        break;
+      case ID.ArcSec:
+        head = S.ArcCos;
+        argument = F.Power(u, F.CN1);
+        break;
+      case ID.ArcSech:
+        head = S.ArcCosh;
+        argument = F.Power(u, F.CN1);
+        break;
+      case ID.ArcSinh:
+        // I*ArcSin(-I*u)
+        head = S.ArcSin;
+        argument = F.Times(F.CNI, u);
+        factor = F.CI;
+        break;
+      case ID.ArcCsch:
+        head = S.ArcSin;
+        argument = F.Times(F.CNI, F.Power(u, F.CN1));
+        factor = F.CI;
+        break;
+      case ID.ArcTan:
+        // -I*ArcTanh(I*u)
+        head = S.ArcTanh;
+        argument = F.Times(F.CI, u);
+        factor = F.CNI;
+        break;
+      default:
+        // ArcCot(u) == I*ArcCoth(I*u)
+        head = S.ArcCoth;
+        argument = F.Times(F.CI, u);
+        factor = F.CI;
+        break;
+    }
+    argument = engine.evalQuiet(F.Expand(argument));
+    final IExpr c = engine.evalQuiet(F.subst(argument, x, x0));
+    if (c.isNumericFunction(true) && !c.isRealResult()) {
+      return null;
+    }
+    // one number of the interval which the assumptions give for a symbolic point
+    final double value = c.isNumericFunction(true) ? c.evalfNaN()
+        : AbstractAssumptions.assumeGreaterThan(c, F.C1) ? 2.0
+            : AbstractAssumptions.assumeLessThan(c, F.CN1) ? -2.0
+                : AbstractAssumptions.assumeGreaterThan(c, F.CN1)
+                    && AbstractAssumptions.assumeLessThan(c, F.C1) ? 0.5 : Double.NaN;
+    if (Double.isNaN(value) || Math.abs(value - (head == S.ArcCosh ? 1.0 : -1.0)) < 1.0e-12
+        || Math.abs(value - 1.0) < 1.0e-12) {
+      // the cut of ArcCosh goes through -1
+      return null;
+    }
+    final boolean isOnCut;
+    switch (head.ordinal()) {
+      case ID.ArcCosh:
+        isOnCut = value < 1.0;
+        break;
+      case ID.ArcCoth:
+        isOnCut = Math.abs(value) < 1.0;
+        break;
+      default:
+        isOnCut = Math.abs(value) > 1.0;
+        break;
+    }
+    return isOnCut ? new InverseCut(head, argument, factor, value) : null;
+  }
+
+  /**
+   * <code>function</code> with each <code>Hypergeometric2F1(a,b,a+b,z)</code> with
+   * <code>z -> 1</code> as
+   *
+   * <pre>
+   * Gamma(a+b)/(Gamma(a)*Gamma(b))*(2*PolyGamma(0,1)-PolyGamma(0,a)-PolyGamma(0,b)-Log(1-z))
+   * </pre>
+   *
+   * up to <code>O((1-z)*Log(1-z))</code>. The function has to be linear in it with a coefficient
+   * which has a finite limit, so that the error tends to <code>0</code>.
+   *
+   * @return {@link F#NIL} if there is no such function
+   */
+  private static @AllowNIL IExpr zeroBalancedAtOne(IExpr function, ISymbol x, IExpr x0,
+      EvalEngine engine) {
+    IExpr result = function;
+    final Set<IExpr> calls = new HashSet<IExpr>();
+    function.has(e -> {
+      if (e.isAST(S.Hypergeometric2F1, 5) && !e.isFree(x)) {
+        calls.add(e);
+      }
+      return false;
+    }, true);
+    for (IExpr call : calls) {
+      final IAST h = (IAST) call;
+      final IExpr a = h.arg1();
+      final IExpr b = h.arg2();
+      final IExpr z = h.arg4();
+      if (!a.isFree(x) || !b.isFree(x)
+          || !engine.evalQuiet(F.Expand(F.Subtract(F.Plus(a, b), h.arg3()))).isZero()
+          || !engine.evalQuiet(F.subst(z, x, x0)).isOne()) {
+        return F.NIL;
+      }
+      final ISymbol t = F.Dummy("t");
+      final IExpr coefficient = engine.evalQuiet(F.D(F.subst(result, call, t), t));
+      final IExpr atPoint = engine.evalQuiet(F.subst(coefficient, x, x0));
+      if (!coefficient.isFree(t) || !atPoint.isSpecialsFree()) {
+        return F.NIL;
+      }
+      result = F.subst(result, call,
+          F.Times(F.Gamma(F.Plus(a, b)), F.Power(F.Times(F.Gamma(a), F.Gamma(b)), F.CN1),
+              F.Plus(F.Times(F.C2, F.PolyGamma(F.C0, F.C1)), F.Negate(F.PolyGamma(F.C0, a)),
+                  F.Negate(F.PolyGamma(F.C0, b)), F.Negate(F.Log(F.Subtract(F.C1, z))))));
+    }
+    return result.equals(function) ? F.NIL : engine.evalQuiet(F.Expand(result));
   }
 
   /** A power with a fractional exponent whose base depends on <code>x</code>. */
@@ -7021,8 +8307,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         return engine.evalQuiet(F.subst(e.second(), x, x0)).isZero()
             && (u0.isZero() || isNegativeConstant(u0));
       }
+      if (isInverseFunction(e)) {
+        return inverseCut(e, x, x0, engine) != null;
+      }
       IExpr u = e.isPower() ? e.base() : e.first();
-      return isNegativeConstant(engine.evalQuiet(F.subst(u, x, x0)));
+      if (e.isAST(S.PolyLog, 3)) {
+        u = F.Subtract(F.C1, e.second());
+      }
+      final IExpr c = engine.evalQuiet(F.subst(u, x, x0));
+      return isNegativeConstant(c) || (e.isAST(S.Arg, 2) && u.isPolynomial(F.list(x)));
     }, true);
   }
 
@@ -7032,8 +8325,47 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         && engine.evalQuiet(F.Denominator(r)).isPolynomial(F.list(x));
   }
 
+  /** Whether <code>c</code> is a negative number, or negative because of the assumptions. */
   private static boolean isNegativeConstant(IExpr c) {
-    return c.isPresent() && c.isNumericFunction() && c.isRealResult() && c.isNegativeResult();
+    if (c.isNIL()) {
+      return false;
+    }
+    if (c.isNumericFunction()) {
+      return c.isRealResult() && c.isNegativeResult();
+    }
+    final EvalEngine engine = EvalEngine.get();
+    return engine.getAssumptions() != null && (AbstractAssumptions.assumeNegative(c)
+        || AssumptionFunctions
+            .refineAssumptions(F.Less(c, F.C0), engine.getAssumptions(), engine).isTrue());
+  }
+
+  /** Whether <code>function</code> has a <code>Log(u)</code> of the variable and a parameter. */
+  private static boolean hasParametricLog(IExpr function, ISymbol x) {
+    return function.has(e -> e.isLog() && !e.first().isFree(x)
+        && e.first().isPolynomial(F.list(x))
+        && e.first().has(v -> v.isVariable() && !v.equals(x), false), true);
+  }
+
+  /**
+   * The limit from below of a function with <code>Log(b*x+c)</code> as the limit of
+   * <code>t = x0-x</code> to <code>0</code> from above: <code>Log(b*(x-x0))</code> isn't
+   * <code>Log(b)+Log(x-x0)</code> where both factors are negative, but <code>Log(-b*t)</code> is
+   * <code>Log(-b)+Log(t)</code> for every <code>b</code>.
+   *
+   * @return {@link F#NIL} if the limit isn't found
+   */
+  private static @AllowNIL IExpr parametricLogFromBelow(IExpr function, ISymbol x, IExpr x0,
+      EvalEngine engine) {
+    final ISymbol t = F.Dummy("t");
+    final IExpr shifted = F.subst(function, x, F.Subtract(x0, t));
+    final IExpr expanded = shifted.replaceAll(e -> e.isAST1() && !e.first().isFree(t)
+        && e.first().isPolynomial(F.list(t)) ? ((IAST) e).setAtCopy(1, F.Expand(e.first()))
+            : F.NIL).orElse(shifted);
+    final IExpr value = engine.evalQuiet(
+        F.Limit(expanded, F.Rule(t, F.C0), F.Rule(S.Direction, F.CN1)));
+    return value.isFree(S.Limit, true) && value.isFree(t, true) && value.isIndeterminateFree()
+        ? value
+        : F.NIL;
   }
 
   /**
@@ -7051,10 +8383,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         // a cancellation: 1-Cos(x) at x == 10^-9 is 0 at machine precision
         value = engine.evalQuiet(F.N(substituted, F.ZZ(30)));
       }
-      if (!value.isReal() || value.isZero()) {
+      if (value.isZero() || !value.isReal() && value.isNumericFunction()) {
         return 0;
       }
-      int s = value.isPositive() ? 1 : -1;
+      // the sign of a*x follows from the assumption a < 0
+      final boolean isPositive = AbstractAssumptions.assumePositive(value);
+      if (!isPositive && !AbstractAssumptions.assumeNegative(value)) {
+        return 0;
+      }
+      int s = isPositive ? 1 : -1;
       if (sign != 0 && s != sign) {
         return 0;
       }
@@ -7937,7 +9274,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return isWellFormedLimitValue(value.first());
     }
     if (value.isList()) {
-      return ((IAST) value).forAll(Limit::isWellFormedLimitValue);
+      // the limits of the elements are still to be taken
+      return ((IAST) value).forAll(v -> v.isAST(S.Limit) || isWellFormedLimitValue(v));
     }
     if (value.isAST(S.Piecewise) && value.argSize() >= 1 && value.first().isList()) {
       for (IExpr pair : (IAST) value.first()) {
@@ -8905,7 +10243,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     final IAST limit = ast;
     IExpr result = OptionArgs.withOptionAsGlobal(option[1],
         () -> evaluateLimit(limit, option, engine, originalAST));
-    if (result.isPresent() && !isWellFormedLimitValue(result)) {
+    if (result.isPresent()
+        && (!isWellFormedLimitValue(result) || hasDerivativeOfPart(result, limit.arg1()))) {
       return F.NIL;
     }
     if (result.isPresent() && ast.arg2().isRuleAST()) {
@@ -8916,6 +10255,19 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
     }
     return result;
+  }
+
+  /**
+   * Whether the result has a derivative of <code>Re, Im, Conjugate</code> or <code>Arg</code> which
+   * the function hasn't: these functions aren't differentiable, so that the value isn't known.
+   */
+  private static boolean hasDerivativeOfPart(IExpr result, IExpr function) {
+    return result.has(
+        e -> e.isAST1() && e.head().isAST(S.Derivative)
+            && (e.first() == S.Re || e.first() == S.Im || e.first() == S.Conjugate
+                || e.first() == S.Arg)
+            && function.isFree(e, true),
+        true);
   }
 
   /**
@@ -9064,6 +10416,16 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       // Limit specification `1` is not of the form x->x0.
       return Errors.printMessage(S.Limit, "lim", F.List(arg2), engine);
     }
+    if (arg2.second().isComplexInfinity() && arg2.first().isSymbol() && !arg1.isList()) {
+      // x == 1/t for t -> 0 in all directions of the complex plane
+      final ISymbol t = F.Dummy("t");
+      final IExpr reciprocal = engine.evalQuiet(
+          F.Together(F.subst(arg1, arg2.first(), F.Power(t, F.CN1))));
+      final IExpr value = complexDirectionLimit(reciprocal, F.Rule(t, F.C0), S.Complexes, engine);
+      if (value.isPresent() && value.isFree(t, true)) {
+        return value;
+      }
+    }
     if (arg2.first().isList()) {
       return jointLimit(ast, (IAST) arg2, option, originalAST, engine);
     }
@@ -9145,9 +10507,28 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
       engine.setAssumptions(IAssumptions.extend(oldAssumptions, assumptionExpr));
 
+      if (rule.arg2().isInfinity() && engine.getAssumptions() != null
+          && decaysUnderAssumptions(arg1, rule.arg1(), engine)) {
+        return F.C0;
+      }
       if (isCondition(arg1) && !arg1.isFree(rule.arg1(), true)) {
         return conditionLimit(arg1,
             new LimitData((ISymbol) rule.arg1(), rule.arg2(), rule, direction), engine);
+      }
+
+      if (rule.arg2().isInfinity() || rule.arg2().isNegativeInfinity()
+          || rule.arg2().isRealResult()) {
+        final IExpr real = onRealApproach(arg1, (ISymbol) rule.arg1(), rule.arg2(), engine);
+        if (real.isPresent()) {
+          arg1 = real;
+          if (arg1.isFree(rule.arg1(), true)) {
+            return arg1;
+          }
+        }
+        if (rule.arg2().isDirectedInfinity()
+            && hasTurningPower(arg1, (ISymbol) rule.arg1(), rule.arg2(), engine)) {
+          return F.NIL;
+        }
       }
 
       IExpr withoutZeros = withoutHiddenZeros(arg1, engine);
@@ -9391,12 +10772,77 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       // the builtin boundary and returned directly: the answer is an Interval, and the
       // toAccumBoundsIndeterminate() call below (rightly) collapses every Interval that reaches
       // it to Indeterminate.
+      if (limitPoint.isInfinity() || limitPoint.isNegativeInfinity()) {
+        final IExpr cancelled = sineDifferenceLimit(arg1,
+            new LimitData(limitVar, limitPoint, rule, direction), engine);
+        if (cancelled.isPresent()) {
+          return cancelled;
+        }
+      }
+      if (arg1.isPlus() && limitPoint.isInfinity()
+          && arg1.exists(term -> term.isNumericFunction(true))
+          && arg1.has(term -> isNegativeExponential(term, limitVar), true)) {
+        // -1+(-1)^k*f(k): the sign keeps the constant from being split off below
+        final IASTAppendable constants = F.PlusAlloc(2);
+        final IASTAppendable others = F.PlusAlloc(arg1.argSize());
+        ((IAST) arg1).forEach(
+            term -> (term.isNumericFunction(true) ? constants : others).append(term));
+        final IExpr limit = engine.evalQuiet(F.Limit(others.oneIdentity0(), rule));
+        if (limit.isPresent() && limit.isFree(S.Limit, true) && limit.isFree(limitVar, true)) {
+          return limit.isIndeterminate() ? limit : engine.evaluate(F.Plus(constants, limit));
+        }
+      }
       IExpr envelope = hit(Strategy.OSC_ENVELOPE, oscillatingEnvelope(arg1, rule, direction, engine));
       if (envelope.isPresent()) {
         return envelope;
       }
 
-      IExpr temp = evaluateLimit(arg1, rule, direction, engine);
+      if (limitPoint.isDirectedInfinity() && arg1.isPower() && arg1.exponent().isReal()
+          && !arg1.exponent().isZero()
+          && signOfRange(boundedRange(arg1.base(), limitVar)) > 0
+          && (engine.evalQuiet(F.Limit(arg1.base(), rule)).isIndeterminate()
+              || isOscillatingSum(arg1.base(), rule, engine))) {
+        // a power of a base between two positive numbers has a limit only if the base has one
+        return S.Indeterminate;
+      }
+
+      boolean unconfirmed = false;
+      if (limitPoint.isDirectedInfinity()) {
+        final IExpr atInfinity = LimitAtInfinity.limit(arg1, rule, assumptionExpr, engine);
+        unconfirmed = atInfinity == S.$Failed;
+        if (atInfinity.isPresent() && !unconfirmed) {
+          return atInfinity;
+        }
+      }
+
+      if (arg1.has(e -> isHankel(e) && !e.isFree(limitVar), true)) {
+        final IExpr sum = engine.evalQuiet(F.Expand(F.subst(arg1, e -> isHankel(e)
+            ? F.Plus(F.BesselJ(e.first(), e.second()),
+                F.Times(e.isAST(S.HankelH1, 3) ? F.CI : F.CNI, F.BesselY(e.first(), e.second())))
+            : F.NIL)));
+        IExpr value = F.NIL;
+        if (sum.isPlus()) {
+          value = engine.evalQuiet(((IAST) sum).map(term -> ast.setAtCopy(1, term), 1));
+        }
+        if (value.isNIL() || !isFiniteLimit(value)) {
+          value = engine.evalQuiet(ast.setAtCopy(1, sum));
+        }
+        return value.isFree(S.Limit, true) && value.isIndeterminateFree() ? value : F.NIL;
+      }
+
+      IExpr temp;
+      if (unconfirmed) {
+        final IExpr function = arg1;
+        final IAST limitRule = rule;
+        final Direction limitDirection = direction;
+        temp = TimeLimits.callOrNil(engine,
+            () -> evaluateLimit(function, limitRule, limitDirection, engine), UNCONFIRMED_MILLIS);
+        if (!LimitAtInfinity.isConfirmed(arg1, rule, temp, engine)) {
+          return F.NIL;
+        }
+      } else {
+        temp = evaluateLimit(arg1, rule, direction, engine);
+      }
       if ((temp.isNIL() || temp.isIndeterminate()) && limitPoint.isFree(S.DirectedInfinity)
           && !limitPoint.isInfinity() && !limitPoint.isNegativeInfinity()
           && arg1.has(p -> p.isPower() && p.exponent().isFraction(), true)) {
@@ -9407,6 +10853,22 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             finiteRadicalLimitRetry(arg1, rule, limitVar, limitPoint, direction, engine);
         if (radical.isPresent()) {
           return hit(Strategy.RADICAL_RETRY, radical);
+        }
+      }
+      if (builtinDepth == 0 && (temp.isNIL() || !temp.isFree(S.Limit, true))
+          && limitPoint.isInfinity()
+          && arg1.has(e -> e.isAST(S.Erf, 2) && !e.first().isFree(limitVar, true), true)) {
+        // Erf(u) == 1-Erfc(u), whose difference to 1 has an asymptotic form
+        final IExpr complement = engine.evalQuiet(F.subst(arg1,
+            e -> e.isAST(S.Erf, 2) && !e.first().isFree(limitVar, true)
+                && engine.evalQuiet(F.Limit(e.first(), rule)).isInfinity()
+                    ? F.Subtract(F.C1, F.Erfc(e.first()))
+                    : F.NIL));
+        if (!complement.equals(arg1) && complement.isFree(S.Erf, true)) {
+          final IExpr value = engine.evalQuiet(F.Limit(complement, rule));
+          if (value.isFree(S.Limit, true) && value.isIndeterminateFree()) {
+            return value;
+          }
         }
       }
       if (builtinDepth == 0 && limitPoint.isDirectedInfinity()

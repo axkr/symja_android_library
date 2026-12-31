@@ -6,7 +6,7 @@ GreaterEqual(x, y)
 x >= y
 ```
 
-> yields `True` if `x` is known to be greater than or equal to `y`.
+> checks if one value is greater than or equal to another. The result is `True` or `False` if this can be decided.
 
 ```
 lhs >= rhs
@@ -36,4 +36,4 @@ True
 
 ### Github
 
-* [Implementation of GreaterEqual](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BooleanFunctions.java#L2578) 
+* [Implementation of GreaterEqual](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BooleanFunctions.java#L3401) 

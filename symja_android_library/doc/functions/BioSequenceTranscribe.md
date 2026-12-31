@@ -32,4 +32,4 @@ BioSequence[Type: CircularRNA, Content: AUGC (4 letters)]
 
 ### Github
 
-* [Implementation of BioSequenceTranscribe](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-bio/src/main/java/org/matheclipse/bio/builtin/BioSequenceFunctions.java)
+* [Implementation of BioSequenceTranscribe](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-bio/src/main/java/org/matheclipse/bio/builtin/BioSequenceFunctions.java#L213)

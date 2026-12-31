@@ -8,6 +8,7 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
@@ -16,6 +17,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.numerics.functions.WorkingPrecision;
 
 /**
  * The periodogram plot and the short-time Fourier transform of lists of numbers:
@@ -146,7 +148,7 @@ public final class SpectralFunctions {
    *
    * @return <code>null</code> if there are no <code>n</code> real weights
    */
-  private static double[] window(IExpr w, int n, EvalEngine engine) {
+  public static double[] window(IExpr w, int n, EvalEngine engine) {
     double[] weights = new double[n];
     if (w == S.None) {
       Arrays.fill(weights, 1.0);
@@ -695,6 +697,82 @@ public final class SpectralFunctions {
         }
       }
       return columns;
+    }
+  }
+
+  /**
+   * <code>CepstrumArray(data)</code> - the power cepstrum
+   * <code>Abs(InverseFourier(Log(Abs(Fourier(data))^2)))^2</code> of an array of numbers;
+   * <code>CepstrumArray(data, "Real")</code> - the real cepstrum
+   * <code>Re(InverseFourier(Log(Abs(Fourier(data)))))</code>. <code>$MachineEpsilon</code> is
+   * added to the argument of the logarithm. The option <code>FourierParameters</code> is
+   * <code>{1, -1}</code> by default.
+   */
+  public static final class CepstrumArray extends AbstractFunctionOptionEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
+        IAST originalAST) {
+      final IExpr type = argSize == 2 ? ast.arg2() : F.stringx("Power");
+      final boolean real = type.isString("Real");
+      final IExpr data = ast.arg1().normal(false);
+      if (!(real || type.isString("Power")) || !data.isList() || data.argSize() == 0
+          || !engine.evalTrue(F.ternaryAST3(S.ArrayQ, data, F.$b(),
+              F.Function(F.NumericQ(F.Slot1))))) {
+        return F.NIL;
+      }
+      final IAST parameters = F.Rule(S.FourierParameters, options[0]);
+      final int digits = digits(data, engine);
+      final IExpr numbers =
+          digits == 0 ? engine.evalN(data) : engine.evaluate(F.N(data, F.ZZ(digits)));
+      IExpr spectrum = engine.evaluate(F.Abs(F.Fourier(numbers, parameters)));
+      if (!spectrum.isList()) {
+        return F.NIL;
+      }
+      spectrum = withoutErrors((IAST) spectrum, digits, engine);
+      final IExpr epsilon = digits == 0 ? F.num(Math.ulp(1.0))
+          : engine.evaluate(F.N(F.QQ(1, 1L << 52), F.ZZ(digits)));
+      final IExpr cepstrum = engine.evaluate(F.binaryAST2(S.InverseFourier,
+          F.Log(F.Plus(real ? spectrum : F.Sqr(spectrum), epsilon)), parameters));
+      return cepstrum.isList() ? engine.evaluate(real ? F.Re(cepstrum) : F.Sqr(F.Abs(cepstrum)))
+          : F.NIL;
+    }
+
+    /**
+     * The absolute values of the spectrum with zeros in place of those which are only the rounding
+     * error of a zero.
+     */
+    private static IAST withoutErrors(IAST spectrum, int digits, EvalEngine engine) {
+      final IAST values = (IAST) engine.evaluate(F.Flatten(spectrum));
+      final double epsilon = digits == 0 ? Math.ulp(1.0) : Math.pow(10.0, -digits);
+      final double error =
+          engine.evaluate(F.unaryAST1(S.Max, values)).evalf() * values.argSize() * epsilon;
+      return spectrum.mapLeaf(S.List, x -> x.evalf() <= error ? (digits == 0 ? F.CD0 : F.C0) : x);
+    }
+
+    /**
+     * The precision of the engine or, if no number has machine precision, the least precision of the
+     * inexact numbers; <code>0</code> for machine numbers.
+     */
+    private static int digits(IExpr data, EvalEngine engine) {
+      final boolean arbitrary = engine.isArbitraryMode()
+          || (data.has(x -> x.isInexactNumber(), false)
+              && !data.has(x -> x.isMachineNumber(), false));
+      return arbitrary ? WorkingPrecision.digits(true, engine, data) : 0;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, S.FourierParameters, F.list(F.C1, F.CN1));
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 

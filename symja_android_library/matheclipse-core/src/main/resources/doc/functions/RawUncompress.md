@@ -22,4 +22,4 @@ Developer`RawUncompress(bytes)
 
 ### Github
 
-* [Implementation of RawUncompress](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/WXFFunctions.java)
+* [Implementation of RawUncompress](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/WXFFunctions.java#L222)

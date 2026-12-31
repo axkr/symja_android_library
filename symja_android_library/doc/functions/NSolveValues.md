@@ -82,4 +82,4 @@ A higher working precision:
 
 ### Github
 
-* [Implementation of NSolveValues](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NSolveValues.java)
+* [Implementation of NSolveValues](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NSolveValues.java#L57)

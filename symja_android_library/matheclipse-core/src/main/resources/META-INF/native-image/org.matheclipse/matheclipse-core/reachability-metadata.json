@@ -55,9 +55,6 @@
       "type": "org.matheclipse.core.reflection.system.rules.BesselYRules"
     },
     {
-      "type": "org.matheclipse.core.reflection.system.rules.ConjugateRules"
-    },
-    {
       "type": "org.matheclipse.core.reflection.system.rules.CosRules"
     },
     {
@@ -91,9 +88,6 @@
       "type": "org.matheclipse.core.reflection.system.rules.HurwitzLerchPhiRules"
     },
     {
-      "type": "org.matheclipse.core.reflection.system.rules.Hypergeometric1F1Rules"
-    },
-    {
       "type": "org.matheclipse.core.reflection.system.rules.Hypergeometric2F1RegularizedRules"
     },
     {
@@ -103,16 +97,10 @@
       "type": "org.matheclipse.core.reflection.system.rules.HypergeometricPFQRules"
     },
     {
-      "type": "org.matheclipse.core.reflection.system.rules.HypergeometricURules"
-    },
-    {
       "type": "org.matheclipse.core.reflection.system.rules.InterquartileRangeRules"
     },
     {
       "type": "org.matheclipse.core.reflection.system.rules.InverseZTransformRules"
-    },
-    {
-      "type": "org.matheclipse.core.reflection.system.rules.JacobiSCRules"
     },
     {
       "type": "org.matheclipse.core.reflection.system.rules.KleinInvariantJRules"
@@ -163,16 +151,7 @@
       "type": "org.matheclipse.core.reflection.system.rules.SinhRules"
     },
     {
-      "type": "org.matheclipse.core.reflection.system.rules.SphericalBesselJRules"
-    },
-    {
-      "type": "org.matheclipse.core.reflection.system.rules.SphericalBesselYRules"
-    },
-    {
       "type": "org.matheclipse.core.reflection.system.rules.SphericalHarmonicYRules"
-    },
-    {
-      "type": "org.matheclipse.core.reflection.system.rules.StandardDeviationRules"
     },
     {
       "type": "org.matheclipse.core.reflection.system.rules.StieltjesGammaRules"
@@ -188,12 +167,6 @@
     },
     {
       "type": "org.matheclipse.core.reflection.system.rules.TanhRules"
-    },
-    {
-      "type": "org.matheclipse.core.reflection.system.rules.WhittakerMRules"
-    },
-    {
-      "type": "org.matheclipse.core.reflection.system.rules.WhittakerWRules"
     },
     {
       "type": "org.matheclipse.core.reflection.system.rules.ZTransformRules"

@@ -4,7 +4,7 @@
 Nor(arg1, arg2, ...)
 ```
 
-> Logical NOR function. It evaluates its arguments in order, giving `False` immediately if any of them are `True`, and `True` if they are all `False`.
+> implements the logical NOR function, the same as `Not(Or(arg1, arg2, ...))`. The arguments are evaluated from left to right, and the first one which is `True` ends the evaluation with the result `False`.
  
 See 
 * [Wikipedia - Logical NOR](https://en.wikipedia.org/wiki/Logical_NOR)
@@ -30,4 +30,4 @@ False
 
 ### Github
 
-* [Implementation of Nor](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BooleanFunctions.java#L3921) 
+* [Implementation of Nor](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BooleanFunctions.java#L4938) 

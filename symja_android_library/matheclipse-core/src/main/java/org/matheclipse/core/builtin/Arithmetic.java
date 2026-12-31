@@ -4347,15 +4347,15 @@ public final class Arithmetic {
               // the exact 1, not the series 1+O(x)^n; a machine 0.0 isn't an exact exponent
               return F.C1;
             }
-            if (F.isPresent(exp)) {
-              return ((ASTSeriesData) base).powerSeries(exp);
-            }
-            if (exponent.isRational()) {
-              IExpr power = ((ASTSeriesData) base).powerSeries((IRational) exponent, engine);
+            if (exponent.isRational() || F.isPresent(exp)) {
+              // an inexact whole number like 2.0 is an integer power, which is defined for a
+              // series without a constant term, too
+              IRational p = exponent.isRational() ? (IRational) exponent : F.ZZ(exp);
+              IExpr power = ((ASTSeriesData) base).powerSeries(p, engine);
               return power instanceof ASTSeriesData ? power : F.NIL;
             }
-            // Exp(exponent*Log(base)) for an inexact or symbolic exponent, an exponent depending
-            // on the variable or a series exponent
+            // Exp(exponent*Log(base)) for another inexact or a symbolic exponent, an exponent
+            // depending on the variable or a series exponent
             return ((ASTSeriesData) base).powerOfSeries(exponent, engine);
           }
         }
@@ -5766,9 +5766,19 @@ public final class Arithmetic {
           && (x.isPositiveResult() || AbstractAssumptions.assumePositive(x));
     }
 
-    /** A symbol, or its real power, which the assumptions make positive. */
+    /** Like {@link #isAssumedPositiveSymbolic(IExpr)}, but the expression may be 0. */
+    private static boolean isAssumedNonNegativeSymbolic(IExpr x) {
+      return EvalEngine.get().getAssumptions() != null && !x.isNumericFunction(true)
+          && (x.isNonNegativeResult() || AbstractAssumptions.assumeNonNegative(x));
+    }
+
+    /**
+     * A symbol which the assumptions make positive, or a real power of a base which they make
+     * nonnegative: <code>(a*b^m)^c == a^c*(b^m)^c</code> holds at <code>b == 0</code> too, where
+     * both sides are 0 or both are singular.
+     */
     private static boolean isAssumedPositiveFactor(IExpr x) {
-      return x.isPower() ? isAssumedPositiveSymbolic(x.base()) && x.exponent().isRealResult()
+      return x.isPower() ? x.exponent().isRealResult() && isAssumedNonNegativeSymbolic(x.base())
           : x.isVariable() && isAssumedPositiveSymbolic(x);
     }
 
@@ -5859,8 +5869,8 @@ public final class Arithmetic {
           // (a^b)^c => a^(b*c) /; -1 < b < 1
           return F.Power(base.base(), F.Times(baseExponent, exponent));
         }
-        if (isAssumedPositiveSymbolic(base.base()) && baseExponent.isRealResult()) {
-          // (a^b)^c => a^(b*c) /; a > 0 && b real, e.g. Refine((x^2)^r, x>0) is x^(2*r)
+        if (isAssumedNonNegativeSymbolic(base.base()) && baseExponent.isRealResult()) {
+          // (a^b)^c => a^(b*c) /; a >= 0 && b real, e.g. Refine((x^2)^r, x>0) is x^(2*r)
           return F.Power(base.base(), F.Times(baseExponent, exponent));
         }
         IExpr baseBase = base.base();

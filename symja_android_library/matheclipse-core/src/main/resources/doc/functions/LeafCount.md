@@ -4,7 +4,7 @@
 LeafCount(expr)
 ```
 
-> returns the total number of indivisible subexpressions in `expr`.
+> returns the number of leaves in an expression: every symbol, string and integer counts, also a symbol which is a head.
 
 ### Examples
 
@@ -46,4 +46,4 @@ LeafCount(expr)
 
 ### Github
 
-* [Implementation of LeafCount](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StructureFunctions.java#L813) 
+* [Implementation of LeafCount](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StructureFunctions.java#L1128) 

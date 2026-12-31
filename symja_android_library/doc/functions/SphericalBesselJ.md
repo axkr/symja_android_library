@@ -16,17 +16,10 @@ See
 I*0.204488
 ```
 
-
-
-
-
-
 ### Implementation status
 
 * &#x1F9EA; - experimental
 
 ### Github
 
-* [Implementation of SphericalBesselJ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BesselFunctions.java#L1250) 
-
-* [Rule definitions of SphericalBesselJ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/SphericalBesselJRules.m) 
+* [Implementation of SphericalBesselJ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BesselFunctions.java#L1550)

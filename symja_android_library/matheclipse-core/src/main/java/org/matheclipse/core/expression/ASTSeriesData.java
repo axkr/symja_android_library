@@ -303,6 +303,19 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     if (argument.equals(x) && x0.isZero() && hypergeometric.isAST(S.HypergeometricPFQ)) {
       return hypergeometricPFQSeries(hypergeometric, x, n, engine);
     }
+    if (argument.equals(x) && x0.isZero() && n >= 0
+        && hypergeometric.exists(parameter -> parameter.isNumber(), 1)
+        && hypergeometric.copyUntil(position).forAll(parameter -> parameter.isNumber())) {
+      // with numbers as parameters the function may have a value in elliptic integrals, Log and
+      // others, whose derivatives are singular expressions at 0
+      final int numerators = Math.max(position - 2, 0);
+      final IASTAppendable upper = F.ListAlloc(numerators);
+      for (int i = 1; i <= numerators; i++) {
+        upper.append(hypergeometric.get(i));
+      }
+      return hypergeometricPFQSeries(
+          F.HypergeometricPFQ(upper, F.list(hypergeometric.get(position - 1)), x), x, n, engine);
+    }
     if (argument.equals(x) || argument.isFree(x)
         || !hypergeometric.setAtCopy(position, F.C0).isFree(x)
         || !engine.evalQuiet(F.subst(argument, x, x0)).isZero()) {
@@ -1003,6 +1016,11 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           }
         }
         IExpr pExpr = series.powerSeries(p, engine);
+        if (pExpr.isNIL() && F.isPresent(d) && d > 0 && p.isPositive()
+            && series.puiseuxDenominator() == 1 && p.isGT(F.ZZ(Math.max(n, 0) + 1))) {
+          // the leading term is far beyond the order n
+          return new ASTSeriesData(x, x0, Math.max(n, 0) + 1, Math.max(n, 0) + 1, 1);
+        }
 
         if (pExpr.isPresent()) {
           final IExpr phase = branchPhase(series, p, x, x0, direction, engine);
@@ -1139,12 +1157,17 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
   /**
    * Test if <code>power</code> is <code>base^g</code> with a constant base and an exponent
    * <code>g</code> with a pole at <code>x0</code>: an essential singularity, which has no power
-   * series.
+   * series, or a pole of <code>base</code> whose order is no machine-sized integer.
    */
   private static boolean hasEssentialExponent(IExpr power, IExpr x, IExpr x0, final int n,
       final int direction, EvalEngine engine) {
     IExpr base = power.base();
     IExpr exponent = power.exponent();
+    if (exponent.isRational() && exponent.isNegative() && !base.isFree(x)
+        && F.isNotPresent(((IRational) exponent).floor().toIntDefault())) {
+      // the pole of 1/x^(10^10) is out of the range of the exponents of a series
+      return engine.evalQuiet(F.subst(base, x, x0)).isZero();
+    }
     if (!base.isFree(x) || base.isZero() || base.isOne() || exponent.isFree(x) || n < 0) {
       return false;
     }
@@ -5878,15 +5901,27 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     }
 
     IExpr cMin = coefficient(actualNMin);
-    int a = p.numerator().toIntDefault();
-    int b = p.denominator().toIntDefault();
-    if (!F.isPresent(a) || !F.isPresent(b)) {
+    final int b = p.denominator().toIntDefault();
+    if (!F.isPresent(b)) {
       return F.NIL;
     }
+    // the numerator shifts only the exponents of a series without a constant term, the
+    // coefficients are computed with the exact exponent p
+    final BigInteger shift = p.numerator().toBigNumerator()
+        .multiply(BigInteger.valueOf(actualNMin));
 
-    int newDenominator = puiseuxDenominator * b;
-    int newNMin = actualNMin * a;
-    int newTruncate = actualNMin * a + (truncateOrder - actualNMin) * b;
+    final int newDenominator;
+    final int newNMin;
+    final int newTruncate;
+    try {
+      newDenominator = Math.multiplyExact(puiseuxDenominator, b);
+      newNMin = shift.intValueExact();
+      newTruncate =
+          Math.addExact(newNMin, Math.multiplyExact(truncateOrder - actualNMin, b));
+    } catch (ArithmeticException ae) {
+      // the exponents of the power are no machine-sized integers
+      return F.NIL;
+    }
 
     ASTSeriesData result =
         new ASTSeriesData(expansionVariable, expansionPoint, newNMin, newTruncate, newDenominator);

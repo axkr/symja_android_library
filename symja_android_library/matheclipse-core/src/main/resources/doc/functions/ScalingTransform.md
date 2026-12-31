@@ -82,7 +82,7 @@ A directional scaling which leaves the point `{1, 1}` fixed:
 ```
 
 ### Related terms
-[AffineTransform](AffineTransform.md), [ReflectionTransform](ReflectionTransform.md), 
+`AffineTransform`, `ReflectionTransform`, 
 [RotationTransform](RotationTransform.md), [ShearingTransform](ShearingTransform.md), 
 [TransformationFunction](TransformationFunction.md), [TranslationTransform](TranslationTransform.md)
 
@@ -92,4 +92,4 @@ A directional scaling which leaves the point `{1, 1}` fixed:
 
 ### Github
 
-* [Implementation of ScalingTransform](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L1787) 
+* [Implementation of ScalingTransform](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L2859) 

@@ -30,8 +30,6 @@ import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.parser.ExprParser;
 import org.matheclipse.parser.client.SyntaxError;
-import com.google.common.util.concurrent.SimpleTimeLimiter;
-import com.google.common.util.concurrent.TimeLimiter;
 import edu.jas.kern.PreemptingException;
 
 /**
@@ -378,20 +376,39 @@ public class ExprEvaluator {
     // engine.reset() must be done before parsing step
     IExpr preRead = S.$PreRead.assignedValue();
     IExpr temp;
-    final int recursionCounter = engine.getRecursionCounter();
-    final int stackSize = engine.getEvaluationStackSize();
     try {
-      if (preRead != null && preRead.isPresent()) {
-        temp = engine.evaluate(F.unaryAST1(preRead, expr));
-      } else {
-        temp = engine.evaluate(expr);
-      }
+      temp = evalUncaught(
+          preRead != null && preRead.isPresent() ? F.unaryAST1(preRead, expr) : expr, expr, engine);
     } catch (ReturnException rex) {
       // A Return which reaches the top level is shown as the Return it is: it left the loops and
       // the scoping constructs it was written in - that is what Return does - but there is no
       // function here for it to be the value of. Inside a definition the rule application takes
       // the value out of it instead.
       return F.Return(rex.getValue());
+    }
+    if (!engine.isOutListDisabled()) {
+      engine.addInOut(expr, temp);
+    } else {
+      engine.clearLineMessages();
+    }
+    return temp;
+  }
+
+  /**
+   * Evaluate an input. A <code>Throw</code>, <code>Break</code>, <code>Continue</code> or
+   * <code>Goto</code> which nothing in it catches and an exceeded limit give a message and the held
+   * expression.
+   *
+   * @param input the expression which is evaluated
+   * @param expr the expression which is shown for an exceeded limit
+   * @throws ReturnException for a <code>Return</code> which reaches the top level
+   */
+  public static IExpr evalUncaught(final IExpr input, final IExpr expr, EvalEngine engine) {
+    IExpr temp;
+    final int recursionCounter = engine.getRecursionCounter();
+    final int stackSize = engine.getEvaluationStackSize();
+    try {
+      temp = engine.evaluate(input);
     } catch (BreakException | ContinueException conex) {
       // LOGGER.debug("ExprEvaluator.evalTryCatch() failed", conex);
       boolean isBreak = conex instanceof BreakException;
@@ -433,11 +450,6 @@ public class ExprEvaluator {
     } catch (StackOverflowError soe) {
       // the Java stack ran out before $RecursionLimit was reached
       temp = engine.afterStackOverflow(soe, expr, recursionCounter, stackSize);
-    }
-    if (!engine.isOutListDisabled()) {
-      engine.addInOut(expr, temp);
-    } else {
-      engine.clearLineMessages();
     }
     return temp;
   }
@@ -533,14 +545,10 @@ public class ExprEvaluator {
           work.setNumericPrecision(fEngine.getNumericPrecision());
           try {
             F.await();
-            TimeLimiter timeLimiter = SimpleTimeLimiter.create(executor.service());
-            return interruptible //
-                ? timeLimiter.callWithTimeout(work, timeoutDuration, timeUnit)
-                : timeLimiter.callUninterruptiblyWithTimeout(work, timeoutDuration, timeUnit);
+            return executor.call(work, timeoutDuration, timeUnit, interruptible);
           } catch (PreemptingException | ApfloatInterruptedException
               | org.matheclipse.core.eval.exception.TimeoutException
-              | java.util.concurrent.TimeoutException
-              | com.google.common.util.concurrent.UncheckedTimeoutException e) {
+              | java.util.concurrent.TimeoutException e) {
             // LOGGER.debug("ExprEvaluator.evaluateWithTimeout() failed", e);
             return S.$Aborted;
           } catch (InterruptedException iex) {

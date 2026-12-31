@@ -52,10 +52,12 @@ Every other series with more than one upper parameter in excess of the lower one
 ComplexInfinity
 ```
 
+The Franel numbers are the sums of the cubes of the binomial coefficients `Binomial(n, k)`: [OEIS - A000172](https://oeis.org/A000172)
 
-
-
-
+```
+>> Table(HypergeometricPFQ({-n, -n, -n}, {1, 1}, -1), {n, 0, 9})
+{1,2,10,56,346,2252,15184,104960,739162,5280932}
+```
 
 ### Implementation status
 
@@ -63,6 +65,6 @@ ComplexInfinity
 
 ### Github
 
-* [Implementation of HypergeometricPFQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/HypergeometricFunctions.java#L1649) 
+* [Implementation of HypergeometricPFQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/HypergeometricFunctions.java#L2798) 
 
 * [Rule definitions of HypergeometricPFQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/HypergeometricPFQRules.m) 

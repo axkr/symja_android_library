@@ -138,6 +138,10 @@ public class MatrixExp extends AbstractFunctionEvaluator {
       // fallback, so a failure here is not something the user did wrong.
       IExpr Pinv = evalQuiet(F.Inverse(P), engine);
 
+      if (MatrixFunction.isNearlySingular(Pinv)) {
+        // the caller takes MatrixFunction, which has a method for such a matrix
+        return F.NIL;
+      }
       if (Pinv.isMatrix() != null && !Pinv.has(S.Indeterminate) && !Pinv.isDirectedInfinity()) {
         IASTAppendable fD = F.ListAlloc(n);
         for (int i = 1; i <= n; i++) {

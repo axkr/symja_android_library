@@ -505,6 +505,11 @@ public final class ContextPath implements Iterable<Context> {
     fPackages.add(contextName);
   }
 
+  /** The context isn't one of a loaded package any more, see {@link #addPackage(String)}. */
+  public void removePackage(String contextName) {
+    fPackages.remove(contextName);
+  }
+
   public boolean isPackage(String contextName) {
     return fPackages.contains(contextName);
   }

@@ -19,7 +19,7 @@ public class IntegralRepresentationsTest extends ExprEvaluatorTestCase {
         "0.495489");
     // the conditions of convergence are a part of the result, if they are not assumed
     check("Integrate(Sin(x)^a*Cos(x)^b, {x,0,Pi/2})", //
-        "ConditionalExpression(Beta(1/2*(1+a),1/2*(1+b))/2,a>-1&&b>-1)");
+        "ConditionalExpression(Beta(1/2*(1+a),1/2*(1+b))/2,Re(a)>-1&&Re(b)>-1)");
     check("Integrate(Sin(x)^a, {x,0,Pi/2}, Assumptions->a>-1)", //
         "Beta(1/2*(1+a),1/2)/2");
     check("N(Integrate(Sin(x)^a, {x,0,Pi/2}, Assumptions->a>-1) /. {a->7/5})", //

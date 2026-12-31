@@ -179,7 +179,7 @@ public class SystemModelAnalysisTest {
     checkClose("sim({{\"x\", \"a\"}, {\"x\", \"b\"}, {\"y\", \"a\"}, {\"y\", \"b\"}}, 1.5)", //
         "Exp(-3/2)-3*Exp(-3/2), 0, 2*Exp(-3/2)-6*Exp(-3/2), 2*Exp(-3/2)");
     checkClose("sim(\"x\", 1.5)", "2*Exp(-3/2)");
-    check("sim(\"ParameterValues\")", "{a->1,b->2,c->2}");
+    check("sim(\"ParameterValues\")", "{a->1.0,b->2.0,c->2.0}");
     check("Head(SystemModelPlot(sim, {{\"y\", \"a\"}, {\"x\", \"a\", 0.1}}))", "Legended");
     check("SystemModelSimulateSensitivity(\"Decay\", {\"x\"}, 2, {\"a\"})[\"SensitivityNames\"]",
         "{{x,a}}");
@@ -215,12 +215,20 @@ public class SystemModelAnalysisTest {
 
   @Test
   public void testSensitivityOfDiscreteVariable() {
-    // the first event sets off the second one at the same time
+    // the first event sets off the second one at the same time, whose action sees the new n
     evaluator.eval("CreateSystemModel(\"Cascade\", {x'(t)==1, x(0)==0, n(0)==0, z'(t)==0, "
         + "z(0)==1, WhenEvent(x(t)>lim, n(t)->x(t)^2+1), WhenEvent(n(t)>1.5, z(t)->x(t)*n(t))}, "
         + "t, <|\"DiscreteVariables\"->{n}, \"ParameterValues\"->{lim->1}|>)");
     checkClose("SystemModelSimulateSensitivity(\"Cascade\", 2, {\"lim\"})[{{\"n\", \"lim\"}, "
         + "{\"z\", \"lim\"}}, 1.5]", "2, 4");
+    evaluator.eval("ImportString(\"model Chain parameter Real lim = 1; Real x(start = 0, "
+        + "fixed = true); discrete Real n(start = 0, fixed = true); discrete Real z(start = 1, "
+        + "fixed = true); discrete Real w(start = 1, fixed = true); equation der(x) = 1; "
+        + "when x > lim then n = x^2+1; end when; when n > 1.5 then z = x*n; w = x*pre(n)+x; "
+        + "end when; end Chain;\", \"MO\")");
+    checkClose("SystemModelSimulate(\"Chain\", 2)[{\"n\", \"z\", \"w\"}, 1.5]", "2, 2, 1");
+    checkClose("SystemModelSimulateSensitivity(\"Chain\", 2, {\"lim\"})[{{\"n\", \"lim\"}, "
+        + "{\"z\", \"lim\"}, {\"w\", \"lim\"}}, 1.5]", "2, 4, 1");
   }
 
   @Test
@@ -458,5 +466,17 @@ public class SystemModelAnalysisTest {
         + "})");
     check("Head(SystemModelMeasurements(<|\"Model\"->\"Pole\", \"SimulationInterval\"->2|>, "
         + "\"FinalValue\"))", "SystemModelMeasurements");
+  }
+
+  /** The second event sees the new <code>n</code>, but <code>v</code> before its reset. */
+  @Test
+  public void testSensitivityOfEventWithReset() {
+    evaluator.eval("ImportString(\"model Reset parameter Real lim = 1; Real x(start = 0, "
+        + "fixed = true); Real v(start = 2, fixed = true); discrete Real n(start = 0, "
+        + "fixed = true); discrete Real m(start = 0, fixed = true); equation der(x) = 1; "
+        + "der(v) = 0; when x > lim then n = x; reinit(v, x/4); end when; when n > 0.5 then "
+        + "m = v^2+x*n; end when; end Reset;\", \"MO\")");
+    checkClose("SystemModelSimulateSensitivity(\"Reset\", 2, {\"lim\"})[{{\"v\", \"lim\"}, "
+        + "{\"m\", \"lim\"}}, 1.5]", "1/4, 2");
   }
 }

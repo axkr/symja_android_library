@@ -1570,6 +1570,11 @@ public class SpecialFunctions {
         // this same zero - it arrives quickly only while |a| is small.
         return F.C0;
       }
+      if (z1.isInfinity()) {
+        // no part of the integral from z to infinity is left; if a is infinite too, the value depends
+        // on how a and z grow
+        return a.isDirectedInfinity() ? S.Indeterminate : F.C0;
+      }
 
       if (z1.isZero()) {
         IExpr temp = a.re();
@@ -1621,9 +1626,16 @@ public class SpecialFunctions {
         // as in the two argument case: a pole of Gamma(a) at either end of the interval
         return F.C0;
       }
+      if (a.isDirectedInfinity() && (z1.isInfinity() || z2.isInfinity())) {
+        return S.Indeterminate;
+      }
       if (z2.isInfinity()) {
         // the upper tail from z1
         return F.GammaRegularized(a, z1);
+      }
+      if (z1.isInfinity()) {
+        // the integral from infinity back to z2
+        return F.Negate(F.GammaRegularized(a, z2));
       }
       if (z1.isZero() && a.isReal() && (!a.isInexactNumber() || a.isMachineNumber())) {
         if (z2.isMachineNumber() && z2.isReal()) {
@@ -1970,7 +1982,10 @@ public class SpecialFunctions {
         if (arg1.isMinusOne()) {
           return F.CNInfinity;
         }
-        return F.NIL;
+        // the function is odd, and real between -1 and 1
+        return !arg1.isInexactNumber() && arg1.isNegativeResult()
+            && engine.evalTrue(F.Greater(arg1, F.CN1)) ? F.Negate(F.InverseErf(arg1.negate()))
+                : F.NIL;
       }
       if (ast.isAST2()) {
         IExpr arg2 = ast.arg2();
@@ -2277,7 +2292,7 @@ public class SpecialFunctions {
         return F.num(InverseGammaBetaJS.invRegularizedBeta(((IReal) z).doubleValue(),
             ((IReal) a).doubleValue(), ((IReal) b).doubleValue()));
       } catch (ArgumentTypeException | ArithmeticException | ApfloatRuntimeException rex) {
-        // arguments outside of the domain - WMA leaves the expression unevaluated
+        // arguments outside of the domain: the expression stays unevaluated
       }
       return F.NIL;
     }
@@ -2298,7 +2313,7 @@ public class SpecialFunctions {
         return F.num(InverseGammaBetaJS.invRegularizedBeta(((IReal) z1).doubleValue(),
             ((IReal) z2).doubleValue(), ((IReal) a).doubleValue(), ((IReal) b).doubleValue()));
       } catch (ArgumentTypeException | ArithmeticException | ApfloatRuntimeException rex) {
-        // arguments outside of the domain - WMA leaves the expression unevaluated
+        // arguments outside of the domain: the expression stays unevaluated
       }
       return F.NIL;
     }
@@ -2355,6 +2370,15 @@ public class SpecialFunctions {
           // GammaRegularized(1, 0, x) == 1 - E^(-x)
           return F.Negate(F.Log(F.Subtract(F.C1, z2)));
         }
+        if (z1.isZero() && a.isPositiveResult()) {
+          // GammaRegularized(a, 0, x) grows from 0 to 1
+          if (isExactlyZero(z2)) {
+            return a.isMachineNumber() || z2.isMachineNumber() ? F.CD0 : F.C0;
+          }
+          if (isExactlyOne(z2)) {
+            return F.CInfinity;
+          }
+        }
         return numericInverseGamma(engine, a, z1, z2);
       }
 
@@ -2363,7 +2387,7 @@ public class SpecialFunctions {
         if (isExactlyZero(z)) {
           return F.CInfinity;
         } else if (isExactlyOne(z)) {
-          return F.C0;
+          return a.isMachineNumber() || z.isMachineNumber() ? F.CD0 : F.C0;
         }
       }
       if (a.isOne() && !z.isNumber() && z.isNumericFunction(true)
@@ -2423,7 +2447,7 @@ public class SpecialFunctions {
         return F.num(InverseGammaBetaJS.invRegularizedGammaQ(((IReal) a).doubleValue(),
             ((IReal) z).doubleValue()));
       } catch (ArgumentTypeException | ArithmeticException | ApfloatRuntimeException rex) {
-        // arguments outside of the domain - WMA leaves the expression unevaluated
+        // arguments outside of the domain: the expression stays unevaluated
       }
       return F.NIL;
     }
@@ -2442,7 +2466,7 @@ public class SpecialFunctions {
         return F.num(InverseGammaBetaJS.invRegularizedGamma(((IReal) a).doubleValue(),
             ((IReal) z1).doubleValue(), ((IReal) z2).doubleValue()));
       } catch (ArgumentTypeException | ArithmeticException | ApfloatRuntimeException rex) {
-        // arguments outside of the domain - WMA leaves the expression unevaluated
+        // arguments outside of the domain: the expression stays unevaluated
       }
       return F.NIL;
     }

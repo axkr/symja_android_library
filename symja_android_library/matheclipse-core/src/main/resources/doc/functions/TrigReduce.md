@@ -4,7 +4,7 @@
 TrigReduce(expr)
 ```
 
-> rewrites products and powers of trigonometric functions in `expr` in terms of trigonometric functions with combined arguments.
+> reduces products and powers of trigonometric functions to sums. A product such as `Sin(x)*Cos(y)` becomes a sum of functions of `x+y` and `x-y`.
  
 ### Examples
 
@@ -24,4 +24,4 @@ Sin(-y+x)+Sin(y+x)
 
 ### Github
 
-* [Implementation of TrigReduce](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/TrigReduce.java#L52) 
+* [Implementation of TrigReduce](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/TrigReduce.java#L55) 

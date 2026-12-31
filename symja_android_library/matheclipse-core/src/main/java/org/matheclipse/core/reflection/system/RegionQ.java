@@ -92,6 +92,9 @@ public class RegionQ extends AbstractFunctionEvaluator {
         case ID.HalfSpace:
         case ID.FullRegion:
           return true;
+        case ID.BooleanRegion:
+          return BooleanRegions.isBooleanRegion(expr) && expr.second().argSize() > 0
+              && ((IAST) expr.second()).forAll(RegionQ::isRegion);
         case ID.RegionProduct:
           return expr.argSize() > 0
               && ((IAST) expr).forAll(part -> part.isAST(S.Interval) || isRegion(part));

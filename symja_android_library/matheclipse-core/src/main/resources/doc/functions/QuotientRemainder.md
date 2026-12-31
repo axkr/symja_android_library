@@ -4,7 +4,7 @@
 QuotientRemainder(m, n)
 ```
 
-> computes a list of the quotient and remainder from division of `m` and `n`.
+> returns the quotient and remainder of integer division as `{Quotient(m, n), Mod(m, n)}`.
 
 See 
 * [Wikipedia - Quotient](https://en.wikipedia.org/wiki/Quotient)
@@ -44,4 +44,4 @@ QuotientRemainder(13, 0)
 
 ### Github
 
-* [Implementation of QuotientRemainder](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/IntegerFunctions.java#L1895) 
+* [Implementation of QuotientRemainder](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/IntegerFunctions.java#L2934) 

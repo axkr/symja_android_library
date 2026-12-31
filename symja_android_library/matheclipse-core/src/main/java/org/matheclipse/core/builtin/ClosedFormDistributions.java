@@ -12,6 +12,7 @@ import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -477,6 +478,14 @@ public final class ClosedFormDistributions {
       }, probability, engine);
       return Double.isNaN(quantile) ? F.NIL : F.num(quantile);
     }
+
+    @Override
+    public int status() {
+      // Quantile and RandomVariate need one of these formulas
+      return formulas.cdf == null && formulas.quantile == null //
+          ? ImplementationStatus.PARTIAL_SUPPORT
+          : ImplementationStatus.FULL_SUPPORT;
+    }
   }
 
   /**
@@ -655,6 +664,12 @@ public final class ClosedFormDistributions {
       return other != null && evaluatorOf(other) instanceof IDistribution
           ? ((IDistribution) evaluatorOf(other)).median(other)
           : F.NIL;
+    }
+
+    @Override
+    public int status() {
+      // only the special cases with an equal distribution have more than the moments
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 
@@ -2591,6 +2606,12 @@ public final class ClosedFormDistributions {
 
     @Override
     public void setUp(final ISymbol newSymbol) {}
+
+    @Override
+    public int status() {
+      // no PDF, CDF and Quantile for a continuous inner distribution
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
   }
 
   // ---------------------------------------------------------------- registration

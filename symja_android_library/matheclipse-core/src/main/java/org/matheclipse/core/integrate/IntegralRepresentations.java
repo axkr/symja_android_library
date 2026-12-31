@@ -64,12 +64,31 @@ public final class IntegralRepresentations {
     boolean tabulated = false;
     /** simplify the value with the search of <code>Simplify</code> */
     boolean simplify = false;
+    /** the gates which bound the exponent of a power of the variable */
+    private final List<IExpr> exponentBounds = new ArrayList<IExpr>();
 
     Answer(IExpr value, IExpr... gates) {
       this.value = value;
-      for (IExpr gate : gates) {
-        this.gates.add(gate);
+      withGates(gates);
+    }
+
+    Answer withGates(IExpr... conditions) {
+      for (IExpr gate : conditions) {
+        gates.add(gate);
       }
+      return this;
+    }
+
+    /**
+     * Add gates <code>s &gt; c</code> or <code>s &lt; c</code> for an exponent <code>s</code>. The
+     * value is an analytic function of <code>s</code> in a strip of the complex plane, so an
+     * undecided bound is returned as the bound of <code>Re(s)</code>.
+     */
+    Answer withExponentBounds(IExpr... bounds) {
+      for (IExpr bound : bounds) {
+        exponentBounds.add(bound);
+      }
+      return withGates(bounds);
     }
   }
 
@@ -321,6 +340,7 @@ public final class IntegralRepresentations {
    */
   private static IExpr finish(Context ctx, Answer answer, IExpr lower, IExpr upper) {
     List<IExpr> open = new ArrayList<IExpr>();
+    List<IExpr> openBounds = new ArrayList<IExpr>();
     for (IExpr gate : answer.gates) {
       IExpr value = ctx.eval(gate);
       if (value.isFalse()) {
@@ -328,6 +348,9 @@ public final class IntegralRepresentations {
       }
       if (!value.isTrue() && !ctx.proves(gate)) {
         open.add(value);
+        if (answer.exponentBounds.contains(gate)) {
+          openBounds.add(value);
+        }
       }
     }
     if (!ctx.assumptions.isPresent() && !answer.complexParameters) {
@@ -388,14 +411,14 @@ public final class IntegralRepresentations {
       if (expanded.isFree(S.PowerExpand) && !expanded.equals(value)
           && expanded.leafCount() <= value.leafCount() && expanded.isSpecialsFree()
           && ResidueIntegration.check(checked, expanded, lower, upper)) {
-        return conditionalOrEven(ctx, expanded, open, lower, upper);
+        return conditionalOrEven(ctx, expanded, open, openBounds, lower, upper);
       }
     }
     if (!value.isSpecialsFree() || !value.isFree(ctx.x)
         || !(answer.tabulated || ResidueIntegration.check(checked, value, lower, upper))) {
       return F.NIL;
     }
-    return conditionalOrEven(ctx, value, open, lower, upper);
+    return conditionalOrEven(ctx, value, open, openBounds, lower, upper);
   }
 
   /** Whether the integral is an even function of the parameter <code>p</code>. */
@@ -408,9 +431,11 @@ public final class IntegralRepresentations {
    * The value under the <code>open</code> conditions. A condition <code>p &gt; 0</code> for a
    * parameter of which the integrand is an even function is replaced: the value for
    * <code>Abs(p)</code> holds for every real <code>p</code>.
+   *
+   * @param bounds the conditions on an exponent, which hold for the real part of a complex exponent
    */
-  private static IExpr conditionalOrEven(Context ctx, IExpr value, List<IExpr> open, IExpr lower,
-      IExpr upper) {
+  private static IExpr conditionalOrEven(Context ctx, IExpr value, List<IExpr> open,
+      List<IExpr> bounds, IExpr lower, IExpr upper) {
     IExpr result = value;
     List<IExpr> conditions = new ArrayList<IExpr>();
     for (IExpr gate : open) {
@@ -422,6 +447,20 @@ public final class IntegralRepresentations {
         if (!ctx.assumptions.isPresent() || !ResidueIntegration.isStatedReal(ctx.assumptions, p)) {
           conditions.add(F.Element(p, S.Reals));
         }
+      } else if (bounds.contains(gate)) {
+        final IExpr onRealPart = onRealPart(gate);
+        conditions.add(ctx.eval(ctx.assumptions.isPresent()
+            ? F.Refine(onRealPart, ctx.assumptions)
+            : onRealPart));
+      } else if (gate.isAST(S.Element, 3) && gate.second() == S.Reals && upper.isInfinity()
+          && result.isFree(e -> e.isAST(S.Abs) || e.isAST(S.Sign) || e.isAST(S.Re)
+              || e.isAST(S.Im) || e.isAST(S.Conjugate), true)) {
+        // the value is analytic in a frequency as far as the integral converges
+        final IExpr strip = LogarithmicSubstitution.growthCondition(ctx.f, ctx.x, ctx.engine);
+        conditions.add(strip.isTrue() || strip.isFalse()
+            || !strip.isFree(e -> ctx.parameters.contains(e) && !e.equals(gate.first()), true)
+                ? gate
+                : strip);
       } else {
         conditions.add(gate);
       }
@@ -526,6 +565,17 @@ public final class IntegralRepresentations {
     return F.Sqrt(expr);
   }
 
+  /**
+   * The bound <code>s &gt; c</code> or <code>s &lt; c</code> of the exponent <code>s</code> of a
+   * Mellin transform as a bound of <code>Re(s)</code>: the transform is an analytic function in a
+   * strip of the complex plane.
+   */
+  private static IExpr onRealPart(IExpr bound) {
+    return bound.isAST2() && !bound.first().isNumber() && bound.second().isReal()
+        ? ((IAST) bound).setAtCopy(1, F.Re(bound.first()))
+        : bound;
+  }
+
   private static IExpr positive(IExpr expr) {
     return F.Greater(expr, F.C0);
   }
@@ -558,8 +608,8 @@ public final class IntegralRepresentations {
     if (!derivative.isFree(S.D)) {
       return null;
     }
-    return new Answer(F.Times(shape.constant(), F.subst(derivative, t, s)), positive(s),
-        positive(p));
+    return new Answer(F.Times(shape.constant(), F.subst(derivative, t, s)))
+        .withExponentBounds(positive(s)).withGates(positive(p));
   }
 
   /**
@@ -1093,7 +1143,7 @@ public final class IntegralRepresentations {
 
   /** The transform of <code>f(x)</code> at <code>s</code> with the strip in which it exists. */
   private static Answer transform(IExpr value, boolean tabulated, IExpr... gates) {
-    Answer answer = new Answer(value, gates);
+    Answer answer = new Answer(value).withExponentBounds(gates);
     answer.tabulated = tabulated;
     return answer;
   }
@@ -1248,6 +1298,7 @@ public final class IntegralRepresentations {
         F.Power(k, F.Negate(s)), transform.value));
     answer.gates.add(positive(k));
     answer.gates.addAll(transform.gates);
+    answer.exponentBounds.addAll(transform.exponentBounds);
     answer.tabulated = transform.tabulated;
     return answer;
   }
@@ -1337,7 +1388,8 @@ public final class IntegralRepresentations {
           F.Power(F.Plus(F.Sqr(a), F.Sqr(b)), F.Times(F.CN1D2, s)),
           f.isSin() ? F.Sin(angle) : F.Cos(angle));
     }
-    return new Answer(value, positive(a), f.isSin() ? F.Greater(s, F.CN1) : positive(s));
+    return new Answer(value, positive(a))
+        .withExponentBounds(f.isSin() ? F.Greater(s, F.CN1) : positive(s));
   }
 
   private static Answer singleTransform(IExpr f, IExpr s) {
@@ -1558,9 +1610,10 @@ public final class IntegralRepresentations {
     IExpr hypergeometric = ctx.eval(F.Expand(F.Plus(d, sum))).isZero() //
         ? F.Power(F.Plus(F.C1, ratio), F.Negate(a)) //
         : F.Hypergeometric2F1(F.Negate(d), a, sum, F.Negate(ratio));
-    IExpr value =
-        F.Times(constant.oneIdentity1(), F.Power(g, d), F.Beta(a, b), hypergeometric);
-    return new Answer(value, positive(a), positive(b), positive(g), positive(F.Plus(g, h)));
+    IExpr beta = b.isOne() ? F.Power(a, F.CN1) : a.isOne() ? F.Power(b, F.CN1) : F.Beta(a, b);
+    IExpr value = F.Times(constant.oneIdentity1(), F.Power(g, d), beta, hypergeometric);
+    return new Answer(value).withExponentBounds(positive(a), positive(b)).withGates(positive(g),
+        positive(F.Plus(g, h)));
   }
 
   /**
@@ -1612,7 +1665,7 @@ public final class IntegralRepresentations {
     }
     IExpr beta = F.Beta(F.Times(F.C1D2, F.Plus(F.C1, a)), F.Times(F.C1D2, F.Plus(F.C1, b)));
     IExpr value = F.Times(constant.oneIdentity1(), quarter ? F.C1D2 : F.C1, beta);
-    return new Answer(value, F.Greater(a, F.CN1), F.Greater(b, F.CN1));
+    return new Answer(value).withExponentBounds(F.Greater(a, F.CN1), F.Greater(b, F.CN1));
   }
 
   /**

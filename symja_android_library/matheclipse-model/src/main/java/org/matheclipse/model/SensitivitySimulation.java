@@ -546,10 +546,31 @@ final class SensitivitySimulation {
     return F.Piecewise(cases, last);
   }
 
-  /** The changes of the derivatives at an event of the model. */
-  private List<Relation> jumps(Reaction reaction) {
+  /**
+   * The changes of the derivatives at an event of the model.
+   *
+   * @param marked the changes at the event, with symbols for the values before other events at the
+   *        same time
+   */
+  private List<Relation> jumps(Reaction reaction, List<Relation> marked) {
     Map<IExpr, IExpr> changes = new HashMap<>();
-    simulation.changes(reaction).forEach(c -> changes.put(c.lhs(), c.rhs()));
+    Map<IExpr, IExpr> newValues = new HashMap<>();
+    Map<IExpr, Map<IExpr, IExpr>> last = new HashMap<>();
+    for (Relation change : marked) {
+      newValues.put(change.lhs(), change.rhs());
+      Map<IExpr, IExpr> values = new HashMap<>();
+      changes.put(change.lhs(), F.subst(change.rhs(), x -> {
+        IExpr value = simulation.valueBefore(x);
+        if (value == null) {
+          return F.NIL;
+        }
+        if (change.rhs().isFree(value)) {
+          values.put(value, x);
+        }
+        return value;
+      }));
+      last.put(change.lhs(), values);
+    }
     Map<Variable, IExpr> before = rates();
     Set<IExpr> moving = new LinkedHashSet<>();
     before.values().forEach(rate -> moving.addAll(movingRelations(rate)));
@@ -583,10 +604,17 @@ final class SensitivitySimulation {
           }
           rateBefore = changed.equals(value) ? rate : rateOf(changed, before);
           rateAfter =
-              F.subst(rate, x -> changes.containsKey(x) ? changes.get(x) : F.NIL);
+              F.subst(rate, x -> newValues.getOrDefault(x, F.NIL));
         }
-        IExpr jump = engine.evaluate(F.Plus(total(changed, i),
-            F.Times(F.Subtract(rateBefore, rateAfter), shift)));
+        Map<IExpr, IExpr> values = last.getOrDefault(value, Map.of());
+        Map<IExpr, IExpr> old = new HashMap<>(values);
+        for (Variable v : variables) {
+          if (values.containsKey(model.valueOf(v)) && sensitivity(v, i).isAST1()) {
+            old.put(sensitivity(v, i), simulation.before(sensitivity(v, i)));
+          }
+        }
+        IExpr jump = engine.evaluate(F.Plus(F.subst(total(changed, i), old),
+            F.Times(F.Subtract(F.subst(rateBefore, values), rateAfter), shift)));
         IExpr s = sensitivity(variable, i);
         if (!jump.equals(s)) {
           jumps.add(new Relation(s, jump));

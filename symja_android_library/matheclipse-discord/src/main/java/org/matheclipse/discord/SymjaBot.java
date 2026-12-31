@@ -1,10 +1,13 @@
 package org.matheclipse.discord;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -32,17 +35,24 @@ import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.parser.client.Scanner;
 import org.matheclipse.parser.client.SyntaxError;
 import org.matheclipse.parser.client.math.MathException;
+import discord4j.common.ReactorResources;
+import discord4j.common.close.CloseException;
 import discord4j.core.DiscordClient;
 import discord4j.core.GatewayDiscordClient;
 import discord4j.core.event.domain.lifecycle.ReadyEvent;
 import discord4j.core.event.domain.message.MessageCreateEvent;
 import discord4j.core.object.entity.Message;
 import discord4j.core.object.entity.User;
-import discord4j.core.object.entity.channel.GuildMessageChannel;
 import discord4j.core.object.entity.channel.MessageChannel;
 import discord4j.core.spec.EmbedCreateSpec;
 import discord4j.core.spec.MessageCreateSpec;
+import discord4j.gateway.GatewayReactorResources;
+import discord4j.gateway.intent.Intent;
+import discord4j.gateway.intent.IntentSet;
+import io.netty.resolver.DefaultAddressResolverGroup;
 import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClient;
+import reactor.netty.resources.ConnectionProvider;
 
 public class SymjaBot {
   private static final DateTimeFormatter TIME_FORMATTER =
@@ -53,8 +63,23 @@ public class SymjaBot {
    */
   private static int TIMEOUT_SECONDS = 30;
 
+  /** The environment variable with the bot token, read if there is no program argument. */
+  private static final String TOKEN_VARIABLE = "SYMJA_DISCORD_TOKEN";
+
+  /**
+   * The events this bot receives. Without {@link Intent#MESSAGE_CONTENT} Discord delivers the
+   * messages of a server with an empty text. That intent is privileged: it isn't part of the default
+   * intents of Discord4J and must also be enabled for the bot in the Discord developer portal.
+   */
+  static final IntentSet INTENTS = IntentSet.of(Intent.GUILDS, Intent.GUILD_MESSAGES,
+      Intent.DIRECT_MESSAGES, Intent.MESSAGE_CONTENT);
+
+  /** Gateway close code: a privileged intent isn't enabled in the Discord developer portal. */
+  private static final int DISALLOWED_INTENTS = 4014;
+
   public static void main(String[] args) {
-    if (args.length > 0) {
+    String theDiscordToken = args.length > 0 ? args[0] : System.getenv(TOKEN_VARIABLE);
+    if (theDiscordToken != null && !theDiscordToken.isBlank()) {
       Locale.setDefault(Locale.US);
       ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS = true;
       // Compile / CompiledFunction / CompilePrint are not available here: the
@@ -79,17 +104,20 @@ public class SymjaBot {
       // last: creating the built-in symbols needs an engine which isn't locked
       Config.SHARED_JVM = true;
       System.out.println("Symja Version: " + Config.VERSION + " initialized");
-      String theDiscordToken = args[0];
-      // ReactorResources reactor = ReactorResources.builder() //
-      // .httpClient(ReactorResources.DEFAULT_HTTP_CLIENT.get() //
-      // .resolver(DefaultAddressResolverGroup.INSTANCE)) //
-      // .build();
-      GatewayDiscordClient client =
-          DiscordClient.builder(theDiscordToken)//
-              // .setReactorResources(reactor)//
-              .build()//
-              .login() //
-              .block();
+      GatewayDiscordClient client;
+      try {
+        client = connect(DiscordClient.builder(theDiscordToken) //
+            .setReactorResources(ReactorResources.builder() //
+                .httpClient(withJavaResolver(ReactorResources.DEFAULT_HTTP_CLIENT.get())).build())
+            .build());
+      } catch (CloseException cex) {
+        if (cex.getCode() == DISALLOWED_INTENTS) {
+          System.out.println("Discord refused the login: enable the \"Message Content Intent\" of the"
+              + " bot at https://discord.com/developers/applications");
+          return;
+        }
+        throw cex;
+      }
       if (client != null) {
         client.getEventDispatcher().on(ReadyEvent.class).subscribe(event -> {
           LocalDateTime now = LocalDateTime.now();
@@ -97,32 +125,63 @@ public class SymjaBot {
           System.out.println(String.format(TIME_FORMATTER.format(now) + ": Logged in as %s",
               self.getUsername()));
         });
-        client.on(MessageCreateEvent.class).subscribe(event -> {
-          final Message message = event.getMessage();
-          Optional<User> author = message.getAuthor();
-          if (author.isPresent()) {
-            User user = author.get();
-            if (!user.isBot()) {
-              if (filterMessage(message)) {
-                createMessage(message);
-              }
-            }
-          } ;
-        });
+        listen(client);
         client.onDisconnect().block();
       } else {
         System.out.println("DiscordClientBuilder...block() returns null.");
       }
     } else {
-      System.out.println("The discord bot token has to be set as the first argument.");
+      System.out.println("The discord bot token has to be set in the environment variable "
+          + TOKEN_VARIABLE + " or as the first argument.");
     }
+  }
+
+  /**
+   * Log in with the {@link #INTENTS} this bot needs.
+   */
+  static GatewayDiscordClient connect(DiscordClient discordClient) {
+    return discordClient.gateway() //
+        .setEnabledIntents(INTENTS) //
+        .setGatewayReactorResources(resources -> GatewayReactorResources.builder(resources)
+            .httpClient(withJavaResolver(
+                ReactorResources.newHttpClient(ConnectionProvider.create("symja-gateway"))))
+            .build()) //
+        .login() //
+        .block();
+  }
+
+  /**
+   * Look up host names with the resolver of the JDK. The default one of Netty needs a native library
+   * on macOS, which isn't on the class path for every processor, to read the DNS settings.
+   */
+  private static HttpClient withJavaResolver(HttpClient httpClient) {
+    return httpClient.resolver(DefaultAddressResolverGroup.INSTANCE);
+  }
+
+  /**
+   * Answer the messages which start with one of the prefixes of this bot.
+   */
+  static void listen(GatewayDiscordClient client) {
+    client.on(MessageCreateEvent.class).subscribe(event -> {
+      final Message message = event.getMessage();
+      Optional<User> author = message.getAuthor();
+      if (author.isPresent() && !author.get().isBot() && filterMessage(message)) {
+        try {
+          createMessage(message);
+        } catch (RuntimeException rex) {
+          // an exception which leaves this method cancels the subscription, and the bot would not
+          // answer any further message
+          rex.printStackTrace();
+        }
+      }
+    });
   }
 
   private static void createMessage(final Message message) {
     String content = message.getContent().trim();
     if (content.length() > 3) {
       String start = content.substring(0, 3);
-      content = content.substring(3);
+      content = content.substring(3).trim();
       String postfix = Scanner.balanceCode(content);
       if (postfix != null && postfix.length() > 0) {
         // there are open brackets which needs to be balanced
@@ -139,27 +198,38 @@ public class SymjaBot {
       // } else
       Mono<MessageChannel> mChannel = message.getChannel();
       if (start.equals("!~~")) {
-        Object result = interpreter("N(" + content + ")", TIMEOUT_SECONDS);
-        if (result instanceof ImageExpr) {
-          sendBufferedImage((ImageExpr) result, mChannel);
-          return;
-        }
-        final MessageChannel channel = mChannel.block();
-        if (channel != null) {
-          channel.createMessage("\n" + result.toString().trim()).block();
-        }
+        reply(interpreter("N(" + content + ")", TIMEOUT_SECONDS), mChannel);
       } else if (start.equals("!>>")) {
-        Object result = interpreter(content, TIMEOUT_SECONDS);
-        if (result instanceof ImageExpr) {
-          sendBufferedImage((ImageExpr) result, mChannel);
-          return;
-        }
-        final MessageChannel channel = mChannel.block();
-        if (channel != null) {
-          channel.createMessage("\n" + result.toString().trim()).block();
-        }
+        reply(interpreter(content, TIMEOUT_SECONDS), mChannel);
       }
     }
+  }
+
+  private static void reply(Object result, Mono<MessageChannel> mChannel) {
+    if (result instanceof ImageExpr) {
+      sendBufferedImage((ImageExpr) result, mChannel);
+      return;
+    }
+    MessageCreateSpec spec = textMessage(result.toString());
+    mChannel.flatMap(channel -> channel.createMessage(spec)).block();
+  }
+
+  /**
+   * Create a message Discord accepts: it rejects an empty message and one which is longer than
+   * {@link Message#MAX_CONTENT_LENGTH}. A longer text is sent as an attached file.
+   */
+  static MessageCreateSpec textMessage(String text) {
+    String content = text.trim();
+    if (content.isEmpty()) {
+      content = "No result";
+    }
+    if (content.length() <= Message.MAX_CONTENT_LENGTH) {
+      return MessageCreateSpec.builder().content(content).build();
+    }
+    return MessageCreateSpec.builder() //
+        .addFile("result.md", null,
+            new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))) //
+        .build();
   }
 
   static String inlineInterpreter(String content) {
@@ -215,9 +285,23 @@ public class SymjaBot {
   private static IExpr rasterize(IExpr result) {
     if (result instanceof IAST
         && (result.isGraphicsObject() || result.isAST(S.Graphics3D))) {
-      return ImageExpr.toImageExpr((IAST) result);
+      ImageExpr picture = ImageExpr.toImageExpr((IAST) result);
+      return picture == null ? null : onWhite(picture.getBufferedImage());
     }
     return null;
+  }
+
+  /**
+   * Draw a picture on a white background. A graphic without a <code>Background</code> is transparent,
+   * and its black axes and labels can't be read on the dark theme of Discord.
+   */
+  private static ImageExpr onWhite(BufferedImage picture) {
+    BufferedImage opaque =
+        new BufferedImage(picture.getWidth(), picture.getHeight(), BufferedImage.TYPE_INT_RGB);
+    Graphics2D graphics = opaque.createGraphics();
+    graphics.drawImage(picture, 0, 0, Color.WHITE, null);
+    graphics.dispose();
+    return new ImageExpr(opaque, null);
   }
 
   private static void sendBufferedImage(ImageExpr imageExpr, Mono<MessageChannel> mChannel) {
@@ -227,7 +311,6 @@ public class SymjaBot {
       InputStream inputStream = new ByteArrayInputStream(outputStream.toByteArray());
       EmbedCreateSpec embed = EmbedCreateSpec.builder().image("attachment://file-name.png").build();
       mChannel //
-          .ofType(GuildMessageChannel.class)
           .flatMap(ch -> ch.createMessage(MessageCreateSpec.builder() //
               .addFile("file-name.png","PNG image", inputStream).addEmbed(embed).build()))
           .block();

@@ -322,7 +322,12 @@ public final class Programming {
         if (localized.isPresent()) {
           return localized;
         }
-        return engine.evalBlock(ast.arg2(), blockVariablesList);
+        final IExpr result = engine.evalBlock(ast.arg2(), blockVariablesList);
+        if (locals.contains(S.$Assumptions)) {
+          // as for Assuming(): a series which diverges for x>1 has a value for a general x
+          engine.markEvaluated(result);
+        }
+        return result;
       }
       return F.NIL;
     }
@@ -1994,6 +1999,12 @@ public final class Programming {
   private static final class Monitor extends AbstractCoreFunctionEvaluator {
 
     @Override
+    public int status() {
+      // the monitored expression is not displayed
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST2()) {
         return engine.evaluate(ast.arg1());
@@ -2254,58 +2265,13 @@ public final class Programming {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr n = F.C1;
-      if (ast.argSize() > 4) {
-        // only the last values are kept, not the list of all of them
-        return NestWhileList.nestWhileList(ast, true, engine);
-      }
-      if (ast.argSize() >= 4) {
-        n = ast.arg4();
-      }
-      return nestWhile(ast.arg2(), ast.arg3(), x -> F.unaryAST1(ast.arg1(), x), n, engine);
+      // only the last values are kept, not the list of all of them
+      return NestWhileList.nestWhileList(ast, true, engine);
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_3_6;
-    }
-
-    public static @AllowNIL IExpr nestWhile(final IExpr expr, final IExpr test,
-        final Function<IExpr, IExpr> fn, final IExpr n, EvalEngine engine) {
-      if (n == S.All) {
-        IExpr temp = expr;
-        IASTAppendable testFunction = F.ast(test);
-        testFunction.append(temp);
-        while (engine.evalTrue(testFunction)) {
-          temp = engine.evaluate(fn.apply(temp));
-          testFunction.append(temp);
-        }
-        return temp;
-      }
-      int extraTimes = n.toIntDefault();
-      if (extraTimes <= 0) {
-        return F.NIL;
-      }
-      IExpr temp = expr;
-      if (Config.MAX_AST_SIZE < extraTimes) {
-        // Maximum AST limit `1` exceeded.
-        return Errors.printMessage(S.NestWhile, "zzmaxast", F.List(extraTimes), engine);
-      }
-      IExpr[] args = new IExpr[extraTimes];
-      args[0] = temp;
-      for (int i = 1; i < extraTimes; i++) {
-        temp = engine.evaluate(fn.apply(temp));
-        args[i] = temp;
-      }
-      while (engine.evalTrue(F.ast(args, test))) {
-        temp = engine.evaluate(fn.apply(temp));
-
-        IExpr[] argsTemp = new IExpr[extraTimes];
-        System.arraycopy(args, 1, argsTemp, 0, extraTimes - 1);
-        argsTemp[extraTimes - 1] = temp;
-        args = argsTemp;
-      }
-      return temp;
     }
   }
 
@@ -2369,18 +2335,23 @@ public final class Programming {
       IExpr f = ast.arg1();
       IExpr expr = ast.arg2();
       IExpr test = ast.arg3();
-      int m = 1;
+      int minResults = 1;
+      int maxArguments = 1;
       if (ast.argSize() >= 4) {
-        if (ast.arg4() == S.All) {
-          m = -1;
+        final IExpr m = ast.arg4();
+        if (m == S.All) {
+          maxArguments = -1;
         } else {
-          int tmpInt = ast.arg4().toMachineInt();
-          if (tmpInt < 0) {
-            // Argument `2` in `1` is not of the form i, {i,j}, {i,Infinity}, or All, where i and j
-            // are non-negative machine-sized integer
+          final boolean isRange = m.isList2();
+          minResults = (isRange ? m.first() : m).toMachineInt();
+          maxArguments = !isRange ? minResults
+              : m.second().isInfinity() ? -1 : m.second().toMachineInt();
+          if (minResults < 0
+              || (maxArguments < 0 && !(isRange && m.second().isInfinity()))) {
+            // Argument `2` in `1` is not of the form n, {m, n}, {n, Infinity} or All, where m and n
+            // are non-negative machine-sized integers.
             return Errors.printMessage(ast.topHead(), "nwargs", F.List(ast, F.C4), engine);
           }
-          m = tmpInt;
         }
       }
       int max = -1;
@@ -2404,8 +2375,8 @@ public final class Programming {
         }
         n = tmpInt;
       }
-      return nestWhileList(ast, expr, engine.evaluate(test), x -> F.unaryAST1(f, x), m, max, n,
-          lastOnly, engine);
+      return nestWhileList(ast, expr, engine.evaluate(test), x -> F.unaryAST1(f, x), minResults,
+          maxArguments, max, n, lastOnly, engine);
     }
 
     @Override
@@ -2414,81 +2385,48 @@ public final class Programming {
     }
 
     /**
-     * 
+     * The values <code>expr, function(expr), ...</code> as long as the test of the last values gives
+     * <code>True</code>.
+     *
      * @param ast the call, for the message on too few values
      * @param expr
      * @param test
      * @param function
-     * @param m
+     * @param minResults the number of values, <code>expr</code> included, before the first test
+     * @param maxArguments the test gets this many of the last values, or all there are if there are
+     *        less; <code>-1</code> for no limit
+     * @param max the largest number of applications of <code>function</code>, or <code>-1</code>
      * @param n apply <code>function</code> n extra times. If n is negative drop last n values.
      * @param lastOnly return only the last element of the list, which keeps only the last values
      * @param engine
-     * @return
      */
     private static @AllowNIL IExpr nestWhileList(final IAST ast, final IExpr expr,
-        final IExpr test,
-        final Function<IExpr, IExpr> function, int m, int max, int n, boolean lastOnly,
-        EvalEngine engine) {
+        final IExpr test, final Function<IExpr, IExpr> function, int minResults, int maxArguments,
+        int max, int n, boolean lastOnly, EvalEngine engine) {
       IExpr temp = expr;
-      IExpr[] args;
-      int arrSize;
-      if (max != -1 && m > max) {
-        m = max + 1;
-      }
-      if (m <= 0) {
-        arrSize = 1;
-      } else {
-        arrSize = m;
-      }
-      if (Config.MAX_AST_SIZE < arrSize) {
-        // Maximum AST limit `1` exceeded.
-        return Errors.printMessage(S.NestWhileList, "zzmaxast", F.List(m), engine);
-      }
-
-      args = new IExpr[arrSize];
       final Results resultList = new Results(lastOnly ? (n < 0 ? 1 - n : 1) : -1);
-      args[0] = temp;
-
-      int count = 1;
-      for (int i = 1; i < m; i++) {
-        if (count++ > max && max != -1) {
-          break;
+      final java.util.ArrayDeque<IExpr> arguments = new java.util.ArrayDeque<IExpr>();
+      int count = 0;
+      while (true) {
+        arguments.addLast(temp);
+        if (maxArguments >= 0 && arguments.size() > maxArguments) {
+          arguments.removeFirst();
         }
-        resultList.append(temp);
-        temp = engine.evaluate(function.apply(temp));
-        args[i] = temp;
-      }
-
-
-      while (engine.evalTrue(m == 1 ? F.unaryAST1(test, args[0]) : F.ast(args, test))) {
-        if (count++ > max && max != -1) {
-          break;
-        }
-        resultList.append(temp);
-        temp = engine.evaluate(function.apply(temp));
-
-        IExpr[] argsTemp;
-        if (m == (-1)) {
-          arrSize++;
-        }
-        if (Config.MAX_AST_SIZE < arrSize) {
+        if (Config.MAX_AST_SIZE < arguments.size()) {
           // Maximum AST limit `1` exceeded.
-          return Errors.printMessage(S.NestWhileList, "zzmaxast", F.List(m), engine);
+          return Errors.printMessage(S.NestWhileList, "zzmaxast", F.List(arguments.size()), engine);
         }
-        if (m == (-1)) {
-          argsTemp = new IExpr[arrSize];
-          System.arraycopy(args, 0, argsTemp, 0, arrSize - 1);
-          argsTemp[arrSize - 1] = temp;
-          args = argsTemp;
-        } else {
-          if (m > 0) {
-            argsTemp = new IExpr[m];
-            System.arraycopy(args, 1, argsTemp, 0, m - 1);
-            argsTemp[m - 1] = temp;
-            args = argsTemp;
-          }
+        if (count + 1 >= minResults && !engine.evalTrue(arguments.size() == 1 //
+            ? F.unaryAST1(test, temp)
+            : F.ast(arguments.toArray(new IExpr[0]), test))) {
+          break;
         }
-
+        if (count == max) {
+          break;
+        }
+        count++;
+        resultList.append(temp);
+        temp = engine.evaluate(function.apply(temp));
       }
       resultList.append(temp);
       if (n > 0) {

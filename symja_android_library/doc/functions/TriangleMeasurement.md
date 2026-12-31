@@ -143,4 +143,4 @@ TriangleMeasurement(Triangle({{0,0},{1,0},{2,0}}),Area)
 
 ### Github
 
-* [Implementation of TriangleMeasurement](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/TriangleMeasurement.java)
+* [Implementation of TriangleMeasurement](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/TriangleMeasurement.java#L26)

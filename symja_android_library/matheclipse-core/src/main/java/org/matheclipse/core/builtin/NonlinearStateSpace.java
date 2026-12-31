@@ -91,6 +91,10 @@ final class NonlinearStateSpace {
       return names.length;
     }
 
+    boolean hasValues() {
+      return Arrays.stream(values).anyMatch(v -> v != null);
+    }
+
     IExpr value(int i) {
       return values[i] == null ? F.C0 : values[i];
     }
@@ -123,6 +127,62 @@ final class NonlinearStateSpace {
 
     IExpr atValues(IExpr expr) {
       return replaced(expr, i -> symbols[i], this::value);
+    }
+
+    /** The functions with other expressions in place of the symbols. */
+    IAST withSymbols(IAST functions, IExpr[] expressions, EvalEngine engine) {
+      return functions
+          .map(e -> engine.evaluate(replaced(e, i -> symbols[i], i -> expressions[i])));
+    }
+
+    /** An expression in the symbols of other variables, in the symbols of these. */
+    IExpr fromSymbolsOf(Variables other, IExpr expr) {
+      return replaced(expr, i -> other.symbols[i], i -> symbols[i]);
+    }
+
+    private Variables(IExpr[] names, IExpr[] values, ISymbol[] symbols) {
+      this.names = names;
+      this.values = values;
+      this.symbols = symbols;
+    }
+
+    Variables withValues(IExpr[] newValues) {
+      return new Variables(names, newValues, symbols);
+    }
+
+    /** The variables with the given numbers, which start at 1. */
+    Variables select(int[] numbers) {
+      return new Variables(Arrays.stream(numbers).mapToObj(i -> names[i - 1]).toArray(IExpr[]::new),
+          Arrays.stream(numbers).mapToObj(i -> values[i - 1]).toArray(IExpr[]::new),
+          Arrays.stream(numbers).mapToObj(i -> symbols[i - 1]).toArray(ISymbol[]::new));
+    }
+
+    Variables joined(Variables other) {
+      return new Variables(concat(names, other.names), concat(values, other.values),
+          concat(symbols, other.symbols));
+    }
+
+    private static <T> T[] concat(T[] a, T[] b) {
+      T[] result = Arrays.copyOf(a, a.length + b.length);
+      System.arraycopy(b, 0, result, a.length, b.length);
+      return result;
+    }
+
+    /** These variables with symbols of their own, and with new names if one is used already. */
+    Variables distinctFrom(Variables others) {
+      boolean isUsed = Arrays.stream(names).anyMatch(Arrays.asList(others.names)::contains);
+      return new Variables(isUsed ? numbered("z", size()).names : names, values, "z");
+    }
+
+    /** The estimates of these variables. */
+    Variables estimates() {
+      return new Variables(
+          Arrays.stream(names).map(x -> F.unaryAST1(S.OverHat, x)).toArray(IExpr[]::new), values,
+          "z");
+    }
+
+    boolean isFreeOf(IExpr expr) {
+      return Arrays.stream(symbols).allMatch(s -> expr.isFree(s));
     }
   }
 
@@ -678,6 +738,316 @@ final class NonlinearStateSpace {
     return model.isPresent() ? model
         : Errors.printMessage(ast.topHead(), "error",
             F.List(F.stringx("the model has no derivative at the operating values")), engine);
+  }
+
+  // ------------------------------------------------------------------------ feedback
+
+  /** The numbers of states, inputs and outputs, <code>null</code> if it isn't a model. */
+  static int[] dimensions(IExpr expr, EvalEngine engine) {
+    NonlinearModel model = NonlinearModel.of(expr, engine);
+    return model == null ? null
+        : new int[] {model.x.size(), model.u.size(), model.g.argSize()};
+  }
+
+  /** <code>k.(x - x0) - u0</code>, the feedback which is subtracted from the inputs. */
+  private static IAST feedbackLaw(NonlinearModel plant, IExpr[] states, ControlSystems.Block k,
+      int[] feedback, boolean isNegated, EvalEngine engine) {
+    return F.mapRange(0, k.rows, i -> {
+      IASTAppendable sum = F.PlusAlloc(k.cols + 1);
+      for (int j = 0; j < k.cols; j++) {
+        sum.append(F.Times(k.e[i][j], F.Subtract(states[j], plant.x.value(j))));
+      }
+      sum.append(F.Negate(plant.u.value(feedback[i] - 1)));
+      return engine.evaluate(F.Expand(isNegated ? F.Negate(sum) : sum));
+    });
+  }
+
+  /**
+   * The feedback <code>k.(x - x0) - u0</code> for the gains <code>k</code> of the linear
+   * approximation.
+   *
+   * @param feedback the numbers of the inputs it is meant for
+   * @param isModel the feedback as a model without states, else as a list
+   * @param isNegated the inputs <code>u0 - k.(x - x0)</code> themselves
+   */
+  static @AllowNIL IExpr feedbackLaw(IExpr model, ControlSystems.Block k, int[] feedback,
+      boolean isModel, boolean isNegated, EvalEngine engine) {
+    NonlinearModel plant = NonlinearModel.of(model, engine);
+    IAST law = feedbackLaw(plant, isModel ? plant.x.symbols : plant.x.names, k, feedback,
+        isNegated, engine);
+    return isModel
+        ? new NonlinearModel(F.CEmptyList, law, new Variables(new IExpr[0], new IExpr[0], "z"),
+            plant.x, plant.options).toAffine(engine)
+        : law;
+  }
+
+  /** Whether the inputs of a model occur only linearly in its form. */
+  private static boolean isAffine(IExpr model) {
+    return !model.isAST(S.NonlinearStateSpaceModel);
+  }
+
+  /**
+   * The closed loop with a feedback of the states.
+   *
+   * @param con another model, a matrix of gains or a list of expressions in the variables of the
+   *        model
+   * @param states the numbers of the states which are the inputs of <code>con</code>
+   * @param inputs the numbers of the inputs from which its outputs are subtracted
+   * @return {@link F#NIL} if <code>con</code> is something else
+   */
+  static @AllowNIL IExpr stateFeedback(IAST sys, IExpr con, int[] states, int[] inputs,
+      boolean isNegative, EvalEngine engine) {
+    NonlinearModel plant = NonlinearModel.of(sys, engine);
+    if (con.isAST(S.TransferFunctionModel)) {
+      con = engine.evaluate(F.unaryAST1(S.StateSpaceModel, con));
+    }
+    IExpr[] measured = new IExpr[states.length];
+    Arrays.setAll(measured, i -> plant.x.symbols[states[i] - 1]);
+    IAST output;
+    IAST rates = F.CEmptyList;
+    Variables z = new Variables(new IExpr[0], new IExpr[0], "z");
+    if (con.isList()) {
+      int[] dimensions = con.isMatrix(false);
+      if (con.argSize() != inputs.length
+          || dimensions != null && dimensions[1] != states.length) {
+        return F.NIL;
+      }
+      output = dimensions == null ? (IAST) plant.u.toSymbols(plant.x.toSymbols(con))
+          : (IAST) engine.evaluate(F.Dot(con, F.List(measured)));
+    } else {
+      NonlinearModel controller = NonlinearModel.of(con, engine);
+      if (controller == null || controller.u.size() != states.length
+          || controller.g.argSize() != inputs.length) {
+        return F.NIL;
+      }
+      z = controller.x.distinctFrom(plant.x);
+      final Variables own = z;
+      java.util.function.UnaryOperator<IExpr> connected =
+          e -> own.fromSymbolsOf(controller.x, controller.u.replaced(e,
+              i -> controller.u.symbols[i], i -> measured[i]));
+      output = (IAST) connected.apply(controller.g);
+      rates = (IAST) connected.apply(controller.f);
+    }
+    IExpr[] inner = Arrays.copyOf(plant.u.symbols, plant.u.size(), IExpr[].class);
+    IExpr[] values = plant.u.values.clone();
+    boolean hasPoint = plant.x.hasValues() || plant.u.hasValues() || z.hasValues();
+    for (int i = 0; i < inputs.length; i++) {
+      int k = inputs[i] - 1;
+      IExpr feedback = output.get(i + 1);
+      IExpr sum = isNegative ? F.Subtract(inner[k], feedback) : F.Plus(inner[k], feedback);
+      if (hasPoint) {
+        // the external input for which the model stays at its operating point
+        IExpr atPoint = z.atValues(plant.x.atValues(plant.u.atValues(feedback)));
+        values[k] = engine.evaluate(isNegative ? F.Plus(plant.u.value(k), atPoint)
+            : F.Subtract(plant.u.value(k), atPoint));
+      }
+      inner[k] = sum;
+    }
+    NonlinearModel result = new NonlinearModel(
+        joined(plant.u.withSymbols(plant.f, inner, engine), rates),
+        plant.u.withSymbols(plant.g, inner, engine), plant.x.joined(z),
+        plant.u.withValues(values), plant.options);
+    return isAffine(sys) && isAffine(con)
+        && plant.u.isFreeOf(output) ? result.toAffine(engine) : result.toNonlinear();
+  }
+
+  private static IAST joined(IAST a, IAST b) {
+    IASTAppendable result = a.copyAppendable(b.argSize());
+    result.appendArgs(b);
+    return result;
+  }
+
+  /**
+   * The estimator of the states of a nonlinear model, the controller which feeds them back, or the
+   * closed loop of the model with it. The estimates <code>z</code> follow
+   * <code>z' = f(z, u) + l.(y - g(z, u))</code>.
+   *
+   * @param l the gains of the estimator
+   * @param k the gains of the feedback
+   * @param name the name of the property of <code>EstimatorRegulator</code>
+   * @return {@link F#NIL} if there is no such model
+   */
+  static @AllowNIL IExpr estimator(IExpr model, ControlSystems.Block l, ControlSystems.Block k,
+      int[] feedback, int[] exogenous, int[] measured, String name, EvalEngine engine) {
+    NonlinearModel plant = NonlinearModel.of(model, engine);
+    boolean isLoop = name.equals("ClosedLoopSystem");
+    boolean isFedBack = isLoop || name.equals("ControllerModel")
+        || name.equals("EstimatorRegulatorFeedbackModel");
+    Variables z = isLoop ? plant.x.estimates() : plant.x;
+    IAST law = feedbackLaw(plant, z.symbols, k, feedback, false, engine);
+    // the inputs of the model inside the estimator
+    IExpr[] inputs = new IExpr[plant.u.size()];
+    Arrays.setAll(inputs, plant.u::value);
+    IExpr[] loopInputs = Arrays.copyOf(plant.u.symbols, plant.u.size(), IExpr[].class);
+    IExpr[] loopValues = plant.u.values.clone();
+    for (int i : exogenous) {
+      inputs[i - 1] = plant.u.symbols[i - 1];
+    }
+    for (int i = 0; i < feedback.length; i++) {
+      int j = feedback[i] - 1;
+      IExpr input = plant.u.symbols[j];
+      IExpr fedBack = F.Negate(law.get(i + 1));
+      loopInputs[j] = F.Plus(input, fedBack);
+      loopValues[j] = null;
+      inputs[j] = isLoop ? loopInputs[j] : isFedBack ? fedBack : input;
+    }
+    Variables y = Variables.numbered("y", measured.length);
+    IAST outputs = plant.u.withSymbols(plant.g, loopInputs, engine);
+    IAST estimated = (IAST) z.fromSymbolsOf(plant.x, plant.g);
+    IAST f = plant.u.withSymbols((IAST) z.fromSymbolsOf(plant.x, plant.f), inputs, engine);
+    IAST g = plant.u.withSymbols(estimated, inputs, engine);
+    IAST rates = F.mapRange(0, z.size(), i -> {
+      IASTAppendable sum = F.PlusAlloc(measured.length + 1);
+      sum.append(f.get(i + 1));
+      for (int j = 0; j < measured.length; j++) {
+        IExpr value = isLoop ? outputs.get(measured[j]) : y.symbols[j];
+        sum.append(F.Times(l.e[i][j], F.Subtract(value, g.get(measured[j]))));
+      }
+      return engine.evaluate(sum);
+    });
+    NonlinearModel result;
+    if (isLoop) {
+      result = new NonlinearModel(joined(plant.u.withSymbols(plant.f, loopInputs, engine), rates),
+          outputs, plant.x.joined(z), plant.u.withValues(loopValues), plant.options);
+    } else {
+      IAST output = name.equals("StateEstimatorModel") ? z.list()
+          : name.equals("ControllerModel")
+              ? feedbackLaw(plant, z.symbols, k, feedback, true, engine)
+              : law;
+      Variables u = isFedBack ? plant.u.select(exogenous)
+          : plant.u.select(feedback).joined(plant.u.select(exogenous));
+      IExpr[] atPoint = new IExpr[measured.length];
+      Arrays.setAll(atPoint, j -> engine
+          .evaluate(plant.u.atValues(plant.x.atValues(plant.g.get(measured[j])))));
+      Variables measurements =
+          Arrays.stream(atPoint).allMatch(IExpr::isZero) ? y : y.withValues(atPoint);
+      result = new NonlinearModel(rates, output, z, u.joined(measurements), plant.options);
+    }
+    return isAffine(model) ? result.toAffine(engine) : result.toNonlinear();
+  }
+
+  /**
+   * Whether an affine model is controllable or observable, where its functions have no special
+   * values: the derivatives of the states along the inputs and the brackets of these vector fields
+   * have full rank, or the gradients of the outputs and of their derivatives along the vector fields.
+   * For a sampled model see {@link #hasFullRankSampled}.
+   *
+   * @return {@link F#NIL} if <code>expr</code> isn't a model
+   */
+  static @AllowNIL IExpr hasFullRank(IExpr expr, boolean isControllability, EvalEngine engine) {
+    NonlinearModel model = NonlinearModel.of(expr, engine);
+    if (model == null) {
+      return F.NIL;
+    }
+    if (!ControlSystems.samplingPeriodOf((IAST) expr).equals(S.None)) {
+      return hasFullRankSampled(model, isControllability, engine);
+    }
+    final int n = model.x.size();
+    java.util.List<IAST> fields = new java.util.ArrayList<>();
+    java.util.List<IAST> rows = new java.util.ArrayList<>();
+    java.util.List<IExpr> functions = new java.util.ArrayList<>();
+    IExpr[] zeros = new IExpr[model.u.size()];
+    Arrays.fill(zeros, F.C0);
+    fields.add(model.u.withSymbols(model.f, zeros, engine));
+    functions.addAll(model.u.withSymbols(model.g, zeros, engine).copyTo());
+    for (ISymbol u : model.u.symbols) {
+      fields.add(model.f.map(e -> engine.evaluate(F.D(e, u))));
+      functions.addAll(model.g.map(e -> engine.evaluate(F.D(e, u))).copyTo());
+    }
+    if (isControllability) {
+      rows.addAll(fields.subList(1, fields.size()));
+    } else {
+      functions.forEach(e -> rows.add(gradient(e, model.x, engine)));
+    }
+    int start = 0;
+    int rank = -1;
+    while (true) {
+      IExpr matrix = F.mapRange(0, rows.size(), i -> rows.get(i));
+      int next =
+          rows.isEmpty() ? 0 : engine.evaluate(F.MatrixRank(matrix)).toIntDefault();
+      if (next < 0) {
+        return F.NIL;
+      }
+      if (next == n || next == rank) {
+        return F.booleSymbol(next == n);
+      }
+      rank = next;
+      int end = rows.size();
+      for (int i = start; i < end; i++) {
+        engine.checkTimeLimit();
+        for (IAST field : fields) {
+          if (isControllability) {
+            IAST v = rows.get(i);
+            rows.add(F.mapRange(1, n + 1, j -> engine.evaluate(F.Together(F.Subtract(
+                along(v.get(j), field, model.x, engine),
+                along(field.get(j), v, model.x, engine))))));
+          } else {
+            IExpr function = along(functions.get(i), field, model.x, engine);
+            functions.add(function);
+            rows.add(gradient(function, model.x, engine));
+          }
+        }
+      }
+      start = end;
+    }
+  }
+
+  /**
+   * Whether the outputs of a sampled model at the first steps determine the state at the start, or
+   * whether its inputs can move the state in all directions, for general states and inputs. The state
+   * after <code>k</code> steps is a function of the first state and of the inputs of these steps; the
+   * matrix of the derivatives must have full rank. If a further step doesn't increase the rank,
+   * later ones don't either.
+   */
+  private static @AllowNIL IExpr hasFullRankSampled(NonlinearModel model,
+      boolean isControllability, EvalEngine engine) {
+    final int n = model.x.size();
+    final int m = model.u.size();
+    IAST state = model.x.list();
+    java.util.List<ISymbol> inputs = new java.util.ArrayList<>();
+    IASTAppendable rows = F.ListAlloc();
+    int rank = 0;
+    for (int step = 0; step < n; step++) {
+      engine.checkTimeLimit();
+      IExpr[] u = new IExpr[m];
+      for (int i = 0; i < m; i++) {
+        ISymbol symbol = F.Dummy("u" + step + "s" + i);
+        inputs.add(symbol);
+        u[i] = symbol;
+      }
+      Variables all = model.x.joined(model.u);
+      IExpr[] values = Variables.concat(state.copyTo().toArray(IExpr[]::new), u);
+      IAST outputs = all.withSymbols(model.g, values, engine);
+      state = all.withSymbols(model.f, values, engine);
+      IExpr matrix;
+      if (isControllability) {
+        IAST reached = state;
+        matrix = F.mapRange(0, n, i -> F.mapRange(0, inputs.size(),
+            j -> engine.evaluate(F.D(reached.get(i + 1), inputs.get(j)))));
+      } else {
+        outputs.forEach(y -> rows.append(gradient(y, model.x, engine)));
+        matrix = rows;
+      }
+      int next = matrix.isEmptyList() || matrix.first().isEmptyList() ? 0
+          : engine.evaluate(F.MatrixRank(matrix)).toIntDefault();
+      if (next < 0) {
+        return F.NIL;
+      }
+      if (next == n || next == rank) {
+        return F.booleSymbol(next == n);
+      }
+      rank = next;
+    }
+    return F.booleSymbol(rank == n);
+  }
+
+  private static IAST gradient(IExpr function, Variables x, EvalEngine engine) {
+    return F.mapRange(0, x.size(), i -> engine.evaluate(F.D(function, x.symbols[i])));
+  }
+
+  /** The derivative of a function along a vector field. */
+  private static IExpr along(IExpr function, IAST field, Variables x, EvalEngine engine) {
+    return engine.evaluate(F.Dot(gradient(function, x, engine), field));
   }
 
   /**

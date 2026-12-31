@@ -1,6 +1,8 @@
 package org.matheclipse.dataset.geo;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.matheclipse.core.data.Entities;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -21,8 +23,9 @@ import org.matheclipse.dataset.geo.CountryTable.Series;
  * <code>CountryData(country)</code> - the entity of a country given by its name, entity name or
  * ISO code; this is also known for <code>"Antarctica"</code>, which is not listed among all
  * countries;<br>
- * <code>CountryData(class)</code> - the countries of a continent or of the class
- * <code>"EU"</code>;<br>
+ * <code>CountryData(class)</code> - the countries of a continent or of the classes
+ * <code>"EU"</code>, <code>"EconomicAndMonetaryUnion"</code>, <code>"G7"</code>,
+ * <code>"G8"</code> and <code>"OrganizationOfPetroleumExportingCountries"</code>;<br>
  * <code>CountryData("Continents")</code> - the continents as entity classes;<br>
  * <code>CountryData(country, property)</code> - a property of a country, mapped over the members
  * of a class or a list of countries;<br>
@@ -69,6 +72,13 @@ public class CountryData extends AbstractFunctionEvaluator {
       "GiniIndex", "InfantMortalityFraction", "LandArea", "LifeExpectancy", "LiteracyFraction",
       "MalePopulation", "Name", "Population", "PovertyFraction", "Shape", "UNCode",
       "UnemploymentFraction"};
+
+  /** The ISO codes of the countries of the classes which are not in the table. */
+  private static final Map<String, String> CLASS_CODES = Map.of( //
+      "g7", "CA,FR,DE,IT,JP,GB,US", //
+      "g8", "CA,FR,DE,IT,JP,RU,GB,US", //
+      "organizationofpetroleumexportingcountries",
+      "DZ,AO,CG,GQ,GA,IR,IQ,KW,LY,NG,SA,AE,VE");
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -208,7 +218,16 @@ public class CountryData extends AbstractFunctionEvaluator {
         return table.members(className);
       }
     }
-    return "europeanunion".equals(key) ? table.members("EU") : null;
+    final String codes = CLASS_CODES.get(key);
+    if (codes != null) {
+      final List<String> codeList = List.of(codes.split(","));
+      return table.countries.stream().filter(country -> codeList.contains(country.code))
+          .collect(Collectors.toList());
+    }
+    // all the members of the European Union take part in the Economic and Monetary Union
+    return "europeanunion".equals(key) || "economicandmonetaryunion".equals(key)
+        ? table.members("EU")
+        : null;
   }
 
   /**

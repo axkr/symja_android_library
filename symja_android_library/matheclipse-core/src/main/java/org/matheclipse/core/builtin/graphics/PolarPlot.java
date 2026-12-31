@@ -1,5 +1,7 @@
 package org.matheclipse.core.builtin.graphics;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.DoubleUnaryOperator;
 import org.matheclipse.core.eval.Errors;
@@ -47,12 +49,14 @@ public class PolarPlot extends Plot {
 
     try {
       // Generate list of {{x1,y1}, {x2,y2}...} lists
+      final List<double[]> drawnPoints = new ArrayList<double[]>();
       final IAST listOfLines = polarPlotToListPoints(function, rangeList, ast, graphicsOptions,
-          engine,
+          drawnPoints, engine,
           GraphicsOptions.optionValue(originalAST, S.PlotPoints, S.Automatic).toIntDefault(-1),
           // CPD-OFF sibling plot pipelines with different option sets
           GraphicsOptions.optionValue(originalAST, S.MaxRecursion, S.Automatic).toIntDefault(-1),
-          GraphicsOptions.optionValue(originalAST, S.RegionFunction, S.Automatic));
+          GraphicsOptions.optionValue(originalAST, S.RegionFunction, S.Automatic),
+          GraphicsOptions.optionValue(originalAST, S.Exclusions, S.Automatic).isAutomatic());
 
       if (listOfLines.isNIL()) {
         return F.NIL;
@@ -65,10 +69,12 @@ public class PolarPlot extends Plot {
 
       if (graphicsPrimitives.isPresent()) {
       // CPD-ON
+        final double[][] ranges = ParametricPlot.automaticRanges(originalAST, drawnPoints);
         // the polar scale is drawn first so that it sits behind the curve
         IAST polar = polarScale(GraphicsOptions.optionValue(originalAST, S.PolarAxes, S.False),
             GraphicsOptions.optionValue(originalAST, S.PolarGridLines, S.None),
-            listPlotOptions.boundingBox(),
+            ranges == null ? listPlotOptions.boundingBox()
+                : new double[] {ranges[0][0], ranges[0][1], ranges[1][0], ranges[1][1]},
             GraphicsOptions.optionValue(originalAST, S.PolarAxesOrigin, S.Automatic));
         if (polar.isPresent()) {
           IASTAppendable withScale = F.ListAlloc(graphicsPrimitives.size() + 1);
@@ -76,7 +82,9 @@ public class PolarPlot extends Plot {
           withScale.appendArgs(graphicsPrimitives);
           graphicsPrimitives = withScale;
         }
-        return createGraphicsFunction(graphicsPrimitives, listPlotOptions, ast);
+        return ParametricPlot.withAutomaticRange(
+            createGraphicsFunction(graphicsPrimitives, listPlotOptions, ast), originalAST,
+            drawnPoints);
       }
 
     } catch (RuntimeException rex) {
@@ -202,9 +210,17 @@ public class PolarPlot extends Plot {
     return out;
   }
 
+  /**
+   * The curves as lists of polylines.
+   *
+   * @param drawnPoints gets the points <code>{x, y, w}</code> of the curves with their weights, if
+   *        a radius has a pole
+   * @param breakAtPoles whether a curve is broken where its radius has a pole
+   */
   private static IAST polarPlotToListPoints(IExpr functionOrListOfFunctions, final IAST rangeList,
-      final IAST ast, GraphicsOptions graphicsOptions, EvalEngine engine, int plotPoints,
-      int maxRecursion, IExpr regionFunction) {
+      final IAST ast, GraphicsOptions graphicsOptions, List<double[]> drawnPoints,
+      EvalEngine engine, int plotPoints, int maxRecursion, IExpr regionFunction,
+      boolean breakAtPoles) {
     if (!rangeList.arg1().isSymbol()) {
       return Errors.printMessage(ast.topHead(), "ivar", F.list(rangeList.arg1()), engine);
     }
@@ -240,6 +256,7 @@ public class PolarPlot extends Plot {
     final IExpr targetUnits = GraphicsOptions.optionValue(ast, S.TargetUnits, S.Automatic);
     final RegionFunctionFilter region = RegionFunctionFilter.of(regionFunction, engine);
     final IAST samplePoint = F.List(F.Rule(theta, F.num((tMinD + tMaxD) / 2.0)));
+    boolean hasPole = false;
     for (int i = 1; i < size; i++) {
       // a quantity valued radius is plotted by its magnitude
       IExpr function =
@@ -271,30 +288,67 @@ public class PolarPlot extends Plot {
         IASTAppendable linePoints = F.ListAlloc(data[0].length);
         double[] xData = data[0]; // Theta
         double[] yData = data[1]; // Radius (r)
+        // the drawn points of the current polyline as {x, y, theta}, weighted when it ends
+        final List<double[]> run = new ArrayList<double[]>();
+        final double[] sizes =
+            Arrays.stream(yData).map(Math::abs).filter(Double::isFinite).sorted().toArray();
+        // the typical size of the radius, against which a value counts as a zero
+        final double scale = sizes.length == 0 ? Double.NaN : sizes[sizes.length / 2];
 
         for (int k = 0; k < xData.length; k++) {
           double th = xData[k];
           double r = yData[k];
+          if (!hasPole && (k == 0 || k == xData.length - 1 || !Double.isFinite(r))) {
+            // r==1/theta has no change of sign at the end 0 of the range
+            hasPole = k > 0
+                && ParametricPlot.isPoleAt(function, theta, th, xData[k - 1], scale, engine)
+                || k < xData.length - 1
+                    && ParametricPlot.isPoleAt(function, theta, th, xData[k + 1], scale, engine);
+          }
+          final ParametricPlot.SignChange change =
+              k > 0 && Double.isFinite(r) && Double.isFinite(yData[k - 1])
+                  ? ParametricPlot.signChange(function, theta, xData[k - 1], yData[k - 1], th, r,
+                      scale, engine)
+                  : ParametricPlot.SignChange.CONTINUOUS;
+          if (change != ParametricPlot.SignChange.CONTINUOUS) {
+            // a jump leaves the curve bounded, which is shown as a whole
+            hasPole |= change == ParametricPlot.SignChange.POLE;
+            if (breakAtPoles) {
+              // the radius runs off to infinity and comes back from the other side, or it jumps
+              if (linePoints.argSize() > 1) {
+                segments.append(linePoints);
+              }
+              ParametricPlot.addWeighted(run, drawnPoints);
+              linePoints = F.ListAlloc();
+            }
+          }
           if (Double.isFinite(r)) {
             double x = r * Math.cos(th);
             double y = r * Math.sin(th);
             linePoints.append(graphicsOptions.point(x, y));
+            run.add(new double[] {x, y, th});
           } else {
             // the curve is broken where it has no value rather than jumped across, which is what
             // leaves a gap where a RegionFunction ends instead of a chord across it
             if (linePoints.argSize() > 1) {
               segments.append(linePoints);
             }
+            ParametricPlot.addWeighted(run, drawnPoints);
             linePoints = F.ListAlloc();
           }
         }
         if (linePoints.argSize() > 1) {
           segments.append(linePoints);
         }
+        ParametricPlot.addWeighted(run, drawnPoints);
         if (segments.argSize() > 0) {
           listOfLines.append(curves.decorate(i, segments));
         }
       }
+    }
+    if (!hasPole) {
+      // a bounded curve, like the spiral r==E^(theta/5), is shown as a whole
+      drawnPoints.clear();
     }
     return listOfLines;
   }

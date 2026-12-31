@@ -9,8 +9,15 @@ Block({list_of_local_variables}, expr )
 ### Examples
 
 ```
->> $blck=Block({$i=10}, $i=$i+1; Return($i))
+>> Block({$i=10}, $i=$i+1; $i)
 11
+```
+
+A local variable defined with `:=` evaluates its value each time it is read:
+
+```
+>> c=0;Block({b := ++c}, {b, b})
+{1,2}
 ```
 
 The [A005132 Recaman's sequence](http://oeis.org/A005132) integer sequence
@@ -23,15 +30,10 @@ The [A005132 Recaman's sequence](http://oeis.org/A005132) integer sequence
 ### Related terms 
 [Module](Module.md), [With](With.md) 
 
-
-
-
-
-
 ### Implementation status
 
 * &#x2705; - full supported
 
 ### Github
 
-* [Implementation of Block](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java#L251) 
+* [Implementation of Block](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java#L305)

@@ -128,18 +128,17 @@ public class WebGLGraphics3DTest {
    */
   @Test
   public void parametricPlot3DMeshShading() {
-    JsonNode polygon = element(scene("ParametricPlot3D[{u,v,u},{u,-2,2},{v,-2,2}, "
-        + "MeshFunctions->(#1&), Mesh->{{0}}, MeshShading->{Red,Blue}]"), "Polygon");
-    java.util.Set<String> colours = new java.util.TreeSet<>();
-    // the colours are one flat list of red, green and blue triples
-    JsonNode vertexColors = polygon.get("vertexColors");
-    for (int i = 0; i + 2 < vertexColors.size(); i += 3) {
-      colours.add(vertexColors.get(i).asDouble() + "," + vertexColors.get(i + 1).asDouble() + ","
-          + vertexColors.get(i + 2).asDouble());
+    JsonNode scene = scene("ParametricPlot3D[{u,v,u},{u,-2,2},{v,-2,2}, "
+        + "MeshFunctions->(#1&), Mesh->{{0}}, MeshShading->{Red,Blue}]");
+    java.util.Set<Integer> colours = new java.util.TreeSet<>();
+    for (JsonNode element : scene.get("elements")) {
+      if ("Polygon".equals(element.get("type").asText())) {
+        // a patch has one colour, it isn't blended into its neighbour
+        assertFalse(element.has("vertexColors"));
+        colours.add(element.get("color").asInt());
+      }
     }
-    assertEquals(2, colours.size(), colours::toString);
-    assertTrue(colours.contains("1.0,0.0,0.0") && colours.contains("0.0,0.0,1.0"),
-        colours::toString);
+    assertEquals(java.util.Set.of(0xFF0000, 0x0000FF), colours);
   }
 
   /**
@@ -174,7 +173,7 @@ public class WebGLGraphics3DTest {
     assertEquals("True",
         evaluator.eval("With[{gc = First[Cases[ParametricPlot3D[{u,v,u},"
             + "{u,-1,1},{v,-1,1}, PlotPoints->3, MeshFunctions->(#1&), Mesh->{{0.5}}, "
-            + "MeshShading->{Red,Blue}], _GraphicsComplex, Infinity]]}, "
+            + "ColorFunction->Hue], _GraphicsComplex, Infinity]]}, "
             + "Length[gc[[1]]] == Length[VertexColors /. List @@ Rest[Rest[gc]]] && "
             + "FreeQ[VertexColors /. List @@ Rest[Rest[gc]], Automatic]]").toString());
   }
@@ -882,6 +881,16 @@ public class WebGLGraphics3DTest {
     assertTrue(script.contains("renderSymjaWebGL"),
         "symja_webgl.js was not found next to the converter");
     assertTrue(script.length() > 10000, "the renderer looks truncated: " + script.length());
+  }
+
+  /** A browser that refuses WebGL still has to show the graphic. */
+  @Test
+  public void theRendererScriptDoesNotDependOnWebGL() {
+    String script = WebGLGraphics3D.rendererScript();
+    assertTrue(script.contains("var renderer = createRenderer();"),
+        "a scene has to ask for whichever renderer the browser allows");
+    assertTrue(script.contains("return new SoftwareRenderer();"),
+        "the fallback without WebGL is missing");
   }
 
   // --------------------------------------------------------------- outline

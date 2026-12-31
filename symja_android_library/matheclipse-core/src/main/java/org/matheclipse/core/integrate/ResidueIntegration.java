@@ -8,6 +8,7 @@ import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.F;
@@ -60,6 +61,18 @@ public final class ResidueIntegration {
   /** The number of points which are tried for one combination of signs of the parameters. */
   private static final int SAMPLE_ATTEMPTS = 21;
 
+  /**
+   * The factors of the imaginary parts of the sample values: parameters near the real and near the
+   * imaginary axis.
+   */
+  private static final IExpr[] IMAGINARY_SCALES = {F.C1, F.QQ(1, 10), F.C5};
+
+  /** The number of sample points for one combination of signs with a complex parameter. */
+  private static final int COMPLEX_SAMPLES_PER_SIGNS = 5;
+
+  /** The time for the decision whether a pole meets the path. */
+  private static final long MEETS_POLE_MILLIS = 2000L;
+
   /** The number of sample points at which a result is confirmed by the numerical integral. */
   private static final int MAX_CHECKS = 3;
 
@@ -77,6 +90,8 @@ public final class ResidueIntegration {
     final EvalEngine engine;
     /** the parameters of the integrand */
     final List<IExpr> parameters = new ArrayList<IExpr>();
+    /** the parameters which are complex numbers by the assumptions */
+    final List<IExpr> complexParameters = new ArrayList<IExpr>();
     /** substitution rules for the parameters which satisfy the assumptions */
     final List<IAST> samples = new ArrayList<IAST>();
 
@@ -127,6 +142,10 @@ public final class ResidueIntegration {
       }
       if (isAssumed(condition)) {
         return true;
+      }
+      if (!assumptions.isFree(S.Im, true)) {
+        // Im(p) != 0 holds for no real p: every statement over the reals would be true
+        return false;
       }
       IASTAppendable variables = F.ListAlloc(parameters.size());
       variables.appendAll(parameters);
@@ -294,6 +313,9 @@ public final class ResidueIntegration {
       return F.NIL;
     }
     ctx.unconditional = unconditional;
+    if (!fullPeriod && !ctx.principalValue && mayMeetPole(ctx, halfLine)) {
+      return F.NIL;
+    }
     IExpr result = F.NIL;
     if (wholeLine) {
       result = wholeLine(ctx, f);
@@ -322,7 +344,7 @@ public final class ResidueIntegration {
         || !result.isFree(S.Limit)) {
       return F.NIL;
     }
-    final boolean realIntegrand = !hasNonRealNumber(f);
+    final boolean realIntegrand = !hasNonRealNumber(f) && ctx.complexParameters.isEmpty();
     if ((realIntegrand && hasNonRealNumber(result))
         || (ctx.parameters.isEmpty() && result.leafCount() > 150)) {
       // a sum of residues which did not simplify to a real expression is no answer
@@ -455,7 +477,10 @@ public final class ResidueIntegration {
 
   /** Whether the assumptions say that <code>p</code> is a real number. */
   static boolean isStatedReal(IExpr assumptions, IExpr p) {
-    return !assumptions.isFree(t -> {
+    // Im(p) > 0 states nothing like that about p
+    final IExpr aboutP = F.subst(assumptions,
+        t -> (t.isAST(S.Re, 2) || t.isAST(S.Im, 2)) && t.first().equals(p) ? F.C1 : F.NIL);
+    return !aboutP.isFree(t -> {
       if (t.isAST(S.Element, 3) && t.second() == S.Reals) {
         return !t.first().isFree(p);
       }
@@ -480,12 +505,105 @@ public final class ResidueIntegration {
     }
   }
 
+  /**
+   * Whether a pole of the integrand lies on the path for some of the complex parameters which the
+   * assumptions allow: <code>1/((x-c)^2+1)</code> with <code>Im(c)&gt;0</code> has the poles
+   * <code>c+I</code> and <code>c-I</code>, and the second one is real for <code>Im(c)==1</code>.
+   * The poles are on other sides of the path then for other values of the parameters, which a few
+   * sample points needn't show.
+   *
+   * @return <code>false</code> if it isn't decided
+   */
+  private static boolean mayMeetPole(Context ctx, boolean halfLine) {
+    if (ctx.complexParameters.isEmpty()) {
+      return false;
+    }
+    final IExpr denominator = ctx.eval(F.Denominator(F.Together(ctx.f)));
+    final IASTAppendable rules = F.ListAlloc(ctx.complexParameters.size());
+    final IASTAppendable parts = F.ListAlloc(2 * ctx.complexParameters.size());
+    final IASTAppendable variables = F.ListAlloc(ctx.x);
+    for (IExpr p : ctx.parameters) {
+      if (!ctx.complexParameters.contains(p)) {
+        variables.append(p);
+        continue;
+      }
+      final ISymbol re = F.Dummy("re");
+      final ISymbol im = F.Dummy("im");
+      parts.append(F.Rule(F.Re(p), re));
+      parts.append(F.Rule(F.Im(p), im));
+      rules.append(F.Rule(p, F.Plus(re, F.Times(F.CI, im))));
+      variables.append(re);
+      variables.append(im);
+    }
+    final IExpr assumed = F.subst(F.subst(ctx.assumptions, parts), rules);
+    if (!assumed.isFree(e -> e.isNumber() && !e.isReal() || e == S.Re || e == S.Im, true)) {
+      return false;
+    }
+    final IExpr onPath = halfLine ? F.Greater(ctx.x, F.C0) : S.True;
+    for (IExpr factor : denominator.isTimes() ? (IAST) denominator : F.Times(denominator)) {
+      final IExpr base = factor.isPower() ? factor.base() : factor;
+      if (base.isFree(ctx.x) || !base.isPolynomial(F.list(ctx.x))) {
+        continue;
+      }
+      final IExpr value = F.subst(base, rules);
+      final IExpr meets = TimeLimits.callOrNil(ctx.engine,
+          () -> IAssumptions.with((IAssumptions) null, ctx.engine,
+              () -> ctx.eval(F.binaryAST2(S.Resolve,
+                  F.Exists(variables,
+                      F.And(F.Equal(F.Expand(F.ComplexExpand(F.Re(value))), F.C0),
+                          F.Equal(F.Expand(F.ComplexExpand(F.Im(value))), F.C0), onPath, assumed)),
+                  S.Reals))),
+          MEETS_POLE_MILLIS);
+      if (meets.isTrue()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static IExpr wholeLine(Context ctx, IExpr f) {
     IExpr result = strip(ctx, f);
     if (result.isNIL() && !ctx.parameters.isEmpty()) {
       result = fourier(ctx, f);
     }
+    if (result.isNIL() && !ctx.complexParameters.isEmpty() && !ctx.principalValue) {
+      result = rationalOnLine(ctx, f);
+    }
     return result;
+  }
+
+  /**
+   * A rational function with complex parameters over the real line: <code>2*Pi*I</code> times the
+   * sum of the residues above it. The antiderivative has logarithms of the complex roots, whose
+   * branches the assumptions rarely decide.
+   */
+  private static @AllowNIL IExpr rationalOnLine(Context ctx, IExpr f) {
+    final IExpr[] parts = rational(ctx, f, ctx.x);
+    if (parts == null || degree(ctx, parts[1], ctx.x) - degree(ctx, parts[0], ctx.x) < 2) {
+      return F.NIL;
+    }
+    final Poles poles = roots(ctx, parts[1], ctx.x);
+    final int[] classes = poles == null ? null
+        : classify(ctx, poles, point -> Math.abs(point.getImaginary()) < EPS ? 0
+            : point.getImaginary() > 0 ? 1 : -1);
+    if (classes == null) {
+      return F.NIL;
+    }
+    IExpr sum = F.C0;
+    for (int i = 0; i < poles.size(); i++) {
+      if (classes[i] == 0) {
+        // a pole on the path
+        return F.NIL;
+      }
+      if (classes[i] > 0) {
+        final IExpr residue = residue(ctx, parts[0], poles, i);
+        if (residue.isNIL()) {
+          return F.NIL;
+        }
+        sum = F.Plus(sum, residue);
+      }
+    }
+    return F.Times(F.C2, S.Pi, F.CI, sum);
   }
 
   /**
@@ -527,11 +645,21 @@ public final class ResidueIntegration {
     if (!ctx.assumptions.isPresent() || size > MAX_PARAMETERS) {
       return false;
     }
+    // a parameter with an assumption about Re(c) or Im(c) is a complex number
+    for (IExpr p : ctx.parameters) {
+      if (ctx.assumptions.has(e -> (e.isAST(S.Re, 2) || e.isAST(S.Im, 2)) && e.first().equals(p),
+          true) && !isStatedReal(ctx.assumptions, p)) {
+        ctx.complexParameters.add(p);
+      }
+    }
     // the samples in other orders of the values come after the others
     java.util.List<IAST> permutedSamples = new java.util.ArrayList<IAST>();
-    for (int signs = 0; signs < (1 << size); signs++) {
+    final int samplesPerSigns =
+        ctx.complexParameters.isEmpty() ? SAMPLES_PER_SIGNS : COMPLEX_SAMPLES_PER_SIGNS;
+    // one bit for the sign of every parameter and one for the imaginary part of a complex one
+    for (int signs = 0; signs < (1 << (size + ctx.complexParameters.size())); signs++) {
       int found = 0;
-      for (int attempt = 0; attempt < SAMPLE_ATTEMPTS && found < SAMPLES_PER_SIGNS; attempt++) {
+      for (int attempt = 0; attempt < SAMPLE_ATTEMPTS && found < samplesPerSigns; attempt++) {
         IAST rules = sampleRules(ctx, signs, attempt, null);
         if (ctx.samples.contains(rules) || !ctx.eval(F.subst(ctx.assumptions, rules)).isTrue()) {
           continue;
@@ -572,8 +700,15 @@ public final class ResidueIntegration {
       int position = order == null ? i : order[i];
       IExpr value =
           SAMPLE_VALUES[(attempt * (position + 1) + 3 * position) % SAMPLE_VALUES.length];
-      rules.append(
-          F.Rule(ctx.parameters.get(i), (signs & (1 << i)) == 0 ? value : value.negate()));
+      IExpr signed = (signs & (1 << i)) == 0 ? value : value.negate();
+      final int complex = ctx.complexParameters.indexOf(ctx.parameters.get(i));
+      if (complex >= 0) {
+        final IExpr im = ctx.eval(F.Times(IMAGINARY_SCALES[attempt % IMAGINARY_SCALES.length],
+            SAMPLE_VALUES[(attempt * (position + 2) + 3 * position + 1) % SAMPLE_VALUES.length]));
+        signed = ctx.eval(F.Plus(signed, F.Times(F.CI,
+            (signs & (1 << (size + complex))) == 0 ? im : im.negate())));
+      }
+      rules.append(F.Rule(ctx.parameters.get(i), signed));
     }
     return rules;
   }
@@ -656,7 +791,7 @@ public final class ResidueIntegration {
         simplified = full;
       }
     }
-    if (hasNonRealNumber(simplified)) {
+    if (hasNonRealNumber(simplified) && ctx.complexParameters.isEmpty()) {
       // the residues are complex numbers, their sum is real
       IExpr expanded = bounded(ctx, F.Simplify(F.ComplexExpand(simplified)));
       if (isRealAndImaginaryPartFree(expanded) && expanded.leafCount() <= simplified.leafCount()) {

@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.Writer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
@@ -334,7 +335,7 @@ public class Errors {
       "nsinv", "Expecting a non-negative real number or Automatic instead of `1`.", //
       "facim", "Factoring noninteger polynomials with respect to a modulus is not implemented.", //
       "mext", "Conflicting option setting. If Modulus is not 0, then Extension should be None.", //
-      "boxfmt", "`1` is not a box formatting type.", //
+      "boxfmt", "`1` in `2` is not a box formatting type. A box formatting type is any member of $BoxForms.", //
       "bprm",
       "The parameters of distribution `1` are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.", //
       "bdomv", "Warning: `1` is not a valid domain specification. Assuming it is a variable to eliminate.", //
@@ -419,6 +420,9 @@ public class Errors {
       "fracspec", "The fraction specification `1` should be a number between 0 and 1.", //
       "depthdiff", "Requested differences `1` exceeds the array depth, `2`, of the input.", //
       "deqn", "Equation or list of equations expected instead of `1` in the first argument `2`.", //
+      "degden",
+      "The function `1` has a pole of order `2` at `3` that is greater than the requested degree "
+          + "of the denominator.", //
       "degnum",
       "The function `1` has a zero of order `2` at `3` that is greater than the requested degree "
           + "of the numerator.", //
@@ -472,6 +476,9 @@ public class Errors {
       "fdimc",
       "When parameter values satisfy the condition `1`, the solution set contains a"
           + " full-dimensional component; use Reduce for complete solution information.", //
+      "fulldim",
+      "The solution set contains a full-dimensional component; use Reduce for complete solution"
+          + " information.", //
       "fdup", "Duplicate parameter `1` found in `2`.", //
       "fdguess", "Form of start specification `1` supports only one start value for a variable.",
       "fdss", "Search specification `1` should be a list with 1 to 3 elements.", //
@@ -583,6 +590,9 @@ public class Errors {
       "idim", "`1` and `2` must have the same length.", //
       "idir", "Direction vector `1` has zero magnitude.", //
       "idiv", "Integral of `1` does not converge on `2`.", //
+      "incs", "The set of solutions may not be complete: only the real solutions are proved.", //
+      "incr",
+      "The set of solutions may not be complete: a bounded part of the real line was searched.", //
       "ifun", "Inverse functions are being used. Values may be lost for multivalued inverses.", //
       "ilsmn",
       "Single or list of non-negative machine-sized integers expected at position `1` of `2`.", //
@@ -980,6 +990,7 @@ public class Errors {
       "nres", "Insufficient results generated to return the `1` term in `2`.", //
       "nresopt", "Value of option `1` -> `2` is not valid; the default value is used.", //
       "nslim", "Limit of summation `1` is not a number.", //
+      "nser", "A simple series expansion for `1` could not be found.", //
       "nsmet", "The system cannot be solved with the methods available to `1`.", //
       "mineq", "Cannot use inequalities with option setting `1`.", //
       "nspecnl",
@@ -991,7 +1002,7 @@ public class Errors {
       "nvld", "The expression `1` is not a valid interval.", //
       "nvm", "The first Norm argument should be a scalar, vector or matrix.", //
       "nwargs",
-      "Argument `2` in `1` is not of the form i, {i,j}, {i,Infinity}, or All, where i and j are non-negative machine-sized integers.", //
+      "Argument `2` in `1` is not of the form n, {m, n}, {n, Infinity} or All, where m and n are non-negative machine-sized integers.", //
       "obs", "`1` is obsolete. Switching to `2`.", //
       "oidiv",
       "The odd integrand `1` is being considered as zero over the specified region but may actually be divergent.", //
@@ -1767,6 +1778,15 @@ public class Errors {
       engine.setMessageShortcut(messageShortcut);
       return F.NIL;
     }
+    final List<Runnable> deferred =
+        deferredMessages(engine, symbol.toString() + "::" + messageShortcut, messageShortcut);
+    if (deferred != null) {
+      // a Check inside the evaluation hears it at once
+      noteMessage(symbol, messageShortcut, engine);
+      final EvalEngine owner = engine;
+      deferred.add(() -> printMessage(symbol, messageShortcut, listOfParameters, owner));
+      return F.NIL;
+    }
     IExpr temp = symbol.evalMessage(messageShortcut);
     String message = null;
     if (temp.isPresent()) {
@@ -1852,7 +1872,11 @@ public class Errors {
    * silenced, also by a <code>Quiet(expr, symbol::tag)</code>.
    */
   public static void logMessage(ISymbol symbol, String tag, String str, EvalEngine engine) {
-    if (!isSilenced(engine, symbol, tag)) {
+    final List<Runnable> deferred =
+        deferredMessages(engine, symbol.toString() + "::" + tag, tag);
+    if (deferred != null) {
+      deferred.add(() -> logMessage(symbol, tag, str, engine));
+    } else if (!isSilenced(engine, symbol, tag)) {
       engine.getErrorPrintStream().append(symbol.toString() + ": " + str + "\n");
     }
   }
@@ -1886,6 +1910,9 @@ public class Errors {
 
     /** Set by the thread which evaluates, also a worker thread of <code>TimeConstrained</code>. */
     private volatile boolean fired = false;
+
+    /** Gets the messages of {@link Errors#deferMessages}, otherwise <code>null</code>. */
+    private List<Runnable> deferred = null;
 
     private CheckScope(boolean silent, Set<String> messageNames, Set<String> quietNames,
         boolean internal) {
@@ -1968,6 +1995,50 @@ public class Errors {
     }
   }
 
+  /**
+   * Evaluate <code>supplier</code> and keep its messages back: the caller may first look for
+   * another way to the result, and then print them, or forget them.
+   *
+   * @param messages gets the messages; each one is printed, listed and seen by an enclosing
+   *        <code>Check</code> when it is run
+   * @return the value of <code>supplier</code>
+   */
+  public static <T> T deferMessages(List<Runnable> messages, Supplier<T> supplier) {
+    final CheckScope scope = new CheckScope(true, null, null, true);
+    // TimeConstrained evaluates on a thread of its own
+    scope.deferred = Collections.synchronizedList(messages);
+    CHECK_SCOPES.get().push(scope);
+    try {
+      return supplier.get();
+    } finally {
+      exitCheck(scope);
+    }
+  }
+
+  /**
+   * The list of {@link #deferMessages} which gets a message generated now, or <code>null</code> if
+   * the message is printed or suppressed.
+   *
+   * @param messageName <code>symbol::tag</code>
+   */
+  private static List<Runnable> deferredMessages(EvalEngine engine, String messageName,
+      String tag) {
+    if (engine.isQuietMode()) {
+      return null;
+    }
+    for (CheckScope scope : CHECK_SCOPES.get()) {
+      if (scope.quietNames != null) {
+        if (scope.suppresses(messageName, tag)) {
+          return null;
+        }
+      } else if (scope.deferred != null) {
+        return scope.deferred;
+      } else if (scope.silent) {
+        return null;
+      }
+    }
+    return null;
+  }
 
   public static void exitCheck(CheckScope scope) {
     ArrayDeque<CheckScope> scopes = CHECK_SCOPES.get();
@@ -2153,7 +2224,10 @@ public class Errors {
   }
 
   public static void logMessage(String symbol, String str, EvalEngine engine) {
-    if (isSilenced(engine)) {
+    final List<Runnable> deferred = deferredMessages(engine, symbol, "");
+    if (deferred != null) {
+      deferred.add(() -> logMessage(symbol, str, engine));
+    } else if (isSilenced(engine)) {
       // LOGGER.log(engine.getLogLevel(), "{}: {}", symbol, str);
     } else {
       engine.getErrorPrintStream().append(symbol + ": " + str + "\n");

@@ -4,13 +4,13 @@
 Key(key) 
 ```
 
-> represents a `key` used to access a value in an association. 
+> marks `key` as a key of an association, so that `Part` does not read it as a position. 
  
 ```
 association[[Key(key)]]
 ```
  
-> determine the value associated to `key` in `association`.
+> looks up the value which belongs to `key` in `association`.
 
 ### Examples
 
@@ -33,4 +33,4 @@ b
 
 ### Github
 
-* [Implementation of Key](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/AssociationFunctions.java#L648) 
+* [Implementation of Key](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/AssociationFunctions.java#L1011) 

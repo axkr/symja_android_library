@@ -27,7 +27,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import org.matheclipse.core.basic.Config;
@@ -107,6 +111,9 @@ public class FileFunctions {
         S.Needs.setEvaluator(new Needs());
         S.OpenAppend.setEvaluator(new OpenAppend());
         S.OpenRead.setEvaluator(new OpenRead());
+        S.DeclarePackage.setEvaluator(new DeclarePackage());
+        ContextPath.registerSystemAlias("Internal`DeclarePackageLoad",
+            DeclarePackage.DECLARE_PACKAGE_LOAD);
         S.DefineOutputStreamMethod.setEvaluator(new DefineOutputStreamMethod());
         S.OpenWrite.setEvaluator(new OpenWrite());
         S.OutputStream.setEvaluator(new OutputStream());
@@ -203,6 +210,108 @@ public class FileFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
+    }
+  }
+
+  /**
+   * <code>DeclarePackage("context`", {"name1", "name2", ...})</code> - call
+   * <code>Needs("context`")</code> as soon as one of the symbols with these names in the context is
+   * evaluated. The context is put on the <code>$ContextPath</code>.
+   *
+   * <p>
+   * Until then the value of each symbol is a call of <code>Internal`DeclarePackageLoad</code>,
+   * which removes all these values of the context, loads the package and gives the symbol back. If
+   * the package can't be loaded, the symbols which are still undefined get their values back, and
+   * the next input which uses one of them tries it again.
+   */
+  private static final class DeclarePackage extends AbstractFunctionEvaluator {
+
+    static final IBuiltInSymbol DECLARE_PACKAGE_LOAD =
+        F.contextFunction(new Context("Internal`"), "DeclarePackageLoad", ISymbol.HOLDALL,
+            new AbstractCoreFunctionEvaluator() {
+              @Override
+              public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+                if (!ast.isAST2() || !ast.arg1().isString() || !ast.arg2().isSymbol()) {
+                  return F.NIL;
+                }
+                // before the package is read, which defines its own symbols
+                final Map<ISymbol, IExpr> calls = removeCalls(ast.arg1(), engine);
+                boolean completed = false;
+                try {
+                  if (engine.evaluate(F.Needs(ast.arg1())) != S.Null) {
+                    // later, because the symbol is evaluated again now
+                    engine.afterInput(() -> restoreCalls(calls));
+                  }
+                  completed = true;
+                } finally {
+                  if (!completed) {
+                    restoreCalls(calls);
+                  }
+                }
+                return ast.arg2();
+              }
+            });
+
+    private static boolean isUndefined(ISymbol symbol) {
+      return symbol.assignedValue() == null && !symbol.hasProtectedAttribute()
+          && (symbol.getRulesData() == null || (symbol.getRulesData().downValues().isEmpty()
+              && symbol.getRulesData().upValues().isEmpty()));
+    }
+
+    private static void restoreCalls(Map<ISymbol, IExpr> calls) {
+      calls.forEach((symbol, call) -> {
+        if (isUndefined(symbol)) {
+          symbol.assignValue(call, true);
+        }
+      });
+    }
+
+    /** Remove the values which load the package and give the symbols with these values. */
+    private static Map<ISymbol, IExpr> removeCalls(IExpr contextName, EvalEngine engine) {
+      final Map<ISymbol, IExpr> calls = new LinkedHashMap<ISymbol, IExpr>();
+      for (Context context : new ArrayList<>(engine.getContextPath().getContextMap().values())) {
+        for (java.util.Map.Entry<String, ISymbol> entry : new ArrayList<>(context.entrySet())) {
+          final IExpr value = entry.getValue().assignedValue();
+          if (value != null && value.isAST(DECLARE_PACKAGE_LOAD, 3)
+              && value.first().equals(contextName)) {
+            calls.put(entry.getValue(), value);
+            entry.getValue().clearValue();
+          }
+        }
+      }
+      return calls;
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      final String contextName = Validate.checkContextName(ast, 1);
+      final IAST names = ast.arg2().makeList();
+      if (names.isEmpty() || !names.forAll(x -> x.isString() && x.toString().length() > 0)) {
+        // String or list of strings expected at position `1` in `2`.
+        return Errors.printMessage(S.DeclarePackage, "strse", F.list(F.C2, ast), engine);
+      }
+      final ContextPath path = engine.getContextPath();
+      final Context context = path.getContext(contextName);
+      path.remove(context);
+      path.add(0, context);
+      for (IExpr name : names) {
+        final ISymbol symbol =
+            ContextPath.getSymbol(name.toString(), context, engine.isRelaxedSyntax());
+        if (isUndefined(symbol)) {
+          symbol.assignValue(F.binaryAST2(DECLARE_PACKAGE_LOAD, ast.arg1(), symbol), true);
+        }
+      }
+      return ast.arg1();
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_2;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 
@@ -808,17 +917,25 @@ public class FileFunctions {
      * @return the last evaluated expression result
      */
     protected static IExpr loadPackage(final EvalEngine engine, final String is) {
+      final int openContexts = engine.openContexts();
+      final Set<String> loadedPackages = new HashSet<String>();
+      engine.getContextPath().getContexts().forEach(x -> loadedPackages.add(x.toString()));
+      boolean completed = false;
       try {
         final List<ASTNode> node = PackageUtil.parseReader(is, engine);
-        return PackageUtil.evaluatePackage(node, engine);
+        final IExpr result = PackageUtil.evaluatePackage(node, engine);
+        completed = true;
+        return result;
       } catch (final RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
         Errors.printMessage(S.Get, rex, engine);
+      } finally {
+        if (!completed) {
+          engine.abandonContexts(openContexts, loadedPackages::contains);
+        }
       }
       return S.Null;
     }
-
-
 
     /**
      * Look for a package in the directories of <code>$Path</code>.
@@ -3906,56 +4023,58 @@ public class FileFunctions {
     }
   }
 
+  /**
+   * <code>WriteString(stream, expr1, expr2, ...)</code> writes the characters of the expressions one
+   * after the other, without a line break at the end. An expression which isn't a string is written
+   * in output form.
+   */
   private static final class WriteString extends AbstractFunctionEvaluator {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       SocketEntry socket = SocketFunctions.entryOf(ast.arg1());
-      if (socket != null && ast.arg2().isString()) {
+      if (socket != null) {
         // writing to a socket is not a file operation, so it is not behind the file switch
-        return SocketFunctions.write(socket, ast.arg2().toString().getBytes(StandardCharsets.UTF_8),
-            S.WriteString, engine);
+        return SocketFunctions.write(socket,
+            text(ast, engine).getBytes(StandardCharsets.UTF_8), S.WriteString, engine);
       }
       OutputStreamExpr standard = standardStream(ast.arg1(), engine);
       if (standard != null) {
-        if (!ast.arg2().isString()) {
-          // String expected at position `1` in `2`.
-          return Errors.printPositionMessage(ast.topHead(), "string", ast, 2, engine);
-        }
-        return writeToStream(standard, ast.arg2().toString(), engine);
+        return writeToStream(standard, text(ast, engine), engine);
       }
       if (ast.arg1() instanceof OutputStreamExpr) {
         // a stream which is already open is written to as it stands - opening it was the step
         // that had to be allowed
-        if (!ast.arg2().isString()) {
-          // String expected at position `1` in `2`.
-          return Errors.printPositionMessage(ast.topHead(), "string", ast, 2, engine);
-        }
-        return writeToStream((OutputStreamExpr) ast.arg1(), ast.arg2().toString(), engine);
+        return writeToStream((OutputStreamExpr) ast.arg1(), text(ast, engine), engine);
       }
       if (Config.isFileSystemEnabled(engine)) {
         if (!(ast.arg1().isString())) {
           // String expected at position `1` in `2`.
           return Errors.printPositionMessage(ast.topHead(), "string", ast, 1, engine);
         }
-        if (!(ast.arg2().isString())) {
-          // String expected at position `1` in `2`.
-          return Errors.printPositionMessage(ast.topHead(), "string", ast, 2, engine);
-        }
         IStringX fileName = (IStringX) ast.arg1();
-        IStringX str = (IStringX) ast.arg2();
         File outFile = FileSandbox.resolveWrite(S.WriteString, fileName.toString(), engine);
         if (outFile == null) {
           return F.NIL;
         }
         try (FileWriter writer = new FileWriter(outFile)) {
-          writer.write(str.toString());
+          writer.write(text(ast, engine));
         } catch (IOException ex) {
           return Errors.printMessage(S.WriteString, ex);
         }
         return S.Null;
       }
       return F.NIL;
+    }
+
+    /** The characters of the expressions after the stream. */
+    private static String text(IAST ast, EvalEngine engine) {
+      final StringBuilder text = new StringBuilder();
+      for (int i = 2; i < ast.size(); i++) {
+        final IExpr x = ast.get(i);
+        text.append(x.isString() ? x : engine.evaluate(F.unaryAST1(S.ToString, x)));
+      }
+      return text.toString();
     }
 
     @Override
@@ -3965,7 +4084,7 @@ public class FileFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_2_INFINITY;
     }
 
   }

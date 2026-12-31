@@ -178,7 +178,9 @@ public final class PlotColorFunction {
     private Builder(Family family, IExpr colorFunction, IExpr colorFunctionScaling,
         ISymbol plotSymbol, EvalEngine engine) {
       this.family = family;
-      this.spec = colorFunction;
+      // a list with one color function is this function
+      this.spec = colorFunction != null && colorFunction.isList1() ? colorFunction.first()
+          : colorFunction;
       this.scaled = colorFunctionScaling == null || !colorFunctionScaling.isFalse();
       this.plotSymbol = plotSymbol;
       this.engine = engine;

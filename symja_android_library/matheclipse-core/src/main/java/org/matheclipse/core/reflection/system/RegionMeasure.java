@@ -305,7 +305,48 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
       // the plane polygon with the area of Area: a self-intersecting one by the even-odd rule
       return RegionPrimitives.polygonArea((IAST) reg.arg1(), engine);
     }
+    if (reg.argSize() == 1 && reg.arg1().isList() && reg.arg1().argSize() > 0
+        && (isSpaceFace(reg.arg1())
+            || ((IAST) reg.arg1()).forAll(RegionMeasure::isSpaceFace))) {
+      // one or several faces in space, such as the boundary of a cuboid
+      IAST faces = isSpaceFace(reg.arg1()) ? F.list(reg.arg1()) : (IAST) reg.arg1();
+      return faces.argSize() > 1 && RegionPrimitives.facesMayOverlap(faces, engine) ? F.NIL
+          : facesMeasure(faces, engine);
+    }
     return F.NIL;
+  }
+
+  /** The sum of the areas of faces in space, a face which crosses itself by the even-odd rule. */
+  private static @AllowNIL IExpr facesMeasure(IAST faces, EvalEngine engine) {
+    IASTAppendable sum = F.PlusAlloc(4);
+    IASTAppendable simpleFaces = F.ListAlloc(faces.argSize());
+    for (int i = 1; i < faces.size(); i++) {
+      engine.checkTimeLimit();
+      IAST face = (IAST) faces.get(i);
+      if (RegionPrimitives.isCrossingSpacePolygon(face, engine)) {
+        IExpr area = RegionPrimitives.crossingSpacePolygonArea(face, engine);
+        if (area.isNIL()) {
+          return F.NIL;
+        }
+        sum.append(area);
+      } else {
+        simpleFaces.append(face);
+      }
+    }
+    if (simpleFaces.argSize() > 0) {
+      IExpr area = engine.evaluate(F.unaryAST1(S.Area, F.unaryAST1(S.Polygon,
+          simpleFaces.argSize() == 1 ? simpleFaces.arg1() : simpleFaces)));
+      if (area.isAST(S.Area)) {
+        return F.NIL;
+      }
+      sum.append(area);
+    }
+    return engine.evaluate(sum);
+  }
+
+  /** At least three points in space. */
+  private static boolean isSpaceFace(IExpr points) {
+    return points.isList() && points.argSize() >= 3 && ((IAST) points).forAll(IExpr::isList3);
   }
 
   // CPD-OFF polyline length kept in each function's own form

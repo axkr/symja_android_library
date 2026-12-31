@@ -4,7 +4,7 @@
 IntegerQ(expr)
 ```
 
-> returns `True` if `expr` is an integer, and `False` otherwise.
+> tests if the expression evaluates to an integer.
 
 ### Examples
 
@@ -18,4 +18,4 @@ False
 
 ### Github
 
-* [Implementation of IntegerQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/expression/BuiltInSymbol.java#L685) 
+* [Implementation of IntegerQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/expression/BuiltInSymbol.java#L139) 

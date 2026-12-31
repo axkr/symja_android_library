@@ -54,8 +54,11 @@ public final class SolveOptions {
   static final IBuiltInSymbol[] NSOLVE_KEYS =
       new IBuiltInSymbol[] {S.GenerateConditions, S.MaxRoots, S.WorkingPrecision};
 
-  /** The option defaults of {@link S#NSolve} and {@link S#NSolveValues}. */
-  static final IExpr[] NSOLVE_DEFAULTS = new IExpr[] {S.False, DEFAULT_MAX_ROOTS, S.Automatic};
+  /**
+   * The option defaults of {@link S#NSolve} and {@link S#NSolveValues}. The automatic number of
+   * roots limits a list only if there are infinitely many of them.
+   */
+  static final IExpr[] NSOLVE_DEFAULTS = new IExpr[] {S.False, S.Automatic, S.Automatic};
 
   /** The option keys of {@link S#SolveAlways}. */
   static final IBuiltInSymbol[] SOLVE_ALWAYS_KEYS =

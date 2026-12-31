@@ -87,20 +87,17 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       IExpr plotStyle = Plot3DTools.plotStyle(options, functions.size());
       for (int i = 0; i < functions.size(); i++) {
         PlotWrapper each = PlotWrapper.of(functions.get(i));
-        GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colorBuilder != null);
-        // MeshShading paints the bands between the lines of mesh functions
-        boolean shaded =
-            Plot3DTools.meshShades(options[Plot3DTools.X_MESH_FUNCTIONS], meshOption);
-        Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(i, plotStyle,
-            shaded ? options[Plot3DTools.X_MESH_SHADING] : S.None), meshOption);
+        // the shades of MeshShading take the place of the colour function
+        boolean shaded = MeshPatches.paints(options);
+        GraphicsComplexBuilder builder =
+            new GraphicsComplexBuilder(true, colorBuilder != null && !shaded);
+        Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(i, plotStyle, shaded), meshOption);
         if (each.hasStyle()) {
           builder.setStyle(each.style);
         }
         double[][][] grid =
             createSurfaceGeometry(each.datum, uRange, vRange, samples[0], samples[1], engine,
-                builder, colorBuilder, meshOption, options[Plot3DTools.X_MESH_STYLE],
-                options[Plot3DTools.X_EVALUATION_MONITOR], region,
-                options[Plot3DTools.X_MESH_FUNCTIONS], options[Plot3DTools.X_MESH_SHADING]);
+                builder, colorBuilder, region, options);
         if (grid != null) {
           // the rim of the surface, and the rim of every hole a RegionFunction cut in it
           IExpr complex = Plot3DTools.withBoundary(builder, grid,
@@ -259,13 +256,17 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
    *
    * <p>
    * With explicit {@code MeshFunctions} the mesh follows levels of those functions rather than the
-   * two parameters, drawn inside the surface's {@code GraphicsComplex}; {@code MeshShading} then
-   * colours the bands between its lines.
+   * two parameters, drawn inside the surface's {@code GraphicsComplex}. {@code MeshShading} paints
+   * the patches between the mesh lines, see {@link MeshPatches}.
    */
   private double[][][] createSurfaceGeometry(IExpr func, IAST uRange, IAST vRange, int uCount,
       int vCount, EvalEngine engine, GraphicsComplexBuilder builder,
-      PlotColorFunction.Builder colorBuilder, IExpr meshOption, IExpr meshStyle, IExpr monitor,
-      RegionFunctionFilter region, IExpr meshFunctions, IExpr meshShading) {
+      PlotColorFunction.Builder colorBuilder, RegionFunctionFilter region, IExpr[] options) {
+    IExpr meshOption = options[Plot3DTools.X_MESH];
+    IExpr meshStyle = options[Plot3DTools.X_MESH_STYLE];
+    IExpr meshFunctions = options[Plot3DTools.X_MESH_FUNCTIONS];
+    IExpr monitor = options[Plot3DTools.X_EVALUATION_MONITOR];
+    boolean shaded = MeshPatches.paints(options);
     ISymbol uVar = (ISymbol) uRange.arg1();
     ISymbol vVar = (ISymbol) vRange.arg1();
     double[] uBounds = increasing(uRange.arg2().evalfNaN(), uRange.arg3().evalfNaN());
@@ -311,7 +312,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
     PlotColorFunction colorMap = colorBuilder
         .ranges(box[0], box[1], box[2], box[3], box[4], box[5], uMin, uMax, vMin, vMax).build();
     IExpr[][] colors = null;
-    if (colorMap != null) {
+    if (colorMap != null && !shaded) {
       colors = new IExpr[uCount][vCount];
       for (int i = 0; i < uCount; i++) {
         for (int j = 0; j < vCount; j++) {
@@ -325,7 +326,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
-    boolean byFunctions = meshFunctions != S.Automatic && !meshFunctions.isNone()
+    boolean byFunctions = !shaded && meshFunctions != S.Automatic && !meshFunctions.isNone()
         && !meshOption.isNone();
     List<double[][]> values = new ArrayList<>();
     List<double[]> levels = new ArrayList<>();
@@ -337,10 +338,6 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
         double[][] v = Plot3DTools.meshFunctionValues(grid, list.get(k), start, step, engine);
         values.add(v);
         levels.add(Plot3DTools.meshLevels(meshOption, k - 1, v));
-      }
-      IExpr[][] shades = Plot3DTools.meshShading(grid, values, levels, meshShading);
-      if (shades != null) {
-        colors = shades;
       }
       // the parameter grid is not drawn as well: the mesh functions replace it
       meshOption = S.None;
@@ -365,6 +362,14 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
             return region.accepts(point[0], point[1], point[2], u, v);
           }
         }, uMin, uStep, vMin, vStep);
+    if (shaded) {
+      MeshPatches patches = MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
+          new double[] {uMin, vMin}, new double[] {uStep, vStep}, null, options, engine);
+      Plot3DTools.addSurface(builder, grid, wrapU, wrapV, colors, true, S.None, null, unmasked,
+          inside, edge, patches);
+      patches.draw(meshStyle);
+      return grid;
+    }
     Plot3DTools.addSurface(builder, grid, wrapU, wrapV, colors, true, meshOption, meshStyle,
         unmasked, inside, edge);
     if (byFunctions) {

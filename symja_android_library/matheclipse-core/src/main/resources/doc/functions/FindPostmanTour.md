@@ -59,4 +59,4 @@ The edges of a graph with two components cannot be walked in one tour:
 
 ### Github
 
-* [Implementation of FindPostmanTour](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindPostmanTour.java)
+* [Implementation of FindPostmanTour](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/reflection/FindPostmanTour.java#L40)

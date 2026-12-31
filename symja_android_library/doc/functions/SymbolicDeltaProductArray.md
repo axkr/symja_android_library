@@ -56,4 +56,4 @@ SymbolicDeltaProductArray({n,m,n},{{1,3}})/m
 
 ### Github
 
-* [Implementation of SymbolicDeltaProductArray](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L2318)
+* [Implementation of SymbolicDeltaProductArray](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L2913)

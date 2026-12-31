@@ -57,7 +57,7 @@ The shear is undone by its inverse:
 ```
 
 ### Related terms
-[AffineTransform](AffineTransform.md), [ReflectionTransform](ReflectionTransform.md), 
+`AffineTransform`, `ReflectionTransform`, 
 [RotationTransform](RotationTransform.md), [ScalingTransform](ScalingTransform.md), 
 [TransformationFunction](TransformationFunction.md), [TranslationTransform](TranslationTransform.md)
 
@@ -67,4 +67,4 @@ The shear is undone by its inverse:
 
 ### Github
 
-* [Implementation of ShearingTransform](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L1930) 
+* [Implementation of ShearingTransform](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/TensorFunctions.java#L3004) 

@@ -1,77 +1,123 @@
 package org.matheclipse.model;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.DoubleUnaryOperator;
+import java.util.stream.IntStream;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
-import org.matheclipse.model.SystemModel.Declaration;
 import org.matheclipse.model.SystemModelFactory.Smoothness;
 
 /**
  * The signals of a table component, as an expression <code>Piecewise(...)</code> of the time or of
- * the input of the component. They keep the first value before the table and the last value after
- * it.
+ * the input of the component.
  */
 final class TableSignal {
 
+  /** The table which interpolates each of its inputs with a column of its own. */
+  static final String VECTOR_TABLE = "Modelica.Blocks.Tables.CombiTable1Dv";
+
+  /** The kinds of interpolation in the order of <code>Modelica.Blocks.Types.Smoothness</code>. */
+  private static final Smoothness[] KINDS =
+      {Smoothness.LinearSegments, Smoothness.ContinuousDerivative, Smoothness.ConstantSegments};
+
+  private static final int LAST_TWO_POINTS = 2;
+  private static final int PERIODIC = 3;
+
+  private static final Set<String> IGNORED =
+      Set.of("tableOnFile", "tableName", "fileName", "verboseRead", "verboseExtrapolation",
+          "timeEvents", "delimiter", "nHeaderLines");
+
   private final boolean hasInput;
   private final Smoothness smoothness;
+  /** The value outside of the table, see <code>Modelica.Blocks.Types.Extrapolation</code>. */
+  private final int extrapolation;
   /** The time or argument of each row. */
   private final double[] points;
   /** The values of each signal. */
   private final double[][] values;
+  private final double[] offsets;
+  /** The time at which the signals start. */
+  private final IExpr start;
+  private final IExpr shift;
+  private final IExpr scale;
 
   static boolean isTable(String type) {
     return type.equals(SystemModelFactory.TIME_TABLE)
-        || type.equals(SystemModelFactory.ARGUMENT_TABLE);
+        || type.equals(SystemModelFactory.ARGUMENT_TABLE) || type.equals(VECTOR_TABLE);
   }
 
-  TableSignal(Declaration component, EvalEngine engine) {
-    hasInput = component.type().equals(SystemModelFactory.ARGUMENT_TABLE);
-    String table = null;
-    String extrapolation = "";
-    Smoothness kind = Smoothness.LinearSegments;
-    for (Map.Entry<String, String> modifier : component.modifiers().entrySet()) {
-      String value = modifier.getValue();
-      String choice = value.substring(value.lastIndexOf('.') + 1);
-      switch (modifier.getKey()) {
-        case "table" -> table = value;
-        case "extrapolation" -> extrapolation = choice;
-        case "smoothness" -> {
-          if (Smoothness.names().contains(choice)) {
-            kind = Smoothness.valueOf(choice);
-          } else {
-            throw unsupported(component, value);
-          }
-        }
-        default -> throw unsupported(component, modifier.getKey());
-      }
+  /**
+   * @param name the name of the component, for messages
+   * @param settings the values of the modifiers of the component
+   */
+  TableSignal(String name, String type, Map<String, IExpr> settings, EvalEngine engine) {
+    hasInput = !type.equals(SystemModelFactory.TIME_TABLE);
+    Map<String, IExpr> rest = new HashMap<>(settings);
+    IExpr onFile = rest.get("tableOnFile");
+    if (onFile != null && onFile.isTrue()) {
+      throw unsupported(name, "a table in a file");
     }
-    if (table == null || !extrapolation.equals("HoldLastPoint")) {
-      throw unsupported(component, "a table which doesn't hold its last point");
+    rest.keySet().removeAll(IGNORED);
+    IExpr matrix = rest.remove("table");
+    int kind = number(rest.remove("smoothness"), 1);
+    if (kind < 1 || kind > KINDS.length) {
+      throw unsupported(name, "this smoothness");
     }
-    smoothness = kind;
-    IExpr matrix = engine.evaluate(ModelicaParser.parseExpression(table, F.NIL, (name, order) -> {
-      throw unsupported(component, name);
-    }));
-    double[][] rows = matrix.isMatrix(false) == null ? null : matrix.toDoubleMatrix();
-    if (rows == null || rows[0].length < 2) {
-      throw unsupported(component, table);
+    smoothness = KINDS[kind - 1];
+    extrapolation = number(rest.remove("extrapolation"), LAST_TWO_POINTS);
+    if (extrapolation < 1 || extrapolation > PERIODIC) {
+      // NoExtrapolation is an error as soon as the argument leaves the table
+      throw unsupported(name, "this extrapolation");
     }
+    IExpr startTime = rest.remove("startTime");
+    start = startTime;
+    IExpr shiftTime = rest.remove("shiftTime");
+    shift = shiftTime != null ? shiftTime : startTime != null ? startTime : F.C0;
+    IExpr timeScale = rest.remove("timeScale");
+    scale = timeScale != null ? timeScale : F.C1;
+    IExpr columns = rest.remove("columns");
+    IExpr offset = rest.remove("offset");
+    if (!rest.isEmpty()) {
+      throw unsupported(name, rest.keySet().iterator().next());
+    }
+    double[][] rows =
+        matrix == null || matrix.isMatrix(false) == null ? null : matrix.toDoubleMatrix();
+    if (rows == null || rows.length == 0 || rows[0].length < 2) {
+      throw unsupported(name, matrix == null ? "no table" : matrix.toString());
+    }
+    int[] used = columns == null ? IntStream.rangeClosed(2, rows[0].length).toArray()
+        : columns.toIntVector();
     points = new double[rows.length];
-    values = new double[rows[0].length - 1][rows.length];
+    values = new double[used == null ? 0 : used.length][rows.length];
     for (int i = 0; i < rows.length; i++) {
       points[i] = rows[i][0];
       if (i > 0 && (points[i] < points[i - 1] || hasInput && points[i] == points[i - 1])) {
-        throw unsupported(component, "a table whose first column doesn't increase");
+        throw unsupported(name, "a table whose first column doesn't increase");
       }
       for (int j = 0; j < values.length; j++) {
-        values[j][i] = rows[i][j + 1];
+        if (used[j] < 1 || used[j] > rows[i].length) {
+          throw unsupported(name, "column " + used[j]);
+        }
+        values[j][i] = rows[i][used[j] - 1];
       }
     }
+    double[] shifts = offset == null ? new double[1] : offset.toDoubleVector();
+    if (shifts == null || shifts.length != 1 && shifts.length != values.length) {
+      throw unsupported(name, "offset");
+    }
+    offsets = shifts.length == values.length ? shifts : new double[values.length];
+    if (shifts.length == 1) {
+      Arrays.fill(offsets, shifts[0]);
+    }
+  }
+
+  private static int number(IExpr value, int otherwise) {
+    return value == null ? otherwise : value.toIntDefault();
   }
 
   /**
@@ -82,6 +128,11 @@ final class TableSignal {
   TableSignal(Smoothness smoothness, double[][] rows) {
     this.hasInput = false;
     this.smoothness = smoothness;
+    this.extrapolation = 1;
+    this.offsets = new double[rows[0].length - 1];
+    this.start = null;
+    this.shift = F.C0;
+    this.scale = F.C1;
     this.points = new double[rows.length];
     this.values = new double[rows[0].length - 1][rows.length];
     for (int i = 0; i < rows.length; i++) {
@@ -92,9 +143,8 @@ final class TableSignal {
     }
   }
 
-  private static RuntimeException unsupported(Declaration component, String what) {
-    return FlatModel
-        .unsupported("the table " + component.name() + " can't be simulated with " + what);
+  private static RuntimeException unsupported(String name, String what) {
+    return FlatModel.unsupported("the table " + name + " can't be simulated with " + what);
   }
 
   /** Whether the argument is an input and not the time. */
@@ -106,8 +156,29 @@ final class TableSignal {
     return values.length;
   }
 
-  /** The value of a signal at <code>x</code>. */
-  IExpr signal(int index, IExpr x) {
+  /** The first or last point of the table. */
+  double bound(boolean isLast) {
+    return points[isLast ? points.length - 1 : 0];
+  }
+
+  /** The value of a signal at a time or for an input. */
+  IExpr signal(int index, IExpr argument) {
+    IExpr x = shift.isZero() ? argument : F.Subtract(argument, shift);
+    x = scale.isOne() ? x : F.Divide(x, scale);
+    if (extrapolation == PERIODIC && points.length > 1) {
+      double period = points[points.length - 1] - points[0];
+      IExpr first = F.num(points[0]);
+      x = points[0] == 0 ? F.Mod(x, F.num(period))
+          : F.Plus(first, F.Mod(F.Subtract(x, first), F.num(period)));
+    }
+    IExpr value = interpolated(index, x);
+    if (start != null && !hasInput) {
+      value = F.Piecewise(F.List(F.List(F.C0, F.Less(argument, start))), value);
+    }
+    return offsets[index] == 0 ? value : F.Plus(F.num(offsets[index]), value);
+  }
+
+  private IExpr interpolated(int index, IExpr x) {
     double[] v = values[index];
     int last = points.length - 1;
     if (last == 0) {
@@ -115,7 +186,10 @@ final class TableSignal {
     }
     double[] slopes = smoothness == Smoothness.ContinuousDerivative ? slopes(v) : null;
     IASTAppendable pieces = F.ListAlloc(last + 1);
-    pieces.append(F.List(F.num(v[0]), F.Less(x, F.num(points[0]))));
+    boolean isLinear =
+        extrapolation == LAST_TWO_POINTS && smoothness != Smoothness.ConstantSegments;
+    pieces.append(F.List(isLinear ? line(v, slopes, 0, 1, x) : F.num(v[0]),
+        F.Less(x, F.num(points[0]))));
     for (int i = 0; i < last; i++) {
       double h = points[i + 1] - points[i];
       if (h > 0) {
@@ -124,7 +198,16 @@ final class TableSignal {
             F.Less(x, F.num(points[i + 1]))));
       }
     }
-    return F.Piecewise(pieces, F.num(v[last]));
+    return F.Piecewise(pieces, isLinear ? line(v, slopes, last, last - 1, x) : F.num(v[last]));
+  }
+
+  /** The line which continues the table at its first or last point. */
+  private IExpr line(double[] v, double[] slopes, int point, int next, IExpr x) {
+    double slope = slopes != null ? slopes[point]
+        : (v[next] - v[point]) / (points[next] - points[point]);
+    // a table may end with a jump
+    return slope == 0 || !Double.isFinite(slope) ? F.num(v[point])
+        : F.Plus(F.num(v[point]), F.Times(F.num(slope), F.Plus(x, F.num(-points[point]))));
   }
 
   /** A signal as a function of numbers. */

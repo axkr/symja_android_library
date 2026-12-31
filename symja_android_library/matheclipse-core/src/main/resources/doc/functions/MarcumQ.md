@@ -12,7 +12,7 @@ MarcumQ(m, a, b0, b1)
 
 > gives the difference `MarcumQ(m, a, b0) - MarcumQ(m, a, b1)`.
 
-`MarcumQ(m, a, b)` is the probability that a noncentral chi-square variable with `2*m` degrees of freedom and the noncentrality `a^2` is above `b^2`. It is even in `a`. For a real order `m > 0` and real `b >= 0` it is evaluated to arbitrary precision as the sum of `GammaRegularized(m+k, b^2/2)`, weighted with the Poisson probabilities `E^(-a^2/2)*(a^2/2)^k/k!`. All the terms are positive, so the value keeps its digits also where it is close to `0` or `1`. `MarcumQ(m, a, b0, b1)` is calculated with as many extra digits as cancel in the difference.
+`MarcumQ(m, a, b)` is the probability that a noncentral chi-square variable with `2*m` degrees of freedom and the noncentrality `a^2` is above `b^2`. It is even in `a`. For a real order `m > 0` and real `b >= 0` it is evaluated to arbitrary precision as the sum of `GammaRegularized(m+k, b^2/2)`, weighted with the Poisson probabilities `E^(-a^2/2)*(a^2/2)^k/k!`. All the terms are positive, so the value keeps its digits also where it is close to `0` or `1`. `MarcumQ(m, a, b0, b1)` is calculated with as many extra digits as cancel in the difference. An integer order `m <= 0` is evaluated by the reflection `MarcumQ(m, a, b) = 1 - MarcumQ(1-m, b, a)`.
 
 See
 * [Wikipedia - Marcum Q-function](https://en.wikipedia.org/wiki/Marcum_Q-function)
@@ -68,3 +68,7 @@ Piecewise({{MarcumQ(1,1/2,0,x/2),x>0}},0)
 ### Implementation status
 
 * &#x2611; - partially implemented
+
+### Github
+
+* [Implementation of MarcumQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SpecialFunctions.java#L1178)

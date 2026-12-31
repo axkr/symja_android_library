@@ -139,9 +139,10 @@ public class BranchSwitchCalculusTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testMinimizeTrigonometricLocalOnly() {
-    // the stationary points from the principal values only miss the global minimum
+    // the stationary points from the principal values only miss the global minimum -1.76017...,
+    // which the rational function of Tan(x/2) has
     check("Minimize(Sin(x)+Sin(2*x),x)", //
-        "Minimize(Sin(x)+Sin(2*x),x)");
+        "{Root(27-207*#1^2+64*#1^4&,1,0),{x->-2*ArcTan(Sqrt(6-Sqrt(33)))}}");
   }
 
   @Test

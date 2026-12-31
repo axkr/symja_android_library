@@ -158,8 +158,8 @@ public class Graphics3DOptionMatrixTest {
       // normals always come from the sampled surface, which is what makes it look smooth; a
       // NormalsFunction would have to replace them per vertex and the builder has no way in
       "Plot3D:NormalsFunction", //
-      // MeshShading colours the patches between mesh lines individually. The surface is one
-      // GraphicsComplex with one style, so this needs the surface split per band first.
+      // the default mesh runs in two directions, so its patches take a matrix of shades; a plain
+      // list of colours paints the bands of explicit mesh functions
       "Plot3D:MeshShading", //
       // Filling would drop a skirt from the surface to a level. ListPointPlot3D fills, because
       // its points are separate; a surface would need a second closed shell built under it.

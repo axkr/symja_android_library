@@ -27,11 +27,19 @@ See
 {False,False,False,True,False,True,False,True,True,True,False,True,False,True,True,True,False,True,False,True}
 ```
 
+The composite numbers: [OEIS - A002808](https://oeis.org/A002808)
 
+```
+>> Select(Range(36), CompositeQ)
+{4,6,8,9,10,12,14,15,16,18,20,21,22,24,25,26,27,28,30,32,33,34,35,36}
+```
 
+The odd composite numbers: [OEIS - A071904](https://oeis.org/A071904)
 
-
-
+```
+>> Select(Range(1, 99, 2), CompositeQ)
+{9,15,21,25,27,33,35,39,45,49,51,55,57,63,65,69,75,77,81,85,87,91,93,95,99}
+```
 
 ### Implementation status
 
@@ -39,4 +47,4 @@ See
 
 ### Github
 
-* [Implementation of CompositeQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PredicateQ.java#L325) 
+* [Implementation of CompositeQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PredicateQ.java#L502) 

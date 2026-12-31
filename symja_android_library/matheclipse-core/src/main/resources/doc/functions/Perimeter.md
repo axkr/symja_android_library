@@ -14,7 +14,7 @@ Perimeter({x1, x2}, {s, smin, smax}, {t, tmin, tmax})
 > the image of the four edges of the parameter rectangle.
 
 The perimeter is the arc length of the boundary of a two dimensional region. The perimeter of a
-region whose [RegionDimension](RegionDimension.md) is not two is `Undefined`.
+region whose `RegionDimension` is not two is `Undefined`.
 
 A smooth closed surface such as a `Sphere` or a `Torus` bounds nothing, and its perimeter is
 `Infinity`. A flat `Triangle` or `Polygon` in space is a polytope whose boundary is its edge cycle,
@@ -114,7 +114,7 @@ The perimeter of a parametrized region:
 
 ### Related terms
 [Area](Area.md), [ArcLength](ArcLength.md), [RegionBoundary](RegionBoundary.md),
-[RegionMeasure](RegionMeasure.md)
+`RegionMeasure`
 
 ### Implementation status
 
@@ -122,4 +122,4 @@ The perimeter of a parametrized region:
 
 ### Github
 
-* [Implementation of Perimeter](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Perimeter.java)
+* [Implementation of Perimeter](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Perimeter.java#L25)

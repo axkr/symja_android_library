@@ -130,4 +130,26 @@ public class MarkdownRenderTest {
     assertFalse(html.contains("href=\"javascript:"), html);
     assertContains(html, "href=\"https://example.org\">https://example.org</a>");
   }
+
+  @Test
+  public void linkToASectionOfTheDocumentationPage() {
+    String html = AJAXDocServlet.generateHTMLString("- [Date and time](#date-and-time)\n"
+        + "- [again](#date-and-time-1)\n\n## Date and time\n\n## `Date` (and) *time*\n");
+    // not href="#date-and-time": the hash of the notebook's URL holds a link to a worksheet
+    assertContains(html,
+        "<a href=\"javascript:showDocSection('section-date-and-time')\">Date and time</a>");
+    assertContains(html, "<h2 id=\"section-date-and-time\">Date and time</h2>");
+    assertContains(html, "<a href=\"javascript:showDocSection('section-date-and-time-1')\">");
+    assertContains(html, "<h2 id=\"section-date-and-time-1\">");
+  }
+
+  @Test
+  public void linkToAnotherDocumentationPage() {
+    String html = AJAXDocServlet.generateHTMLString("[Sin](Sin.md), [Cos](functions/Cos.md), "
+        + "[*all* functions](98-function-by-category.md#logic)\n");
+    assertContains(html, "<a href=\"javascript:loadDoc('/functions/Sin')\">Sin</a>");
+    assertContains(html, "<a href=\"javascript:loadDoc('/functions/Cos')\">Cos</a>");
+    assertContains(html, "<a href=\"javascript:loadDoc('/98-function-by-category', "
+        + "'section-logic')\"><em>all</em> functions</a>");
+  }
 }

@@ -4,7 +4,7 @@
 FactorTerms(poly)
 ```
 
-> pulls out any overall numerical factor in `poly`.
+> pulls out the greatest common numerical factor from the terms of `poly`.
 
 ### Examples
 
@@ -24,4 +24,4 @@ FactorTerms(poly)
 
 ### Github
 
-* [Implementation of FactorTerms](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Algebra.java#L1761) 
+* [Implementation of FactorTerms](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Algebra.java#L4121) 

@@ -29,6 +29,12 @@ HankelMatrix(vector1, vector2)
  {d,y,z}}
 ```
 
+The absolute values of the determinants for the first column `1, 2, ..., n` are `n^n`: [OEIS - A000312](https://oeis.org/A000312)
+
+```
+>> Table(Abs(Det(HankelMatrix(n))), {n, 1, 8})
+{1,4,27,256,3125,46656,823543,16777216}
+```
 
 ### Implementation status
 
@@ -36,4 +42,4 @@ HankelMatrix(vector1, vector2)
 
 ### Github
 
-* [Implementation of HankelMatrix](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L2800) 
+* [Implementation of HankelMatrix](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/LinearAlgebra.java#L5401) 

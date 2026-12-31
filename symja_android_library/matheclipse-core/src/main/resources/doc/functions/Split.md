@@ -42,10 +42,12 @@ Split based on first element
 {}
 ```
 
+Every number of the "look and say" sequence describes the digits of the number before it: [OEIS - A005150](https://oeis.org/A005150)
 
-
-
-
+```
+>> Map(FromDigits, NestList(Flatten(Map({Length(#), First(#)} &, Split(#))) &, {1}, 7))
+{1,11,21,1211,111221,312211,13112221,1113213211}
+```
 
 ### Implementation status
 
@@ -53,4 +55,4 @@ Split based on first element
 
 ### Github
 
-* [Implementation of Split](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ListFunctions.java#L6869) 
+* [Implementation of Split](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ListFunctions.java#L9613) 

@@ -29,7 +29,7 @@ Product(expr, {{e1, e2, ...}})
 Product(expr, {i, imin, imax}, {j, jmin, jmax}, ...)
 ```
 
-> evaluates `expr` as a multiple sum, with `{i, ...}, {j, ...}, ...` being in outermost-to-innermost order.
+> evaluates `expr` as a multiple product, with `{i, ...}, {j, ...}, ...` being in outermost-to-innermost order.
 		
 See
 * [Wikipedia - Multiplication - Capital_pi_notation](https://en.wikipedia.org/wiki/Multiplication#Capital_pi_notation)
@@ -69,10 +69,81 @@ Evaluate the `n`th primorial:
 7420738134810
 ```
 
+A rational factor is split over the roots of its numerator and denominator into `Gamma` or `Pochhammer`
+factors; roots with parameters and a symbolic lower bound give `Pochhammer`:
 
+```
+>> Product(1+1/(i+1)^2, {i, 1, n})
+(Gamma(2-I+n)*Gamma(2+I+n)*Sinh(Pi))/(2*Pi*Gamma(2+n)^2)
 
+>> Product(k^2+a, {k, 1, n})
+Pochhammer(1-I*Sqrt(a),n)*Pochhammer(1+I*Sqrt(a),n)
+```
 
+Factors of the numerator and the denominator which differ by a shift of the index cancel:
 
+```
+>> Product(((k+2)^2+1)/(k^2+1), {k, 1, n})
+1/10*(2+2*n+n^2)*(5+4*n+n^2)
+
+>> Product((k+1)/(k+4), {k, m, n})
+((1+m)*(2+m)*(3+m))/((2+n)*(3+n)*(4+n))
+```
+
+Products of `Gamma`, factorials, `Binomial` and `k^k` give `BarnesG` and `Hyperfactorial`; products of
+`1-a*q^k` give `QPochhammer`:
+
+```
+>> Product(k!, {k, 1, n})
+BarnesG(2+n)
+
+>> Product(k^k, {k, 3, n})
+Hyperfactorial(n)/4
+
+>> Product(1-a*q^k, {k, 0, n})
+QPochhammer(a,q,1+n)
+
+>> Product(Cos(x/2^k), {k, 1, Infinity})
+Sin(x)/x
+```
+
+An infinite product of a rational function converges to a nonzero value if the degrees, the leading
+coefficients and the sums of the roots of the numerator and the denominator agree. Otherwise it is `0`, or
+it grows beyond every bound: then the message `Product::div` is printed and the product stays unevaluated:
+
+```
+>> Product(1-4*x^2/(2*k-1)^2, {k, 1, Infinity})
+Cos(Pi*x)
+
+>> Product((k+1)/(k+3), {k, 1, Infinity})
+0
+
+>> Product((k+3)/(k+1), {k, 1, Infinity})
+Product((3+k)/(1+k),{k,1,Infinity})
+```
+
+The products of `2^k + 1` for `k` from `1` to `n`; the first one is the empty product: [OEIS - A028362](https://oeis.org/A028362)
+
+```
+>> Table(Product(2^k + 1, {k, 1, n}), {n, 0, 8})
+{1,3,15,135,2295,75735,4922775,635037975,163204759575}
+```
+
+### Options
+
+* `Assumptions`: the assumptions for the evaluation, `$Assumptions` by default.
+* `GenerateConditions->True` returns a `ConditionalExpression` with the conditions of the closed form.
+* `Method` names the algorithm.
+* `Regularization` names the regularization of a divergent product, such as `"Abel"`.
+* `VerifyConvergence->False` skips the convergence test.
+
+A value stored with `SetOptions(Product, ...)` holds for the calls you write; an option in the call takes
+precedence. The products other functions compute internally keep the default options.
+
+```
+>> Product(4, {k, 1, n}, GenerateConditions->True)
+ConditionalExpression(4^n,n∈Integers&&n>=1)
+```
 
 ### Implementation status
 
@@ -80,6 +151,6 @@ Evaluate the `n`th primorial:
 
 ### Github
 
-* [Implementation of Product](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Product.java#L103) 
+* [Implementation of Product](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/Product.java#L34)
 
-* [Rule definitions of Product](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rule_sets/ProductRules.m) 
+* [Rule definitions of Product](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rule_sets/ProductRules.m)

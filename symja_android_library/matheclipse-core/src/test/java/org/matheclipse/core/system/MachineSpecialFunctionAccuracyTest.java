@@ -1,6 +1,8 @@
 package org.matheclipse.core.system;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.expression.DMath;
 
 /**
  * Machine values of special functions which are rounded correctly. <code>SetPrecision(x, 20)</code>
@@ -130,5 +132,20 @@ public class MachineSpecialFunctionAccuracyTest extends ExprEvaluatorTestCase {
   public void testArbitraryPrecisionOfDecayingFunctions() {
     check("Max(Table(Abs(N(f(23/3),30)/N(f(23/3),50)-1), {f,{Erfc,AiryAi,Sech}})) < 10^(-29)", //
         "True");
+  }
+
+  @Test
+  public void testAiryOfModerateArgument() {
+    // relative to the amplitude for negative arguments
+    check("Max(Table(Abs(f(N(k/8))-N(f(k/8),30))/If(k<0,1/2,Abs(N(f(k/8),30))), "
+        + "{f,{AiryAi,AiryAiPrime,AiryBi,AiryBiPrime}},"
+        + "{k,{-95,-50,-9,-1,1,3,17,60,95}}))<10^(-14)", //
+        "True");
+    // an arbitrary precision series takes 45 ms for each value
+    final long start = System.nanoTime();
+    for (int i = 0; i < 400; i++) {
+      DMath.airyAi(-10.0 + i / 20.0);
+    }
+    assertTrue(System.nanoTime() - start < 5_000_000_000L);
   }
 }

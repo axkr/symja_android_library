@@ -128,6 +128,12 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
    */
   private static final int MAX_ROOT_ELIMINATION_DEGREE = 16;
 
+  /**
+   * The largest product of the degrees of two <code>Root</code> objects which are eliminated by
+   * resultants, from a polynomial in both of them.
+   */
+  private static final int MAX_RESULTANT_DEGREE = 36;
+
   /** The time limit of the elimination of several <code>Root</code> objects. */
   private static final long ROOT_ELIMINATION_MILLIS = 10000L;
 
@@ -178,7 +184,7 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
             }
           }
           degreeProduct[0] *= Math.max(1, coefficients.length - 1);
-          if (degreeProduct[0] > MAX_ROOT_ELIMINATION_DEGREE) {
+          if (degreeProduct[0] > MAX_RESULTANT_DEGREE) {
             valid[0] = false;
             return F.NIL;
           }
@@ -194,6 +200,17 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
         return F.NIL;
       }
       final IExpr substituted = withVariables;
+      if (rootVariables.argSize() == 2 && isRationalPolynomial(substituted, rootVariables)) {
+        IExpr poly = TimeLimits.callOrNil(engine,
+            () -> eliminateByResultants(s, substituted, rootEquations, rootVariables, x, engine),
+            ROOT_ELIMINATION_MILLIS);
+        if (poly.isPresent()) {
+          return poly;
+        }
+      }
+      if (degreeProduct[0] > MAX_ROOT_ELIMINATION_DEGREE) {
+        return F.NIL;
+      }
       IExpr poly = TimeLimits.callOrNil(engine,
           () -> eliminate(s, substituted, rootEquations, rootVariables, x, engine, false),
           ROOT_ELIMINATION_MILLIS);
@@ -203,6 +220,41 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
     // a polynomial with a coefficient like Pi or Gamma(1/4) is no minimal polynomial: the number
     // isn't algebraic, or not one which is decomposed here
     return hasRationalCoefficients(poly, x, engine) ? poly : F.NIL;
+  }
+
+  /**
+   * The minimal polynomial of a polynomial in two <code>Root</code> objects: the resultants of
+   * <code>x-number</code> and the polynomials of the two objects.
+   *
+   * @param s the number
+   * @param number the number with a variable in place of each <code>Root</code> object
+   * @param equations the polynomials of the <code>Root</code> objects in their variables
+   * @param variables the two variables
+   * @return {@link F#NIL} if the resultant isn't a polynomial with rational coefficients
+   */
+  private static @AllowNIL IExpr eliminateByResultants(IExpr s, IExpr number, IAST equations,
+      IAST variables, ISymbol x, EvalEngine engine) {
+    IExpr poly = engine.evaluate(F.Subtract(x, number));
+    for (int i = 1; i < variables.size(); i++) {
+      poly = engine.evaluate(F.Resultant(equations.get(i), poly, variables.get(i)));
+    }
+    return hasRationalCoefficients(poly, x, engine) ? minimalFactor(poly, s, x, engine) : F.NIL;
+  }
+
+  /**
+   * Whether <code>expr</code> is written as a polynomial in the <code>variables</code> with rational
+   * numbers. With another number in it the resultants have no rational coefficients.
+   */
+  private static boolean isRationalPolynomial(IExpr expr, IAST variables) {
+    if (expr.isRational() || variables.indexOf(expr) > 0) {
+      return true;
+    }
+    if (expr.isPower()) {
+      return expr.exponent().isInteger() && expr.exponent().isPositive()
+          && isRationalPolynomial(expr.base(), variables);
+    }
+    return (expr.isPlus() || expr.isTimes())
+        && ((IAST) expr).forAll(x -> isRationalPolynomial(x, variables));
   }
 
   /** Test if <code>poly</code> is a polynomial in <code>x</code> with rational coefficients. */
@@ -317,51 +369,61 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
           }
         }
         if (onlyX) {
-          IExpr factored = engine.evaluate(F.Factor(poly));
-          if (factored.isPower() && factored.exponent().isInteger()) {
-            // a repeated factor, from a relation with repeated roots like ChebyshevT(q, t) - 1
-            factored = factored.base();
-          }
-          if (factored.isTimes()) {
-            // the irreducible factor with s as a root: the one which is smallest at s, relative to
-            // the size of its coefficients, with 30 digits of s
-            // N(s, 30) sets the significant figures of the output, which are the caller's
-            final int significantFigures = engine.getSignificantFigures();
-            IExpr sNumeric;
-            try {
-              sNumeric = engine.evalQuiet(F.N(original, F.ZZ(30)));
-            } finally {
-              engine.setSignificantFigures(significantFigures);
-            }
-            IExpr best = F.NIL;
-            double bestSize = Double.POSITIVE_INFINITY;
-            int candidates = 0;
-            for (IExpr factor : (IAST) factored) {
-              IExpr irreducible =
-                  factor.isPower() && factor.exponent().isInteger() ? factor.base() : factor;
-              if (irreducible.isFree(x)) {
-                continue;
-              }
-              candidates++;
-              IExpr val = engine.evaluate(F.Abs(F.ReplaceAll(irreducible, F.Rule(x, sNumeric))));
-              IExpr scale = engine.evaluate(F.Total(F.Abs(F.CoefficientList(irreducible, x))));
-              double size = val.evalfNaN() / Math.max(1.0, scale.evalfNaN());
-              if (size < bestSize) {
-                bestSize = size;
-                best = irreducible;
-              }
-            }
-            if (best.isPresent() && (candidates == 1 || bestSize < 1.0e-15)) {
-              return normalizePolynomial(best, x, engine);
-            }
-            // no factor vanishes at s: a product of factors isn't the minimal polynomial
-            return F.NIL;
-          }
-          return normalizePolynomial(factored, x, engine);
+          return minimalFactor(poly, original, x, engine);
         }
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The minimal polynomial of the algebraic number <code>s</code>, the irreducible factor of
+   * <code>poly</code> with <code>s</code> as a root.
+   *
+   * @return {@link F#NIL} if no factor vanishes at <code>s</code>
+   */
+  private static @AllowNIL IExpr minimalFactor(IExpr poly, IExpr s, ISymbol x, EvalEngine engine) {
+    IExpr factored = engine.evaluate(F.Factor(poly));
+    if (factored.isPower() && factored.exponent().isInteger()) {
+      // a repeated factor, from a relation with repeated roots like ChebyshevT(q, t) - 1
+      factored = factored.base();
+    }
+    if (factored.isTimes()) {
+      // the irreducible factor with s as a root: the one which is smallest at s, relative to
+      // the size of its coefficients, with 30 digits of s
+      // N(s, 30) sets the significant figures of the output, which are the caller's
+      final int significantFigures = engine.getSignificantFigures();
+      IExpr sNumeric;
+      try {
+        sNumeric = engine.evalQuiet(F.N(s, F.ZZ(30)));
+      } finally {
+        engine.setSignificantFigures(significantFigures);
+      }
+      IExpr best = F.NIL;
+      double bestSize = Double.POSITIVE_INFINITY;
+      int candidates = 0;
+      for (IExpr factor : (IAST) factored) {
+        IExpr irreducible =
+            factor.isPower() && factor.exponent().isInteger() ? factor.base() : factor;
+        if (irreducible.isFree(x)) {
+          continue;
+        }
+        candidates++;
+        IExpr val = engine.evaluate(F.Abs(F.ReplaceAll(irreducible, F.Rule(x, sNumeric))));
+        IExpr scale = engine.evaluate(F.Total(F.Abs(F.CoefficientList(irreducible, x))));
+        double size = val.evalfNaN() / Math.max(1.0, scale.evalfNaN());
+        if (size < bestSize) {
+          bestSize = size;
+          best = irreducible;
+        }
+      }
+      if (best.isPresent() && (candidates == 1 || bestSize < 1.0e-15)) {
+        return normalizePolynomial(best, x, engine);
+      }
+      // no factor vanishes at s: a product of factors isn't the minimal polynomial
+      return F.NIL;
+    }
+    return normalizePolynomial(factored, x, engine);
   }
 
   /**

@@ -110,7 +110,7 @@ public class MellinTransformIntegralTest extends ExprEvaluatorTestCase {
     check("Integrate(x^(s-1)*SinIntegral(a*x), {x,0,Infinity}, Assumptions->-1<s&&s<0&&a>0)", //
         "ConditionalExpression((-Gamma(s)*Sin(1/2*Pi*s))/(a^s*s),s>-1/2)");
     check("Integrate(x^(s-1)*BesselJ(v,a*x), {x,0,Infinity})", //
-        "ConditionalExpression(Gamma(1/2*(s+v))/(2^(1-s)*a^s*Gamma(1/2*(2-s+v))),a>0&&s+v>\n0&&s<3/2)");
+        "ConditionalExpression(Gamma(1/2*(s+v))/(2^(1-s)*a^s*Gamma(1/2*(2-s+v))),a>0&&Re(s+v)>\n0&&Re(s)<3/2)");
     // elementary integrands keep their elementary values
     check("Integrate(Sech(x), {x,0,Infinity})", //
         "Pi/2");

@@ -4,7 +4,7 @@
 InverseGammaRegularized(a, s)
 ```
 
-> returns the inverse of the regularized incomplete gamma function: the solution `z` of `GammaRegularized(a, z) == s`.
+> inverts `GammaRegularized`: the result is the solution `z` of `GammaRegularized(a, z) == s`.
 
 ```
 InverseGammaRegularized(a, z0, s)
@@ -74,4 +74,4 @@ InverseGammaRegularized(3/2,0,3/10)
 
 ### Github
 
-* [Implementation of InverseGammaRegularized](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SpecialFunctions.java)
+* [Implementation of InverseGammaRegularized](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SpecialFunctions.java#L2339)

@@ -4,13 +4,13 @@
 IntegerLength(x)
 ```
 
-> gives the number of digits in the base-10 representation of `x`.
+> returns the number of decimal digits in an integer. The sign is not counted.
 
 ```
 IntegerLength(x, b)
 ```
 
-> gives the number of base-`b` digits in `x`.
+> counts the digits of `x` when it is written in base `b`.
 
 See
 * [Wikipedia - Radix](https://en.wikipedia.org/wiki/Radix)
@@ -59,10 +59,12 @@ IntegerLength(3, -2)
 True
 ```
 
+The number of decimal digits of `n!`: [OEIS - A034886](https://oeis.org/A034886)
 
-
-
-
+```
+>> Table(IntegerLength(n!), {n, 0, 24})
+{1,1,1,1,2,3,3,4,5,6,7,8,9,10,11,13,14,15,16,18,19,20,22,23,24}
+```
 
 ### Implementation status
 
@@ -70,4 +72,4 @@ True
 
 ### Github
 
-* [Implementation of IntegerLength](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/IntegerFunctions.java#L1297) 
+* [Implementation of IntegerLength](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/IntegerFunctions.java#L1778) 

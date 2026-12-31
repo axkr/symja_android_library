@@ -745,4 +745,48 @@ public class NDSolveTest extends ExprEvaluatorTestCase {
         + "{n(1.5), x(1.5)}, {t, 0, 2}, DiscreteVariables->{n}) // Chop", //
         "{10.0,2.5}");
   }
+
+  /** After one event has changed the state, the other ones at the same time still act. */
+  @Test
+  public void testEventsAtTheSameTime() {
+    check("NDSolveValue({x'(t)==1, x(0)==0, n(0)==0, m(0)==0, "
+        + "WhenEvent(Floor(50*t)>n(t), n(t)->n(t)+1), "
+        + "WhenEvent(Mod(t,1/50)==0&&t>1/100, {m(t)->x(t), x(t)->0})}, "
+        + "{n(0.065), n(0.105), m(0.065), x(0.105)}, {t, 0, 0.11}, DiscreteVariables->{n,m}) "
+        + "// Chop", //
+        "{3.0,5.0,0.02,0.005}");
+    // each of the events counts
+    check("NDSolveValue({x'(t)==1, x(0)==0, n(0)==0, WhenEvent(Mod(t,1)==0, n(t)->n(t)+1), "
+        + "WhenEvent(Mod(t,2)==0, n(t)->n(t)+1)}, {n(1.5), n(2.5), n(4.5)}, {t, 0, 5}, "
+        + "DiscreteVariables->{n})", //
+        "{1.0,3.0,6.0}");
+    // the events act in their order, and p and q are the values before all of them
+    check("NDSolveValue({x'(t)==1, x(0)==0, a(0)==1, b(0)==2, "
+        + "WhenEvent(Mod(t,1)==0, a(t)->q, \"Alternative\"->{0,0,0,{q->b(t)}}), "
+        + "WhenEvent(Mod(t,1)==0, b(t)->p, \"Alternative\"->{1,0,0,{p->a(t)}})}, "
+        + "{a(1.5), b(1.5), a(2.5), b(2.5)}, {t, 0, 3}, DiscreteVariables->{a,b})", //
+        "{2.0,1.0,1.0,2.0}");
+    check("NDSolveValue({x'(t)==1, x(0)==0, a(0)==0, b(0)==0, "
+        + "WhenEvent(x(t)>1, b(t)->5, \"Alternative\"->{0,0}), "
+        + "WhenEvent(t>1, a(t)->10*b(t), \"Alternative\"->{1,0})}, "
+        + "{a(1.5), b(1.5)}, {t, 0, 3}, DiscreteVariables->{a,b})", //
+        "{50.0,5.0}");
+  }
+
+  /** The rates are constant, and the last event is at the end. */
+  @Test
+  public void testEventAtTheEnd() {
+    check("NDSolveValue({x'(t)==1, x(0)==0, a(0)==0, WhenEvent(Mod(t,1/100)==0, x(t)->0), "
+        + "WhenEvent(Sin(100*Pi*t)<0, a(t)->t)}, {a(0.013), a(0.035), x(0.013)}, {t, 0, 0.05}, "
+        + "DiscreteVariables->{a}) // Chop", //
+        "{0.01,0.03,0.003}");
+  }
+
+  /** The events are closer together than the usual distance of two looks at the function. */
+  @Test
+  public void testManyPeriodicEvents() {
+    check("NDSolveValue({x'(t)==1, x(0)==0, n(0)==0, WhenEvent(Mod(t,1/1000)==0, n(t)->n(t)+1)}, "
+        + "n(1.0005), {t, 0, 2}, DiscreteVariables->{n})", //
+        "1000.0");
+  }
 }

@@ -59,10 +59,19 @@ False
 True
 ```
 
+The smaller primes of the twin prime pairs: [OEIS - A001359](https://oeis.org/A001359)
 
+```
+>> Select(Range(200), PrimeQ(#) && PrimeQ(# + 2) &)
+{3,5,11,17,29,41,59,71,101,107,137,149,179,191,197}
+```
 
+The primes of the form `n^2 + 1`: [OEIS - A002496](https://oeis.org/A002496)
 
-
+```
+>> Select(Range(50)^2 + 1, PrimeQ)
+{2,5,17,37,101,197,257,401,577,677,1297,1601}
+```
 
 ### Implementation status
 
@@ -70,4 +79,4 @@ True
 
 ### Github
 
-* [Implementation of PrimeQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PredicateQ.java#L1371) 
+* [Implementation of PrimeQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/PredicateQ.java#L1744) 

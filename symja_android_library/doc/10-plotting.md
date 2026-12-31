@@ -2,7 +2,7 @@
 
  
 - [Examples](#examples) 
-- [Used JavaScript libraries](#used-javascript-libraries) 
+- [JavaScript libraries](#javascript-libraries) 
 - [Generating JavaScript output](#generating-javascript-output) 
 
 ## Examples

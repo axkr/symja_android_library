@@ -32,10 +32,26 @@ See
 1175*x^46+50*x^48+x^50
 ```
 
+The Lucas numbers for `n = 0, 1, 2, ...`: [OEIS - A000032](https://oeis.org/A000032)
 
+```
+>> Table(LucasL(n), {n, 0, 16})
+{2,1,3,4,7,11,18,29,47,76,123,199,322,521,843,1364,2207}
+```
 
+The companion Pell numbers are the values of the Lucas polynomials at `2`: [OEIS - A002203](https://oeis.org/A002203)
 
+```
+>> Table(LucasL(n, 2), {n, 0, 12})
+{2,2,6,14,34,82,198,478,1154,2786,6726,16238,39202}
+```
 
+The numbers `n` for which the `n`-th Lucas number is prime: [OEIS - A001606](https://oeis.org/A001606)
+
+```
+>> Select(Range(0, 80), PrimeQ(LucasL(#)) &)
+{0,2,4,5,7,8,11,13,16,17,19,31,37,41,47,53,61,71,79}
+```
 
 ### Implementation status
 
@@ -43,4 +59,4 @@ See
 
 ### Github
 
-* [Implementation of LucasL](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L3744) 
+* [Implementation of LucasL](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L5429) 

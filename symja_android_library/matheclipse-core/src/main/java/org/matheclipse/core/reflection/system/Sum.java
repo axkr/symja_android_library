@@ -7,11 +7,13 @@ import static org.matheclipse.core.expression.F.Plus;
 import static org.matheclipse.core.expression.F.Subtract;
 import static org.matheclipse.core.expression.F.Times;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.ListFunctions;
 import org.matheclipse.core.basic.MachineProfile;
@@ -37,6 +39,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IIterator;
@@ -45,6 +48,7 @@ import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.Matcher;
 import org.matheclipse.core.reflection.system.rulesets.SumRules;
+import org.matheclipse.parser.client.ParserConfig;
 import com.google.common.base.Suppliers;
 
 public class Sum extends ListFunctions.Table implements SumRules {
@@ -112,7 +116,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
               engine.evaluate(F.Negate(stop)), engine);
           if (closed.isPresent()) {
             IExpr count = engine.evaluate(F.Negate(stop));
-            IExpr candidate = cancelBoundBinomials(engine.evaluate(F.Times(firstTerm, closed)),
+            IExpr candidate = cancelBoundBinomials(
+                reflectedPochhammers(engine.evaluate(F.Times(firstTerm, closed)), count, engine),
                 count, engine);
             candidate = refineForIntegers(candidate, to, engine);
             if (candidate.isFreeAST(S.Sum)
@@ -135,6 +140,43 @@ public class Sum extends ListFunctions.Table implements SumRules {
       } catch (RuntimeException rex) {
         return F.NIL;
       }
+    }
+
+    /**
+     * <code>result</code> with each <code>Pochhammer(c-count, count)</code> written as
+     * <code>(-1)^count*Pochhammer(1-c, count)</code> for a <code>c</code> without
+     * <code>count</code>, and <code>Pochhammer(1/2, count)</code> by
+     * <code>Binomial(2*count, count)</code>. The first form has a parameter which depends on the
+     * bound, and hides that <code>Binomial(2*n,n)*n!/Pochhammer(1/2,n)</code> is <code>4^n</code>.
+     */
+    private static IExpr reflectedPochhammers(IExpr result, IExpr count, EvalEngine engine) {
+      final IExpr reflected = result.replaceAll(x -> {
+        if (x.isAST(S.Pochhammer, 3) && x.second().equals(count)
+            && !x.first().isFree(count, true)) {
+          final IExpr c = engine.evaluate(F.Expand(F.Plus(x.first(), count)));
+          if (c.isFree(count, true)) {
+            return F.Times(F.Power(F.CN1, count), F.Pochhammer(F.Subtract(F.C1, c), count));
+          }
+        }
+        return F.NIL;
+      });
+      if (reflected.isNIL()) {
+        return result;
+      }
+      final IExpr factorials = F.subst(engine.evaluate(reflected), x -> {
+        if (x.isAST(S.Pochhammer, 3) && x.second().equals(count)) {
+          if (x.first().isOne()) {
+            return F.Factorial(count);
+          }
+          if (x.first().equals(F.C1D2)) {
+            return F.Times(F.Binomial(F.Times(F.C2, count), count), F.Factorial(count),
+                F.Power(F.C4, F.Negate(count)));
+          }
+        }
+        return F.NIL;
+      });
+      final IExpr simplified = engine.evaluate(factorials);
+      return simplified.leafCount() < result.leafCount() ? simplified : result;
     }
 
     /**
@@ -210,9 +252,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
      *         into linear factors
      */
     private static IExpr[] parameters(IExpr term, ISymbol var, IExpr from, EvalEngine engine) {
-      if (!from.isInteger() || from.isNegative()) {
-        return null;
-      }
+      return from.isInteger() && !from.isNegative() ? parametersFrom(term, var, from, engine)
+          : null;
+    }
+
+    /** {@link #parameters} for a lower limit which may be symbolic. */
+    private static IExpr[] parametersFrom(IExpr term, ISymbol var, IExpr from,
+        EvalEngine engine) {
       IExpr[] ratio = Sum.hypergeometricRatio(term, var, engine);
       if (ratio == null) {
         return null;
@@ -307,6 +353,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
         IExpr firstTerm = engine.evaluate(F.xreplace(term, var, from));
         // the first term 0 with a pole of the series isn't the result
         IExpr result = engine.evalQuiet(F.Times(firstTerm, hyper));
+        if (!result.isFree(
+            x -> x.isAST(S.Gamma, 3) && x.first().isZero() && x.second().isNegativeResult(),
+            false)) {
+          // the real value: -I*Pi-Gamma(0,-2) is ExpIntegralEi(2)
+          result = engine.evalQuiet(F.FunctionExpand(result));
+        }
         if (!isClosedForm(result)) {
           // a lower limit past 0 adds parameters: y^k/k!^2 from 2 is 1F2(1; 3, 3; y)
           return fromZero(term, var, from, engine);
@@ -323,6 +375,36 @@ public class Sum extends ListFunctions.Table implements SumRules {
       } catch (RuntimeException rex) {
         return F.NIL;
       }
+    }
+
+    /**
+     * The partial sum of an entire series as the series without its tail:
+     * <code>Sum(1/(2*k)!,{k,0,n})</code> is
+     * <code>Cosh(1)-HypergeometricPFQ({1},{n+3/2,n+2},1/4)/(2*n+2)!</code>.
+     *
+     * @return {@link F#NIL} if the term isn't of this kind or the series has no closed form
+     */
+    static @AllowNIL IExpr withoutTail(IExpr term, ISymbol var, IExpr from, IExpr to,
+        EvalEngine engine) {
+      if (!from.isInteger() || from.isNegative() || !to.isFree(var)
+          || to.isNumericFunction(true)) {
+        return F.NIL;
+      }
+      final IExpr next = engine.evaluate(F.Plus(to, F.C1));
+      final IExpr[] parameters = parametersFrom(term, var, next, engine);
+      if (parameters == null || parameters[0].argSize() > parameters[1].argSize()
+          || !parameters[0].isFree(x -> x.isPower() && x.exponent().isFraction(), true)
+          || !parameters[1].isFree(x -> x.isPower() && x.exponent().isFraction(), true)) {
+        return F.NIL;
+      }
+      final IExpr series = sumToInfinity(term, var, from, engine);
+      if (series.isNIL() || !series.isFree(x -> x == S.Sum || x == S.HypergeometricPFQ, true)) {
+        return F.NIL;
+      }
+      final IExpr first = engine.evaluate(F.xreplace(term, var, next));
+      final IExpr result = engine.evaluate(F.Subtract(series, F.Times(first,
+          F.HypergeometricPFQ(parameters[0], parameters[1], parameters[2]))));
+      return agreesOnSmallBounds(result, term, var, from, to, engine) ? result : F.NIL;
     }
 
     /** The number of terms compared in {@link #convergesAtOne}. */
@@ -725,7 +807,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr p = poly;
       // a polynomial Solve can't split only means the method doesn't apply: no message
       IExpr solutions = engine.evalQuiet(F.SolveDistinct(F.Equal(poly, F.C0), var));
-      if (!solutions.isList()) {
+      if (!solutions.isList() || !solutions.isFree(S.Root, true)) {
+        // no closed form with a parameter Root(...), and the division by x-Root(...) is slow
         return null;
       }
       for (IExpr sol : (IAST) solutions) {
@@ -965,6 +1048,69 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return false;
   }
 
+  private static final IBuiltInSymbol[] OPTIONS = {S.Assumptions, S.GenerateConditions,
+      S.GeneratedParameters, S.Method, S.Regularization, S.VerifyConvergence};
+
+  /** The default options of <code>Sum</code> and <code>Product</code>. */
+  static IAST defaultOptions() {
+    return F.List(F.RuleDelayed(S.Assumptions, S.$Assumptions),
+        F.Rule(S.GenerateConditions, S.False), F.Rule(S.GeneratedParameters, S.None),
+        F.Rule(S.Method, S.Automatic), F.Rule(S.Regularization, S.None),
+        F.Rule(S.VerifyConvergence, S.True));
+  }
+
+  /**
+   * The call with its options as rules behind the iterators: a list of rules is spliced, the name of
+   * an option may be a string, and an option with its default value, or without a meaning for a sum,
+   * is dropped. An unknown option prints the message <code>optx</code>.
+   *
+   * @return <code>ast</code> if there is nothing to change; {@link F#NIL} for an unknown option
+   */
+  static @AllowNIL IAST withNormalOptions(IAST ast, EvalEngine engine) {
+    int first = ast.size();
+    while (first > 3 && (ast.get(first - 1).isRuleAST() || isListOfRules(ast.get(first - 1)))) {
+      first--;
+    }
+    if (first == ast.size()) {
+      return ast;
+    }
+    final IASTAppendable result = ast.copyUntil(first);
+    for (int i = first; i < ast.size(); i++) {
+      for (IExpr rule : ast.get(i).makeList()) {
+        final String name = rule.first().isString() || rule.first().isSymbol()
+            ? rule.first().toString()
+            : "";
+        IBuiltInSymbol option = null;
+        for (IBuiltInSymbol symbol : OPTIONS) {
+          if (symbol.toString().equals(name)) {
+            option = symbol;
+          }
+        }
+        if (option == null) {
+          return Errors.printUnknownOption(ast.topHead(), (IAST) rule, ast, engine);
+        }
+        final IExpr value = option == S.Assumptions ? rule.second()
+            : engine.evaluate(rule.second());
+        final boolean isDefault = option == S.GeneratedParameters
+            || (option == S.Assumptions && value == S.$Assumptions)
+            || (option == S.GenerateConditions && (value.isFalse() || value.isAutomatic()))
+            || (option == S.Method && value.isAutomatic())
+            || (option == S.Regularization && (value == S.None || value.isAutomatic()))
+            || (option == S.VerifyConvergence && (value.isTrue() || value.isAutomatic()));
+        final IBuiltInSymbol key = option;
+        if (!isDefault && !result.exists(x -> x.isRuleAST() && x.first() == key, first)) {
+          // the first setting of an option counts
+          result.append(F.Rule(option, value));
+        }
+      }
+    }
+    return result.equals(ast) ? ast : result;
+  }
+
+  private static boolean isListOfRules(IExpr x) {
+    return x.isList() && x.argSize() > 0 && ((IAST) x).forAll(rule -> rule.isRuleAST());
+  }
+
   /** Test if the last argument of a <code>Sum</code> or <code>Product</code> is <code>Assumptions -> a</code>. */
   static boolean hasAssumptionsOption(IAST ast) {
     return ast.argSize() >= 3 && ast.last().isRuleAST() && ast.last().first() == S.Assumptions;
@@ -986,8 +1132,438 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return result;
   }
 
+  /**
+   * <code>Sum(f, iterators..., VerifyConvergence -> False)</code>: a series which doesn't converge
+   * has the value to which the closed form of <code>Sum(f*z^k)</code> is continued at
+   * <code>z=1</code>, <code>1/2</code> for <code>(-1)^k</code> and <code>-1</code> for
+   * <code>2^k</code>.
+   *
+   * @param option the position of the option
+   * @return {@link F#NIL} if the sum stays unevaluated
+   */
+  private static @AllowNIL IExpr withVerifyConvergence(IAST ast, int option, EvalEngine engine) {
+    final IExpr value = ast.get(option).second();
+    final IAST sum = ast.removeAtCopy(option);
+    if (!value.isFalse()) {
+      final IExpr result = value.isTrue() || value.isAutomatic() ? engine.evaluate(sum) : F.NIL;
+      return result.isAST(S.Sum) ? F.NIL : result;
+    }
+    final IExpr result = engine.evalQuiet(sum);
+    if (result.isFreeAST(S.Sum) && result.isSpecialsFree()) {
+      return result;
+    }
+    return isSeries(sum, engine) ? abelLimit(sum, false, engine) : F.NIL;
+  }
+
+  /**
+   * <code>Sum(f, {k, k0, Infinity}, Regularization -> name)</code>: the value of a series, which
+   * may diverge, for one of the methods
+   * <ul>
+   * <li><code>"Abel"</code>: the limit of <code>Sum(f*z^k)</code> for <code>z -> 1</code> from
+   * below,
+   * <li><code>"Dirichlet"</code>: the value to which <code>Sum(f*k^(-s))</code> is continued at
+   * <code>s=0</code>, for <code>k0&gt;=1</code>.
+   * </ul>
+   *
+   * @param option the position of the option
+   * @return {@link F#NIL} if the sum stays unevaluated
+   */
+  private static @AllowNIL IExpr withRegularization(IAST ast, int option, EvalEngine engine) {
+    final IExpr method = ast.get(option).second();
+    final IAST sum = ast.removeAtCopy(option);
+    if (method == S.None || method.isAutomatic()) {
+      final IExpr result = engine.evaluate(sum);
+      return result.isAST(S.Sum) ? F.NIL : result;
+    }
+    if (!method.isString() || !isSeries(sum, engine)) {
+      return F.NIL;
+    }
+    switch (method.toString()) {
+      case "Abel":
+        return abelLimit(sum, true, engine);
+      case "Dirichlet":
+        return dirichletValue(sum, engine);
+      default:
+        return F.NIL;
+    }
+  }
+
+  /** Is it a sum over one index from an integer to <code>Infinity</code>, without other options? */
+  private static boolean isSeries(IAST sum, EvalEngine engine) {
+    return sum.isAST2() && sum.arg2().isList3() && sum.arg2().first().isVariable()
+        && engine.evaluate(sum.arg2().second()).isInteger()
+        && engine.evaluate(((IAST) sum.arg2()).arg3()).isInfinity();
+  }
+
+  /**
+   * The limit of <code>Sum(f*z^k)</code> for <code>z -> 1</code> from below.
+   *
+   * @param isConvergent must the series converge for <code>0&lt;z&lt;1</code>?
+   */
+  private static @AllowNIL IExpr abelLimit(IAST sum, boolean isConvergent, EvalEngine engine) {
+    final IExpr k = sum.arg2().first();
+    final ISymbol z = F.Dummy("z");
+    final IExpr term = F.Times(sum.arg1(), F.Power(z, k));
+    final IExpr unit = F.And(F.Less(F.C0, z), F.Less(z, F.C1));
+    if (isConvergent && !engine.evalQuiet(F.Block(F.list(k),
+        F.function(S.SumConvergence, term, k, F.Rule(S.Assumptions, unit)))).isTrue()) {
+      return F.NIL;
+    }
+    final IExpr closed = engine.evalQuiet(F.Sum(term, sum.arg2()));
+    if (!closed.isFreeAST(S.Sum) || !closed.isSpecialsFree()) {
+      return F.NIL;
+    }
+    return finiteLimit(F.Limit(closed, F.Rule(z, F.C1),
+        F.Rule(S.Direction, F.stringx("FromBelow"))), z, engine);
+  }
+
+  private static @AllowNIL IExpr dirichletValue(IAST sum, EvalEngine engine) {
+    if (!engine.evaluate(sum.arg2().second()).isPositive()) {
+      return F.NIL;
+    }
+    final IExpr k = sum.arg2().first();
+    final ISymbol s = F.Dummy("s");
+    final IExpr term = F.Times(sum.arg1(), F.Power(k, F.Negate(s)));
+    final IExpr condition =
+        engine.evalQuiet(F.Block(F.list(k), F.binaryAST2(S.SumConvergence, term, k)));
+    // the series must converge for all large s
+    if (!condition.isFree(S.SumConvergence, true)
+        || !engine.evalQuiet(F.subst(condition, s, F.ZZ(1000))).isTrue()) {
+      return F.NIL;
+    }
+    final IExpr closed = engine.evalQuiet(F.Sum(term, sum.arg2()));
+    return closed.isFreeAST(S.Sum) && closed.isSpecialsFree()
+        ? finiteLimit(F.Limit(closed, F.Rule(s, F.C0)), s, engine)
+        : F.NIL;
+  }
+
+  private static @AllowNIL IExpr finiteLimit(IExpr limit, ISymbol x, EvalEngine engine) {
+    final IExpr value = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(limit),
+        org.matheclipse.core.basic.MachineProfile.millis(DIVERGENCE_TEST_MILLIS));
+    return value.isPresent() && value.isFreeAST(S.Limit) && value.isFree(x)
+        && value.isSpecialsFree() ? value : F.NIL;
+  }
+
+  /** The position of the <code>option</code> behind the iterators, or <code>0</code>. */
+  private static int optionPosition(IAST ast, ISymbol option) {
+    for (int i = ast.argSize(); i >= 3 && ast.get(i).isRuleAST(); i--) {
+      if (ast.get(i).first() == option) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * <code>Sum(f, iterators..., GenerateConditions -> True)</code>: the sum as a
+   * <code>ConditionalExpression</code> with the condition for the parameters under which the series
+   * converges.
+   *
+   * @param option the position of the option
+   * @return {@link F#NIL} if the sum stays unevaluated or the condition isn't known
+   */
+  private static @AllowNIL IExpr withGenerateConditions(IAST ast, int option, EvalEngine engine) {
+    final IExpr value = ast.get(option).second();
+    final IAST sum = ast.removeAtCopy(option);
+    final IExpr result = engine.evaluate(sum);
+    if (!result.isFreeAST(S.Sum)) {
+      return F.NIL;
+    }
+    if (!value.isTrue()) {
+      return value.isFalse() || value.isAutomatic() ? result : F.NIL;
+    }
+    final IASTAppendable upper = F.ListAlloc();
+    final IASTAppendable lower = F.ListAlloc();
+    final IASTAppendable variables = F.ListAlloc();
+    final IASTAppendable inner = F.ListAlloc();
+    IExpr f = sum.arg1();
+    boolean isInfiniteRange = false;
+    IExpr assumptions = S.$Assumptions;
+    int end = sum.size();
+    while (end > 3 && (sum.get(end - 1).isRuleAST() || isFiniteIterator(sum.get(end - 1), engine))) {
+      // the finite inner sums are the terms of the outer series
+      final IExpr x = sum.get(--end);
+      if (x.isRuleAST()) {
+        assumptions = x.first() == S.Assumptions ? x.second() : assumptions;
+      } else {
+        f = F.Sum(f, x);
+        inner.append(x.first());
+      }
+    }
+    for (int i = 2; i < end; i++) {
+      final IExpr x = sum.get(i);
+      if (x.isRuleAST()) {
+        assumptions = x.first() == S.Assumptions ? x.second() : assumptions;
+        continue;
+      }
+      if (!x.isList() || x.argSize() < 2) {
+        continue;
+      }
+      final IAST iterator = (IAST) x;
+      variables.append(iterator.arg1());
+      // the limits are held: -Infinity is the product of -1 and Infinity here
+      final boolean isUpper =
+          engine.evaluate(iterator.get(Math.min(3, iterator.argSize()))).isInfinity();
+      final boolean isLower =
+          iterator.argSize() >= 3 && engine.evaluate(iterator.arg2()).isNegativeInfinity();
+      isInfiniteRange |= isUpper || isLower;
+      if (isUpper) {
+        upper.append(iterator.arg1());
+      }
+      if (isLower) {
+        lower.append(iterator.arg1());
+      }
+      if (isUpper && !isLower && iterator.argSize() == 4) {
+        // the terms f(n0), f(n0+step), f(n0+2*step), ...
+        f = F.ReplaceAll(f, F.Rule(iterator.arg1(),
+            F.Plus(iterator.arg2(), F.Times(iterator.arg4(), iterator.arg1()))));
+      }
+    }
+    if (!isInfiniteRange && inner.isEmpty() && variables.argSize() == 1
+        && result.isSpecialsFree()) {
+      return withRangeCondition(result, sum, engine);
+    }
+    if (!isInfiniteRange || !result.isSpecialsFree()) {
+      return result;
+    }
+    final boolean hasParameters = !new VariablesSet(sum.arg1()).getVarList()
+        .forAll(x -> variables.contains(x) || inner.contains(x));
+    if (variables.argSize() > 1 && (upper.argSize() != variables.argSize() || !lower.isEmpty())) {
+      return hasParameters ? F.NIL : result;
+    }
+    final IExpr option1 = F.Rule(S.Assumptions, assumptions);
+    IExpr condition = S.True;
+    if (!upper.isEmpty()) {
+      condition = F.And(condition, F.function(S.SumConvergence, f, upper, option1));
+    }
+    if (!lower.isEmpty()) {
+      condition = F.And(condition,
+          F.function(S.SumConvergence, f, lower, option1, F.Rule(S.Direction, F.CN1)));
+    }
+    // the iterator variables may have values outside of the sum
+    variables.appendArgs(inner);
+    IExpr converges = engine.evaluate(F.Block(variables, condition));
+    if (converges.isAnd()) {
+      // both halves of a sum over all integers have the condition Abs(q)<1
+      final IASTAppendable distinct = F.ast(S.And, converges.argSize());
+      for (IExpr x : (IAST) converges) {
+        if (!distinct.contains(x)) {
+          distinct.append(x);
+        }
+      }
+      converges = distinct.oneIdentity(S.True);
+    }
+    if (!upper.isEmpty() && !lower.isEmpty() && converges.isFree(S.SumConvergence, true)
+        && !converges.isFalse()) {
+      final IExpr poles = withoutIntegerPoles(f, variables.arg1(), engine);
+      converges = converges.isTrue() ? poles : engine.evaluate(F.And(converges, poles));
+    }
+    if (converges.isFalse()) {
+      // Sum does not converge.
+      return Errors.printMessage(S.Sum, "div", F.List(), engine);
+    }
+    if (!converges.isFree(S.SumConvergence, true)) {
+      return hasParameters ? F.NIL : result;
+    }
+    return result.isConditionalExpression()
+        ? engine.evaluate(F.ConditionalExpression(result.first(),
+            F.And(result.second(), converges)))
+        : engine.evaluate(F.ConditionalExpression(result, converges));
+  }
+
+  /**
+   * The condition that no symbolic pole of a rational summand is an integer:
+   * <code>NotElement(a, Integers)</code> for <code>1/(k+a)^2</code>.
+   */
+  private static IExpr withoutIntegerPoles(IExpr f, IExpr k, EvalEngine engine) {
+    if (!k.isSymbol()) {
+      return S.True;
+    }
+    final IExpr[] signed = withoutSign(engine.evaluate(f), (ISymbol) k, engine);
+    final IExpr rational = signed == null ? engine.evaluate(f) : signed[1];
+    if (!isRationalFunction(rational, (ISymbol) k, engine)) {
+      return S.True;
+    }
+    final List<IExpr> roots = SumHypergeometric
+        .roots(engine.evaluate(F.Denominator(F.Together(rational))), (ISymbol) k, engine);
+    if (roots == null) {
+      return S.True;
+    }
+    final IASTAppendable result = F.ast(S.And, roots.size());
+    for (IExpr root : roots) {
+      // r and -r are integers together
+      final IExpr x = root.isNegative() || engine.evaluate(F.Negate(root)).leafCount() < root
+          .leafCount() ? engine.evaluate(F.Negate(root)) : root;
+      final IExpr condition = engine.evaluate(F.NotElement(x, S.Integers));
+      if (!condition.isTrue() && !result.contains(condition)
+          && !result.contains(engine.evaluate(F.NotElement(F.Negate(x), S.Integers)))) {
+        result.append(condition);
+      }
+    }
+    return result.oneIdentity(S.True);
+  }
+
+  /** Is <code>x</code> an iterator with a number of steps which is finite, though maybe symbolic? */
+  private static boolean isFiniteIterator(IExpr x, EvalEngine engine) {
+    return x.isList() && (x.argSize() == 2 || x.argSize() == 3) && x.first().isVariable()
+        && ((IAST) x).forAll(limit -> engine.evaluate(limit).isSpecialsFree(), 2);
+  }
+
+  /**
+   * The value of a sum from an integer to a symbolic <code>m</code> holds for an integer
+   * <code>m</code> which isn't smaller than the lower limit.
+   */
+  static IExpr withRangeCondition(IExpr result, IAST sum, EvalEngine engine) {
+    final IExpr iterator = sum.arg2();
+    if (!iterator.isList() || iterator.argSize() < 2 || iterator.argSize() > 3) {
+      return result;
+    }
+    final IExpr first =
+        iterator.argSize() == 2 ? F.C1 : engine.evaluate(((IAST) iterator).arg2());
+    final IExpr last = engine.evaluate(((IAST) iterator).last());
+    if (!first.isInteger() || last.isNumericFunction(true) || last.isList()) {
+      return result;
+    }
+    IExpr condition = F.And(F.Element(last, S.Integers), F.GreaterEqual(last, first));
+    condition = sum.last().isRuleAST() && sum.last().first() == S.Assumptions
+        ? F.Refine(condition, sum.last().second())
+        : F.Refine(condition);
+    return engine.evaluate(F.ConditionalExpression(result, condition));
+  }
+
+  /**
+   * Whether all iterators of a sum or product are numeric, so that its terms are evaluated one by
+   * one. Trailing options are no iterators.
+   */
+  private static boolean hasOnlyNumericIterators(IAST ast) {
+    int last = ast.argSize();
+    while (last > 1 && ast.get(last).isRuleAST()) {
+      last--;
+    }
+    return last > 1 && hasNumericIterators(last == ast.argSize() ? ast : ast.copyUntil(last + 1));
+  }
+
+  /**
+   * Whether the summand has a function whose options the user changed with <code>SetOptions</code>,
+   * or a function of the user, which may call one.
+   */
+  private static boolean mayUseStoredOptions(IExpr summand, EvalEngine engine) {
+    return !summand.isFree(x -> x.isSymbol() && (x.isBuiltInSymbol() //
+        ? engine.getBuiltinOptions((ISymbol) x) != null
+        : ((ISymbol) x).getRulesData() != null), true);
+  }
+
+  /**
+   * Evaluate a sum or product after the user stored options with <code>SetOptions</code>. The
+   * options hold for the functions in the summand, and not for the ones the summation algorithms
+   * call.
+   *
+   * @param symbol <code>Sum</code> or <code>Product</code>
+   * @param algorithm evaluates a call of <code>symbol</code>
+   */
+  static @AllowNIL IExpr evaluateWithStoredOptions(ISymbol symbol, IAST ast,
+      UnaryOperator<IExpr> algorithm, EvalEngine engine) {
+    final IAST options = engine.getBuiltinOptions(symbol);
+    if (ast.isEmpty() || hasOnlyNumericIterators(ast)) {
+      // the terms are evaluated one by one, with the options of the user
+      return options == null ? algorithm.apply(ast)
+          : engine.evalWithUsedOptions(symbol,
+              () -> evaluateWithOptions(ast, options, algorithm, engine));
+    }
+    final IExpr evaluated = evaluatedSummand(ast, engine);
+    if (!evaluated.equals(ast.arg1())) {
+      return ast.setAtCopy(1, evaluated);
+    }
+    return engine.evalLibraryAlgorithm(symbol, () -> options == null ? algorithm.apply(ast)
+        : evaluateWithOptions(ast, options, algorithm, engine));
+  }
+
+  /**
+   * The summand evaluated with symbolic iterator variables and the options of the user, if it may
+   * depend on them.
+   */
+  private static IExpr evaluatedSummand(IAST ast, EvalEngine engine) {
+    final IExpr summand = ast.arg1();
+    return mayUseStoredOptions(summand, engine)
+        ? engine.evalBlock(() -> engine.evaluate(summand), NSum.iteratorVariables(ast))
+        : summand;
+  }
+
+  /**
+   * Whether the stored options change the summand for symbolic iterator variables. The terms are
+   * added one by one then: <code>Expand(5*k)</code> with <code>Modulus->3</code> is
+   * <code>2*k</code>, but <code>5*k</code> for each number.
+   */
+  private static boolean dependsOnStoredOptions(IAST ast, EvalEngine engine) {
+    final IExpr summand = ast.arg1();
+    return mayUseStoredOptions(summand, engine) && !engine.evalBlock(() -> {
+      final IExpr byDefault =
+          engine.evalLibraryAlgorithm(ast.topHead(), () -> engine.evaluate(summand));
+      return F.booleSymbol(engine.evaluate(summand).equals(byDefault));
+    }, NSum.iteratorVariables(ast)).isTrue();
+  }
+
+  /**
+   * Evaluate a sum or product with the options which are stored for it. An option in the call takes
+   * precedence.
+   *
+   * @param options the stored options
+   * @return {@link F#NIL} if the call stays unevaluated
+   */
+  private static @AllowNIL IExpr evaluateWithOptions(IAST ast, IAST options,
+      UnaryOperator<IExpr> algorithm, EvalEngine engine) {
+    if (withNormalOptions(ast, engine).isNIL()) {
+      // an unknown option
+      return F.NIL;
+    }
+    final IASTAppendable call = ast.copyAppendable(options.argSize());
+    if (ast.argSize() > 1) {
+      for (IExpr option : options) {
+        if (!hasOption(ast, option.first().toString())) {
+          call.append(option);
+        }
+      }
+    }
+    IExpr result = algorithm.apply(call);
+    if (result.isPresent()) {
+      result = engine.evaluate(result);
+    }
+    // an unevaluated call keeps the options it was written with
+    return result.isNIL() || result.head() == ast.head() ? F.NIL : result;
+  }
+
+  /**
+   * The sum or product of the terms, which are evaluated one by one.
+   *
+   * @param prototype <code>Plus()</code> or <code>Times()</code>
+   * @see #evaluateTableThrow(IAST, IAST, IExpr, EvalEngine)
+   */
+  static @AllowNIL IExpr evaluateTerms(IAST ast, IAST prototype, EvalEngine engine) {
+    return engine.evalUserTerms(() -> evaluateTableThrow(ast, prototype, prototype, engine));
+  }
+
+  /** Whether the option is written behind the iterators. */
+  private static boolean hasOption(IAST ast, String name) {
+    for (int i = ast.argSize(); i > 2; i--) {
+      final IExpr x = ast.get(i);
+      if (!x.isRuleAST() && !isListOfRules(x)) {
+        break;
+      }
+      if (x.makeList().exists(rule -> rule.first().toString().equals(name))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @Override
   public IExpr evaluate(IAST ast, EvalEngine engine) {
+    return engine.hasUserOptions()
+        ? evaluateWithStoredOptions(S.Sum, ast, x -> evaluateSumCall((IAST) x, engine), engine)
+        : evaluateSumCall(ast, engine);
+  }
+
+  private @AllowNIL IExpr evaluateSumCall(IAST ast, EvalEngine engine) {
     {
       // Sum[..., {Subscript[k, 1], 1, n}]: a subscript as the iterator variable, or a formal symbol
       IExpr localized =
@@ -995,6 +1571,26 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (localized != null) {
         return localized;
       }
+    }
+    final IAST withOptions = withNormalOptions(ast, engine);
+    if (withOptions != ast) {
+      if (withOptions.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr result = engine.evaluate(withOptions);
+      return result.isAST(S.Sum) ? F.NIL : result;
+    }
+    final int verifyConvergence = optionPosition(ast, S.VerifyConvergence);
+    if (verifyConvergence > 0) {
+      return withVerifyConvergence(ast, verifyConvergence, engine);
+    }
+    final int regularization = optionPosition(ast, S.Regularization);
+    if (regularization > 0) {
+      return withRegularization(ast, regularization, engine);
+    }
+    final int generateConditions = optionPosition(ast, S.GenerateConditions);
+    if (generateConditions > 0) {
+      return withGenerateConditions(ast, generateConditions, engine);
     }
     if (hasAssumptionsOption(ast)) {
       // unevaluated under the assumptions, the sum keeps its option
@@ -1009,10 +1605,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
     String forcedMethod = null;
     if (ast.argSize() >= 2 && ast.last().isRuleAST() && ast.last().first() == S.Method) {
       forcedMethod = methodName(ast.last().second());
-      if (forcedMethod == null) {
+      ast = ast.removeAtCopy(ast.argSize());
+      if (hasNumericIterators(ast)) {
+        // the terms are added, whatever the method for a closed form is
+        forcedMethod = null;
+      } else if (forcedMethod == null) {
         return F.NIL;
       }
-      ast = ast.removeAtCopy(ast.argSize());
     }
     if (hasInvalidIterator(ast)) {
       // a count isn't an iterator, Sum(x, 3) stays unevaluated
@@ -1238,6 +1837,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (delta.isPresent()) {
         return delta;
       }
+      IExpr absoluteIndex = seriesOfAbsoluteIndex(ast, engine);
+      if (absoluteIndex.isPresent()) {
+        return absoluteIndex;
+      }
       if (hasZeroToZeroAtStart(ast, engine)) {
         // Indeterminate expression 0^0 encountered.
         engine.evaluate(F.Power(F.C0, F.C0));
@@ -1340,6 +1943,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (byPolynomial.isPresent()) {
         return byPolynomial;
       }
+      IExpr fromLowerIndex = sumFromLowerIndex(preevaledSum, engine);
+      if (fromLowerIndex.isPresent()) {
+        return fromLowerIndex;
+      }
+      IExpr inexact = inexactRationalSeries(preevaledSum, engine);
+      if (inexact.isPresent()) {
+        return inexact;
+      }
     }
     final IExpr result = evaluateSum(preevaledSum, forcedMethod, engine);
     if (forcedMethod == null
@@ -1354,6 +1965,172 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
     }
     return result;
+  }
+
+  /**
+   * The terms of a sum from <code>0</code> with a factor <code>Binomial(k,j)</code> are 0 for
+   * <code>k&lt;j</code> and an integer <code>j&gt;=0</code>, so the sum starts at <code>j</code>. The quotient of two terms doesn't show
+   * this: with the first term <code>Binomial(0,j)</code> the sum would be 0.
+   *
+   * @return {@link F#NIL} if there is no such factor or no closed form
+   */
+  private static @AllowNIL IExpr sumFromLowerIndex(IAST sum, EvalEngine engine) {
+    if (!sum.arg2().isList3() || !sum.arg2().first().isSymbol() || !sum.arg2().second().isZero()) {
+      return F.NIL;
+    }
+    final IExpr k = sum.arg2().first();
+    final IExpr to = ((IAST) sum.arg2()).arg3();
+    final IExpr f = sum.arg1();
+    final IAST factors = f.isTimes() ? (IAST) f : F.Times(f);
+    final int index = factors.indexOf(x -> x.isAST(S.Binomial, 3) && x.first().equals(k)
+        && x.second().isVariable() && !x.second().equals(k));
+    if (index < 0 || to.isNumber() || !to.isFree(k, true)) {
+      return F.NIL;
+    }
+    final IExpr j = factors.get(index).second();
+    if (!engine.evalQuiet(F.Refine(F.And(F.Element(j, S.Integers), F.GreaterEqual(j, F.C0))))
+        .isTrue()) {
+      // Binomial(0,1/2) isn't 0
+      return F.NIL;
+    }
+    final boolean isSymbolic = to.isVariable() && !to.equals(j);
+    IExpr shifted = F.subst(f, k, F.Plus(k, j));
+    if (isSymbolic) {
+      // up to n-j, which is the new n
+      shifted = F.subst(shifted, to, F.Plus(to, j));
+    }
+    IExpr result = engine.evalQuiet(F.Sum(engine.evaluate(shifted),
+        F.list(k, F.C0, to.isInfinity() || isSymbolic ? to : F.Subtract(to, j))));
+    if (isSymbolic) {
+      result = F.subst(result, to, F.Subtract(to, j));
+    }
+    return result.isFree(S.Sum, true) && result.isSpecialsFree()
+        && result.isFree(S.DifferenceRoot, true) ? engine.evaluate(F.Simplify(result)) : F.NIL;
+  }
+
+  /**
+   * <code>Sum(Binomial(k+a, m), {k, from, to})</code> for a symbolic <code>m</code>, with Pascal's
+   * rule <code>Binomial(x+1, m+1)-Binomial(x, m+1) == Binomial(x, m)</code>. The form with the
+   * factor <code>1/(1+m)</code> has no value for <code>m == -1</code>.
+   *
+   * @param from {@link F#NIL} for the indefinite sum <code>Binomial(k+a, m+1)</code>
+   */
+  private static @AllowNIL IExpr lowerBinomialSum(IExpr f, ISymbol k, IExpr from, IExpr to,
+      EvalEngine engine) {
+    if (!f.isAST(S.Binomial, 3) || !f.second().isFree(k, true) || f.second().isNumber()) {
+      return F.NIL;
+    }
+    final IExpr[] linear = f.first().linear(k);
+    if (linear == null || !linear[1].isOne()) {
+      return F.NIL;
+    }
+    final IExpr m = F.Plus(f.second(), F.C1);
+    if (from.isNIL()) {
+      return engine.evaluate(F.Binomial(f.first(), m));
+    }
+    final IExpr upper = F.Binomial(F.Plus(to, linear[0], F.C1), m);
+    final IExpr start = engine.evaluate(F.Plus(from, linear[0]));
+    // Binomial(m, m+1) is 0
+    return engine.evaluate(
+        start.equals(f.second()) ? upper : F.Subtract(upper, F.Binomial(start, m)));
+  }
+
+  /** The precision of the value of a closed form in {@link #inexactRationalSeries}. */
+  private static final int INEXACT_SERIES_DIGITS = 40;
+
+  /**
+   * The series of a rational function with inexact coefficients, computed with exact ones: the
+   * closed form of <code>1/(k^2-10.^-12)</code> loses the digits of machine numbers.
+   *
+   * @return {@link F#NIL} if the summand has another form or the exact series has no closed form
+   */
+  private static @AllowNIL IExpr inexactRationalSeries(IAST sum, EvalEngine engine) {
+    if (!isInfiniteSeries(sum) || sum.arg1().isFree(IExpr::isInexactNumber, true)) {
+      return F.NIL;
+    }
+    final IAST range = (IAST) sum.arg2();
+    final IExpr f = sum.arg1();
+    if (!f.isFree(x -> x.isVariable() && !x.equals(range.arg1()), false)
+        || !isRationalFunction(engine.evaluate(F.Rationalize(f, F.C0)), (ISymbol) range.arg1(),
+            engine)
+        || range.isAST3() && !range.arg2().isInteger()) {
+      return F.NIL;
+    }
+    final IExpr exact = engine.evaluate(F.Rationalize(f, F.C0));
+    final IExpr closed = engine.evalQuiet(sum.setAtCopy(1, exact));
+    if (!closed.isNumericFunction(true) || !closed.isFree(S.Sum, true)
+        || !closed.isSpecialsFree()) {
+      return F.NIL;
+    }
+    final IExpr precision = engine.evaluate(F.unaryAST1(S.Precision, f));
+    // N(closed, 40) sets the significant figures of the output, which are the caller's
+    final int significantFigures = engine.getSignificantFigures();
+    final IExpr value;
+    try {
+      value = engine.evalN(closed, INEXACT_SERIES_DIGITS);
+    } finally {
+      engine.setSignificantFigures(significantFigures);
+    }
+    if (!value.isNumber()) {
+      return F.NIL;
+    }
+    final boolean isReal = exact.isFree(IExpr::isComplex, true);
+    final IExpr number = isReal ? engine.evaluate(F.Re(value)) : value;
+    return precision.isReal() && precision.evalf() > ParserConfig.MACHINE_PRECISION
+        ? engine.evaluate(F.binaryAST2(S.SetPrecision, number, precision))
+        : engine.evaluate(F.unaryAST1(S.N, number));
+  }
+
+  /**
+   * Whether <code>ast</code> is a sum or product <code>head(f, {k, a, Infinity})</code> with one
+   * iterator, whose variable <code>k</code> is a symbol.
+   */
+  static boolean hasInfiniteRange(IAST ast) {
+    return ast.isAST2() && ast.arg2().isAST(S.List, 4) && ast.arg2().first().isSymbol()
+        && ast.arg2().last().isInfinity();
+  }
+
+  /**
+   * An infinite sum over a function of <code>Abs(k)</code>, which is <code>k</code> for the
+   * <code>k&gt;=0</code>: <code>Sum(x^Abs(k), {k, -Infinity, Infinity})</code> is
+   * <code>(1+x)/(1-x)</code>.
+   *
+   * @return {@link F#NIL} for other sums, and if one of the series has no closed form
+   */
+  private static @AllowNIL IExpr seriesOfAbsoluteIndex(IAST ast, EvalEngine engine) {
+    if (!hasInfiniteRange(ast)) {
+      return F.NIL;
+    }
+    final IExpr k = ast.arg2().first();
+    final IExpr from = ast.arg2().second();
+    final IExpr f = ast.arg1();
+    final IExpr modulus = F.Abs(k);
+    if (f.isFree(modulus, true)) {
+      return F.NIL;
+    }
+    final IExpr nonNegative = F.subst(f, modulus, k);
+    if (from.isInteger() && !from.isNegative()) {
+      return closedSeries(nonNegative, k, from, F.CInfinity, engine);
+    }
+    if (!from.isInteger() && !from.isNegativeInfinity()) {
+      return F.NIL;
+    }
+    final IExpr upper = closedSeries(nonNegative, k, F.C0, F.CInfinity, engine);
+    if (upper.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr reflected =
+        engine.evaluate(F.subst(F.subst(f, modulus, F.Slot1), x -> x.equals(k) ? F.Negate(k)
+            : x.equals(F.Slot1) ? k : F.NIL));
+    final IExpr lower = closedSeries(reflected, k, F.C1, engine.evaluate(F.Negate(from)), engine);
+    return lower.isNIL() ? F.NIL : engine.evaluate(F.Together(F.Plus(upper, lower)));
+  }
+
+  /** The value of the sum, {@link F#NIL} if it has no closed form. */
+  private static @AllowNIL IExpr closedSeries(IExpr f, IExpr k, IExpr from, IExpr to,
+      EvalEngine engine) {
+    final IExpr value = engine.evalQuiet(F.Sum(f, F.list(k, from, to)));
+    return value.isFreeAST(S.Sum) && value.isSpecialsFree() ? value : F.NIL;
   }
 
   /**
@@ -1436,8 +2213,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * @return {@link F#NIL} if this series has no closed form
    */
   private static @AllowNIL IExpr shiftedSeries(IAST ast, EvalEngine engine) {
-    if (!ast.isAST2() || !ast.arg2().isAST(S.List, 4) || !ast.arg2().first().isSymbol()
-        || !ast.arg2().last().isInfinity()) {
+    if (!hasInfiniteRange(ast)) {
       return F.NIL;
     }
     final IExpr k = ast.arg2().first();
@@ -1684,22 +2460,23 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * <code>1.0*f</code> evaluates to <code>f</code> for a symbolic <code>f</code>, the summand
    * isn't evaluated with symbolic iterator variables first: it's evaluated term by term as it is
    * written, where <code>1.0*f</code> is a machine number. A number which is still exact, like
-   * <code>1.0*Sqrt(2)</code>, becomes a machine number at the end.
+   * <code>1.0*Sqrt(2)</code>, becomes a machine number at the end. A rational number stays exact:
+   * the terms of <code>Sum(Floor(2.3+k), {k,1,3})</code> are integers.
    *
    * @param ast <code>Sum(f, iter1, ...)</code> or <code>Product(f, iter1, ...)</code>
    * @param prototype the empty <code>Plus()</code> or <code>Times()</code>
    * @return the sum or product, or {@link F#NIL} if the summand has no machine number or the
    *         iterators aren't numeric
    */
-  static IExpr numericIteration(IAST ast, IAST prototype, EvalEngine engine) {
+  static @AllowNIL IExpr numericIteration(IAST ast, IAST prototype, EvalEngine engine) {
     if (ast.size() > 2 && !engine.isNumericMode()
         && ast.arg1().has(x -> x.isInexactNumber() && x.isMachineNumber(), false)
         && hasNumericIterators(ast)) {
-      IExpr result = evaluateTableThrow(ast, prototype, prototype, engine);
+      IExpr result = evaluateTerms(ast, prototype, engine);
       if (result.isPresent()) {
         result = engine.evaluate(result);
-        // an exact 0 stays exact: 0*1.5 is 0
-        if (!result.isZero() && result.isNumericFunction(true)
+        // a rational number stays exact: 0*1.5 is 0, and Floor(2.3) is 2
+        if (!result.isRational() && result.isNumericFunction(true)
             && result.isFree(x -> x.isInexactNumber(), false)) {
           return engine.evalN(result);
         }
@@ -1837,6 +2614,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
       return true;
     }
     final IExpr summand = ast.arg1();
+    if (engine.hasUserOptions() && termCount(ast, engine) <= MAX_TERM_BY_TERM && !summand
+        .isFree(x -> x.isAST(S.Sum) || x.isAST(S.Product), false)) {
+      // the stored options hold for a sum or product in the terms, and not for the ones which are
+      // made here
+      return true;
+    }
     if (!summand.isFree(Sum::isStructuralCall, false)) {
       // evaluated with symbolic iterator variables the result is wrong, a long range is slow
       return true;
@@ -2277,7 +3060,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
           if (isTermByTerm(preevaledSum, engine)) {
             // the innermost sum isn't reduced with symbolic outer variables: OddQ(i) would be False
             // for each i, and a recursive h(m_,n_):=Sum(h(i,j),{i,1,m-1},{j,1,n-1}) never ends
-            IExpr terms = evaluateTableThrow(preevaledSum, Plus(), Plus(), engine);
+            IExpr terms = evaluateTerms(preevaledSum, Plus(), engine);
             return terms.isPresent() ? terms : F.NIL;
           }
           // Multiple iterators: reduce the innermost sum with the full engine, not just with the
@@ -2295,7 +3078,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
                 && termCount(preevaledSum, engine) <= MAX_TERM_BY_TERM) {
               // the closed form of Sum(i!, {i,0,k}) has a Subfactorial of a negative number for
               // each number k, which has no simpler form, though its value is an integer
-              IExpr terms = evaluateTableThrow(preevaledSum, Plus(), Plus(), engine);
+              IExpr terms = evaluateTerms(preevaledSum, Plus(), engine);
               return terms.isPresent() ? terms : F.NIL;
             }
             IASTMutable result = sumForm.removeAtCopy(sumForm.argSize());
@@ -2327,12 +3110,16 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
         if (preevaledSum.isAST2()) {
           // a long range of a rational summand: a closed form instead of millions of fractions
-          IExpr longRange = longRationalRangeSum(preevaledSum.arg1(), lastList, engine);
+          final IAST range = lastList;
+          IExpr longRange = engine.hasUserOptions() && isLongRange(range)
+              && dependsOnStoredOptions(preevaledSum, engine) ? F.NIL
+                  : engine.evalLibraryAlgorithm(S.Sum,
+                      () -> longRationalRangeSum(preevaledSum.arg1(), range, engine));
           if (longRange.isPresent()) {
             return longRange;
           }
         }
-        IExpr temp = evaluateTableThrow(preevaledSum, Plus(), Plus(), engine);
+        IExpr temp = evaluateTerms(preevaledSum, Plus(), engine);
         if (temp.isPresent()) {
           return temp;
         }
@@ -2420,8 +3207,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
                 }
               } else {
                 // a summand which ends before the upper bound: the sum to its last nonzero term
-                temp = naturalEndSum(arg1, iterator.getVariable(), iterator.getLowerLimit(),
+                temp = lowerBinomialSum(arg1, iterator.getVariable(), iterator.getLowerLimit(),
                     iterator.getUpperLimit(), engine);
+                if (temp.isNIL()) {
+                  temp = naturalEndSum(arg1, iterator.getVariable(), iterator.getLowerLimit(),
+                      iterator.getUpperLimit(), engine);
+                }
                 if (temp.isNIL()) {
                   temp = definiteSum(arg1, iterator, (IAST) lastArg, engine);
                 }
@@ -2475,6 +3266,11 @@ public class Sum extends ListFunctions.Table implements SumRules {
                       iterator.getLowerLimit(), iterator.getUpperLimit(), engine);
                 }
                 if (temp.isNIL()) {
+                  // a partial sum of the series of LerchPhi
+                  temp = lerchPartialSum(arg1, iterator.getVariable(), iterator.getLowerLimit(),
+                      iterator.getUpperLimit(), engine);
+                }
+                if (temp.isNIL()) {
                   // a sum which is a hypergeometric term in the upper bound: Zeilberger's
                   // recurrence of order 1
                   temp = SumZeilberger.sum(arg1, iterator.getVariable(), iterator.getLowerLimit(),
@@ -2484,6 +3280,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
                   // a series which stops by itself at the upper bound
                   temp = SumHypergeometric.terminatingSum(arg1, iterator.getVariable(),
                       iterator.getLowerLimit(), iterator.getUpperLimit(), false, engine);
+                }
+                if (temp.isNIL()) {
+                  temp = SumHypergeometric.withoutTail(arg1, iterator.getVariable(),
+                      iterator.getLowerLimit(), iterator.getUpperLimit(), engine);
                 }
                 if (temp.isNIL()) {
                   // DIFFERENCE ROOT FALLBACK
@@ -2510,6 +3310,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
         } else if (lastArg.isSymbol()) {
           temp = indefiniteSum(arg1, (ISymbol) lastArg);
+          if (temp.isNIL()) {
+            temp = lowerBinomialSum(arg1, (ISymbol) lastArg, F.NIL, F.NIL, engine);
+          }
           if (temp.isNIL()) {
             // Polynomial -> Geometric -> Gosper algorithm cascade for the indefinite sum
             temp = summationByMethod(arg1, (ISymbol) lastArg, F.NIL, F.NIL, null, engine);
@@ -3089,6 +3892,47 @@ public class Sum extends ListFunctions.Table implements SumRules {
   /** The number of terms from which a rational summand is summed in closed form. */
   private static final int LONG_RANGE = 10_000;
 
+  /**
+   * Whether the first terms and the last one are the values of the summand for a symbolic index. A
+   * function of the user may have another value there: <code>f(k_):=If(OddQ(k),1,0)</code> is
+   * <code>0</code> for a symbol.
+   */
+  private static boolean hasTermsOfSymbolicValue(IExpr summand, ISymbol k, IInteger from,
+      IInteger to, IInteger step, EvalEngine engine) {
+    if (summand.isFree(Sum::isUserFunctionCall, false)) {
+      return true;
+    }
+    final IExpr symbolic = engine.evalBlock(() -> engine.evaluate(summand), F.List(k));
+    for (int i = 0; i <= CHECKED_TERMS; i++) {
+      final IExpr value = i == CHECKED_TERMS ? to : from.add(step.multiply(F.ZZ(i)));
+      if (i == CHECKED_TERMS && !to.subtract(from).mod(step).isZero()) {
+        break;
+      }
+      final IExpr difference =
+          F.Subtract(F.subst(summand, k, value), F.subst(symbolic, k, value));
+      if (!engine.evaluate(F.Together(difference)).isZero()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The number of first terms which {@link #hasTermsOfSymbolicValue} compares. */
+  private static final int CHECKED_TERMS = 6;
+
+  /**
+   * Whether an iterator with evaluated bounds has at least {@link #LONG_RANGE} integer values.
+   */
+  private static boolean isLongRange(IAST iterator) {
+    if (iterator.argSize() < 3 || iterator.argSize() > 4 || !iterator.forAll(IExpr::isInteger, 2)
+        || iterator.argSize() == 4 && !iterator.arg4().isPositive()) {
+      return false;
+    }
+    final IInteger step = iterator.argSize() == 4 ? (IInteger) iterator.arg4() : F.C1;
+    return !((IInteger) iterator.arg3()).subtract((IInteger) iterator.arg2()).div(step)
+        .isLT(F.ZZ(LONG_RANGE));
+  }
+
   /** The time budget of the closed form of a sum over a long range. */
   private static final long LONG_RANGE_MILLIS = 10_000L;
 
@@ -3101,7 +3945,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
    *
    * @return {@link F#NIL} if the sum isn't of this kind or has no closed form in time
    */
-  private static IExpr longRationalRangeSum(IExpr summand, IAST iterator, EvalEngine engine) {
+  private static @AllowNIL IExpr longRationalRangeSum(IExpr summand, IAST iterator,
+      EvalEngine engine) {
     if (iterator.argSize() < 3 || iterator.argSize() > 4 || !iterator.arg1().isSymbol()) {
       return F.NIL;
     }
@@ -3109,14 +3954,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr from = engine.evaluate(iterator.arg2());
     IExpr to = engine.evaluate(iterator.arg3());
     IExpr step = iterator.argSize() == 4 ? engine.evaluate(iterator.arg4()) : F.C1;
-    if (!from.isInteger() || !to.isInteger() || !step.isInteger() || !((IInteger) step).isPositive()
-        || summand.isFree(k) || !summand.isFree(x -> x.isInexactNumber(), false)) {
+    if (!isLongRange(F.List(k, from, to, step)) || summand.isFree(k)
+        || !summand.isFree(x -> x.isInexactNumber(), false)
+        || !isRationalFunction(summand, k, engine)
+        || !hasTermsOfSymbolicValue(summand, k, (IInteger) from, (IInteger) to, (IInteger) step,
+            engine)) {
       return F.NIL;
     }
     IInteger count = ((IInteger) to).subtract((IInteger) from).div((IInteger) step);
-    if (count.isLT(F.ZZ(LONG_RANGE)) || !isRationalFunction(summand, k, engine)) {
-      return F.NIL;
-    }
     if (!step.isOne()) {
       // k == a + d*j for j == 0, ..., (b-a)/d
       ISymbol j = F.Dummy("j");
@@ -3832,6 +4677,35 @@ public class Sum extends ListFunctions.Table implements SumRules {
   }
 
   /**
+   * The series of a product with a power <code>b^(e0+e1*k)</code> whose exponent has a symbolic
+   * constant part <code>e0</code>, as <code>b^e0</code> times the series with
+   * <code>b^(e1*k)</code>: <code>(-1)^(i+j)/j^2</code> for the index <code>j</code>.
+   *
+   * @return {@link F#NIL} if there is no such power or the series isn't found
+   */
+  private static @AllowNIL IExpr withoutConstantPower(IExpr term, ISymbol k, IExpr from,
+      EvalEngine engine) {
+    final IASTAppendable constant = F.TimesAlloc(2);
+    final IASTAppendable rest = F.TimesAlloc(4);
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+      if (factor.isPower() && factor.base().isFree(k, true) && factor.exponent().isPlus()) {
+        final IExpr[] linear = factor.exponent().linear(k);
+        if (linear != null && !linear[1].isZero() && !linear[0].isNumber()) {
+          constant.append(F.Power(factor.base(), linear[0]));
+          rest.append(F.Power(factor.base(), F.Times(linear[1], k)));
+          continue;
+        }
+      }
+      rest.append(factor);
+    }
+    if (constant.isEmpty()) {
+      return F.NIL;
+    }
+    final IExpr sum = engine.evaluateNIL(F.Sum(rest.oneIdentity1(), F.list(k, from, F.CInfinity)));
+    return sum.isPresent() && sum.isFreeAST(S.Sum) ? F.Times(constant, sum) : F.NIL;
+  }
+
+  /**
    * The summand with every factor <code>b^(e0 + e1*k)</code>, whose base is free of the index
    * <code>k</code> and whose exponent is linear in <code>k</code> but not <code>k</code> itself,
    * written as <code>b^e0*(b^e1)^k</code>. For an integer <code>k</code> both are the same.
@@ -4400,6 +5274,28 @@ public class Sum extends ListFunctions.Table implements SumRules {
     if (expr.isZero()) {
       return F.C0;
     }
+    if (to.isInfinity() && !from.isInteger() && !from.isNumericFunction(true)) {
+      // the series from 0 without the terms before a symbolic lower limit
+      final IExpr before =
+          exponentialPartialSum(expr, var, F.C0, engine.evaluate(F.Plus(F.CN1, from)), engine);
+      if (before.isPresent()) {
+        final IExpr series = engine.evaluateNIL(F.Sum(expr, F.list(var, F.C0, to)));
+        if (series.isPresent() && series.isFreeAST(S.Sum)) {
+          return engine.evaluate(F.Subtract(series, before));
+        }
+      }
+    }
+    if (to.isInfinity() && from.isInteger() && !from.isNegative()
+        && SumStructured.isDivergentCentralBinomial(expr, var, engine)) {
+      // Sum does not converge.
+      return Errors.printMessage(S.Sum, "div", F.List(), engine);
+    }
+    if (to.isInfinity() && (from.isInteger() || from.isNegativeInfinity())) {
+      IExpr structured = SumStructured.sum(expr, var, from, engine);
+      if (structured.isPresent()) {
+        return structured;
+      }
+    }
     if (to.isInfinity() && from.isInteger() && !from.isNegative()) {
       IExpr exponential = polynomialExponentialSeries(expr, var, (IInteger) from, engine);
       if (exponential.isPresent()) {
@@ -4554,6 +5450,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
         if (sum.isPresent() && sum.isFreeAST(S.Sum)) {
           return sum;
         }
+      }
+    }
+    if (to.isInfinity()) {
+      final IExpr sum = withoutConstantPower(expr, var, from, engine);
+      if (sum.isPresent()) {
+        return sum;
       }
     }
     if (to.isInfinity() && from.isInteger() && !from.isNegative() && !engine.isNumericMode()) {
@@ -4715,8 +5617,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
         () -> engine.evalQuiet(
             F.Limit(F.Abs(F.Divide(F.subst(f, k, F.Plus(k, F.C1)), f)), F.Rule(k, F.CInfinity))),
         millis);
-    return ratio.isPresent() && (ratio.isInfinity()
-        || (ratio.isRealResult() && engine.evalTrue(F.Greater(ratio, F.C1))));
+    if (ratio.isPresent() && (ratio.isInfinity()
+        || (ratio.isRealResult() && engine.evalTrue(F.Greater(ratio, F.C1))))) {
+      return true;
+    }
+    // Sin(k)^2/k is 1/(2*k)-Cos(2*k)/(2*k)
+    return TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.binaryAST2(S.SumConvergence, f, k)), millis).isFalse();
   }
 
   /**
@@ -4773,6 +5680,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr s = F.C0;
     IExpr arithmetic = F.NIL;
     IExpr secondDivisorSigma = F.NIL;
+    final IExpr sign = F.Power(F.CN1, n);
+    final boolean isAlternatingLogarithm = factors.contains(sign) && factors.contains(F.Log(n));
     for (IExpr factor : factors) {
       if (factor.isFree(n, true)) {
         constant.append(factor);
@@ -4780,6 +5689,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
         s = engine.evaluate(F.Subtract(s, F.C1));
       } else if (factor.isPower() && factor.base().equals(n) && factor.exponent().isFree(n, true)) {
         s = engine.evaluate(F.Subtract(s, factor.exponent()));
+      } else if (isAlternatingLogarithm && factor.equals(sign)) {
+        continue;
       } else if (arithmetic.isNIL()) {
         arithmetic = factor;
       } else if (secondDivisorSigma.isNIL() && isDivisorSigma(arithmetic, n)
@@ -4800,7 +5711,33 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr generating;
     IExpr abscissa = F.C1;
     boolean conditionalAtOne = false;
-    if (secondDivisorSigma.isPresent()) {
+    final IExpr logarithm = arithmetic.isPower() ? arithmetic.base() : arithmetic;
+    if (isAlternatingLogarithm) {
+      if (!arithmetic.isLog()) {
+        return F.NIL;
+      }
+      // the derivative of (2^(1-s)-1)*Zeta(s), which has a removable singularity at 1
+      final IExpr power = F.Power(F.C2, F.Subtract(F.C1, s));
+      generating = s.isOne()
+          ? F.Subtract(F.Times(S.EulerGamma, F.Log(F.C2)), F.Times(F.C1D2, F.Sqr(F.Log(F.C2))))
+          : F.Plus(F.Times(F.Log(F.C2), power, F.Zeta(s)),
+              F.Times(F.Subtract(F.C1, power), F.unaryAST1(
+                  F.unaryAST1(F.unaryAST1(S.Derivative, F.C1), S.Zeta), s)));
+      abscissa = F.C0;
+    } else if (logarithm.equals(F.Log(n)) && (arithmetic.isLog() || arithmetic.exponent().isInteger()
+        && arithmetic.exponent().isPositive())) {
+      // the derivatives of 1/n^s
+      final IExpr m = arithmetic.isLog() ? F.C1 : arithmetic.exponent();
+      generating = F.Times(F.Power(F.CN1, m), F.unaryAST1(
+          F.unaryAST1(F.unaryAST1(S.Derivative, m), S.Zeta), s));
+    } else if (arithmetic.equals(F.Power(F.CN1, n))) {
+      generating =
+          F.Times(F.Subtract(F.Power(F.C2, F.Subtract(F.C1, s)), F.C1), F.Zeta(s));
+      abscissa = F.C0;
+      if (s.isOne()) {
+        return F.NIL;
+      }
+    } else if (secondDivisorSigma.isPresent()) {
       // Ramanujan's formula
       final IExpr a = arithmetic.first();
       final IExpr b = secondDivisorSigma.first();
@@ -4837,6 +5774,16 @@ public class Sum extends ListFunctions.Table implements SumRules {
         && arithmetic.exponent().isAST(S.PrimeNu, 2) && arithmetic.exponent().first().equals(n)) {
       // the number of the squarefree divisors
       generating = F.Divide(F.Sqr(F.Zeta(s)), F.Zeta(F.Times(F.C2, s)));
+    } else if (arithmetic.isAST(S.SquaresR, 3) && arithmetic.second().equals(n)
+        && arithmetic.first().equals(F.C2)) {
+      // 4*Zeta(s)*(1-1/3^s+1/5^s-...)
+      generating = F.Times(F.C4, F.Zeta(s), dirichletBeta(s));
+    } else if (arithmetic.isAST(S.SquaresR, 3) && arithmetic.second().equals(n)
+        && arithmetic.first().equals(F.C4)) {
+      // the number is 8 times the sum of the divisors which aren't multiples of 4
+      generating = F.Times(F.C8, F.Subtract(F.C1, F.Power(F.C4, F.Subtract(F.C1, s))), F.Zeta(s),
+          F.Zeta(F.Subtract(s, F.C1)));
+      abscissa = F.C2;
     } else {
       return F.NIL;
     }
@@ -4850,6 +5797,24 @@ public class Sum extends ListFunctions.Table implements SumRules {
       return F.NIL;
     }
     return engine.evaluate(F.Times(constant.oneIdentity1(), generating));
+  }
+
+  /** The largest exponent for which {@link #dirichletBeta} is written with an Euler number. */
+  private static final int MAX_BETA_VALUE = 100;
+
+  /** <code>1-1/3^s+1/5^s-1/7^s+...</code>. */
+  private static IExpr dirichletBeta(IExpr s) {
+    if (s.equals(F.C2)) {
+      return S.Catalan;
+    }
+    final int n = s.toIntDefault();
+    if (n > 0 && n <= MAX_BETA_VALUE && n % 2 == 1) {
+      // Abs(EulerE(n-1))*Pi^n/(2^(n+1)*(n-1)!)
+      return F.Times(F.Abs(F.EulerE(F.ZZ(n - 1))), F.Power(S.Pi, s),
+          F.Power(F.Times(F.Power(F.C2, F.ZZ(n + 1)), F.Factorial(F.ZZ(n - 1))), F.CN1));
+    }
+    return F.Times(F.Power(F.C4, F.Negate(s)),
+        F.Subtract(F.Zeta(s, F.C1D4), F.Zeta(s, F.QQ(3, 4))));
   }
 
   /** Test for <code>DivisorSigma(k, n)</code> with a <code>k</code> free of <code>n</code>. */
@@ -5368,13 +6333,74 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
       if (infinite) {
         // the first order parts cancel against each other, which Together() carries out
-        return engine.evaluate(F.Together(result));
+        final IExpr polyGammas = engine.evaluate(F.Together(result));
+        if (!from.isNumber()) {
+          return withoutIntegerShifts(polyGammas, engine).orElse(polyGammas);
+        }
+        return polyGammas;
       }
       return engine.evaluate(result);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
+  }
+
+  /** The largest difference of two arguments in {@link #withoutIntegerShifts}. */
+  private static final int MAX_SHIFT = 32;
+
+  /**
+   * The expression without the functions <code>PolyGamma(m,x+d)</code>, if there is
+   * <code>PolyGamma(m,x)</code> for a positive integer <code>d</code>, too:
+   * <code>PolyGamma(0,x+1)-PolyGamma(0,x)</code> is <code>1/x</code>.
+   *
+   * @return {@link F#NIL} if there are no such functions or if none cancels
+   */
+  private static @AllowNIL IExpr withoutIntegerShifts(IExpr f, EvalEngine engine) {
+    final Set<IExpr> functions = new LinkedHashSet<IExpr>();
+    f.has(x -> {
+      if (x.isAST(S.PolyGamma, 3) && x.first().isInteger()) {
+        functions.add(x);
+      }
+      return false;
+    }, true);
+    final IExpr shifted = f.replaceAll(x -> {
+      if (!functions.contains(x)) {
+        return F.NIL;
+      }
+      IExpr base = F.NIL;
+      int shift = 0;
+      for (IExpr y : functions) {
+        final int d = y.first().equals(x.first())
+            ? engine.evaluate(F.Expand(F.Subtract(x.second(), y.second()))).toIntDefault()
+            : 0;
+        if (d > shift && d <= MAX_SHIFT) {
+          base = y;
+          shift = d;
+        }
+      }
+      if (base.isNIL()) {
+        return F.NIL;
+      }
+      final IInteger order = (IInteger) x.first();
+      final IASTAppendable sum = F.PlusAlloc(shift);
+      for (int i = 0; i < shift; i++) {
+        sum.append(
+            F.Power(F.Plus(base.second(), F.ZZ(i)), F.Subtract(F.CN1, order)));
+      }
+      return F.Plus(base, F.Times(F.Power(F.CN1, order), F.Factorial(order), sum));
+    });
+    if (shifted.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr result = engine.evaluate(F.Expand(shifted));
+    if (result.isFree(S.PolyGamma, true)) {
+      return engine.evaluate(F.Factor(result));
+    }
+    functions.removeIf(x -> !result.isFree(x, true));
+    return !functions.isEmpty()
+        ? result
+        : F.NIL;
   }
 
   /**
@@ -5839,8 +6865,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
   /**
    * Polynomial antidifference using Newton forward differences in the falling-factorial basis (no
-   * Bernoulli numbers). For a polynomial <code>p(var)</code> of degree <code>d</code> the
-   * antidifference is <code>Sum_{m=0..d} (Delta^m p)(0)/(m+1) * FactorialPower(var, m+1)</code>.
+   * Bernoulli numbers). A polynomial <code>p(var)</code> of degree <code>d</code> is
+   * <code>Sum_{m=0..d} (Delta^m p)(0)/m! * FactorialPower(var, m)</code>, so its antidifference is
+   * <code>Sum_{m=0..d} (Delta^m p)(0)/(m+1)! * FactorialPower(var, m+1)</code>.
    */
   private static IExpr polynomialAntidifference(IExpr term, ISymbol var, EvalEngine engine) {
     if (!engine.evalTrue(F.PolynomialQ(term, var))) {
@@ -5862,7 +6889,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (cmValue.isZero()) {
         continue;
       }
-      result.append(F.Times(F.Times(cmValue, F.Power(F.ZZ(m + 1), F.CN1)),
+      result.append(F.Times(F.Times(cmValue, F.Power(F.Factorial(F.ZZ(m + 1)), F.CN1)),
           F.FactorialPower(var, F.ZZ(m + 1))));
     }
     return engine.evaluate(result);
@@ -6058,45 +7085,191 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return new IExpr[] {num, den};
   }
 
+  /** The largest shift <code>m</code> of <code>(k+m)!</code> and degree in a partial sum. */
+  private static final int MAX_PARTIAL_SUM_SHIFT = 20;
+
   /**
-   * <code>Sum(c x^k/k!, {k, a, n})</code> for an integer <code>a &gt;= 0</code> and <code>c, x</code>
-   * free of <code>k</code>: the partial sums of the exponential series are regularized incomplete
-   * Gamma functions, <code>c E^x (Gamma(n+1, x)/n! - Gamma(a, x)/(a-1)!)</code>, without the second
-   * term for <code>a = 0</code>.
+   * <code>Sum(c*x^k*p(k)/(k+m)!, {k, a, n})</code> for integers <code>a, m</code>, a polynomial
+   * <code>p</code> and <code>c, x</code> free of <code>k</code>.
+   * <p>
+   * In the falling factorials of <code>j=k+m</code> the polynomial is
+   * <code>Sum(d(i)*j!/(j-i)!)</code>, and <code>Sum(x^(j-i)/(j-i)!)</code> is a partial sum of the
+   * exponential series up to <code>n+m-i</code>. They all differ by a few terms from
+   * <code>Sum(x^l/l!, {l, 0, n}) == E^x*Gamma(n+1, x)/n!</code>.
    *
    * @return {@link F#NIL} if the summand isn't of this form
    */
   private static IExpr exponentialPartialSum(IExpr term, ISymbol k, IExpr from, IExpr to,
       EvalEngine engine) {
-    if (!from.isInteger() || from.isNegative() || !to.isFree(k) || to.isNumber()) {
+    if (!from.isInteger() || !to.isFree(k) || to.isNumericFunction(true)) {
       return F.NIL;
     }
-    IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
-    IExpr base = null;
-    boolean factorial = false;
-    IASTAppendable coefficient = F.TimesAlloc(factors.argSize());
-    for (IExpr factor : factors) {
-      if (factor.isPower() && factor.exponent().equals(k) && factor.base().isFree(k)
-          && base == null) {
-        base = factor.base();
-      } else if (factor.isPower() && factor.exponent().isMinusOne()
-          && factor.base().equals(F.Factorial(k)) && !factorial) {
-        factorial = true;
-      } else if (factor.isFree(k)) {
-        coefficient.append(factor);
+    final IASTAppendable coefficient = F.TimesAlloc();
+    final IASTAppendable others = F.TimesAlloc();
+    final IExpr base = splitPowers(term, k, coefficient, others);
+    if (base.isNIL()) {
+      return F.NIL;
+    }
+    IExpr shift = F.NIL;
+    final IASTAppendable polynomial = F.TimesAlloc(others.argSize());
+    for (IExpr factor : others) {
+      if (factor.isPower() && factor.exponent().isMinusOne()
+          && factor.base().isAST(S.Factorial, 2) && shift.isNIL()) {
+        final IExpr[] linear = factor.base().first().linear(k);
+        if (linear == null || !linear[1].isOne() || !linear[0].isInteger()) {
+          return F.NIL;
+        }
+        shift = linear[0];
+      } else if (factor.isPolynomial(k)) {
+        polynomial.append(factor);
       } else {
         return F.NIL;
       }
     }
-    if (base == null || !factorial) {
+    if (shift.isNIL()) {
       return F.NIL;
     }
-    IExpr upper = F.Divide(F.Gamma(F.Plus(to, F.C1), base), F.Factorial(to));
-    if (!from.isZero()) {
-      IExpr a = from;
-      upper = F.Subtract(upper, F.Divide(F.Gamma(a, base), F.Factorial(F.Plus(a, F.CN1))));
+    final int m = shift.toIntDefault();
+    final int a = from.toIntDefault();
+    final int start = a + m;
+    if (Math.abs((long) m) > MAX_PARTIAL_SUM_SHIFT || a == Integer.MIN_VALUE || start < 0
+        || start > 5 * MAX_PARTIAL_SUM_SHIFT) {
+      return F.NIL;
     }
-    return engine.evaluate(F.Times(coefficient.oneIdentity1(), F.Exp(base), upper));
+    final IExpr x = engine.evaluate(base);
+    if (x.isZero()) {
+      return F.NIL;
+    }
+    // p(j-m) divided by j, j-1, j-2, ...: the remainders are the coefficients d(i)
+    IExpr rest = engine.evaluate(
+        F.Expand(F.subst(polynomial.oneIdentity1(), k, F.Subtract(k, F.ZZ(m)))));
+    final List<IExpr> falling = new ArrayList<IExpr>();
+    while (!rest.isZero()) {
+      if (falling.size() > MAX_PARTIAL_SUM_SHIFT) {
+        return F.NIL;
+      }
+      final IExpr root = F.ZZ(falling.size());
+      falling.add(engine.evaluate(F.subst(rest, k, root)));
+      rest = engine
+          .evaluate(F.Expand(F.PolynomialQuotient(rest, F.Subtract(k, root), k)));
+    }
+    IExpr series = F.C0;
+    final IASTAppendable terms = F.PlusAlloc(16);
+    for (int i = 0; i < falling.size(); i++) {
+      final IExpr d = engine.evaluate(F.Times(falling.get(i), F.Power(x, i - m)));
+      if (d.isZero()) {
+        continue;
+      }
+      series = F.Plus(series, d);
+      // the terms between the upper bounds n+m-i and n
+      for (int l = 1; l <= m - i; l++) {
+        final IExpr upper = F.Plus(to, F.ZZ(l));
+        terms.append(F.Times(d, F.Power(x, upper), F.Power(F.Factorial(upper), F.CN1)));
+      }
+      for (int l = 0; l > m - i; l--) {
+        final IASTAppendable product = F.TimesAlloc(-l);
+        for (int q = 0; q > l; q--) {
+          product.append(F.Plus(to, F.ZZ(q)));
+        }
+        terms.append(F.Times(F.CN1, d, product.oneIdentity1(), F.Power(x, F.Plus(to, F.ZZ(l))),
+            F.Power(F.Factorial(to), F.CN1)));
+      }
+      // the terms before the lower bound
+      for (int l = 0; l < start - i; l++) {
+        terms.append(F.Times(F.CN1, d, F.Power(x, l), F.Power(F.Factorial(F.ZZ(l)), F.CN1)));
+      }
+    }
+    series = engine.evaluate(F.Together(series));
+    terms.append(
+        F.Times(series, F.Exp(x), F.Gamma(F.Plus(to, F.C1), x), F.Power(F.Factorial(to), F.CN1)));
+    return engine.evaluate(F.Times(coefficient.oneIdentity1(), engine.evaluate(terms)));
+  }
+
+  /**
+   * Write a summand as <code>coefficient*base^k*others</code>.
+   *
+   * @param coefficient receives the factors which are free of <code>k</code>
+   * @param others receives the factors which aren't powers of a constant base
+   * @return the base, which is <code>1</code> without such powers, or {@link F#NIL} if an exponent
+   *         isn't linear in <code>k</code> with integer coefficients
+   */
+  private static @AllowNIL IExpr splitPowers(IExpr term, ISymbol k, IASTAppendable coefficient,
+      IASTAppendable others) {
+    IExpr base = F.C1;
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
+      if (factor.isFree(k)) {
+        coefficient.append(factor);
+      } else if (factor.isPower() && factor.base().isFree(k)) {
+        final IExpr[] linear = factor.exponent().linear(k);
+        if (linear == null || !linear[1].isInteger() || !linear[0].isInteger()) {
+          return F.NIL;
+        }
+        base = F.Times(base, F.Power(factor.base(), linear[1]));
+        coefficient.append(F.Power(factor.base(), linear[0]));
+      } else {
+        others.append(factor);
+      }
+    }
+    return base;
+  }
+
+  /**
+   * <code>Sum(c*x^k/(q*k+r)^s, {k, a, n}) == c/q^s*(x^a*LerchPhi(x,s,a+r/q) -
+   * x^(n+1)*LerchPhi(x,s,n+1+r/q))</code> for rational numbers <code>q, r</code> with
+   * <code>a+r/q&gt;0</code>, a positive integer <code>s</code> and a parameter <code>x</code> or a
+   * number <code>x</code> with an absolute value below <code>1</code>.
+   *
+   * @return {@link F#NIL} if the summand isn't of this form
+   */
+  private static @AllowNIL IExpr lerchPartialSum(IExpr term, ISymbol k, IExpr from, IExpr to,
+      EvalEngine engine) {
+    if (!from.isInteger() || !to.isFree(k) || to.isNumericFunction(true) || !term.isTimes()) {
+      return F.NIL;
+    }
+    final IASTAppendable coefficient = F.TimesAlloc();
+    final IASTAppendable others = F.TimesAlloc();
+    final IExpr base = splitPowers(term, k, coefficient, others);
+    if (base.isNIL()) {
+      return F.NIL;
+    }
+    IExpr denominator = F.NIL;
+    IExpr s = F.NIL;
+    for (IExpr factor : others) {
+      if (factor.isPower() && factor.exponent().isInteger()
+          && factor.exponent().isNegative() && denominator.isNIL()) {
+        denominator = factor.base();
+        s = factor.exponent().negate();
+      } else {
+        return F.NIL;
+      }
+    }
+    if (denominator.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr[] linear = denominator.linear(k);
+    if (linear == null || !linear[1].isRational() || !linear[0].isRational()) {
+      return F.NIL;
+    }
+    final IExpr x = engine.evaluate(base);
+    if (x.isNumericFunction(true) ? !engine.evalTrue(F.Less(F.Abs(x), F.C1)) || x.isZero()
+        : x.isOne()) {
+      return F.NIL;
+    }
+    final IExpr offset = engine.evaluate(F.Divide(linear[0], linear[1]));
+    final IExpr first = engine.evaluate(F.Plus(from, offset));
+    if (!first.isPositive()) {
+      return F.NIL;
+    }
+    // Sum(x^k/(k+first)^s, {k, 0, Infinity})
+    final IExpr whole = s.isOne() && first.isOne()
+        ? F.Times(F.CN1, F.Power(x, F.Subtract(from, F.C1)), F.Log(F.Subtract(F.C1, x)))
+        : first.isOne() ? F.Times(F.Power(x, F.Subtract(from, F.C1)), F.PolyLog(s, x))
+            : F.Times(F.Power(x, from), F.LerchPhi(x, s, first));
+    final IExpr next = F.Plus(to, F.C1);
+    final IExpr tail =
+        F.Times(F.Power(x, next), F.LerchPhi(x, s, F.Plus(next, offset)));
+    return engine.evaluate(F.Times(coefficient.oneIdentity1(),
+        F.Power(linear[1], s.negate()), F.Subtract(whole, tail)));
   }
 
   /**
@@ -6187,6 +7360,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (residues.isPresent()) {
         return residues;
       }
+      final IExpr[] signed = withoutSign(f, k, engine);
+      if (signed != null) {
+        residues = residueSum(signed[1], k, true, engine);
+        if (residues.isPresent()) {
+          return engine.evaluate(F.Times(signed[0], residues));
+        }
+      }
       result = engine.evaluate(F.Plus(F.Sum(f, F.List(k, F.C0, F.CInfinity)),
           F.Sum(reflected, F.List(k, F.C1, F.CInfinity))));
       if (result.isPlus() && result.isFreeAST(S.Sum)) {
@@ -6221,7 +7401,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
   /**
    * The sum over all integers of <code>f(k)</code>, or of <code>(-1)^k*f(k)</code> with the
-   * residues of <code>Pi*Csc(Pi*k)*f(k)</code> for an <code>alternating</code> sum.
+   * residues of <code>Pi*Csc(Pi*k)*f(k)</code> for an <code>alternating</code> sum, which converges
+   * for <code>1/k</code> already.
    */
   private static IExpr residueSum(IExpr f, ISymbol k, boolean alternating, EvalEngine engine) {
     if (!isRationalFunction(f, k, engine)) {
@@ -6232,7 +7413,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr denominator = engine.evaluate(F.Denominator(together));
     int numeratorDegree = degreeOf(numerator, k, engine);
     int denominatorDegree = degreeOf(denominator, k, engine);
-    if (numeratorDegree < 0 || denominatorDegree < numeratorDegree + 2) {
+    if (numeratorDegree < 0 || denominatorDegree < numeratorDegree + (alternating ? 1 : 2)) {
       return F.NIL;
     }
     List<IExpr> roots = SumHypergeometric.roots(denominator, k, engine);
@@ -6570,6 +7751,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
    */
   private static Integer shiftSlope(IExpr arg, ISymbol var) {
     IExpr[] lin = arg.linear(var);
+    if (lin == null && arg.isTimes()) {
+      // 2*(n-k)
+      lin = F.evalExpand(arg).linear(var);
+    }
     if (lin == null) {
       return null;
     }
@@ -6946,6 +8131,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
   @Override
   public void setUp(final ISymbol newSymbol) {
     newSymbol.setAttributes(Attribute.HOLDALL);
+    setOptions(newSymbol, defaultOptions());
     MATCHER1 = Suppliers.memoize(SumRules::init1);
   }
 }

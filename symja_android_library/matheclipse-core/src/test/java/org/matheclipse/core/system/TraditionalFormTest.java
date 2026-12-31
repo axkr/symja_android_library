@@ -54,9 +54,9 @@ public class TraditionalFormTest extends ExprEvaluatorTestCase {
   @Test
   public void testTraditionalFormSpecialNotation() {
     check("ToBoxes(TraditionalForm(HoldForm(Binomial(m, 3)))) // InputForm", //
-        "TagBox(FormBox(TagBox(RowBox({\"(\",GridBox({{\"m\"},{\"3\"}}),\")\"}),HoldForm),TraditionalForm),TraditionalForm,Editable->True)");
+        "TagBox(FormBox(TagBox(TemplateBox({\"m\",\"3\"},\"Binomial\"),HoldForm),TraditionalForm),TraditionalForm,Editable->True)");
     check("ToBoxes(TraditionalForm(HoldForm(Hypergeometric2F1(p, q, r, w)))) // InputForm", //
-        "TagBox(FormBox(TagBox(RowBox({RowBox({SubscriptBox(\"\",\"2\"),SubscriptBox(\"F\",\"1\")}),\"(\",RowBox({\"p\",\",\",\"q\",\";\",\"r\",\";\",\"w\"}),\")\"}),HoldForm),TraditionalForm),TraditionalForm,Editable->True)");
+        "TagBox(FormBox(TagBox(TemplateBox({\"p\",\"q\",\"r\",\"w\"},\"Hypergeometric2F1\"),HoldForm),TraditionalForm),TraditionalForm,Editable->True)");
     check("ToBoxes(TraditionalForm(HoldForm(Div(h, {u, v, w})))) // InputForm", //
         "TagBox(FormBox(TagBox(RowBox({SubscriptBox(\"∇\",RowBox({\"{\",RowBox({\"u\",\",\",\"v\",\",\",\"w\"}),\"}\"})),\"⋅\",\"h\"}),HoldForm),TraditionalForm),TraditionalForm,Editable->True)");
     check("ToBoxes(TraditionalForm(HoldForm(E(w)))) // InputForm", //
@@ -86,9 +86,9 @@ public class TraditionalFormTest extends ExprEvaluatorTestCase {
     check("ToBoxes(Cos(3*k) + Cos(k), TraditionalForm) // InputForm", //
         "FormBox(RowBox({RowBox({\"cos\",\"(\",\"k\",\")\"}),\"+\",RowBox({\"cos\",\"(\",RowBox({\"3\",\" \",\"k\"}),\")\"})}),TraditionalForm)");
     check("ToBoxes(w^3 + Abs(w), TraditionalForm) // InputForm", //
-        "FormBox(RowBox({RowBox({\"Abs\",\"(\",\"w\",\")\"}),\"+\",SuperscriptBox(\"w\",\"3\")}),TraditionalForm)");
+        "FormBox(RowBox({TemplateBox({\"w\"},\"Abs\"),\"+\",SuperscriptBox(\"w\",\"3\")}),TraditionalForm)");
     check("ToBoxes(Abs(v) + u, TraditionalForm) // InputForm", //
-        "FormBox(RowBox({RowBox({\"Abs\",\"(\",\"v\",\")\"}),\"+\",\"u\"}),TraditionalForm)");
+        "FormBox(RowBox({TemplateBox({\"v\"},\"Abs\"),\"+\",\"u\"}),TraditionalForm)");
     // a function without a fixed rank before the ranked ones; a power of a function as the
     // function
     check("ToBoxes(Cosh(r) + q(r), TraditionalForm) // InputForm", //
@@ -207,5 +207,37 @@ public class TraditionalFormTest extends ExprEvaluatorTestCase {
     // in StandardForm the product stays one fraction
     check("ToBoxes(5/3*(a + b/7)) // InputForm", //
         "FractionBox(RowBox({\"5\",\" \",RowBox({\"(\",RowBox({\"a\",\"+\",FractionBox(\"b\",\"7\")}),\")\"})}),\"3\")");
+  }
+
+  /** What the notation of a function is read back as. */
+  private void checkReadBack(String input, String expected) {
+    check("ToExpression(ToBoxes(HoldForm(" + input + "), TraditionalForm), StandardForm, Hold)", //
+        "Hold(" + expected + ")");
+  }
+
+  @Test
+  public void testNotationReadBack() {
+    checkReadBack("Binomial(m, 3)", "Binomial(m,3)");
+    checkReadBack("Hypergeometric2F1(p, q, r, w)", "Hypergeometric2F1(p,q,r,w)");
+    checkReadBack("Hypergeometric1F1(p, r, w)", "Hypergeometric1F1(p,r,w)");
+    checkReadBack("Hypergeometric0F1(r, w)", "Hypergeometric0F1(r,w)");
+    checkReadBack("Abs(u - v)", "Abs(u-v)");
+    checkReadBack("Surd(w, 7)", "Surd(w,7)");
+    checkReadBack("{{u, 2}, {v, w}}", "{{u,2},{v,w}}");
+  }
+
+  @Test
+  public void testIntegralsAndSums() {
+    check("ToBoxes(HoldForm(Integrate(g(u), {u, 2, w})), TraditionalForm) // InputForm", //
+        "FormBox(TagBox(RowBox({SubsuperscriptBox(\"∫\",\"2\",\"w\"),RowBox({RowBox({\"g\",\"(\",\"u\",\")\"}),RowBox({\"\\[DifferentialD]\",\"u\"})})}),HoldForm),TraditionalForm)");
+    check("ToBoxes(HoldForm(Product(g(j), {j, 3, m})), TraditionalForm) // InputForm", //
+        "FormBox(TagBox(RowBox({UnderoverscriptBox(\"∏\",RowBox({\"j\",\"=\",\"3\"}),\"m\"),RowBox({\"g\",\"(\",\"j\",\")\"})}),HoldForm),TraditionalForm)");
+    checkReadBack("Integrate(g(u) + 1, u)", "Integrate(g(u)+1,u)");
+    // the innermost integral is the one of the last variable
+    checkReadBack("Integrate(g(u, v), {u, 0, 1}, {v, 2, w})",
+        "Integrate(g(u,v),{u,0,1},{v,2,w})");
+    checkReadBack("4 * Sum(g(j) + j, {j, 2, m})^2", "4*Sum(g(j)+j,{j,2,m})^2");
+    // a sum with a step has no notation with limits
+    checkReadBack("Sum(g(j), {j, 1, m, 2})", "Sum(g(j),{j,1,m,2})");
   }
 }

@@ -40,13 +40,6 @@ The [A251599 Centers of rows of the triangular array formed by the natural numbe
 {1,2,3,5,8,9,13,18,19,25,32,33,41,50,51,61,72,73,85,98,99,113,128,129,145,162,163,181,200,201,221,242,243,265,288,289,313,338,339,365,392,393,421,450,451,481,512,513,545,578,579,613,648,649,685,722,723,761,800,801}
 ```
 
-The [A050250 Number of nonzero palindromes less than 10^n](https://oeis.org/A050250) integer sequence
-
-```
->> LinearRecurrence({1, 10, -10}, {9, 18, 108}, 30) 
-{9,18,108,198,1098,1998,10998,19998,109998,199998,1099998,1999998,10999998,19999998,109999998,199999998,1099999998,1999999998,10999999998,19999999998,109999999998,199999999998,1099999999998,1999999999998,10999999999998,19999999999998,109999999999998,199999999999998,1099999999999998,1999999999999998}
-```
-
 ```
 >> LinearRecurrence({1, 1}, {1, 1}, {5, 5})
 {5}
@@ -59,4 +52,4 @@ The [A050250 Number of nonzero palindromes less than 10^n](https://oeis.org/A050
 
 ### Github
 
-* [Implementation of LinearRecurrence](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L3545) 
+* [Implementation of LinearRecurrence](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/NumberTheory.java#L5068) 

@@ -4,7 +4,7 @@
 StringFreeQ("string", patt)
 ```
 
-> returns `True` if no substring in `string` matches the string expression `patt`, and returns `False` otherwise.
+> tests if a string is free of a pattern: the result is `False` if `patt` matches somewhere in `string`, and `True` if it does not.
  
 ```
 StringFreeQ({"s1", "s2", ...}, patt)
@@ -16,13 +16,13 @@ StringFreeQ({"s1", "s2", ...}, patt)
 StringFreeQ("string", {p1, p2, ...})
 ```
 
-> returns `True` if no substring matches any of the `pi`.
+> tests if `string` is free of all the patterns `pi`.
 
 ```
 StringFreeQ(patt)
 ```
 
-> represents an operator form of `StringFreeQ` that can be applied to an expression.
+> is the operator form: `StringFreeQ(patt)["string"]` is the same as `StringFreeQ("string", patt)`.
 
 See
 * [Wikipedia - Regular expression](https://en.wikipedia.org/wiki/Regular_expression)
@@ -63,4 +63,4 @@ False
 
 ### Github
 
-* [Implementation of StringFreeQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StringFunctions.java#L1465) 
+* [Implementation of StringFreeQ](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StringFunctions.java#L2440) 

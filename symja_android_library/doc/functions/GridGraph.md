@@ -33,4 +33,4 @@ See
 
 ### Github
 
-* [Implementation of GridGraph](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/GraphDataFunctions.java#L265) 
+* [Implementation of GridGraph](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-graphtheory/src/main/java/org/matheclipse/graphtheory/builtin/GraphDataFunctions.java#L726) 

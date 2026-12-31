@@ -1,5 +1,6 @@
 package org.matheclipse.core.eval.util;
 
+import org.hipparchus.complex.Complex;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.ExprAnalyzer;
 import org.matheclipse.core.expression.F;
@@ -102,6 +103,25 @@ public class InverseFunctionExpander {
   }
 
   /**
+   * Whether the number <code>w=u+I*v</code> is a value of the principal branch
+   * <code>ProductLog(z)</code>: <code>w&gt;=-1</code> for a real number, and
+   * <code>-Pi&lt;v&lt;Pi, u&gt;-v*Cot(v)</code> otherwise. The branch cut <code>z&lt;-1/E</code>
+   * takes the values of the upper boundary.
+   */
+  public static boolean isProductLogValue(IExpr w) {
+    if (w.isRealResult()) {
+      return EvalEngine.get().evalTrue(F.GreaterEqual(w, F.CN1));
+    }
+    final Complex value = w.evalfc();
+    final double v = value.getImaginary();
+    if (Math.abs(v) >= Math.PI) {
+      return false;
+    }
+    final double distance = value.getReal() + v / Math.tan(v);
+    return distance > 1.0e-12 || (distance >= -1.0e-12 && v > 0.0);
+  }
+
+  /**
    * Substitute the dummy {@link ExprAnalyzer#$InverseFunction} in the <code>expr</code> with the
    * inverse function associated with the <code>symbol</code>.
    *
@@ -142,6 +162,11 @@ public class InverseFunctionExpander {
                 F.Or(F.And(F.Equal(F.Re(arg), F.CNPiHalf), F.Less(F.Im(arg), F.C0)),
                     F.Less(F.CNPiHalf, F.Re(arg), F.CPiHalf),
                     F.And(F.Equal(F.Re(arg), F.CPiHalf), F.Greater(F.Im(arg), F.C0))));
+          case ID.ProductLog:
+            return arg.isNumericFunction(true) //
+                ? F.ConditionalExpression(F.Times(arg, F.Exp(arg)),
+                    F.booleSymbol(isProductLogValue(arg)))
+                : F.NIL;
           case ID.Cos:
             return F.List(//
                 F.ConditionalExpression(//

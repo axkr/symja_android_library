@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -1162,6 +1163,9 @@ public class EvalEngine implements Serializable {
    */
   private transient Map<Class<?>, Object> fSessionObjects;
 
+  /** What is done after the current input, see {@link #afterInput(Runnable)}, or null. */
+  private transient List<Runnable> fAfterInput = null;
+
   /**
    * The object of the given type which belongs to this session, for a feature module whose state
    * must not be seen by the other sessions of a server.
@@ -1210,6 +1214,13 @@ public class EvalEngine implements Serializable {
    * makes of itself.
    */
   private transient ISymbol fLibraryFunction = null;
+
+  /**
+   * The functions <code>Sum</code> and <code>Product</code> whose stored options are already used for
+   * the call which is evaluated now, see {@link #evalWithUsedOptions(ISymbol, Supplier)}; mostly
+   * empty.
+   */
+  private transient Set<ISymbol> fUsedOptions = Collections.emptySet();
 
   transient int fConstantCounter;
 
@@ -1438,6 +1449,7 @@ public class EvalEngine implements Serializable {
     stream.defaultReadObject();
     fSessionID = "";
     fOutListDisabled = true;
+    fUsedOptions = Collections.emptySet();
   }
 
   /**
@@ -2094,6 +2106,7 @@ public class EvalEngine implements Serializable {
     engine.fBuiltinOptions = fBuiltinOptions;
     engine.fSessionObjects = fSessionObjects;
     engine.fLibraryFunction = fLibraryFunction;
+    engine.fUsedOptions = fUsedOptions;
     engine.fErrorPrintStream = fErrorPrintStream;
     engine.fEvalLHSMode = fEvalLHSMode;
     engine.fEvalRHSMode = fEvalRHSMode;
@@ -2219,6 +2232,48 @@ public class EvalEngine implements Serializable {
       return c;
     }
     return null;
+  }
+
+  /**
+   * Do something after the evaluation of the current input, which is what the user has entered or an
+   * expression in a file: a change which that evaluation must not see.
+   */
+  public void afterInput(Runnable change) {
+    if (fAfterInput == null) {
+      fAfterInput = new ArrayList<Runnable>();
+    }
+    fAfterInput.add(change);
+  }
+
+  /** An input was evaluated: make the changes of {@link #afterInput(Runnable)}. */
+  public void inputEvaluated() {
+    if (fAfterInput != null) {
+      final List<Runnable> changes = fAfterInput;
+      fAfterInput = null;
+      changes.forEach(Runnable::run);
+    }
+  }
+
+  /** The number of contexts which were begun and haven't ended yet. */
+  public int openContexts() {
+    return fContextPathStack.size();
+  }
+
+  /**
+   * End the contexts which a file has begun, because the evaluation of the file was stopped. What
+   * they are nested in is as before; a package which was begun doesn't count as loaded.
+   *
+   * @param openContexts the number of contexts which were open before, see {@link #openContexts()}
+   * @param loadedPackages tells whether a package was already loaded before
+   */
+  public void abandonContexts(int openContexts, Predicate<String> loadedPackages) {
+    while (fContextPathStack.size() > openContexts) {
+      final String contextName = fContextPath.currentContext().completeContextName();
+      fContextPath = fContextPathStack.pop();
+      if (!loadedPackages.test(contextName)) {
+        fContextPath.removePackage(contextName);
+      }
+    }
   }
 
   /**
@@ -4913,16 +4968,53 @@ public class EvalEngine implements Serializable {
     return evaluate(F.N(expr));
   }
 
+  /**
+   * Evaluates <code>expr</code> numerically with the given number of digits. The number of digits
+   * in which machine numbers are printed stays the one from before the call.
+   *
+   * @param expr the expression to be evaluated numerically
+   * @param precision the number of digits
+   * @return the numerically evaluated expression
+   */
   public final IExpr evalN(final IExpr expr, long precision) {
     // A numeric value which an evaluation asks for on its way - a comparison, a test for zero -
     // does not warn that its extra precision is used up: an expression which is exactly zero
     // always uses it up. The warning belongs to the N of the input.
     final boolean quietLimit = fPrecisionLimitQuiet;
+    // N(expr, digits) leaves its digits as the number of figures to display
+    final int oldSignificantFigures = fSignificantFigures;
     fPrecisionLimitQuiet = true;
     try {
       return evaluate(F.N(expr, F.ZZ(precision)));
     } finally {
       fPrecisionLimitQuiet = quietLimit;
+      fSignificantFigures = oldSignificantFigures;
+    }
+  }
+
+  /**
+   * The numeric value of an expression without inexact numbers with the given number of right
+   * digits, as {@link #evalN(IExpr, long)} gives it, for an evaluation which needs more digits than
+   * can be requested by <code>N</code>: the integer part of <code>10^400*Pi</code>. If the extra
+   * precision is used up, the result has the precision or accuracy which was reached.
+   *
+   * @param expr an exact expression
+   * @param precision the number of digits
+   */
+  public final IExpr evalExactN(final IExpr expr, long precision) {
+    final boolean quietLimit = fPrecisionLimitQuiet;
+    final boolean oldNumericMode = isNumericMode();
+    final long oldPrecision = getNumericPrecision();
+    final int oldSignificantFigures = fSignificantFigures;
+    fPrecisionLimitQuiet = true;
+    suspendSignificance();
+    try {
+      setNumericMode(false);
+      return org.matheclipse.core.reflection.system.N.evalN2(expr, precision, this);
+    } finally {
+      resumeSignificance();
+      fPrecisionLimitQuiet = quietLimit;
+      setNumericMode(oldNumericMode, oldPrecision, oldSignificantFigures);
     }
   }
 
@@ -5368,20 +5460,13 @@ public class EvalEngine implements Serializable {
     }
 
     if (sBuiltinOptions && builtinOptions().fChangesValues && (fLibraryFunction == null //
-        ? LibraryFunctions.isLibraryCall(symbol, ast)
+        ? LibraryFunctions.isLibraryFunction(symbol)
         : fLibraryFunction == symbol)) {
       // the options stored with SetOptions are for the calls of the user, and not for the calls the
       // function makes of itself; an expression which doesn't evaluate with them may evaluate
       // without them, and the other way round
-      final ISymbol outer = fLibraryFunction;
-      fLibraryFunction = outer == null ? symbol : S.None;
-      incEpoch();
-      try {
-        temp = evalASTBuiltinFunction(symbol, ast);
-      } finally {
-        fLibraryFunction = outer;
-        incEpoch();
-      }
+      temp = evalAsLibraryFunction(fLibraryFunction == null ? symbol : S.None,
+          () -> evalASTBuiltinFunction(symbol, ast));
     } else {
       temp = evalASTBuiltinFunction(symbol, ast);
     }
@@ -6539,8 +6624,74 @@ public class EvalEngine implements Serializable {
    *         function calls it
    */
   public IAST getBuiltinOptions(ISymbol symbol) {
-    return fLibraryFunction == null || fLibraryFunction == symbol ? builtinOptions().fOptions.get(symbol)
-        : null;
+    return (fLibraryFunction == null || fLibraryFunction == symbol)
+        && !fUsedOptions.contains(symbol) ? builtinOptions().fOptions.get(symbol) : null;
+  }
+
+  /**
+   * Whether the user stored options with <code>SetOptions</code> which may change a value, and no
+   * library function is evaluated now.
+   *
+   * @see #evalLibraryAlgorithm(ISymbol, Supplier)
+   */
+  public boolean hasUserOptions() {
+    return sBuiltinOptions && fLibraryFunction == null && builtinOptions().fChangesValues;
+  }
+
+  /**
+   * Run an algorithm of the built-in <code>symbol</code>. The functions it calls use their default
+   * options, and not the ones the user stored with <code>SetOptions</code>. For a function like
+   * <code>Sum</code>, which also evaluates expressions of the user.
+   */
+  public @AllowNIL IExpr evalLibraryAlgorithm(ISymbol symbol, Supplier<IExpr> algorithm) {
+    return hasUserOptions() ? evalAsLibraryFunction(symbol, algorithm) : algorithm.get();
+  }
+
+  /**
+   * Evaluate a call of the built-in <code>symbol</code> into which its stored options are already
+   * written: the calls it makes of itself have the default options, the other functions have the ones
+   * of the user.
+   */
+  public @AllowNIL IExpr evalWithUsedOptions(ISymbol symbol, Supplier<IExpr> algorithm) {
+    final Set<ISymbol> used = Collections.newSetFromMap(new IdentityHashMap<>());
+    used.addAll(fUsedOptions);
+    used.add(symbol);
+    return evalWithUsedOptions(used, algorithm);
+  }
+
+  /**
+   * Evaluate the terms of a sum or product, which are expressions of the user, with all stored
+   * options.
+   *
+   * @see #evalWithUsedOptions(ISymbol, Supplier)
+   */
+  public @AllowNIL IExpr evalUserTerms(Supplier<IExpr> terms) {
+    return fUsedOptions.isEmpty() ? terms.get()
+        : evalWithUsedOptions(Collections.emptySet(), terms);
+  }
+
+  private @AllowNIL IExpr evalWithUsedOptions(Set<ISymbol> used, Supplier<IExpr> algorithm) {
+    final Set<ISymbol> outer = fUsedOptions;
+    fUsedOptions = used;
+    incEpoch();
+    try {
+      return algorithm.get();
+    } finally {
+      fUsedOptions = outer;
+      incEpoch();
+    }
+  }
+
+  private @AllowNIL IExpr evalAsLibraryFunction(ISymbol symbol, Supplier<IExpr> algorithm) {
+    final ISymbol outer = fLibraryFunction;
+    fLibraryFunction = symbol;
+    incEpoch();
+    try {
+      return algorithm.get();
+    } finally {
+      fLibraryFunction = outer;
+      incEpoch();
+    }
   }
 
   /**
@@ -6850,7 +7001,7 @@ public class EvalEngine implements Serializable {
    * The digits beyond the requested precision which <code>N</code> may add when an evaluation loses
    * digits: the value of <code>$MaxExtraPrecision</code>, {@link Config#MAX_EXTRA_PRECISION} if it
    * has none. <code>Infinity</code> is bounded by {@link Config#MAX_PRECISION_APFLOAT}, so that a
-   * value which is zero ends the search.
+   * value which is zero ends the search, and a number by {@link Config#MAX_EXTRA_PRECISION_LIMIT}.
    */
   public static long maxExtraPrecision() {
     final IExpr value = maxExtraPrecisionValue();
@@ -6860,7 +7011,7 @@ public class EvalEngine implements Serializable {
       }
       if (value.isReal() && !value.isNegative()) {
         return Math.min((long) ((IReal) value).floorFraction().toLongDefault(Long.MAX_VALUE / 4),
-            Config.MAX_PRECISION_APFLOAT);
+            Math.max(Config.MAX_EXTRA_PRECISION_LIMIT, Config.MAX_PRECISION_APFLOAT));
       }
     }
     return Config.MAX_EXTRA_PRECISION;
@@ -7451,6 +7602,34 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * The numeric value of a function. A function which evaluates a formula with exact constants like
+   * <code>Pi</code> gets machine numbers for them if the engine has the machine precision. If all
+   * arguments have a precision of their own, such a value is calculated again with this precision.
+   */
+  private IExpr numericFunctionOfOwnPrecision(final IFunctionEvaluator evaluator, final IAST ast) {
+    final IExpr result = evaluator.numericFunction(ast, this);
+    if (!(result instanceof Num || result instanceof ComplexNum) || isArbitraryMode()
+        || !ast.exists(x -> hasOwnPrecision(x))
+        || ast.exists(x -> x instanceof Num || x instanceof ComplexNum)) {
+      return result;
+    }
+    long precision = 0L;
+    for (int i = 1; i < ast.size(); i++) {
+      if (hasOwnPrecision(ast.get(i))) {
+        precision = Math.max(precision, ownPrecision(ast.get(i)));
+      }
+    }
+    final long oldPrecision = getNumericPrecision();
+    setNumericPrecision(precision);
+    try {
+      final IExpr precise = evaluator.numericFunction(ast, this);
+      return precise.isNumber() ? precise : result;
+    } finally {
+      setNumericPrecision(oldPrecision);
+    }
+  }
+
+  /**
    * All arguments in <code>ast</code> must be finite inexact numbers.
    * 
    * @param symbol
@@ -7459,16 +7638,21 @@ public class EvalEngine implements Serializable {
    */
   private IExpr numericFunction(final IBuiltInSymbol symbol, final IAST ast) {
     final IFunctionEvaluator functionEvaluator = symbol.getEvaluator();
+    final int[] range = functionEvaluator.expectedArgSize(ast);
+    if (range != null && (ast.argSize() < range[0] || ast.argSize() > range[1])) {
+      // the symbolic evaluation prints the message
+      return F.NIL;
+    }
     try {
       // a numeric function without condition numbers: the precision of its arguments
       final double opaquePrecision = SignificanceArithmetic.opaquePrecision(symbol, ast);
       IExpr result;
       if (Double.isNaN(opaquePrecision)) {
-        result = functionEvaluator.numericFunction(ast, this);
+        result = numericFunctionOfOwnPrecision(functionEvaluator, ast);
       } else {
         fSignificanceSuspended++;
         try {
-          result = functionEvaluator.numericFunction(ast, this);
+          result = numericFunctionOfOwnPrecision(functionEvaluator, ast);
         } finally {
           fSignificanceSuspended--;
         }
@@ -7949,6 +8133,7 @@ public class EvalEngine implements Serializable {
    */
   private void reset() {
     initInstance();
+    inputEvaluated();
     // a new top-level input starts without the messages of earlier inputs
     fLineMessages = null;
     fAbortProtectDepth = 0;

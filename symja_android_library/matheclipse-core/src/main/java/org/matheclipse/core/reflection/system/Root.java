@@ -4,6 +4,7 @@ import java.util.Arrays;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
+import org.hipparchus.complex.Complex;
 import org.matheclipse.external.apfloat.ApcomplexPolynomialMath;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.builtin.RootsFunctions;
@@ -82,10 +83,10 @@ public class Root extends AbstractFunctionEvaluator {
    */
   private static IExpr certifiedRoot(IExpr f, IExpr c, EvalEngine engine) {
     IExpr root = refineNumerically(f, c, 0, engine);
-    double cVal = c.evalfNaN();
-    double rVal = root.isNumber() ? root.evalfNaN() : Double.NaN;
-    if (Double.isNaN(cVal) || Double.isNaN(rVal) || Math.abs(rVal - cVal) > START_VALUE_TOLERANCE
-        * (cVal == 0.0 ? 1.0 : Math.abs(cVal))) {
+    final Complex cVal = c.evalfc();
+    final Complex rVal = root.isNumber() ? root.evalfc() : Complex.NaN;
+    if (!(rVal.subtract(cVal).norm() <= START_VALUE_TOLERANCE
+        * (cVal.isZero() ? 1.0 : cVal.norm()))) {
       // `1` is not equal to a root of `2`.
       Errors.printMessage(S.Root, "invrt", F.List(c, f), engine);
       return F.NIL;
@@ -128,13 +129,14 @@ public class Root extends AbstractFunctionEvaluator {
       if (root.isNIL()) {
         return F.NIL;
       }
-      final double rVal = root.evalfNaN();
+      final Complex rVal = root.evalfc();
 
       // a closed form for an algebraic f, which has to be the root near c
       IExpr exact = engine.withQuietMode(() -> ToRadicals.rootToRadicals(ast, engine));
       if (exact.isPresent()) {
-        double eVal = engine.evalQuiet(F.N(exact)).evalfNaN();
-        if (Double.isNaN(eVal) || Math.abs(eVal - rVal) > 1.0e-8 * Math.max(1.0, Math.abs(rVal))) {
+        final IExpr value = engine.evalQuiet(F.N(exact));
+        if (!value.isNumber()
+            || !(value.evalfc().subtract(rVal).norm() <= 1.0e-8 * Math.max(1.0, rVal.norm()))) {
           exact = F.NIL;
         }
       }

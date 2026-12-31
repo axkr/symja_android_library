@@ -4,7 +4,7 @@
 DifferenceQuotient(f,  {var, h})
 ```
 
-> gives the difference quotient `(f(var+h)-f(var))/h` of the expression `f` with respect to `var` and step-size `h`.
+> computes the forward difference quotient `(f(var+h)-f(var))/h` of an expression `f` in `var` with the step `h`.
 
 ```
 DifferenceQuotient(f, {var,n,h})

@@ -198,6 +198,7 @@ public class SystemModelLibraryTest extends ModelicaTestCase {
     check("SystemModel(\"Some.Package.M\")[\"ModelicaString\"]", """
         within Some.Package;
         partial model M "text"
+          import SI = Modelica.Units.SI;
           final parameter Modelica.Units.SI.Mass m(min = 0) = 2;
           parameter Real k = 3;
           Real sum = m*h;
@@ -446,10 +447,12 @@ public class SystemModelLibraryTest extends ModelicaTestCase {
         """, true);
     check("DeleteObject(SystemModel(\"Mix.B\"))", "True");
     checkSource("Mix", "constrainedby A;\n  constant", true);
-    // the elements which can't be read may use the name
-    check("SetSystemModel(\"Mix.A\", {\"ModelName\"->\"Mix.C\"})",
-        "SetSystemModel(Mix.A,{ModelName->Mix.C})");
-    checkSource("Mix", "model A", true);
+    // a short class definition uses the new name, too
+    check("SetSystemModel(\"Mix.A\", {\"ModelName\"->\"Mix.C\"})", "SystemModel(Mix.C)");
+    checkSource("Mix", "model C\n", true);
+    checkSource("Mix", "extends C(k = 3);", true);
+    checkSource("Mix", "end R constrainedby C;", true);
+    checkSource("Mix", "constrainedby A", false);
   }
 
   @Test

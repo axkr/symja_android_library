@@ -21,8 +21,23 @@ See
 
 ```
 >> NSum(k, {k, 1, 10})    
-55    
+55.0
+
+>> NSum(Sin(k)/k, {k, 1, Infinity})
+1.0708
+
+>> NSum(1/Sqrt(k), {k, 1, Infinity})
+ComplexInfinity
 ```
+
+An alternating or oscillating series whose terms grow at most like a power of `k` has the value of its Abel summation:
+
+```
+>> NSum((-1)^k*k, {k, 1, Infinity})
+-0.25
+```
+
+The option `Method` accepts `Automatic`, `"AlternatingSigns"`, `"EulerMaclaurin"`, `"Integrate"`, `"NIntegrate"` and `"WynnEpsilon"`. The names are checked, the method is always chosen automatically.
 
 ### Implementation status
 
@@ -30,4 +45,4 @@ See
 
 ### Github
 
-* [Implementation of NSum](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NSum.java#L20) 
+* [Implementation of NSum](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NSum.java#L33)

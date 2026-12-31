@@ -12,7 +12,7 @@ DavisDistribution(b, n, mu)
 b^n*(x - mu)^(-1-n)/((E^(b/(x - mu)) - 1)*Gamma(n)*Zeta(n))
 ```
 
-for `x > mu`. The moments of the order `k` are finite for `n > k + 1`, otherwise they are `Infinity`. `CDF` and `SurvivalFunction` have no closed form and are evaluated for numerical arguments.
+for `x > mu`. The moments of the order `k` are finite for `n > k + 1`, otherwise they are `Infinity`. `CDF` and `SurvivalFunction` have no closed form and are evaluated for numerical arguments, in machine precision or in the precision requested by `N(..., digits)`.
 
 See
 * [Wikipedia - Davis distribution](https://en.wikipedia.org/wiki/Davis_distribution)
@@ -40,6 +40,9 @@ Infinity
 
 >> SurvivalFunction(DavisDistribution(2, 3.5, 1), 100.0)
 6.15195*10^-6
+
+>> N(CDF(DavisDistribution(2, 3, 1), 3), 30)
+0.852777669308504043373812870691
 ```
 
 ### Related terms
@@ -49,3 +52,7 @@ Infinity
 ### Implementation status
 
 * &#x2611; - partially implemented
+
+### Github
+
+* [Implementation of DavisDistribution](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StatisticsContinousDistribution.java#L7166)

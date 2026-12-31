@@ -12,7 +12,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import org.hipparchus.linear.FieldMatrix;
+import org.hipparchus.util.ArithmeticUtils;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.basic.MachineProfile;
@@ -73,12 +75,16 @@ import org.matheclipse.core.optimization.OptimizationMethod;
 import org.matheclipse.core.polynomials.PolynomialHomogenization;
 import org.matheclipse.core.polynomials.PolynomialsUtils;
 import org.matheclipse.core.polynomials.QuarticSolver;
+import org.matheclipse.core.reduce.AnalyticZeros;
+import org.matheclipse.core.reduce.PeriodicRegion;
 import org.matheclipse.core.reduce.Emitter;
 import org.matheclipse.core.reduce.IntegerDomain;
 import org.matheclipse.core.reduce.IntegerReduceEngine;
 import org.matheclipse.core.reduce.IntegerSolveResult;
 import org.matheclipse.core.reduce.IntegerSystem;
 import org.matheclipse.core.reduce.LinearFactors;
+import org.matheclipse.core.reduce.LambertEquation;
+import org.matheclipse.core.reduce.LogarithmicEquation;
 import org.matheclipse.core.reduce.QuadraticDiophantine;
 import org.matheclipse.core.sympy.core.traversal.Traversal;
 
@@ -954,19 +960,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             engine.incOptimizeExpressionDepth();
             try {
               Set<IExpr> solutionSet = new TreeSet<>(comparator);
-              // prefer the exact symbolic optimizers Maximize/Minimize (they may yield exact
-              // roots),
-              // fall back to the numeric NMaximize/NMinimize only if nothing was found.
-              IExpr maximum = engine.evalQuiet(F.Maximize(originalExpr, variable));
-              findRootsFromExtremum(maximum, originalExpr, variable, solutionSet, engine);
-              IExpr minimum = engine.evalQuiet(F.Minimize(originalExpr, variable));
-              findRootsFromExtremum(minimum, originalExpr, variable, solutionSet, engine);
-              if (solutionSet.isEmpty()) {
-                maximum = engine.evalQuiet(F.NMaximize(originalExpr, variable));
-                findRootsFromExtremum(maximum, originalExpr, variable, solutionSet, engine);
-                minimum = engine.evalQuiet(F.NMinimize(originalExpr, variable));
-                findRootsFromExtremum(minimum, originalExpr, variable, solutionSet, engine);
-              }
+              TimeLimits.callOrNil(engine, () -> {
+                rootsNextToExtrema(originalExpr, variable, solutionSet, engine);
+                return F.NIL;
+              }, EXTREMA_MILLIS);
               if (!solutionSet.isEmpty()) {
                 return F.ListAlloc(solutionSet);
               }
@@ -984,6 +981,29 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         }
       }
       return F.NIL;
+    }
+
+    /**
+     * The time for the searches of extrema, which only give starting points: they may evaluate a
+     * function like <code>StruveH</code> thousands of times at large arguments.
+     */
+    private static final long EXTREMA_MILLIS = 3000L;
+
+    /** Add the roots which are found from the largest and the smallest value of the function. */
+    private static void rootsNextToExtrema(IExpr function, IExpr variable, Set<IExpr> solutionSet,
+        EvalEngine engine) {
+      // prefer the exact symbolic optimizers Maximize/Minimize (they may yield exact roots),
+      // fall back to the numeric NMaximize/NMinimize only if nothing was found.
+      IExpr maximum = engine.evalQuiet(F.Maximize(function, variable));
+      findRootsFromExtremum(maximum, function, variable, solutionSet, engine);
+      IExpr minimum = engine.evalQuiet(F.Minimize(function, variable));
+      findRootsFromExtremum(minimum, function, variable, solutionSet, engine);
+      if (solutionSet.isEmpty()) {
+        maximum = engine.evalQuiet(F.NMaximize(function, variable));
+        findRootsFromExtremum(maximum, function, variable, solutionSet, engine);
+        minimum = engine.evalQuiet(F.NMinimize(function, variable));
+        findRootsFromExtremum(minimum, function, variable, solutionSet, engine);
+      }
     }
 
     /**
@@ -2658,8 +2678,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         if (numericFlag) {
           IExpr termEqualZero = termsEqualZeroList.arg1();
           // find numerically with start value 0
-          res = FindRoot.rootsOnly(
-              () -> engine.evalQuiet(F.FindRoot(termEqualZero, F.list(firstVariable, F.C0))));
+          res = rootNearZero(termEqualZero, firstVariable, engine);
         }
       }
       if (!res.isList() || !res.isFreeOfInfinityOrIndeterminate()) {
@@ -2684,6 +2703,36 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
 
       return solveNumeric(res, numericFlag, engine);
+    }
+
+    /**
+     * Search a root of <code>expr</code> numerically with the start value <code>0</code>.
+     *
+     * @return the list of the rule <code>x->root</code>, or {@link F#NIL} if there is no root, or
+     *         only a point where the values have become small, like the ones of
+     *         <code>1/(1+Abs(x))</code> for a large <code>x</code>
+     */
+    private static @AllowNIL IExpr rootNearZero(IExpr expr, IExpr x, EvalEngine engine) {
+      IExpr roots = FindRoot
+          .rootsOnly(() -> engine.evalQuiet(F.FindRoot(expr, F.list(x, F.C0))));
+      if (!roots.isList1() || !roots.first().isRuleAST()) {
+        return F.NIL;
+      }
+      final IExpr root = roots.first().second();
+      final double atRoot = distanceToZero(expr, x, root, engine);
+      if (!(atRoot > 0.0)) {
+        return roots;
+      }
+      // the values on both sides of a root are larger than the rounding error which is left there
+      final double step = 1.0e-3 * Math.max(1.0, engine.evalN(F.Abs(root)).evalfNaN());
+      final double above = distanceToZero(expr, x, F.Plus(root, F.num(step)), engine);
+      final double below = distanceToZero(expr, x, F.Subtract(root, F.num(step)), engine);
+      return above <= 10.0 * atRoot || below <= 10.0 * atRoot ? F.NIL : roots;
+    }
+
+    private static double distanceToZero(IExpr expr, IExpr x, IExpr value, EvalEngine engine) {
+      final IExpr f = expr.isEqual() ? F.Subtract(expr.first(), expr.second()) : expr;
+      return engine.evalQuiet(F.N(F.Abs(F.subst(f, x, value)))).evalfNaN();
     }
 
     /**
@@ -3924,6 +3973,22 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
 
     /**
+     * Whether a factor has no zero: a nonzero number, a power with such a base, or a negative power
+     * of a polynomial.
+     */
+    private static boolean isNeverZero(IExpr factor, IAST variables) {
+      if (factor.isNumber()) {
+        return !factor.isZero();
+      }
+      if (!factor.isPower()) {
+        return false;
+      }
+      final IExpr base = factor.base();
+      return base.isPositiveResult()
+          || (factor.exponent().isNegativeResult() && base.isPolynomial(variables));
+    }
+
+    /**
      * Analyze the <code>Time(..., ...)</code> expression in the given list of equations. If the
      * expression is of the form <code>Times(..., ...) == 0</code>, set each factor equal to
      * <code>0</code> and solve the resulting equations recursively. * @param times the
@@ -3942,9 +4007,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         boolean numericFlag, IAST variables, boolean multipleValues, Set<IExpr> subSolutionSet,
         int i, EvalEngine engine) {
       IAST temp;
+      if (times.forAll(factor -> isNeverZero(factor, variables))) {
+        // E^(1/x)/x^2: no value solves a factor
+        return 1;
+      }
       int candidates = 0;
       for (int j = 1; j < times.size(); j++) {
-        if (!times.get(j).isFree(Predicates.in(variables), true)) {
+        if (!times.get(j).isFree(Predicates.in(variables), true)
+            && !isNeverZero(times.get(j), variables)) {
           // try to get a solution from this Times() factor
           IASTMutable clonedEqualZeroList = termsEqualZeroList.setAtCopy(i, times.get(j));
           temp = solveEquations(clonedEqualZeroList, inequationsList, variables, 0, numericFlag,
@@ -3994,8 +4064,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
                 if (numericFlag) {
                   // find numerically with start value 0
                   final IExpr equation = clonedEqualZeroList.arg1();
-                  res = FindRoot.rootsOnly(() -> S.FindRoot.ofNIL(engine, equation,
-                      F.list(firstVariable, F.C0)));
+                  res = rootNearZero(equation, firstVariable, engine);
                 }
               }
               if (!res.isList()
@@ -4358,7 +4427,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
               // The system cannot be solved with the methods available to Solve.
               return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
             }
-            return checkDomain(result, domain, maxRoots);
+            return checkDomain(result, domain, maxRoots, variables);
           }
 
           if (!numericFlag && termsEqualZeroList.argSize() == 1 && variables.argSize() == 1
@@ -4440,6 +4509,22 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           if (!numericFlag && domain == S.Reals && termsEqualZeroList.argSize() == 1
               && variables.argSize() == 1 && inequationsList.isEmpty()
               && intervalDataMap.isEmpty()) {
+            final IExpr assumed = OptionArgs.determineAssumptions(options.assumptions());
+            final IExpr absolute = withAssumptionsOn(variables.arg1(), assumed,
+                realSolutionsOfAbs(ast.arg1(), variables.arg1(), engine), engine);
+            if (absolute.isPresent()) {
+              return maxRoots < absolute.argSize()
+                  ? ((IAST) absolute).subList(1, maxRoots + 1)
+                  : absolute;
+            }
+            final IExpr parametric = withAssumptionsOn(variables.arg1(), assumed,
+                realRootsWithParameters(termsEqualZeroList.arg1(), variables.arg1(), engine),
+                engine);
+            if (parametric.isPresent()) {
+              return maxRoots < parametric.argSize()
+                  ? ((IAST) parametric).subList(1, maxRoots + 1)
+                  : parametric;
+            }
             // a polynomial of a high degree: its real roots, without factoring it
             IAST realRoots = RootsFunctions.realRootsOfHighDegree(termsEqualZeroList.arg1(),
                 variables.arg1(), engine);
@@ -4598,7 +4683,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             // The system cannot be solved with the methods available to Solve.
             return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
           }
-          IExpr inDomain = checkDomain(result, domain, maxRoots);
+          IExpr inDomain = checkDomain(result, domain, maxRoots, variables);
           if (!numericFlag && variables.argSize() > 1) {
             if (domain == S.Reals) {
               final boolean lost = hasUnrecognizedRealSolution(result, engine);
@@ -5663,14 +5748,17 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    * The values with parameters of real solutions, with the condition under which they are real:
    * the parameters are real, so <code>x->a^2</code> and <code>x->2/a</code> stay, and
    * <code>x->Sqrt(a)</code> becomes <code>x->ConditionalExpression(Sqrt(a), a&gt;=0)</code>. A
-   * solution whose value is real for no real parameter is dropped. The real member of a family
+   * solution whose value is real for no real parameter, or for single values of the parameters
+   * only like <code>x->I*a</code>, is dropped. The real member of a family
    * <code>Log(a)+2*I*Pi*C(1)</code> is <code>Log(a)</code> for <code>a&gt;0</code>.
    *
    * @param conditioned collects the new rules, which aren't checked for a complex value again
+   * @param variables the variables to solve for: a value which is real for single values of one of
+   *        them stays with its condition, see {@link #withRealPoints}
    * @return {@link F#NIL} if no value has parameters
    */
   @AllowNIL
-  private static IAST parametricRealValues(IAST list, Set<IExpr> conditioned,
+  private static IAST parametricRealValues(IAST list, Set<IExpr> conditioned, IAST variables,
       EvalEngine engine) {
     IAST result = mapRules(list, rule -> {
       IExpr value = rule.second();
@@ -5712,7 +5800,15 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       if (parameters.isEmpty()) {
         return F.NIL;
       }
+      final boolean isParametric = !parameters.exists(p -> variables.contains(p));
+      if (isParametric && isNonZero(imaginaryPolynomial(value, parameters, engine))) {
+        return S.False;
+      }
       IExpr condition = realCondition(value, parameters, engine);
+      if (isParametric && condition.isAST(S.Equal, 3)) {
+        // real for single values of the parameters only
+        return S.False;
+      }
       if (!given.isTrue() && !condition.isFalse()) {
         // the condition of the solution itself, with real parameters
         condition = engine.evaluate(F.Refine(F.And(given, condition),
@@ -5924,6 +6020,402 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Replace <code>Abs(u)</code>, the only absolute value in <code>expr</code> which depends on
+   * <code>x</code>, by <code>t</code>.
+   *
+   * @param absolute its first element is set to <code>Abs(u)</code>
+   * @return {@link F#NIL} if there is no such <code>Abs(u)</code> or <code>x</code> occurs outside
+   *         of it
+   */
+  private static @AllowNIL IExpr withoutAbs(IExpr expr, IExpr x, ISymbol t, IExpr[] absolute) {
+    final IExpr inAbs = F.subst(expr, e -> {
+      if (e.isAST(S.Abs, 2) && !e.isFree(x, true)
+          && (absolute[0] == null || absolute[0].equals(e))) {
+        absolute[0] = e;
+        return t;
+      }
+      return F.NIL;
+    });
+    return absolute[0] != null && inAbs.isFree(x, true) ? inAbs : F.NIL;
+  }
+
+  /**
+   * The real solutions of <code>Abs(u) == v</code> for a value <code>v</code> with parameters:
+   * <code>u == -v</code> and <code>u == v</code> under the condition <code>v &gt;= 0</code>.
+   *
+   * @return {@link F#NIL} if the equation has another form, or the sign of <code>v</code> is known
+   */
+  private static @AllowNIL IExpr realSolutionsOfAbs(IExpr equations, IExpr x,
+      EvalEngine engine) {
+    final IExpr equation = equations.isList1() ? equations.first() : equations;
+    if (!equation.isEqual() || !x.isSymbol()) {
+      return F.NIL;
+    }
+    final IExpr[] absolute = new IExpr[1];
+    final ISymbol t = F.Dummy("t");
+    final IExpr inAbs = withoutAbs(F.Subtract(equation.first(), equation.second()), x, t, absolute);
+    if (inAbs.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr[] linear = engine.evaluate(F.Expand(inAbs)).linear(t);
+    if (linear == null || linear[1].isZero() || !linear[1].isRational()) {
+      return F.NIL;
+    }
+    final IExpr v = engine.evaluate(F.Expand(F.Divide(F.Negate(linear[0]), linear[1])));
+    final IAST parameters = parametersOf(v);
+    if (parameters.isEmpty() || !v.isPolynomial(parameters)
+        || !v.isFree(e -> e.isComplex() || e.isComplexNumeric(), true)) {
+      return F.NIL;
+    }
+    IExpr condition = TimeLimits.evaluateOrNil(
+        F.Reduce(F.GreaterEqual(v, F.C0), parameters, S.Reals), 2000L);
+    if (condition.isNIL() || !condition.isFreeAST(S.Reduce)) {
+      condition = F.GreaterEqual(v, F.C0);
+    }
+    condition = engine.evaluate(F.Refine(condition));
+    if (condition.isTrue()) {
+      return F.NIL;
+    }
+    if (condition.isFalse()) {
+      return F.CEmptyList;
+    }
+    final IExpr u = absolute[0].first();
+    final IASTAppendable result = F.ListAlloc();
+    for (IExpr value : new IExpr[] {F.Negate(v), v}) {
+      final IExpr solutions = engine.evaluate(F.Solve(F.Equal(u, value), x, S.Reals));
+      if (!solutions.isListOfLists() && !solutions.isEmptyList()) {
+        return F.NIL;
+      }
+      for (IExpr solution : (IAST) solutions) {
+        if (!solution.isList1() || !solution.first().isRuleAST()) {
+          return F.NIL;
+        }
+        result.append(F.list(F.Rule(x, withCondition(solution.first().second(), condition))));
+      }
+    }
+    return engine.evaluate(result);
+  }
+
+  /**
+   * The solutions under the assumptions about the variable <code>x</code>: for <code>x&gt;0</code>
+   * the solution <code>-c</code> with the condition <code>c&gt;=0</code> is left out, and
+   * <code>c</code> gets the condition <code>c&gt;0</code>.
+   *
+   * @param assumptions the assumptions of the call, or {@link F#NIL}
+   * @param solutions a list of solutions for <code>x</code>, or {@link F#NIL}
+   * @return {@link F#NIL} if there are no <code>solutions</code>
+   */
+  private static @AllowNIL IExpr withAssumptionsOn(IExpr x, IExpr assumptions, IExpr solutions,
+      EvalEngine engine) {
+    if (solutions.isNIL() || !assumptions.isAST() || assumptions.isFree(x, true)) {
+      return solutions;
+    }
+    // the solutions are real already
+    final IAST aboutX = (assumptions.isAnd() || assumptions.isList() ? (IAST) assumptions
+        : F.List(assumptions)).select(assumption -> !assumption.isFree(x, true)
+            && !(assumption.isAST(S.Element, 3) && (assumption.second() == S.Reals
+                || assumption.second() == S.Complexes)));
+    if (aboutX.isEmpty()) {
+      return solutions;
+    }
+    final IASTAppendable result = F.ListAlloc(solutions.argSize());
+    for (IExpr solution : (IAST) solutions) {
+      final IExpr conditional = solution.first().second();
+      final boolean hasCondition = conditional.isConditionalExpression();
+      final IExpr value = hasCondition ? conditional.first() : conditional;
+      final IExpr condition = hasCondition ? conditional.second() : S.True;
+      final IExpr assumed =
+          F.subst(aboutX.isAST1() ? aboutX.arg1() : aboutX.setAtCopy(0, S.And), x, value);
+      IExpr refined = value.isAST(S.Root) ? relationsOfRoot(value, x, aboutX, engine) : F.NIL;
+      if (refined.isNIL()) {
+        refined = engine.evalQuiet(F.Refine(assumed, condition));
+      }
+      if (refined.isFalse()) {
+        continue;
+      }
+      if (refined.isTrue()) {
+        result.append(solution);
+        continue;
+      }
+      IExpr both = engine.evalQuiet(F.And(condition, refined));
+      final IAST parameters = parametersOf(both);
+      if (!parameters.isEmpty() && both.isFree(
+          e -> e.isAST(S.Element) || e.isAST(S.NotElement) || e.isAST(S.Root), true)) {
+        final IExpr reduced =
+            TimeLimits.evaluateOrNil(F.Quiet(F.Reduce(both, parameters, S.Reals)), 2000L);
+        if (reduced.isPresent() && reduced.isFreeAST(S.Reduce)) {
+          both = engine.evalQuiet(F.Refine(reduced));
+        }
+      }
+      if (!both.isFalse()) {
+        result.append(F.list(F.Rule(x, withCondition(value, both))));
+      }
+    }
+    return result;
+  }
+
+  /** <code>value</code> with one more condition. */
+  private static IExpr withCondition(IExpr value, IExpr condition) {
+    return condition.isTrue() ? value
+        : value.isConditionalExpression()
+            ? F.ConditionalExpression(value.first(), F.And(condition, value.second()))
+            : F.ConditionalExpression(value, condition);
+  }
+
+  /** The largest degree of a polynomial in {@link #realRootsWithParameters}. */
+  private static final int MAX_PARAMETRIC_DEGREE = 12;
+
+  /**
+   * The real roots of a polynomial with real parameters which has no real form in radicals, like
+   * <code>x^3-3*x+c</code>, as <code>Root(f, k)</code>, where the real roots are the first ones in
+   * ascending order. The <code>k</code>-th one is real where the polynomial has at least
+   * <code>k</code> real roots: for a cubic this is the sign of the discriminant, and for one
+   * parameter the number is constant between the real zeros of the discriminant.
+   *
+   * @return {@link F#NIL} if the polynomial has another form
+   */
+  private static @AllowNIL IExpr realRootsWithParameters(IExpr term, IExpr x, EvalEngine engine) {
+    if (!x.isSymbol() || !term.isFree(e -> e.isInexactNumber() || e.isComplex(), true)) {
+      return F.NIL;
+    }
+    final IExpr polynomial = engine.evaluate(F.Expand(term, x));
+    final IAST parameters = new VariablesSet(polynomial).getVarList().select(v -> !v.equals(x));
+    if (parameters.isEmpty() || !polynomial.isPlus() || !parameters.forAll(IExpr::isSymbol)
+        || !polynomial.isPolynomial(parameters.appendClone(x))) {
+      return F.NIL;
+    }
+    final IExpr powers = engine.evaluate(F.Exponent(polynomial, x, S.List));
+    if (!powers.isList()) {
+      return F.NIL;
+    }
+    int degree = 0;
+    int step = 0;
+    for (IExpr power : (IAST) powers) {
+      final int k = power.toIntDefault();
+      if (k < 0 || k > MAX_PARAMETRIC_DEGREE) {
+        return F.NIL;
+      }
+      degree = Math.max(degree, k);
+      step = ArithmeticUtils.gcd(step, k);
+    }
+    if (degree < 3 || degree / step < 3) {
+      // a quadratic in x^step, or a binomial
+      return F.NIL;
+    }
+    if (!engine.evaluate(F.Coefficient(polynomial, x, F.ZZ(degree))).isRational()) {
+      return F.NIL;
+    }
+    final IExpr factored = engine.evalQuiet(F.Factor(polynomial));
+    if (factored.isTimes()) {
+      return realRootsOfFactors((IAST) factored, x, engine);
+    }
+    final IExpr discriminant = engine.evalQuiet(F.Factor(F.Discriminant(polynomial, x)));
+    if (discriminant.isZero() || !discriminant.isPolynomial(parameters)) {
+      return F.NIL;
+    }
+    final IExpr[] conditions;
+    if (parameters.argSize() == 1) {
+      conditions = realRootConditions(polynomial, x, parameters.arg1(), discriminant, engine);
+    } else if (degree == 3) {
+      final IExpr isReal = engine.evaluate(F.GreaterEqual(discriminant, F.C0));
+      conditions = new IExpr[] {S.True, isReal, isReal};
+    } else {
+      return F.NIL;
+    }
+    if (conditions == null) {
+      return F.NIL;
+    }
+    final IAST function = F.Function(F.subst(polynomial, x, F.Slot1));
+    final IASTAppendable result = F.ListAlloc(conditions.length);
+    for (int k = 1; k <= conditions.length; k++) {
+      final IExpr condition = engine.evaluate(F.Refine(conditions[k - 1]));
+      if (!condition.isFalse()) {
+        result.append(F.list(F.Rule(x,
+            withCondition(F.binaryAST2(S.Root, function, F.ZZ(k)), condition))));
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The real roots of a product with a factor for {@link #realRootsWithParameters}: the union of
+   * the real roots of the factors.
+   *
+   * @return {@link F#NIL} if there is no such factor, or the roots of another one aren't found
+   */
+  private static @AllowNIL IExpr realRootsOfFactors(IAST product, IExpr x, EvalEngine engine) {
+    final IASTAppendable others = F.ListAlloc(product.argSize());
+    final IASTAppendable result = F.ListAlloc();
+    for (IExpr factor : product) {
+      final IExpr base = factor.isPower() ? factor.base() : factor;
+      if (base.isFree(x)) {
+        if (!base.isRational()) {
+          return F.NIL;
+        }
+        continue;
+      }
+      final IExpr roots = realRootsWithParameters(base, x, engine);
+      if (roots.isPresent()) {
+        result.appendArgs((IAST) roots);
+      } else {
+        others.append(base);
+      }
+    }
+    if (result.isEmpty()) {
+      return F.NIL;
+    }
+    final IASTAppendable all = F.ListAlloc();
+    for (IExpr factor : others) {
+      final IExpr roots = engine.evalQuiet(F.Solve(F.Equal(factor, F.C0), x, S.Reals));
+      if (!roots.isListOfLists() && !roots.isEmptyList()) {
+        return F.NIL;
+      }
+      all.appendArgs((IAST) roots);
+    }
+    all.appendArgs(result);
+    return all;
+  }
+
+  /**
+   * The conditions on the parameter <code>p</code> under which the polynomial in <code>x</code>
+   * has at least <code>1, 2, ...</code> real roots. A double root at a zero of the discriminant
+   * counts twice, so the intervals between the zeros are closed.
+   *
+   * @return <code>null</code> if the zeros of the discriminant or the numbers aren't found
+   */
+  private static IExpr[] realRootConditions(IExpr polynomial, IExpr x, IExpr p,
+      IExpr discriminant, EvalEngine engine) {
+    final IAST zeros = discriminant.isFree(p) ? F.CEmptyList
+        : RootsFunctions.realRootsExact(discriminant, p, engine);
+    if (zeros.isNIL()) {
+      return null;
+    }
+    final int size = zeros.argSize();
+    final IExpr[] points = pointsBetween(zeros, engine);
+    if (points == null) {
+      return null;
+    }
+    final int[] count = new int[size + 1];
+    int most = 0;
+    for (int i = 0; i <= size; i++) {
+      count[i] = engine.evaluate(F.binaryAST2(S.CountRoots, F.subst(polynomial, p, points[i]), x))
+          .toIntDefault();
+      if (count[i] < 0) {
+        return null;
+      }
+      most = Math.max(most, count[i]);
+    }
+    final IExpr[] conditions = new IExpr[most];
+    for (int k = 1; k <= most; k++) {
+      final IASTAppendable intervals = F.ast(S.Or, size + 1);
+      for (int i = 0; i <= size; i++) {
+        if (count[i] < k) {
+          continue;
+        }
+        int j = i;
+        while (j < size && count[j + 1] >= k) {
+          j++;
+        }
+        final IExpr from = i == 0 ? F.NIL : zeros.get(i);
+        final IExpr to = j == size ? F.NIL : zeros.get(j + 1);
+        intervals.append(from.isNIL() ? to.isNIL() ? S.True : F.LessEqual(p, to)
+            : to.isNIL() ? F.GreaterEqual(p, from) : F.LessEqual(from, p, to));
+        i = j;
+      }
+      conditions[k - 1] = engine.evaluate(intervals);
+    }
+    return conditions;
+  }
+
+  /**
+   * A rational number below, between and above the numbers <code>zeros</code>.
+   *
+   * @return <code>null</code> if they aren't in ascending order
+   */
+  private static IExpr[] pointsBetween(IAST zeros, EvalEngine engine) {
+    final int size = zeros.argSize();
+    final double[] at = new double[size];
+    for (int i = 0; i < size; i++) {
+      at[i] = zeros.get(i + 1).evalf();
+      if (!Double.isFinite(at[i]) || i > 0 && !(at[i] > at[i - 1])) {
+        return null;
+      }
+    }
+    final IExpr[] points = new IExpr[size + 1];
+    for (int i = 0; i <= size; i++) {
+      final double inside = size == 0 ? 1.0
+          : i == 0 ? at[0] - 1.0 : i == size ? at[size - 1] + 1.0 : 0.5 * (at[i - 1] + at[i]);
+      points[i] = engine.evaluate(F.Rationalize(F.num(inside), F.C0));
+    }
+    return points;
+  }
+
+  /**
+   * Decide relations like <code>x&gt;0</code> for a root of {@link #realRootsWithParameters} with
+   * one parameter <code>p</code>. If the polynomial is not zero at the bound for any <code>p</code>,
+   * no root crosses it, and one value of <code>p</code> decides for each interval between the
+   * zeros of the discriminant: the first real root of <code>x^5-p*x+1</code> is negative for every
+   * <code>p</code>.
+   *
+   * @return <code>True</code> or <code>False</code> if the relations are the same for all
+   *         <code>p</code> which have this root, else {@link F#NIL}
+   */
+  private static @AllowNIL IExpr relationsOfRoot(IExpr root, IExpr x, IAST relations,
+      EvalEngine engine) {
+    final IAST parameters = parametersOf(root);
+    final int k = root.second().toIntDefault();
+    if (parameters.argSize() != 1 || k < 1 || !root.first().isAST(S.Function, 2)) {
+      return F.NIL;
+    }
+    final IExpr p = parameters.arg1();
+    final IExpr polynomial = F.subst(root.first().first(), F.Slot1, x);
+    for (IExpr relation : relations) {
+      if (!relation.isAST(S.Less) && !relation.isAST(S.LessEqual) && !relation.isAST(S.Greater)
+          && !relation.isAST(S.GreaterEqual)) {
+        return F.NIL;
+      }
+      for (IExpr bound : (IAST) relation) {
+        if (bound.equals(x)) {
+          continue;
+        }
+        if (!bound.isRational()) {
+          return F.NIL;
+        }
+        final IExpr atBound = engine.evaluate(F.Expand(F.subst(polynomial, x, bound)));
+        if (atBound.isZero() || !atBound.isFree(p)
+            && !RootsFunctions.realRootsExact(atBound, p, engine).isEmptyList()) {
+          return F.NIL;
+        }
+      }
+    }
+    final IExpr discriminant = engine.evalQuiet(F.Factor(F.Discriminant(polynomial, x)));
+    final IAST zeros = discriminant.isFree(p) ? F.CEmptyList
+        : RootsFunctions.realRootsExact(discriminant, p, engine);
+    final IExpr[] points = zeros.isNIL() ? null : pointsBetween(zeros, engine);
+    if (points == null) {
+      return F.NIL;
+    }
+    IExpr decided = F.NIL;
+    for (IExpr point : points) {
+      final IAST roots =
+          RootsFunctions.realRootsExact(F.subst(polynomial, p, point), x, engine);
+      if (roots.isNIL()) {
+        return F.NIL;
+      }
+      if (roots.argSize() < k) {
+        continue;
+      }
+      final IExpr value = engine.evalQuiet(F.N(roots.get(k)));
+      final IExpr holds = engine.evalQuiet(F.subst(relations.setAtCopy(0, S.And), x, value));
+      if (!holds.isTrue() && !holds.isFalse() || decided.isPresent() && !decided.equals(holds)) {
+        return F.NIL;
+      }
+      decided = holds;
+    }
+    return decided;
+  }
+
+  /**
    * Merge the two real branches of an odd root into the real root <code>Surd</code>:
    * <code>x^3==a</code> has the roots <code>a^(1/3)</code> for <code>a&gt;=0</code> and
    * <code>-(-a)^(1/3)</code> for <code>a&lt;=0</code>, which are <code>Surd(a,3)</code>.
@@ -6022,7 +6514,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           covered = holds.isTrue() && values.equals(otherValues);
         }
       }
-      if (!covered) {
+      if (!covered && !result.contains(rules)) {
         result.append(rules);
       }
     }
@@ -6058,7 +6550,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         and.append(rule.second().second());
       }
     }
-    return and.oneIdentity1();
+    return and.oneIdentity(S.True);
   }
 
   /**
@@ -6279,6 +6771,153 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
     VariablesSet set = new VariablesSet(value);
     return (IAST) set.getVarList().select(v -> v.isSymbol() && free.contains(v));
+  }
+
+  /**
+   * The imaginary part of <code>value</code> if it is a polynomial in the real parameters, as for
+   * <code>I*a</code> or <code>-(-1)^(1/3)*a</code>.
+   *
+   * @return {@link F#NIL} if <code>value</code> has another form or no complex coefficient
+   */
+  @AllowNIL
+  private static IExpr imaginaryPolynomial(IExpr value, IAST parameters, EvalEngine engine) {
+    if (!value.isPolynomial(parameters) || value.isFree(e -> e.isComplex() || e.isComplexNumeric()
+        || e.isPower() && e.base().isMinusOne() && e.exponent().isFraction(), true)) {
+      return F.NIL;
+    }
+    final IExpr im = engine.evalQuiet(F.Expand(F.ComplexExpand(F.Im(value))));
+    return im.isPolynomial(parameters) ? im : F.NIL;
+  }
+
+  private static boolean isNonZero(IExpr expr) {
+    return expr.isPresent() && !expr.isZero();
+  }
+
+  /**
+   * The real solutions with a value which is real at single points of a free variable only, taken
+   * at these points: the system <code>x^2+y^2==0, z==x+1</code> has the solution
+   * <code>y->I*x, z->1+x</code>, which is real for <code>x->0</code> only and gives
+   * <code>x->0, y->0, z->1</code>.
+   *
+   * @param variables the variables to solve for
+   * @return {@link F#NIL} if there is no such solution
+   */
+  @AllowNIL
+  private static IAST withRealPoints(IAST solutions, IAST variables, EvalEngine engine) {
+    if (variables.argSize() < 2 || !solutions.isListOfLists()) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.ListAlloc(solutions.argSize());
+    final Set<IExpr> allPoints = new LinkedHashSet<IExpr>();
+    boolean changed = false;
+    for (IExpr solution : solutions) {
+      final IAST points = realPointsOf((IAST) solution, variables, engine);
+      if (points.isNIL()) {
+        result.append(solution);
+        continue;
+      }
+      changed = true;
+      points.forEach(point -> {
+        allPoints.add(point);
+      });
+    }
+    if (!changed) {
+      return F.NIL;
+    }
+    // the point x->0, y->0 of the solution y->(-1)^(1/3)*x lies on the solution y->-x, too
+    final IAST others = result.copy();
+    for (IExpr point : allPoints) {
+      if (!others.exists(other -> ((IAST) other).forAll(rule -> rule.isRuleAST() && engine
+          .evalQuiet(F.Subtract(F.subst(rule.first(), (IAST) point),
+              F.subst(rule.second(), (IAST) point)))
+          .isZero()))) {
+        result.append(point);
+      }
+    }
+    return result;
+  }
+
+  /** Whether the condition is an equation, or equations combined with And and Or. */
+  private static boolean isPointCondition(IExpr condition) {
+    return condition.isAST(S.Equal, 3) || (condition.isAnd() || condition.isOr())
+        && ((IAST) condition).forAll(arg -> isPointCondition(arg));
+  }
+
+  /**
+   * The list of the solutions which {@link #withRealPoints} puts in the place of
+   * <code>rules</code>.
+   *
+   * @return {@link F#NIL} if <code>rules</code> stays as it is
+   */
+  @AllowNIL
+  private static IAST realPointsOf(IAST rules, IAST variables, EvalEngine engine) {
+    if (!rules.forAll(rule -> rule.isRuleAST())) {
+      return F.NIL;
+    }
+    final IAST free = variables
+        .select(v -> v.isSymbol() && !rules.exists(rule -> rule.first().equals(v)));
+    for (IExpr rule : rules) {
+      final IExpr value = rule.second();
+      if (free.isEmpty() || value.isConditionalExpression()
+          || !value.has(e -> free.contains(e), true)) {
+        continue;
+      }
+      final IAST parameters = parametersOf(value);
+      final IExpr im = imaginaryPolynomial(value, parameters, engine);
+      final IExpr condition =
+          isNonZero(im) ? F.Equal(im, F.C0) : realCondition(value, parameters, engine);
+      final IAST unknowns = free.select(v -> !condition.isFree(v, true));
+      if (!isPointCondition(condition) || unknowns.isEmpty()) {
+        continue;
+      }
+      final IExpr points = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.Solve(condition, unknowns, S.Reals)), 2000L);
+      if (!points.isListOfLists() && !points.isEmptyList()) {
+        return F.NIL;
+      }
+      final IASTAppendable result = F.ListAlloc();
+      for (IExpr point : (IAST) points) {
+        final IAST all = atPoint(rules, (IAST) point, variables, engine);
+        if (all.isNIL()) {
+          // no solution at a pole of a value
+          continue;
+        }
+        // another value may need another variable
+        final IAST next = realPointsOf(all, variables, engine);
+        if (next.isPresent()) {
+          result.appendArgs(next);
+        } else {
+          result.append(all);
+        }
+      }
+      return result;
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The rules with the values at <code>point</code> and the rules of the point itself, in the
+   * order of the variables.
+   *
+   * @return {@link F#NIL} if a value isn't defined there
+   */
+  @AllowNIL
+  private static IAST atPoint(IAST rules, IAST point, IAST variables, EvalEngine engine) {
+    final IASTAppendable result = F.ListAlloc(variables.argSize());
+    for (IExpr variable : variables) {
+      final int own = point.indexOf(rule -> rule.first().equals(variable));
+      final int other = rules.indexOf(rule -> rule.first().equals(variable));
+      if (own > 0) {
+        result.append(point.get(own));
+      } else if (other > 0) {
+        final IExpr value = engine.evalQuiet(F.subst(rules.get(other).second(), point));
+        if (!value.isSpecialsFree()) {
+          return F.NIL;
+        }
+        result.append(F.Rule(variable, value));
+      }
+    }
+    return result;
   }
 
   /**
@@ -6511,6 +7150,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     if (imB.isZero()) {
+      if (engine.evalQuiet(F.PossibleZeroQ(imA)).isTrue()) {
+        // every member is real, but isn't written as a real number
+        return F.NIL;
+      }
       // every member has the imaginary part of a, which isn't zero
       return S.False;
     }
@@ -6707,6 +7350,17 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    * @return
    */
   private static IExpr checkDomain(IExpr expr, ISymbol domain, int maxRoots) {
+    return checkDomain(expr, domain, maxRoots, F.CEmptyList);
+  }
+
+  /**
+   * Check if all solutions are in the given domain (currently {@link S#Reals}, {@link S#Rationals}
+   * and {@link S#Primes} are checked).
+   *
+   * @param variables the variables to solve for; the ones without a rule in a solution are free
+   *        and no parameters
+   */
+  private static IExpr checkDomain(IExpr expr, ISymbol domain, int maxRoots, IAST variables) {
     if (expr.isListOfRules() && expr.argSize() > 0) {
       expr = F.list(expr);
     }
@@ -6723,8 +7377,13 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           list = members;
           result = members;
         }
+        IAST atPoints = withRealPoints(list, variables, EvalEngine.get());
+        if (atPoints.isPresent()) {
+          list = atPoints;
+          result = atPoints;
+        }
         Set<IExpr> conditioned = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        IAST parametric = parametricRealValues(list, conditioned, EvalEngine.get());
+        IAST parametric = parametricRealValues(list, conditioned, variables, EvalEngine.get());
         if (parametric.isPresent()) {
           list = parametric;
           result = parametric;
@@ -8933,7 +9592,18 @@ public class Solve extends AbstractFunctionOptionEvaluator {
 
   private @AllowNIL IExpr solutions(IAST ast, final int argSize, final IExpr[] options,
       final EvalEngine engine, IAST originalAST) {
+    final boolean isModular =
+        !SolveOptions.of(SolveOptions.SOLVE_KEYS, options).modulus().isZero();
     if (ast.argSize() < 2 || argSize == 1) {
+      if (argSize == 1 && !isModular) {
+        final IAST variables = VariablesSet.getAlgebraicVariables(ast.arg1(), false);
+        if (variables.isNonEmptyList()) {
+          final IExpr everywhere = solveWithoutEquations(ast.arg1(), variables, false, engine);
+          if (everywhere.isPresent()) {
+            return everywhere;
+          }
+        }
+      }
       return evaluateSolve(ast, argSize, options, engine, originalAST);
     }
     if (argSize <= 3 && isRestrictingParameters(ast.arg1(), ast.arg2())) {
@@ -8972,6 +9642,75 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         }
       }
     }
+    final IExpr system = withoutNestedConjunctions(ast.arg1());
+    if (system.isPresent()) {
+      return engine.evaluateNIL(originalAST.setAtCopy(1, system));
+    }
+    final IExpr variable = ast.arg2().isList1() ? ast.arg2().first() : ast.arg2();
+    final boolean everyRoot =
+        isEveryRootWanted(SolveOptions.of(SolveOptions.SOLVE_KEYS, options));
+    final boolean complexOrReal =
+        argSize == 2 || argSize == 3 && (ast.arg3() == S.Reals || ast.arg3() == S.Complexes);
+    if (!ast.arg1().isFree(x -> x.isAST(S.Unequal) && x.argSize() > 2, true)) {
+      return engine.evaluateNIL(
+          originalAST.setAtCopy(1, Reduce.withPairsOfInequations(ast.arg1())));
+    }
+    if (complexOrReal && !isModular) {
+      final IExpr everywhere = solveWithoutEquations(ast.arg1(), ast.arg2().makeList(),
+          argSize == 3 && ast.arg3() == S.Reals, engine);
+      if (everywhere.isPresent()) {
+        return everywhere;
+      }
+    }
+    if (complexOrReal && everyRoot) {
+      final IExpr different = solveWithInequations(ast, originalAST,
+          argSize == 3 && ast.arg3() == S.Reals, engine);
+      if (different.isPresent()) {
+        return different;
+      }
+    }
+    if (complexOrReal && everyRoot && variable.isVariable()) {
+      final boolean reals = argSize == 3 && ast.arg3() == S.Reals;
+      final IExpr members =
+          rulesOf(PeriodicRegion.reduceWithConditions(ast.arg1(), variable, reals, engine),
+              variable);
+      if (members.isPresent()) {
+        return members;
+      }
+      final IExpr equation = ast.arg1().isList1() ? ast.arg1().first() : ast.arg1();
+      if (!reals && equation.isEqual() && equation.argSize() == 2) {
+        // Log(x)-Log(5-x)==I*Pi
+        final IExpr f = F.Subtract(equation.first(), equation.second());
+        final IAST roots = LogarithmicEquation.roots(f, variable, polynomial -> RootsFunctions
+            .rootsOfVariable(polynomial, F.C1, F.list(variable), false, engine), engine);
+        if (roots.isPresent()) {
+          return roots.map(root -> F.list(F.Rule(variable, root)));
+        }
+        if (LogarithmicEquation.identity(f, variable, engine).isPresent()) {
+          return F.list(F.CEmptyList);
+        }
+      }
+      if (isSystemWithFunctions(ast.arg1(), variable)) {
+        // the common solutions of equations with infinitely many solutions
+        final IExpr conjunction =
+            ast.arg1().isList() ? ((IAST) ast.arg1()).apply(S.And) : ast.arg1();
+        final IExpr common = rulesOf(TimeLimits.callOrNil(engine,
+            () -> engine.evalQuiet(
+                F.ternaryAST3(S.Reduce, conjunction, variable, reals ? S.Reals : S.Complexes)),
+            PIECEWISE_REDUCE_MILLIS), variable);
+        if (common.isPresent()) {
+          return common;
+        }
+      }
+      if ((argSize == 2 || ast.arg3() == S.Reals) && ast.arg1().isFree(IExpr::isInexactNumber, true)
+          && !ast.arg1().isFree(x -> x.isAST(S.Surd, 3) && !x.isFree(variable), false)) {
+        // a real root exists for real numbers only
+        final IExpr real = reducedRealSolutions(ast.arg1(), variable, true, engine);
+        if (real.isPresent()) {
+          return real;
+        }
+      }
+    }
     if (!ast.arg1().isFree(Solve::isSeriesEquation, true)) {
       // two power series are equal if their coefficients are
       final IExpr coefficients = engine.evaluate(F.unaryAST1(S.LogicalExpand,
@@ -8980,15 +9719,415 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           ? engine.evaluateNIL(originalAST.setAtCopy(1, coefficients))
           : F.NIL;
     }
-    if (isEveryRootWanted(SolveOptions.of(SolveOptions.SOLVE_KEYS, options))) {
+    if (everyRoot) {
       final IExpr factors = DataPrecision.solveFactors(ast.arg1(), ast.arg2(), engine,
           equation -> engine.evaluate(originalAST.setAtCopy(1, equation)));
       if (factors.isPresent()) {
         return factors;
       }
     }
-    return withSignedRoots(DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
-        () -> evaluateSolve(ast, argSize, options, engine, originalAST)), engine);
+    if (complexOrReal && variable.isVariable()
+        && isAllRootsWanted(SolveOptions.of(SolveOptions.SOLVE_KEYS, options))) {
+      final IExpr real = realLambertSolutions(ast.arg1(), variable,
+          argSize == 3 && ast.arg3() == S.Reals,
+          () -> withSignedRoots(evaluateSolve(ast, argSize, options, engine, originalAST), engine),
+          engine);
+      if (real.isPresent()) {
+        return real;
+      }
+    }
+    final Supplier<IExpr> general =
+        () -> withSignedRoots(DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
+            () -> evaluateSolve(ast, argSize, options, engine, originalAST)), engine);
+    if (complexOrReal && everyRoot && !isModular && variable.isVariable()) {
+      final IExpr inexact = NSolve.solveInexact(SolveOptions.of(SolveOptions.SOLVE_KEYS, options),
+          argSize < ast.argSize() ? ast.copyUntil(argSize + 1) : ast, general, engine);
+      if (inexact == S.$Failed) {
+        // The system cannot be solved with the methods available to Solve.
+        return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
+      }
+      if (inexact.isPresent()) {
+        return inexact;
+      }
+    }
+    final IExpr solutions = general.get();
+    if (complexOrReal && everyRoot && variable.isVariable()
+        && isDoubtfulTrigonometricResult(solutions, ast.arg1(), variable)) {
+      final IExpr real = reducedRealSolutions(ast.arg1(), variable,
+          argSize == 3 && ast.arg3() == S.Reals, engine);
+      if (real.isPresent()) {
+        return real;
+      }
+    }
+    return solutions;
+  }
+
+  /**
+   * The real solutions of an equation with a power of the variable and an exponential or a logarithm
+   * of it, if the rules for inverse functions see only some of them:
+   * <code>E^(-x^2)==x^2</code> has two real solutions, <code>(3-x)*E^x==3</code> has
+   * <code>0</code> and <code>3+ProductLog(-3/E^3)</code>. Inequalities of the variable select among
+   * them.
+   *
+   * @param real the domain is <code>Reals</code>
+   * @param evaluation the solutions from the general methods
+   * @return the solutions of the general methods for the domain <code>Reals</code>, or
+   *         {@link F#NIL} for other domains, if the general methods have as many solutions;
+   *         {@link F#NIL} if the system isn't of this form
+   */
+  static @AllowNIL IExpr realLambertSolutions(IExpr system, IExpr variable, boolean real,
+      Supplier<IExpr> evaluation, EvalEngine engine) {
+    final IAST relations =
+        system.isAnd() || system.isList() ? (IAST) system : F.List(system);
+    if (relations.count(x -> x.isAST(S.Equal, 3)) != 1
+        || !relations.forAll(x -> x.isAST(S.Equal, 3) || SolveConditions.isOrdering(x))
+        || !system.isFree(x -> x.isInexactNumber(), true)
+        || system.isFree(x -> x.isLog() || x.isPower() && !x.exponent().isFree(variable), false)) {
+      return F.NIL;
+    }
+    final IAST equation = (IAST) relations.select(x -> x.isAST(S.Equal, 3)).first();
+    final IAST roots = LambertEquation
+        .realRoots(F.Subtract(equation.arg1(), equation.arg2()), variable, engine);
+    if (roots.isNIL()) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.ListAlloc(roots.argSize());
+    for (IExpr root : roots) {
+      boolean valid = true;
+      for (IExpr relation : relations) {
+        if (relation != equation) {
+          final IExpr value = engine.evalQuiet(F.subst(relation, variable, root));
+          if (!value.isTrue() && !value.isFalse()) {
+            return F.NIL;
+          }
+          valid &= value.isTrue();
+        }
+      }
+      if (valid) {
+        result.append(F.list(F.Rule(variable, root)));
+      }
+    }
+    if (result.isEmpty()) {
+      return real || relations.argSize() > 1 ? result : F.NIL;
+    }
+    final IExpr solutions = engine.withQuietMode(evaluation);
+    if (solutions.isListOfLists() && (((IAST) solutions).argSize() >= result.argSize()
+        || !solutions.isFree(S.ConditionalExpression, true))) {
+      // real solutions need no message about lost ones
+      return real ? solutions : F.NIL;
+    }
+    if (!real && relations.argSize() == 1) {
+      // there may be complex solutions, too
+      Errors.printMessage(S.InverseFunction, "ifun", F.CEmptyList, engine);
+    }
+    return result;
+  }
+
+  /**
+   * The solutions of a system of equations and inequations <code>u!=v</code>: the solutions of the
+   * equations, each under the condition that it fulfills the inequations. The values of a family
+   * lose one integer <code>C(1)</code> at most. Systems of polynomials with as many equations as
+   * variables are left to the elimination.
+   *
+   * @return {@link F#NIL} if the system has other relations or its equations aren't solved
+   */
+  private static @AllowNIL IExpr solveWithInequations(IAST ast, IAST originalAST, boolean reals,
+      EvalEngine engine) {
+    final IExpr system = ast.arg1();
+    if (!system.isAnd() && !system.isList() || system.isFree(S.Unequal, true)) {
+      return F.NIL;
+    }
+    final IAST variables = ast.arg2().makeList();
+    final IASTAppendable equations = F.AndAlloc(system.argSize());
+    final IASTAppendable inequations = F.ListAlloc(system.argSize());
+    for (IExpr relation : (IAST) system) {
+      if (relation.isAST(S.Equal, 3)) {
+        equations.append(relation);
+      } else if (relation.isAST(S.Unequal, 3)) {
+        inequations.append(relation);
+      } else {
+        return F.NIL;
+      }
+    }
+    if (equations.isEmpty() || inequations.isEmpty()
+        || !variables.forAll(x -> x.isVariable() && !equations.isFree(x, true))) {
+      return F.NIL;
+    }
+    final boolean isPolynomial = equations.forAll(
+        x -> x.first().isPolynomial(variables) && x.second().isPolynomial(variables));
+    if (isPolynomial && equations.argSize() >= variables.argSize()
+        && !(reals && inequations.has(x -> x.isComplex() || x.isComplexNumeric(), false))) {
+      return F.NIL;
+    }
+    final IExpr solutions =
+        engine.evalQuiet(originalAST.setAtCopy(1, equations.oneIdentity1()));
+    if (solutions.isEmptyList()) {
+      return solutions;
+    }
+    if (!solutions.isListOfLists()) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.ListAlloc(solutions.argSize());
+    for (IExpr solution : (IAST) solutions) {
+      final IAST rules = (IAST) solution;
+      if (rules.isEmpty() || !rules.forAll(x -> x.isRule())) {
+        return F.NIL;
+      }
+      final IAST values = F.mapList(rules, rule -> rule.second().isConditionalExpression()
+          ? F.Rule(rule.first(), rule.second().first())
+          : rule);
+      final IASTAppendable conditions = F.AndAlloc(inequations.argSize());
+      for (IExpr inequation : inequations) {
+        engine.checkTimeLimit();
+        final IExpr atSolution = F.subst(inequation, values);
+        IExpr condition = Reduce.familyCondition(atSolution, engine);
+        if (condition.isNIL()) {
+          condition = engine.evaluate(atSolution);
+          if (condition.isAST(S.Unequal, 3) && condition.first().isNumericFunction(true)
+              && condition.second().isNumericFunction(true)) {
+            condition = F.booleSymbol(!F.Subtract(condition.first(), condition.second())
+                .eval(engine).isPossibleZero(false));
+          }
+        }
+        if (condition.isAnd()) {
+          conditions.appendArgs((IAST) condition);
+        } else if (!condition.isTrue()) {
+          conditions.append(condition);
+        }
+      }
+      if (conditions.isEmpty()) {
+        result.append(rules);
+      } else if (!conditions.exists(x -> x.isFalse())) {
+        result.append(F.mapList(rules, rule -> {
+          final IExpr value = rule.second();
+          if (!value.isConditionalExpression()) {
+            return F.Rule(rule.first(),
+                F.ConditionalExpression(value, conditions.oneIdentity1()));
+          }
+          final IASTAppendable all = F.AndAlloc(conditions.size());
+          all.append(value.second());
+          for (IExpr condition : conditions) {
+            // C(1)!=0 beside C(1)>=1 says nothing new
+            if (!condition.isAST(S.Unequal, 3) || !condition.first().isAST(S.C, 2)
+                || !engine.evaluate(
+                    F.subst(value.second(), condition.first(), condition.second())).isFalse()) {
+              all.append(condition);
+            }
+          }
+          return F.Rule(rule.first(), F.ConditionalExpression(value.first(), all.oneIdentity1()));
+        }));
+      }
+    }
+    return engine.evaluate(result);
+  }
+
+  /**
+   * The solution <code>{{}}</code> of a system without equations, whose solutions near a solution
+   * are all the points there: inequations <code>u!=v</code>, and inequalities between polynomials.
+   * No variable has values which can be listed then. The inequality <code>t&gt;s</code> needs a
+   * real parameter <code>s</code>, so it has no solution for general values of <code>s</code>.
+   *
+   * @param variables the variables; other symbols are parameters
+   * @return {@link F#NIL} for other systems, and for systems which hold for no point or for single
+   *         points only
+   */
+  static @AllowNIL IExpr solveWithoutEquations(IExpr system, IAST variables, boolean reals,
+      EvalEngine engine) {
+    final IAST relations = system.isAnd() || system.isList() ? (IAST) system : F.list(system);
+    if (relations.isEmpty() || !variables.forAll(x -> x.isVariable())
+        || !relations.forAll(x -> x.isAST(S.Unequal, 3) || SolveConditions.isOrdering(x))) {
+      return F.NIL;
+    }
+    final IAST symbols = new VariablesSet(system).getVarList();
+    final boolean isPolynomial = relations.forAll(relation -> ((IAST) relation)
+        .forAll(side -> side.isBuiltInSymbol() && relation.isAST(S.Inequality)
+            || side.isPolynomial(symbols)));
+    if (!relations.exists(x -> SolveConditions.isOrdering(x))) {
+      if (!isPolynomial
+          && (reals || !relations.forAll(x -> ((IAST) x)
+              .forAll(side -> isAnalytic(side, relations.argSize() > 1))))) {
+        return F.NIL;
+      }
+      // the zeros of an analytic function are isolated or the function is 0
+      return relations.exists(x -> F.Subtract(x.first(), x.second()).isPossibleZero(true))
+          ? F.NIL
+          : fullDimensionalSolution(engine);
+    }
+    if (!isPolynomial) {
+      return F.NIL;
+    }
+    if (!symbols.forAll(x -> variables.contains(x))) {
+      final IAST parameters = symbols.select(x -> !variables.contains(x));
+      if (reals || relations.argSize() > 1 || relations.first().argSize() != 2
+          || !variables.exists(x -> {
+            final IAST relation = (IAST) relations.first();
+            final IExpr slope =
+                engine.evaluate(F.D(F.Subtract(relation.arg1(), relation.arg2()), x));
+            return slope.isNumericFunction(true) && !slope.isPossibleZero(false);
+          })) {
+        return F.NIL;
+      }
+      // When parameter values satisfy the condition `1`, the solution set contains a
+      // full-dimensional component; use Reduce for complete solution information.
+      Errors.printMessage(S.Solve, "fdimc",
+          F.list(F.mapList(parameters, x -> F.Element(x, S.Reals)).apply(S.And)
+              .oneIdentity(S.True)),
+          engine);
+      return F.CEmptyList;
+    }
+    // the points inside t^2<=4, and none for t^2<=0
+    final IExpr interior = F.subst(relations.apply(S.And),
+        x -> x == S.LessEqual ? S.Less : x == S.GreaterEqual ? S.Greater : F.NIL);
+    final IExpr reduced = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(
+            F.ternaryAST3(S.Reduce, interior, variables, reals ? S.Reals : S.Complexes)),
+        PIECEWISE_REDUCE_MILLIS);
+    return reduced.isPresent() && !reduced.isFalse() && reduced.isFree(S.Reduce, true)
+        ? fullDimensionalSolution(engine)
+        : F.NIL;
+  }
+
+  private static IExpr fullDimensionalSolution(EvalEngine engine) {
+    // The solution set contains a full-dimensional component; use Reduce for complete solution
+    // information.
+    Errors.printMessage(S.Solve, "fulldim", F.CEmptyList, engine);
+    return F.list(F.CEmptyList);
+  }
+
+  /**
+   * Whether the expression has only sums, products, powers and elementary functions.
+   *
+   * @param singleValued without branches: one of <code>Sqrt(t^2)-t</code> and
+   *        <code>Sqrt(t^2)+t</code> is 0 at each point, though none of them is 0 everywhere
+   */
+  private static boolean isAnalytic(IExpr expr, boolean singleValued) {
+    if (!expr.isAST()) {
+      return true;
+    }
+    final boolean isElementary = expr.isPlus() || expr.isTimes() || expr.isHyperbolicFunction()
+        || expr.isPower()
+            && (!singleValued || expr.exponent().isInteger() || expr.base().isNumericFunction(true))
+        || expr.isLog() && !singleValued
+        || expr.isTrigFunction() && (!singleValued || expr.isSin() || expr.isCos() || expr.isTan());
+    return isElementary && ((IAST) expr).forAll(x -> isAnalytic(x, singleValued));
+  }
+
+  /**
+   * The system as one list without lists and conjunctions inside.
+   *
+   * @return {@link F#NIL} if there are none
+   */
+  private static @AllowNIL IExpr withoutNestedConjunctions(IExpr system) {
+    if (!system.isList() || !((IAST) system).exists(x -> x.isAnd() || x.isList())
+        || !((IAST) system).forAll(x -> x.isAnd() || x.isNonEmptyList() || x.isRelational())) {
+      return F.NIL;
+    }
+    final IASTAppendable result = F.ListAlloc(system.argSize() + 4);
+    appendConjunction((IAST) system, result);
+    return result;
+  }
+
+  private static void appendConjunction(IAST conjunction, IASTAppendable result) {
+    for (IExpr x : conjunction) {
+      if (x.isAnd() || x.isList()) {
+        appendConjunction((IAST) x, result);
+      } else {
+        result.append(x);
+      }
+    }
+  }
+
+  /**
+   * Whether the exponential form of an equation with circular functions of a real variable has lost
+   * its real solutions: there are none, or they are written as <code>-I*Log(...)</code> or with the
+   * machine numbers of the roots of a polynomial.
+   */
+  private static boolean isDoubtfulTrigonometricResult(IExpr solutions, IExpr system,
+      IExpr variable) {
+    return solutions.isList()
+        && (solutions.isEmpty() || !solutions.isFree(IExpr::isInexactNumber, true)
+            || !solutions.isFree(x -> x.isLog(), false)
+                && !solutions.isFree(x -> x.isComplex() || x.isImaginaryUnit(), false))
+        && system.isFree(IExpr::isInexactNumber, true)
+        && !system.isFree(x -> x.isAST1() && !x.isFree(variable) && x.isTrigFunction(), false)
+        && new VariablesSet(system).getVarList().equals(F.list(variable));
+  }
+
+  /**
+   * The solutions of an equation of a real variable from its reduced form, which is a finite set of
+   * points or the families <code>x==a+b*C(1)</code>.
+   *
+   * @param real the domain is <code>Reals</code>
+   * @return {@link F#NIL} if the variable isn't real or the reduced form is another one
+   */
+  private static @AllowNIL IExpr reducedRealSolutions(IExpr system, IExpr variable,
+      boolean real, EvalEngine engine) {
+    final IExpr conjunction = system.isList() ? ((IAST) system).apply(S.And) : system;
+    if (!real && (!conjunction.isAnd()
+        || !((IAST) conjunction).exists(x -> SolveConditions.isOrdering(x)
+            && ((IAST) x).exists(y -> y.equals(variable))))) {
+      return F.NIL;
+    }
+    final IExpr reduced = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.ternaryAST3(S.Reduce, conjunction, variable, S.Reals)),
+        PIECEWISE_REDUCE_MILLIS);
+    return rulesOf(reduced, variable);
+  }
+
+  /**
+   * Whether the system has at least two equations in <code>variable</code> alone, and one of them
+   * contains a function or an exponential of the variable, like
+   * <code>Sin(x)==0&amp;&amp;Cos(x)==1</code> or <code>Abs(x-1)==2&amp;&amp;Im(x)==0</code>.
+   */
+  private static boolean isSystemWithFunctions(IExpr system, IExpr variable) {
+    if (!(system.isAnd() || system.isList())
+        || ((IAST) system).count(x -> x.isEqual() && !x.isFree(variable)) < 2) {
+      return false;
+    }
+    return !system.isFree(x -> !x.isFree(variable)
+        && (x.isAST1() && ((IAST) x).topHead().hasNumericFunctionAttribute()
+            && !x.isAST(S.Re, 2) && !x.isAST(S.Im, 2)
+            || x.isPower() && x.base().isFree(variable)),
+        false) && system.isFree(IExpr::isInexactNumber, true)
+        && new VariablesSet(system).getVarList().equals(F.list(variable));
+  }
+
+  /**
+   * The rules <code>{{x-&gt;a}, {x-&gt;b+c*C(1)}, ...}</code> of a reduced equation.
+   *
+   * @return {@link F#NIL} if the reduced form isn't a finite set of points or of families
+   */
+  static @AllowNIL IExpr rulesOf(IExpr reduced, IExpr variable) {
+    if (reduced.isNIL()) {
+      return F.NIL;
+    }
+    final IAST points = PeriodicRegion.pointsOf(reduced, variable);
+    if (points.isPresent()) {
+      return F.mapList(points, value -> F.list(F.Rule(variable, value)));
+    }
+    final IASTAppendable result = F.ListAlloc();
+    for (IExpr alternative : reduced.isOr() ? (IAST) reduced : F.Or(reduced)) {
+      if (alternative.isEqual() && alternative.first().equals(variable)
+          && alternative.second().isFree(variable)) {
+        result.append(F.list(F.Rule(variable, alternative.second())));
+        continue;
+      }
+      if (!alternative.isAnd()) {
+        return F.NIL;
+      }
+      final int index = ((IAST) alternative).indexOf(x -> (x.isOr() ? (IAST) x : F.Or(x))
+          .forAll(y -> y.isEqual() && y.first().equals(variable) && y.second().isFree(variable)));
+      if (index <= 0) {
+        return F.NIL;
+      }
+      final IExpr values = ((IAST) alternative).get(index);
+      final IExpr condition = ((IAST) alternative).removeAtCopy(index).oneIdentity(S.True);
+      for (IExpr value : values.isOr() ? (IAST) values : F.Or(values)) {
+        result.append(F.list(F.Rule(variable, F.ConditionalExpression(value.second(),
+            F.subst(condition, variable, value.second())))));
+      }
+    }
+    return result;
   }
 
   /**
@@ -9094,15 +10233,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
     final IExpr[] absolute = new IExpr[1];
     final ISymbol t = F.Dummy("t");
-    final IExpr inAbs = F.subst(equation, e -> {
-      if (e.isAST(S.Abs, 2) && !e.isFree(x, true)
-          && (absolute[0] == null || absolute[0].equals(e))) {
-        absolute[0] = e;
-        return t;
-      }
-      return F.NIL;
-    });
-    if (absolute[0] == null || !inAbs.isFree(x, true)) {
+    final IExpr inAbs = withoutAbs(equation, x, t, absolute);
+    if (inAbs.isNIL()) {
       return F.NIL;
     }
     final IExpr polynomial = engine.evaluate(F.Subtract(inAbs.first(), inAbs.second()));
@@ -9160,9 +10292,13 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    * these are the roots of the factors together.
    */
   static boolean isEveryRootWanted(SolveOptions options) {
+    return isAllRootsWanted(options) && !options.method().isString(DISTINCT_ROOTS);
+  }
+
+  /** Whether the options ask for all roots over the complex numbers, repeated or not. */
+  static boolean isAllRootsWanted(SolveOptions options) {
     final IExpr maxRoots = options.maxRoots();
-    return (maxRoots.isAutomatic() || maxRoots.isInfinity()) && options.modulus().isZero()
-        && !options.method().isString(DISTINCT_ROOTS);
+    return (maxRoots.isAutomatic() || maxRoots.isInfinity()) && options.modulus().isZero();
   }
 
   private static IExpr evaluateSolve(IAST ast, final int argSize, final IExpr[] options,
@@ -9214,7 +10350,31 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return plainCall;
     }
     IAST call = argSize > 0 && argSize < ast.argSize() ? ast.copyUntil(argSize + 1) : ast;
-    IExpr solutions = solve(ast, argSize, options, engine, originalAST);
+    final AnalyticZeros analytic =
+        isEveryRootWanted(solveOptions) ? analyticProblem(call, engine) : null;
+    IExpr solutions = F.NIL;
+    if (analytic != null && analytic.isReal()) {
+      final IAST system = ast;
+      final List<Runnable> messages = new ArrayList<>();
+      solutions = Errors.deferMessages(messages,
+          () -> solve(system, argSize, options, engine, originalAST));
+      if (!solutions.isListOfLists() && !solutions.isEmptyList()) {
+        final IExpr zeros = analyticZeros(analytic, call.arg2(), engine);
+        if (zeros.isPresent()) {
+          // the messages say why the first attempt failed
+          return zeros;
+        }
+      }
+      messages.forEach(Runnable::run);
+    } else {
+      if (analytic != null) {
+        solutions = analyticZeros(analytic, call.arg2(), engine);
+        if (solutions.isPresent()) {
+          return solutions;
+        }
+      }
+      solutions = solve(ast, argSize, options, engine, originalAST);
+    }
     if (solutions.isNIL() && call.argSize() == 3 && call.arg3() == S.Reals
         && isEveryRootWanted(solveOptions) && isQuantifiedSystem(call.arg1())
         && call.arg1().isFree(x -> x.isInexactNumber(), true)) {
@@ -9229,6 +10389,57 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       solutions = sortNumericPoints(solutions);
     }
     return withRootMultiplicities(call, solutions, solveOptions, engine);
+  }
+
+  /** The variable of a call for a single one, or {@link F#NIL}. */
+  private static @AllowNIL IExpr singleVariable(IExpr variables) {
+    final IExpr x = variables.isList1() ? variables.first() : variables;
+    return x.isVariable() ? x : F.NIL;
+  }
+
+  /**
+   * The transcendental equation in a bounded region or interval which the <code>call</code> asks
+   * to solve, or <code>null</code> for another system.
+   */
+  static AnalyticZeros analyticProblem(IAST call, EvalEngine engine) {
+    if (call.argSize() < 2 || call.argSize() > 3 || call.argSize() == 3
+        && call.arg3() != S.Reals && call.arg3() != S.Complexes) {
+      return null;
+    }
+    final IExpr x = singleVariable(call.arg2());
+    return x.isNIL() ? null
+        : AnalyticZeros.of(call.arg1(), x, call.argSize() == 3 && call.arg3() == S.Reals, engine);
+  }
+
+  /** The time for the solutions of a transcendental equation without the conditions on them. */
+  private static final long MAX_FAMILY_MILLIS = 3000L;
+
+  /** All solutions of the <code>problem</code>, or {@link F#NIL}. */
+  private static @AllowNIL IExpr analyticZeros(AnalyticZeros problem, IExpr variables,
+      EvalEngine engine) {
+    final IExpr x = singleVariable(variables);
+    final IAST solutions = problem.exactSolutions(solutionsOfEquation(problem, x, engine));
+    return solutions.isNIL() ? F.NIL : solutions.map(value -> F.list(F.Rule(x, value)));
+  }
+
+  /**
+   * The solutions of the equation of the <code>problem</code> without the conditions on them, which
+   * may depend on <code>C(1)</code>; an empty list if they aren't known.
+   */
+  static IAST solutionsOfEquation(AnalyticZeros problem, IExpr x, EvalEngine engine) {
+    final IASTAppendable values = F.ListAlloc();
+    final IExpr families = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Solve(problem.equation(), x)),
+        MachineProfile.millis(MAX_FAMILY_MILLIS));
+    if (families.isListOfLists()) {
+      for (IExpr solution : (IAST) families) {
+        if (solution.isList1() && solution.first().isRuleAST()) {
+          final IExpr value = solution.first().second();
+          values.append(value.isConditionalExpression() ? value.first() : value);
+        }
+      }
+    }
+    return values;
   }
 
   /**
@@ -9314,6 +10525,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         continue;
       }
       final IExpr variable = inFunction.arg1();
+      if (relations.count(x -> x.isEqual() && !x.isFree(variable, true)) > 1) {
+        // the value of a variable in a coupled system is listed once
+        continue;
+      }
       IExpr polynomial = exactNumerator(function, variable, engine);
       if (polynomial.isNIL()) {
         continue;
@@ -10086,10 +11301,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     IASTAppendable solutions = F.ListAlloc(branches.argSize());
+    final IASTAppendable unrestricted = F.ListAlloc();
     for (IExpr branch : branches) {
       IExpr solved = engine.evaluate(withOptions.setAtCopy(1, branch));
       if (!solved.isList() || !(solved.isEmptyList() || solved.isListOfLists())) {
         return F.NIL;
+      }
+      if (((IAST) solved).contains(F.CEmptyList)) {
+        // almost every value of the variables near a solution fulfills this branch
+        unrestricted.append(branch);
+        continue;
       }
       for (IExpr solution : (IAST) solved) {
         if (!solutions.contains(solution)) {
@@ -10097,7 +11318,15 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         }
       }
     }
+    if (!unrestricted.isEmpty()) {
+      solutions = (IASTAppendable) solutions.removeIf(solution -> unrestricted.exists(
+          branch -> engine.evalQuiet(F.subst(branch, (IAST) solution)).isTrue()))
+          .copyAppendable();
+    }
     EvalAttributes.sort(solutions);
+    if (!unrestricted.isEmpty()) {
+      solutions.append(F.CEmptyList);
+    }
     // MaxRoots limits the number of all the solutions, not the one of each branch
     int maxRoots = maxRootsOf(withOptions);
     if (maxRoots > 0 && solutions.argSize() > maxRoots) {
@@ -10490,7 +11719,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       if (relation.isEqual()) {
         IExpr difference = engine.evaluate(F.Subtract(relation.first(), relation.second()));
         if (difference.isAST() && !difference.isFree(x -> variables.contains(x), true)
-            && !difference.isPolynomial(variables)) {
+            && !difference.isPolynomial(variables) && !hasTwoValues(difference, engine)) {
           IExpr reduced = reducedDifference(difference, variables, engine);
           if (reduced.isNumber() && ((INumber) reduced).isZero(Config.DEFAULT_ROOTS_CHOP_DELTA)) {
             dropped = true;
@@ -10511,6 +11740,36 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.list(F.CEmptyList);
     }
     return ast.setAtCopy(1, remaining.isAST1() ? remaining.arg1() : remaining);
+  }
+
+  /** The time for the value at one of the points of {@link #hasTwoValues(IExpr, EvalEngine)}. */
+  private static final long SAMPLE_VALUE_MILLIS = 500L;
+
+  /**
+   * Whether an exact expression has different values at two rational points of its variables, so
+   * that it is no constant and a common denominator needn't be calculated to see that. Rounding
+   * errors would make a sum of large machine numbers look like that: with an inexact number the
+   * answer is <code>false</code>.
+   */
+  private static boolean hasTwoValues(IExpr expr, EvalEngine engine) {
+    final IAST symbols = new VariablesSet(expr).getVarList();
+    if (symbols.isEmpty() || !expr.isFree(x -> x.isInexactNumber(), true)) {
+      return false;
+    }
+    final IExpr[] values = new IExpr[2];
+    for (int point = 0; point < values.length; point++) {
+      final IASTAppendable rules = F.ListAlloc(symbols.argSize());
+      for (int i = 1; i <= symbols.argSize(); i++) {
+        rules.append(F.Rule(symbols.get(i), F.QQ(13 + 11 * i + 17 * point, 19)));
+      }
+      values[point] = TimeLimits.callOrNil(engine,
+          () -> CompareUtil.evalPrecise(F.subst(expr, rules), 40, engine), SAMPLE_VALUE_MILLIS);
+      if (!values[point].isNumber() || !values[point].isSpecialsFree()) {
+        return false;
+      }
+    }
+    final double size = 1.0 + ((INumber) values[0]).evalfc().norm();
+    return ((INumber) values[1].subtract(values[0])).evalfc().norm() > 1.0e-8 * size;
   }
 
   /**

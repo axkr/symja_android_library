@@ -889,4 +889,35 @@ public class PlotSamplingAndLayoutTest extends ExprEvaluatorTestCase {
         + "Cases(Normal(g),{c_RGBColor,Line(p_)}:>{Round(Norm(First(p))^2,1/100),c},Infinity)", //
         "{{1,RGBColor(1,0,0)}}");
   }
+
+  @Test
+  public void testPolarPlotWithPole() {
+    // the curve is split at the poles, and the range is that of the curve without the far ends
+    check("g=PolarPlot(1/Cos(t-1),{t,0,2*Pi}); "
+        + "{Length(Cases(g,_Line,Infinity))>1,Max(Abs(PlotRange/.Options(g)))<100}", //
+        "{True,True}");
+    // a spiral has no pole: nothing is cut off
+    check("g=PolarPlot(t/2,{t,0,6*Pi}); Length(Cases(g,_Line,Infinity))", //
+        "1");
+  }
+
+  @Test
+  public void testPolarPlotWithJump() {
+    // the curve is broken where the radius jumps, and shown as a whole
+    check("g=PolarPlot(If(t<12,-1,1)*E^(t/6),{t,0,24}); "
+        + "{Length(Cases(g,_Line,Infinity)),PlotRange/.Options(g)}", //
+        "{2,All}");
+  }
+
+  @Test
+  public void testPolarPlotWithPoleAtEnd() {
+    // the radius grows without bound at the end of the range
+    check("Max(Abs(PlotRange/.AbsoluteOptions(PolarPlot(1/t,{t,0,3*Pi}),PlotRange)))<2", //
+        "True");
+    check("Max(Abs(PlotRange/.AbsoluteOptions(PolarPlot(1/t,{t,-3*Pi,0}),PlotRange)))<2", //
+        "True");
+    // a large radius which is bounded there
+    check("Max(PlotRange/.AbsoluteOptions(PolarPlot(E^t,{t,0,12}),PlotRange))>10^5", //
+        "True");
+  }
 }

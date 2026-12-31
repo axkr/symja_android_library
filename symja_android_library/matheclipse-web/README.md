@@ -17,12 +17,15 @@ Here `src/main/notebook/kernel*.js` hand those requests to a Web Worker running 
 
        mvn -pl matheclipse-web -am package -DskipTests
 
-   The browser downloads every jar in full before the first evaluation, so the site publishes the shrunk set (about 26 MB instead of 50 MB).
+   The browser downloads every jar in full before the first evaluation, so the site publishes the shrunk set (about 37 MB instead of 66 MB).
    ProGuard removes unused classes and members from all jars and renames the classes of third-party libraries; Symja's own classes keep their names.
    The rules live in `src/main/proguard/notebook.pro`, including every class that is reached only by name: `Class.forName`, reflection, service files, log4j plugins, and the Java source that `Compile` generates at run time.
    A new class reached that way needs a rule there.
    ProGuard reads the JDK's `jmods`, so Maven must run on a JDK that ships them (Homebrew openjdk, GraalVM; not Temurin 25).
    `-Dnotebook.shrink.skip=true` skips the step; `target/proguard/` holds the log, `mapping.txt`, `usage.txt` and `seeds.txt`.
+
+   The kernel leaves out `matheclipse-astro`, `-nlp`, `-dataset` and `-semantic` for their size, and `-or-tools`, which needs native libraries; their functions stay unevaluated.
+   To add one of the first four, change its scope from `provided` to the default in `pom.xml` and check the libraries it brings for classes that they load by name.
 
 2. Export the documentation pane as static JSON into `matheclipse-web/target/notebook/doc-json/` (or skip this step and pass `--mock` in step 3):
 

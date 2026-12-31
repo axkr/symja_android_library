@@ -33,7 +33,7 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.PatternNested;
 import org.matheclipse.core.expression.S;
-import org.matheclipse.core.expression.data.ClassifierFunctionExpr;
+import org.matheclipse.core.expression.data.ITrainedFunction;
 import org.matheclipse.core.form.Documentation;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.EvalFlags.Flag;
@@ -1432,6 +1432,12 @@ public final class PatternMatching {
      * @return {@link F#NIL} if <code>object</code> is no such data object
      */
     private static @AllowNIL IExpr dataObjectInformation(IExpr object, String property, EvalEngine engine) {
+      if (object.isAST(S.LearnedDistribution, 2) && property != null) {
+        IExpr value = org.matheclipse.core.reflection.system.LearnedDistribution
+            .information((IAST) object, property);
+        return value.isPresent() ? value
+            : F.Missing(F.stringx("UnknownProperty"), F.stringx(property));
+      }
       if (!(object instanceof org.matheclipse.core.interfaces.IDataExpr)) {
         return F.NIL;
       }
@@ -1440,8 +1446,8 @@ public final class PatternMatching {
         // answer them; the WLJS notebook reads them before it shows an image
         return imageInformation(object, property, engine);
       }
-      if (object instanceof ClassifierFunctionExpr && property != null) {
-        IExpr value = ((ClassifierFunctionExpr) object).information(property);
+      if (object instanceof ITrainedFunction && property != null) {
+        IExpr value = ((ITrainedFunction) object).information(property);
         return value.isPresent() ? value
             : F.Missing(F.stringx("UnknownProperty"), F.stringx(property));
       }

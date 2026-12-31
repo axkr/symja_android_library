@@ -62,4 +62,4 @@ At `w1` the function `WeierstrassP` is the real root of `4*t^3 - 2*t - 3`, and `
 
 ### Github
 
-* [Implementation of WeierstrassHalfPeriods](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/EllipticIntegrals.java)
+* [Implementation of WeierstrassHalfPeriods](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/EllipticIntegrals.java#L3334)

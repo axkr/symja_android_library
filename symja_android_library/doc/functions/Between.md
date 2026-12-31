@@ -6,7 +6,7 @@ Between(expr, {min, max})
 Between(expr, Interval({min, max})) 
 ```
 
-> equivalent to `(min <= expr) && (expr <= max)`.
+> tests if a value is between bounds. It is equivalent to `min <= expr <= max`.
 
 ```
 Between(expr, {{min1, max1}, {min2, max2},...}) 
@@ -14,7 +14,7 @@ Between(expr, {{min1, max1}, {min2, max2},...})
 Between(expr, Interval({min1, max1}, {min2, max2},...)) 
 ```
 
-> equivalent to `(min1 <= expr) && (expr <= max1) || (min2 <= expr) && (expr <= max2) || ...`.
+> equivalent to `min1 <= expr <= max1 || min2 <= expr <= max2 || ...`.
 
 ```
 Between({min, max}) 
@@ -22,7 +22,7 @@ Between({min, max})
 Between({{min1, max1}, {min2, max2},...)
 ```
 
-> operator form that yields `Between(expr, range)` when applied to expression `expr` for `{min, max},...` ranges. 
+> is the operator form: `Between({min, max})[expr]` is the same as `Between(expr, {min, max})`. 
 
 See 
 * [Wikipedia - Interval arithmetic](https://en.wikipedia.org/wiki/Interval_arithmetic)
@@ -48,12 +48,10 @@ True
 False
 ```
 
- 
-
 ### Implementation status
 
 * &#x2705; - full supported
 
 ### Github
 
-* [Implementation of Between](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BooleanFunctions.java#L907) 
+* [Implementation of Between](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/BooleanFunctions.java#L1060)

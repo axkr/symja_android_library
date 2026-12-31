@@ -842,6 +842,11 @@ public class FunctionExpand extends AbstractEvaluator {
    * @return {@link F#NIL} if no match was found
    */
   public static IExpr callMatcher(final IAST ast, IExpr arg1, EvalEngine engine) {
+    if (arg1.isPlus()) {
+      // the pairs first: the rules expand PolyGamma(2,1/4) but not PolyGamma(2,3/4)
+      final IExpr reflected = withReflectedPolyGamma((IAST) arg1, engine);
+      arg1 = reflected == arg1 ? arg1 : engine.evaluate(reflected);
+    }
     if (arg1.isAST()) {
       IASTMutable result = F.NIL;
       IAST list = (IAST) arg1;
@@ -863,6 +868,105 @@ public class FunctionExpand extends AbstractEvaluator {
     }
 
     return getMatcher().replaceAll(arg1, FunctionExpand::beforeRules).orElse(arg1);
+  }
+
+  /**
+   * <code>PolyGamma(n,1-x)-(-1)^n*PolyGamma(n,x) == (-1)^n*Pi*D(Cot(Pi*x),{x,n})</code> for pairs of
+   * summands with rational <code>x</code> and <code>y</code> whose sum is an integer:
+   * <code>PolyGamma(1,1/5)+PolyGamma(1,4/5)</code> is <code>Pi^2/Sin(Pi/5)^2</code>. An argument
+   * outside of <code>0 &lt; x &lt; 1</code> is moved there by the recurrence first.
+   */
+  static IExpr withReflectedPolyGamma(IAST plus, EvalEngine engine) {
+    if (plus.argSize() > MAX_REFLECTED_SUMMANDS) {
+      return plus;
+    }
+    final IExpr[] terms = new IExpr[plus.argSize()];
+    final IAST[] polyGamma = new IAST[plus.argSize()];
+    int found = 0;
+    for (int i = 0; i < terms.length; i++) {
+      terms[i] = plus.get(i + 1);
+      polyGamma[i] = rationalPolyGamma(terms[i]);
+      if (polyGamma[i] != null) {
+        found++;
+      }
+    }
+    if (found < 2) {
+      return plus;
+    }
+    boolean changed = false;
+    for (int i = 0; i < terms.length; i++) {
+      for (int j = i + 1; j < terms.length && polyGamma[i] != null; j++) {
+        if (polyGamma[j] == null || !polyGamma[i].arg1().equals(polyGamma[j].arg1())) {
+          continue;
+        }
+        final IRational x = (IRational) polyGamma[i].arg2();
+        final IRational y = (IRational) polyGamma[j].arg2();
+        final int n = polyGamma[i].arg1().toIntDefault();
+        if (!x.add(y).isInteger() || x.isInteger()) {
+          continue;
+        }
+        final IExpr a = engine.evaluate(F.Divide(terms[i], polyGamma[i]));
+        final IExpr b = engine.evaluate(F.Divide(terms[j], polyGamma[j]));
+        final IExpr sign = (n & 1) == 0 ? F.C1 : F.CN1;
+        if (!engine.evaluate(F.Plus(b, F.Times(sign, a))).isZero()) {
+          continue;
+        }
+        final IRational x0 = x.subtract(x.floor());
+        final IRational y0 = y.subtract(y.floor());
+        final ISymbol t = F.Dummy("t");
+        final IExpr derivative = engine.evaluate(
+            n == 0 ? F.Cot(F.Times(S.Pi, t)) : F.D(F.Cot(F.Times(S.Pi, t)), F.List(t, F.ZZ(n))));
+        terms[i] = F.Plus(
+            F.Times(b, sign, S.Pi, engine.evaluate(F.subst(derivative, t, x0))),
+            F.Times(a, shiftedPolyGamma(n, x0, x)), F.Times(b, shiftedPolyGamma(n, y0, y)));
+        terms[j] = F.C0;
+        polyGamma[i] = null;
+        polyGamma[j] = null;
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return plus;
+    }
+    final IASTAppendable result = F.PlusAlloc(terms.length);
+    for (IExpr term : terms) {
+      result.append(term);
+    }
+    return result;
+  }
+
+  private static final int MAX_REFLECTED_SUMMANDS = 40;
+
+  /** The largest order and the largest shift of {@link #withReflectedPolyGamma}. */
+  private static final int MAX_REFLECTED_ORDER = 20;
+
+  /** <code>PolyGamma(n,x)-PolyGamma(n,x0)</code> for an integer <code>x-x0</code>. */
+  private static IExpr shiftedPolyGamma(int n, IRational x0, IRational x) {
+    final int steps = x.subtract(x0).toIntDefault();
+    final IASTAppendable sum = F.PlusAlloc(Math.abs(steps));
+    // PolyGamma(n, z+1) == PolyGamma(n, z)+(-1)^n*n!/z^(n+1)
+    for (int i = Math.min(steps, 0); i < Math.max(steps, 0); i++) {
+      sum.append(F.Power(x0.add(F.ZZ(i)), F.ZZ(-n - 1)));
+    }
+    return F.Times(F.ZZ(((n & 1) == 0) == (steps >= 0) ? 1 : -1), F.Factorial(F.ZZ(n)), sum);
+  }
+
+  /** The <code>PolyGamma(n,x)</code> of <code>c*PolyGamma(n,x)</code>, or <code>null</code>. */
+  private static IAST rationalPolyGamma(IExpr term) {
+    IAST result = null;
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+      if (factor.isAST(S.PolyGamma, 3)) {
+        final int n = factor.first().toIntDefault();
+        if (result != null || n < 0 || n > MAX_REFLECTED_ORDER || !factor.second().isRational()
+            || Math.abs(factor.second().evalf()) > MAX_REFLECTED_ORDER) {
+          return null;
+        }
+        result = (IAST) factor;
+      } else if (!factor.isFree(S.PolyGamma, true)) {
+        return null;
+      }
+    }
+    return result;
   }
 
   @Override

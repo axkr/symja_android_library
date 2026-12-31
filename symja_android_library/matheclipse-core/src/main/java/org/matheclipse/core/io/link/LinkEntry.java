@@ -3,6 +3,8 @@ package org.matheclipse.core.io.link;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -41,6 +43,18 @@ public final class LinkEntry {
   private final AtomicBoolean sawHello = new AtomicBoolean(false);
   private volatile Thread reader;
   private volatile EvalEngine interruptTarget;
+  private volatile boolean parallelKernel = false;
+
+  /** The number of the expressions which have arrived. */
+  private long received = 0L;
+  /** The number of the expressions which were taken out of the inbox. */
+  private long taken = 0L;
+  /** The number of the last expression whose evaluation has begun. */
+  private long begun = 0L;
+  /** The number of the expression which is evaluated now, or <code>0</code>. */
+  private long current = 0L;
+  /** The numbers of the expressions which are interrupted before their evaluation begins. */
+  private final Set<Long> interrupted = new HashSet<Long>();
 
   LinkEntry(String uuid, String name, DataInputStream in, DataOutputStream out, Process process) {
     this.uuid = uuid;
@@ -78,10 +92,66 @@ public final class LinkEntry {
     this.interruptTarget = engine;
   }
 
-  /** Start reading, and say hello so that the other end's <code>LinkActivate</code> returns. */
-  void start() {
+  /**
+   * Begin the evaluation of the expression which was taken out last. What was requested to stop
+   * before is over, unless it was this expression.
+   *
+   * @return <code>false</code> if the expression was interrupted already or the link is closed
+   */
+  synchronized boolean beginEvaluation() {
+    begun = taken;
+    current = taken;
+    interruptTarget.clearStopRequest();
+    return !interrupted.remove(current) && !closed.get();
+  }
+
+  /** End the evaluation. An interrupt which came too late for it doesn't stop anything else. */
+  synchronized void endEvaluation() {
+    current = 0L;
+    interruptTarget.clearStopRequest();
+  }
+
+  /**
+   * Stop the evaluation of one expression.
+   *
+   * @param number the number of the expression, or <code>0</code> for the one which is evaluated
+   *        or is the next one, or else for whatever the engine is doing
+   */
+  private synchronized void interrupted(long number) {
+    final EvalEngine target = interruptTarget;
+    if (target == null) {
+      return;
+    }
+    if (number == 0L) {
+      if (current == 0L && begun < received) {
+        interrupted.add(begun + 1L);
+      }
+      target.stopRequest();
+    } else if (number == current) {
+      target.stopRequest();
+    } else if (number > begun) {
+      interrupted.add(number);
+    }
+  }
+
+  private synchronized void received(LinkCodec.Frame frame) {
+    received++;
+    inbox.add(frame);
+  }
+
+  /** Whether this kernel was started as a parallel kernel of the one on the other end. */
+  public boolean isParallelKernel() {
+    return parallelKernel;
+  }
+
+  /**
+   * Start reading, and say hello so that the other end's <code>LinkActivate</code> returns.
+   *
+   * @param launchedParallelKernel whether the other end was launched as a parallel kernel
+   */
+  void start(boolean launchedParallelKernel) {
     try {
-      LinkCodec.writeSignal(out, LinkCodec.FRAME_HELLO);
+      LinkCodec.writeHello(out, launchedParallelKernel);
     } catch (IOException ioe) {
       close();
       return;
@@ -105,19 +175,17 @@ public final class LinkEntry {
       }
       switch (frame.type()) {
         case LinkCodec.FRAME_HELLO:
+          parallelKernel = frame.payload().length > 0;
           sawHello.set(true);
           break;
         case LinkCodec.FRAME_CLOSE:
           closed.set(true);
           break;
         case LinkCodec.FRAME_INTERRUPT:
-          EvalEngine target = interruptTarget;
-          if (target != null) {
-            target.stopRequest();
-          }
+          interrupted(LinkCodec.interruptedNumber(frame));
           break;
         default:
-          inbox.add(frame);
+          received(frame);
           break;
       }
       // whatever it was, an evaluation which is waiting should look again
@@ -125,6 +193,11 @@ public final class LinkEntry {
       });
     }
     closed.set(true);
+    final EvalEngine target = interruptTarget;
+    if (target != null) {
+      // nobody is left to answer
+      target.stopRequest();
+    }
     // wake anything waiting for a packet which is never coming
     EventLoop.INSTANCE.post(e -> {
     });
@@ -140,9 +213,13 @@ public final class LinkEntry {
    * thread, so that the symbols in it are the symbols of the caller's engine.
    */
   public IExpr poll() {
-    LinkCodec.Frame frame = inbox.poll();
-    if (frame == null) {
-      return null;
+    LinkCodec.Frame frame;
+    synchronized (this) {
+      frame = inbox.poll();
+      if (frame == null) {
+        return null;
+      }
+      taken++;
     }
     IExpr expr = frame.expression(EvalEngine.get());
     return expr.isPresent() ? expr : null;
@@ -152,8 +229,19 @@ public final class LinkEntry {
     LinkCodec.writeExpression(out, expr);
   }
 
+  /** Stop what the other end is evaluating. */
   public void interrupt() throws IOException {
     LinkCodec.writeSignal(out, LinkCodec.FRAME_INTERRUPT);
+  }
+
+  /**
+   * Stop the evaluation of one of the expressions which were written to this link, also if it
+   * hasn't begun yet; nothing happens if it has ended.
+   *
+   * @param number the number of the expression, <code>1</code> for the first one
+   */
+  public void interrupt(long number) throws IOException {
+    LinkCodec.writeInterrupt(out, number);
   }
 
   /** Say goodbye, stop reading, and let the process on the other end go. */

@@ -1,6 +1,8 @@
 package org.matheclipse.core.builtin;
 
+import org.hipparchus.util.FastMath;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.builtin.FilterPrototype.Family;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -20,28 +22,68 @@ public final class FilterDesign {
   /** The largest order of a filter model. */
   private static final int MAX_ORDER = 64;
 
+  /** The largest order of a Bessel filter model. */
+  private static final int MAX_BESSEL_ORDER = 25;
+
   private FilterDesign() {}
 
   /**
-   * <code>ButterworthFilterModel(spec)</code> and <code>ButterworthFilterModel(spec, s)</code> - the
-   * Butterworth filter as a <code>TransferFunctionModel</code>. <code>spec</code> is the order
-   * <code>n</code> (a lowpass with unit cutoff, in machine numbers), <code>{n, wc}</code>,
-   * <code>{"Lowpass" | "Highpass", n, wc}</code> or
-   * <code>{"Bandpass" | "Bandstop", n, {w1, w2}}</code>. Instead of an order, the band edges and the
-   * attenuations in decibels may be given in the order of the frequencies:
-   * <code>{"Lowpass", {wp, ws}, {ap, as}}</code>, <code>{"Highpass", {ws, wp}, {as, ap}}</code>,
-   * <code>{"Bandpass", {ws1, wp1, wp2, ws2}, {as, ap}}</code> and
-   * <code>{"Bandstop", {wp1, ws1, ws2, wp2}, {ap, as}}</code>. The order is then the least one which
-   * meets them.
+   * The filter models <code>ButterworthFilterModel</code>, <code>Chebyshev1FilterModel</code>,
+   * <code>Chebyshev2FilterModel</code>, <code>EllipticFilterModel</code> and
+   * <code>BesselFilterModel</code> as a <code>TransferFunctionModel</code>.
    *
    * <p>
-   * With the negated poles <code>u(k)</code> of the normalized filter on the unit circle, the lowpass
-   * is <code>wc^n/Product(s + wc u(k))</code>, the highpass <code>s^n/Product(s + wc/u(k))</code>, the
-   * bandpass <code>(b s)^n/Product(s^2 + b u(k) s + w0^2)</code> and the bandstop
-   * <code>(s^2 + w0^2)^n/Product(s^2 + (b/u(k)) s + w0^2)</code>, where <code>b = w2 - w1</code> and
-   * <code>w0^2 = w1 w2</code>.
+   * The argument <code>spec</code> is the order <code>n</code> (a lowpass with unit cutoff, in
+   * machine numbers), <code>{n, wc}</code>, <code>{"Lowpass" | "Highpass", n}</code>,
+   * <code>{"Lowpass" | "Highpass", n, wc}</code> or
+   * <code>{"Bandpass" | "Bandstop", n, {w1, w2}}</code>, where <code>{{w, q}}</code> instead of
+   * <code>{w1, w2}</code> gives the center <code>w = Sqrt(w1*w2)</code> and the quality factor
+   * <code>q = w/(w2-w1)</code>. The squared gain at the cutoff frequencies is <code>1/2</code>, and
+   * the ripples in the stopband of the filters with a finite attenuation there have the gain
+   * <code>1 - 1/Sqrt(2)</code>.
+   *
+   * <p>
+   * Instead of an order, the band edges and the attenuations in decibels may be given in the order
+   * of the frequencies: <code>{"Lowpass", {wp, ws}, {ap, as}}</code>,
+   * <code>{"Highpass", {ws, wp}, {as, ap}}</code>,
+   * <code>{"Bandpass", {ws1, wp1, wp2, ws2}, {as, ap}}</code> and
+   * <code>{"Bandstop", {wp1, ws1, ws2, wp2}, {ap, as}}</code>. The order is then the least one which
+   * meets them. There is no such form of the Bessel filter.
+   *
+   * <p>
+   * The models are products of a factor for every pole, see {@link FilterPrototype}; the
+   * denominator of a Bessel filter is written as a polynomial.
    */
-  public static final class ButterworthFilterModel extends AbstractFunctionEvaluator {
+  public static final class FilterModel extends AbstractFunctionEvaluator {
+
+    private final Family family;
+
+    FilterModel(Family family) {
+      this.family = family;
+    }
+
+    /** What is left of a specification: the kind, the order, the edges and the ripples. */
+    private static final class Specification {
+      String kind = "Lowpass";
+      int order = -1;
+      /** the cutoff frequency or the width of the band */
+      IExpr cutoff = F.C1;
+      /** the product of the edges of a band */
+      IExpr centerSquared = F.NIL;
+      /** <code>1/H^2 - 1</code> at the end of the passband */
+      IExpr passRatio = F.C1;
+      /** <code>1/H^2 - 1</code> in the stopband, <code>1/(1-1/Sqrt(2))^2 - 1</code> */
+      IExpr stopRatio = F.Plus(F.C5, F.Times(F.C4, F.CSqrt2));
+      boolean unitPassband = true;
+
+      boolean isBand() {
+        return kind.equals("Bandpass") || kind.equals("Bandstop");
+      }
+
+      boolean isKind() {
+        return isBand() || kind.equals("Lowpass") || kind.equals("Highpass");
+      }
+    }
 
     @Override
     public void setUp(final ISymbol newSymbol) {
@@ -55,174 +97,219 @@ public final class FilterDesign {
           : n.isNumericFunction(true) ? engine.evaluate(F.Ceiling(n)).toIntDefault(-1) : -1;
     }
 
-    private static @AllowNIL IExpr invalidSpecification(IExpr spec, EvalEngine engine) {
-      // `1` is not a valid filter specification.
-      return Errors.printMessage(S.ButterworthFilterModel, "spec", F.list(spec), engine);
+    /**
+     * <code>-1</code> for an exact specification, <code>0</code> if it contains machine numbers,
+     * otherwise the least number of digits.
+     */
+    private static long precision(IExpr spec, EvalEngine engine) {
+      if (!spec.has(x -> x.isInexactNumber(), false)) {
+        return -1L;
+      }
+      if (spec.has(x -> x.isMachineNumber(), false)) {
+        return 0L;
+      }
+      final double precision = engine.evaluate(F.unaryAST1(S.Precision, spec)).evalfNaN();
+      return precision > 0.0 && Double.isFinite(precision) ? (long) Math.ceil(precision) : 0L;
     }
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr s = ast.isAST2() ? ast.arg2() : S.s;
+      final IExpr s = ast.isAST2() ? ast.arg2() : S.s;
       if (!s.isVariable()) {
         return F.NIL;
       }
-      IExpr spec = ast.arg1();
-      if (spec.isList3() && spec.first().isString() && spec.second().isList()) {
-        spec = orderOf(spec);
-        if (spec == null) {
-          // `1` is not a valid filter specification.
-          return Errors.printMessage(S.ButterworthFilterModel, "spec", F.list(ast.arg1()), engine);
-        }
-      }
-      String kind = "Lowpass";
-      int n;
-      IExpr cutoff;
-      boolean numeric;
+      final IExpr spec = ast.arg1();
+      long precision = precision(spec, engine);
+      Specification model = new Specification();
       if (spec.isNumericFunction(true) && !spec.isList()) {
         // an order between two integers is rounded up
-        n = order(spec, engine);
-        cutoff = F.C1;
-        numeric = true;
-      } else if (spec.isList2()) {
-        n = order(spec.first(), engine);
-        cutoff = spec.second();
-        numeric = false;
-      } else if (spec.isList3() && spec.first().isString()) {
-        kind = spec.first().toString();
-        n = order(spec.second(), engine);
-        cutoff = spec.getAt(3);
-        numeric = false;
-      } else {
-        return invalidSpecification(spec, engine);
+        model.order = order(spec, engine);
+        precision = Math.max(precision, 0L);
+      } else if (spec.isList2() && !spec.first().isString()) {
+        model.order = order(spec.first(), engine);
+        model.cutoff = spec.second();
+      } else if ((spec.isList2() || spec.isList3()) && spec.first().isString()) {
+        model.kind = spec.first().toString();
+        if (spec.second().isList()) {
+          if (!spec.isList3() || family == Family.BESSEL || !orderOf(model, (IAST) spec, engine)) {
+            return invalidSpecification(ast, engine);
+          }
+        } else {
+          model.order = order(spec.second(), engine);
+          if (spec.isList3()) {
+            model.cutoff = spec.getAt(3);
+          }
+          if (!model.isKind() || (model.isBand() && spec.isList2())) {
+            return model.order < 1 ? invalidSpecification(ast, engine) : F.NIL;
+          }
+        }
       }
-      boolean band = kind.equals("Bandpass") || kind.equals("Bandstop");
-      if (n < 1 || (cutoff.isList() ? ((IAST) cutoff).exists(x -> x.isNonPositiveResult())
-          : cutoff.isNonPositiveResult())) {
-        return invalidSpecification(spec, engine);
+      if (model.order < 1) {
+        return invalidSpecification(ast, engine);
       }
-      if (n > MAX_ORDER || cutoff.isList() != band || (band && !cutoff.isList2())
-          || !(band || kind.equals("Lowpass") || kind.equals("Highpass"))) {
+      final IExpr cutoff = model.cutoff;
+      if (model.centerSquared.isNIL()) {
+        if (cutoff.isList() ? ((IAST) cutoff).exists(x -> isNonPositive(x))
+            : cutoff.isNonPositiveResult()) {
+          return invalidSpecification(ast, engine);
+        }
+        if (cutoff.isList() != model.isBand()) {
+          return F.NIL;
+        }
+        if (cutoff.isList2()) {
+          if (cutoff.first().evalfNaN() >= cutoff.second().evalfNaN()) {
+            return invalidSpecification(ast, engine);
+          }
+          model.cutoff = F.Subtract(cutoff.second(), cutoff.first());
+          model.centerSquared = F.Times(cutoff.first(), cutoff.second());
+        } else if (cutoff.isList1() && cutoff.first().isList2()) {
+          // the center and the quality factor
+          model.cutoff = F.Divide(cutoff.first().first(), cutoff.first().second());
+          model.centerSquared = F.Sqr(cutoff.first().first());
+        } else if (model.isBand()) {
+          return F.NIL;
+        }
+        model.unitPassband = true;
+      }
+      if (model.order > (family == Family.BESSEL ? MAX_BESSEL_ORDER : MAX_ORDER)) {
         return F.NIL;
       }
-      // also for band edges or attenuations which don't enter the cutoff
-      if (ast.arg1().has(x -> x.isInexactNumber(), false)) {
-        numeric = true;
-        cutoff = engine.evalN(cutoff);
+      final FilterPrototype prototype = FilterPrototype.of(family, model.order, model.passRatio,
+          model.stopRatio, model.unitPassband, precision, engine);
+      if (prototype == null) {
+        return F.NIL;
       }
-      IExpr[] u = new IExpr[n];
-      for (int k = 1; k <= n; k++) {
-        // u(k) = -Exp(I Pi (2 k + n - 1)/(2 n))
-        IExpr pole = engine.evaluate(F.ComplexExpand(
-            F.Negate(F.Exp(F.Times(F.CI, S.Pi, F.QQ(2 * k + n - 1, 2 * n))))));
-        u[k - 1] = numeric ? engine.evalN(pole) : pole;
-      }
-      IExpr num;
-      IASTAppendable den = F.TimesAlloc(n + 1);
-      final IExpr nn = F.ZZ(n);
-      if (band) {
-        // band edges, or the width and the product of the edges in a list of its own
-        final boolean edges = !cutoff.second().isList();
-        IExpr b = engine.evaluate(edges ? F.Subtract(cutoff.second(), cutoff.first())
-            : cutoff.first());
-        IExpr w0Squared = engine.evaluate(edges ? F.Times(cutoff.first(), cutoff.second())
-            : cutoff.second().first());
-        IExpr sSquared = F.Sqr(s);
-        boolean pass = kind.equals("Bandpass");
-        num = pass ? F.Power(F.Times(b, s), nn) : F.Power(F.Plus(w0Squared, sSquared), nn);
-        for (IExpr uk : u) {
-          den.append(F.Plus(w0Squared, F.Times(b, pass ? uk : F.Power(uk, F.CN1), s), sSquared));
-        }
-      } else if (kind.equals("Highpass")) {
-        num = F.Power(s, nn);
-        for (IExpr uk : u) {
-          den.append(F.Plus(s, F.Times(cutoff, F.Power(uk, F.CN1))));
-        }
-      } else {
-        IExpr gain = engine.evaluate(F.Power(cutoff, nn));
-        if (numeric) {
-          gain = engine.evalN(gain);
-        }
-        num = engine.evaluate(F.Numerator(gain));
-        den.append(engine.evaluate(F.Denominator(gain)));
-        for (IExpr uk : u) {
-          den.append(F.Plus(s, F.Times(cutoff, uk)));
-        }
-      }
-      return F.binaryAST2(S.TransferFunctionModel,
-          F.list(F.list(F.list(engine.evaluate(num))),
-              F.list(F.list(engine.evaluate(den.oneIdentity1())))),
-          s);
+      final IExpr width = numericValue(model.cutoff, precision, engine);
+      final IExpr center = model.centerSquared.isNIL() ? F.NIL
+          : numericValue(model.centerSquared, precision, engine);
+      return prototype.model(model.kind, width, center, s);
+    }
+
+    private static IExpr numericValue(IExpr expr, long precision, EvalEngine engine) {
+      return precision < 0L ? engine.evaluate(expr)
+          : precision == 0L ? engine.evalN(expr) : engine.evaluate(F.N(expr, precision));
+    }
+
+    private static boolean isNonPositive(IExpr x) {
+      return x.isList() ? ((IAST) x).exists(y -> isNonPositive(y)) : x.isNonPositiveResult();
+    }
+
+    private @AllowNIL IExpr invalidSpecification(IAST ast, EvalEngine engine) {
+      // `1` is not a valid filter specification.
+      return Errors.printMessage(ast.topHead(), "spec", F.list(ast.arg1()), engine);
     }
 
     /**
-     * The specification <code>{kind, n, cutoff}</code> or
-     * <code>{kind, n, {width, {product of the edges}}}</code> of the least order <code>n</code> for
-     * band edges and attenuations. The passband edges are met exactly, for a bandstop filter the stopband
-     * edges.
+     * The least order for band edges and attenuations. The passband edges are met exactly, for a
+     * bandstop filter with a flat passband the stopband edges.
      *
-     * @return <code>null</code> if the specification isn't valid
+     * @return <code>false</code> if the specification isn't valid
      */
-    private static IExpr orderOf(IExpr spec) {
-      final String kind = spec.first().toString();
-      final boolean band = kind.equals("Bandpass") || kind.equals("Bandstop");
-      final IExpr third = ((IAST) spec).arg3();
-      if (!(band || kind.equals("Lowpass") || kind.equals("Highpass"))
-          || spec.second().argSize() != (band ? 4 : 2) || !third.isList2()) {
-        return null;
+    private boolean orderOf(Specification model, IAST spec, EvalEngine engine) {
+      final String kind = model.kind;
+      final boolean band = model.isBand();
+      final IExpr third = spec.arg3();
+      if (!model.isKind() || spec.second().argSize() != (band ? 4 : 2) || !third.isList2()) {
+        return false;
       }
       final double[] w = new double[band ? 4 : 2];
       for (int i = 0; i < w.length; i++) {
         w[i] = spec.second().getAt(i + 1).evalfNaN();
         if (!(w[i] > (i == 0 ? 0.0 : w[i - 1]) && Double.isFinite(w[i]))) {
-          return null;
+          return false;
         }
       }
       // the passband is at the first edge of a lowpass and a bandstop filter
       final boolean passFirst = kind.equals("Lowpass") || kind.equals("Bandstop");
-      final double ap = (passFirst ? third.first() : third.second()).evalfNaN();
-      final double as = (passFirst ? third.second() : third.first()).evalfNaN();
+      final IExpr passDecibel = passFirst ? third.first() : third.second();
+      final IExpr stopDecibel = passFirst ? third.second() : third.first();
+      final double ap = passDecibel.evalfNaN();
+      final double as = stopDecibel.evalfNaN();
       if (!(ap > 0.0 && as > ap && Double.isFinite(as))) {
-        return null;
+        return false;
       }
       // the squared ripples 1/|H|^2 - 1
       final double pass = Math.expm1(0.1 * ap * Math.log(10.0));
       final double stop = Math.expm1(0.1 * as * Math.log(10.0));
-      // the stopband edge of the lowpass prototype with the passband edge 1
-      final double edge;
-      final double center = band ? w[1] * w[2] : 0.0;
-      if (!band) {
-        edge = w[1] / w[0];
-      } else if (passFirst) {
-        // both stopband edges are images of one prototype frequency, the nearer passband edge counts
-        edge = Math.min(Math.abs(center / w[0] - w[0]), Math.abs(center / w[3] - w[3]))
-            / (w[2] - w[1]);
-      } else {
-        edge = Math.min(Math.abs(w[0] - center / w[0]), Math.abs(w[3] - center / w[3]))
-            / (w[2] - w[1]);
-      }
-      if (!(edge > 1.0)) {
-        return null;
-      }
-      final double order = Math.log(stop / pass) / (2.0 * Math.log(edge));
-      // an order which is an integer up to rounding errors isn't raised
-      final int n = (int) Math.max(1.0, Math.ceil(order - 1.0e-12 * Math.max(1.0, order)));
-      if (n > MAX_ORDER) {
-        return null;
-      }
       final IAST edges = (IAST) spec.second();
-      // 1/|H|^2 - 1 at the edge which is met, to the power of 1/(2*n)
-      final IExpr db = kind.equals("Bandstop") ? third.second()
-          : passFirst ? third.first() : third.second();
-      final IExpr ratio = F.Power(
-          F.Subtract(F.Power(F.C10, F.Times(F.QQ(1, 10), db)), F.C1), F.QQ(1, 2L * n));
+      // the stopband edge of the lowpass prototype with the passband edge 1
+      final IExpr edge;
       if (!band) {
-        return F.List(spec.first(), F.ZZ(n), passFirst ? F.Divide(edges.arg1(), ratio)
-            : F.Times(edges.arg2(), ratio));
+        edge = F.Divide(edges.arg2(), edges.arg1());
+      } else {
+        // both outer edges are images of one prototype frequency, the nearer one counts
+        final double center = w[1] * w[2];
+        final int nearer =
+            Math.abs(center / w[0] - w[0]) <= Math.abs(center / w[3] - w[3]) ? 1 : 4;
+        final IExpr outer = edges.get(nearer);
+        final IExpr image =
+            F.Subtract(F.Divide(F.Times(edges.arg2(), edges.arg3()), outer), outer);
+        edge = F.Divide(nearer == 1 ? image : F.Negate(image),
+            F.Subtract(edges.arg3(), edges.arg2()));
       }
-      IExpr width = F.Subtract(edges.arg3(), edges.arg2());
-      return F.List(spec.first(), F.ZZ(n),
-          F.list(passFirst ? F.Times(width, ratio) : F.Divide(width, ratio),
-              F.list(F.Times(edges.arg2(), edges.arg3()))));
+      final double selectivity = edge.evalfNaN();
+      if (!(selectivity > 1.0)) {
+        return false;
+      }
+      final double order;
+      if (family == Family.BUTTERWORTH) {
+        order = Math.log(stop / pass) / (2.0 * Math.log(selectivity));
+      } else if (family == Family.ELLIPTIC) {
+        final double m = 1.0 / (selectivity * selectivity);
+        final double m1 = pass / stop;
+        order = periodRatio(m, 1.0 - m) / periodRatio(m1, 1.0 - m1);
+      } else {
+        order = FastMath.acosh(Math.sqrt(stop / pass)) / FastMath.acosh(selectivity);
+      }
+      // an order which is an integer up to rounding errors isn't raised
+      if (!(order <= MAX_ORDER)) {
+        return false;
+      }
+      final int n = (int) Math.max(1.0, Math.ceil(order - 1.0e-12 * Math.max(1.0, order)));
+      model.order = n;
+      model.passRatio = ratio(passDecibel);
+      model.stopRatio = ratio(stopDecibel);
+      if (band) {
+        model.cutoff = F.Subtract(edges.arg3(), edges.arg2());
+        model.centerSquared = F.Times(edges.arg2(), edges.arg3());
+      } else {
+        model.cutoff = passFirst ? edges.arg1() : edges.arg2();
+      }
+      if (family == Family.BUTTERWORTH) {
+        // 1/|H|^2 - 1 at the edge which is met, to the power of 1/(2*n)
+        final IExpr scale = F.Power(ratio(kind.equals("Bandstop") ? stopDecibel : passDecibel),
+            F.QQ(1, 2L * n));
+        model.cutoff = kind.equals("Lowpass") || kind.equals("Bandpass")
+            ? F.Divide(model.cutoff, scale) : F.Times(model.cutoff, scale);
+      } else if (kind.equals("Bandstop")) {
+        if (family == Family.CHEBYSHEV2) {
+          model.unitPassband = false;
+        } else {
+          model.cutoff = F.Times(edge, model.cutoff);
+        }
+      }
+      return true;
+    }
+
+    /** <code>1/|H|^2 - 1</code> for an attenuation in decibels. */
+    private static IExpr ratio(IExpr decibel) {
+      return F.Subtract(F.Power(F.C10, F.Times(F.QQ(1, 10), decibel)), F.C1);
+    }
+
+    /** <code>EllipticK(m)/EllipticK(1-m)</code> by the means of <code>1</code> and the moduli. */
+    private static double periodRatio(double m, double complement) {
+      return mean(Math.sqrt(m)) / mean(Math.sqrt(complement));
+    }
+
+    /** The arithmetic-geometric mean of <code>1</code> and <code>b</code>. */
+    private static double mean(double b) {
+      double a = 1.0;
+      for (int i = 0; i < 64 && Math.abs(a - b) > 1.0e-15 * a; i++) {
+        final double next = 0.5 * (a + b);
+        b = Math.sqrt(a * b);
+        a = next;
+      }
+      return a;
     }
 
     @Override

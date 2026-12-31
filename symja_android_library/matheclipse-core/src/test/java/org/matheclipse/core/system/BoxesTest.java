@@ -121,9 +121,10 @@ public class BoxesTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testSignsCoefficientsAndImaginaryNumbers() {
-    // -x was written (-1) x, I as 1 \[ImaginaryI], and (1/2) b instead of b/2
+    // -x was written (-1) x, I as 1 \[ImaginaryI], (1/2) I instead of I/2
+    // and (1/2) b instead of b/2
     check("Map[ToBoxes, {-x, I, -I/2, 1 - 2 I, I Sqrt[2], -1/2, a - b/2}] // InputForm", //
-        "{RowBox({\"-\",\"x\"}),\"I\",RowBox({\"-\",RowBox({FractionBox(\"1\",\"2\"),\" \",\"I\"})}),"
+        "{RowBox({\"-\",\"x\"}),\"I\",RowBox({\"-\",FractionBox(\"I\",\"2\")}),"
             + "RowBox({\"1\",\"-\",RowBox({\"2\",\" \",\"I\"})}),RowBox({\"I\",\" \",SqrtBox(\"2\")}),"
             + "RowBox({\"-\",FractionBox(\"1\",\"2\")}),RowBox({\"a\",\"-\",FractionBox(\"b\",\"2\")})}");
     check("ToBoxes[(-b - Sqrt[b^2 - 4 a c])/(2 a)] // InputForm", //
@@ -275,9 +276,9 @@ public class BoxesTest extends ExprEvaluatorTestCase {
         "TagBox(FormBox(SuperscriptBox(\"\\[ExponentialE]\",RowBox({\"\\[ImaginaryI]\",\" \",\"w\"})),TraditionalForm),TraditionalForm,Editable->True)");
     // a complex number too
     check("ToBoxes(TraditionalForm(3*I*w)) // InputForm", //
-        "TagBox(FormBox(RowBox({RowBox({\"3\",\" \",\"\\[ImaginaryI]\"}),\" \",\"w\"}),TraditionalForm),TraditionalForm,Editable->True)");
+        "TagBox(FormBox(RowBox({\"3\",\" \",\"\\[ImaginaryI]\",\" \",\"w\"}),TraditionalForm),TraditionalForm,Editable->True)");
     check("ToBoxes(3*I*w) // InputForm", //
-        "RowBox({RowBox({\"3\",\" \",\"I\"}),\" \",\"w\"})");
+        "RowBox({\"3\",\" \",\"I\",\" \",\"w\"})");
     // the output form shows the characters of the same meaning
     check("ToBoxes(TraditionalForm(E^w))", //
         "TagBox(FormBox(SuperscriptBox(ⅇ,w),TraditionalForm),TraditionalForm,Editable->True)");

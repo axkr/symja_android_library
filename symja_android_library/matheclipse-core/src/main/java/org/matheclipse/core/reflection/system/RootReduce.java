@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import java.math.BigInteger;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.numbertheory.AlgebraicNumberField;
@@ -12,12 +13,35 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 
 public class RootReduce extends AbstractFunctionEvaluator {
+
+  /** The number of bits of the largest index of a root in a sum. */
+  private static final int MAX_ROOT_BITS = 7;
+
+  /** The largest degree of the polynomial of a product of rational powers of rational numbers. */
+  private static final int MAX_ROOT_DEGREE = 1000;
+
+  /** Is it a product of roots whose power with an exponent up to the largest degree is rational? */
+  private static boolean isProductOfRoots(IExpr x) {
+    BigInteger degree = BigInteger.ONE;
+    for (IExpr factor : x.isTimes() ? (IAST) x : F.Times(x)) {
+      if (!factor.isPower() || !factor.base().isRational() || !factor.exponent().isFraction()) {
+        return false;
+      }
+      final BigInteger index = ((IFraction) factor.exponent()).toBigDenominator();
+      degree = degree.divide(degree.gcd(index)).multiply(index);
+      if (degree.bitLength() > 31 || degree.intValue() > MAX_ROOT_DEGREE) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   /** {@inheritDoc} */
   @Override
@@ -72,6 +96,13 @@ public class RootReduce extends AbstractFunctionEvaluator {
       // the slot of the polynomial of a Root object is no variable of the number
       if (!arg1.isNumericFunction(true) && !AlgebraicNumberField.isObject(arg1)) {
         // has symbolic variables - there's nothing to reduce, so RootReduce is the identity here
+        return arg1;
+      }
+
+      if (!arg1.isFree(x -> x.isPower() && x.exponent().isFraction()
+          && ((IFraction) x.exponent()).toBigDenominator().bitLength() > MAX_ROOT_BITS, true)
+          && !isProductOfRoots(arg1)) {
+        // the minimal polynomial of 10^(1/100000) isn't factored
         return arg1;
       }
 

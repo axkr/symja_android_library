@@ -100,8 +100,15 @@ public final class MatrixMarketFormat {
     final StringTokenizer tokens = new StringTokenizer(text.substring(start));
     final int rows = nextInt(tokens);
     final int columns = nextInt(tokens);
-    if (rows < 1 || columns < 1 || !general && rows != columns) {
+    if (rows < 0 || columns < 0 || !general && rows != columns) {
       throw new FormatException("dimensions");
+    }
+    if (rows == 0 || columns == 0) {
+      // a sparse array has at least one row and column
+      if (coordinate && nextInt(tokens) != 0 || tokens.hasMoreTokens()) {
+        throw new FormatException("too many entries");
+      }
+      return F.mapRange(0, rows, i -> F.CEmptyList);
     }
     final IExpr result =
         coordinate ? readEntries(tokens, rows, columns, nextInt(tokens), field, symmetry, engine)

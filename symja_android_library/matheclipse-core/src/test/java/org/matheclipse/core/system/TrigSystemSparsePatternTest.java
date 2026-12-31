@@ -97,24 +97,24 @@ public class TrigSystemSparsePatternTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testNSolveOneAngle() {
-    // both principal angles
-    check("NSolve(Cos(t)==-1/2, t)", //
-        "{{t->-2.0944},{t->2.0944}}");
-    check("NSolve(Sin(t)^2==3/4, t)", //
-        "{{t->-2.0944},{t->-1.0472},{t->1.0472},{t->2.0944}}");
+    // the angles next to 0
+    check("NSolve(Cos(t)==-1/2, t, MaxRoots->2)", //
+        "{{t->2.0944},{t->-2.0944}}");
+    check("NSolve(Sin(t)^2==3/4, t, MaxRoots->4)", //
+        "{{t->1.0472},{t->-1.0472},{t->2.0944},{t->-2.0944}}");
   }
 
   @Test
   public void testNSolveLargeCosine() {
     // two roots of opposite imaginary parts, neither lost by cancellation
-    check("Sort(Sign(Im(t /. NSolve(Cos(t)==3*10^8, t))))", //
+    check("Sort(Sign(Im(t /. NSolve(Cos(t)==3*10^8, t, MaxRoots->2))))", //
         "{-1,1}");
     check("Max(Abs(Abs(Im(t /. NSolve(Cos(t)==3*10^7, t))) - Log(6.0*10^7))) < 10^(-9)", //
         "True");
-    check("Sort(Sign(Im(t /. NSolve(Sin(t)==-4*10^8, t))))", //
+    check("Sort(Sign(Im(t /. NSolve(Sin(t)==-4*10^8, t, MaxRoots->2))))", //
         "{-1,1}");
     // the real part of the principal angle is Pi, not -Pi
-    check("Round(1000*Re(t /. NSolve(Cos(t)==-3*10^8, t)))", //
+    check("Round(1000*Re(t /. NSolve(Cos(t)==-3*10^8, t, MaxRoots->2)))", //
         "{3142,3142}");
   }
 

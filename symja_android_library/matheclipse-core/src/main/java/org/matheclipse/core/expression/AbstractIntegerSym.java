@@ -300,11 +300,23 @@ public abstract class AbstractIntegerSym implements IInteger, Externalizable {
     return F.NIL;
   }
 
+  /** Up to this argument a factorial doesn't depend on the iteration limit. */
+  private static final int MAX_DIRECT_FACTORIAL = 100_000;
+
   public static org.matheclipse.core.interfaces.IInteger factorial(int n) {
     final int absN = Math.abs(n);
-    final int iterationLimit = EvalEngine.get().getIterationLimit();
-    if (iterationLimit >= 0 && iterationLimit < absN) {
-      IterationLimitExceeded.throwIt(absN, F.Factorial(F.ZZ(n)));
+    if (absN > MAX_DIRECT_FACTORIAL) {
+      final int iterationLimit = EvalEngine.get().getIterationLimit();
+      if (iterationLimit >= 0 && iterationLimit < absN) {
+        IterationLimitExceeded.throwIt(absN, F.Factorial(F.ZZ(n)));
+      }
+    }
+    if (absN > 20) {
+      // n! > (n/E)^n
+      final double bits = absN * (Math.log(absN) - 1.0) / Math.log(2.0);
+      if (bits > Config.MAX_BIT_LENGTH) {
+        BigIntegerLimitExceeded.throwIt((long) bits);
+      }
     }
 
     BigInteger result;

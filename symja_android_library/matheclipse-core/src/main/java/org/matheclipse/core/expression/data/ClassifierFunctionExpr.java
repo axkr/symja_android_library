@@ -31,7 +31,8 @@ import org.matheclipse.core.interfaces.IExpr;
  * The input form is <code>ClassifierFunction(&lt;|"Method" -&gt; {method, suboptions...},
  * "TrainingSet" -&gt; {...}|&gt;)</code>, which evaluates to the same classifier again.
  */
-public class ClassifierFunctionExpr extends DataExpr<ClassifierModel> {
+public class ClassifierFunctionExpr extends DataExpr<ClassifierModel>
+    implements ITrainedFunction {
 
   private static final long serialVersionUID = 3167459287346081473L;
 
@@ -173,6 +174,7 @@ public class ClassifierFunctionExpr extends DataExpr<ClassifierModel> {
    *
    * @return {@link F#NIL} if the classifier has no such property
    */
+  @Override
   public IExpr information(String name) {
     switch (name) {
       case "Classes":

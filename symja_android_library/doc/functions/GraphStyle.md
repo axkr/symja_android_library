@@ -15,7 +15,7 @@ The styles `"SmallNetwork"`, `"DiagramGreen"` and `"VintageDiagram"` draw every 
 ```
 
 ### Related terms
-[Graph](Graph.md), [GraphPlot](GraphPlot.md), [HighlightGraph](HighlightGraph.md)
+[Graph](Graph.md), `GraphPlot`, [HighlightGraph](HighlightGraph.md)
 
 ### Implementation status
 

@@ -2,21 +2,26 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.JASConvert;
+import org.matheclipse.core.convert.JASIExpr;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.exception.JASConversionException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.KernelVariables;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
-import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.interfaces.INumber;
 import edu.jas.arith.BigInteger;
 import edu.jas.poly.ExpVector;
 import edu.jas.poly.GenPolynomial;
 import edu.jas.poly.GenPolynomialRing;
 import edu.jas.poly.TermOrder;
+import edu.jas.structure.RingElem;
 
 /**
  * SymmetricReduction as JAS implementation. Syntax: 1. SymmetricReduction(poly, {x1, ..., xn}) 2.
@@ -45,8 +50,6 @@ public class SymmetricReduction extends AbstractFunctionEvaluator {
       // `1` is not list of variables.
       return Errors.printMessage(S.SymmetricReduction, "nvarl", F.List(varsList));
     }
-    int n = varsList.size() - 1;
-
     if (!polyExpr.isPolynomial(varsList)) {
       // `1` is not a polynomial.
       return Errors.printMessage(S.SymmetricReduction, "poly", F.List(polyExpr));
@@ -61,100 +64,144 @@ public class SymmetricReduction extends AbstractFunctionEvaluator {
       }
     }
 
+    // force lexikographic order (x1 > x2 > ... > xn)
+    final TermOrder termOrder = new TermOrder(TermOrder.LEX);
     try {
-      // force lexikographic order (x1 > x2 > ... > xn)
-      TermOrder termOrder = new TermOrder(TermOrder.LEX);
-      JASConvert<BigInteger> jas = new JASConvert<>(varsList, BigInteger.ZERO, termOrder);
-
-      // Create ring and polynomials
-      GenPolynomialRing<BigInteger> ring = jas.getPolynomialRingFactory();
-      GenPolynomial<BigInteger> poly = jas.expr2JAS(polyExpr, false);
-
-      // Elementarsymmetric polynomial in JAS (e1, e2, ..., en)
-      // e1 = x1 + ... + xn
-      // e2 = x1x2 + x1x3 + ...
-      List<GenPolynomial<BigInteger>> elementaryPolys = new ArrayList<>(n);
-      for (int k = 1; k <= n; k++) {
-        elementaryPolys.add(generateElementarySymmetricPoly(ring, k, n));
-      }
-
-      IExpr symmetricPart = F.C0;
-      GenPolynomial<BigInteger> remainderJAS = ring.getZERO();
-
-      GenPolynomial<BigInteger> pCurr = poly;
-
-      // reduction -loop
-      while (!pCurr.isZERO()) {
-        ExpVector e = pCurr.leadingExpVector();
-        BigInteger c = pCurr.leadingBaseCoefficient();
-
-        // Symja: {x, y, z} -> x is variable 1, y variable 2 ...
-        // JAS ExpVector: index 0 is z, index 1 is y, index 2 is x (reverse order)
-
-        boolean isSymmetricTerm = true;
-        long[] d = new long[n];
-
-        for (int k = 0; k < n - 1; k++) {
-          int jasIndexCurrent = n - 1 - k;
-          int jasIndexNext = n - 1 - (k + 1);
-
-          long expCurrent = e.getVal(jasIndexCurrent);
-          long expNext = e.getVal(jasIndexNext);
-
-          // symmetry-check: a_k >= a_{k+1}
-          if (expCurrent < expNext) {
-            isSymmetricTerm = false;
-            break;
-          }
-          d[k] = expCurrent - expNext;
+      try {
+        JASConvert<BigInteger> jas = new JASConvert<>(varsList, BigInteger.ZERO, termOrder);
+        GenPolynomial<BigInteger> poly = jas.expr2JAS(polyExpr, false);
+        if (poly != null) {
+          return reduce(poly, jas.getPolynomialRingFactory(), varsList, symPolySymbols,
+              c -> F.ZZ(c.val), jas::integerPoly2Expr, engine);
         }
-
-        if (isSymmetricTerm) {
-          d[n - 1] = e.getVal(0);
-          GenPolynomial<BigInteger> subtrahend = ring.getONE().multiply(c);
-
-          IExpr resultTerm = F.ZZ(c.val);
-
-          for (int k = 0; k < n; k++) {
-            if (d[k] > 0) {
-              GenPolynomial<BigInteger> ek = elementaryPolys.get(k);
-              subtrahend = subtrahend.multiply(ek.power(d[k]));
-
-              IExpr symSymbol;
-              if (symPolySymbols.isPresent()) {
-                symSymbol = symPolySymbols.get(k + 1);
-              } else {
-                ISymbol symPolyHead = S.SymmetricPolynomial;
-                symSymbol = F.function(symPolyHead, F.ZZ(k + 1), varsList);
-              }
-
-              resultTerm = F.Times(resultTerm, F.Power(symSymbol, F.ZZ(d[k])));
-            }
-          }
-
-          // Important: the subtraction must eliminate the leading term
-          pCurr = pCurr.subtract(subtrahend);
-          symmetricPart = symmetricPart.plus(resultTerm);
-
-        } else {
-          // move to the rest
-          GenPolynomial<BigInteger> lt = ring.getZERO().sum(c, e);
-          remainderJAS = remainderJAS.sum(lt);
-          pCurr = pCurr.subtract(lt);
-        }
+      } catch (JASConversionException jce) {
+        // a coefficient isn't an integer
       }
-
-      IExpr remainderExpr = jas.integerPoly2Expr(remainderJAS);
-
-      return F.List(symmetricPart, remainderExpr);
-
+      JASIExpr jas = new JASIExpr(varsList.asArgsList(), termOrder, false, false);
+      GenPolynomial<IExpr> poly = jas.expr2IExprJAS(engine.evaluate(F.ExpandAll(polyExpr)));
+      IExpr result = reduce(poly, jas.getPolynomialRingFactory(), varsList, symPolySymbols, c -> c,
+          jas::exprPoly2Expr, engine);
+      // `1` is not a polynomial.
+      return result.isPresent() ? result
+          : Errors.printMessage(S.SymmetricReduction, "poly", F.List(polyExpr));
+    } catch (JASConversionException jce) {
+      // `1` is not a polynomial.
+      return Errors.printMessage(S.SymmetricReduction, "poly", F.List(polyExpr));
     } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
       return Errors.printMessage(S.SymmetricReduction, rex);
     }
   }
 
-  private static GenPolynomial<BigInteger> generateElementarySymmetricPoly(
-      GenPolynomialRing<BigInteger> ring, int k, int n) {
+  /**
+   * Write a polynomial as a polynomial of the elementary symmetric polynomials and a remainder.
+   *
+   * @param poly the polynomial over any ring of coefficients
+   * @param ring the ring of <code>poly</code> with a lexicographic order
+   * @param varsList the list of the variables
+   * @param symPolySymbols the symbols for the elementary symmetric polynomials or
+   *        {@link F#NIL}
+   * @param coefficient converts a coefficient into an expression
+   * @param toExpr converts a polynomial into an expression
+   * @return the list of the symmetric part and the remainder, or {@link F#NIL} if a coefficient is
+   *         or becomes an interval, an infinity or indeterminate
+   */
+  private static @AllowNIL <C extends RingElem<C>> IExpr reduce(GenPolynomial<C> poly,
+      GenPolynomialRing<C> ring, IAST varsList, IAST symPolySymbols,
+      Function<C, IExpr> coefficient, Function<GenPolynomial<C>, IExpr> toExpr, EvalEngine engine) {
+    final int n = varsList.argSize();
+    // Elementarsymmetric polynomial in JAS (e1, e2, ..., en)
+    // e1 = x1 + ... + xn
+    // e2 = x1x2 + x1x3 + ...
+    List<GenPolynomial<C>> elementaryPolys = new ArrayList<>(n);
+    for (int k = 1; k <= n; k++) {
+      elementaryPolys.add(generateElementarySymmetricPoly(ring, k, n));
+    }
+
+    IExpr symmetricPart = F.C0;
+    GenPolynomial<C> remainderJAS = ring.getZERO();
+    GenPolynomial<C> pCurr = poly;
+
+    // reduction -loop
+    while (!pCurr.isZERO()) {
+      engine.checkTimeLimit();
+      ExpVector e = pCurr.leadingExpVector();
+      C c = pCurr.leadingBaseCoefficient();
+      if (!isRingElement(coefficient.apply(c))) {
+        return F.NIL;
+      }
+
+      // Symja: {x, y, z} -> x is variable 1, y variable 2 ...
+      // JAS ExpVector: index 0 is z, index 1 is y, index 2 is x (reverse order)
+
+      boolean isSymmetricTerm = true;
+      long[] d = new long[n];
+
+      for (int k = 0; k < n - 1; k++) {
+        int jasIndexCurrent = n - 1 - k;
+        int jasIndexNext = n - 1 - (k + 1);
+
+        long expCurrent = e.getVal(jasIndexCurrent);
+        long expNext = e.getVal(jasIndexNext);
+
+        // symmetry-check: a_k >= a_{k+1}
+        if (expCurrent < expNext) {
+          isSymmetricTerm = false;
+          break;
+        }
+        d[k] = expCurrent - expNext;
+      }
+
+      if (isSymmetricTerm) {
+        d[n - 1] = e.getVal(0);
+        GenPolynomial<C> subtrahend = ring.getONE().multiply(c);
+
+        IExpr resultTerm = coefficient.apply(c);
+
+        for (int k = 0; k < n; k++) {
+          if (d[k] > 0) {
+            GenPolynomial<C> ek = elementaryPolys.get(k);
+            subtrahend = subtrahend.multiply(ek.power(d[k]));
+
+            IExpr symSymbol = symPolySymbols.isPresent() ? symPolySymbols.get(k + 1)
+                : F.function(S.SymmetricPolynomial, F.ZZ(k + 1), varsList);
+            resultTerm = F.Times(resultTerm, F.Power(symSymbol, F.ZZ(d[k])));
+          }
+        }
+
+        pCurr = pCurr.subtract(subtrahend);
+        if (!pCurr.isZERO() && pCurr.leadingExpVector().equals(e)) {
+          // the leading term is gone, also if the difference of its coefficients isn't seen as zero
+          pCurr = pCurr.reductum();
+        }
+        symmetricPart = symmetricPart.plus(resultTerm);
+
+      } else {
+        // move to the rest
+        GenPolynomial<C> lt = ring.getZERO().sum(c, e);
+        remainderJAS = remainderJAS.sum(lt);
+        pCurr = pCurr.reductum();
+      }
+    }
+    return F.List(symmetricPart, toExpr.apply(remainderJAS));
+  }
+
+  /** Whether <code>c - c</code> is zero: no interval, no infinity and not indeterminate. */
+  private static boolean isRingElement(IExpr c) {
+    return c.isFree(x -> x.isDirectedInfinity() || x.isIndeterminate() || x.isAST(S.Interval)
+        || x.isAST(S.CenteredInterval) || x.isIntervalData()
+        || (x.isInexactNumber() && !isFinite((INumber) x)), false);
+  }
+
+  private static boolean isFinite(INumber x) {
+    if (!x.isMachineNumber()) {
+      return true;
+    }
+    return Double.isFinite(x.reDoubleValue()) && Double.isFinite(x.imDoubleValue());
+  }
+
+  private static <C extends RingElem<C>> GenPolynomial<C> generateElementarySymmetricPoly(
+      GenPolynomialRing<C> ring, int k, int n) {
     if (k == 0) {
       return ring.getONE();
     }
@@ -173,17 +220,17 @@ public class SymmetricReduction extends AbstractFunctionEvaluator {
    * @param n
    * @return
    */
-  private static GenPolynomial<BigInteger> elemSymRec(GenPolynomialRing<BigInteger> ring,
+  private static <C extends RingElem<C>> GenPolynomial<C> elemSymRec(GenPolynomialRing<C> ring,
       int startIdx, int depth, int n) {
     if (depth == 0) {
       return ring.getONE();
     }
 
-    GenPolynomial<BigInteger> sum = ring.getZERO();
+    GenPolynomial<C> sum = ring.getZERO();
     for (int i = startIdx; i <= n - depth; i++) {
       int jasIndex = n - 1 - i;
-      GenPolynomial<BigInteger> xi = ring.univariate(jasIndex);
-      GenPolynomial<BigInteger> rest = elemSymRec(ring, i + 1, depth - 1, n);
+      GenPolynomial<C> xi = ring.univariate(jasIndex);
+      GenPolynomial<C> rest = elemSymRec(ring, i + 1, depth - 1, n);
 
       sum = sum.sum(xi.multiply(rest));
     }

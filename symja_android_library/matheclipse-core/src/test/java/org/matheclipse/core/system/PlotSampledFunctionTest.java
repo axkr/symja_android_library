@@ -58,6 +58,11 @@ public class PlotSampledFunctionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testZeroTestWithoutMessage() {
+    checkMessages("PossibleZeroQ(ArcTanh(Tanh(2*u))-2*u)", "{}");
+  }
+
+  @Test
   public void testPoleWithoutMessage() {
     checkMessages("Plot(1/u^2, {u, -1, 1})", "{}");
     checkMessages("Plot3D(1/(u*v), {u, -1, 1}, {v, -1, 1})", "{}");

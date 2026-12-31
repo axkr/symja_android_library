@@ -326,7 +326,8 @@ public class ExpToTrig extends AbstractEvaluator {
       }
       IExpr difference;
       try {
-        difference = engine.evaluate(
+        // a difference which is exactly 0 uses up the extra precision of N: no message
+        difference = engine.evalQuiet(
             F.N(F.Abs(F.Subtract(F.subst(after, rules), F.subst(before, rules)))));
       } catch (RuntimeException rex) {
         org.matheclipse.core.eval.Errors.rethrowsInterruptException(rex);

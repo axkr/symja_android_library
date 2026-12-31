@@ -37,18 +37,10 @@ Sqrt(13297)/2
 Sqrt((-1+E)*E)
 ```
 
-
-
-
-
-
-
 ### Implementation status
 
 * &#x2705; - full supported
 
 ### Github
 
-* [Implementation of StandardDeviation](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StatisticsFunctions.java#L3035) 
-
-* [Rule definitions of StandardDeviation](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/StandardDeviationRules.m) 
+* [Implementation of StandardDeviation](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StatisticsFunctions.java#L6659)

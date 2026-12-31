@@ -70,6 +70,7 @@ import org.matheclipse.core.interfaces.statistics.IRandomVariate;
 import org.matheclipse.core.interfaces.statistics.IStatistics;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.reflection.system.BinLists;
+import org.matheclipse.core.reflection.system.LearnedDistribution;
 import org.matheclipse.core.reflection.system.NSum;
 import org.matheclipse.core.reflection.system.TemporalData;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
@@ -2291,6 +2292,9 @@ public class StatisticsFunctions {
               return result;
             }
           }
+          if (LearnedDistribution.isTable(distribution)) {
+            return LearnedDistribution.expectation((IAST) distribution, xExpr, x, engine);
+          }
           if (TransformedDistributionMoments.isTransformed(distribution)) {
             return TransformedDistributionMoments.expectationOf(S.Expectation, xExpr, x,
                 distribution);
@@ -2664,6 +2668,10 @@ public class StatisticsFunctions {
               return result;
             }
           }
+          if (LearnedDistribution.isTable(distribution)) {
+            return LearnedDistribution.expectation((IAST) distribution, xExpr, x, engine)
+                .ifPresent(engine::evalN);
+          }
           if (TransformedDistributionMoments.isTransformed(distribution)) {
             return TransformedDistributionMoments.expectationOf(S.NExpectation, xExpr, x,
                 distribution);
@@ -2937,6 +2945,9 @@ public class StatisticsFunctions {
             if (result.isPresent()) {
               return result;
             }
+          }
+          if (LearnedDistribution.isTable(distribution)) {
+            return LearnedDistribution.probability((IAST) distribution, predicate, x, engine);
           }
           IAST region = DistributionRegion.regionFromPredicate(predicate, x);
           if (region.isNIL()) {
@@ -4714,6 +4725,9 @@ public class StatisticsFunctions {
             }
             return F.NIL;
           }
+          if (LearnedDistribution.isTable(distribution)) {
+            return LearnedDistribution.probability((IAST) distribution, predicate, x, engine);
+          }
           IExpr byDistributionFunction =
               RandomVariables.symbolicBound(predicate, x, distribution, engine);
           if (byDistributionFunction.isPresent()) {
@@ -5061,7 +5075,8 @@ public class StatisticsFunctions {
               }
               dist = pdf.checkParameters(dist);
               if (dist.isPresent()) {
-                if (xArg.isString()) {
+                if (xArg.isString() && !dist.isAST(S.LearnedDistribution)) {
+                  // only a learned distribution may have strings as its values
                   return F.NIL;
                 }
                 if (pdf instanceof IIntegerDistribution && xArg.isPresent()
@@ -6343,6 +6358,9 @@ public class StatisticsFunctions {
               IAST list2 = (IAST) ast.arg3();
               IExpr ymin = list2.arg1();
               IExpr ymax = list2.arg2();
+              if (engine.evaluate(F.Subtract(max, min)).isZero()) {
+                return rescaleEmptyRange(x, min, ymin, engine);
+              }
               // (x*(ymax - ymin))/(max - min) - (min*ymax - max*ymin)/(max - min)
               final IExpr inverseDifference = F.Power(F.Plus(max, F.Negate(min)), -1);
               return engine.evaluate(mapElements(x, min, max, ymin, ymax,
@@ -6368,16 +6386,28 @@ public class StatisticsFunctions {
 
     private static IExpr rescale(IExpr x, IExpr min, IExpr max, EvalEngine engine) {
       IExpr difference = engine.evaluate(F.Subtract(max, min));
-      IExpr inverseDifference = engine.evaluate(F.Power(difference, -1));
       if (difference.isZero()) {
-        if (max.isNumber() && min.isNumber()) {
-          return F.CComplexInfinity;
-        }
-        return S.Indeterminate;
+        return rescaleEmptyRange(x, min, F.C0, engine);
       }
+      IExpr inverseDifference = engine.evaluate(F.Power(difference, -1));
       // x/(max - min) - min/(max - min)
       return mapElements(x, min, max, F.C0, F.C1, element -> F.Plus(
           F.Times(element, inverseDifference), F.Times(F.CN1, min, inverseDifference)));
+    }
+
+    /**
+     * Rescale for the range <code>{min, min}</code>: its only point becomes the lower end
+     * <code>ymin</code> of the target range, for another number there is no value.
+     */
+    private static IExpr rescaleEmptyRange(IExpr x, IExpr min, IExpr ymin, EvalEngine engine) {
+      if (x.isList()) {
+        return ((IAST) x).map(element -> rescaleEmptyRange(element, min, ymin, engine));
+      }
+      final IExpr distance = engine.evaluate(F.Subtract(x, min));
+      if (distance.isZero()) {
+        return distance.isInexactNumber() ? engine.evalN(ymin) : ymin;
+      }
+      return distance.isNumericFunction(true) ? F.CComplexInfinity : S.Indeterminate;
     }
 
     /**
@@ -7124,7 +7154,7 @@ public class StatisticsFunctions {
           IAST list1 = (IAST) arg1;
           int[] matrixDimensions = list1.isMatrix();
           if (matrixDimensions != null) {
-            if (list1.isRealMatrix()) {
+            if (list1.isRealMatrix() && hasInexactColumns(list1, matrixDimensions[1])) {
               double[][] matrix = list1.toDoubleMatrix(true);
               if (matrix == null) {
                 return F.NIL;
@@ -7223,6 +7253,23 @@ public class StatisticsFunctions {
       }
 
       return F.NIL;
+    }
+
+    /**
+     * Whether every column has an inexact number. The variance of a column with exact numbers only
+     * is exact, whatever the other columns are.
+     */
+    private static boolean hasInexactColumns(IAST matrix, int columns) {
+      if (matrix instanceof ASTRealMatrix) {
+        return true;
+      }
+      for (int j = 1; j <= columns; j++) {
+        final int column = j;
+        if (!matrix.exists(row -> ((IAST) row).get(column).isInexactNumber())) {
+          return false;
+        }
+      }
+      return true;
     }
 
     /**

@@ -4,7 +4,7 @@
 Reap(expr)
 ```
 
-> gives the result of evaluating `expr`, together with all values sown during this evaluation. Values sown with different tags are given in different lists.
+> collects expressions sown during evaluation. The result `{value, lists}` has the value of `expr` and a list for each tag with the expressions which `Sow` received for it.
 
 ### Examples
 
@@ -37,4 +37,4 @@ Reap(expr)
 
 ### Github
 
-* [Implementation of Reap](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java#L2655) 
+* [Implementation of Reap](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Programming.java#L3018) 

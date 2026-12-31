@@ -124,4 +124,66 @@ public class BoxesAndColorGradientsTest extends ExprEvaluatorTestCase {
             + "Last(ColorData(\"WL14DefaultDensityGradient\", \"BlendArgument\"))", //
         "True");
   }
+
+  @Test
+  public void testBaseOfAPowerInParentheses() {
+    check("MakeBoxes((u/v)^3) // InputForm", //
+        "SuperscriptBox(RowBox({\"(\",FractionBox(\"u\",\"v\"),\")\"}),\"3\")");
+    check("ToBoxes((3/5)^w) // InputForm", //
+        "SuperscriptBox(RowBox({\"(\",FractionBox(\"3\",\"5\"),\")\"}),\"w\")");
+    check("MakeBoxes((w--)^2) // InputForm", //
+        "SuperscriptBox(RowBox({\"(\",RowBox({\"w\",\"--\"}),\")\"}),\"2\")");
+  }
+
+  @Test
+  public void testHeldSums() {
+    check("MakeBoxes((u + v) + w) // InputForm", //
+        "RowBox({RowBox({\"(\",RowBox({\"u\",\"+\",\"v\"}),\")\"}),\"+\",\"w\"})");
+    check("MakeBoxes(u + v - 2*w + z - 4) // InputForm", //
+        "RowBox({\"u\",\"+\",\"v\",\"-\",RowBox({\"2\",\" \",\"w\"}),\"+\",\"z\",\"-\",\"4\"})");
+  }
+
+  @Test
+  public void testImaginaryNumbers() {
+    check("ToBoxes({I/7, -I/7, 3*I/7}) // InputForm", //
+        "RowBox({\"{\",RowBox({FractionBox(\"I\",\"7\"),\",\",RowBox({\"-\",FractionBox(\"I\",\"7\")}),\",\",FractionBox(RowBox({\"3\",\" \",\"I\"}),\"7\")}),\"}\"})");
+    check("ToBoxes({-5*I, 2 - I/7}) // InputForm", //
+        "RowBox({\"{\",RowBox({RowBox({RowBox({\"-\",\"5\"}),\" \",\"I\"}),\",\",RowBox({\"2\",\"-\",FractionBox(\"I\",\"7\")})}),\"}\"})");
+    check("ToBoxes({-5*I*w, I*w/7}) // InputForm", //
+        "RowBox({\"{\",RowBox({RowBox({RowBox({\"-\",\"5\"}),\" \",\"I\",\" \",\"w\"}),\",\",FractionBox(RowBox({\"I\",\" \",\"w\"}),\"7\")}),\"}\"})");
+  }
+
+  @Test
+  public void testTagUnsetBoxes() {
+    check("MakeBoxes(k/:g(k)=.) // InputForm", //
+        "RowBox({\"k\",\"/:\",RowBox({\"g\",\"[\",\"k\",\"]\"}),\"=.\"})");
+  }
+
+  @Test
+  public void testMatrixFormBoxes() {
+    check("ToBoxes(MatrixForm({{u, 1}}))[[1,1,3]] // InputForm", //
+        "GridBox({{\"u\",\"1\"}},RowSpacings->1,ColumnSpacings->1,RowAlignments->Baseline,ColumnAlignments->Center)");
+    check("ToExpression(ToBoxes(MatrixForm({{u, 1}, {2, v}}))) === MatrixForm({{u, 1}, {2, v}})", //
+        "True");
+  }
+
+  @Test
+  public void testFormWithoutBoxes() {
+    check("Head(MakeBoxes(u, OutputForm))", //
+        "MakeBoxes");
+    // a definition for the form and a form of a package
+    check("shown /: MakeBoxes(shown(u_), OutputForm) := \"text\"; MakeBoxes(shown(3), OutputForm)", //
+        "text");
+    check("MakeBoxes(u, packageform)", //
+        "u");
+  }
+
+  @Test
+  public void testTemplatesInLabels() {
+    check("StringCount(ExportString(Graphics({Text(RawBoxes(RowBox({TemplateBox({\"u\"}, \"Abs\"),"
+        + " TemplateBox({\"p\", \"q\", \"r\", \"s\"}, \"Hypergeometric2F1\"),"
+        + " RadicalBox(\"w\", \"3\", MultilineFunction -> None)})), {0, 0})}), \"SVG\"),"
+        + " {\"|u|\", \"₂F₁(p,q;r;s)\", \"³√w\"})", //
+        "3");
+  }
 }

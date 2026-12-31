@@ -4,13 +4,13 @@
 AlgebraicNumberNorm(a)
 ```
 
+> is the product of the conjugates of `a` over the rationals, the norm in the field `Q(a)`.
+
 ```
 AlgebraicNumberNorm(a, Extension -> theta)
 ```
 
 > gives the norm of `a` relative to the field `Q(theta)`, which has to contain `a`.
-
-> gives the norm of the algebraic number `a` in the field `Q(a)` it generates.
 
 The norm is `(-1)^n` times the constant coefficient of the monic minimal polynomial of `a`,
 where `n` is its degree. It is defined for an algebraic number of any degree.
@@ -46,7 +46,7 @@ With `Extension -> theta` the norm is taken in the tower `Q <= Q(a) <= Q(theta)`
 
 ### Related terms
 
-[AlgebraicNumberTrace](AlgebraicNumberTrace.md), [AlgebraicUnitQ](AlgebraicUnitQ.md), [MinimalPolynomial](MinimalPolynomial.md), [NumberFieldSignature](NumberFieldSignature.md)
+[AlgebraicNumberTrace](AlgebraicNumberTrace.md), [AlgebraicUnitQ](AlgebraicUnitQ.md), `MinimalPolynomial`, [NumberFieldSignature](NumberFieldSignature.md)
 
 ### Implementation status
 
@@ -54,4 +54,4 @@ With `Extension -> theta` the norm is taken in the tower `Q <= Q(a) <= Q(theta)`
 
 ### Github
 
-* [Implementation of AlgebraicNumberNorm](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java)
+* [Implementation of AlgebraicNumberNorm](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/reflection/system/NumberFieldFunctions.java#L235)

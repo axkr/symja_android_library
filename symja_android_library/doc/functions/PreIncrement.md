@@ -6,7 +6,7 @@ PreIncrement(x)
 ++x
 ```
 
-> increments `x` by `1`, returning the new value of `x`. 
+> increments a variable by `1` and returns the new value. 
 
 ### Examples
 
@@ -32,4 +32,4 @@ PreIncrement(x)
 
 ### Github
 
-* [Implementation of PreIncrement](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Arithmetic.java#L4965) 
+* [Implementation of PreIncrement](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/Arithmetic.java#L7137) 

@@ -47,7 +47,8 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     load("model Few Real v[4] = {sin(i*time) for i in 1:4}; Real m = largest(v); end Few;");
     checkValues("Few", "m", "1", "Sin(2)");
     load("model Many Real v[40] = {sin(i*time) for i in 1:40}; Real m = largest(v); end Many;");
-    checkError("the expression of m gets too long", "Many");
+    // the function is computed for the numbers
+    checkValues("Many", "m", "1", "Max(Table(Sin(i), {i, 40}))");
   }
 
   @Test
@@ -85,8 +86,8 @@ public class SystemModelStructureTest extends ModelicaTestCase {
         + "if time > 1 and time < 2 then i := 1; elseif time > 2.5 then i := 3; end if; "
         + "if time > 0.5 then b := false; end if; if time >= 0 then k := 4; end if; "
         + "equation y = i*time; end Keeps;");
-    checkValues("Keeps", "i,k,b,y", "0.4", "7, 4, 1, 2.8");
-    checkValues("Keeps", "i,b,y", "1.5", "1, 0, 1.5");
+    checkValues("Keeps", "i,k,b,y", "0.4", "7, 4, True, 2.8");
+    checkValues("Keeps", "i,b,y", "1.5", "1, False, 1.5");
     checkValues("Keeps", "i", "2.2", "1");
     checkValues("Keeps", "i", "2.9", "3");
     // the statements may use the last value
@@ -95,11 +96,11 @@ public class SystemModelStructureTest extends ModelicaTestCase {
         + "if i < 5 then j := 2; end if; "
         + "up := if sin(3*time) > 0.5 then true elseif sin(3*time) < -0.5 then false else up; "
         + "end Uses;");
-    checkValues("Uses", "i,j,y,up", "0.5", "7, 0, 10.5, 1");
-    checkValues("Uses", "i,j,y,up", "1.1", "1, 2, 2.1, 1");
-    checkValues("Uses", "up", "2", "0");
-    checkValues("Uses", "up", "2.5", "1");
-    checkValues("Uses", "up", "1.3", "0");
+    checkValues("Uses", "i,j,y,up", "0.5", "7, 0, 10.5, True");
+    checkValues("Uses", "i,j,y,up", "1.1", "1, 2, 2.1, True");
+    checkValues("Uses", "up", "2", "False");
+    checkValues("Uses", "up", "2.5", "True");
+    checkValues("Uses", "up", "1.3", "False");
     load("model Counts Integer i; algorithm i := i + 1; end Counts;");
     checkError("may keep the last value of i", "Counts");
     load("model Chained Integer i, j; algorithm if time > 1 then i := 1; end if; "
@@ -350,8 +351,8 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     load("model Half Real x(start = 0, fixed = true); Boolean a, b, c; Integer k; equation "
         + "der(x) = 1; c = above(x); k = if c == (x > 1/2) then 1 else 2; algorithm "
         + "a := x > 1/2; b := 2*x > 1; end Half;");
-    checkValues("Half", "a,b,c,k", "0.2", "0, 0, 0, 1");
-    checkValues("Half", "a,b,c,k", "1.5", "1, 1, 1, 1");
+    checkValues("Half", "a,b,c,k", "0.2", "False, False, False, 1");
+    checkValues("Half", "a,b,c,k", "1.5", "True, True, True, 1");
   }
 
   // ------------------------------------------------------------- variables of an algorithm
@@ -362,9 +363,9 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     load("model Fixed1 Real x = time; Integer n(start = 7, fixed = true); "
         + "Boolean b(start = false, fixed = true); algorithm if x < 0.5 then n := 1; "
         + "b := true; elseif x > 2 then n := 2; end if; end Fixed1;");
-    checkValues("Fixed1", "n,b", "0.2", "1, 1");
-    checkValues("Fixed1", "n,b", "1", "1, 1");
-    checkValues("Fixed1", "n,b", "2.5", "2, 1");
+    checkValues("Fixed1", "n,b", "0.2", "1, True");
+    checkValues("Fixed1", "n,b", "1", "1, True");
+    checkValues("Fixed1", "n,b", "2.5", "2, True");
     load("model Fixed2 Integer n(start = 7, fixed = true); algorithm if time > 1 then n := 1; "
         + "end if; end Fixed2;");
     checkValues("Fixed2", "n", "0.5", "7");
@@ -377,8 +378,8 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     load("model Kept Boolean b(start = true, fixed = true), c; Integer y; "
         + "Integer n(start = 3, fixed = true); algorithm if time > 1 then b := false; end if; "
         + "y := if b then 1 else 2; c := b; if not b then n := 4; end if; end Kept;");
-    checkValues("Kept", "b,c,y,n", "0.5", "1, 1, 1, 3");
-    checkValues("Kept", "b,c,y,n", "1.5", "0, 0, 2, 4");
+    checkValues("Kept", "b,c,y,n", "0.5", "True, True, 1, 3");
+    checkValues("Kept", "b,c,y,n", "1.5", "False, False, 2, 4");
   }
 
   // ------------------------------------------------------------------------ edge and change
@@ -495,5 +496,164 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     load("model Whole Real x[2](start = {3, 4}, each fixed = true); equation der(x) = -x; "
         + "end Whole;");
     check("SystemModel(\"Whole\")[\"SystemEquations\"]", "{x'(t)==-x(t)}");
+  }
+
+  /** <code>stop</code> is true at one instant only, and all the equations have to see it. */
+  @Test
+  public void testValuesBeforeCommonEvent() {
+    load("""
+        model Suspend
+          Boolean on(start = true, fixed = true); Boolean busy(start = false, fixed = true);
+          Boolean part(start = true, fixed = true); Boolean old(start = false, fixed = true);
+          Boolean stop; Boolean resume; discrete Real since(start = 0, fixed = true);
+        equation
+          stop = pre(on) and not pre(busy) and time >= pre(since) + 1;
+          resume = pre(busy) and not pre(on) and time >= pre(since) + 1/2;
+          on = resume or pre(on) and not stop;
+          busy = stop or pre(busy) and not resume;
+          part = if resume then old else pre(part) and not stop;
+          when stop then old = pre(part); end when;
+          when {stop, resume} then since = time; end when;
+        end Suspend;
+        """);
+    checkValues("Suspend", "on,busy,part,old", "3/4", "True, False, True, False");
+    checkValues("Suspend", "on,busy,part,old", "5/4", "False, True, False, True");
+    checkValues("Suspend", "on,busy,part,old,since", "7/4", "True, False, True, True, 3/2");
+    checkValues("Suspend", "on,busy,part,old", "11/4", "False, True, False, True");
+  }
+
+  /** The connection goes to the element around the model, not to its own one. */
+  @Test
+  public void testConnectionToOuterComponent() {
+    load("""
+        package Levels
+          connector Port
+            Real v; flow Real i;
+          end Port;
+          model Sum
+            Port port; Real total = -port.i;
+          equation
+            port.v = 0;
+          end Sum;
+          model Source
+            parameter Real i = 1; Port port;
+          equation
+            port.i = i;
+          end Source;
+          model Leaf
+            parameter Real i = 1; outer Sum root; Source source(i = i);
+          equation
+            connect(source.port, root.port);
+          end Leaf;
+          model Branch
+            inner outer Sum root; Leaf a(i = 2); Leaf b(i = 3); Source source(i = 10);
+          equation
+            connect(source.port, root.port);
+          end Branch;
+          model Tree
+            inner Sum root; Leaf c(i = 100); Branch branch;
+          end Tree;
+        end Levels;
+        """);
+    checkValues("Levels.Tree", "root.total,branch.root.total", "1/2", "110, 5");
+  }
+
+  /** The name begins with the model, without its package. */
+  @Test
+  public void testInstanceName() {
+    load("""
+        package Names
+          block Part
+            output Boolean y = getInstanceName() == "Whole.part";
+          end Part;
+          model Whole
+            Part part; Part other;
+          end Whole;
+        end Names;
+        """);
+    checkValues("Names.Whole", "part.y,other.y", "1/2", "True, False");
+  }
+
+  @Test
+  public void testConditionWithParameterOfComponent() {
+    load("""
+        model Motor
+          parameter Boolean cage = true; parameter Real r = 2; Real i = r*time;
+        end Motor;
+        """);
+    load("""
+        model Caged
+          output Real j = m.i if m.cage; Motor m(r = 3);
+        end Caged;
+        """);
+    load("""
+        model Uncaged
+          output Real j = m.i if m.cage; Real k = 2*m.i; Motor other(r = 5) if m.cage;
+          Motor m(cage = false, r = 3);
+        end Uncaged;
+        """);
+    checkValues("Caged", "j", "1/2", "1.5");
+    checkValues("Uncaged", "k", "1/2", "3.0");
+  }
+
+  /** An inner component is known to the other ones although its condition needs a component. */
+  @Test
+  public void testConditionOfInnerComponent() {
+    load("""
+        model World
+          parameter Boolean flag = true; parameter Real g = 5;
+        end World;
+        """);
+    load("""
+        model Shared
+          parameter Real k = 3;
+        end Shared;
+        """);
+    load("""
+        model User
+          outer Shared s; Real y = s.k*time;
+        end User;
+        """);
+    load("""
+        model Around
+          outer World world; inner Shared s if world.flag; User u;
+        end Around;
+        """);
+    load("""
+        model Whole
+          inner World world; Around m;
+        end Whole;
+        """);
+    load("""
+        model Checker
+          outer World world; parameter Boolean heavy = world.g > 3;
+        end Checker;
+        """);
+    load("""
+        model Later
+          User u; inner Shared s(k = 4) if c.heavy; Checker c; inner World world;
+        end Later;
+        """);
+    checkValues("Whole", "m.u.y", "1/2", "1.5");
+    checkValues("Later", "u.y", "1/2", "2.0");
+  }
+
+  /** The message of <code>terminate</code> gets the new names, too. */
+  @Test
+  public void testRenameInTerminate() {
+    load("""
+        package Ends
+          constant String message = "done";
+          model End
+            Real x(start = 0, fixed = true);
+          equation
+            der(x) = 1;
+            when x > 0.5 then terminate(Ends.message); end when;
+          end End;
+        end Ends;
+        """);
+    check("SetSystemModel(\"Ends\", {\"ModelName\"->\"Stops\"})", "SystemModel(Stops)");
+    check("StringContainsQ(ExportString(SystemModel(\"Stops\"), \"MO\"), \"Ends\")", "False");
+    check("SystemModelSimulate(\"Stops.End\", 1)[\"SimulationInterval\"]", "{0.0,0.5}");
   }
 }

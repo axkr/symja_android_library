@@ -4,7 +4,7 @@
 OneIdentity
 ```
 
-> is an attribute assigned to a symbol, say `f`, indicating that `f(x)`, `f(f(x))`,... etc. are all equivalent to `x` in pattern matching.
+> is an attribute of a symbol `f`. It indicates that `f(x)` is identical to `x` for matching, and so is `f(f(x))` with any number of nested calls.
           
 ### Examples
 

@@ -95,6 +95,9 @@ public class LimitGruntz {
     /** Nesting cap counter for the Gruntz-internal exponent-limit in the mrv Power cases. */
     int mrvExpDepth;
 
+    /** The exponents of the powers in the current expression whose limit depends on a parameter. */
+    Set<IExpr> undecidedExponents = new HashSet<>();
+
     /** Nesting cap counter for the Gruntz-internal comparison limit in {@link #compareGrowth}. */
     int compareGrowthDepth;
 
@@ -809,6 +812,10 @@ public class LimitGruntz {
     } else if (minExpSign == 0) {
       return limitCoeff;
     } else {
+      if (!limitCoeff.isNumericFunction(true) && !Limit.isBoundedAwayFromZero(leadCoeff, x)) {
+        // 1+Sin(x) is positive at almost every sample, but not bounded away from 0
+        return F.NIL;
+      }
       int sign = signInf(leadCoeff, x, engine);
       if (sign == 1) {
         return F.CInfinity;
@@ -989,7 +996,20 @@ public class LimitGruntz {
 
   /** The deduplicated mrv set of <code>expr</code>, or <code>null</code> when unsupported. */
   private static IAST computeMrvSet(IExpr expr, ISymbol x, EvalEngine engine) {
-    IExpr mrvResult = mrv(expr, x, engine);
+    final RunState run = RUN.get();
+    final Set<IExpr> oldUndecided = run.undecidedExponents;
+    final Set<IExpr> undecided = new HashSet<>();
+    run.undecidedExponents = undecided;
+    IExpr mrvResult;
+    try {
+      mrvResult = mrv(expr, x, engine);
+    } finally {
+      run.undecidedExponents = oldUndecided;
+    }
+    if (!undecided.isEmpty() && !isDominated(undecided, mrvResult, x, engine)) {
+      // n*E^(-n^p) varies as n for p<=0, and as E^(-n^p) for p>0
+      return null;
+    }
     if (!mrvResult.isPresent() || !mrvResult.isAST()) {
       if (DEBUG) {
         System.out.println("GRUNTZ mrv=NIL for " + expr);
@@ -1001,6 +1021,36 @@ public class LimitGruntz {
       System.out.println("MRV " + expr + " mrvResult: " + mrvResult);
     }
     return (IAST) mrvResult;
+  }
+
+  /**
+   * Whether the powers with the <code>exponents</code> vary slower than the mrv set for every value
+   * of the parameter, as <code>E^(a*x)</code> does next to <code>x^x</code>.
+   */
+  private static boolean isDominated(Set<IExpr> exponents, IExpr mrvSet, ISymbol x,
+      EvalEngine engine) {
+    final RunState run = RUN.get();
+    if (!mrvSet.isList() || mrvSet.argSize() == 0 || run.mrvExpDepth >= 20) {
+      return false;
+    }
+    final IExpr first = mrvSet.first();
+    if (!first.isPower()) {
+      return false;
+    }
+    final IExpr logarithm = first.base() == S.E ? first.exponent()
+        : F.Times(first.exponent(), F.Log(first.base()));
+    run.mrvExpDepth++;
+    try {
+      for (IExpr exponent : exponents) {
+        if (!engine.evaluate(evalLimitQuiet(engine.evaluate(F.Divide(exponent, logarithm)),
+            infinityLimitData(x))).isZero()) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      run.mrvExpDepth--;
+    }
   }
 
   /**
@@ -2462,7 +2512,21 @@ public class LimitGruntz {
     if (argLimit.isNIL()) {
       argLimit = evalLimitQuiet(exponent, infinityLimitData(x));
     }
+    if (dependsOnParameter(argLimit) && !exponent.isFree(p -> p.isVariable() && !p.equals(x), false)) {
+      RUN.get().undecidedExponents.add(exponent);
+    }
     return argLimit;
+  }
+
+  /** Is it a parameter which decides whether the limit is infinite, as in Infinity^p? */
+  private static boolean dependsOnParameter(IExpr limit) {
+    if (limit.isNIL() || limit.isConditionalExpression()) {
+      return true;
+    }
+    if (limit.isDirectedInfinity()) {
+      return !limit.isNumericFunction(true) && !limit.isFree(p -> p.isVariable(), false);
+    }
+    return !limit.isFree(e -> e.isDirectedInfinity() || e.isAST(S.Limit), false);
   }
 
   /** True for +/-Infinity or any DirectedInfinity - the divergence the mrv E-case requires. */

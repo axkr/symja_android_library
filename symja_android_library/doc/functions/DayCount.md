@@ -4,7 +4,7 @@
 DayCount(date1, date2)
 ```
 
-> returns the number of days from `date1` to `date2`.
+> counts days between two dates. `date1` itself is not counted, `date2` is.
 
 ```
 DayCount(date1, date2, dayspec)
@@ -48,4 +48,4 @@ The Mondays and the weekend days after January 1, 2024, which is a Monday, up to
 
 ### Github
 
-* [Implementation of DayCount](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/DateTimeFunctions.java)
+* [Implementation of DayCount](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/DateTimeFunctions.java#L2824)

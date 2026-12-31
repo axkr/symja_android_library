@@ -106,6 +106,39 @@ public class CurvePlotsTest extends ExprEvaluatorTestCase {
         "AnglePath3D(x)");
   }
 
+  /** The end of an exact path of 40 steps is compared with the one for the numerical angles. */
+  private void checkLongAnglePath3D(String steps, int maxLeaves) {
+    check("p=AnglePath3D(" + steps + "); {Length(p), LeafCount(Last(p))<" + maxLeaves
+        + ", Max(Abs(N(Last(p))-Last(AnglePath3D(N(" + steps + ")))))<10^(-9)}", //
+        "{41,True,True}");
+  }
+
+  @Test
+  public void testAnglePath3DMultiplesOfPi() {
+    // multiples of Pi: the size of a point doesn't grow with the number of steps
+    checkLongAnglePath3D("Table({Pi/7, Pi/9, 0}, {40})", 1000);
+    checkLongAnglePath3D("Table({k*Pi/12, -k*Pi/9, Pi/18}, {k, 40})", 1000);
+    checkLongAnglePath3D("Table({20*Degree, 15*Degree, 5*Degree}, {40})", 1000);
+    // with a length of the steps
+    checkLongAnglePath3D("Table({k/3, {Pi/7, Pi/9, 0}}, {k, 40})", 1000);
+    // the points of a short path stay products
+    check("Last(AnglePath3D({{Pi/7, Pi/9, 0}}))", //
+        "{Cos(Pi/9)*Cos(Pi/7),Cos(Pi/9)*Sin(Pi/7),-Sin(Pi/9)}");
+  }
+
+  @Test
+  public void testAnglePath3DOtherExactAngles() {
+    // sines and cosines which are numbers
+    checkLongAnglePath3D("Table({ArcCos(1/3), ArcCos(1/5), 0}, {40})", 1000);
+    // symbolic steps
+    check("p=AnglePath3D(Table({r, {Pi/7, Pi/9, 0}}, {12})); " //
+        + "Max(Abs(N(Last(p)/.r->2)-Last(AnglePath3D(Table({2.0, {Pi/7.0, Pi/9.0, 0.0}}, {12})))))<10^(-9)", //
+        "True");
+    check("p=AnglePath3D(Table({a, b, 0}, {10})); " //
+        + "Max(Abs(Last(p/.{a->0.3, b->0.7})-Last(AnglePath3D(Table({0.3, 0.7, 0.0}, {10})))))<10^(-9)", //
+        "True");
+  }
+
   @Test
   public void testRulePlot() {
     // eight icons of four cells for an elementary rule

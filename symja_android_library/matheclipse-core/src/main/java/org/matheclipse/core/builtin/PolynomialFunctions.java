@@ -82,6 +82,8 @@ import edu.jas.arith.BigRational;
 import edu.jas.arith.MachinePrime;
 import edu.jas.arith.Modular;
 import edu.jas.gb.GroebnerBaseAbstract;
+import edu.jas.poly.Complex;
+import edu.jas.poly.ComplexRing;
 import edu.jas.poly.ExpVector;
 import edu.jas.poly.GenPolynomial;
 import edu.jas.poly.Monomial;
@@ -326,6 +328,10 @@ public class PolynomialFunctions {
       if (F.isExactZero(z)) {
         // Cos(Pi*n*(1/2))
         return F.Cos(F.Times(F.C1D2, S.Pi, n));
+      }
+      if (z.isOne()) {
+        // Cos(n*ArcCos(1))
+        return z;
       }
 
       return F.NIL;
@@ -2234,6 +2240,46 @@ public class PolynomialFunctions {
     /** The time for testing if a symbolic discriminant is zero. */
     private static final long ZERO_MILLIS = 1000L;
 
+    /** The time for the exact test if a polynomial discriminant is zero. */
+    private static final long EXACT_ZERO_MILLIS = 10000L;
+
+    /**
+     * Test if a symbolic discriminant is zero, because its terms with composite coefficients cancel.
+     * The exact value of a polynomial at one point of its parameters is enough to see that it isn't
+     * zero; a polynomial which is zero there is computed in the ring of its parameters.
+     */
+    private static boolean isZeroDiscriminant(IExpr discriminant, EvalEngine engine) {
+      final IAST parameters = new VariablesSet(discriminant).getVarList();
+      if (parameters.argSize() > 0 && discriminant.isPolynomial(parameters)
+          && discriminant.isFree(x -> x.isInexactNumber(), true)) {
+        final IAST point =
+            F.mapList(parameters, (parameter, i) -> F.Rule(parameter, F.ZZ(1009L + 97L * i * i)));
+        final IExpr value = engine.evaluate(F.subst(discriminant, point));
+        if (value.isNumber()) {
+          return value.isZero() && TimeLimits.callOrNil(engine,
+              () -> isZeroPolynomial(discriminant, parameters) ? F.C0 : F.NIL, EXACT_ZERO_MILLIS)
+              .isZero();
+        }
+      }
+      return TimeLimits.callOrNil(engine,
+          () -> discriminant.isPossibleZero(true) ? engine.evaluate(F.ExpandAll(discriminant))
+              : F.NIL,
+          ZERO_MILLIS).isZero();
+    }
+
+    /** Test if a polynomial in the variables with exact numbers as coefficients is zero. */
+    private static boolean isZeroPolynomial(IExpr polynomial, IAST variables) {
+      try {
+        final GenPolynomial<?> poly = polynomial.isFree(x -> x.isComplex(), true) //
+            ? new JASConvert<BigRational>(variables, BigRational.ZERO).expr2JAS(polynomial, false)
+            : new JASConvert<Complex<BigRational>>(variables,
+                new ComplexRing<BigRational>(BigRational.ZERO)).expr2JAS(polynomial, false);
+        return poly != null && poly.isZERO();
+      } catch (JASConversionException jce) {
+        return false;
+      }
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
@@ -2287,11 +2333,8 @@ public class PolynomialFunctions {
             return engine.evaluate(F.PolynomialMod(result, modulus));
           }
           final IExpr discriminant = engine.evaluate(result);
-          if (!discriminant.isNumber() && TimeLimits.callOrNil(engine,
-              () -> discriminant.isPossibleZero(true) ? engine.evaluate(F.ExpandAll(discriminant))
-                  : F.NIL,
-              ZERO_MILLIS).isZero()) {
-            // a multiple root: the terms with composite coefficients cancel
+          if (!discriminant.isNumber() && isZeroDiscriminant(discriminant, engine)) {
+            // a multiple root
             return F.C0;
           }
           return discriminant;
@@ -5089,6 +5132,10 @@ public class PolynomialFunctions {
       }
       int argSize = ast.argSize();
       IExpr n = ast.arg1();
+      final int degree = n.toIntDefault();
+      if (F.isPresent(degree) && Math.abs(degree) > Config.MAX_POLYNOMIAL_DEGREE) {
+        PolynomialDegreeLimitExceeded.throwIt(degree);
+      }
       if (argSize > 2 && !(argSize == 4 && isWrongLegendreType(ast.arg3()))
           && isPoleOfLegendreQ(n, ast.arg2())) {
         return F.CComplexInfinity;
@@ -5203,12 +5250,6 @@ public class PolynomialFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      if (ast != null && ast.size() > 1) {
-        int arg1 = ast.arg1().toIntDefault();
-        if (Math.abs(arg1) > Config.MAX_POLYNOMIAL_DEGREE) {
-          PolynomialDegreeLimitExceeded.throwIt(arg1);
-        }
-      }
       return ARGS_2_4;
     }
 

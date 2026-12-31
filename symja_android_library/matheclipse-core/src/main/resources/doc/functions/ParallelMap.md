@@ -4,7 +4,7 @@
 ParallelMap(f, expr)
 ```
 
-> applies `f` in parallel to each element of `expr`: `h(f(e1), f(e2), ...)` for `expr = h(e1, e2, ...)`.
+> applies a function in parallel to the elements of `expr`: `h(f(e1), f(e2), ...)` for `expr = h(e1, e2, ...)`.
 
 ```
 ParallelMap(f, expr, levelspec)
@@ -58,4 +58,4 @@ Side effects stay on the kernels:
 
 ### Github
 
-* [Implementation of ParallelMap](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StructureFunctions.java)
+* [Implementation of ParallelMap](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/StructureFunctions.java#L2073)

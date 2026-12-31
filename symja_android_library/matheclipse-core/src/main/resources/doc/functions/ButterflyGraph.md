@@ -21,7 +21,7 @@ See
 ```
 
 ### Related terms
-[Graph](Graph.md), [Graph3D](Graph3D.md), [HypercubeGraph](HypercubeGraph.md)
+[Graph](Graph.md), `Graph3D`, [HypercubeGraph](HypercubeGraph.md)
 
 ### Implementation status
 

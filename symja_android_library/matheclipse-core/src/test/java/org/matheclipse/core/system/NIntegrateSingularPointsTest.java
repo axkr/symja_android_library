@@ -1,7 +1,11 @@
 package org.matheclipse.core.system;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
 
 /**
  * Numerical integrals over a box: integrands which are singular at single points, step functions of
@@ -103,5 +107,25 @@ public class NIntegrateSingularPointsTest extends ExprEvaluatorTestCase {
     checkClose(
         "TimeConstrained(NIntegrate(1/((x^2+y^2)*Log((x^2+y^2)/8)^2), {x, 0, 1/2}, {y, 0, 1/2}), 1, 0.242979)",
         "0.242979", "10^-5");
+  }
+
+  /** The values with many digits beside the singular corner don't change how a result is printed. */
+  @Test
+  public void testPrintedDigits() {
+    check("NIntegrate(1/Sqrt(2*x+y), {x, 0, 1}, {y, 0, 2})", //
+        "1.5621");
+    check("{NIntegrate((x+3*y)^(-2/3), {x, 0, 1}, {y, 0, 1}), 2/3.0}", //
+        "{0.767142,0.666667}");
+  }
+
+  @Test
+  public void testEvalNKeepsPrintedDigits() {
+    final EvalEngine engine = EvalEngine.get();
+    final int figures = engine.getSignificantFigures();
+    assertEquals("3.1415926535897932384626433832795028841972`41", //
+        engine.evalN(S.Pi, 41).toString());
+    assertEquals(figures, engine.getSignificantFigures());
+    engine.evalN(F.Sqrt(F.C2), 5);
+    assertEquals(figures, engine.getSignificantFigures());
   }
 }

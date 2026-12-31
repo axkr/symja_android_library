@@ -4,7 +4,7 @@
 InverseBetaRegularized(s, a, b)
 ```
 
-> returns the inverse of the regularized incomplete beta function: the solution `z` of `BetaRegularized(z, a, b) == s`.
+> inverts `BetaRegularized`: the result is the solution `z` of `BetaRegularized(z, a, b) == s`.
 
 ```
 InverseBetaRegularized(z0, s, a, b)
@@ -76,4 +76,4 @@ Beta(a,b)*(1-InverseBetaRegularized(s,a,b))^(1-b)*InverseBetaRegularized(s,a,b)^
 
 ### Github
 
-* [Implementation of InverseBetaRegularized](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SpecialFunctions.java)
+* [Implementation of InverseBetaRegularized](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/SpecialFunctions.java#L2164)

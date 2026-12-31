@@ -28,6 +28,6 @@ See:
 
 ### Github
 
-* [Implementation of Gudermannian](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ExpTrigsFunctions.java#L2517) 
+* [Implementation of Gudermannian](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/ExpTrigsFunctions.java#L3060) 
 
 * [Rule definitions of Gudermannian](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/rules/GudermannianRules.m) 
