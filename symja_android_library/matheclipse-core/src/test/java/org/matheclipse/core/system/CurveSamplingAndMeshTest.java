@@ -220,4 +220,64 @@ public class CurveSamplingAndMeshTest extends ExprEvaluatorTestCase {
         + "MeshFunctions -> {#2 &}, Mesh -> 0, MeshShading -> {Orange, Cyan})), Specularity)", //
         "True");
   }
+
+  /** The number of faces of each colour in a plot. */
+  private static String faceColors(String plot) {
+    return "Sort(Cases(" + plot + ", {c_RGBColor, Polygon(p_)} :> {List@@c, Length(p)}, Infinity))";
+  }
+
+  @Test
+  public void testMeshShadingOfTheDefaultMesh() {
+    // two lines on samples in each direction: 3 x 3 patches of 2 x 2 cells, the shades of the first
+    // parameter in the rows of the matrix
+    String shading = "PlotPoints -> 7, Mesh -> 2, MeshShading -> {{Red, Green}, {Blue, Cyan}})";
+    String faces = "{{{0,0,1},8},{{0,1,0},8},{{0,1,1},4},{{1,0,0},16}}";
+    check(faceColors("Plot3D(x - y, {x, 0, 6}, {y, 0, 6}, MaxRecursion -> 0, " + shading), //
+        faces);
+    check(faceColors("ParametricPlot3D({a, b, a + b}, {a, 0, 6}, {b, 0, 6}, " + shading), //
+        faces);
+    check(faceColors("RevolutionPlot3D({3 + s, s}, {s, 0, 6}, {a, 0, 3}, " + shading), //
+        faces);
+    check(faceColors("SphericalPlot3D(2, {a, 1, 2}, {b, 0, 3}, " + shading), //
+        faces);
+  }
+
+  @Test
+  public void testMeshShadingCutsTheFaces() {
+    // the line at height 1/2 lies between the samples, the patches end there
+    check("pic = RevolutionPlot3D(s, {s, 0, 3}, PlotPoints -> 4, MeshFunctions -> {#3 &}, "
+        + "Mesh -> {{0.5}}, MeshShading -> {Red, Blue}); "
+        + "points = First(Cases(pic, GraphicsComplex(p_, ___) :> p, Infinity)); "
+        + "Cases(pic, {c_RGBColor, Polygon(f_)} :> "
+        + "{List@@c, MinMax(points[[Union(Flatten(f)), 3]])}, Infinity)", //
+        "{{{1,0,0},{0.0,0.5}},{{0,0,1},{0.5,3.0}}}");
+    // the last argument of a mesh function is the radius
+    check("Length(Cases(SphericalPlot3D(1 + a, {a, 0, 2}, {b, 0, 3}, PlotPoints -> 5, "
+        + "MeshFunctions -> {#6 &}, Mesh -> {{2}}, MeshShading -> {Red, Blue}), "
+        + "{_RGBColor, _Polygon}, Infinity))", //
+        "2");
+  }
+
+  @Test
+  public void testMeshShadingWithNoneAndAutomatic() {
+    String plot = "RevolutionPlot3D({3 + s, s}, {s, 0, 6}, {a, 0, 3}, PlotPoints -> 7, Mesh -> 2, "
+        + "MeshShading -> {{None, Automatic}, {Opacity(0.5), Red}})";
+    // None leaves the patch open, Automatic keeps the style of the surface
+    check("Cases(" + plot + ", {s___, Polygon(p_)} :> {{s}, Length(p)}, Infinity)", //
+        "{{{},8},{{Opacity(0.5)},8},{{RGBColor(1,0,0)},4}}");
+  }
+
+  @Test
+  public void testMeshShadingInRegion() {
+    // the cells cut along the edge of the region belong to a patch as well: no face is left in the
+    // style of the surface and every corner is inside
+    check("pic = RevolutionPlot3D(s^2, {s, 0, 2}, PlotPoints -> 9, Mesh -> 3, "
+        + "MeshShading -> {{Red, Green}, {Green, Red}}, "
+        + "RegionFunction -> Function({x, y, z}, x < 1)); "
+        + "points = First(Cases(pic, GraphicsComplex(p_, ___) :> p, Infinity)); "
+        + "faces = Cases(pic, {_RGBColor, Polygon(f_)} :> f, Infinity); "
+        + "{Length(faces), Count(pic, _Polygon, Infinity), "
+        + "Abs(Max(points[[Union(Flatten(faces)), 1]]) - 1) < 10^-6}", //
+        "{2,2,True}");
+  }
 }

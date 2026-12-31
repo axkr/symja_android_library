@@ -98,6 +98,41 @@ public class CameraFrustumTest {
     assertTrue(width(svg(CUBE + ", ViewAngle->0.3]")) > width(svg(CUBE + ", ViewAngle->1.0]")));
   }
 
+  /**
+   * Without an option for the framing the scene fills the picture, whatever the shape of its box and
+   * however far away the point of view is.
+   */
+  @Test
+  public void theSceneFillsThePicture() {
+    for (String input : new String[] { //
+        CUBE + "]", //
+        CUBE + ", ViewPoint->{13,-24,20}]", //
+        CUBE + ", ViewProjection->\"Orthographic\"]", //
+        "Graphics3D[Cuboid[{0,0,0},{1,1,6}], ImageSize->300]", //
+        "Graphics3D[Cuboid[{0,0,0},{6,1,1}], ImageSize->300, Axes->True]", //
+        "ParametricPlot3D[{Cos[u],Sin[u]+Cos[v],Sin[v]},{u,0,2*Pi},{v,-Pi,Pi}, ImageSize->300]"}) {
+      double[] bounds = bounds(svg(input));
+      double larger = Math.max(bounds[1] - bounds[0], bounds[3] - bounds[2]);
+      assertTrue(larger > 200 && larger <= 250.1, input + " is " + larger + " pixels large");
+      assertTrue(bounds[0] >= 24.9 && bounds[1] <= 275.1, input);
+      assertTrue(bounds[2] >= 24.9 && bounds[3] <= 275.1, input);
+    }
+  }
+
+  /** The smallest and largest x, then the smallest and largest y of the drawing. */
+  private static double[] bounds(String svg) {
+    double[] bounds = {Double.MAX_VALUE, -Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE};
+    Matcher m = Pattern.compile("(-?[0-9.]+),(-?[0-9.]+)").matcher(svg);
+    while (m.find()) {
+      for (int i = 0; i < 2; i++) {
+        double value = Double.parseDouble(m.group(i + 1));
+        bounds[2 * i] = Math.min(bounds[2 * i], value);
+        bounds[2 * i + 1] = Math.max(bounds[2 * i + 1], value);
+      }
+    }
+    return bounds;
+  }
+
   /** {@code ViewCenter} is a pan, which a fit would have undone. */
   @Test
   public void viewCenterMovesThePicture() {
@@ -108,10 +143,8 @@ public class CameraFrustumTest {
    * Fitting the sphere around the scene is a different framing from fitting the scene.
    *
    * <p>
-   * The camera is never brought closer than the point of view asks for, so with the default
-   * viewpoint - well back from the scene - the two framings both leave the scene comfortably
-   * inside and settle on the same distance. The difference shows when the fit is what decides,
-   * which is why the viewpoint here is close in.
+   * The sphere around the scene is larger than the scene from any side, and so is the room left
+   * around the drawing.
    */
   @Test
   public void sphericalRegionChangesTheFraming() {

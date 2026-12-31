@@ -314,12 +314,11 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
-    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colors != null);
-    // MeshShading paints the bands between the lines of mesh functions
-    boolean shaded =
-        Plot3DTools.meshShades(options[Plot3DTools.X_MESH_FUNCTIONS], options[X_MESH]);
-    Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(index, options[X_PLOT_STYLE],
-        shaded ? options[Plot3DTools.X_MESH_SHADING] : S.None), options[X_MESH]);
+    // the shades of MeshShading take the place of the colour function
+    final boolean shaded = MeshPatches.paints(options);
+    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colors != null && !shaded);
+    Plot3DTools.applyStyle(builder,
+        Plot3DTools.surfaceStyle(index, options[X_PLOT_STYLE], shaded), options[X_MESH]);
     // explicit mesh functions draw the mesh in place of the sampling grid's lines, not beside them
     IExpr meshFunctions = options[Plot3DTools.X_MESH_FUNCTIONS];
     meshFunctions = Plot3DTools.coordinateMeshFunctions(meshFunctions, options[X_MESH]);
@@ -340,13 +339,16 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       return new double[] {point[0], point[1], Math.max(low, Math.min(high, point[2]))};
     };
     final Plot3DTools.CutCells cutCells = Plot3DTools.addSurface(builder, grid, false, false,
-        colors, true, byFunctions ? S.None : options[X_MESH], options[Plot3DTools.X_MESH_STYLE],
+        colors, true, byFunctions || shaded ? S.None : options[X_MESH],
+        options[Plot3DTools.X_MESH_STYLE],
         unmasked, inside, edge);
     // the lines of the mesh functions, and the rim of the surface, belong to the complex as
     // Mathematica writes them; Automatic draws the rim. The exclusion lines below stay outside
-    Plot3DTools.addMeshSegments(builder,
-        Plot3DTools.meshFunctionCurves(builder, grid, meshFunctions, options[X_MESH], engine),
-        options[Plot3DTools.X_MESH_STYLE]);
+    if (!shaded) {
+      Plot3DTools.addMeshSegments(builder,
+          Plot3DTools.meshFunctionCurves(builder, grid, meshFunctions, options[X_MESH], engine),
+          options[Plot3DTools.X_MESH_STYLE]);
+    }
     // A masked grid can only drop whole cells, which leaves the two lips of a cut as staircases a
     // cell apart. The cells along the cut are drawn here instead, each sheet up to where the jump
     // really is, so the lips are as smooth as the cut.
@@ -370,6 +372,10 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
           .patch();
       // the outline is the rim of the plot, not the lips of the cut
       outline = whole;
+    }
+    if (shaded) {
+      // with the cells along a cut in place, which are a part of the surface as well
+      MeshPatches.paintGraph(builder, nx, ny, options, engine);
     }
     IExpr complex =
         Plot3DTools.withBoundary(builder, outline, options[Plot3DTools.X_BOUNDARY_STYLE], true,

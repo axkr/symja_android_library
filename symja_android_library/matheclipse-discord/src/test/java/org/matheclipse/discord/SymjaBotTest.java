@@ -1,5 +1,6 @@
 package org.matheclipse.discord;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -11,7 +12,12 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.numbertheory.Primality;
 import org.matheclipse.parser.client.ParserConfig;
 
+import discord4j.core.spec.MessageCreateSpec;
+import discord4j.gateway.intent.Intent;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SymjaBotTest {
 
@@ -37,6 +43,42 @@ public class SymjaBotTest {
     Config.PRIME_FACTORS = new Primality();
     EvalEngine.get().setPackageMode(true);
     F.initSymja();
+  }
+
+  @Test
+  public void testIntents() {
+    // without this intent Discord delivers the messages with an empty text
+    assertTrue(SymjaBot.INTENTS.contains(Intent.MESSAGE_CONTENT));
+    assertTrue(SymjaBot.INTENTS.contains(Intent.GUILD_MESSAGES));
+    assertTrue(SymjaBot.INTENTS.contains(Intent.DIRECT_MESSAGES));
+  }
+
+  @Test
+  public void testTextMessage() throws Exception {
+    MessageCreateSpec spec = SymjaBot.textMessage("\n" + "x".repeat(2000) + "\n");
+    assertEquals("x".repeat(2000), spec.content().get());
+    assertTrue(spec.files().isEmpty());
+
+    // Discord rejects an empty message
+    assertEquals("No result", SymjaBot.textMessage(" \n").content().get());
+
+    // and one with more than 2000 characters
+    spec = SymjaBot.textMessage("\u03c0".repeat(2001));
+    assertTrue(spec.content().isAbsent());
+    assertEquals(1, spec.files().size());
+    assertEquals("\u03c0".repeat(2001),
+        new String(spec.files().get(0).inputStream().readAllBytes(), StandardCharsets.UTF_8));
+  }
+
+  /** Everyone on the server can send input, so it must not reach the environment with the token. */
+  @Test
+  public void testEnvironmentIsNotReadable() {
+    String path = System.getenv("PATH");
+    for (String input : new String[] {"GetEnvironment(\"PATH\")", "GetEnvironment()",
+        "Environment(\"PATH\")", "RunProcess({\"/usr/bin/env\"})", "$CommandLine"}) {
+      String result = SymjaBot.interpreter(input, 30).toString();
+      assertFalse(result.contains(path), input);
+    }
   }
 
   @Test

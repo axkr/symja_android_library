@@ -44,4 +44,17 @@ public class InterpreterTest {
     Object result = SymjaBot.interpreter("ListPlot(Prime(Range(100)))", 3600);
     Assertions.assertTrue(result instanceof ImageExpr);
   }
+
+  /** A transparent picture can't be read on a dark background. */
+  @Test
+  public void testPlotBackground() {
+    for (String input : new String[] {"Plot(Sin(x),{x,0,6})", "Graphics3D(Sphere())"}) {
+      ImageExpr image = (ImageExpr) SymjaBot.interpreter(input, 30);
+      Assertions.assertFalse(image.getBufferedImage().getColorModel().hasAlpha(), input);
+      Assertions.assertEquals(0xFFFFFFFF, image.getBufferedImage().getRGB(0, 0), input);
+    }
+    ImageExpr image =
+        (ImageExpr) SymjaBot.interpreter("Graphics(Disk(),Background->Yellow)", 30);
+    Assertions.assertEquals(0xFFFFFF00, image.getBufferedImage().getRGB(2, 2));
+  }
 }

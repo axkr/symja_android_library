@@ -1,0 +1,6 @@
+# The Discord bot token (SYMJA_DISCORD_TOKEN) used by tools/run-discord-bot.sh. Must never be
+# committed. Optional: on macOS the script reads it from the login Keychain when this file is
+# missing.
+.env
+
+target/

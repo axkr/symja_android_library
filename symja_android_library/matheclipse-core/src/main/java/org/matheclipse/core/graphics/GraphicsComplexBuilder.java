@@ -296,6 +296,16 @@ public class GraphicsComplexBuilder {
     return curves;
   }
 
+  /** Take the polygons added so far out of the shared group, each as its vertex numbers. */
+  public List<int[]> removePolygons() {
+    List<int[]> polygons = new ArrayList<>(polygonCount());
+    for (int p = 1; p <= polygonCount(); p++) {
+      polygons.add(polygon(p));
+    }
+    polygonIndices = F.ListAlloc();
+    return polygons;
+  }
+
   /** The number of polygons added so far. */
   public int polygonCount() {
     return polygonIndices.argSize();

@@ -487,6 +487,17 @@ public final class Plot3DTools {
    */
   public static double[][] meshFunctionValues(double[][][] grid, IExpr function, double[] start,
       double[] step, EvalEngine engine) {
+    return meshFunctionValues(grid, function, start, step, null, engine);
+  }
+
+  /**
+   * As {@link #meshFunctionValues(double[][][], IExpr, double[], double[], EvalEngine)}, with the
+   * radius of the point as one more argument.
+   *
+   * @param radius the radius of a point, or {@code null} for a surface that has none
+   */
+  public static double[][] meshFunctionValues(double[][][] grid, IExpr function, double[] start,
+      double[] step, java.util.function.ToDoubleFunction<double[]> radius, EvalEngine engine) {
     int nx = grid.length;
     int ny = nx > 0 ? grid[0].length : 0;
     double[][] values = new double[nx][ny];
@@ -497,13 +508,16 @@ public final class Plot3DTools {
           values[i][j] = Double.NaN;
           continue;
         }
-        IASTAppendable call = F.ast(function, 5);
+        IASTAppendable call = F.ast(function, 6);
         call.append(F.num(point[0]));
         call.append(F.num(point[1]));
         call.append(F.num(point[2]));
         if (start != null) {
           call.append(F.num(start[0] + i * step[0]));
           call.append(F.num(start[1] + j * step[1]));
+        }
+        if (radius != null) {
+          call.append(F.num(radius.applyAsDouble(point)));
         }
         IExpr value = engine.evalN(call);
         values[i][j] = value.isNumber() ? value.evalfNaN() : Double.NaN;
@@ -566,47 +580,6 @@ public final class Plot3DTools {
       targets[level - 1] = min + (max - min) * level / (count + 1.0);
     }
     return targets;
-  }
-
-  /**
-   * The colour of each sampled point under {@code MeshShading}: the mesh lines of the functions cut
-   * the surface into bands, and the bands take the shades in turn - a list for one function, a
-   * matrix indexed by the band of each of two.
-   *
-   * @return {@code null} when {@code MeshShading} is not a list of colours
-   */
-  public static IExpr[][] meshShading(double[][][] grid, List<double[][]> values,
-      List<double[]> levels, IExpr shading) {
-    if (!shading.isList() || shading.argSize() == 0 || values.isEmpty()) {
-      return null;
-    }
-    int nx = grid.length;
-    int ny = nx > 0 ? grid[0].length : 0;
-    IExpr[][] colors = new IExpr[nx][ny];
-    for (int i = 0; i < nx; i++) {
-      for (int j = 0; j < ny; j++) {
-        if (grid[i][j] == null) {
-          continue;
-        }
-        IExpr shade = shading;
-        for (int k = 0; k < values.size() && shade.isList() && shade.argSize() > 0; k++) {
-          int band = 0;
-          for (double level : levels.get(k)) {
-            if (values.get(k)[i][j] > level) {
-              band++;
-            }
-          }
-          shade = ((IAST) shade).get(band % shade.argSize() + 1);
-        }
-        IExpr color = GraphicsOptions.toColorExpr(shade, F.NIL);
-        if (color.isNIL()) {
-          // None or a style that is no colour: the shading is not one this surface can carry
-          return null;
-        }
-        colors[i][j] = color;
-      }
-    }
-    return colors;
   }
 
   /**
@@ -855,25 +828,14 @@ public final class Plot3DTools {
   }
 
   /**
-   * The style directive for surface number {@code index}: the faces a {@code MeshShading} list of
-   * colours paints are lit like plain colours, without the highlight of the default style.
+   * The style directive for surface number {@code index}: the faces {@code MeshShading} paints are
+   * lit like plain colours, without the highlight of the default style.
+   *
+   * @param shaded whether {@code MeshShading} paints the surface
    */
-  public static IExpr surfaceStyle(int index, IExpr plotStyle, IExpr meshShading) {
-    return meshShading.isList() ? F.Directive(surfaceColor(index, plotStyle))
+  public static IExpr surfaceStyle(int index, IExpr plotStyle, boolean shaded) {
+    return shaded ? F.Directive(surfaceColor(index, plotStyle))
         : surfaceStyle(index, plotStyle);
-  }
-
-  /**
-   * Whether {@code MeshShading} paints the surface: mesh functions are given (not
-   * {@code Automatic}, {@code None} or an empty list) and the mesh is not {@code None} or
-   * {@code False}. A count of zero still counts: the surface is one band.
-   */
-  public static boolean meshShades(IExpr meshFunctions, IExpr mesh) {
-    if (meshFunctions == S.Automatic || meshFunctions.isNone()
-        || (meshFunctions.isList() && meshFunctions.argSize() == 0)) {
-      return false;
-    }
-    return !mesh.isNone() && !mesh.isFalse();
   }
 
   /** The colour of surface number {@code index}, without the highlight that goes with it. */
@@ -1266,6 +1228,23 @@ public final class Plot3DTools {
     double[] crossing(int i1, int j1, int i2, int j2);
   }
 
+  /** Takes the faces of a surface cell by cell. */
+  @FunctionalInterface
+  public interface CellFaces {
+    /**
+     * Add a face of the cell with the lower corner {@code (i, j)}.
+     *
+     * @param vertices the vertex numbers of the face
+     * @param positions where each vertex lies on the outline of the cell: {@code 0, 1, 2, 3} are
+     *        the corners {@code (i, j)}, {@code (i + 1, j)}, {@code (i + 1, j + 1)} and
+     *        {@code (i, j + 1)}, a fraction is a point on the side which starts at the corner
+     */
+    void add(int i, int j, int[] vertices, double[] positions);
+  }
+
+  /** The positions of a whole cell, see {@link CellFaces}. */
+  private static final double[] CELL_CORNERS = {0.0, 1.0, 2.0, 3.0};
+
   /**
    * As {@link #addSurface}, cutting the cells the edge of a region runs through.
    *
@@ -1285,6 +1264,17 @@ public final class Plot3DTools {
   public static CutCells addSurface(GraphicsComplexBuilder builder, double[][][] grid,
       boolean wrapU, boolean wrapV, IExpr[][] colors, boolean smooth, IExpr meshOption,
       IExpr meshStyle, double[][][] unmasked, boolean[][] inside, RegionEdge edge) {
+    return addSurface(builder, grid, wrapU, wrapV, colors, smooth, meshOption, meshStyle, unmasked,
+        inside, edge, (i, j, vertices, positions) -> builder.addPolygon(vertices));
+  }
+
+  /**
+   * As {@link #addSurface}, handing the faces of the surface to {@code faces}. In a direction that
+   * closes on itself this includes the cells between the last sample and the first one.
+   */
+  static CutCells addSurface(GraphicsComplexBuilder builder, double[][][] grid, boolean wrapU,
+      boolean wrapV, IExpr[][] colors, boolean smooth, IExpr meshOption, IExpr meshStyle,
+      double[][][] unmasked, boolean[][] inside, RegionEdge edge, CellFaces faces) {
     int rows = grid.length;
     if (rows == 0) {
       return null;
@@ -1325,7 +1315,7 @@ public final class Plot3DTools {
         // face the winding calls the front is the one the vertex normals point out of. When the
         // two disagree the renderer treats every visible fragment as a back face and flips the
         // normal it was given, which leaves the whole surface facing away from the lights.
-        builder.addPolygon(new int[] {p1, p2, p3, p4});
+        faces.add(i, j, new int[] {p1, p2, p3, p4}, CELL_CORNERS);
       }
     }
 
@@ -1336,7 +1326,8 @@ public final class Plot3DTools {
         ? regionCrossings(builder, unmasked, inside, normals, colors, edge, rows, cols)
         : null;
     CutCells cutCells = crossings == null ? null
-        : addRegionEdgeCells(builder, grid, unmasked, inside, indices, crossings, rows, cols);
+        : addRegionEdgeCells(builder, grid, unmasked, inside, indices, crossings, rows, cols,
+            faces);
 
     if (showMesh(meshOption)) {
       addMeshLines(builder, indices, crossings, rows, cols, wrapU, wrapV, meshOption, meshStyle);
@@ -1474,7 +1465,7 @@ public final class Plot3DTools {
    */
   private static CutCells addRegionEdgeCells(GraphicsComplexBuilder builder, double[][][] grid,
       double[][][] unmasked, boolean[][] inside, int[][] indices, int[][][] crossings, int rows,
-      int cols) {
+      int cols, CellFaces faces) {
     final boolean[][] drawn = new boolean[rows][cols];
     // {side of the cell or -1 for the cut, lower corner i, j, first vertex, second vertex}
     final List<int[]> edges = new java.util.ArrayList<>();
@@ -1498,12 +1489,19 @@ public final class Plot3DTools {
         }
         // the crossing on each of the four cell edges, in the order they are walked
         int[] onEdge = {alongU[i][j], alongV[i + 1][j], alongU[i][j + 1], alongV[i][j]};
+        double[] edgePosition = new double[4];
+        for (int k = 0; k < 4; k++) {
+          edgePosition[k] = onEdge[k] < 0 ? k
+              : k + fractionBetween(builder.coordinatesOf(onEdge[k]), unmasked[ci[k]][cj[k]],
+                  unmasked[ci[(k + 1) % 4]][cj[(k + 1) % 4]]);
+        }
         if (inside[i][j] == inside[i + 1][j + 1] && inside[i + 1][j] == inside[i][j + 1]) {
           for (int k = 0; k < 4; k++) {
             final int before = (k + 3) % 4;
             final int corner = indices[ci[k]][cj[k]];
             if (inside[ci[k]][cj[k]] && corner >= 0 && onEdge[k] >= 0 && onEdge[before] >= 0) {
-              builder.addPolygon(new int[] {corner, onEdge[k], onEdge[before]});
+              faces.add(i, j, new int[] {corner, onEdge[k], onEdge[before]},
+                  new double[] {k, edgePosition[k], edgePosition[before]});
               drawn[i][j] = true;
               edges.add(new int[] {k, i, j, corner, onEdge[k]});
               edges.add(new int[] {-1, i, j, onEdge[k], onEdge[before]});
@@ -1513,16 +1511,19 @@ public final class Plot3DTools {
           continue;
         }
         int[] polygon = new int[8];
+        double[] positions = new double[8];
         int count = 0;
         boolean known = true;
         for (int k = 0; k < 4; k++) {
           int next = (k + 1) % 4;
           if (inside[ci[k]][cj[k]]) {
             known &= indices[ci[k]][cj[k]] >= 0;
+            positions[count] = k;
             polygon[count++] = indices[ci[k]][cj[k]];
           }
           if (inside[ci[k]][cj[k]] != inside[ci[next]][cj[next]]) {
             known &= onEdge[k] >= 0;
+            positions[count] = edgePosition[k];
             polygon[count++] = onEdge[k];
           }
         }
@@ -1531,7 +1532,7 @@ public final class Plot3DTools {
         }
         int[] face = new int[count];
         System.arraycopy(polygon, 0, face, 0, count);
-        builder.addPolygon(face);
+        faces.add(i, j, face, positions);
         drawn[i][j] = true;
         int cutStart = -1;
         int cutEnd = -1;
@@ -1562,6 +1563,24 @@ public final class Plot3DTools {
       }
     }
     return new CutCells(drawn, outline);
+  }
+
+  /**
+   * Where the point {@code p} lies between {@code from} and {@code to}, from {@code 0} up to but
+   * not including {@code 1}.
+   */
+  private static double fractionBetween(double[] p, double[] from, double[] to) {
+    double before = Math.sqrt(squaredDistance(p, from));
+    double after = Math.sqrt(squaredDistance(p, to));
+    double length = before + after;
+    return length > 0.0 ? Math.min(before / length, 1.0 - 1.0e-9) : 0.0;
+  }
+
+  private static double squaredDistance(double[] p, double[] q) {
+    double dx = p[0] - q[0];
+    double dy = p[1] - q[1];
+    double dz = p[2] - q[2];
+    return dx * dx + dy * dy + dz * dz;
   }
 
   /** Whether the cell with the lower corner {@code (i, j)} is drawn, whole or cut. */

@@ -90,12 +90,11 @@ public class SVGGraphics3D {
    * The camera: where it stands, which way it faces, and the frustum it sees through.
    *
    * <p>
-   * The picture used to be framed by projecting everything and then fitting the result to the
-   * canvas. That made a camera of sorts, but not one anything could be said about: a pan or a zoom
-   * was computed and then undone by the fit, so {@code ViewCenter}, {@code ViewAngle},
-   * {@code ViewRange} and the choice of projection had nothing to bite on, and the picture was
-   * always parallel-projected however the scene said it should be seen. The frustum here is the
-   * same one the interactive output builds, so the two frame a scene alike.
+   * A scene which says how it is framed, with {@code ViewAngle}, {@code ViewCenter},
+   * {@code ViewVector} or {@code ViewMatrix}, is seen through the same frustum the interactive
+   * output builds. Fitting its picture to the canvas would undo the zoom or the pan it asked for.
+   * Any other scene is {@link #automatic}: how far away {@code ViewPoint} is decides how strong the
+   * perspective is, not how much of the canvas the scene fills.
    */
   private static final class View {
     Vector3 eye;
@@ -104,6 +103,8 @@ public class SVGGraphics3D {
     /** From the camera towards the scene. */
     Vector3 forward;
 
+    /** Whether the picture is enlarged or reduced until the scene fills the drawing area. */
+    boolean automatic = false;
     /** Whether distant things are drawn smaller. */
     boolean perspective = true;
     /** Vertical field of view in radians, for a perspective camera. */
@@ -517,6 +518,15 @@ public class SVGGraphics3D {
       distance = Math.max(distance, fit * 1.05);
     } else {
       view.halfHeight = (spherical ? radius : visualSize.length() * 0.6) * 1.05;
+    }
+    if (!scene.has("viewAngle") && !scene.has("viewCenter") && !scene.has("viewVector")
+        && !scene.has("viewTransform")) {
+      if (!spherical) {
+        view.automatic = true;
+      } else if (view.perspective) {
+        // the angle the sphere is seen under, which doesn't change when the scene is turned
+        view.fieldOfView = 2 * Math.asin(Math.min(1.0, radius * 1.05 / distance));
+      }
     }
 
     view.eye = center.add(direction.normalize().scale(distance));
@@ -1763,22 +1773,6 @@ public class SVGGraphics3D {
         all.add(((Label) r).point);
       }
     }
-    double minX = Double.MAX_VALUE;
-    double maxX = -Double.MAX_VALUE;
-    double minY = Double.MAX_VALUE;
-    double maxY = -Double.MAX_VALUE;
-    for (Vector3 p : all) {
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y);
-      maxY = Math.max(maxY, p.y);
-    }
-    if (all.isEmpty()) {
-      minX = -1;
-      maxX = 1;
-      minY = -1;
-      maxY = 1;
-    }
     // ImagePadding is room kept inside the picture for whatever sticks out of the drawing, in
     // printer's points; without one the renderer keeps its own modest allowance for tick labels
     double[] padding = insets(scene, "imagePadding", PADDING);
@@ -1810,11 +1804,33 @@ public class SVGGraphics3D {
 
     // The camera decides how big things come out; the drawing area only says where the middle of
     // the picture is and how much of it there is to fill.
+    double minX = Double.MAX_VALUE;
+    double maxX = -Double.MAX_VALUE;
+    double minY = Double.MAX_VALUE;
+    double maxY = -Double.MAX_VALUE;
     for (Vector3 p : all) {
       double scale = view.scaleAt(p.z, areaHeight);
-      p.x = centreX + p.x * scale;
+      p.x *= scale;
+      p.y *= scale;
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y);
+      maxY = Math.max(maxY, p.y);
+    }
+    double zoom = 1.0;
+    double middleX = 0.0;
+    double middleY = 0.0;
+    // a single point has no size which could fill the area
+    if (view.automatic && Math.max(maxX - minX, maxY - minY) > 1e-6) {
+      zoom = Math.min(areaWidth / Math.max(1e-6, maxX - minX),
+          areaHeight / Math.max(1e-6, maxY - minY));
+      middleX = (minX + maxX) / 2.0;
+      middleY = (minY + maxY) / 2.0;
+    }
+    for (Vector3 p : all) {
+      p.x = centreX + (p.x - middleX) * zoom;
       // SVG counts y downwards
-      p.y = canvasHeight - (centreY + p.y * scale);
+      p.y = canvasHeight - (centreY + (p.y - middleY) * zoom);
     }
     // a dot is as big on the page wherever it is in the scene
     for (Renderable r : renderables) {

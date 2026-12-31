@@ -233,9 +233,14 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
+    boolean shaded = MeshPatches.paints(options);
+    if (shaded) {
+      // the shades take the place of the colour function
+      colors = null;
+    }
     GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colors != null);
     Plot3DTools.applyStyle(builder,
-        Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE]),
+        Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE], shaded),
         options[Plot3DTools.X_MESH]);
     boolean wrapTheta = !turning && Math.abs((theta[1] - theta[0]) - 2 * Math.PI) < 1e-9;
     // the boundary is placed by halving the curve parameter and the angle rather than the
@@ -258,9 +263,18 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
                 && region.accepts(at[0], at[1], at[2], tValue, angle, radiusOf(curve, axis));
           }
         }, t[0], tStep, theta[0], thetaStep);
-    Plot3DTools.addSurface(builder, grid, false, wrapTheta, colors, true,
-        options[Plot3DTools.X_MESH], options[Plot3DTools.X_MESH_STYLE], unmasked, insideGrid,
-        edge);
+    if (shaded) {
+      MeshPatches patches = MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
+          new double[] {t[0], theta[0]}, new double[] {tStep, thetaStep},
+          p -> distanceFromAxis(p, axis), options, engine);
+      Plot3DTools.addSurface(builder, grid, false, wrapTheta, colors, true, S.None, null, unmasked,
+          insideGrid, edge, patches);
+      patches.draw(options[Plot3DTools.X_MESH_STYLE]);
+    } else {
+      Plot3DTools.addSurface(builder, grid, false, wrapTheta, colors, true,
+          options[Plot3DTools.X_MESH], options[Plot3DTools.X_MESH_STYLE], unmasked, insideGrid,
+          edge);
+    }
     // the rim of the surface, and the rim of every hole a RegionFunction cut in it
     return Plot3DTools.withBoundary(builder, grid, options[Plot3DTools.X_BOUNDARY_STYLE], false);
   }
