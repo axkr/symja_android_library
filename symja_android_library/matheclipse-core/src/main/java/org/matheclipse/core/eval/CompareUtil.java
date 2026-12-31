@@ -329,8 +329,8 @@ public class CompareUtil {
   /**
    * The numeric value of an operand of a comparison: at the precision of an arbitrary precision
    * partner, else at machine precision. If an intermediate machine value of an exact operand
-   * underflowed, as in <code>E^(-1000)*Pi^1000</code>, the machine result is not the value of the
-   * operand and it is evaluated with arbitrary precision.
+   * underflowed, as in <code>E^(-1000)*Pi^1000</code>, or the value is beyond the double range, the
+   * machine result is not the value of the operand and it is evaluated with arbitrary precision.
    */
   private static IExpr numericValue(IExpr a, boolean exact, IExpr partner, EvalEngine engine) {
     if (partner instanceof ApfloatNum) {
@@ -341,7 +341,9 @@ public class CompareUtil {
     }
     final long underflows = engine.machineUnderflow().count();
     IExpr value = engine.evalN(a);
-    if (exact && engine.machineUnderflow().count() != underflows) {
+    if (exact && (engine.machineUnderflow().count() != underflows
+        || value.isReal() && !(value instanceof ApfloatNum)
+            && Double.isInfinite(((IReal) value).doubleValue()))) {
       IExpr precise = engine.evalN(a, LOW_DIGITS);
       if (precise.isReal()) {
         return precise;
@@ -361,8 +363,10 @@ public class CompareUtil {
     final double d1 = ((IReal) v1).doubleValue();
     final double difference = Math.abs(d0 - d1);
     if (!Double.isFinite(difference)) {
-      // an operand beyond the double range: no cancellation can be read from machine values
-      return false;
+      // an operand beyond the double range: it can be the rounding error of a sum, if there is one
+      // with terms or factors of this size
+      return function0 && Double.isInfinite(largestTerm(a0, engine))
+          || function1 && Double.isInfinite(largestTerm(a1, engine));
     }
     if (difference < Config.DEFAULT_EQUALS_TOLERANCE) {
       return true;
@@ -394,9 +398,13 @@ public class CompareUtil {
         if (value.isNumber()) {
           size = Math.max(size, ((INumber) value).abs().evalf());
         }
+        if (size == 0.0) {
+          return 0.0;
+        }
         product *= size;
       }
-      return Double.isFinite(product) ? product : 0.0;
+      // beyond the double range everything can be the rest of a cancellation
+      return product;
     }
     double scale = 0.0;
     if (a.isPlus()) {
@@ -504,8 +512,13 @@ public class CompareUtil {
    */
   private static int comparePrecise(IExpr a0, boolean function0, IExpr a1, boolean function1,
       int same, long lowDigits, long highDigits, EvalEngine engine) {
-    IExpr high0 = function0 ? engine.evalN(a0, highDigits) : a0;
-    IExpr high1 = function1 ? engine.evalN(a1, highDigits) : a1;
+    // the digits of long exact numbers, which a difference can cancel, come in addition
+    final long size =
+        Math.max(PrecisionLoss.digitsOfNumbers(a0), PrecisionLoss.digitsOfNumbers(a1));
+    final long longNumbers =
+        size > LONG_NUMBER_DIGITS && size <= Config.MAX_EXTRA_PRECISION_LIMIT ? size : 0L;
+    IExpr high0 = function0 ? preciseValue(a0, highDigits, longNumbers, engine) : a0;
+    IExpr high1 = function1 ? preciseValue(a1, highDigits, longNumbers, engine) : a1;
     if (!isPrecise(high0) || !isPrecise(high1)) {
       // no arbitrary precision value: a machine residue counts as zero
       return same;
@@ -515,8 +528,8 @@ public class CompareUtil {
       return same;
     }
     // the lower precision is only needed to see whether a difference shrinks
-    IExpr low0 = function0 ? engine.evalN(a0, lowDigits) : a0;
-    IExpr low1 = function1 ? engine.evalN(a1, lowDigits) : a1;
+    IExpr low0 = function0 ? preciseValue(a0, lowDigits, longNumbers, engine) : a0;
+    IExpr low1 = function1 ? preciseValue(a1, lowDigits, longNumbers, engine) : a1;
     if (!isPrecise(low0) || !isPrecise(low1)) {
       return same;
     }
@@ -527,6 +540,14 @@ public class CompareUtil {
       return same;
     }
     return c;
+  }
+
+  /** The digits of an exact number from which on a comparison takes more digits for them. */
+  private static final long LONG_NUMBER_DIGITS = 20;
+
+  private static IExpr preciseValue(IExpr a, long digits, long longNumbers, EvalEngine engine) {
+    return longNumbers == 0L ? engine.evalN(a, digits)
+        : engine.evalExactN(a, digits + longNumbers);
   }
 
   private static boolean isPrecise(IExpr value) {

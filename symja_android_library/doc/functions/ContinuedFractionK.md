@@ -12,7 +12,7 @@ ContinuedFractionK(f, g, {k, kmin, kmax})
 
 > gives `f(kmin)/(g(kmin) + f(kmin+1)/(g(kmin+1) + ...))`.
 
-With an infinite upper bound only constant positive `f` and `g` are evaluated: the result is the positive fixed point of `x = f/(g + x)`.
+With an infinite upper bound a continued fraction with constant `f` and `g` is the fixed point of `x = f/(g + x)`, and one with a constant `f` and a linear `g` is a quotient of Bessel functions. With a linear or quadratic `f` and a constant or linear `g` with rational coefficients the value is given if it is an expression in elementary functions and `Erfc`. `N` gives the numeric value of any other one which converges and has real terms.
 
 ### Examples
 
@@ -22,6 +22,21 @@ With an infinite upper bound only constant positive `f` and `g` are evaluated: t
 
 >> ContinuedFractionK(1, {n, 1, Infinity})
 1/2*(-1+Sqrt(5))
+
+>> ContinuedFractionK(1, k, {k, 1, Infinity})
+BesselI(1,2)/BesselI(0,2)
+
+>> ContinuedFractionK(1, 2*k+1, {k, 1, Infinity})
+-1+Coth(1)
+
+>> ContinuedFractionK(k, k, {k, 1, Infinity})
+1/(-1+E)
+
+>> ContinuedFractionK(k^2, 2*k+1, {k, 1, Infinity})
+-1+4/Pi
+
+>> N(ContinuedFractionK(k, 1, {k, 1, Infinity}))
+0.525135
 ```
 
 The denominators of the continued fraction `1/(1 + 1/(2 + 1/(3 + ...)))` which stops after `n` terms: [OEIS - A001040](https://oeis.org/A001040)

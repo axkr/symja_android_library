@@ -202,6 +202,13 @@ A polynomial system modulo a number:
 (x==256&&y==257)||(x==65281&&y==65282)
 ```
 
+The real solutions of a polynomial plus `Sin` and `Cos` terms lie in a bounded interval:
+
+```
+>> Reduce(Cos(x)==x, x, Reals)
+x==Root({-#1+Cos(#1)&,0.739085})
+```
+
 ### Options
 
 * `Backsubstitution` - with `True` a solved variable is given explicitly, even if that repeats a `Root` object; by default it may refer to another variable

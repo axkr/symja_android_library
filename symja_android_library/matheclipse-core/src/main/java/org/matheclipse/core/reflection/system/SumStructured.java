@@ -104,6 +104,12 @@ final class SumStructured {
           return result;
         }
         result = series.lemniscaticSeries(start);
+        if (result.isNIL()) {
+          result = series.hyperbolicZetaSeries(start);
+        }
+        if (result.isNIL()) {
+          result = series.logarithmOfProduct(start);
+        }
       }
     }
     if (result.isNIL()) {
@@ -632,8 +638,119 @@ final class SumStructured {
           F.Power(F.Times(F.C2, S.Pi), F.ZZ(-6)));
       eisenstein = F.Times(eisensteinRatio(weight / 4), F.Power(e4, F.ZZ(weight / 4)));
     }
-    return F.Times(constant, withStart(F.Expand(F.Times(F.BernoulliB(F.ZZ(weight)),
-        F.QQ(1, 2L * weight), F.Subtract(F.C1, eisenstein))), 1, start));
+    // the terms before the start have the constant already
+    return withStart(F.Expand(F.Times(constant, F.BernoulliB(F.ZZ(weight)),
+        F.QQ(1, 2L * weight), F.Subtract(F.C1, eisenstein))), 1, start);
+  }
+
+  /** The largest exponent <code>s</code> in {@link #hyperbolicZetaSeries(int)}. */
+  private static final int MAX_ZETA_EXPONENT = 99;
+
+  /**
+   * <code>Sum(1/(k^s*(E^(2*Pi*k)-1)))</code>, <code>Sum(Coth(Pi*k)/k^s)</code> and
+   * <code>Sum((-1)^k*Csch(Pi*k)/k^s)</code> for <code>s == 3, 7, 11, ...</code>: by the formula of
+   * Ramanujan for <code>Zeta(s)</code> at the fixed point <code>Pi</code>
+   * <code>Sum(Coth(Pi*k)/k^s)</code> is <code>(2*Pi)^s/2</code> times the sum of
+   * <code>(-1)^(j+1)*BernoulliB(2*j)*BernoulliB(s+1-2*j)/((2*j)!*(s+1-2*j)!)</code>. For the
+   * alternating series the Bernoulli numbers are replaced by <code>BernoulliB(j, 1/2)</code>.
+   */
+  private @AllowNIL IExpr hyperbolicZetaSeries(int start) {
+    int s = 0;
+    // 0: 1/(E^(2*Pi*k)-1), 1: Coth, 2: Csch
+    int kind = -1;
+    boolean alternating = false;
+    final IASTAppendable constant = F.TimesAlloc(3);
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+      if (factor.isFree(k, true)) {
+        constant.append(factor);
+      } else if (factor.isPower() && factor.base().equals(k)) {
+        s = -factor.exponent().toIntDefault();
+      } else if (factor.isPower() && factor.base().isMinusOne() && factor.exponent().equals(k)) {
+        alternating = true;
+      } else if (kind < 0 && (factor.isAST(S.Coth, 2) || factor.isAST(S.Csch, 2))
+          && engine.evaluate(F.Subtract(factor.first(), F.Times(S.Pi, k))).isZero()) {
+        kind = factor.isAST(S.Coth, 2) ? 1 : 2;
+      } else if (kind < 0 && factor.isPower() && factor.exponent().isMinusOne()
+          && engine.evaluate(F.Plus(factor.base(), F.C1, F.Negate(F.Exp(F.Times(F.C2, S.Pi, k)))))
+              .isZero()) {
+        kind = 0;
+      } else {
+        return F.NIL;
+      }
+    }
+    if (kind < 0 || start < 1 || s < 3 || s % 4 != 3 || s > MAX_ZETA_EXPONENT
+        || alternating != (kind == 2)) {
+      return F.NIL;
+    }
+    final IASTAppendable sum = F.PlusAlloc((s + 3) / 2);
+    for (int j = 0; j <= s + 1; j += 2) {
+      final IExpr even = F.ZZ(j);
+      final IExpr other = F.ZZ(s + 1 - j);
+      sum.append(F.Times(F.ZZ(j % 4 == 0 ? -1 : 1), bernoulli(even, alternating),
+          bernoulli(other, alternating), F.Power(F.Factorial(even), F.CN1),
+          F.Power(F.Factorial(other), F.CN1)));
+    }
+    final IExpr value =
+        F.Times(F.C1D2, engine.evaluate(sum), F.Power(F.Times(F.C2, S.Pi), F.ZZ(s)));
+    // Coth(Pi*k) == 1+2/(E^(2*Pi*k)-1)
+    final IExpr series =
+        kind == 0 ? F.Times(F.C1D2, F.Subtract(value, F.Zeta(F.ZZ(s)))) : value;
+    return withStart(F.Expand(F.Times(constant, series)), 1, start);
+  }
+
+  private static IExpr bernoulli(IExpr n, boolean half) {
+    return half ? F.BernoulliB(n, F.C1D2) : F.BernoulliB(n);
+  }
+
+  /**
+   * <code>Sum(1/(k*(b^k-1)))</code> and <code>Sum(Log(1-q^k))</code>: with <code>q == 1/b</code> the
+   * first one is the second one with the other sign, and that is
+   * <code>Log(QPochhammer(q, q))</code>.
+   */
+  private @AllowNIL IExpr logarithmOfProduct(int start) {
+    if (start < 1) {
+      return F.NIL;
+    }
+    IExpr q = F.NIL;
+    boolean reciprocal = false;
+    boolean logarithm = false;
+    final IASTAppendable constant = F.TimesAlloc(3);
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+      if (factor.isFree(k, true)) {
+        constant.append(factor);
+      } else if (!reciprocal && factor.isPower() && factor.base().equals(k)
+          && factor.exponent().isMinusOne()) {
+        reciprocal = true;
+      } else if (q.isNIL() && factor.isPower() && factor.exponent().isMinusOne()
+          && factor.base().isPlus2() && factor.base().first().isMinusOne()) {
+        final IExpr base = baseOfPower(factor.base().second());
+        if (base.isNIL()) {
+          return F.NIL;
+        }
+        q = engine.evaluate(F.Power(base, F.CN1));
+      } else if (q.isNIL() && factor.isLog() && factor.first().isPlus2()
+          && factor.first().first().isOne()) {
+        q = baseOfPower(engine.evaluate(F.Negate(factor.first().second())));
+        logarithm = true;
+      } else {
+        return F.NIL;
+      }
+    }
+    if (q.isNIL() || reciprocal == logarithm || !q.isNumericFunction(true) || !q.isRealResult()
+        || q.isZero() || !engine.evalTrue(F.Less(F.Abs(q), F.C1))) {
+      return F.NIL;
+    }
+    final IExpr product = F.Log(F.binaryAST2(S.QPochhammer, q, q));
+    return withStart(F.Times(constant, logarithm ? product : F.Negate(product)), 1, start);
+  }
+
+  /** <code>b</code> with <code>power == b^k</code>, for a number <code>b</code>. */
+  private @AllowNIL IExpr baseOfPower(IExpr power) {
+    if (!power.isPower() || !power.base().isFree(k, true)) {
+      return F.NIL;
+    }
+    final IExpr exponent = engine.evaluate(F.Divide(power.exponent(), k));
+    return exponent.isFree(k, true) ? engine.evaluate(F.Power(power.base(), exponent)) : F.NIL;
   }
 
   /**
@@ -659,17 +776,85 @@ final class SumStructured {
   }
 
   /**
-   * The series of a term in which the index occurs in <code>Mod(u, m)</code>, <code>Floor(u)</code>
-   * or <code>Ceiling(u)</code> with a linear <code>u</code>: for the indices of one residue class
+   * The series of a term in which the index occurs in <code>Mod(u, m)</code>, <code>Floor(u)</code>,
+   * <code>Ceiling(u)</code> or in a function of the residue class of <code>u</code>, see
+   * {@link #residuePeriod}, with a linear <code>u</code>: for the indices of one residue class
    * these are integers and linear functions of the new index.
    */
   private @AllowNIL IExpr periodicSeries(IInteger from) {
+    final ISymbol j = F.Dummy("j");
+    final IAST classes = residueClasses(from, j, true);
+    if (classes.isNIL()) {
+      return F.NIL;
+    }
+    final IAST range = F.List(j, F.C0, F.CInfinity);
+    final IExpr together =
+        engine.evalQuiet(F.Sum(engine.evaluate(F.Together(classes)), range));
+    if (isClosed(together)) {
+      return shorter(together);
+    }
+    final IASTAppendable result = F.PlusAlloc(classes.argSize());
+    for (IExpr summand : classes) {
+      final IExpr sum = engine.evalQuiet(F.Sum(summand, range));
+      if (!isClosed(sum)) {
+        return F.NIL;
+      }
+      result.append(sum);
+    }
+    return shorter(result);
+  }
+
+  /** The largest period of a term whose numerical sum is one over the periods. */
+  private static final int MAX_NUMERICAL_PERIOD = 200;
+
+  /**
+   * The terms of one period as a sum in the number <code>j</code> of the period, a smooth function
+   * of <code>j</code>: the numerical sum of a term as in {@link #periodicSeries(IInteger)}.
+   *
+   * @return {@link F#NIL} if <code>term</code> has no such function of <code>k</code>, and
+   *         <code>Indeterminate</code> if the terms don't tend to <code>0</code>
+   */
+  static @AllowNIL IExpr periodSum(IExpr term, ISymbol k, IInteger from, ISymbol j,
+      EvalEngine engine) {
+    if (term.isFree(x -> isPeriodic(x) && !x.isFree(k, true), false)) {
+      return F.NIL;
+    }
+    final SumStructured series = new SumStructured(term, k, engine);
+    series.maxPeriod = MAX_NUMERICAL_PERIOD;
+    final IExpr terms = TimeLimits.callOrNil(engine, () -> series.residueClasses(from, j, false),
+        MachineProfile.millis(PERIODIC_MILLIS));
+    return series.isDivergent ? S.Indeterminate : terms;
+  }
+
+  /** Whether {@link #residueClasses} found terms which don't tend to <code>0</code>. */
+  private boolean isDivergent = false;
+
+  /** The largest period of the terms. */
+  private int maxPeriod = MAX_PERIOD;
+
+  /**
+   * The sum of the terms for <code>k == m*j+r</code> with the period <code>m</code>, one for each
+   * residue class <code>r</code>.
+   *
+   * @param allLimits whether the terms of each class are tested to tend to <code>0</code>, else only
+   *        those of the first class with a term
+   */
+  private @AllowNIL IAST residueClasses(IInteger from, ISymbol j, boolean allLimits) {
     final long[] period = {1L};
     final boolean[] unknown = {false};
     final boolean[] found = {false};
     term.has(x -> {
       if (isPeriodic(x) && !x.isFree(k, true)) {
         found[0] = true;
+        final long residues = residuePeriod(x);
+        if (residues != 0L) {
+          if (residues < 0L || residues > maxPeriod || from.isNegative()) {
+            unknown[0] = true;
+            return true;
+          }
+          period[0] = period[0] / gcd(period[0], residues) * residues;
+          return false;
+        }
         final IExpr[] linear = linear(x.first());
         if (linear == null || !linear[0].isRational() || !linear[1].isRational()) {
           unknown[0] = true;
@@ -684,7 +869,7 @@ final class SumStructured {
           slope = engine.evaluate(F.Divide(slope, x.second()));
         }
         final long denominator = ((IRational) slope).denominator().toLongDefault();
-        if (F.isNotPresent(denominator) || denominator > MAX_PERIOD) {
+        if (F.isNotPresent(denominator) || denominator > maxPeriod) {
           unknown[0] = true;
           return true;
         }
@@ -692,11 +877,11 @@ final class SumStructured {
       }
       return false;
     }, false);
-    if (!found[0] || unknown[0] || period[0] > MAX_PERIOD) {
+    if (!found[0] || unknown[0] || period[0] > maxPeriod) {
       return F.NIL;
     }
     final int m = (int) period[0];
-    final ISymbol j = F.Dummy("j");
+    boolean isTested = false;
     final IASTAppendable classes = F.PlusAlloc(m);
     for (int r = 0; r < m; r++) {
       // k == m*j + first
@@ -707,14 +892,15 @@ final class SumStructured {
           return F.NIL;
         }
         final IExpr value = engine.evaluate(F.xreplace(x, k, first));
-        if (x.isAST(S.Mod)) {
+        if (x.isAST(S.Mod) || residuePeriod(x) != 0L) {
           return value;
         }
         final IExpr slope = linear(x.first())[1];
         return engine.evaluate(F.Plus(F.Times(slope, F.ZZ(m), j), value));
       });
       final IExpr summand = engine.evaluate(F.xreplace(values, k, index));
-      if (!summand.isZero()) {
+      if (!summand.isZero() && (allLimits || !isTested)) {
+        isTested = true;
         // the sum over the periods may converge without the series
         final IExpr size = F.subst(summand, x -> {
           if (!x.isPower() || x.isFree(j, true)) {
@@ -725,27 +911,15 @@ final class SumStructured {
           }
           return vanishesForSomeParameter(x, j) ? F.C0 : F.NIL;
         });
-        if (!engine.evalQuiet(F.Limit(size, F.Rule(j, F.CInfinity))).isZero()) {
+        final IExpr limit = engine.evalQuiet(F.Limit(size, F.Rule(j, F.CInfinity)));
+        if (!limit.isZero()) {
+          isDivergent = limit.isNumericFunction(true) || limit.isDirectedInfinity();
           return F.NIL;
         }
       }
       classes.append(summand);
     }
-    final IAST range = F.List(j, F.C0, F.CInfinity);
-    final IExpr together =
-        engine.evalQuiet(F.Sum(engine.evaluate(F.Together(classes)), range));
-    if (isClosed(together)) {
-      return shorter(together);
-    }
-    final IASTAppendable result = F.PlusAlloc(m);
-    for (IExpr summand : classes) {
-      final IExpr sum = engine.evalQuiet(F.Sum(summand, range));
-      if (!isClosed(sum)) {
-        return F.NIL;
-      }
-      result.append(sum);
-    }
-    return shorter(result);
+    return classes;
   }
 
   /**
@@ -793,7 +967,8 @@ final class SumStructured {
       return result;
     });
     IExpr shortest = value;
-    for (IExpr form : new IExpr[] {F.Together(value), F.Expand(F.FunctionExpand(reduced))}) {
+    for (IExpr form : new IExpr[] {F.Together(value), F.Expand(F.FunctionExpand(reduced)),
+        F.Together(F.Expand(reduced)), F.Expand(F.FunctionExpand(F.Expand(reduced)))}) {
       final IExpr other = engine.evaluate(form);
       if (other.leafCount() < shortest.leafCount()) {
         shortest = other;
@@ -803,7 +978,61 @@ final class SumStructured {
   }
 
   private static boolean isPeriodic(IExpr x) {
-    return x.isAST(S.Mod, 3) || x.isAST(S.Floor, 2) || x.isAST(S.Ceiling, 2);
+    return x.isAST(S.Mod, 3) || x.isAST(S.Floor, 2) || x.isAST(S.Ceiling, 2)
+        || x.isAST(S.KroneckerSymbol, 3) || x.isAST(S.JacobiSymbol, 3) || x.isAST(S.GCD, 3)
+        || x.isAST(S.DirichletCharacter, 4);
+  }
+
+  /**
+   * The period of a function of the residue class of an integer <code>u == a*k+b</code>:
+   * <code>KroneckerSymbol</code> and <code>JacobiSymbol</code> with an integer as the other
+   * argument, <code>GCD(u, m)</code> and <code>DirichletCharacter(m, j, u)</code>. The second
+   * argument of <code>JacobiSymbol</code> has to be odd.
+   *
+   * @return <code>0</code> for another function, <code>-1</code> if the period isn't known
+   */
+  private long residuePeriod(IExpr x) {
+    final boolean symbol = x.isAST(S.KroneckerSymbol, 3) || x.isAST(S.JacobiSymbol, 3);
+    if (!symbol && !x.isAST(S.GCD, 3) && !x.isAST(S.DirichletCharacter, 4)) {
+      return 0L;
+    }
+    final IAST function = (IAST) x;
+    final boolean character = x.isAST(S.DirichletCharacter, 4);
+    final int position = character ? 3 : function.arg1().isFree(k, true) ? 2 : 1;
+    final IExpr other = character ? function.arg1() : function.get(3 - position);
+    final IExpr[] linear = linear(function.get(position));
+    if (linear == null || !linear[0].isInteger() || !linear[1].isInteger()
+        || !linear[0].isNonNegativeResult() || !linear[1].isPositive() || !other.isInteger()
+        || character && !function.arg2().isInteger()) {
+      return -1L;
+    }
+    final long m = other.toLongDefault();
+    if (F.isNotPresent(m) || m == 0L || Math.abs(m) > maxPeriod || !symbol && m < 0L) {
+      return -1L;
+    }
+    if (!symbol) {
+      return m;
+    }
+    if (position == 1) {
+      // (u/m) for a positive m: the factors (u/2) have the period 8
+      return m < 0L || (m & 1L) == 0L && x.isAST(S.JacobiSymbol) ? -1L
+          : (m & 3L) == 2L ? 4L * m : m;
+    }
+    final IInteger a = (IInteger) linear[1];
+    final IInteger b = (IInteger) linear[0];
+    if (x.isAST(S.JacobiSymbol) && (b.isEven() || a.isOdd())) {
+      return -1L;
+    }
+    final long residue = Math.floorMod(m, 4L);
+    if (residue == 3L) {
+      // (m/2^e*v) == (m/2)^e*(m/v) with a period in the odd v only: the power of 2 in b+a*k has to
+      // be the same one for all k
+      if (b.isZero() || b.toBigNumerator().getLowestSetBit() >= a.toBigNumerator()
+          .getLowestSetBit()) {
+        return -1L;
+      }
+    }
+    return residue <= 1L ? Math.abs(m) : 4L * Math.abs(m);
   }
 
   private static boolean isClosed(IExpr sum) {

@@ -23,6 +23,8 @@ import org.matheclipse.external.apfloat.ApfloatSeriesAcceleration;
  * known at the integers: a function defined for integer arguments, or one which is constant
  * between the integers like <code>f(Round(n))</code>. The first terms classify the series:
  * <ul>
+ * <li><b>fast</b>: the terms decrease at least like a large power of <code>1/n</code>, whatever
+ * their law is. They are added until the rest is below the digits.
  * <li><b>smooth</b>: the terms follow one smooth law, the Levin u-transform of the partial sums is
  * the value.
  * <li><b>blocked</b>: the terms are smooth on the blocks <code>b^(j-1)+c &lt;= n &lt; b^j+c</code>
@@ -173,6 +175,52 @@ public final class IntegerSeriesSum {
     }
   }
 
+  /** The number of terms after which {@link #sumOfFastTerms} gives up. */
+  private static final int MAX_FAST_TERMS = 200;
+
+  /**
+   * The value of <code>Sum(function, {variable, lower, Infinity})</code> for terms like
+   * <code>2^(-2^k)</code>, whose ratios decrease faster than geometrically: the logarithms of the
+   * last three ratios are negative and grow by a factor. The rest is smaller than the next term of
+   * the geometric series with the last ratio.
+   *
+   * @return <code>null</code> if the terms don't decrease in this way
+   */
+  public static Apfloat sumOfFastTerms(IExpr function, ISymbol variable, long lower, long digits,
+      EvalEngine engine) {
+    final IntegerSeriesSum series = new IntegerSeriesSum(function, variable, digits, engine);
+    try {
+      Apfloat partial = Apfloat.ZERO;
+      double last = Double.NaN;
+      final double[] steps = {0.0, 0.0, 0.0};
+      for (int i = 0; i < MAX_FAST_TERMS; i++) {
+        engine.checkTimeLimit();
+        final Apfloat term = series.term(BigInteger.valueOf(lower + i));
+        partial = series.helper.add(partial, term);
+        final double log = term.signum() == 0 ? Double.NaN : ApfloatAccuracy.logAbs(term);
+        steps[0] = steps[1];
+        steps[1] = steps[2];
+        steps[2] = log - last;
+        last = log;
+        if (partial.signum() != 0 && steps[0] < 0.0 && steps[1] < FAST_GROWTH * steps[0]
+            && steps[2] < FAST_GROWTH * steps[1]
+            && log + steps[2] < ApfloatAccuracy.logAbs(partial) - (digits + 3L) * Math.log(10.0)) {
+          return partial;
+        }
+        if (steps[2] >= steps[1] && steps[1] >= steps[0] && i > steps.length) {
+          // 2^(2^k), or terms which tend to a number: the next ones may be too large to evaluate
+          return null;
+        }
+      }
+      return null;
+    } catch (Decline decline) {
+      return null;
+    }
+  }
+
+  /** The factor by which the logarithm of the ratio of two terms of a fast series grows. */
+  private static final double FAST_GROWTH = 1.2;
+
   /** The real value of the term with index <code>n</code>. */
   private Apfloat term(BigInteger n) {
     Apfloat value = cache.get(n);
@@ -206,16 +254,27 @@ public final class IntegerSeriesSum {
   private Apfloat sum(long lower) {
     double[] logs = new double[HEAD];
     int[] signs = new int[HEAD];
+    boolean hasZero = false;
+    int peak = 0;
+    Apfloat partial = Apfloat.ZERO;
     for (int i = 0; i < HEAD; i++) {
       if ((i & 63) == 0) {
         engine.checkTimeLimit();
       }
       Apfloat t = term(BigInteger.valueOf(lower + i));
       signs[i] = t.signum();
-      if (signs[i] == 0) {
-        throw DECLINE;
+      hasZero |= signs[i] == 0;
+      logs[i] = signs[i] == 0 ? Double.NEGATIVE_INFINITY : ApfloatAccuracy.logAbs(t);
+      if (logs[i] >= logs[peak]) {
+        peak = i;
       }
-      logs[i] = ApfloatAccuracy.logAbs(t);
+      partial = helper.add(partial, t);
+      if (isRestNegligible(logs, peak, i, partial)) {
+        return partial;
+      }
+    }
+    if (hasZero) {
+      throw DECLINE;
     }
     Classifier classifier = new Classifier(lower, logs, signs);
     if (classifier.smoothFrom(0, HEAD)) {
@@ -226,6 +285,43 @@ public final class IntegerSeriesSum {
       throw DECLINE;
     }
     return blocked(lower, blocks[0], blocks[1]);
+  }
+
+  /** The number of terms in each of the two runs which {@link #isRestNegligible} compares. */
+  private static final int RUN = 16;
+
+  /**
+   * Whether the terms behind the one with head index <code>last</code> are below the digits of the
+   * result, if they decrease at least like a power of the distance to the largest term. The power is
+   * the one between the largest terms of two runs, the last one and the one at half the distance:
+   * terms which decrease faster than each power have a smaller rest than this one.
+   *
+   * @param peak the head index of the largest term
+   */
+  private boolean isRestNegligible(double[] logs, int peak, int last, Apfloat partial) {
+    final int distance = last - peak;
+    if (distance < 2 * RUN || partial.signum() == 0) {
+      return false;
+    }
+    final int half = distance / 2;
+    double newer = Double.NEGATIVE_INFINITY;
+    double older = Double.NEGATIVE_INFINITY;
+    for (int i = 0; i < RUN; i++) {
+      newer = Math.max(newer, logs[last - i]);
+      older = Math.max(older, logs[peak + half - i]);
+    }
+    if (Double.isInfinite(newer) || Double.isInfinite(older)) {
+      return false;
+    }
+    // the distances of the first terms of the runs
+    final double start = distance - RUN + 1.0;
+    final double power = (older - newer) / Math.log(start / (half - RUN + 1.0));
+    if (!(power > 1.0)) {
+      return false;
+    }
+    // Sum((start/n)^power, {n, start, Infinity}) <= 1 + start/(power - 1)
+    final double rest = newer + Math.log(RUN + start / (power - 1.0));
+    return rest < ApfloatAccuracy.logAbs(partial) - (digits + 3L) * Math.log(10.0);
   }
 
   /**

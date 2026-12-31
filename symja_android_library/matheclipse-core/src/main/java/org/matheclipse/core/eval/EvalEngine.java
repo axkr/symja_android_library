@@ -4992,6 +4992,32 @@ public class EvalEngine implements Serializable {
     }
   }
 
+  /**
+   * The numeric value of an expression without inexact numbers with the given number of right
+   * digits, as {@link #evalN(IExpr, long)} gives it, for an evaluation which needs more digits than
+   * can be requested by <code>N</code>: the integer part of <code>10^400*Pi</code>. If the extra
+   * precision is used up, the result has the precision or accuracy which was reached.
+   *
+   * @param expr an exact expression
+   * @param precision the number of digits
+   */
+  public final IExpr evalExactN(final IExpr expr, long precision) {
+    final boolean quietLimit = fPrecisionLimitQuiet;
+    final boolean oldNumericMode = isNumericMode();
+    final long oldPrecision = getNumericPrecision();
+    final int oldSignificantFigures = fSignificantFigures;
+    fPrecisionLimitQuiet = true;
+    suspendSignificance();
+    try {
+      setNumericMode(false);
+      return org.matheclipse.core.reflection.system.N.evalN2(expr, precision, this);
+    } finally {
+      resumeSignificance();
+      fPrecisionLimitQuiet = quietLimit;
+      setNumericMode(oldNumericMode, oldPrecision, oldSignificantFigures);
+    }
+  }
+
   private transient MachineUnderflow fMachineUnderflow;
 
   /**
@@ -6975,7 +7001,7 @@ public class EvalEngine implements Serializable {
    * The digits beyond the requested precision which <code>N</code> may add when an evaluation loses
    * digits: the value of <code>$MaxExtraPrecision</code>, {@link Config#MAX_EXTRA_PRECISION} if it
    * has none. <code>Infinity</code> is bounded by {@link Config#MAX_PRECISION_APFLOAT}, so that a
-   * value which is zero ends the search.
+   * value which is zero ends the search, and a number by {@link Config#MAX_EXTRA_PRECISION_LIMIT}.
    */
   public static long maxExtraPrecision() {
     final IExpr value = maxExtraPrecisionValue();
@@ -6985,7 +7011,7 @@ public class EvalEngine implements Serializable {
       }
       if (value.isReal() && !value.isNegative()) {
         return Math.min((long) ((IReal) value).floorFraction().toLongDefault(Long.MAX_VALUE / 4),
-            Config.MAX_PRECISION_APFLOAT);
+            Math.max(Config.MAX_EXTRA_PRECISION_LIMIT, Config.MAX_PRECISION_APFLOAT));
       }
     }
     return Config.MAX_EXTRA_PRECISION;

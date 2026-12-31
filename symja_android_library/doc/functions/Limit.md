@@ -62,6 +62,13 @@ Indeterminate
 ```
 
 
+The real part of a function next to a pole:
+
+```
+>> Limit(Re(Gamma(I*w)), w->0)
+-EulerGamma
+```
+
 ### Related terms 
 [D](D.md), [DSolve](DSolve.md), [Integrate](Integrate.md), [ND](ND.md), [NIntegrate](NIntegrate.md) 
 

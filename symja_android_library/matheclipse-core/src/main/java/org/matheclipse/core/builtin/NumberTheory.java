@@ -4579,7 +4579,12 @@ public final class NumberTheory {
               return Errors.printMessage(S.FromContinuedFraction, "root", F.CEmptyList, engine);
             }
 
-            return continuedFractionReduce(list, engine);
+            final IExpr value = continuedFractionReduce(list, engine);
+            if (value.isComplexInfinity() && list.forAll(x -> x.isReal())) {
+              // Infinite expression `1` encountered.
+              Errors.printMessage(S.Divide, "infy", F.List(F.stringx("1/0")), engine);
+            }
+            return value;
           } catch (ArithmeticException aex) {
             // java.lang.ArithmeticException: Inverse root of zero
             // at org.apfloat.ApfloatMath.inverseRoot(ApfloatMath.java:280)
@@ -4685,6 +4690,12 @@ public final class NumberTheory {
         if (continuedFractionList.forAll(x -> x.isReal())) {
           IExpr result = continuedFractionList.get(size--);
           for (int i = size; i >= 1; i--) {
+            if (result.isZero() || !result.isNumber()) {
+              // 1/0 is ComplexInfinity, and its reciprocal 0 again
+              result = engine.evalQuiet(
+                  F.Plus(continuedFractionList.get(i), F.Power(result, F.CN1)));
+              continue;
+            }
             result = continuedFractionList.get(i).plus(result.power(-1));
           }
           return result;

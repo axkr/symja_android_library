@@ -1,7 +1,6 @@
 package org.matheclipse.core.rubi;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import com.google.common.util.concurrent.SimpleTimeLimiter;
 import java.io.StringWriter;
 import java.util.Set;
 import java.util.TreeSet;
@@ -217,8 +216,7 @@ public abstract class AbstractRubiTestCase {
     TimeConstrainedExecutor executor = TimeConstrainedExecutor.create();
     try {
       long seconds = fSeconds > 0 ? fSeconds : 60;
-      return Boolean.TRUE.equals(SimpleTimeLimiter.create(executor.service())
-          .callWithTimeout(check, seconds, TimeUnit.SECONDS));
+      return Boolean.TRUE.equals(executor.call(check, seconds, TimeUnit.SECONDS, true));
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return false;

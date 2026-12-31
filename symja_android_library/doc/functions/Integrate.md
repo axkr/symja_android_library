@@ -47,6 +47,12 @@ Pi^3/12
 
 >> Integrate(x^n, {x,0,2}, GenerateConditions->False)
 2^(1+n)/(1+n)
+
+>> Integrate(FractionalPart(1/x), {x,0,1})
+1-EulerGamma
+
+>> Integrate(x*(x-3)/(E^x-1), {x,0,Infinity})
+-Pi^2/2+2*Zeta(3)
 ```
 
 The reciprocals of the integrals of `x^n*(1 - x)^n` from `0` to `1` for `n = 0, 1, 2, ...`: [OEIS - A002457](https://oeis.org/A002457)

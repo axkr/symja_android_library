@@ -21,6 +21,7 @@ import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -5976,8 +5977,130 @@ public class Maximize extends AbstractFunctionEvaluator {
    * @param engine the evaluation engine
    * @return {@link F#NIL} if the extremum is not decided
    */
-  static IExpr extremum(ISymbol head, IExpr function, IExpr x, boolean isMax,
+  static @AllowNIL IExpr extremum(ISymbol head, IExpr function, IExpr x, boolean isMax,
       EvalEngine engine) {
+    if (isTrigonometricPolynomial(function, x)) {
+      // the first attempt may fail for a stationary point which isn't found
+      final IExpr result =
+          engine.withQuietMode(() -> stationaryExtremum(head, function, x, isMax, engine));
+      return result.isPresent() || frequency(function, x) > MAX_FREQUENCY ? result
+          : TimeLimits.callOrNil(engine,
+              () -> halfAngleExtremum(head, function, x, isMax, engine),
+              MachineProfile.millis(HALF_ANGLE_MILLIS));
+    }
+    return stationaryExtremum(head, function, x, isMax, engine);
+  }
+
+  /** The largest frequency for {@link #halfAngleExtremum}, whose polynomials have twice the degree. */
+  private static final long MAX_FREQUENCY = 12L;
+
+  /** The time for {@link #halfAngleExtremum}. */
+  private static final long HALF_ANGLE_MILLIS = 10_000L;
+
+  /**
+   * An upper bound for the largest <code>n</code> in the sum of <code>Sin(n*x)</code> and
+   * <code>Cos(n*x)</code> to which a {@link #isTrigonometricPolynomial} expands.
+   */
+  private static long frequency(IExpr function, IExpr x) {
+    if (function.isFree(x)) {
+      return 0L;
+    }
+    if (function.isSin() || function.isCos()) {
+      final IExpr argument = function.first();
+      return argument.equals(x) ? 1L : bounded(Math.abs(argument.first().evalf()));
+    }
+    if (function.isPower()) {
+      return bounded(function.exponent().evalf() * frequency(function.base(), x));
+    }
+    long result = 0L;
+    for (IExpr f : (IAST) function) {
+      final long n = frequency(f, x);
+      result = function.isTimes() ? bounded((double) result + n) : Math.max(result, n);
+    }
+    return result;
+  }
+
+  private static long bounded(double n) {
+    return n <= MAX_FREQUENCY ? (long) n : MAX_FREQUENCY + 1L;
+  }
+
+  /**
+   * Whether <code>function</code> is a polynomial with rational coefficients in <code>Sin(n*x)</code>
+   * and <code>Cos(n*x)</code> with integers <code>n</code>.
+   */
+  private static boolean isTrigonometricPolynomial(IExpr function, IExpr x) {
+    if (function.isFree(x)) {
+      return function.isRational();
+    }
+    if (function.isSin() || function.isCos()) {
+      final IExpr argument = function.first();
+      return argument.equals(x) || argument.isTimes() && argument.argSize() == 2
+          && argument.first().isInteger() && argument.second().equals(x);
+    }
+    if (function.isPower()) {
+      return function.exponent().isInteger() && function.exponent().isPositive()
+          && isTrigonometricPolynomial(function.base(), x);
+    }
+    return (function.isPlus() || function.isTimes())
+        && ((IAST) function).forAll(f -> isTrigonometricPolynomial(f, x));
+  }
+
+  /**
+   * The extremum of a polynomial in <code>Sin(n*x)</code> and <code>Cos(n*x)</code> over one period
+   * <code>-Pi &lt; x &lt;= Pi</code>: a rational function of <code>t == Tan(x/2)</code>, whose limit
+   * for <code>t -> Infinity</code> is the value at <code>Pi</code>.
+   */
+  private static @AllowNIL IExpr halfAngleExtremum(ISymbol head, IExpr function, IExpr x,
+      boolean isMax, EvalEngine engine) {
+    // x itself is the variable t: the roots of a polynomial in a dummy variable are numbers
+    final IExpr denominator = F.Plus(F.C1, F.Sqr(x));
+    final IExpr expanded = engine.evalQuiet(F.TrigExpand(function));
+    final IExpr rational = engine.evalQuiet(F.Together(F.subst(expanded, e -> {
+      if (e.isSin() && e.first().equals(x)) {
+        return F.Divide(F.Times(F.C2, x), denominator);
+      }
+      if (e.isCos() && e.first().equals(x)) {
+        return F.Divide(F.Subtract(F.C1, F.Sqr(x)), denominator);
+      }
+      return F.NIL;
+    })));
+    if (rational.has(e -> (e.isSin() || e.isCos()) && !e.isFree(x), false)) {
+      return F.NIL;
+    }
+    final IExpr atPi = engine.evalQuiet(F.subst(function, x, S.Pi));
+    final IExpr optimum =
+        engine.evalQuiet(F.binaryAST2(isMax ? S.Maximize : S.Minimize, rational, x));
+    if (!optimum.isList2() || !optimum.second().isList1()
+        || !optimum.second().first().isRuleAST()) {
+      return F.NIL;
+    }
+    final IExpr point = optimum.second().first().second();
+    if (!optimum.isFree(e -> e.isInexactNumber(), false)) {
+      return F.NIL;
+    }
+    if (!point.isNumericFunction(true) || isBetter(atPi, optimum.first(), isMax, engine)) {
+      return holdsOnSamples(function, x, atPi, isMax, engine)
+          ? F.list(atPi, F.list(F.Rule(x, S.Pi)))
+          : F.NIL;
+    }
+    final IExpr reduced = TimeLimits.evaluateOrNil(F.RootReduce(optimum.first()),
+        MachineProfile.millis(MAX_REDUCED_VALUE_MILLIS));
+    final IExpr value =
+        reduced.isPresent() && reduced.isFree(S.RootReduce) ? reduced : optimum.first();
+    return holdsOnSamples(function, x, value, isMax, engine)
+        ? F.list(value, F.list(F.Rule(x, engine.evaluate(F.Times(F.C2, F.ArcTan(point))))))
+        : F.NIL;
+  }
+
+  /** The time for one <code>Root</code> object as the value of {@link #halfAngleExtremum}. */
+  private static final long MAX_REDUCED_VALUE_MILLIS = 2000L;
+
+  /**
+   * The global extremum of a univariate function from its shape, its limits and its stationary
+   * points, see {@link #extremum}.
+   */
+  private static @AllowNIL IExpr stationaryExtremum(ISymbol head, IExpr function, IExpr x,
+      boolean isMax, EvalEngine engine) {
     try {
       if (function.isFree(x) && (function.isRealResult() || !function.isNumericFunction(true))) {
         // a constant: attained everywhere
@@ -6067,6 +6190,13 @@ public class Maximize extends AbstractFunctionEvaluator {
             // the second derivative test, which may use the assumptions
             if (isMax ? value.isNegativeResult() : value.isPositiveResult()) {
               IExpr functionValue = engine.evaluate(F.xreplace(function, x, candidate));
+              if (functionValue.has(y -> y.isTrigFunction(), false)) {
+                // Sin(1+5*(-1/5+Pi/10)) is Sin(Pi/2)
+                final IExpr expanded = engine.evaluate(F.ExpandAll(functionValue));
+                if (expanded.leafCount() < functionValue.leafCount()) {
+                  functionValue = expanded;
+                }
+              }
               if (isMax ? functionValue.greater(bestValue).isTrue()
                   : S.Less.ofQ(functionValue, bestValue)) {
                 bestValue = functionValue;

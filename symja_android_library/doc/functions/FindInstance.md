@@ -31,6 +31,13 @@ FindInstance(equations, vars, domain, n)
 {}
 ```
 
+Solutions of a Pell equation with inequalities:
+
+```
+>> FindInstance(x^2-61*y^2==1 && y>0, {x,y}, Integers)
+{{x->1766319049,y->226153980}}
+```
+
 ### Option
 
 ```

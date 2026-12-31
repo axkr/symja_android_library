@@ -84,6 +84,13 @@ public class SolveValues extends AbstractFunctionOptionEvaluator {
         return Solve.solutionValues(factors, variables);
       }
     }
+    if (Solve.isEveryRootWanted(solveOptions) && Solve.analyticProblem(call, engine) != null) {
+      // a transcendental equation in a bounded interval or region
+      final IExpr zeros = engine.evalQuiet(originalAST.setAtCopy(0, S.Solve));
+      if (zeros.isListOfLists() || zeros.isEmptyList()) {
+        return Solve.solutionValues(zeros, variables);
+      }
+    }
     final Supplier<IExpr> evaluation = () -> Solve.withRootMultiplicities(call,
         new SolveData(solveOptions).of(call, isNumericArgument, engine), solveOptions, engine);
     final IExpr variable = variables.isList1() ? variables.first() : variables;

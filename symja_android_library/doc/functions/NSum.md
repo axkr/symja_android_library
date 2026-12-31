@@ -30,6 +30,23 @@ See
 ComplexInfinity
 ```
 
+The terms may be known only at the integers. If they decrease at least like a large power of `1/n`, they are added until the rest is negligible:
+
+```
+>> NSum(1/Prime(n)!, {n, 1, Infinity})
+0.675198
+
+>> NSum(1/2^(2^k), {k, 0, Infinity})
+0.816422
+```
+
+The terms with a periodic factor like `KroneckerSymbol(k, m)`, `DirichletCharacter(m, j, k)` or `GCD(k, m)` are summed over the periods:
+
+```
+>> NSum(GCD(k, 6)/k^3, {k, 1, Infinity})
+1.45249
+```
+
 An alternating or oscillating series whose terms grow at most like a power of `k` has the value of its Abel summation:
 
 ```

@@ -59,10 +59,10 @@ public final class TimeLimits {
   private static final long WATCHDOG_GRACE_MILLIS = 20L;
 
   /** The watchdog looks again after this time if the thread initializes a class. */
-  private static final long CLASS_INITIALIZATION_RETRY_MILLIS = 2L;
+  static final long CLASS_INITIALIZATION_RETRY_MILLIS = 2L;
 
   /** How long after a deadline the initialization of a class may put the interrupt off. */
-  private static final long MAX_CLASS_INITIALIZATION_MILLIS = 2_000L;
+  static final long MAX_CLASS_INITIALIZATION_MILLIS = 2_000L;
 
   private TimeLimits() {}
 

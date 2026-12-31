@@ -187,11 +187,81 @@ public final class AnalyticZeros {
    *         bounded region
    */
   public static AnalyticZeros of(IExpr system, IExpr x, boolean real, EvalEngine engine) {
-    if (!x.isVariable() || x.isBuiltInSymbol() || !(system.isAnd() || system.isNonEmptyList())) {
+    if (!x.isVariable() || x.isBuiltInSymbol()) {
+      return null;
+    }
+    if (system.isList1()) {
+      return of(system.first(), x, real, engine);
+    }
+    if (real && system.isAST(S.Equal, 3)) {
+      final IExpr bound = boundOfRealZeros(system, x, engine);
+      return bound.isNIL() ? null
+          : of(F.And(system, F.Less(F.Negate(bound), x), F.Less(x, bound)), x, real, engine);
+    }
+    if (!(system.isAnd() || system.isNonEmptyList())) {
       return null;
     }
     final AnalyticZeros problem = new AnalyticZeros(x, real, engine);
     return problem.read(system) && problem.isTranscendental() ? problem : null;
+  }
+
+  /** The largest interval in which the real zeros of an equation without conditions are looked for. */
+  private static final double MAX_REAL_BOUND = 1000.0;
+
+  /**
+   * An integer which is larger than the absolute value of every real solution of
+   * <code>p(x)+c1*Sin(u1)+c2*Cos(u2)+... == 0</code> with a polynomial <code>p</code> of a positive
+   * degree and numbers <code>ci</code>: the bounded summands are at most
+   * <code>Abs(c1)+Abs(c2)+...</code>, so every real solution lies in the interval of the bound of
+   * Cauchy for the roots of <code>p(x)+c</code>.
+   *
+   * @return {@link F#NIL} for another equation
+   */
+  private static @AllowNIL IExpr boundOfRealZeros(IExpr equation, IExpr x, EvalEngine engine) {
+    final IExpr expanded =
+        engine.evalQuiet(F.Expand(F.Subtract(equation.first(), equation.second())));
+    if (!expanded.isPlus() || expanded.isPolynomial(F.list(x))) {
+      return F.NIL;
+    }
+    final IASTAppendable polynomial = F.PlusAlloc(expanded.argSize());
+    double bounded = 0.0;
+    for (IExpr summand : (IAST) expanded) {
+      if (summand.isPolynomial(F.list(x))) {
+        polynomial.append(summand);
+        continue;
+      }
+      final boolean hasFactor =
+          summand.isTimes() && summand.argSize() == 2 && summand.first().isFree(x);
+      final IExpr factor = hasFactor ? summand.first() : F.C1;
+      final IExpr function = hasFactor ? summand.second() : summand;
+      if (!(function.isSin() || function.isCos()) || !factor.isNumericFunction(true)
+          || !isRealPolynomial(function.first(), x, engine)) {
+        return F.NIL;
+      }
+      bounded += Math.abs(factor.evalfNaN());
+    }
+    final IExpr p = polynomial.oneIdentity0();
+    if (p.isFree(x) || !isRealPolynomial(p, x, engine)) {
+      return F.NIL;
+    }
+    final IAST coefficients = (IAST) engine.evalQuiet(F.CoefficientList(p, x));
+    double largest = Math.abs(coefficients.arg1().evalfNaN()) + bounded;
+    for (int i = 2; i < coefficients.argSize(); i++) {
+      largest = Math.max(largest, Math.abs(coefficients.get(i).evalfNaN()));
+    }
+    final double ratio = largest / Math.abs(coefficients.last().evalfNaN());
+    final double bound = coefficients.argSize() == 2 ? ratio : 1.0 + ratio;
+    return bound < MAX_REAL_BOUND ? F.ZZ((long) Math.ceil(bound) + 1L) : F.NIL;
+  }
+
+  /** Whether the expression is a polynomial of the variable with real numbers as coefficients. */
+  private static boolean isRealPolynomial(IExpr polynomial, IExpr x, EvalEngine engine) {
+    if (!polynomial.isPolynomial(F.list(x))) {
+      return false;
+    }
+    final IExpr coefficients = engine.evalQuiet(F.CoefficientList(polynomial, x));
+    return coefficients.isList()
+        && ((IAST) coefficients).forAll(c -> c.isNumericFunction(true) && c.isRealResult());
   }
 
   /** The equation without the conditions on the region. */

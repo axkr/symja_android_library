@@ -59,6 +59,13 @@ Equations with an exponential function over the `Reals` are solved with all thei
 {{x->0},{x->4+ProductLog(-4/E^4)}}
 ```
 
+If only `Sin` and `Cos` of a real polynomial are added to a polynomial, the real solutions lie in a bounded interval and all of them are found as `Root` objects.
+
+```
+>> Solve(Cos(x)==x, x, Reals)
+{{x->Root({-#1+Cos(#1)&,0.739085})}}
+```
+
 The families of several variables are independent of each other and get constants of their own. A constant of the equations is not used again.
 
 ```

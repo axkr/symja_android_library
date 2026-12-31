@@ -251,6 +251,26 @@ A summand which is a rational function is split into partial fractions:
 (EulerGamma+PolyGamma(0,1+x))/x
 ```
 
+Periodic factors such as `KroneckerSymbol`, `JacobiSymbol`, `DirichletCharacter` and `GCD`:
+
+```
+>> Sum(KroneckerSymbol(5, k)/k^2, {k, 1, Infinity})
+4/25*Pi^2/Sqrt(5)
+
+>> Sum(GCD(k, 4)/k^2, {k, 1, Infinity})
+11/48*Pi^2
+```
+
+Sums with hyperbolic functions and the logarithm of an infinite product:
+
+```
+>> Sum(1/(k^3*(E^(2*Pi*k)-1)), {k, 1, Infinity})
+7/360*Pi^3-Zeta(3)/2
+
+>> Sum(1/(k*(2^k-1)), {k, 1, Infinity})
+-Log(QPochhammer(1/2,1/2))
+```
+
 An iterator with a step:
 
 ```

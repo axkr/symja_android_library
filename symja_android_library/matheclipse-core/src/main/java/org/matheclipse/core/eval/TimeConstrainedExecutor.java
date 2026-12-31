@@ -1,11 +1,18 @@
 package org.matheclipse.core.eval;
 
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import org.matheclipse.core.basic.Config;
+import com.google.common.util.concurrent.ExecutionError;
+import com.google.common.util.concurrent.UncheckedExecutionException;
+import com.google.common.util.concurrent.Uninterruptibles;
 
 /**
  * The single use worker behind one time limited evaluation, together with the disposal it needs.
@@ -71,9 +78,51 @@ public final class TimeConstrainedExecutor {
     return new TimeConstrainedExecutor();
   }
 
-  /** The executor to hand to {@code SimpleTimeLimiter.create(..)}. */
-  public ExecutorService service() {
-    return executor;
+  /**
+   * Run <code>work</code> in the worker and wait for its value. A worker whose time is up is
+   * interrupted, but not while it initializes a class: a class whose static initializer fails can't
+   * be used any more until the JVM ends.
+   *
+   * @param interruptible whether an interrupt of the calling thread ends the waiting
+   * @throws TimeoutException if there is no value after the <code>timeout</code>
+   * @throws ExecutionException if <code>work</code> failed with a checked exception; the ones for a
+   *         {@link RuntimeException} and an {@link Error} are unchecked
+   */
+  public <T> T call(Callable<T> work, long timeout, TimeUnit unit, boolean interruptible)
+      throws TimeoutException, ExecutionException, InterruptedException {
+    final Future<T> future = executor.submit(work);
+    try {
+      return interruptible //
+          ? future.get(timeout, unit)
+          : Uninterruptibles.getUninterruptibly(future, timeout, unit);
+    } catch (TimeoutException | InterruptedException e) {
+      awaitClassInitialization();
+      future.cancel(true);
+      throw e;
+    } catch (ExecutionException e) {
+      final Throwable cause = e.getCause();
+      if (cause instanceof Error) {
+        throw new ExecutionError((Error) cause);
+      }
+      if (cause instanceof RuntimeException) {
+        throw new UncheckedExecutionException(cause);
+      }
+      throw e;
+    }
+  }
+
+  /** Wait until the worker has left the static initializers, for a limited time. */
+  private void awaitClassInitialization() {
+    final Thread thread = worker;
+    if (thread == null) {
+      return;
+    }
+    final long end = System.nanoTime()
+        + TimeUnit.MILLISECONDS.toNanos(TimeLimits.MAX_CLASS_INITIALIZATION_MILLIS);
+    while (TimeLimits.isInitializingClass(thread.getStackTrace()) && System.nanoTime() < end) {
+      Uninterruptibles.sleepUninterruptibly(TimeLimits.CLASS_INITIALIZATION_RETRY_MILLIS,
+          TimeUnit.MILLISECONDS);
+    }
   }
 
   /**

@@ -303,6 +303,19 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     if (argument.equals(x) && x0.isZero() && hypergeometric.isAST(S.HypergeometricPFQ)) {
       return hypergeometricPFQSeries(hypergeometric, x, n, engine);
     }
+    if (argument.equals(x) && x0.isZero() && n >= 0
+        && hypergeometric.exists(parameter -> parameter.isNumber(), 1)
+        && hypergeometric.copyUntil(position).forAll(parameter -> parameter.isNumber())) {
+      // with numbers as parameters the function may have a value in elliptic integrals, Log and
+      // others, whose derivatives are singular expressions at 0
+      final int numerators = Math.max(position - 2, 0);
+      final IASTAppendable upper = F.ListAlloc(numerators);
+      for (int i = 1; i <= numerators; i++) {
+        upper.append(hypergeometric.get(i));
+      }
+      return hypergeometricPFQSeries(
+          F.HypergeometricPFQ(upper, F.list(hypergeometric.get(position - 1)), x), x, n, engine);
+    }
     if (argument.equals(x) || argument.isFree(x)
         || !hypergeometric.setAtCopy(position, F.C0).isFree(x)
         || !engine.evalQuiet(F.subst(argument, x, x0)).isZero()) {

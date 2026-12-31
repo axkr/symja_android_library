@@ -9693,7 +9693,7 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.arg1().isASTOrAssociation()) {
+      if (ast.isAST2() && ast.arg1().isASTOrAssociation()) {
         return splitByFunction(ast.arg2().makeList(), 1, (IAST) ast.arg1(), engine);
       }
       return F.NIL;
@@ -9701,7 +9701,7 @@ public final class ListFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_1_2;
     }
 
     private @AllowNIL IExpr splitByFunction(IAST functorList, int pos, IAST list, EvalEngine engine) {

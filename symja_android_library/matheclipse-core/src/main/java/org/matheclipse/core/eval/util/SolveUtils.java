@@ -446,7 +446,8 @@ public class SolveUtils {
     int i = 1;
     while (i < list.size()) {
       IExpr arg = list.get(i);
-      if (arg.isTrue()) {
+      if (arg.isTrue() || (arg.isEqual() && arg.first().isZero() && arg.second().isZero())) {
+        // holds for every value of the variables
       } else if (arg.isFalse()) {
         // no solution possible
         result[2] = F.ListAlloc();

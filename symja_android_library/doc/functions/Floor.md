@@ -60,6 +60,13 @@ For negative `a`, the smallest multiple of `a` greater than or equal to `expr` i
 -10    
 ```
 
+The value of an exact expression is computed with as many digits as its integer part needs. `$MaxExtraPrecision` limits the additional digits if terms cancel.
+
+```
+>> Mod(Floor(10^400*Pi), 10^20)
+13841469519415116094
+```
+
 ### Related terms 
 [IntegerPart](IntegerPart.md), [Ceiling](Ceiling.md), [FractionalPart](FractionalPart.md), [Round](Round.md)
 

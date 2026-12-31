@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeConstrainedExecutor;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.TimeoutException;
 import org.matheclipse.core.interfaces.IExpr;
@@ -266,5 +267,32 @@ public class TimeLimitsTest extends ExprEvaluatorTestCase {
     assertEquals("done", TimeLimits.call(() -> "done", 5000, () -> "timeout"));
     // outside of every limit, the check never throws
     TimeLimits.check();
+  }
+
+  /** Its initializer takes longer than the time limit of the test and fails if it is interrupted. */
+  private static final class InterruptedInitializer {
+    static final int VALUE = initialize();
+
+    private static int initialize() {
+      try {
+        Thread.sleep(300);
+      } catch (InterruptedException e) {
+        throw new IllegalStateException(e);
+      }
+      return 42;
+    }
+  }
+
+  @Test
+  public void testNoInterruptDuringClassInitialization() throws Exception {
+    final TimeConstrainedExecutor executor = TimeConstrainedExecutor.create();
+    try {
+      assertThrows(java.util.concurrent.TimeoutException.class,
+          () -> executor.call(() -> InterruptedInitializer.VALUE, 50, TimeUnit.MILLISECONDS, true));
+    } finally {
+      executor.dispose();
+    }
+    // after an interrupted initializer this is a NoClassDefFoundError
+    assertEquals(42, InterruptedInitializer.VALUE);
   }
 }

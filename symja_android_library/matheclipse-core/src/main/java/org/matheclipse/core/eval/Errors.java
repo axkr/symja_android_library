@@ -999,7 +999,7 @@ public class Errors {
       "nvld", "The expression `1` is not a valid interval.", //
       "nvm", "The first Norm argument should be a scalar, vector or matrix.", //
       "nwargs",
-      "Argument `2` in `1` is not of the form i, {i,j}, {i,Infinity}, or All, where i and j are non-negative machine-sized integers.", //
+      "Argument `2` in `1` is not of the form n, {m, n}, {n, Infinity} or All, where m and n are non-negative machine-sized integers.", //
       "obs", "`1` is obsolete. Switching to `2`.", //
       "oidiv",
       "The odd integrand `1` is being considered as zero over the specified region but may actually be divergent.", //

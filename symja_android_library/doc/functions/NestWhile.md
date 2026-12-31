@@ -15,6 +15,11 @@ NestWhile(f, expr, test, All)
 ```
 > supplies all results gained so far to `test`.
 
+```
+NestWhile(f, expr, test, {mmin, mmax})
+```
+> begins with `test` when there are `mmin` results, and supplies the last `mmax` results or all of them if there are fewer. `mmax` can be `Infinity`.
+
 ### Examples
 
 Divide by 2 until the result is no longer an integer:

@@ -23,7 +23,13 @@ See
  
 >> FromContinuedFraction(Range(5))
 225/157
-        
+```
+
+A term may be zero:
+
+```
+>> FromContinuedFraction({0, 0, 2})
+2
 ```
  
 ### Related terms 

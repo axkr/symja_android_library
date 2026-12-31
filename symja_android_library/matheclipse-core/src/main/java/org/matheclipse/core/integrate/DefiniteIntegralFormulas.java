@@ -163,6 +163,14 @@ public final class DefiniteIntegralFormulas {
     if (value.isPresent()) {
       return value;
     }
+    value = formulas.polynomialOverExponential();
+    if (value.isPresent()) {
+      return value;
+    }
+    value = formulas.integerPartOfReciprocal();
+    if (value.isPresent()) {
+      return value;
+    }
     value = formulas.tangentOfDifference();
     if (value.isPresent()) {
       return value;
@@ -1768,6 +1776,88 @@ public final class DefiniteIntegralFormulas {
       }
     }
     return result;
+  }
+
+  /** The largest number of summands of {@link #polynomialOverExponential()}. */
+  private static final int MAX_POLYNOMIAL_TERMS = 30;
+
+  /**
+   * The integrand of {@link #powerOverExponential()} with a polynomial instead of the power, as the
+   * sum over its powers.
+   */
+  private @AllowNIL IExpr polynomialOverExponential() {
+    if (!lower.isZero() || !upper.isInfinity()) {
+      return F.NIL;
+    }
+    final IASTAppendable polynomial = F.TimesAlloc(4);
+    final IASTAppendable rest = F.TimesAlloc(4);
+    for (IExpr factor : factors(f)) {
+      (factor.isPolynomial(F.list(x)) ? polynomial : rest).append(factor);
+    }
+    if (rest.isEmpty() || rest.isFree(e -> e.isExp(), true)) {
+      return F.NIL;
+    }
+    final IExpr expanded = eval(F.Expand(polynomial));
+    if (!expanded.isPlus() || expanded.argSize() > MAX_POLYNOMIAL_TERMS) {
+      return F.NIL;
+    }
+    final IASTAppendable sum = F.PlusAlloc(expanded.argSize());
+    for (IExpr term : (IAST) expanded) {
+      final IExpr value = new DefiniteIntegralFormulas(eval(F.Times(term, rest)), x, lower, upper,
+          engine).powerOverExponential();
+      if (value.isNIL()) {
+        return F.NIL;
+      }
+      sum.append(value);
+    }
+    return eval(sum);
+  }
+
+  /**
+   * <code>Integrate(x^p*Log(x)^k*Floor(1/x), {x,0,1})</code> and the same with
+   * <code>FractionalPart(1/x)</code>: with <code>Floor(1/x) == Sum(UnitStep(1/n-x))</code> the first
+   * one is a derivative of <code>Zeta(p+1)/(p+1)</code>, and the second one is that of
+   * <code>1/p-Zeta(p+1)/(p+1)</code>, with <code>1-EulerGamma</code> for <code>p == 0</code>.
+   */
+  private @AllowNIL IExpr integerPartOfReciprocal() {
+    if (!lower.isZero() || !upper.isOne()) {
+      return F.NIL;
+    }
+    final PowerForm form = new PowerForm();
+    IExpr step = F.NIL;
+    for (IExpr factor : factors(f)) {
+      if (step.isNIL() && (factor.isAST(S.Floor, 2) || factor.isAST(S.IntegerPart, 2)
+          || factor.isAST(S.FractionalPart, 2)) && eval(F.Times(factor.first(), x)).isOne()) {
+        step = factor;
+      } else if (!form.multiply(factor, F.C1)) {
+        return F.NIL;
+      }
+    }
+    if (step.isNIL() || !form.binomials.isEmpty()) {
+      return F.NIL;
+    }
+    final boolean fractional = step.isAST(S.FractionalPart, 2);
+    final IExpr value;
+    if (form.p.isZero()) {
+      if (!fractional || form.k > 0) {
+        return F.NIL;
+      }
+      value = F.Subtract(F.C1, S.EulerGamma);
+    } else {
+      if (fractional ? !form.p.isGT(F.CN1) : !form.p.isPositive()) {
+        return F.NIL;
+      }
+      final ISymbol t = F.Dummy("t");
+      final IExpr floor =
+          F.Times(F.Zeta(F.Plus(t, F.C1)), F.Power(F.Plus(t, F.C1), F.CN1));
+      final IExpr mellin = fractional ? F.Subtract(F.Power(t, F.CN1), floor) : floor;
+      value = valueOfDerivative(form.k == 0 ? mellin : F.D(mellin, F.List(t, F.ZZ(form.k))), t,
+          form.p, F.C1);
+      if (value.isNIL()) {
+        return F.NIL;
+      }
+    }
+    return eval(F.Times(form.c, value));
   }
 
   /**

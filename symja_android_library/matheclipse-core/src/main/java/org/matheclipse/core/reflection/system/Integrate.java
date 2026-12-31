@@ -5633,6 +5633,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (!upperLimit.isSpecialsFree() || upperLimit.isInterval() || upperLimit.isIntervalData()) {
       return divergence(originalAST, upperLimit, x, engine);
     }
+    lowerLimit = withEvaluatedRootSums(lowerLimit, engine);
+    upperLimit = withEvaluatedRootSums(upperLimit, engine);
     // Gamma(k,0) is Gamma(k) for Re(k)>0; otherwise the integral doesn't converge
     lowerLimit = withoutValuesAtZero(lowerLimit, poleConditions, engine);
     if (lowerLimit.isNIL()) {
@@ -5697,6 +5699,20 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return withPoleConditions(
         onRealPartOfExponents(realForm(difference, integrand, engine), integrand, x, engine),
         poleConditions, engine);
+  }
+
+  /**
+   * The limit with the summands of its <code>RootSum</code> parts evaluated, which the pure function
+   * holds: <code>Log(0-#1)</code> is <code>Log(-#1)</code>.
+   */
+  private static IExpr withEvaluatedRootSums(IExpr limit, EvalEngine engine) {
+    if (limit.isFree(S.RootSum)) {
+      return limit;
+    }
+    final IExpr evaluated = limit.replaceAll(e -> e.isAST(S.RootSum, 3) && e.second().isAST(S.Function, 2)
+        ? ((IAST) e).setAtCopy(2, F.Function(engine.evalQuiet(e.second().first())))
+        : F.NIL);
+    return evaluated.isPresent() ? engine.evaluate(evaluated) : limit;
   }
 
   /** The largest order of a zero in {@link #convergenceAtZeroOf}. */

@@ -19,7 +19,13 @@ NestWhileList(f, expr, test, All)
 > supplies all results gained so far to `test`. It returns a list of all intermediate results.
 
 ```
-NestWhileList[f, expr, test, m, max, n]
+NestWhileList(f, expr, test, {mmin, mmax})
+```
+
+> begins with `test` when there are `mmin` results, and supplies the last `mmax` results or all of them if there are fewer. `mmax` can be `Infinity`.
+
+```
+NestWhileList(f, expr, test, m, max, n)
 ```
 
 > applies `f` to `expr` until `test` does not return `True`. It returns a list of all intermediate results. `test` is a function that takes as its arguments the last `m` results. `max` denotes the maximum number of applications of `f` and `n` denotes that `f` should be applied another `n` times after `test` has terminated the recursion. If `n` is a negative integer, the last `-n` elements will be dropped.
@@ -34,6 +40,13 @@ Divide by 2 until the result is no longer an integer:
 
 >> NestWhileList(#+1 &, 1, True &, 1, 4, 5)
 {1,2,3,4,5,6,7,8,9,10}
+```
+
+Begin with the test when there are three results:
+
+```
+>> NestWhileList(f, x, False &, {3, Infinity})
+{x,f(x),f(f(x))}
 ```
 
 

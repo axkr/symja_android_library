@@ -1,10 +1,12 @@
 package org.matheclipse.core.builtin;
 
 import java.math.BigInteger;
+import org.apfloat.Apfloat;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -13,7 +15,11 @@ import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.parser.client.ParserConfig;
 
 /**
  * Number theory functions on integers and rationals: <code>AlternatingFactorial</code>,
@@ -414,6 +420,271 @@ public final class NumberSequenceFunctions {
       return !g.isZero();
     }
 
+    /**
+     * <code>f/(g(m)+f/(g(m+1)+...))</code> with <code>g(k) == a*k+b</code>: by the recurrence
+     * <code>I(n-1,z)-I(n+1,z) == 2*n/z*I(n,z)</code> of the Bessel functions it is
+     * <code>Sqrt(f)*BesselI(n+1,z)/BesselI(n,z)</code> for <code>z == 2*Sqrt(f)/a</code> and
+     * <code>n == m-1+b/a</code>, with <code>BesselJ</code> for a negative <code>f</code>.
+     */
+    private static @AllowNIL IExpr besselQuotient(IExpr numerator, IExpr denominator, ISymbol k,
+        IExpr from, EvalEngine engine) {
+      final IExpr f = engine.evaluate(numerator);
+      final IExpr[] linear = engine.evaluate(F.Expand(denominator)).linear(k);
+      if (linear == null || linear[1].isZero() || !linear[0].isFree(k) || !linear[1].isFree(k)
+          || f.isZero() || !from.isFree(k)
+          || !F.List(f, linear[0], linear[1], from).isFree(
+              x -> x.isInexactNumber() || x.isIndeterminate() || x.isDirectedInfinity(), false)) {
+        return F.NIL;
+      }
+      IExpr a = linear[1];
+      IExpr b = linear[0];
+      IExpr sign = F.C1;
+      if (a.isNegativeResult()) {
+        a = F.Negate(a);
+        b = F.Negate(b);
+        sign = F.CN1;
+      }
+      final boolean negative = f.isNegativeResult();
+      final IExpr root = engine.evaluate(F.Sqrt(negative ? F.Negate(f) : f));
+      final IExpr n = engine.evaluate(F.Plus(from, F.CN1, F.Together(F.Divide(b, a))));
+      final IExpr z = engine.evaluate(F.Divide(F.Times(F.C2, root), a));
+      final IExpr next = engine.evaluate(F.Plus(n, F.C1));
+      final IExpr value = negative
+          ? F.Times(F.CN1, sign, root, F.BesselJ(next, z), F.Power(F.BesselJ(n, z), F.CN1))
+          : F.Times(sign, root, F.BesselI(next, z), F.Power(F.BesselI(n, z), F.CN1));
+      IExpr result = engine.evaluate(value);
+      if (result.isFree(x -> x == S.BesselI || x == S.BesselJ, true)) {
+        // Csch(1)*(Cosh(1)-Sinh(1)) for an order 1/2
+        result = engine.evaluate(F.Simplify(result));
+      }
+      return result.isIndeterminate() || result.isDirectedInfinity() ? F.NIL : result;
+    }
+
+    /** The largest shift <code>m</code> in {@link #errorFunctionQuotient}. */
+    private static final int MAX_SHIFT = 50;
+
+    /** The milliseconds in which a quotient of hypergeometric functions is simplified. */
+    private static final long QUOTIENT_MILLIS = 3000L;
+
+    /**
+     * The value of a continued fraction with rational terms, whose numerators are a polynomial of
+     * the first or second degree in the index and whose denominators are linear or constant. It is
+     * the logarithmic derivative of a hypergeometric function: the recurrence of the convergents is
+     * the one of its derivatives. Only a value in elementary functions and error functions is
+     * returned, and only if the convergents tend to it.
+     */
+    private static @AllowNIL IExpr hypergeometricQuotient(IExpr numerator, IExpr denominator,
+        ISymbol k, IExpr from, EvalEngine engine) {
+      final IExpr[] linear = engine.evaluate(F.Expand(denominator)).linear(k);
+      final IExpr expanded = engine.evaluate(F.Expand(numerator));
+      if (linear == null || !linear[0].isRational() || !linear[1].isRational() || !from.isInteger()
+          || !expanded.isPolynomial(k)) {
+        return F.NIL;
+      }
+      final IExpr coefficients = engine.evaluate(F.CoefficientList(expanded, k));
+      if (!coefficients.isList() || coefficients.argSize() < 2 || coefficients.argSize() > 3
+          || !((IAST) coefficients).forAll(x -> x.isRational())) {
+        return F.NIL;
+      }
+      IRational d = (IRational) linear[0];
+      IRational b = (IRational) linear[1];
+      final boolean negate = b.isZero() ? d.isNegative() : b.isNegative();
+      if (negate) {
+        d = d.negate();
+        b = b.negate();
+      }
+      final IRational delta = d;
+      final IRational beta = b;
+      final IExpr value = TimeLimits.callOrNil(engine, () -> {
+        if (coefficients.argSize() == 3) {
+          return beta.isZero() ? F.NIL
+              : gaussQuotient((IAST) coefficients, delta, beta, from, engine);
+        }
+        return beta.isZero() ? errorFunctionQuotient((IAST) coefficients, delta, from, engine)
+            : kummerQuotient((IAST) coefficients, delta, beta, from, engine);
+      }, QUOTIENT_MILLIS);
+      if (value.isNIL() || !value.isNumericFunction(true) || !value.isFree(
+          x -> x == S.Hypergeometric1F1 || x == S.Hypergeometric2F1 || x == S.Gamma, true)) {
+        return F.NIL;
+      }
+      final IExpr result = negate ? engine.evaluate(F.Negate(value)) : value;
+      final IExpr convergent = numericValue(numerator, denominator, k, (IInteger) from,
+          ParserConfig.MACHINE_PRECISION, engine);
+      final IExpr number = engine.evalN(result, 20L);
+      if (!convergent.isReal() || !number.isReal()) {
+        return F.NIL;
+      }
+      final double x = ((IReal) convergent).doubleValue();
+      return Math.abs(x - ((IReal) number).doubleValue()) <= 1.0E-12 * Math.abs(x) ? result
+          : F.NIL;
+    }
+
+    /**
+     * <code>a_k == alpha*(k+c)</code> with a constant denominator <code>d > 0</code>: for
+     * <code>I(m) == Integrate(t^m*Exp(-d*t/alpha-t^2/(2*alpha)), {t,0,Infinity})</code> integration
+     * by parts gives <code>I(m+1) == alpha*m*I(m-1)-d*I(m)</code>, and the value is
+     * <code>I(m+1)/I(m)</code> with <code>m == from-1+c</code>.
+     */
+    private static @AllowNIL IExpr errorFunctionQuotient(IAST coefficients, IRational d, IExpr from,
+        EvalEngine engine) {
+      final IRational alpha = (IRational) coefficients.arg2();
+      final int m = engine
+          .evaluate(
+              F.Plus(from, F.CN1, F.Divide(coefficients.arg1(), alpha)))
+          .toIntDefault();
+      if (!alpha.isPositive() || !d.isPositive() || F.isNotPresent(m) || m < 0 || m > MAX_SHIFT) {
+        return F.NIL;
+      }
+      final ISymbol i = F.Dummy("i");
+      // I(m) == p+q*I(0)
+      IExpr previous = i;
+      IExpr current = engine.evaluate(F.Subtract(alpha, F.Times(d, i)));
+      for (int n = 1; n <= m; n++) {
+        final IExpr next = engine.evaluate(F.Expand(
+            F.Subtract(F.Times(alpha, F.ZZ(n), previous), F.Times(d, current))));
+        previous = current;
+        current = next;
+      }
+      final IExpr first = engine.evaluate(F.Times(F.Sqrt(F.Times(F.C1D2, S.Pi, alpha)),
+          F.Exp(F.Divide(F.Sqr(d), F.Times(F.C2, alpha))),
+          F.Erfc(F.Divide(d, F.Sqrt(F.Times(F.C2, alpha))))));
+      final IExpr quotient = engine.evaluate(F.Apart(F.Divide(current, previous), i));
+      return engine.evaluate(F.xreplace(quotient, i, first));
+    }
+
+    /**
+     * <code>a_k == alpha*(k+c)</code> and <code>b_k == beta*k+d</code>: with
+     * <code>z == alpha/beta^2</code>, <code>a == from+c</code>, <code>b == from+d/beta+z</code> the
+     * derivatives of <code>y == Hypergeometric1F1(a,b,z)</code> satisfy
+     * <code>z*y''+(b-z)*y'-a*y == 0</code> and its derivatives, and the value is
+     * <code>beta*z*y'/y</code>.
+     */
+    private static @AllowNIL IExpr kummerQuotient(IAST coefficients, IRational d, IRational beta,
+        IExpr from, EvalEngine engine) {
+      final IExpr alpha = coefficients.arg2();
+      final IExpr z = engine.evaluate(F.Divide(alpha, F.Sqr(beta)));
+      final IExpr a = engine.evaluate(F.Plus(from, F.Divide(coefficients.arg1(), alpha)));
+      final IExpr b = engine.evaluate(F.Plus(from, F.Divide(d, beta), z));
+      if (isPole(a) || isPole(b)) {
+        return F.NIL;
+      }
+      return engine.evaluate(F.Simplify(F.Times(beta, z, a, F.Power(b, F.CN1),
+          F.Hypergeometric1F1(F.Plus(a, F.C1), F.Plus(b, F.C1), z),
+          F.Power(F.Hypergeometric1F1(a, b, z), F.CN1))));
+    }
+
+    /**
+     * <code>a_k == alpha*(k+p)*(k+q)</code> and <code>b_k == beta*k+d</code>: with the root
+     * <code>z < 1/2</code> of <code>z*(1-z)/(1-2*z)^2 == alpha/beta^2</code>, <code>a == from+p</code>,
+     * <code>b == from+q</code> and <code>c == (from+d/beta)*(1-2*z)+(a+b+1)*z</code> the derivatives
+     * of <code>y == Hypergeometric2F1(a,b,c,z)</code> satisfy
+     * <code>z*(1-z)*y''+(c-(a+b+1)*z)*y'-a*b*y == 0</code> and its derivatives, and the value is
+     * <code>beta/(1-2*z)*z*(1-z)*y'/y</code>.
+     */
+    private static @AllowNIL IExpr gaussQuotient(IAST coefficients, IRational d, IRational beta,
+        IExpr from, EvalEngine engine) {
+      final IExpr alpha = coefficients.arg3();
+      final IExpr discriminant =
+          engine.evaluate(F.Plus(F.C1, F.Divide(F.Times(F.C4, alpha), F.Sqr(beta))));
+      // the zeros -p and -q
+      final IExpr p = engine.evaluate(F.Divide(coefficients.arg2(), F.Times(F.C2, alpha)));
+      final IExpr root = engine
+          .evaluate(F.Sqrt(F.Subtract(F.Sqr(p), F.Divide(coefficients.arg1(), alpha))));
+      if (!discriminant.isPositive() || !root.isRational()) {
+        return F.NIL;
+      }
+      final IExpr a = engine.evaluate(F.Plus(from, p, root));
+      final IExpr b = engine.evaluate(F.Subtract(F.Plus(from, p), root));
+      // 1-2*z
+      final IExpr w = engine.evaluate(F.Power(discriminant, F.CN1D2));
+      final IExpr z = engine.evaluate(F.Times(F.C1D2, F.Subtract(F.C1, w)));
+      final IExpr c = engine.evaluate(F.Expand(F.Plus(
+          F.Times(F.Plus(from, F.Divide(d, beta)), w), F.Times(F.Plus(a, b, F.C1), z))));
+      if (!c.isRational() || isPole(a) || isPole(b) || isPole(c)) {
+        return F.NIL;
+      }
+      final ISymbol x = F.Dummy("x");
+      final IExpr y = engine.evaluate(F.FunctionExpand(F.Hypergeometric2F1(a, b, c, x)));
+      if (!y.isFree(S.Hypergeometric2F1, true)) {
+        return F.NIL;
+      }
+      final IExpr quotient = engine.evaluate(F.Simplify(F.Divide(F.D(y, x), y)));
+      // Cos(2*angle) == 1-2*z for the angle ArcSin(Sqrt(z)), which is imaginary for z < 0
+      final boolean negative = alpha.isNegative();
+      final IExpr tangent = engine.evaluate(F.Divide(
+          F.Times(F.C2, F.Sqrt(negative ? F.Negate(alpha) : alpha)), beta));
+      final IExpr angle = engine.evaluate(negative ? F.Times(F.C1D2, F.CI, F.ArcTanh(tangent))
+          : F.Times(F.C1D2, F.ArcTan(tangent)));
+      final IExpr arcSin = engine.evaluate(F.ArcSin(F.Sqrt(x)));
+      final IExpr value =
+          F.xreplace(F.subst(quotient, u -> u.equals(arcSin) ? angle : F.NIL), x, z);
+      return engine.evaluate(F.Simplify(
+          F.Times(beta, F.Power(w, F.CN1), z, F.Subtract(F.C1, z), value)));
+    }
+
+    /** Whether the parameter of a hypergeometric function is a negative integer or zero. */
+    private static boolean isPole(IExpr parameter) {
+      return parameter.isInteger() && !parameter.isPositive();
+    }
+
+    /** The largest number of convergents of a numeric value. */
+    private static final int MAX_CONVERGENTS = 20_000;
+
+    /**
+     * The numeric value of an infinite continued fraction with real terms: its convergents, until
+     * three of them in succession agree in the digits of the engine.
+     *
+     * @return {@link F#NIL} if a term isn't a real number or the convergents don't settle
+     */
+    private static @AllowNIL IExpr numericValue(IExpr numerator, IExpr denominator, ISymbol k,
+        IInteger from, long workingDigits, EvalEngine engine) {
+      final boolean machine = workingDigits <= ParserConfig.MACHINE_PRECISION;
+      final long digits = machine ? 17L : workingDigits;
+      final long precision = digits + 15L;
+      Apfloat p0 = Apfloat.ONE;
+      Apfloat q0 = Apfloat.ZERO;
+      Apfloat p1 = Apfloat.ZERO;
+      Apfloat q1 = Apfloat.ONE;
+      Apfloat last = null;
+      int settled = 0;
+      for (int i = 0; i < MAX_CONVERGENTS; i++) {
+        engine.checkTimeLimit();
+        final IInteger index = from.add(F.ZZ(i));
+        final IExpr f = engine.evalN(F.subst(numerator, k, index), precision);
+        final IExpr g = engine.evalN(F.subst(denominator, k, index), precision);
+        if (!f.isReal() || !g.isReal()) {
+          return F.NIL;
+        }
+        final Apfloat fValue = ((IReal) f).apfloatValue().precision(precision);
+        final Apfloat gValue = ((IReal) g).apfloatValue().precision(precision);
+        if (fValue.signum() == 0) {
+          return F.NIL;
+        }
+        final Apfloat p = gValue.multiply(p1).add(fValue.multiply(p0)).precision(precision);
+        final Apfloat q = gValue.multiply(q1).add(fValue.multiply(q0)).precision(precision);
+        p0 = p1;
+        q0 = q1;
+        p1 = p;
+        q1 = q;
+        if (q.signum() == 0) {
+          settled = 0;
+          last = null;
+          continue;
+        }
+        final Apfloat value = p.divide(q);
+        if (last != null && value.equalDigits(last) >= digits + 2L) {
+          settled++;
+          if (settled == 3) {
+            return machine ? F.num(value.doubleValue()) : F.num(value.precision(digits));
+          }
+        } else {
+          settled = 0;
+        }
+        last = value;
+      }
+      return F.NIL;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.argSize() < 2 || ast.argSize() > 3) {
@@ -437,8 +708,11 @@ public final class NumberSequenceFunctions {
           IExpr g = engine.evaluate(denominator);
           if (f.isPositiveResult() && g.isPositiveResult()) {
             // x = f/(g + x), the positive root of x^2 + g x - f = 0
-            return F.Times(F.C1D2,
-                F.Plus(F.Negate(g), F.Sqrt(F.Plus(F.Sqr(g), F.Times(F.C4, f)))));
+            final IExpr root = engine.evaluate(F.Times(F.C1D2,
+                F.Plus(F.Negate(g), F.Sqrt(F.Plus(F.Sqr(g), F.Times(F.C4, f))))));
+            // -1+Sqrt(2) rather than 1/2*(-2+2*Sqrt(2)), but 1/2*(-1+Sqrt(5)) as it is
+            final IExpr expanded = engine.evaluate(F.Expand(root));
+            return expanded.leafCount() < root.leafCount() ? expanded : root;
           }
           if (f.isZero() && !g.isZero()) {
             return F.C0;
@@ -457,8 +731,10 @@ public final class NumberSequenceFunctions {
             // The continued fraction `1` does not converge.
             return Errors.printMessage(S.ContinuedFractionK, "div", F.List(ast), engine);
           }
+          return F.NIL;
         }
-        return F.NIL;
+        return numerator.isFree(k) ? besselQuotient(numerator, denominator, k, kmin, engine)
+            : hypergeometricQuotient(numerator, denominator, k, kmin, engine);
       }
       int from = kmin.toIntDefault();
       int to = kmax.toIntDefault();
@@ -505,6 +781,35 @@ public final class NumberSequenceFunctions {
       }
       return F.NIL;
     }
+  }
+
+  /**
+   * The numeric value of an unevaluated infinite <code>ContinuedFractionK</code> with real terms.
+   *
+   * @param digits the number of digits, at most {@link ParserConfig#MACHINE_PRECISION} for a machine
+   *        number
+   * @return {@link F#NIL} if there is none
+   */
+  public static @AllowNIL IExpr numericContinuedFraction(IAST ast, long digits,
+      EvalEngine engine) {
+    if (!isInfiniteContinuedFraction(ast)) {
+      return F.NIL;
+    }
+    final IAST iterator = (IAST) ast.last();
+    final IExpr from = iterator.isAST3() ? engine.evaluate(iterator.arg2()) : F.C1;
+    return from.isInteger()
+        ? ContinuedFractionK.numericValue(ast.isAST3() ? ast.arg1() : F.C1,
+            ast.isAST3() ? ast.arg2() : ast.arg1(), (ISymbol) iterator.arg1(), (IInteger) from,
+            digits, engine)
+        : F.NIL;
+  }
+
+  /** Whether the expression is <code>ContinuedFractionK(..., {k, m, Infinity})</code>. */
+  public static boolean isInfiniteContinuedFraction(IExpr expr) {
+    return (expr.isAST(S.ContinuedFractionK, 3) || expr.isAST(S.ContinuedFractionK, 4))
+        && ((IAST) expr).last().isList() && ((IAST) expr).last().argSize() >= 2
+        && ((IAST) expr).last().argSize() <= 3 && ((IAST) expr).last().first().isSymbol()
+        && ((IAST) ((IAST) expr).last()).last().isInfinity();
   }
 
   public static void initialize() {

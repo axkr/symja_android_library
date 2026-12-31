@@ -20,6 +20,13 @@ See
 Sqrt(2)+Sqrt(3)
 ```
 
+Pairs of `PolyGamma` functions with rational arguments are combined by the reflection formula:
+
+```
+>> FunctionExpand(PolyGamma(1/3)-PolyGamma(2/3))
+-Pi/Sqrt(3)
+```
+
 
 
 

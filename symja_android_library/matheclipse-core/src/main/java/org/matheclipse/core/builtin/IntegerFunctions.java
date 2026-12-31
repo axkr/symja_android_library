@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
+import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
 import org.apfloat.Apint;
@@ -15,6 +16,7 @@ import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.CompareUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.PrecisionLoss;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.BigIntegerLimitExceeded;
@@ -28,7 +30,9 @@ import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.ComplexSym;
+import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -3380,14 +3384,6 @@ public class IntegerFunctions {
 
 
   /**
-   * The number an expression is rounded as. An exact number is itself - a fraction is not rounded
-   * through a machine number, <code>Round(10^30/7)</code> - and an exact numeric expression which
-   * is too large for a machine number to hold its integer part, <code>Round(Pi*10^20)</code>, is
-   * evaluated with as many digits as that part has, and some more.
-   *
-   * @return <code>null</code> if the expression has no numeric value
-   */
-  /**
    * The value of <code>expr</code> with <code>digits</code> digits. Unlike
    * <code>N(expr, digits)</code> this leaves the precision of the evaluation it is part of as it
    * is: inside <code>NProbability</code> the result stays a machine number.
@@ -3404,29 +3400,124 @@ public class IntegerFunctions {
     }
   }
 
+  /** The digits after the radix point with which a value is evaluated to round it. */
+  private static final long ROUNDING_DIGITS = 30L;
+
+  /** The digits after the radix point which have to be right to round a value. */
+  private static final long ROUNDING_ACCURACY = 10L;
+
+  /**
+   * The numeric value from which <code>Floor</code>, <code>Ceiling</code>, <code>Round</code> and
+   * <code>IntegerPart</code> read the integer. An exact expression is evaluated with the digits of
+   * its integer part and {@link #ROUNDING_DIGITS} more. If its sums cancel too many of them, it is
+   * evaluated with the digits of the exact numbers in it, and then with as many digits more as were
+   * lost, up to {@link EvalEngine#maxExtraPrecision()};
+   * the result says then how many of its digits are right, see {@link #isUncertain(INumber)}.
+   *
+   * @return <code>null</code> if the expression has no numeric value
+   */
   private static INumber roundingValue(IExpr expr, EvalEngine engine) {
     if (expr.isNumber()) {
       return (INumber) expr;
     }
-    INumber number = expr.evalNumber();
-    if (number != null && number.isReal() && expr.isFree(x -> x.isInexactNumber(), false)) {
-      double magnitude = Math.abs(number.reDoubleValue());
-      // from 2^52 on the machine numbers are further apart than 1/2, and below a machine value
-      // can be off by much more than 1 where terms cancel: 10^20*(Pi-80143857/25510582) is
-      // 57908.70..., its machine value 44408.0
-      if (Double.isFinite(magnitude)) {
-        long digits = (long) Math.log10(Math.max(magnitude, 1.0)) + 30L;
-        try {
-          IExpr precise = evalWithDigits(expr, digits, engine);
-          if (precise.isReal()) {
-            return (IReal) precise;
-          }
-        } catch (RuntimeException rex) {
-          Errors.rethrowsInterruptException(rex);
-        }
-      }
+    final INumber number = expr.evalNumber();
+    if (number == null || !expr.isFree(x -> x.isInexactNumber(), false)) {
+      return number;
     }
-    return number;
+    // from 2^52 on the machine numbers are further apart than 1/2, and below a machine value
+    // can be off by much more than 1 where terms cancel: 10^20*(Pi-80143857/25510582) is
+    // 57908.70..., its machine value 44408.0
+    final long scale = integerDigits(number);
+    if (scale < 0L || (!number.isReal() && scale < ParserConfig.MACHINE_PRECISION)) {
+      return number;
+    }
+    final long inAll = PrecisionLoss.lostInAll(engine);
+    final long tracked = PrecisionLoss.start(engine);
+    try {
+      PrecisionLoss.restoreLostInAll(engine, 0L);
+      final IExpr precise = evalWithDigits(expr, scale + ROUNDING_DIGITS, engine);
+      if (precise.isNumber()
+          && PrecisionLoss.lostInAll(engine) <= ROUNDING_DIGITS - ROUNDING_ACCURACY
+          && integerDigits((INumber) precise) <= scale + 1L) {
+        return (INumber) precise;
+      }
+      // the exact numbers in the expression have more digits than the value: their digits aren't
+      // extra precision. A factor of the cancelling sum needs its digits as well
+      final long size = PrecisionLoss.digitsOfNumbers(expr);
+      long digits = scale + size + ROUNDING_DIGITS;
+      for (int i = 0; i < 2 && size > 0L && digits <= Config.MAX_EXTRA_PRECISION_LIMIT; i++) {
+        PrecisionLoss.restoreLostInAll(engine, 0L);
+        final IExpr wide = evalWithDigits(expr, digits, engine);
+        final long lost = PrecisionLoss.lostInAll(engine);
+        if (!wide.isNumber() || lost >= digits) {
+          break;
+        }
+        final long needed = lost + integerDigits((INumber) wide) + ROUNDING_ACCURACY;
+        if (digits >= needed) {
+          return (INumber) wide;
+        }
+        digits = needed + ROUNDING_DIGITS;
+      }
+      final IExpr adaptive = adaptiveValue(expr, engine);
+      if (adaptive.isNumber()) {
+        return (INumber) adaptive;
+      }
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+    } finally {
+      PrecisionLoss.stop(engine, tracked);
+      PrecisionLoss.restoreLostInAll(engine, inAll);
+    }
+    // digits which aren't checked don't decide an integer
+    return number instanceof ApfloatNum && Math.abs(number.reDoubleValue()) < 4.503599627370496E15
+        ? F.num(number.reDoubleValue())
+        : number;
+  }
+
+  /**
+   * The value of an exact expression with {@link #ROUNDING_DIGITS} right digits after its radix
+   * point, or as many as the extra precision allows.
+   */
+  private static IExpr adaptiveValue(IExpr expr, EvalEngine engine) {
+    final IExpr value = engine.evalExactN(expr, ROUNDING_DIGITS);
+    if (!value.isNumber() || value.isZero() || (value instanceof ApfloatNum
+        && ((ApfloatNum) value).precision10() < ROUNDING_DIGITS - 1)) {
+      return value;
+    }
+    // more digits, if those of the integer part leave too few of them
+    final long scale = integerDigits((INumber) value);
+    return scale > ROUNDING_DIGITS - 2 * ROUNDING_ACCURACY
+        ? engine.evalExactN(expr, scale + ROUNDING_DIGITS)
+        : value;
+  }
+
+  /**
+   * The number of digits before the radix point of the larger part of a number, at least
+   * <code>0</code>, or <code>-1</code> if the number isn't finite.
+   */
+  private static long integerDigits(INumber number) {
+    if (number instanceof ApfloatNum || number instanceof ApcomplexNum) {
+      final Apcomplex z = number.apcomplexValue();
+      return Math.max(0L, Math.max(z.real().isZero() ? 0L : z.real().scale(),
+          z.imag().isZero() ? 0L : z.imag().scale()));
+    }
+    final double magnitude =
+        Math.max(Math.abs(number.reDoubleValue()), Math.abs(number.imDoubleValue()));
+    return Double.isFinite(magnitude) ? (long) Math.log10(Math.max(magnitude, 1.0)) : -1L;
+  }
+
+  /**
+   * Whether a value of {@link #roundingValue(IExpr, EvalEngine)} has no right digit after its radix
+   * point, because its sums cancel more digits than the extra precision has.
+   */
+  private static boolean isUncertain(INumber number) {
+    if (!(number instanceof ApfloatNum)) {
+      return false;
+    }
+    final ApfloatNum real = (ApfloatNum) number;
+    final double accuracy = real.isZero() ? real.zeroAccuracy10()
+        : real.precision10() - ApfloatAccuracy.log10AbsOfLeadingDigits(real.apfloatValue());
+    return accuracy < 1.0;
   }
 
   /**
@@ -3451,12 +3542,19 @@ public class IntegerFunctions {
         || !expr.isFree(x -> x.isInexactNumber(), false)) {
       return null;
     }
-    final double value = number.reDoubleValue();
-    // from 2^52 on roundingValue() has evaluated the value with the digits of its integer part
-    if (!Double.isFinite(value) || Math.abs(value) >= 4.503599627370496E15) {
-      return null;
+    if (isUncertain(number)) {
+      return printRoundingLimit(messageHead, expr, engine);
     }
     final IReal real = (IReal) number;
+    final double value = number.reDoubleValue();
+    if (!Double.isFinite(value) || Math.abs(value) >= 4.503599627370496E15) {
+      // roundingValue() has evaluated the value with the digits of its integer part
+      return exactLargeInteger(kind, messageHead, expr, real, engine);
+    }
+    if (real instanceof ApfloatNum && boundaryDistance(kind, real) > BOUNDARY_DISTANCE) {
+      // the digits which roundingValue() has found to be right decide the integer
+      return null;
+    }
     final IInteger floor = real.floorFraction();
     final IExpr boundary;
     if (kind == S.Round) {
@@ -3474,14 +3572,73 @@ public class IntegerFunctions {
       return null;
     }
     if (sign == CompareUtil.UNCERTAIN) {
-      // Internal precision limit `1` reached while evaluating `2`.
-      Errors.printMessage(messageHead, "meprec",
-          F.List(EvalEngine.maxExtraPrecisionText(),
-              F.unaryAST1(messageHead, expr)),
-          engine);
-      return F.NIL;
+      return printRoundingLimit(messageHead, expr, engine);
     }
+    return roundedTo(kind, boundary, sign);
+  }
+
+  /** A value which is further away from a boundary is on the side which its digits tell. */
+  private static final double BOUNDARY_DISTANCE = 1.0E-9;
+
+  /**
+   * The distance of a value from the next integer, or for <code>Round</code> from the next half
+   * integer. It is read from the digits after the radix point, which a subtraction with the
+   * precision of the engine would lose.
+   */
+  private static double boundaryDistance(ISymbol kind, IReal real) {
+    final double fraction = Math.abs(ApfloatMath.frac(real.apfloatValue()).doubleValue());
+    return kind == S.Round ? Math.abs(fraction - 0.5) : Math.min(fraction, 1.0 - fraction);
+  }
+
+  private static @AllowNIL IExpr printRoundingLimit(ISymbol messageHead, IExpr expr,
+      EvalEngine engine) {
+    // Internal precision limit `1` reached while evaluating `2`.
+    return Errors.printMessage(messageHead, "meprec",
+        F.List(EvalEngine.maxExtraPrecisionText(), F.unaryAST1(messageHead, expr)), engine);
+  }
+
+  /**
+   * {@link #exactInteger(ISymbol, ISymbol, IExpr, INumber, EvalEngine)} for a value from
+   * <code>2^52</code> on, whose first digits after the radix point are known. The side of the
+   * boundary has to be decided only if they don't tell the value from it.
+   *
+   * @return <code>null</code> if the digits decide the integer
+   */
+  private static @AllowNIL IExpr exactLargeInteger(ISymbol kind, ISymbol messageHead, IExpr expr,
+      IReal real, EvalEngine engine) {
+    final IRational boundary =
+        kind == S.Round ? real.floorFraction().add(F.C1D2) : real.roundExpr();
+    if (boundaryDistance(kind, real) > BOUNDARY_DISTANCE) {
+      return null;
+    }
+    final IExpr difference = engine.evaluate(F.Subtract(expr, boundary));
+    final IExpr value = difference.isNumber() ? difference
+        : engine.evalExactN(difference, ROUNDING_DIGITS);
+    if (!value.isReal()) {
+      return null;
+    }
+    int sign = ((IReal) value).complexSign();
+    if (sign == 0) {
+      sign = CompareUtil.numericSignOrExactZero(difference, engine);
+      if (sign == CompareUtil.UNCERTAIN) {
+        return printRoundingLimit(messageHead, expr, engine);
+      }
+      if (sign == CompareUtil.NOT_COMPARABLE) {
+        return null;
+      }
+    }
+    return roundedTo(kind, boundary, sign);
+  }
+
+  /**
+   * The integer for a value on the side <code>sign</code> of a boundary, an integer or for
+   * <code>Round</code> a half integer.
+   *
+   * @return <code>null</code> for a value which is the half integer
+   */
+  private static IExpr roundedTo(ISymbol kind, IExpr boundary, int sign) {
     if (kind == S.Round) {
+      final IInteger floor = ((IRational) boundary).floor();
       // on the half integer itself the value would be a fraction and no expression
       return sign > 0 ? floor.inc() : sign < 0 ? floor : null;
     }

@@ -30,8 +30,6 @@ import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.parser.ExprParser;
 import org.matheclipse.parser.client.SyntaxError;
-import com.google.common.util.concurrent.SimpleTimeLimiter;
-import com.google.common.util.concurrent.TimeLimiter;
 import edu.jas.kern.PreemptingException;
 
 /**
@@ -547,14 +545,10 @@ public class ExprEvaluator {
           work.setNumericPrecision(fEngine.getNumericPrecision());
           try {
             F.await();
-            TimeLimiter timeLimiter = SimpleTimeLimiter.create(executor.service());
-            return interruptible //
-                ? timeLimiter.callWithTimeout(work, timeoutDuration, timeUnit)
-                : timeLimiter.callUninterruptiblyWithTimeout(work, timeoutDuration, timeUnit);
+            return executor.call(work, timeoutDuration, timeUnit, interruptible);
           } catch (PreemptingException | ApfloatInterruptedException
               | org.matheclipse.core.eval.exception.TimeoutException
-              | java.util.concurrent.TimeoutException
-              | com.google.common.util.concurrent.UncheckedTimeoutException e) {
+              | java.util.concurrent.TimeoutException e) {
             // LOGGER.debug("ExprEvaluator.evaluateWithTimeout() failed", e);
             return S.$Aborted;
           } catch (InterruptedException iex) {

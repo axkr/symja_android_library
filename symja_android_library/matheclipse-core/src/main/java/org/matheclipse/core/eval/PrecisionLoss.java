@@ -595,6 +595,38 @@ public final class PrecisionLoss {
     return range[1] - range[0];
   }
 
+  /**
+   * The decimal digits before the radix point which the exact numbers in an expression can give its
+   * terms, and which its sums can cancel: <code>200</code> for
+   * <code>10^100*(10^100*Pi-Floor(10^100*Pi))</code>. A difference of such terms needs as many digits
+   * more, which aren't lost by the evaluation of its functions.
+   */
+  public static long digitsOfNumbers(IExpr expr) {
+    if (expr instanceof IComplex) {
+      return Math.max(digitsOfNumbers(((IComplex) expr).re()),
+          digitsOfNumbers(((IComplex) expr).im()));
+    }
+    if (expr instanceof IRational) {
+      final long[] range = new long[2];
+      addSize(expr, range);
+      return range[1];
+    }
+    if (!expr.isAST()) {
+      return 0L;
+    }
+    final IAST ast = (IAST) expr;
+    if (ast.isPower() && ast.exponent().isInteger()) {
+      final long exponent = ast.exponent().toLongDefault();
+      return exponent > 0L && exponent < 1_000_000L ? exponent * digitsOfNumbers(ast.base()) : 0L;
+    }
+    long digits = 0L;
+    for (int i = 1; i < ast.size(); i++) {
+      final long size = digitsOfNumbers(ast.get(i));
+      digits = ast.isTimes() ? digits + size : Math.max(digits, size);
+    }
+    return digits;
+  }
+
   private static void addSize(IExpr expr, long[] range) {
     if (expr.isAST()) {
       ((IAST) expr).forEach(x -> addSize(x, range));

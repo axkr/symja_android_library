@@ -30,6 +30,16 @@ Print a message if no maximum can be found
 {Infinity,{x->-Infinity}}
 ```
 
+A polynomial in `Sin(n*x)` and `Cos(n*x)`:
+
+```
+>> Maximize(Cos(2*x)-Cos(x), x)
+{2,{x->Pi}}
+
+>> MaxValue(Sin(x)+Cos(3*x), x)
+Root(-64+2944*#1^2-3402*#1^4+729*#1^6&,6,0)
+```
+
 ### Option
 
 ```

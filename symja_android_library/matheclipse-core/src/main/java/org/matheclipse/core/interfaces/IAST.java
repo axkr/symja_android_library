@@ -2067,26 +2067,34 @@ public interface IAST extends IExpr, Iterable<IExpr>, ITensorAccess, AnyMatrix {
   /**
    * Return the argument at index <code>1</code>, if the <code>argSize() == 1</code>. Or return the
    * complete IAST if the <code>argSize() > 1</code> If the <code>argSize() == 0</code> return
-   * <code>0</code>.
+   * <code>0</code>; an empty <code>And()</code> is {@link S#True}, an empty <code>Or()</code> is
+   * {@link S#False}.
    *
    * @return the argument at index <code>1</code>, if the <code>argSize() == 1</code> or
    *         <code>0</code> if the <code>argSize() == 0</code>; otherwise return <code>this</code>.
    */
   @Override
   default IExpr oneIdentity0() {
-    return oneIdentity(F.C0);
+    return oneIdentity(emptyLogicValue(F.C0));
+  }
+
+  /** The value of an empty <code>And()</code> or <code>Or()</code>, else <code>number</code>. */
+  private IExpr emptyLogicValue(IExpr number) {
+    final IExpr head = head();
+    return head == S.And ? S.True : head == S.Or ? S.False : number;
   }
 
   /**
    * Return the argument at index 1, if the <code>argSize() == 1</code>. Or return the complete ast
-   * if the <code>argSize() > 1</code> If the <code>argSize() == 0</code> return <code>1</code>.
+   * if the <code>argSize() > 1</code> If the <code>argSize() == 0</code> return <code>1</code>; an
+   * empty <code>And()</code> is {@link S#True}, an empty <code>Or()</code> is {@link S#False}.
    *
    * @return the argument at index 1, if the <code>argSize() == 1</code> or <code>1</code> if the
    *         <code>argSize() == 0</code>; otherwise return <code>this</code>.
    */
   @Override
   default IExpr oneIdentity1() {
-    return oneIdentity(F.C1);
+    return oneIdentity(emptyLogicValue(F.C1));
   }
 
   /**

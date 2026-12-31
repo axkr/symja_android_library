@@ -6501,11 +6501,69 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (g.isFree(z -> z.isSymbol() && !z.equals(x) && !z.isConstantAttribute()
         && !z.isBuiltInSymbol(), true)) {
       final IExpr parts = engine.evalQuiet(F.ComplexExpand(ast));
-      return parts.isFree(z -> z.isFunctionID(ID.Re, ID.Im, ID.Conjugate, ID.Arg), true)
-          ? engine.evalQuiet(F.Together(parts))
-          : F.NIL;
+      if (parts.isFree(z -> z.isFunctionID(ID.Re, ID.Im, ID.Conjugate, ID.Arg), true)) {
+        return engine.evalQuiet(F.Together(parts));
+      }
+      final IExpr conjugate = reflected(g, x);
+      if (conjugate.isPresent()) {
+        switch (ast.headID()) {
+          case ID.Re:
+            return F.Times(F.C1D2, F.Plus(g, conjugate));
+          case ID.Im:
+            return F.Times(F.CN1D2, F.CI, F.Subtract(g, conjugate));
+          default:
+            return conjugate;
+        }
+      }
     }
     return F.NIL;
+  }
+
+  /** Meromorphic functions of one argument which are real for real arguments. */
+  private static final Set<ISymbol> REAL_MEROMORPHIC = Set.of(S.Gamma, S.Factorial, S.Zeta,
+      S.Sin, S.Cos, S.Tan, S.Cot, S.Sec, S.Csc, S.Sinh, S.Cosh, S.Tanh, S.Coth, S.Sech, S.Csch,
+      S.Erf, S.Erfc, S.Erfi, S.AiryAi, S.AiryBi, S.FresnelS, S.FresnelC, S.SinIntegral);
+
+  /**
+   * The conjugate <code>f(Conjugate(z))</code> of a meromorphic function <code>f(z)</code> for a
+   * real <code>x</code>: <code>Gamma(-I*x)</code> for <code>Gamma(I*x)</code>.
+   *
+   * @return {@link F#NIL} if <code>g</code> isn't built of such functions
+   */
+  private static @AllowNIL IExpr reflected(IExpr g, ISymbol x) {
+    if (g.isNumber()) {
+      return ((INumber) g).conjugate();
+    }
+    if (g.equals(x) || g.isRealConstant()) {
+      return g;
+    }
+    if (!g.isAST()) {
+      return F.NIL;
+    }
+    final IAST f = (IAST) g;
+    if (f.isPower()) {
+      final IExpr base = reflected(f.base(), x);
+      if (f.exponent().isInteger()) {
+        return base.isNIL() ? F.NIL : F.Power(base, f.exponent());
+      }
+      final IExpr exponent = f.base().isPositiveResult() ? reflected(f.exponent(), x) : F.NIL;
+      return exponent.isNIL() ? F.NIL : F.Power(f.base(), exponent);
+    }
+    final int first = f.isAST2() && f.first().isInteger()
+        && (f.isAST(S.PolyGamma) || f.isAST(S.BesselJ) || f.isAST(S.BesselI)) ? 2 : 1;
+    if (!f.isPlus() && !f.isTimes() && first == 1
+        && !(f.isAST1() && REAL_MEROMORPHIC.contains(f.head()))) {
+      return F.NIL;
+    }
+    final IASTMutable result = f.copy();
+    for (int i = first; i < f.size(); i++) {
+      final IExpr argument = reflected(f.get(i), x);
+      if (argument.isNIL()) {
+        return F.NIL;
+      }
+      result.set(i, argument);
+    }
+    return result;
   }
 
   /**
@@ -10185,7 +10243,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     final IAST limit = ast;
     IExpr result = OptionArgs.withOptionAsGlobal(option[1],
         () -> evaluateLimit(limit, option, engine, originalAST));
-    if (result.isPresent() && !isWellFormedLimitValue(result)) {
+    if (result.isPresent()
+        && (!isWellFormedLimitValue(result) || hasDerivativeOfPart(result, limit.arg1()))) {
       return F.NIL;
     }
     if (result.isPresent() && ast.arg2().isRuleAST()) {
@@ -10196,6 +10255,19 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
     }
     return result;
+  }
+
+  /**
+   * Whether the result has a derivative of <code>Re, Im, Conjugate</code> or <code>Arg</code> which
+   * the function hasn't: these functions aren't differentiable, so that the value isn't known.
+   */
+  private static boolean hasDerivativeOfPart(IExpr result, IExpr function) {
+    return result.has(
+        e -> e.isAST1() && e.head().isAST(S.Derivative)
+            && (e.first() == S.Re || e.first() == S.Im || e.first() == S.Conjugate
+                || e.first() == S.Arg)
+            && function.isFree(e, true),
+        true);
   }
 
   /**
