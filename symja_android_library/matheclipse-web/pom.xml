@@ -129,6 +129,38 @@
 			<artifactId>matheclipse-jsgraphics</artifactId>
 			<version>${project.version}</version>
 		</dependency>
+		<!-- Molecule, MoleculePlot, ChemicalData, IsotopeData, ... on the CDK. XOM is needed by
+		cdk-dict only, to read the CDK's OWL dictionaries, which no function of Symja does. -->
+		<dependency>
+			<groupId>${project.groupId}</groupId>
+			<artifactId>matheclipse-chem</artifactId>
+			<version>${project.version}</version>
+			<exclusions>
+				<exclusion>
+					<groupId>xom</groupId>
+					<artifactId>xom</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<!-- BioSequence, BioMolecule, ProteinData, ... on BioJava. No class of matheclipse-bio uses
+		biojava-alignment (the aligner is in matheclipse-core), which brings forester and openchart.
+		The JAXB runtime reads the XML mass tables of biojava-aa-prop, which Symja does not use; the
+		JAXB API stays, because PeptideProperties names its exception. -->
+		<dependency>
+			<groupId>${project.groupId}</groupId>
+			<artifactId>matheclipse-bio</artifactId>
+			<version>${project.version}</version>
+			<exclusions>
+				<exclusion>
+					<groupId>org.biojava</groupId>
+					<artifactId>biojava-alignment</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.glassfish.jaxb</groupId>
+					<artifactId>jaxb-runtime</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
 		<!-- log4j-core and the ThreadLocalNotifyingAppender: Symja's messages (Power::infy, ...)
 		reach the JSON of a cell only through that appender, see ServletLogging -->
 		<dependency>
@@ -157,7 +189,7 @@
 
 		<!-- Compile classpath only. The io sources name these (the Undertow launcher, and IOInit's
 		optional modules, which it skips at run time when they are missing), but the browser kernel
-		never loads them: Undertow is a server, and astro (Orekit, Java 21), chem, bio, nlp, dataset
+		never loads them: Undertow is a server, and astro (Orekit, Java 21), nlp, dataset
 		and semantic are large optional modules. provided keeps them out of target/notebook/jars. -->
 		<dependency>
 			<groupId>io.undertow</groupId>
@@ -167,18 +199,6 @@
 		<dependency>
 			<groupId>${project.groupId}</groupId>
 			<artifactId>matheclipse-astro</artifactId>
-			<version>${project.version}</version>
-			<scope>provided</scope>
-		</dependency>
-		<dependency>
-			<groupId>${project.groupId}</groupId>
-			<artifactId>matheclipse-chem</artifactId>
-			<version>${project.version}</version>
-			<scope>provided</scope>
-		</dependency>
-		<dependency>
-			<groupId>${project.groupId}</groupId>
-			<artifactId>matheclipse-bio</artifactId>
 			<version>${project.version}</version>
 			<scope>provided</scope>
 		</dependency>
@@ -262,7 +282,7 @@
 						</configuration>
 					</execution>
 					<!-- The notebook kernel's jar set: every compile and runtime scoped dependency,
-					flat, under its plain file name. provided (Undertow, astro, chem, bio, nlp, semantic) is
+					flat, under its plain file name. provided (Undertow, astro, nlp, dataset, semantic) is
 					not part of the runtime scope and so never copied. -->
 					<execution>
 						<id>copy-notebook-jars</id>
@@ -392,8 +412,9 @@
 								<mkdir dir="${pg.out}" />
 								<mkdir dir="${pg.dir}" />
 								<!-- -injars <jar>(filter) followed by -outjars <jars-min>/<same name>, per jar.
-								The filter drops what the CheerpJ class path never reads (multi-release
-								versions, module-info) and signature files that no longer match. -->
+								The filter drops the multi-release versions (so a library runs its base
+								classes, log4j's StackLocator for one, see BrowserLogging), module-info and
+								signature files that no longer match. -->
 								<fileset id="pgJars" dir="${notebook.jars.dir}" includes="*.jar" />
 								<pathconvert refid="pgJars" property="pgJarPairs" pathsep="${line.separator}">
 									<regexpmapper from="^(.*[/\\])([^/\\]+\.jar)$" to="-injars \1\2(!META-INF/versions/**,!module-info.class,!META-INF/*.SF,!META-INF/*.DSA,!META-INF/*.RSA)${line.separator}-outjars ${pg.out}/\2" handledirsep="true" />

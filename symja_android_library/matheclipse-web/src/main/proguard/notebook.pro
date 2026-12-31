@@ -59,14 +59,11 @@
 # (registered in AutomaticRules); only the static initializer runs.
 -keep class org.matheclipse.core.reflection.system.rules.*Rules { static <fields>; static <methods>; }
 
-# IOInit loads the optional OR-Tools module by name; nlp, astro, bio, chem, dataset and
-# semantic are referenced directly but are not part of the browser's jar set (IOInit catches the
-# error).
+# IOInit loads the optional OR-Tools module by name; nlp, astro, dataset and semantic are
+# referenced directly but are not part of the browser's jar set (IOInit catches the error).
 -dontwarn org.matheclipse.ortools.**
 -dontwarn org.matheclipse.nlp.**
 -dontwarn org.matheclipse.astro.**
--dontwarn org.matheclipse.bio.**
--dontwarn org.matheclipse.chem.**
 -dontwarn org.matheclipse.dataset.**
 -dontwarn org.matheclipse.semantic.**
 
@@ -159,6 +156,24 @@
   @com.fasterxml.jackson.annotation.* *;
 }
 -dontwarn com.fasterxml.jackson.**
+
+# CDK (matheclipse-chem). Its classes keep their names: it loads some of them by name, and its
+# messages show others.
+-keepnames class org.openscience.cdk.**
+# ChemObjectBuilderCache and DfState look up the builder and its getInstance() by name.
+-keep class org.openscience.cdk.silent.SilentChemObjectBuilder { public static ** getInstance(); }
+# The builder's DynamicFactory finds the constructors of the registered classes by reflection.
+-keepclassmembers class org.openscience.cdk.silent.** { public <init>(...); }
+# AtomTypeFactory picks the reader for an atom type list by the file's extension.
+-keep class org.openscience.cdk.config.CDKBasedAtomTypeConfigurator { <init>(); }
+-keep class org.openscience.cdk.config.OWLBasedAtomTypeConfigurator { <init>(); }
+-keep class org.openscience.cdk.config.TXTBasedAtomTypeConfigurator { <init>(); }
+# Aromaticity reads this field of a cycle finder.
+-keepclassmembers class org.openscience.cdk.graph.Cycles$AllUpToLength { *** predefinedLength; }
+# LoggingToolFactory calls create(Class) of the logging tool that ChemInit installs.
+-keep class org.matheclipse.chem.CdkLoggingBridge { public static ** create(java.lang.Class); }
+# XOM is left out of the jar set (see the pom).
+-dontwarn nu.xom.**
 
 # Optional dependencies that are not on the browser's class path (compile-time annotations, OSGi
 # metadata, optional caches and formats). Each was checked to be referenced only from code the
