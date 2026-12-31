@@ -30,7 +30,12 @@ Some special values:
 1
 ```
 
+The decimal digits of the solution of `x*E^x == 1`: [OEIS - A030178](https://oeis.org/A030178)
 
+```
+>> First(RealDigits(ProductLog(1), 10, 30))
+{5,6,7,1,4,3,2,9,0,4,0,9,7,8,3,8,7,2,9,9,9,9,6,8,6,6,2,2,1,0}
+```
 
 ### Implementation status
 

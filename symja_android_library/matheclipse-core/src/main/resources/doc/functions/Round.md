@@ -36,6 +36,13 @@ Round to nearest multiple of 5
 {10,60,70,75,80}
 ```
 
+The square roots of `n = 0, 1, 2, ...`, rounded to the nearest integer: [OEIS - A000194](https://oeis.org/A000194)
+
+```
+>> Table(Round(Sqrt(n)), {n, 0, 30})
+{0,1,1,2,2,2,2,3,3,3,3,3,3,4,4,4,4,4,4,4,4,5,5,5,5,5,5,5,5,5,5}
+```
+
 ### Related terms 
 [IntegerPart](IntegerPart.md), [Ceiling](Ceiling.md), [Floor](Floor.md), [FractionalPart](FractionalPart.md) 
 

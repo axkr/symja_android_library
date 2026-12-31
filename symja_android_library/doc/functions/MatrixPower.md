@@ -31,6 +31,13 @@ Argument {{1, 0}, {0}} at position 1 is not a non-empty rectangular matrix.
 MatrixPower({{1, 0}, {0}}, 2)
 ```
 
+An element of the powers of this matrix gives the tribonacci numbers: [OEIS - A000073](https://oeis.org/A000073)
+
+```
+>> Table(MatrixPower({{1, 1, 1}, {1, 0, 0}, {0, 1, 0}}, n)[[1, 1]], {n, 1, 14})
+{1,2,4,7,13,24,44,81,149,274,504,927,1705,3136}
+```
+
 ### Implementation status
 
 * &#x2705; - full supported

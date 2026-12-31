@@ -20,6 +20,20 @@ See:
 1
 ```
 
+The coefficients of the polynomials for `n = 0, 1, 2, ...`, each beginning with the constant term: [OEIS - A053120](https://oeis.org/A053120)
+
+```
+>> Flatten(Table(CoefficientList(ChebyshevT(n, x), x), {n, 0, 6}))
+{1,0,1,-1,0,2,0,-3,0,4,1,0,-8,0,8,0,5,0,-20,0,16,-1,0,18,0,-48,0,32}
+```
+
+The values of the polynomials at `2`: [OEIS - A001075](https://oeis.org/A001075)
+
+```
+>> Table(ChebyshevT(n, 2), {n, 0, 12})
+{1,2,7,26,97,362,1351,5042,18817,70226,262087,978122,3650401}
+```
+
 ### Implementation status
 
 * &#x2611; - partially implemented

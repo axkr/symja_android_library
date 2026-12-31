@@ -15,12 +15,13 @@ See
 >> SinIntegral(0)
 0 
 ```
- 
 
+The decimal digits of the value at `Pi`, the first maximum of the function: [OEIS - A036792](https://oeis.org/A036792)
 
-
-
-
+```
+>> First(RealDigits(SinIntegral(Pi), 10, 30))
+{1,8,5,1,9,3,7,0,5,1,9,8,2,4,6,6,1,7,0,3,6,1,0,5,3,3,7,0,1,5}
+```
 
 ### Implementation status
 

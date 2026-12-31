@@ -4755,7 +4755,8 @@ public final class NumberTheory {
         }
         IASTAppendable list = F.ListAlloc(7);
         long steps = 0;
-        for (IInteger i = F.C3; nHalf.isGE(i); i = i.add(2)) {
+        // the candidates are 2 (only 4 has the pair {2,2}) and then the odd numbers
+        for (IInteger i = F.C2; nHalf.isGE(i); i = i.isEven() ? F.C3 : i.add(2)) {
           if ((++steps & INTERRUPT_CHECK_MASK) == 0 && Thread.currentThread().isInterrupted()) {
             // a search over a billion candidates outlives the deadline that started it, and the
             // thread would go on running after the caller already has its $Aborted
@@ -4780,7 +4781,6 @@ public final class NumberTheory {
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
     }
-
 
     @Override
     public int status() {

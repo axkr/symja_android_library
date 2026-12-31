@@ -38,6 +38,20 @@ For square roots of non-negative integer arguments `ContinuedFraction` determine
 {30,{3,5,1,2,1,2,1,1,1,2,3,1,19,2,3,1,1,4,9,1,7,1,3,6,2,11,1,1,1,29,1,1,1,11,2,6,3,1,7,1,9,4,1,1,3,2,19,1,3,2,1,1,1,2,1,2,1,5,3,60}}
 ```
 
+The continued fraction of `E` has a simple pattern: [OEIS - A003417](https://oeis.org/A003417)
+
+```
+>> ContinuedFraction(E, 24)
+{2,1,2,1,1,4,1,1,6,1,1,8,1,1,10,1,1,12,1,1,14,1,1,16}
+```
+
+No pattern is known in the continued fraction of `Pi`: [OEIS - A001203](https://oeis.org/A001203)
+
+```
+>> ContinuedFraction(Pi, 20)
+{3,7,15,1,292,1,1,1,2,1,3,1,14,2,1,1,2,2,2,2}
+```
+
 ### Related terms 
 [FromContinuedFraction](FromContinuedFraction.md), [QuadraticIrrationalQ](QuadraticIrrationalQ.md)
 

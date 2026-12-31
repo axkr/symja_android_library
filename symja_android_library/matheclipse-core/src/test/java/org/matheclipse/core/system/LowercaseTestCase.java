@@ -6239,6 +6239,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testGoldbachList() {
+    // 4 is the only even number whose pair contains the prime 2
+    check("GoldbachList({0,2,4,6,8,10})", //
+        "{{},{},{{2,2}},{{3,3}},{{3,5}},{{3,7},{5,5}}}");
+    check("GoldbachList(4,1)", //
+        "{{2,2}}");
     check("GoldbachList(64)", //
         "{{3,61},{5,59},{11,53},{17,47},{23,41}}");
     check("GoldbachList(64,2)", //

@@ -17,10 +17,12 @@ See
 {6,28,496,8128,33550336}
 ```
 
+The first perfect numbers: [OEIS - A000396](https://oeis.org/A000396)
 
-
-
-
+```
+>> Table(PerfectNumber(n), {n, 1, 7})
+{6,28,496,8128,33550336,8589869056,137438691328}
+```
 
 ### Implementation status
 

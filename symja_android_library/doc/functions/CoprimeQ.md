@@ -26,6 +26,13 @@ False
 False
 ```
 
+The numbers which have no common factor with `10`: [OEIS - A045572](https://oeis.org/A045572)
+
+```
+>> Select(Range(50), CoprimeQ(#, 10) &)
+{1,3,7,9,11,13,17,19,21,23,27,29,31,33,37,39,41,43,47,49}
+```
+
 ### Implementation status
 
 * &#x2705; - full supported

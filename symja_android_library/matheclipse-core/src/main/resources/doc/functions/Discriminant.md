@@ -25,10 +25,12 @@ b^2-4*a*c
 b^2+2*a*c
 ```
 
+The discriminants of the Chebyshev polynomials of the first kind: [OEIS - A007701](https://oeis.org/A007701)
 
-
-
-
+```
+>> Table(Discriminant(ChebyshevT(n, x), x), {n, 1, 7})
+{1,8,432,131072,204800000,1565515579392,56593444029595648}
+```
 
 ### Implementation status
 

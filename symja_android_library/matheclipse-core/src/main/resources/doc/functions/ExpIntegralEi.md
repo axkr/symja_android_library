@@ -15,12 +15,13 @@ See
 >> ExpIntegralEi(0)
 -Infinity
 ```
- 
 
+The decimal digits of the value at `1`: [OEIS - A091725](https://oeis.org/A091725)
 
-
-
-
+```
+>> First(RealDigits(ExpIntegralEi(1), 10, 30))
+{1,8,9,5,1,1,7,8,1,6,3,5,5,9,3,6,7,5,5,4,6,6,5,2,0,9,3,4,3,3}
+```
 
 ### Implementation status
 

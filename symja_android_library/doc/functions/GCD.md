@@ -26,6 +26,13 @@ GCD(10, y)
 {2, 1, 4, 1, 2}
 ```
 
+The rows of the triangle of the greatest common divisors of `n` and `k` for `k` from `1` to `n`: [OEIS - A050873](https://oeis.org/A050873)
+
+```
+>> Flatten(Table(GCD(n, k), {n, 1, 7}, {k, 1, n}))
+{1,1,2,1,1,3,1,2,1,4,1,1,1,1,5,1,2,3,2,1,6,1,1,1,1,1,1,7}
+```
+
 ### Related terms 
 [LCM](LCM.md)
 

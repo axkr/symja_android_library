@@ -25,6 +25,13 @@ See
 {{11,999999999999999989}}
 ```
 
+The number of ways to write the even numbers from `6` as a sum of two primes: [OEIS - A045917](https://oeis.org/A045917)
+
+```
+>> Table(Length(GoldbachList(2*n)), {n, 3, 24})
+{1,1,2,1,2,2,2,2,3,3,3,2,3,2,4,4,2,3,4,3,4,5}
+```
+
 ### Implementation status
 
 * &#x2611; - partially implemented

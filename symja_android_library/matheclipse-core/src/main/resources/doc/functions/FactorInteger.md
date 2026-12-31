@@ -67,10 +67,19 @@ Gaussian integers:
 {{11+I*14,1}}
 ```
 
+The greatest prime factor of `n = 1, 2, 3, ...`: [OEIS - A006530](https://oeis.org/A006530)
 
+```
+>> Table(FactorInteger(n)[[-1, 1]], {n, 1, 24})
+{1,2,3,2,5,3,7,2,3,5,11,3,13,7,5,2,17,3,19,5,7,11,23,3}
+```
 
+The different prime factors of `1`, `2`, `3`, ... one after the other: [OEIS - A027748](https://oeis.org/A027748)
 
-
+```
+>> Flatten(Table(FactorInteger(n)[[All, 1]], {n, 1, 20}))
+{1,2,3,2,5,2,3,7,2,3,2,5,11,2,3,13,2,7,3,5,2,17,2,3,19,2,5}
+```
 
 ### Implementation status
 

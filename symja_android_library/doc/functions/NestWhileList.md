@@ -49,11 +49,12 @@ Begin with the test when there are three results:
 {x,f(x),f(f(x))}
 ```
 
+The steps of the `3*n + 1` problem from `9` down to `1`: [OEIS - A033479](https://oeis.org/A033479)
 
-
-
-
-
+```
+>> NestWhileList(If(EvenQ(#), #/2, 3*# + 1) &, 9, # > 1 &)
+{9,28,14,7,22,11,34,17,52,26,13,40,20,10,5,16,8,4,2,1}
+```
 
 ### Implementation status
 

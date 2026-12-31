@@ -35,10 +35,19 @@ See
 1
 ```
 
+The number of primes up to `n = 1, 2, 3, ...`: [OEIS - A000720](https://oeis.org/A000720)
 
+```
+>> PrimePi(Range(24))
+{0,1,2,2,3,3,4,4,4,4,5,5,6,6,6,6,7,7,8,8,8,8,9,9}
+```
 
+The number of primes below the powers of `10`: [OEIS - A006880](https://oeis.org/A006880)
 
-
+```
+>> Table(PrimePi(10^n), {n, 0, 8})
+{0,4,25,168,1229,9592,78498,664579,5761455}
+```
 
 ### Implementation status
 

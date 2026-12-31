@@ -16,10 +16,12 @@ See
 6652800
 ```
 
+The products of the `n` numbers from `n` to `2*n - 1`: [OEIS - A000407](https://oeis.org/A000407)
 
-
-
-
+```
+>> Table(Pochhammer(n, n), {n, 1, 10})
+{1,6,60,840,15120,332640,8648640,259459200,8821612800,335221286400}
+```
 
 ### Implementation status
 

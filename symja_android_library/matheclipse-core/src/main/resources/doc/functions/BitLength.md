@@ -22,10 +22,12 @@ BitLength(x)
 0    
 ```
 
+The number of binary digits of `n = 1, 2, 3, ...`: [OEIS - A070939](https://oeis.org/A070939)
 
-
-
-
+```
+>> Table(BitLength(n), {n, 1, 24})
+{1,2,2,3,3,3,3,4,4,4,4,4,4,4,4,5,5,5,5,5,5,5,5,5}
+```
 
 ### Implementation status
 

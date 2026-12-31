@@ -28,10 +28,12 @@ Cos(Degree(x))
 0.017453292519943295   
 ```
 
+The decimal digits of the constant, without the leading zero: [OEIS - A019685](https://oeis.org/A019685)
 
-
-
-
+```
+>> First(RealDigits(Degree, 10, 30))
+{1,7,4,5,3,2,9,2,5,1,9,9,4,3,2,9,5,7,6,9,2,3,6,9,0,7,6,8,4,8}
+```
 
 ### Implementation status
 

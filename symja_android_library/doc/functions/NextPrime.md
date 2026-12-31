@@ -34,10 +34,19 @@ NextPrime(5, 10.5)
 -7
 ```
 
+The smallest prime greater than `n = 0, 1, 2, ...`: [OEIS - A151800](https://oeis.org/A151800)
 
+```
+>> Table(NextPrime(n), {n, 0, 20})
+{2,2,3,5,5,7,7,11,11,11,11,13,13,17,17,17,17,19,19,23,23}
+```
 
+The distances from `2^n` to the next prime: [OEIS - A013597](https://oeis.org/A013597)
 
-
+```
+>> Table(NextPrime(2^n) - 2^n, {n, 1, 20})
+{1,1,3,1,5,3,3,1,9,7,5,3,17,27,3,1,29,3,21,7}
+```
 
 ### Implementation status
 

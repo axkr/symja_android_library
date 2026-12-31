@@ -43,10 +43,12 @@ However, when specifying multiple expressions, `List` is always used:
 {{a,x},{a,y},{b,x},{b,y}}
 ```
 
+The numbers from `0` to `15` in the binary system: [OEIS - A007088](https://oeis.org/A007088)
 
-
-
-
+```
+>> Map(FromDigits, Tuples({0, 1}, 4))
+{0,1,10,11,100,101,110,111,1000,1001,1010,1011,1100,1101,1110,1111}
+```
 
 ### Implementation status
 

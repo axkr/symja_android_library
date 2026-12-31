@@ -28,10 +28,20 @@ See
 Not(Factorial(a))
 ```
 
+The factorials for `n = 0, 1, 2, ...`: [OEIS - A000142](https://oeis.org/A000142)
 
+```
+>> Table(n!, {n, 0, 14})
+{1,1,2,6,24,120,720,5040,40320,362880,3628800,39916800,479001600,6227020800,
+87178291200}
+```
 
+The numbers `n` for which `n! + 1` is prime: [OEIS - A002981](https://oeis.org/A002981)
 
-
+```
+>> Select(Range(0, 45), PrimeQ(#! + 1) &)
+{0,1,2,3,11,27,37,41}
+```
 
 ### Implementation status
 

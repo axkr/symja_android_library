@@ -20,10 +20,12 @@ See:
 8*Catalan+Pi^2
 ```
 
+The decimal digits of the constant: [OEIS - A006752](https://oeis.org/A006752)
 
-
-
-
+```
+>> First(RealDigits(Catalan, 10, 30))
+{9,1,5,9,6,5,5,9,4,1,7,7,2,1,9,0,1,5,0,5,4,6,0,3,5,1,4,9,3,2}
+```
 
 ### Implementation status
 

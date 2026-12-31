@@ -17,10 +17,12 @@ See
 10.61381
 ```
 
+The decimal digits of the first positive zero of `BesselJ(0, x)`: [OEIS - A115368](https://oeis.org/A115368)
 
-
-
-
+```
+>> First(RealDigits(N(BesselJZero(0, 1), 40), 10, 30))
+{2,4,0,4,8,2,5,5,5,7,6,9,5,7,7,2,7,6,8,6,2,1,6,3,1,8,7,9,3,2}
+```
 
 ### Implementation status
 

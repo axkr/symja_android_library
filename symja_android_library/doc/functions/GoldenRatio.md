@@ -17,6 +17,13 @@ See
 1.618033988749895
 ```
 
+The decimal digits of the constant: [OEIS - A001622](https://oeis.org/A001622)
+
+```
+>> First(RealDigits(GoldenRatio, 10, 30))
+{1,6,1,8,0,3,3,9,8,8,7,4,9,8,9,4,8,4,8,2,0,4,5,8,6,8,3,4,3,6}
+```
+
 ### Related terms 
 [GoldenAngle](GoldenAngle.md), [E](E.md), [EulerGamma](EulerGamma.md) 
  

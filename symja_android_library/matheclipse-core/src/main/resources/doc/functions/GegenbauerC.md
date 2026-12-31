@@ -22,12 +22,13 @@ See:
 >> GegenbauerC(3, 1 + I)
 -22/3+I*10/3
 ```
-    
 
+The values for the parameter `2` at `1` are the tetrahedral numbers: [OEIS - A000292](https://oeis.org/A000292)
 
-
-
-
+```
+>> Table(GegenbauerC(n, 2, 1), {n, 0, 14})
+{1,4,10,20,35,56,84,120,165,220,286,364,455,560,680}
+```
 
 ### Implementation status
 

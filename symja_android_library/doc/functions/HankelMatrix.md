@@ -29,6 +29,12 @@ HankelMatrix(vector1, vector2)
  {d,y,z}}
 ```
 
+The absolute values of the determinants for the first column `1, 2, ..., n` are `n^n`: [OEIS - A000312](https://oeis.org/A000312)
+
+```
+>> Table(Abs(Det(HankelMatrix(n))), {n, 1, 8})
+{1,4,27,256,3125,46656,823543,16777216}
+```
 
 ### Implementation status
 

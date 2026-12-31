@@ -25,10 +25,19 @@ See:
 1520097643918070802691/1806
 ```
 
+The numerators of the Bernoulli numbers: [OEIS - A027641](https://oeis.org/A027641)
 
+```
+>> Table(Numerator(BernoulliB(n)), {n, 0, 20})
+{1,-1,1,0,-1,0,1,0,-1,0,5,0,-691,0,7,0,-3617,0,43867,0,-174611}
+```
 
+The denominators of the Bernoulli numbers: [OEIS - A027642](https://oeis.org/A027642)
 
-
+```
+>> Table(Denominator(BernoulliB(n)), {n, 0, 20})
+{1,2,6,1,30,1,42,1,30,1,66,1,2730,1,6,1,510,1,798,1,330}
+```
 
 ### Implementation status
 

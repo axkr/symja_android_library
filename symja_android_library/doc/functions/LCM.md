@@ -18,6 +18,14 @@ See
 600
 ```
 
+The least common multiple of the numbers from `1` to `n`: [OEIS - A003418](https://oeis.org/A003418)
+
+```
+>> Table(Apply(LCM, Range(n)), {n, 1, 20})
+{1,2,6,12,60,60,420,840,2520,2520,27720,27720,360360,360360,360360,720720,
+12252240,12252240,232792560,232792560}
+```
+
 ### Related terms 
 [GCD](GCD.md)
 

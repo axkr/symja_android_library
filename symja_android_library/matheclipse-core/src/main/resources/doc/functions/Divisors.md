@@ -22,10 +22,20 @@ See:
 {1,2,3,5,6,10,15,30,67,134,201,335,402,670,1005,2010}
 ```
 
+The divisors of `1`, `2`, `3`, ... one after the other: [OEIS - A027750](https://oeis.org/A027750)
 
+```
+>> Flatten(Map(Divisors, Range(14)))
+{1,1,2,1,3,1,2,4,1,5,1,2,3,6,1,7,1,2,4,8,1,3,9,1,2,5,10,1,11,1,2,3,4,6,12,1,13,1,
+2,7,14}
+```
 
+The numbers `n` for which `n` and `n + 1` have the same number of divisors: [OEIS - A005237](https://oeis.org/A005237)
 
-
+```
+>> Select(Range(140), Length(Divisors(#)) == Length(Divisors(# + 1)) &)
+{2,14,21,26,33,34,38,44,57,75,85,86,93,94,98,104,116,118,122,133,135}
+```
 
 ### Implementation status
 

@@ -36,11 +36,12 @@ Divide by 2 until the result is no longer an integer:
 {1,2,3,4,5,6,7,8,9,10}
 ```
 
+The steps of the `3*n + 1` problem from `9` down to `1`: [OEIS - A033479](https://oeis.org/A033479)
 
-
-
-
-
+```
+>> NestWhileList(If(EvenQ(#), #/2, 3*# + 1) &, 9, # > 1 &)
+{9,28,14,7,22,11,34,17,52,26,13,40,20,10,5,16,8,4,2,1}
+```
 
 ### Implementation status
 

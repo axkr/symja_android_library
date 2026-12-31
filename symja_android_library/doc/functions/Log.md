@@ -45,10 +45,12 @@ Indeterminate
  
 ```
 
+The decimal digits of the natural logarithm of `2`: [OEIS - A002162](https://oeis.org/A002162)
 
-
-
-
+```
+>> First(RealDigits(Log(2), 10, 30))
+{6,9,3,1,4,7,1,8,0,5,5,9,9,4,5,3,0,9,4,1,7,2,3,2,1,2,1,4,5,8}
+```
 
 ### Implementation status
 

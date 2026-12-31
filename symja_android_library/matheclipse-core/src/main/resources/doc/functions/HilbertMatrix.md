@@ -23,10 +23,12 @@ See
  {1/2,1/3}}
 ```
 
+The reciprocals of the determinants are integers: [OEIS - A005249](https://oeis.org/A005249)
 
-
-
-
+```
+>> Table(1/Det(HilbertMatrix(n)), {n, 1, 6})
+{1,12,2160,6048000,266716800000,186313420339200000}
+```
 
 ### Implementation status
 

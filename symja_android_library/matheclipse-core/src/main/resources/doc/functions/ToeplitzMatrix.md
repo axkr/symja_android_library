@@ -38,10 +38,12 @@ See
  {c,b,a,1,2,3}}
 ```
 
+The absolute values of the determinants for the first row `1, 2, ..., n`: [OEIS - A001792](https://oeis.org/A001792)
 
-
-
-
+```
+>> Table(Abs(Det(ToeplitzMatrix(n))), {n, 1, 12})
+{1,3,8,20,48,112,256,576,1280,2816,6144,13312}
+```
 
 ### Implementation status
 

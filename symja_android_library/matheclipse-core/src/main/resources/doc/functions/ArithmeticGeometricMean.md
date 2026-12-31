@@ -17,6 +17,13 @@ See:
 {12.874,14.88314,16.37375,17.62155}
 ```
 
+The decimal digits of the mean of `1` and `Sqrt(2)`: [OEIS - A053004](https://oeis.org/A053004)
+
+```
+>> First(RealDigits(N(ArithmeticGeometricMean(1, Sqrt(2)), 40), 10, 30))
+{1,1,9,8,1,4,0,2,3,4,7,3,5,5,9,2,2,0,7,4,3,9,9,2,2,4,9,2,2,8}
+```
+
 ### Related terms 
 [GeometricMean](GeometricMean.md), [HarmonicMean](HarmonicMean.md), [Mean](Mean.md), [Median](Median.md)
 

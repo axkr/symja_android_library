@@ -18,7 +18,13 @@ See
 >> 2^3+3^3+4^3+6^3+10^3+19^3
 8174
 ```
- 
+
+The number of ways to write `n` as a sum of two squares, without regard to the order: [OEIS - A000161](https://oeis.org/A000161)
+
+```
+>> Table(Length(PowersRepresentations(n, 2, 2)), {n, 0, 26})
+{1,1,1,0,1,1,0,0,1,1,1,0,0,1,0,0,1,1,1,0,1,0,0,0,0,2,1}
+```
 
 ### Implementation status
 
