@@ -20,7 +20,7 @@ or
 sim[{"name1", "name2", ...}, t]
 ```
 
-> gives the values at the time `t`, or at a list of times.
+> gives the values at the time `t`, or at a list of times. The values are `True` or `False` for a Boolean variable, integers for an Integer one, and machine numbers for a Real one.
 
 ```
 sim["property"]
@@ -34,7 +34,7 @@ sim[{"property", pattern}]
 
 > gives the elements of a list property whose names match the string `pattern`.
 
-A name is a string, or a symbol if it is an identifier. The name of an array stands for all of its elements. `sim["x"']` is the derivative of `x`.
+A name is a string, or a symbol if it is an identifier. The name of an array stands for all of its elements. `SystemModelPlot` shows the values `0` and `1` for a Boolean variable. `sim["x"']` is the derivative of `x`.
 
 `"Properties"` gives the list of the properties:
 

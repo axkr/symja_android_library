@@ -7,6 +7,7 @@ import java.io.PrintStream;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 
 /** Loads Modelica source code and checks the values of a simulation. */
@@ -35,13 +36,19 @@ abstract class ModelicaTestCase {
     String[] names = variables.split(",(?![^\\[]*\\])");
     IExpr actual = evaluator.eval("N(SystemModelSimulate(\"" + model + "\", 3)[{\""
         + String.join("\",\"", names) + "\"}, " + time + "])");
-    double[] values = actual.toDoubleVector();
-    assertTrue(values != null, actual.toString());
-    double[] exact = evaluator.eval("N({" + expected + "})").toDoubleVector();
-    assertEquals(exact.length, values.length);
-    for (int i = 0; i < values.length; i++) {
-      assertEquals(exact[i], values[i], 1.0e-5 * Math.max(1.0, Math.abs(exact[i])),
-          names[i]);
+    IExpr exact = evaluator.eval("N({" + expected + "})");
+    assertEquals(names.length, exact.argSize());
+    assertTrue(actual.isList() && actual.argSize() == names.length, actual.toString());
+    for (int i = 0; i < names.length; i++) {
+      IExpr value = ((IAST) actual).get(i + 1);
+      IExpr other = ((IAST) exact).get(i + 1);
+      if (other.isTrue() || other.isFalse()) {
+        assertEquals(other, value, names[i]);
+        continue;
+      }
+      assertTrue(value.isReal(), actual.toString());
+      double x = other.evalf();
+      assertEquals(x, value.evalf(), 1.0e-5 * Math.max(1.0, Math.abs(x)), names[i]);
     }
   }
 

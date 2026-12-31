@@ -370,6 +370,14 @@ final class SystemModelRegistry {
   }
 
   private Found lookUp(String type, SystemModel enclosing) {
+    if (type.startsWith(SystemModel.INHERITED)) {
+      SystemModel outer = findExactly(SystemModel.enclosing(enclosing.name()));
+      String end = "." + type.substring(SystemModel.INHERITED.length());
+      return outer == null ? null
+          : withBases(outer).stream().filter(base -> !base.name().equals(outer.name()))
+              .map(base -> findExactly(base.name() + end)).filter(Objects::nonNull).findFirst()
+              .map(Found::new).orElse(null);
+    }
     if (type.startsWith(".")) {
       return byFullName(type.substring(1));
     }

@@ -568,4 +568,16 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
         + "{t,0,5},DiscreteVariables->{n,m,h})", //
         "{0,1,1,0,0,1}");
   }
+
+  /** Late events with <code>a || b</code> in their condition act together with the other ones. */
+  @Test
+  public void testLateEventsTogether() {
+    String events = "WhenEvent(t>1, {a(t)->1}, \"Alternative\"->{0,0}), "
+        + "WhenEvent(a(t)>1/2&&b(t)>1/2, {b(t)->0}, \"Alternative\"->{1,0,1}), "
+        + "WhenEvent((a(t)>1/2&&b(t)>1/2||d(t)>3/2)&&d(t)<=1/2, {d(t)->1}, "
+        + "\"Alternative\"->{2,0,1})";
+    check("Through(NDSolveValue({a(0)==0, b(0)==1, d(0)==0, c'(t)==1, c(0)==0, " + events
+        + "}, {a, b, d}, {t, 0, 2}, DiscreteVariables->{a, b, d})[1.5])", //
+        "{1.0,0.0,1.0}");
+  }
 }

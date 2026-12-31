@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.IntFunction;
+import java.util.function.UnaryOperator;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -83,6 +85,7 @@ final class ImplicitSystem {
   /** The numbers near which the values are searched, by their positions. */
   private final double[] start;
   private int coupled = 0;
+  private final UnaryOperator<IExpr> rate;
   private final ISymbol head;
 
   /**
@@ -91,12 +94,15 @@ final class ImplicitSystem {
    * @param preference the functions with greater numbers rather become states
    * @param startValues the values near which a solution is searched
    * @param given other functions of the time, whose derivatives are zero
+   * @param rate gives the derivative of an expression with respect to the time
    * @param duration the time of the simulation
    */
   ImplicitSystem(List<IExpr> equations, List<IExpr> functions, int[] preference,
-      double[] startValues, List<IExpr> given, IExpr time, double duration, EvalEngine engine) {
+      double[] startValues, List<IExpr> given, IExpr time, UnaryOperator<IExpr> rate, double duration,
+      EvalEngine engine) {
     this.functions = functions;
     this.time = time;
+    this.rate = rate;
     this.damping = DAMPING / duration;
     this.preference = preference;
     this.engine = engine;
@@ -251,6 +257,39 @@ final class ImplicitSystem {
     });
   }
 
+  /**
+   * All equations with their derivatives, as expressions which are zero.
+   *
+   * @param argumentValues the values for the {@link #arguments}
+   * @param other the value for another one of the {@link #values}, by its number
+   */
+  List<IExpr> equations(List<IExpr> argumentValues, IntFunction<IExpr> other) {
+    return equations.stream().flatMap(List::stream).map(equation -> F.subst(equation, x -> {
+      int argument = arguments.indexOf(x);
+      if (argument >= 0) {
+        return argumentValues.get(argument);
+      }
+      Integer slot = isDerivative(x) || numberOf.containsKey(x) ? slots.get(x) : null;
+      return slot == null ? F.NIL : other.apply(slot);
+    })).toList();
+  }
+
+  /** The functions and derivatives which the solution gives, by their numbers. */
+  List<IExpr> values() {
+    return List.copyOf(slots.keySet());
+  }
+
+  /** An expression with other values in the place of the calls of the numeric solution. */
+  IExpr opened(IExpr expr, IntFunction<IExpr> other) {
+    return F.subst(expr,
+        x -> x.isAST(head) ? other.apply(x.first().toIntDefault()) : F.NIL);
+  }
+
+  /** Search the values from now on near other numbers. */
+  void setStart(int slot, double value) {
+    start[slot] = value;
+  }
+
   // ---------------------------------------------------------------------------- the structure
 
   /** The functions and their derivatives in an expression. */
@@ -331,7 +370,7 @@ final class ImplicitSystem {
       List<IExpr> derivatives = equations.get(i);
       for (int k = 0; k < count[i]; k++) {
         engine.checkTimeLimit();
-        IExpr derivative = engine.evaluate(F.D(derivatives.get(k), time));
+        IExpr derivative = rate.apply(derivatives.get(k));
         derivative = engine.evaluate(F.subst(derivative, x -> {
           if (x.isAST1() && x.head().isAST1() && x.head().first().equals(S.Abs)) {
             return F.Sign(x.first());
@@ -649,7 +688,54 @@ final class ImplicitSystem {
   private volatile boolean isFinished = false;
 
   void setFinished(boolean isFinished) {
+    if (!isFinished) {
+      synchronized (path) {
+        path.clear();
+      }
+    }
     this.isFinished = isFinished;
+  }
+
+  /** The most points of the integration whose values are kept. */
+  private static final int MAX_PATH = 512;
+
+  /**
+   * Values during the integration. Equations such as a square may have several solutions, of which
+   * the integration follows one. A result is searched near it, whatever the time asked for before.
+   */
+  private final List<Known> path = new ArrayList<>();
+
+  private void addToPath(Known known) {
+    synchronized (path) {
+      if (path.size() >= MAX_PATH) {
+        for (int i = path.size() - 1; i >= 0; i -= 2) {
+          path.remove(i);
+        }
+      }
+      path.add(known);
+    }
+  }
+
+  /** The values during the integration which are nearest in time, <code>null</code> without any. */
+  private Known nearest(double[] numbers) {
+    synchronized (path) {
+      Known best = null;
+      double smallest = Double.POSITIVE_INFINITY;
+      boolean isSame = false;
+      int given = 2 + states.size();
+      for (Known known : path) {
+        double[] other = known.numbers;
+        double distance = Math.abs(other[1] - numbers[1]);
+        boolean isOne =
+            Arrays.equals(other, given, other.length, numbers, given, numbers.length);
+        if (isOne == isSame ? distance < smallest : isOne) {
+          best = known;
+          smallest = distance;
+          isSame = isOne;
+        }
+      }
+      return best;
+    }
   }
 
   /** The value where the equations have no solution, as in a step which is much too large. */
@@ -1095,7 +1181,12 @@ final class ImplicitSystem {
         }
       }
       if (known == null) {
-        known = new Known(numbers.clone(), points.isEmpty() ? null : points.get(0));
+        Known before = isFinished ? nearest(numbers) : null;
+        known = new Known(numbers.clone(),
+            before != null || points.isEmpty() ? before : points.get(0));
+        if (!isFinished) {
+          addToPath(known);
+        }
         List<Known> next = new ArrayList<>(POINTS);
         next.add(known);
         next.addAll(points.subList(0, Math.min(points.size(), POINTS - 1)));

@@ -237,7 +237,7 @@ public class SystemModelRedeclareTest extends ModelicaTestCase {
           end when;
         end Pick;
         """);
-    check("SystemModelSimulate(\"Pick\", 2.5)[\"y\", {0.5, 1.5, 2.4}]", "{5,6,7}");
+    check("SystemModelSimulate(\"Pick\", 2.5)[\"y\", {0.5, 1.5, 2.4}]", "{5.0,6.0,7.0}");
   }
 
   @Test

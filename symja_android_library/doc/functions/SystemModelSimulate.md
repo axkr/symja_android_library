@@ -36,7 +36,7 @@ A list `{c1, c2, ...}` as the value of a parameter or as an initial value gives 
 
 The `model` is a [SystemModel](SystemModel.md) object, the name of a loaded model, a `StateSpaceModel` or a `TransferFunctionModel`. Names of variables and parameters are strings, or symbols if the name is an identifier. `"motor.w"` is the variable `w` of the component `motor`.
 
-A variable without an initial value starts with its start value, or else with `0` or `False`. An input without a value keeps its start value. Truth values are the numbers `1` and `0` in the result.
+A variable without an initial value starts with its start value, or else with `0` or `False`. A state without a start value takes the one which gives a variable with `stateSelect=StateSelect.prefer` its start value, such as the level of a tank. An input without a value keeps its start value. Truth values are the numbers `1` and `0` in the result.
 
 The option `Method` is `"DASSL"` or `"CVODES"` for a variable step size, `"Euler"`, `"Heun"` or `"RungeKutta"` for a fixed one, or a list such as `{"DASSL", "Tolerance" -> 10^-10}` and `{"RungeKutta", "StepSize" -> 0.01}`. All of them are integrated by [NDSolve](NDSolve.md); `{"NDSolve", opt -> value, ...}` sets its options.
 
@@ -82,7 +82,7 @@ Other values for a whole array:
 SystemModel(Line)
 
 >> SystemModelSimulate("Line", 1, <|"ParameterValues" -> {"c" -> {5, 7}}|>)["y", 1]
-12
+12.0
 ```
 
 ### Related terms 

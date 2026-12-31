@@ -82,7 +82,7 @@ final class ModelicaParser {
   }
 
   /** The package with the mathematical functions. */
-  private static final String MATH = "Modelica.Math.";
+  static final String MATH = "Modelica.Math.";
 
   /** The predefined functions which complex arguments may have. */
   private static final Set<String> COMPLEX_FUNCTIONS = Set.of("size", "ndims", "fill", "sum",
@@ -211,6 +211,24 @@ final class ModelicaParser {
     /** Whether a loaded function has this name. */
     default boolean isFunction(String function) {
       return false;
+    }
+
+    /**
+     * The value of a function which is the argument of another one.
+     *
+     * @param arguments the arguments which it already has
+     */
+    default IExpr functionValue(String function, Map<String, IExpr> arguments) {
+      throw new ArgumentTypeException("not a loaded function: " + function);
+    }
+
+    /**
+     * The value of a <code>stream</code> variable of a connector outside of the component.
+     *
+     * @param isActual whether it is the value of what flows, in both directions
+     */
+    default IExpr stream(String name, boolean isActual) {
+      throw new ArgumentTypeException("inStream is only possible in a simulation");
     }
 
     /** The value of <code>initial()</code>, which is only true at the start. */
@@ -885,7 +903,10 @@ final class ModelicaParser {
     if (kind.equals("operator") || isOperator && !isOperatorRecord) {
       operators.add(parts.name);
     }
-    boolean isRead = (!isOperator || isOperatorRecord) && !isExtended;
+    if (isExtended) {
+      parts.extendsModels.add(new Extension(SystemModel.INHERITED + simpleName, modifiers()));
+    }
+    boolean isRead = !isOperator || isOperatorRecord;
     int outerDepth = depth++;
     parts.specialization = kind;
     if (operators.contains(parts.name)) {
@@ -1217,32 +1238,76 @@ final class ModelicaParser {
 
   /** Write the full names of the imported ones from the current token up to another one. */
   private void replaceNames(Map<String, String> imported, int end) {
+    Map<String, List<int[]>> hidden = hiddenNames(imported.keySet(), end);
     List<Token> changed = new ArrayList<>(tokens.subList(0, position));
     for (int i = position; i < tokens.size(); i++) {
       Token token = tokens.get(i);
       Token previous = tokens.get(Math.max(0, i - 1));
       String fullName = i < end && token.kind() == Kind.NAME && !previous.is(".")
           && !previous.is("end") && !previous.is("import") ? imported.get(token.text()) : null;
+      int k = i;
       if (fullName == null || tokens.get(i + 1).is("=")
-          && (previous.is("(") || previous.is(","))) {
+          && (previous.is("(") || previous.is(","))
+          || hidden.getOrDefault(token.text(), List.of()).stream()
+              .anyMatch(range -> range[0] <= k && k < range[1])) {
         changed.add(token);
         continue;
       }
-      boolean isElement = CLASSES.contains(previous.text()) || previous.kind() == Kind.NAME
-          && !ModelicaNames.isKeyword(previous.text()) && !isClassName(i - 1);
-      if (isElement) {
-        // another element has this name
-        throw new ArgumentTypeException("this name is imported: " + token.text());
-      }
       String[] names = fullName.split("\\.");
-      for (int k = 0; k < names.length; k++) {
-        if (k > 0) {
+      for (int n = 0; n < names.length; n++) {
+        if (n > 0) {
           changed.add(new Token(Kind.SYMBOL, ".", token.start(), token.end()));
         }
-        changed.add(new Token(Kind.NAME, names[k], token.start(), token.end()));
+        changed.add(new Token(Kind.NAME, names[n], token.start(), token.end()));
       }
     }
     tokens = changed;
+  }
+
+  /**
+   * The parts of the source code in which an imported name means something else: the classes with an
+   * element of their own which has this name.
+   *
+   * @param end the end of the class which imports the names
+   * @return the first token of each class and the one after it
+   * @throws ArgumentTypeException if the class itself has such an element
+   */
+  private Map<String, List<int[]>> hiddenNames(Set<String> imported, int end) {
+    Map<String, List<int[]>> hidden = new HashMap<>();
+    for (int i = position; i < Math.min(end, tokens.size()); i++) {
+      Token token = tokens.get(i);
+      Token previous = tokens.get(Math.max(0, i - 1));
+      boolean isElement = token.kind() == Kind.NAME && imported.contains(token.text())
+          && (CLASSES.contains(previous.text()) || previous.is("]") || previous.kind() == Kind.NAME
+              && !ModelicaNames.isKeyword(previous.text()) && !isClassName(i - 1));
+      if (isElement) {
+        int[] range = classAround(CLASSES.contains(previous.text()) ? i - 1 : i);
+        if (range == null) {
+          throw new ArgumentTypeException("this name is imported: " + token.text());
+        }
+        hidden.computeIfAbsent(token.text(), x -> new ArrayList<>()).add(range);
+      }
+    }
+    return hidden;
+  }
+
+  /** The class around a token which starts at the current one or later, or <code>null</code>. */
+  private int[] classAround(int i) {
+    for (int k = i - 1; k >= position; k--) {
+      if (CLASSES.contains(tokens.get(k).text()) && tokens.get(k + 1).kind() == Kind.NAME
+          && (k == 0 || !tokens.get(k - 1).is("end")) && !tokens.get(k + 2).is("=")) {
+        String name = tokens.get(tokens.get(k + 1).is("extends") ? k + 2 : k + 1).text();
+        for (int last = k; last + 1 < tokens.size(); last++) {
+          if (tokens.get(last).is("end") && tokens.get(last + 1).text().equals(name)) {
+            if (last > i) {
+              return new int[] {k, last + 2};
+            }
+            break;
+          }
+        }
+      }
+    }
+    return null;
   }
 
   /** Whether a token is the name in the first line of a class, after which its elements start. */
@@ -1322,7 +1387,7 @@ final class ModelicaParser {
   }
 
   private String prefix() {
-    return List.of("parameter", "constant", "discrete", "input", "output", "flow")
+    return List.of("parameter", "constant", "discrete", "input", "output", "flow", "stream")
         .contains(peek().text()) ? next().text() : "";
   }
 
@@ -1667,6 +1732,9 @@ final class ModelicaParser {
     expect("(");
     int first = position;
     do {
+      if (peek().kind() == Kind.NAME && tokens.get(position + 1).is("=")) {
+        position += 2;
+      }
       expression();
     } while (accept(","));
     String text = text(first);
@@ -2359,6 +2427,22 @@ final class ModelicaParser {
       expect(")");
       return isSkipping() ? S.None : F.ZZ(names.cardinality(connector));
     }
+    if ((peek().is("inStream") || peek().is("actualStream")) && tokens.get(position + 1).is("(")) {
+      boolean isActual = next().is("actualStream");
+      next();
+      IExpr elements = S.None;
+      if (isSkipping()) {
+        componentReference();
+      } else {
+        elements = elementNames();
+      }
+      expect(")");
+      return isSkipping() ? S.None
+          : ModelicaArrays.map(elements, name -> names.stream(name.toString(), isActual));
+    }
+    if (peek().is("function")) {
+      return functionValue();
+    }
     if (peek().is("Connections") && tokens.get(position + 1).is(".")
         && (tokens.get(position + 2).is("isRoot") || tokens.get(position + 2).is("rooted"))
         && tokens.get(position + 3).is("(")) {
@@ -2407,6 +2491,27 @@ final class ModelicaParser {
       return peek().is("[") ? part(name, value) : value;
     }
     return reference(0, "");
+  }
+
+  /** Read <code>function f(a = x)</code>, a function which already has some of its arguments. */
+  private IExpr functionValue() {
+    next();
+    int first = position;
+    do {
+      identifierOrFunction();
+    } while (accept("."));
+    String name = text(first);
+    Map<String, IExpr> arguments = new LinkedHashMap<>();
+    expect("(");
+    if (!peek().is(")")) {
+      do {
+        String key = next().text();
+        expect("=");
+        arguments.put(key, expression());
+      } while (accept(","));
+    }
+    expect(")");
+    return isSkipping() ? S.None : names.functionValue(name, arguments);
   }
 
   /** The exact value of a constant of the standard library, or <code>null</code>. */
@@ -2515,6 +2620,13 @@ final class ModelicaParser {
         continue;
       }
       List<String> members = names.members(path);
+      if (members == null && part.isList() && names.members(path + "[]") != null) {
+        // the elements of all records in an array
+        positions.add(ModelicaArrays.numbers(part.argSize()));
+        part = part.argSize() == 0 ? S.None : part.first();
+        path += "[]";
+        members = names.members(path);
+      }
       Token dot = next();
       String member = identifier();
       int k = members == null ? -1 : members.indexOf(member);
@@ -2523,7 +2635,15 @@ final class ModelicaParser {
             "there is no element " + member + " in " + path + " at position " + dot.start());
       }
       positions.add(F.ZZ(k + 1));
-      part = part.isList() || ModelicaComplex.isComplex(part) ? ((IAST) part).get(k + 1) : S.None;
+      if (part.isList() || ModelicaComplex.isComplex(part)) {
+        if (part.argSize() != members.size()) {
+          throw new ArgumentTypeException("the value " + part + " of " + path
+              + " doesn't have the elements " + members);
+        }
+        part = ((IAST) part).get(k + 1);
+      } else {
+        part = S.None;
+      }
       path += "." + member;
     }
     return positions;
@@ -2737,8 +2857,8 @@ final class ModelicaParser {
       return predefined(name, arguments.subList(0, 2));
     }
     if (count == 3 && name.equals("semiLinear")) {
-      return F.If(F.GreaterEqual(x, F.C0), F.Times(arguments.get(1), x),
-          F.Times(arguments.get(2), x));
+      return ModelicaArrays.map(arguments.get(1), arguments.get(2),
+          (a, b) -> F.If(F.GreaterEqual(x, F.C0), F.Times(a, x), F.Times(b, x)));
     }
     return null;
   }

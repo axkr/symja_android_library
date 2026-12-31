@@ -65,6 +65,10 @@ The classes in `org.matheclipse.model`:
 - `ModelicaComplex`: the operators for complex numbers, which are pairs of expressions.
 - `Procedure`: executes the statements of a function or an algorithm with expressions as values, so a call is
   replaced by the expressions of the results.
+- `NumericProcedure`: the same for numbers, by a translation into operations with machine numbers, such as for the
+  properties of water. What it can't translate is left to `Procedure`.
+- `MatrixFunctions`: `solve`, `inv`, `eigenValues` and other functions of `Modelica.Math.Matrices`, which the library
+  calls from LAPACK.
 - `ConnectionGraph`: the spanning tree of the connectors with more variables than equations need, such as the
   reference angle of an AC circuit, for `Connections.root` and similar functions.
 - `RandomNumbers`: the generators of `Modelica.Math.Random` with the same numbers as in the library.
@@ -74,6 +78,7 @@ The classes in `org.matheclipse.model`:
 - `ImplicitSystem`: the numeric way for equations without a solution for the derivatives in closed form. It
   differentiates the constraints between states, orders the equations, and solves the coupled ones with Newton's
   method in each step. `NDSolve` calls it as a function of the states.
+- `StartValues`: guesses for the values at the start, one after the other from equations with a single unknown.
 - `ClockedPartitions`: the variables which only change at the ticks of a clock, with the clocks which follow from
   `subSample`, `superSample`, `shiftSample`, `backSample` and `noClock`. `ClockOperators` are the clocked operators, and
   `ClockFunction` calculates the values of a partition at its ticks.
@@ -112,7 +117,9 @@ use the constants of the packages around it, or of another package by its name. 
 of a package is a model of its own; if one is changed, only its definition is written again in the source code of
 the package.
 
-Source code with `external` functions or `stream` connectors is
+A package may extend a class which it inherits, `redeclare model extends Volume(...)`, and `Export` writes it that way.
+
+Source code with `external` functions or the class `operator` is
 loaded and written unchanged, but its contents aren't available as properties, and it can't be simulated. The
 models of a package with such an element are still read. A model can't get another name if a class that uses it
 has such an element.
@@ -142,15 +149,22 @@ Models of Symja, and `.mo` files which are read completely. The components are l
 
 They have no heat ports, supports and kinds of initialization (`initType`); the ones of the imported library do.
 
-383 of the 489 examples of the version 4.2 in `Blocks`, `Clocked`, `ComplexBlocks`, `Electrical`, `Magnetic`, `Math`,
-`Mechanics`, `StateGraph`, `Thermal` and `Utilities` can be simulated within 30 seconds each, among them all of
+413 of the 489 examples of the version 4.2 in `Blocks`, `Clocked`, `ComplexBlocks`, `Electrical`, `Magnetic`, `Math`,
+`Mechanics`, `StateGraph`, `Thermal` and `Utilities` can be simulated within 45 seconds each, among them all of
 `Mechanics.MultiBody`, with ideal diodes and thyristors, friction which sticks, `delay`, clocks and expandable
-connectors. Of 306 which were compared with OpenModelica 258 have the same results. Most of the 106 examples which
-don't finish need more time, such as machines at an inverter. Not possible are:
+connectors. Of 306 which were compared with OpenModelica 258 have the same results. Most of the 76 examples which
+don't finish need more time, such as machines at an inverter.
 
-- `stream` connectors, media and fluids, the operators of an `operator record` other than `Complex`
-- strings as variables, functions as arguments, `impureRandom`, `external` functions other than the ones for
-  tables and random numbers
+24 of the 44 examples in `Fluid` and `Media` can be simulated within 35 seconds, such as tanks, valves, a heating
+system and mixtures of gases. The other ones mostly need more time, such as pipes which are divided into many
+segments, refrigerants and moist air. `DrumBoiler` and `PumpingSystem` find no values for the start, and
+`ControlledTanks` stops when the second tank runs empty for the last time.
+
+Not possible are:
+
+- the operators of an `operator record` other than `Complex`
+- strings as variables, `impureRandom`, `external` functions other than the ones for tables, matrices and random
+  numbers, such as reading a file
 
 Things to know:
 
@@ -172,11 +186,16 @@ Things to know:
   can't be such parameters. A branch whose condition only contains parameters may use elements of an array
   which don't exist if the condition is false; the equations are then made for its value, too.
 - A function is replaced by the expression of its result. If this expression gets too long, or the number of the
-  steps of a `while` loop depends on variables, the function is computed for the numbers at each time. It then
-  has no derivative, and the sizes of its results may not depend on variables. The depth of a recursion may not depend on
-  variables.
+  steps of a `while` loop depends on variables, the function is computed for the numbers at each time. Its
+  derivative is then a difference quotient, so it should be exact to more than ten digits, and the sizes of its results
+  may not depend on variables. The depth of a recursion may not depend on variables. An argument may be a function,
+  also with some of its own arguments, `area(function parabola(a = 3), 2)`.
+- `inStream` and `actualStream` of a connector with several connections is the mixture of what flows into it.
+  While nothing flows it is the mean value of the others. A connector with `stream` variables needs a `flow` variable.
+- The properties of real media are calculated by long functions, so models with water or refrigerants take
+  much more time than the ones with a liquid of constant density.
 - `assert` is checked if its condition is known before the simulation. Otherwise, and in a branch whose own
-  condition isn't known, it is ignored.
+  condition isn't known, it is ignored. One in a function which is computed for numbers is checked at each time.
 - An Integer or Boolean variable which an algorithm sets only under a condition keeps its last value. The values
   which it gets there have to be constants, or the algorithm only uses and sets Integer and Boolean variables: its
   statements are then executed whenever one of these variables changes. The statements can use the last value.
@@ -189,6 +208,8 @@ Things to know:
 - A subscript which changes during the simulation, `v[i]`, is a `Piecewise` expression with a branch for each element.
 - Values at the start which `initial equation` or `fixed = false` parameters need are searched near the start
   values. If the equations have several solutions, this may be another one than in other tools.
+  A state without a start value gets the one which gives a variable with
+  `stateSelect = StateSelect.prefer` its start value.
   The values of a parameter with `fixed = false` for which there is an initial equation `p = ...` with other
   parameters and the start time are calculated directly.
 - The branches of an `if` equation whose condition changes may contain loops and other `if` equations, but no

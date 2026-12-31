@@ -11,8 +11,8 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 
 /**
- * The functions of the standard library which are written in C there: the interpolation of tables,
- * and the ones for strings.
+ * The functions of the standard library which aren't written in Modelica there: the interpolation
+ * of tables, and the ones for strings, random numbers and matrices.
  */
 final class ExternalFunctions {
 
@@ -30,6 +30,7 @@ final class ExternalFunctions {
       TABLES + "AbscissaUmin", List.of("tableID"), //
       TABLES + "AbscissaUmax", List.of("tableID"), //
       STRINGS + "substring", List.of("string", "startIndex", "endIndex"), //
+      STRINGS + "compare", List.of("string1", "string2", "caseSensitive"), //
       STRINGS + "length", List.of("string"));
 
   /** The settings of a table, whose value is the list of them. */
@@ -39,7 +40,8 @@ final class ExternalFunctions {
   private ExternalFunctions() {}
 
   static boolean isExternal(String name) {
-    return ARGUMENTS.containsKey(name) || RandomNumbers.ARGUMENTS.containsKey(name);
+    return ARGUMENTS.containsKey(name) || RandomNumbers.ARGUMENTS.containsKey(name)
+        || MatrixFunctions.ARGUMENTS.containsKey(name);
   }
 
   /**
@@ -50,7 +52,9 @@ final class ExternalFunctions {
   static List<IExpr> call(String name, List<IExpr> arguments, Map<String, IExpr> named,
       UnaryOperator<IExpr> known, EvalEngine engine) {
     boolean isRandom = RandomNumbers.ARGUMENTS.containsKey(name);
-    List<String> names = (isRandom ? RandomNumbers.ARGUMENTS : ARGUMENTS).get(name);
+    boolean isMatrix = MatrixFunctions.ARGUMENTS.containsKey(name);
+    List<String> names = (isRandom ? RandomNumbers.ARGUMENTS
+        : isMatrix ? MatrixFunctions.ARGUMENTS : ARGUMENTS).get(name);
     Map<String, IExpr> values = new HashMap<>(named);
     for (int i = 0; i < arguments.size() && i < names.size(); i++) {
       values.put(names.get(i), arguments.get(i));
@@ -59,6 +63,7 @@ final class ExternalFunctions {
       throw FlatModel.unsupported("not the arguments of the function " + name);
     }
     return isRandom ? RandomNumbers.call(name, values, known, engine)
+        : isMatrix ? MatrixFunctions.call(name, values, known, engine)
         : List.of(value(name, values, known, engine));
   }
 
@@ -75,6 +80,15 @@ final class ExternalFunctions {
         return table;
       }
       throw FlatModel.unsupported("a table in a file can't be simulated");
+    }
+    if (name.equals(STRINGS + "compare")) {
+      boolean isExact = !values.containsKey("caseSensitive")
+          || known.apply(values.get("caseSensitive")).isTrue();
+      String first = known.apply(argument(values, "string1", name)).toString();
+      String second = known.apply(argument(values, "string2", name)).toString();
+      // the numbers of the elements Less, Equal and Greater
+      return F.ZZ(2 + Integer
+          .signum(isExact ? first.compareTo(second) : first.compareToIgnoreCase(second)));
     }
     if (name.startsWith(STRINGS)) {
       String string = known.apply(argument(values, "string", name)).toString();

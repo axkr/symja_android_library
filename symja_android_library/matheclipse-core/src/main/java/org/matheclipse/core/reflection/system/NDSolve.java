@@ -8057,10 +8057,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
 
     private boolean hasHugeValue(IAST rules) {
-      final IAST parts = fCondition.isAnd() ? (IAST) fCondition : F.And(fCondition);
-      return parts.exists(part -> part.isAST2() && !(Math.abs(
+      // the condition may be a || b, whose parts aren't numbers
+      return fCondition.has(part -> part.isAST2() && isInequality(part) && !(Math.abs(
           fEngine.evalN(F.subst(F.Subtract(part.first(), part.second()), rules)).evalfNaN())
-          < HUGE_VALUE));
+          < HUGE_VALUE), false);
     }
 
     /** The state after the action of this late event. */

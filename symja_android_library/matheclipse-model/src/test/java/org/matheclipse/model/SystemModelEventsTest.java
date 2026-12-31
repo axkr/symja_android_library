@@ -49,7 +49,7 @@ public class SystemModelEventsTest extends ModelicaTestCase {
         end Pulses;
         """);
     check("SystemModelSimulate(\"Pulses\", 0.2)[{\"y\",\"n\",\"m\"}, {0.025,0.095,0.185}]",
-        "{{1,0,1},{1.0,4.0,9.0},{0.5,0.5,0.5}}");
+        "{{1.0,0.0,1.0},{1,4,9},{0.5,0.5,0.5}}");
   }
 
   /** <code>q</code> depends on its own last value through two other variables. */
@@ -72,10 +72,10 @@ public class SystemModelEventsTest extends ModelicaTestCase {
           q = o and not r;
         end Loop;
         """);
-    checkValues("Loop", "q,p", "1/2", "0, 0");
-    checkValues("Loop", "q,p", "6/5", "1, 1");
-    checkValues("Loop", "q,p", "9/5", "1, 1");
-    checkValues("Loop", "q,p", "5/2", "0, 0");
+    checkValues("Loop", "q,p", "1/2", "False, False");
+    checkValues("Loop", "q,p", "6/5", "True, True");
+    checkValues("Loop", "q,p", "9/5", "True, True");
+    checkValues("Loop", "q,p", "5/2", "False, False");
   }
 
   /** The timer starts at the same event at which the step becomes active. */
@@ -105,10 +105,10 @@ public class SystemModelEventsTest extends ModelicaTestCase {
           b = goB or pre(b) and not goA;
         end Steps;
         """);
-    checkValues("Steps", "a,b", "1/2", "1, 0");
-    checkValues("Steps", "a,b", "5/4", "0, 1");
-    checkValues("Steps", "a,b", "2", "1, 0");
-    checkValues("Steps", "a,b", "11/4", "0, 1");
+    checkValues("Steps", "a,b", "1/2", "True, False");
+    checkValues("Steps", "a,b", "5/4", "False, True");
+    checkValues("Steps", "a,b", "2", "True, False");
+    checkValues("Steps", "a,b", "11/4", "False, True");
   }
 
   /** The condition is the opposite one again and again, at the same value. */
@@ -353,6 +353,58 @@ public class SystemModelEventsTest extends ModelicaTestCase {
         + "equation der(x) = cos(3*time); when sample(0, 0.1) then k = pre(k)+1; end when; "
         + "when der(x) < 0 then n = pre(n)+1; end when; end Turns;\", \"MO\")");
     check("SystemModelSimulate(\"Turns\", 1)[{\"n\",\"k\"}, {0.45, 0.55, 0.95}]",
-        "{{0.0,1.0,1.0},{5.0,6.0,10.0}}");
+        "{{0,1,1},{5,6,10}}");
+  }
+
+  /** Two variables change together after the event which makes the condition of both true. */
+  @Test
+  public void testChangesOfTruthValues() {
+    load("model Handover Boolean a, na, b, nb, stop, fire, run; initial equation pre(na) = true; "
+        + "pre(nb) = false; pre(run) = true; pre(stop) = false; algorithm when pre(stop) then "
+        + "run := false; end when; equation when time > 1 then stop = true; end when; "
+        + "fire = stop and a; a = pre(na); na = a and not fire; b = pre(nb); "
+        + "nb = fire or b and not run; end Handover;");
+    checkValues("Handover", "a,b", "0.5", "True, False");
+    checkValues("Handover", "a,b", "2", "False, True");
+  }
+
+  /** At a time a Boolean variable is True or False, and a number is a machine number. */
+  @Test
+  public void testFormOfValues() {
+    load("model Forms Real x(start = 0, fixed = true); Real s = time^2; Boolean b = x > 1; "
+        + "Boolean c[2] = {time > 1/2, time > 3/2}; discrete Boolean d(start = true, fixed = true); "
+        + "parameter Boolean p = true; equation der(x) = 2; when time > 1 then d = false; "
+        + "end when; end Forms;");
+    evaluator.eval("sim = SystemModelSimulate(\"Forms\", 2)");
+    check("sim(\"b\", 1/4)", "False");
+    check("sim(\"b\", {1/4, 1})", "{False,True}");
+    check("sim({\"b\", \"d\", \"p\", \"s\"}, 3/2)", "{True,False,True,2.25}");
+    check("sim(\"c\", 1)", "{True,False}");
+    check("sim(\"c[2]\", 2)", "True");
+    check("Select(sim(\"VariableValues\", 3/4), !NumberQ(#[[2]])&)", //
+        "{b->True,c[1]->True,c[2]->False,d->True}");
+    check("{sim(\"d\")[3/2], sim(\"d\")[{1/2, 3/2}], sim(\"c\")[1]}",
+        "{False,{True,False},{True,False}}");
+    check("(\"b\" /. sim(\"VariableValues\"))[3/2]", "True");
+    check("Union(sim(\"RawData\", \"b\")[[1, All, 2]])", "{False,True}");
+    // the plot shows 0 and 1
+    check("FreeQ(SystemModelPlot(sim, {\"b\"}), _Line)", "False");
+  }
+
+  /** An Integer variable or parameter has integers as values, a Real parameter machine numbers. */
+  @Test
+  public void testFormOfIntegers() {
+    load("model Counts Real x(start = 0, fixed = true); Integer n(start = 4, fixed = true); "
+        + "Integer m[2] = {n, 2*n}; parameter Integer k = 3; parameter Real a = 7; "
+        + "parameter Real c[2] = {1, 1/2}; type Level = enumeration(low, high); "
+        + "parameter Level l = Level.high; equation der(x) = 1; "
+        + "when x > 1 then n = pre(n) + k; end when; end Counts;");
+    evaluator.eval("sim = SystemModelSimulate(\"Counts\", 2)");
+    check("sim({\"n\", \"k\", \"a\", \"l\", \"c[2]\"}, 3/2)", "{7,3,7.0,2,0.5}");
+    check("sim(\"n\", {1/2, 3/2})", "{4,7}");
+    check("sim(\"m\", 3/2)", "{7,14}");
+    check("{sim(\"n\")[3/2], sim(\"k\"), sim(\"a\")}", "{7,3,7.0}");
+    check("sim(\"ParameterValues\")", "{k->3,a->7.0,c[1]->1.0,c[2]->0.5,l->2}");
+    check("Union(sim(\"RawData\", \"n\")[[1, All, 2]])", "{4,7}");
   }
 }

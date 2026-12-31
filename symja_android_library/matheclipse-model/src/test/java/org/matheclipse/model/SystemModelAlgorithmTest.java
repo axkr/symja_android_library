@@ -81,9 +81,9 @@ public class SystemModelAlgorithmTest extends ModelicaTestCase {
           if edge(u) then j := j + 1; end if;
         end Edges;
         """);
-    checkValues("Edges", "k,j,y,z", "1/8", "0, 0, 0, 0");
-    checkValues("Edges", "k,j,y,z", "1", "1, 1, 0, 0");
-    checkValues("Edges", "k,j,y,z", "5/2", "2, 2, 0, 0");
+    checkValues("Edges", "k,j,y,z", "1/8", "0, 0, False, False");
+    checkValues("Edges", "k,j,y,z", "1", "1, 1, False, False");
+    checkValues("Edges", "k,j,y,z", "5/2", "2, 2, False, False");
   }
 
   /** The variables keep their values while <code>b</code> is false. */
@@ -169,7 +169,7 @@ public class SystemModelAlgorithmTest extends ModelicaTestCase {
         end Buttons;
         """);
     checkValues("Buttons", "a.n,b.n,c.n,a.y,b.y,c.y,v[1],v[3]", "5/2",
-        "2, 3, 1, 0, 0, 1, 5/2, 2");
+        "2, 3, 1, False, False, True, 5/2, 2");
   }
 
   /** The equation determines the inner variable, and the names in it mean the outer one. */

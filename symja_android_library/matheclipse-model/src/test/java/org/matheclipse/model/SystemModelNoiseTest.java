@@ -48,7 +48,7 @@ public class SystemModelNoiseTest extends ModelicaTestCase {
           Boolean inside = r > 0 and r <= 1;
         end Seeds;
         """);
-    checkValues("Seeds", "same,other,inside", "1", "1, 1, 1");
+    checkValues("Seeds", "same,other,inside", "1", "True, True, True");
   }
 
   /** <code>SeedRandom</code> also determines the seed which a model chooses for itself. */

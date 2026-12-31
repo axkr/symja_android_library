@@ -40,12 +40,12 @@ public class SystemModelFrictionTest extends ModelicaTestCase {
         end Block;
         """);
     // the friction holds the block as long as 3*Sin(t) is below 6/5
-    checkValues("Block", "x,v,f,locked", "2/5", "0, 0, 3*Sin(2/5), 1");
+    checkValues("Block", "x,v,f,locked", "2/5", "0, 0, 3*Sin(2/5), True");
     // v'(t) == 3*Sin(t)-1-v(t)/10
     String speed = "(30*(Sin(t)-10*Cos(t))/101-10+"
         + "(10-30*(2/5-10*Sqrt(21)/5)/101)*E^(-(t-ArcSin(2/5))/10))";
     checkValues("Block", "v,f,locked", "2",
-        speed + "/.t->2, 1+(" + speed + ")/10/.t->2, 0");
+        speed + "/.t->2, 1+(" + speed + ")/10/.t->2, False");
   }
 
   @Test
@@ -60,9 +60,9 @@ public class SystemModelFrictionTest extends ModelicaTestCase {
         end Slide;
         """);
     // v(t) is 12*E^(-t/10)-10 until 10*Log(6/5)
-    checkValues("Slide", "x,v,locked", "1", "120*(1-E^(-1/10))-10, 12*E^(-1/10)-10, 0");
-    checkValues("Slide", "x,v,f,locked", "19/10", "20-100*Log(6/5), 0, 0, 1");
-    checkValues("Slide", "v,f,locked", "3", "-10*(1-E^(-1/10)), -1-(1-E^(-1/10)), 0");
+    checkValues("Slide", "x,v,locked", "1", "120*(1-E^(-1/10))-10, 12*E^(-1/10)-10, False");
+    checkValues("Slide", "x,v,f,locked", "19/10", "20-100*Log(6/5), 0, 0, True");
+    checkValues("Slide", "v,f,locked", "3", "-10*(1-E^(-1/10)), -1-(1-E^(-1/10)), False");
   }
 
   @Test
@@ -77,8 +77,8 @@ public class SystemModelFrictionTest extends ModelicaTestCase {
         end Clutch;
         """);
     // the difference 3-3*t/2 of the speeds vanishes at the time 2
-    checkValues("Clutch", "w1,w2,f,locked", "1", "5/2, 1, 1, 0");
-    checkValues("Clutch", "w1,w2,f,locked", "5/2", "2, 2, 0, 1");
+    checkValues("Clutch", "w1,w2,f,locked", "1", "5/2, 1, 1, False");
+    checkValues("Clutch", "w1,w2,f,locked", "5/2", "2, 2, 0, True");
   }
 
   @Test

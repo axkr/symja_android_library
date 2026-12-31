@@ -329,7 +329,7 @@ public class SystemModelFunctionsTest {
 
   @Test
   public void testImportUnsupportedElements() {
-    String source = "model B stream Real x; equation x = 1; end B;";
+    String source = "model B operator O function f end f; end O; Real x; equation x = 1; end B;";
     checkImport(source, "ModelicaString", source);
     check("imported[\"SystemEquations\"]", "Missing(NotAvailable)");
     check("imported[\"Balanced\"]", "Missing(NotAvailable)");
@@ -381,7 +381,7 @@ public class SystemModelFunctionsTest {
               end when;
             end B;
             """);
-    check("SystemModelSimulate(\"B\", 2)[\"act\", {0.5, 1.5}]", "{1.0,0.0}");
+    check("SystemModelSimulate(\"B\", 2)[\"act\", {0.5, 1.5}]", "{True,False}");
     check("Head(CreateSystemModel({x'(t)==If(act(t),1,-1), act(0)==1, "
         + "WhenEvent(x(t)>1, act(t)->False)}, t))", "CreateSystemModel");
   }
@@ -395,7 +395,7 @@ public class SystemModelFunctionsTest {
         "{flow_->5,k_1->7,loop_->2*flow_}");
     check("SystemModel(\"K\", {flow->6})[\"ParameterValues\"]", "{flow_->6,k_1->7,loop_->2*flow_}");
     check("SystemModelSimulate(\"K\", 1, <|\"ParameterValues\"->{Subscript(k,1)->3}|>)"
-        + "[\"ParameterValues\"]", "{flow_->5,k_1->3,loop_->10}");
+        + "[\"ParameterValues\"]", "{flow_->5.0,k_1->3.0,loop_->10.0}");
     check("SetSystemModel(\"K\", {nope->5})", "SetSystemModel(K,{nope->5})");
   }
 

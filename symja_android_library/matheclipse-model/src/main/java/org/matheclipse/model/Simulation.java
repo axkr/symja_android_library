@@ -14,9 +14,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
@@ -472,7 +474,7 @@ final class Simulation {
         if (parameter.value == null || parameterValues.containsKey(entry.getKey())) {
           continue;
         }
-        IExpr value = withKnownParameters(parameter.value);
+        IExpr value = withKnownBranches(withKnownParameters(parameter.value), open);
         if (value.isFree(x -> open.contains(x), false)) {
           value = engine.evaluate(value);
           boolean isValue = value.isTrue() || value.isFalse() || value.isString()
@@ -499,6 +501,22 @@ final class Simulation {
 
   /** The names of the parameters without a value. */
   private final Map<IExpr, String> openParameters = new HashMap<>();
+
+  /**
+   * An expression without the branches which aren't used, if their conditions are known: they may
+   * contain the parameter itself.
+   */
+  private IExpr withKnownBranches(IExpr expr, Set<ISymbol> open) {
+    return FlatModel.replace(expr, x -> {
+      if (!x.isAST(S.If, 4) || !x.first().isFree(y -> open.contains(y), false)) {
+        return F.NIL;
+      }
+      IExpr condition = engine.evaluate(x.first());
+      return condition.isTrue() || condition.isFalse()
+          ? withKnownBranches(((IAST) x).get(condition.isTrue() ? 2 : 3), open)
+          : F.NIL;
+    });
+  }
 
   private IExpr withKnownParameters(IExpr expr) {
     return F.subst(expr, x -> parameterRules.getOrDefault(x, F.NIL));
@@ -971,7 +989,7 @@ final class Simulation {
   }
 
   private IExpr differentiate(IExpr expr) {
-    IExpr result = F.subst(engine.evaluate(F.D(expr, model.time)),
+    IExpr result = F.subst(model.rate(expr),
         x -> x.isAST1() && x.head().isAST1() && x.head().first().equals(S.Abs)
             && x.head().head().isAST(S.Derivative, 2) && x.head().head().first().isOne()
                 ? F.Sign(x.first())
@@ -1333,7 +1351,7 @@ final class Simulation {
         equations.stream().<IExpr>map(e -> engine.evaluate(F.Subtract(e.lhs(), e.rhs()))).toList(),
         unknowns.stream().map(model::valueOf).toList(),
         unknowns.stream().mapToInt(v -> preference(v, states, reset)).toArray(),
-        unknowns.stream().mapToDouble(this::startNumber).toArray(), given, model.time,
+        unknowns.stream().mapToDouble(this::startNumber).toArray(), given, model.time, model::rate,
         to.evalf() - from.evalf(), engine);
   }
 
@@ -1602,12 +1620,86 @@ final class Simulation {
         }
       });
     }
+    if (found == null && symbols.length > 0) {
+      // the start values are far away, or some are much greater than the others
+      double[] size = new double[symbols.length];
+      for (int k = 0; k < size.length; k++) {
+        size[k] = Math.max(1.0 / weight[k], Math.abs(start[k]));
+      }
+      found = engine.withQuietMode(() -> {
+        for (int k = implicit == null ? 2 : 0; k < 4; k++) {
+          boolean isNearer = k % 2 == 1;
+          double[] all = k / 2 == 1
+              ? MinimumNormNewton.solveDamped(system, symbols, start, size, isNearer, engine)
+              : solutionOfAll(differences, symbols, start, size, rules, free, isNearer);
+          if (all != null) {
+            return all;
+          }
+        }
+        return null;
+      });
+    }
     if (found == null) {
       throw noInitialSolution();
     }
     for (int i = 0; i < symbols.length; i++) {
       initial.put(free.get(i), F.num(found[i] * weight[i]));
     }
+  }
+
+  /**
+   * Search the initial values together with all values which follow from them. The masses in a
+   * volume have no start values, but the pressures and temperatures from which they follow have, so
+   * the numeric solution for the masses which are zero is far away.
+   *
+   * @param rules give the symbols for the initial values
+   * @return the initial values, <code>null</code> if there is no solution
+   */
+  private double[] solutionOfAll(List<IExpr> differences, IExpr[] symbols, double[] start,
+      double[] size, IAST rules, List<Variable> free, boolean isNearer) {
+    List<IExpr> values = implicit.values();
+    Map<Integer, IExpr> others = new LinkedHashMap<>();
+    IntFunction<IExpr> other =
+        slot -> others.computeIfAbsent(slot, x -> FlatModel.newSymbol("w"));
+    List<IExpr> argumentValues =
+        implicitArguments.stream().map(x -> F.subst(atStart(x), rules)).toList();
+    List<IExpr> system = new ArrayList<>();
+    differences.forEach(x -> system.add(implicit.opened(x, other)));
+    system.addAll(implicit.equations(argumentValues, other));
+    system.replaceAll(engine::evaluate);
+    system.removeIf(IExpr::isNumber);
+    IExpr[] all = Arrays.copyOf(symbols, symbols.length + others.size());
+    double[] near = Arrays.copyOf(start, all.length);
+    boolean[] hasStart = new boolean[all.length];
+    for (int k = 0; k < symbols.length; k++) {
+      hasStart[k] = free.get(k).start != null;
+    }
+    int i = symbols.length;
+    for (Map.Entry<Integer, IExpr> entry : others.entrySet()) {
+      Variable variable = byValue.get(values.get(entry.getKey()));
+      all[i] = entry.getValue();
+      near[i] = variable == null ? 0.0 : startNumber(variable);
+      hasStart[i++] = variable != null && variable.start != null;
+    }
+    IExpr[] equal = system.toArray(IExpr[]::new);
+    double[] found = null;
+    for (int k = 0; k < 2 && found == null; k++) {
+      double[] first = near.clone();
+      StartValues.improve(equal, all, first, hasStart, k == 1, engine);
+      double[] scale = new double[first.length];
+      for (int j = 0; j < scale.length; j++) {
+        scale[j] = Math.max(j < size.length ? size[j] : 1.0, Math.abs(first[j]));
+      }
+      found = MinimumNormNewton.solveDamped(equal, all, first, scale, isNearer, engine);
+    }
+    if (found == null) {
+      return null;
+    }
+    i = symbols.length;
+    for (int slot : others.keySet()) {
+      implicit.setStart(slot, found[i++]);
+    }
+    return Arrays.copyOf(found, symbols.length);
   }
 
   private RuntimeException noInitialSolution() {
@@ -2248,7 +2340,7 @@ final class Simulation {
       return false;
     }
     // the values of a function with jumps have no derivative at them
-    IExpr rate = engine.evaluate(F.D(expr, model.time));
+    IExpr rate = model.rate(expr);
     return rate.isFree(x -> x == S.D || x == S.DiracDelta || x == S.Boole, true);
   }
 
@@ -2347,7 +2439,7 @@ final class Simulation {
       }
       IExpr result = definitions.getOrDefault(value, value);
       for (int i = 0; i < order; i++) {
-        result = F.subst(engine.evaluate(F.D(result, model.time)), rates);
+        result = F.subst(model.rate(result), rates);
       }
       return result;
     });
@@ -2392,6 +2484,52 @@ final class Simulation {
   private Variable variableAtStart(IExpr side) {
     IExpr value = FlatModel.withoutPre(side);
     return byValue.get(definitions.getOrDefault(value, value));
+  }
+
+  /**
+   * The start values of variables which should be a state, but follow from the actual ones, as the
+   * level in a tank from its mass. Each one replaces the missing start value of a state.
+   *
+   * @param open the conditions which determine other states
+   */
+  private List<Relation> preferredStarts(List<Variable> free, List<Relation> open) {
+    List<Relation> result = new ArrayList<>();
+    Set<ISymbol> states = new LinkedHashSet<>();
+    for (Variable variable : free) {
+      if (variable.start == null && !variable.isHeld && open.stream()
+          .allMatch(c -> c.lhs().isFree(variable.symbol) && c.rhs().isFree(variable.symbol))) {
+        states.add(variable.symbol);
+      }
+    }
+    definitions.forEach((value, expr) -> {
+      Variable variable = byValue.get(value);
+      if (variable.stateSelect > FlatModel.DEFAULT_SELECT && variable.start != null
+          && !variable.isFixed && !variable.isInput && !variable.isInteger()) {
+        states.stream().filter(state -> !expr.isFree(state)).findFirst().ifPresent(state -> {
+          states.remove(state);
+          result.add(new Relation(expr, variable.start));
+        });
+      }
+    });
+    return result;
+  }
+
+  /** Solve the conditions together with the preferred ones, without these if they contradict. */
+  private void withPreferred(List<Relation> open, List<Relation> preferred,
+      Consumer<List<Relation>> solver) {
+    if (!preferred.isEmpty()) {
+      Map<Variable, IExpr> last = new LinkedHashMap<>(initial);
+      List<Relation> all = new ArrayList<>(open);
+      all.addAll(preferred);
+      try {
+        solver.accept(all);
+        return;
+      } catch (ArgumentTypeException contradiction) {
+        initial.clear();
+        initial.putAll(last);
+      }
+    }
+    solver.accept(open);
   }
 
   private void initialValues() {
@@ -2459,9 +2597,12 @@ final class Simulation {
         open.add(condition);
       }
     }
+    List<Relation> preferred = preferredStarts(free, open);
     if (isNumeric) {
       open.addAll(integers);
-      nearestInitialValues(open, free);
+      withPreferred(open, preferred.subList(0,
+          Math.max(0, Math.min(preferred.size(), free.size() - open.size()))),
+          all -> nearestInitialValues(all, free));
       Map<IExpr, IExpr> before = new HashMap<>();
       first.forEach(c -> before.put(c.lhs().first(), initial.get(byValue.get(c.lhs().first()))));
       startValues(first, before);
@@ -2485,7 +2626,8 @@ final class Simulation {
     Map<IExpr, IExpr> before = new HashMap<>();
     first.forEach(c -> before.put(c.lhs().first(), initial.get(byValue.get(c.lhs().first()))));
     startValues(first, before);
-    solveConditions(open, free);
+    preferred.replaceAll(c -> new Relation(atStart(c.lhs()), c.rhs()));
+    withPreferred(open, preferred, all -> solveConditions(all, free));
     for (Variable variable : free) {
       if (!initial.containsKey(variable) && openConditions.isEmpty()) {
         initial.put(variable, variable.start != null ? variable.start : F.C0);
@@ -3544,7 +3686,16 @@ final class Simulation {
         names(stored.stream().filter(v -> v.isOutput && v.name.indexOf('.') < 0));
     return new SimulationDataExpr(F.stringx(model.name), solution.interval(), values, parameters,
         stateNames, outputs.isEmpty() ? stateNames : outputs, solution.events(),
-        solution.samples(), sensitivities);
+        solution.samples(), sensitivities, domains(stored));
+  }
+
+  /** The rules from the names of the variables and parameters to the domains of their values. */
+  private IAST domains(List<Variable> stored) {
+    IASTAppendable domains = F.ListAlloc();
+    stored.forEach(v -> domains.append(F.Rule(F.stringx(v.name), Variable.domain(v.type))));
+    parameterValues.keySet().forEach(name -> domains.append(
+        F.Rule(F.stringx(name), Variable.domain(model.parameters.get(name).type))));
+    return domains;
   }
 
   private static IAST names(Stream<Variable> variables) {

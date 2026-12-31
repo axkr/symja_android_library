@@ -86,8 +86,8 @@ public class SystemModelStructureTest extends ModelicaTestCase {
         + "if time > 1 and time < 2 then i := 1; elseif time > 2.5 then i := 3; end if; "
         + "if time > 0.5 then b := false; end if; if time >= 0 then k := 4; end if; "
         + "equation y = i*time; end Keeps;");
-    checkValues("Keeps", "i,k,b,y", "0.4", "7, 4, 1, 2.8");
-    checkValues("Keeps", "i,b,y", "1.5", "1, 0, 1.5");
+    checkValues("Keeps", "i,k,b,y", "0.4", "7, 4, True, 2.8");
+    checkValues("Keeps", "i,b,y", "1.5", "1, False, 1.5");
     checkValues("Keeps", "i", "2.2", "1");
     checkValues("Keeps", "i", "2.9", "3");
     // the statements may use the last value
@@ -96,11 +96,11 @@ public class SystemModelStructureTest extends ModelicaTestCase {
         + "if i < 5 then j := 2; end if; "
         + "up := if sin(3*time) > 0.5 then true elseif sin(3*time) < -0.5 then false else up; "
         + "end Uses;");
-    checkValues("Uses", "i,j,y,up", "0.5", "7, 0, 10.5, 1");
-    checkValues("Uses", "i,j,y,up", "1.1", "1, 2, 2.1, 1");
-    checkValues("Uses", "up", "2", "0");
-    checkValues("Uses", "up", "2.5", "1");
-    checkValues("Uses", "up", "1.3", "0");
+    checkValues("Uses", "i,j,y,up", "0.5", "7, 0, 10.5, True");
+    checkValues("Uses", "i,j,y,up", "1.1", "1, 2, 2.1, True");
+    checkValues("Uses", "up", "2", "False");
+    checkValues("Uses", "up", "2.5", "True");
+    checkValues("Uses", "up", "1.3", "False");
     load("model Counts Integer i; algorithm i := i + 1; end Counts;");
     checkError("may keep the last value of i", "Counts");
     load("model Chained Integer i, j; algorithm if time > 1 then i := 1; end if; "
@@ -351,8 +351,8 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     load("model Half Real x(start = 0, fixed = true); Boolean a, b, c; Integer k; equation "
         + "der(x) = 1; c = above(x); k = if c == (x > 1/2) then 1 else 2; algorithm "
         + "a := x > 1/2; b := 2*x > 1; end Half;");
-    checkValues("Half", "a,b,c,k", "0.2", "0, 0, 0, 1");
-    checkValues("Half", "a,b,c,k", "1.5", "1, 1, 1, 1");
+    checkValues("Half", "a,b,c,k", "0.2", "False, False, False, 1");
+    checkValues("Half", "a,b,c,k", "1.5", "True, True, True, 1");
   }
 
   // ------------------------------------------------------------- variables of an algorithm
@@ -363,9 +363,9 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     load("model Fixed1 Real x = time; Integer n(start = 7, fixed = true); "
         + "Boolean b(start = false, fixed = true); algorithm if x < 0.5 then n := 1; "
         + "b := true; elseif x > 2 then n := 2; end if; end Fixed1;");
-    checkValues("Fixed1", "n,b", "0.2", "1, 1");
-    checkValues("Fixed1", "n,b", "1", "1, 1");
-    checkValues("Fixed1", "n,b", "2.5", "2, 1");
+    checkValues("Fixed1", "n,b", "0.2", "1, True");
+    checkValues("Fixed1", "n,b", "1", "1, True");
+    checkValues("Fixed1", "n,b", "2.5", "2, True");
     load("model Fixed2 Integer n(start = 7, fixed = true); algorithm if time > 1 then n := 1; "
         + "end if; end Fixed2;");
     checkValues("Fixed2", "n", "0.5", "7");
@@ -378,8 +378,8 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     load("model Kept Boolean b(start = true, fixed = true), c; Integer y; "
         + "Integer n(start = 3, fixed = true); algorithm if time > 1 then b := false; end if; "
         + "y := if b then 1 else 2; c := b; if not b then n := 4; end if; end Kept;");
-    checkValues("Kept", "b,c,y,n", "0.5", "1, 1, 1, 3");
-    checkValues("Kept", "b,c,y,n", "1.5", "0, 0, 2, 4");
+    checkValues("Kept", "b,c,y,n", "0.5", "True, True, 1, 3");
+    checkValues("Kept", "b,c,y,n", "1.5", "False, False, 2, 4");
   }
 
   // ------------------------------------------------------------------------ edge and change
@@ -516,10 +516,10 @@ public class SystemModelStructureTest extends ModelicaTestCase {
           when {stop, resume} then since = time; end when;
         end Suspend;
         """);
-    checkValues("Suspend", "on,busy,part,old", "3/4", "1, 0, 1, 0");
-    checkValues("Suspend", "on,busy,part,old", "5/4", "0, 1, 0, 1");
-    checkValues("Suspend", "on,busy,part,old,since", "7/4", "1, 0, 1, 1, 3/2");
-    checkValues("Suspend", "on,busy,part,old", "11/4", "0, 1, 0, 1");
+    checkValues("Suspend", "on,busy,part,old", "3/4", "True, False, True, False");
+    checkValues("Suspend", "on,busy,part,old", "5/4", "False, True, False, True");
+    checkValues("Suspend", "on,busy,part,old,since", "7/4", "True, False, True, True, 3/2");
+    checkValues("Suspend", "on,busy,part,old", "11/4", "False, True, False, True");
   }
 
   /** The connection goes to the element around the model, not to its own one. */
@@ -571,7 +571,7 @@ public class SystemModelStructureTest extends ModelicaTestCase {
           end Whole;
         end Names;
         """);
-    checkValues("Names.Whole", "part.y,other.y", "1/2", "1, 0");
+    checkValues("Names.Whole", "part.y,other.y", "1/2", "True, False");
   }
 
   @Test

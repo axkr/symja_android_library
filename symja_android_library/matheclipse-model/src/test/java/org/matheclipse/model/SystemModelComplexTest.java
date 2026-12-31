@@ -34,7 +34,7 @@ public class SystemModelComplexTest extends ModelicaTestCase {
           Boolean b = u[1] == Complex(time, 1);
         end Row;
         """);
-    checkValues("Row", "s.re,s.im,p.re,p.im,a,b", "2", "6, 6, -6, 2, Pi/4, 1");
+    checkValues("Row", "s.re,s.im,p.re,p.im,a,b", "2", "6, 6, -6, 2, Pi/4, True");
   }
 
   /** The current of a coil with <code>L = 1</code> at the voltage <code>1 + j*t</code>. */
@@ -92,7 +92,7 @@ public class SystemModelComplexTest extends ModelicaTestCase {
           connect(s.p, a.p); connect(a.p, b.p);
         end Net;
         """);
-    checkValues("Net", "a.angle,b.angle,s.first,s.p.i", "3/2", "3, 3, 1, -2");
+    checkValues("Net", "a.angle,b.angle,s.first,s.p.i", "3/2", "3, 3, True, -2");
   }
 
   /** An element of an array in a function stays a complex number. */

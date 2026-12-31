@@ -30,9 +30,9 @@ final class ModelicaArrays {
   private static final ISymbol SELECTION = F.Dummy("selection");
 
   /** The functions which make an array or have one as argument. */
-  static final Set<String> FUNCTIONS = Set.of("size", "ndims", "zeros", "ones", "fill", "identity",
-      "diagonal", "linspace", "sum", "product", "max", "min", "transpose", "cross", "scalar",
-      "vector", "outerProduct", "symmetric", "skew");
+  static final Set<String> FUNCTIONS = Set.of("array", "size", "ndims", "zeros", "ones", "fill",
+      "identity", "diagonal", "linspace", "sum", "product", "max", "min", "transpose", "cross",
+      "scalar", "vector", "outerProduct", "symmetric", "skew");
 
   private ModelicaArrays() {}
 
@@ -499,6 +499,11 @@ final class ModelicaArrays {
     IExpr x = arguments.get(0);
     boolean isArray = x.isList();
     switch (name) {
+      case "array" -> {
+        IASTAppendable result = F.ListAlloc(count);
+        arguments.forEach(result::append);
+        return result;
+      }
       case "zeros", "ones" -> {
         return fill(name.equals("zeros") ? F.C0 : F.C1,
             arguments.stream().mapToInt(integer).toArray());

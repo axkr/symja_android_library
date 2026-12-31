@@ -104,8 +104,8 @@ public class SystemModelClockTest extends ModelicaTestCase {
           x = sample(b, Clock(0.02)); y = sample(r, Clock(0.02));
         end Steps;
         """);
-    checkValues("Steps", "x,y", "1/20", "0, 0");
-    checkValues("Steps", "x,y", "7/100", "1, 1");
+    checkValues("Steps", "x,y", "1/20", "False, 0");
+    checkValues("Steps", "x,y", "7/100", "True, 1");
   }
 
   @Test

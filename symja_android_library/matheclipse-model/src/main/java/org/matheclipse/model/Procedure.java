@@ -1,6 +1,7 @@
 package org.matheclipse.model;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -8,6 +9,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
@@ -39,6 +43,15 @@ final class Procedure {
   /** The largest size of the expression of a value. */
   private static final int MAX_SIZE = 50_000;
 
+  /** The parts of the longer expressions which are evaluated, before numbers are used instead. */
+  private static final int MAX_WORK = 80_000;
+
+  /** How much longer the evaluation of an equation takes, whose sides are expanded. */
+  private static final int EXPANSION = 20;
+
+  /** The parts of an expression which doesn't count as a longer one. */
+  private static final int SMALL_SIZE = 200;
+
   /** The largest number of the steps of a loop which depend on a condition that isn't known. */
   private static final int MAX_OPEN_STEPS = 100;
 
@@ -52,10 +65,16 @@ final class Procedure {
   }
 
   /** The function which ends a simulation with a message. The other ones only show something. */
-  private static final String ERROR = "Modelica.Utilities.Streams.error";
+  static final String ERROR = "Modelica.Utilities.Streams.error";
+
+  /** An assertion which is never true, and which isn't only a warning. */
+  private static final Pattern FAILURE =
+      Pattern.compile("(?!.*AssertionLevel\\.warning)\\s*false\\s*(,.*)?", Pattern.DOTALL);
 
   private enum End {
-    NORMAL, BREAK, RETURN
+    NORMAL, BREAK, RETURN,
+    /** The simulation ends with a message here, so nothing uses the values. */
+    ERROR
   }
 
   /** The function or model, for messages. */
@@ -66,6 +85,20 @@ final class Procedure {
   /** Writes the comparisons of truth values in an expression, see {@link FlatModel}. */
   private final UnaryOperator<IExpr> truthValues;
   private final EvalEngine engine;
+
+  /** Calls a function which is the value of a variable. */
+  @FunctionalInterface
+  interface FunctionValues {
+    List<IExpr> call(IExpr function, List<IExpr> arguments, Map<String, IExpr> named);
+  }
+
+  private final FunctionValues functionValues;
+
+  /** Whether all variables are numbers, so that no expression gets longer with each statement. */
+  private boolean isNumeric = false;
+
+  /** The parts of the longer expressions which were evaluated. */
+  private int work = 0;
 
   private Map<String, IExpr> values = new HashMap<>();
   private final Map<String, String> types = new HashMap<>();
@@ -78,6 +111,16 @@ final class Procedure {
 
   /** The elements without a value, and the start value which counts instead or <code>null</code>. */
   private final Map<IExpr, IExpr> open = new HashMap<>();
+
+  /** The open elements which got a value, but not in all branches. */
+  private final Map<IExpr, Partial> partial = new HashMap<>();
+
+  /** A value which an element only has if a condition is true. */
+  private record Partial(IExpr value, IExpr condition) {
+  }
+
+  /** The conditions of the branches around the current statement or expression. */
+  private final List<IExpr> conditions = new ArrayList<>();
 
   /** The open elements which keep their last value in a branch that doesn't change them. */
   private final Set<IExpr> kept = new HashSet<>();
@@ -106,12 +149,25 @@ final class Procedure {
 
     @Override
     public List<String> members(String path) {
-      return members.get(path);
+      List<String> known = members.get(path);
+      return known != null || values.containsKey(path.split("\\W", 2)[0]) ? known
+          : outer.members(path);
     }
 
     @Override
     public int[] dimensions(String array) {
-      return values.containsKey(array) ? sizes.get(array) : outer.dimensions(array);
+      if (!values.containsKey(array)) {
+        return outer.dimensions(array);
+      }
+      int[] declared = sizes.get(array);
+      int[] actual = hasOpenSize(array) ? ModelicaArrays.dimensions(values.get(array)) : null;
+      if (actual == null) {
+        return declared;
+      }
+      // an array without rows doesn't show the number of its columns
+      return actual.length >= declared.length ? actual
+          : IntStream.range(0, declared.length)
+              .map(k -> k < actual.length ? actual[k] : declared[k]).toArray();
     }
 
     @Override
@@ -142,7 +198,19 @@ final class Procedure {
 
     @Override
     public List<IExpr> call(String function, List<IExpr> arguments, Map<String, IExpr> named) {
-      return outer.call(function, arguments, named);
+      IExpr value = values.get(function);
+      return value == null ? outer.call(function, arguments, named)
+          : functionValues.call(value, arguments, named);
+    }
+
+    @Override
+    public IExpr functionValue(String function, Map<String, IExpr> arguments) {
+      return outer.functionValue(function, arguments);
+    }
+
+    @Override
+    public IExpr stream(String variable, boolean isActual) {
+      return outer.stream(variable, isActual);
     }
 
     @Override
@@ -183,7 +251,8 @@ final class Procedure {
 
   /** @param outer the names which aren't variables of the procedure */
   Procedure(String name, Names outer, IExpr time, UnaryOperator<IExpr> truthValues,
-      EvalEngine engine) {
+      FunctionValues functionValues, EvalEngine engine) {
+    this.functionValues = functionValues;
     this.name = name;
     this.outer = outer;
     this.time = time;
@@ -193,6 +262,10 @@ final class Procedure {
 
   Names names() {
     return names;
+  }
+
+  void setNumeric() {
+    isNumeric = true;
   }
 
   /** Use the names around another class: the one which declares an element, or the algorithm. */
@@ -243,6 +316,12 @@ final class Procedure {
     return symbol;
   }
 
+  /** Whether a variable is an array whose size isn't known yet. */
+  boolean hasOpenSize(String variable) {
+    int[] size = sizes.get(variable);
+    return size != null && Arrays.stream(size).anyMatch(n -> n < 0);
+  }
+
   boolean isOpen(IExpr value) {
     return open.containsKey(value);
   }
@@ -254,7 +333,7 @@ final class Procedure {
 
   /** The value of an output, which must have got one. */
   IExpr result(String variable) {
-    return closed(values.get(variable));
+    return closed(values.get(variable), true);
   }
 
   /** The variables which get values from statements, without subscripts. */
@@ -269,7 +348,10 @@ final class Procedure {
   }
 
   void execute(List<Statement> statements) {
-    run(statements);
+    if (run(statements) == End.ERROR && !exits.isEmpty()) {
+      // the procedure only has results if it returned before
+      values = exits.get(exits.size() - 1).values;
+    }
     leave(End.RETURN, 0);
   }
 
@@ -299,20 +381,113 @@ final class Procedure {
   }
 
   private IExpr evaluated(IExpr expr) {
-    IExpr value = closed(truthValues.apply(expr));
+    if (!isNumeric) {
+      int size = size(expr, 0);
+      work += size > SMALL_SIZE ? size + EXPANSION * sizeOfEquations(expr) : 0;
+      if (size > MAX_SIZE || work > MAX_WORK) {
+        // evaluating it may take too long
+        throw notSymbolic("its expressions get too long");
+      }
+    }
+    IExpr value = closed(truthValues.apply(expr), false);
     return ModelicaArrays.map(value, x -> ModelicaComplex.mapParts(x, engine::evaluate));
   }
 
-  private IExpr closed(IExpr value) {
+  /** @param isResult whether a value from only some of the branches isn't enough */
+  private IExpr closed(IExpr value, boolean isResult) {
     return open.isEmpty() ? value : FlatModel.replace(value, x -> {
       if (!open.containsKey(x)) {
-        return F.NIL;
+        return isResult || partial.isEmpty() ? F.NIL : closedBranches(x);
       }
-      if (open.get(x) == null) {
-        throw unsupported("a variable is used before it has a value");
+      IExpr start = open.get(x);
+      if (start != null) {
+        return start;
       }
-      return open.get(x);
+      Partial known = isResult ? null : partial.get(x);
+      if (known == null) {
+        throw unsupported(NO_VALUE);
+      }
+      if (!isImplied(known.condition)) {
+        // the numbers show whether the statement was reached which sets it
+        throw notSymbolic(NO_VALUE);
+      }
+      return known.value;
     });
+  }
+
+  private static final String NO_VALUE = "a variable is used before it has a value";
+
+  /**
+   * An expression with conditions, where a part may use the elements which only have a value under its
+   * condition.
+   */
+  @AllowNIL
+  private IExpr closedBranches(IExpr expr) {
+    boolean isJunction = expr.isAnd() || expr.isOr();
+    if (!isJunction && !expr.isAST(S.If, 4)
+        && !(expr.isAST(S.Piecewise, 3) && expr.first().isListOfLists())
+        || expr.isFree(partial::containsKey, false)) {
+      return F.NIL;
+    }
+    IAST parts = (IAST) expr;
+    int outside = conditions.size();
+    try {
+      if (isJunction) {
+        // the second operand is only needed if the first one doesn't decide the value
+        return parts.map(part -> {
+          IExpr operand = closed(part, false);
+          conditions.add(expr.isAnd() ? operand : F.Not(operand));
+          return operand;
+        }, 1);
+      }
+      if (parts.isAST(S.If)) {
+        IExpr condition = closed(parts.arg1(), false);
+        conditions.add(condition);
+        IExpr first = closed(parts.arg2(), false);
+        conditions.set(outside, F.Not(condition));
+        return F.If(condition, first, closed(parts.arg3(), false));
+      }
+      IAST cases = ((IAST) parts.arg1()).map(branch -> {
+        IExpr condition = closed(branch.second(), false);
+        conditions.add(condition);
+        IExpr value = closed(branch.first(), false);
+        conditions.set(conditions.size() - 1, F.Not(condition));
+        return F.List(value, condition);
+      }, 1);
+      return F.Piecewise(cases, closed(parts.arg2(), false));
+    } finally {
+      conditions.subList(outside, conditions.size()).clear();
+    }
+  }
+
+  /** Whether a condition is true wherever the current statement is reached. */
+  private boolean isImplied(IExpr condition) {
+    Map<IExpr, IExpr> facts = new HashMap<>();
+    conditions.forEach(x -> addFacts(facts, x));
+    exits.forEach(exit -> addFacts(facts, F.Not(exit.condition)));
+    return engine.evaluate(
+        FlatModel.replace(condition, x -> facts.getOrDefault(x, F.NIL))).isTrue();
+  }
+
+  /** Add the values of the parts of a condition which is true. */
+  private void addFacts(Map<IExpr, IExpr> facts, IExpr condition) {
+    if (condition.isTrue()) {
+      return;
+    }
+    facts.put(condition, S.True);
+    if (condition.isNot()) {
+      facts.put(condition.first(), S.False);
+    }
+    IExpr value = engine.evaluate(condition);
+    if (value.isAnd()) {
+      ((IAST) value).forEach(part -> addFacts(facts, part));
+    } else if (!value.isTrue()) {
+      facts.put(value, S.True);
+      facts.put(engine.evaluate(F.Not(value)), S.False);
+      if (value.isAST(S.Equal, 3) && value.second().isNumber() && !value.first().isNumber()) {
+        facts.put(value.first(), value.second());
+      }
+    }
   }
 
   private RuntimeException unsupported(String reason) {
@@ -354,14 +529,17 @@ final class Procedure {
         }
         case ASSERT -> {
           FlatModel.check(statement.value(), time, names);
-          yield End.NORMAL;
+          yield FAILURE.matcher(statement.value()).matches() ? End.ERROR : End.NORMAL;
         }
         case CALL -> {
-          if (statement.value().startsWith(ERROR) && !names.isInBranch()) {
+          if (!statement.value().startsWith(ERROR)) {
+            yield End.NORMAL;
+          }
+          if (!names.isInBranch()) {
             throw unsupported("it ends with an error: "
                 + statement.value().substring(ERROR.length()));
           }
-          yield End.NORMAL;
+          yield End.ERROR;
         }
         case WHEN -> throw unsupported("a when statement is only possible outside of other ones");
       };
@@ -379,15 +557,17 @@ final class Procedure {
   private End afterLoop(End last, int first) {
     List<Exit> breaks =
         exits.subList(first, exits.size()).stream().filter(e -> e.end == End.BREAK).toList();
-    if (last == End.RETURN && !breaks.isEmpty()) {
+    if ((last == End.RETURN || last == End.ERROR) && !breaks.isEmpty()) {
       // the loop ends the procedure unless one of the conditions was true
-      exits.add(new Exit(End.RETURN, S.True, values));
+      if (last == End.RETURN) {
+        exits.add(new Exit(End.RETURN, S.True, values));
+      }
       values = breaks.get(breaks.size() - 1).values;
       leave(End.BREAK, first);
       return End.NORMAL;
     }
     leave(End.BREAK, first);
-    return last == End.RETURN ? last : End.NORMAL;
+    return last == End.BREAK ? End.NORMAL : last;
   }
 
   private End assign(Statement statement) {
@@ -408,13 +588,17 @@ final class Procedure {
     return End.NORMAL;
   }
 
-  private void assign(String target, IExpr value) {
+  void assign(String target, IExpr value) {
     ModelicaParser.Target variable = ModelicaParser.parseTarget(target, time, names);
     IExpr old = values.get(variable.name());
     if (old == null || !types.containsKey(variable.name())) {
       throw unsupported("not a variable: " + target);
     }
     checkSize(target, value);
+    if (variable.subscripts().isEmpty() && hasOpenSize(variable.name())) {
+      values.put(variable.name(), converted(value, types.get(variable.name())));
+      return;
+    }
     values.put(variable.name(), ModelicaArrays.withPart(old, variable.subscripts(),
         converted(value, types.get(variable.name())),
         (condition, x, y) -> ModelicaComplex.mapParts(x, y,
@@ -422,7 +606,7 @@ final class Procedure {
   }
 
   private void checkSize(String variable, IExpr value) {
-    if (size(value, 0) > MAX_SIZE) {
+    if (!isNumeric && size(value, 0) > MAX_SIZE) {
       throw notSymbolic("the expression of " + variable + " gets too long");
     }
   }
@@ -439,6 +623,22 @@ final class Procedure {
       }
     }
     return size;
+  }
+
+  /** The number of the parts of the longer equations in an expression. */
+  private static int sizeOfEquations(IExpr expr) {
+    if (!expr.isAST()) {
+      return 0;
+    }
+    if (expr.isAST(S.Equal) || expr.isAST(S.Unequal)) {
+      int size = size(expr, 0);
+      return size > SMALL_SIZE ? size : 0;
+    }
+    int sum = 0;
+    for (IExpr part : (IAST) expr) {
+      sum += sizeOfEquations(part);
+    }
+    return sum;
   }
 
   /**
@@ -502,14 +702,17 @@ final class Procedure {
     Map<String, IExpr> first;
     End end;
     End otherEnd;
+    int outside = conditions.size();
     outer.branch(1);
     try {
       int start = exits.size();
       values = new HashMap<>(before);
+      conditions.add(condition);
       end = run(branch.statements());
       first = values;
       int middle = exits.size();
       values = new HashMap<>(before);
+      conditions.set(outside, otherwise);
       otherEnd = choose(others);
       for (int i = start; i < exits.size(); i++) {
         Exit exit = exits.get(i);
@@ -518,9 +721,17 @@ final class Procedure {
       }
     } finally {
       outer.branch(-1);
+      conditions.subList(outside, conditions.size()).clear();
     }
     first.keySet().retainAll(before.keySet());
     values.keySet().retainAll(before.keySet());
+    if (end == End.ERROR) {
+      return otherEnd;
+    }
+    if (otherEnd == End.ERROR) {
+      values = first;
+      return end;
+    }
     if (end == otherEnd) {
       values = joined(condition, first, values);
       return end;
@@ -554,8 +765,20 @@ final class Procedure {
     IExpr x = kept.contains(a) ? a : open.getOrDefault(a, a);
     IExpr y = kept.contains(b) ? b : open.getOrDefault(b, b);
     if (x == null || y == null) {
-      // without a value in one of the branches there is none afterwards
-      return x == null ? a : b;
+      // the variable may only be used under the same condition afterwards
+      Partial first = x == null ? partial.get(a) : new Partial(x, S.True);
+      Partial second = y == null ? partial.get(b) : new Partial(y, S.True);
+      if (first == null && second == null) {
+        return a;
+      }
+      IExpr symbol = openValue(variable, null);
+      IExpr isFirst = first == null ? S.False : F.And(condition, first.condition);
+      IExpr isSecond = second == null ? S.False : F.And(F.Not(condition), second.condition);
+      partial.put(symbol, first == null ? new Partial(second.value, isSecond)
+          : second == null ? new Partial(first.value, isFirst)
+              : new Partial(first.value.equals(second.value) ? first.value
+                  : F.If(condition, first.value, second.value), F.Or(isFirst, isSecond)));
+      return symbol;
     }
     IExpr merged = F.If(condition, x, y);
     checkSize(variable, merged);

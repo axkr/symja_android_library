@@ -21,6 +21,13 @@
 		</Or>
 	</Match>
 
+	<!-- The flags of a rule are written only while the matcher is built, copied or deserialized,
+	before the matcher is stored in a rule set and seen by another thread. -->
+	<Match>
+		<Class name="org.matheclipse.core.patternmatching.IPatternMatcher" />
+		<Field name="fSetFlags" />
+	</Match>
+
 	<!-- Synchronizing on an object or a class which other code can see (a synchronized method, a
 	public lock field) lets that code block it. Symja's locks are only taken by Symja itself, and
 	moving every synchronized method to a private lock object would be a redesign without a
@@ -38,12 +45,6 @@
 			<Class name="org.matheclipse.core.patternmatching.ruleindex.RuleIndexValidation" />
 			<Class name="org.matheclipse.core.patternmatching.ruleindex.SubstitutionPlanStats" />
 		</Or>
-	</Match>
-
-	<!-- The position of a list iterator; an iterator is used by one thread. -->
-	<Match>
-		<Class name="~org\.matheclipse\.core\.tensor\.ext\.IntList\$.*" />
-		<Bug pattern="AT_STALE_THREAD_WRITE_OF_PRIMITIVE" />
 	</Match>
 
 	<!-- The relations of the quadratic sieve are added by the collecting thread only; the sieving

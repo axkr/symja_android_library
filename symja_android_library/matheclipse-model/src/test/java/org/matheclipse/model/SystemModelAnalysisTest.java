@@ -179,7 +179,7 @@ public class SystemModelAnalysisTest {
     checkClose("sim({{\"x\", \"a\"}, {\"x\", \"b\"}, {\"y\", \"a\"}, {\"y\", \"b\"}}, 1.5)", //
         "Exp(-3/2)-3*Exp(-3/2), 0, 2*Exp(-3/2)-6*Exp(-3/2), 2*Exp(-3/2)");
     checkClose("sim(\"x\", 1.5)", "2*Exp(-3/2)");
-    check("sim(\"ParameterValues\")", "{a->1,b->2,c->2}");
+    check("sim(\"ParameterValues\")", "{a->1.0,b->2.0,c->2.0}");
     check("Head(SystemModelPlot(sim, {{\"y\", \"a\"}, {\"x\", \"a\", 0.1}}))", "Legended");
     check("SystemModelSimulateSensitivity(\"Decay\", {\"x\"}, 2, {\"a\"})[\"SensitivityNames\"]",
         "{{x,a}}");

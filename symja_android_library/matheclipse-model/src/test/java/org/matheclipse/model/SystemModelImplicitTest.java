@@ -209,7 +209,7 @@ public class SystemModelImplicitTest extends ModelicaTestCase {
     for (String size : new String[] {"1", "10^-7", "10^-12"}) {
       check("sim = SystemModelSimulate(\"Hysteresis\", 6, <|\"ParameterValues\"->{\"s\"->" + size
           + "}|>); Map(sim({\"b\",\"n\"}, #)&, {3/10,1,3,4,5})",
-          "{{0.0,0.0},{1.0,1.0},{1.0,1.0},{0.0,1.0},{0.0,1.0}}");
+          "{{False,0},{True,1},{True,1},{False,1},{False,1}}");
     }
     load("""
         model Tank
@@ -221,5 +221,42 @@ public class SystemModelImplicitTest extends ModelicaTestCase {
         """);
     checkValues("Tank", "r", "9/10", "19/10");
     checkValues("Tank", "r", "6/5", "8/5");
+  }
+
+  /** A square has two roots, and the values which are read later belong to the same one. */
+  @Test
+  public void testRootDuringSimulation() {
+    load("model Roots Real x(start = 0, fixed = true), u(start = -2), y; equation "
+        + "u*abs(u) + 0.1*u = y - 6; y = 2 + 0.1*x + 0.01*u^3; der(x) = 1 - 0.1*u; end Roots;");
+    evaluator.eval("sol = SystemModelSimulate(\"Roots\", 3)");
+    // the order in which the times are read has no influence
+    for (String time : new String[] {"3", "0", "3/2", "3"}) {
+      checkValue("(u*Abs(u)+0.1*u+4-0.1*x-0.01*u^3)/.{u->sol[\"u\", " + time
+          + "], x->sol[\"x\", " + time + "]}", "0");
+      checkValue("Boole(-3 < sol[\"u\", " + time + "] < -1)", "1");
+    }
+  }
+
+  /** The start value of a variable which should be a state, but follows from another one. */
+  @Test
+  public void testStartOfPreferredState() {
+    load("model Tank parameter StateSelect select = StateSelect.prefer; Real m, v; "
+        + "Real level(start = 0.8, stateSelect = select); equation v = level + 0.1; m = 1000*v; "
+        + "der(m) = -500; end Tank;");
+    checkValues("Tank", "level,m", "0", "4/5, 900");
+    checkValues("Tank", "level", "1", "3/10");
+    checkValue("SystemModelSimulate(\"Tank\", 1, <|\"InitialValues\"->{\"m\"->600}|>)"
+        + "[\"level\", 0]", "1/2");
+    load("model Known extends Tank(m(start = 700, fixed = true)); end Known;");
+    checkValues("Known", "level", "0", "3/5");
+  }
+
+  /** An input of a component follows from the equation for another variable of the component. */
+  @Test
+  public void testInputFromOtherVariable() {
+    load("model Gas input Real p; input Real t; Real d; equation d = p/(287*t); end Gas;");
+    load("model Vessel Gas gas(t = 300); Real m(start = 1, fixed = true); equation "
+        + "m = gas.d/2; der(m) = 1; end Vessel;");
+    checkValues("Vessel", "gas.d,gas.p", "1", "4, 344400");
   }
 }

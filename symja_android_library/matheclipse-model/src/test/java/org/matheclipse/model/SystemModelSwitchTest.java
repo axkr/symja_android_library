@@ -58,9 +58,9 @@ public class SystemModelSwitchTest extends ModelicaTestCase {
         end HalfWave;
         """);
     // conducting with 5+1/1000, blocking with 5+1000
-    checkValues("HalfWave", "r.i,d.off", "1/4", "10/(5+1/1000), 0");
-    checkValues("HalfWave", "r.i,d.off", "3/4", "-10/(5+1000), 1");
-    checkValues("HalfWave", "r.i,d.off", "9/4", "10/(5+1/1000), 0");
+    checkValues("HalfWave", "r.i,d.off", "1/4", "10/(5+1/1000), False");
+    checkValues("HalfWave", "r.i,d.off", "3/4", "-10/(5+1000), True");
+    checkValues("HalfWave", "r.i,d.off", "9/4", "10/(5+1/1000), False");
   }
 
   @Test
@@ -113,10 +113,10 @@ public class SystemModelSwitchTest extends ModelicaTestCase {
           b.fire = sin(2*3.141592653589793*time - 0.8) < -0.1;
         end Pair;
         """);
-    checkValues("Pair", "l.i,a.off,b.off", "1/20", "0, 1, 1");
-    checkValues("Pair", "l.i,a.off,b.off", "1/2", "0.793586, 0, 1");
-    checkValues("Pair", "l.i,a.off,b.off", "1", "0.793586, 1, 0");
-    checkValues("Pair", "l.i,a.off,b.off", "9/4", "1.398381, 0, 1");
+    checkValues("Pair", "l.i,a.off,b.off", "1/20", "0, True, True");
+    checkValues("Pair", "l.i,a.off,b.off", "1/2", "0.793586, False, True");
+    checkValues("Pair", "l.i,a.off,b.off", "1", "0.793586, True, False");
+    checkValues("Pair", "l.i,a.off,b.off", "9/4", "1.398381, False, True");
   }
 
   @Test
@@ -157,9 +157,9 @@ public class SystemModelSwitchTest extends ModelicaTestCase {
           d.fire = (if u.v > 0 then time - t0 else 0) > 1e-5;
         end Delay;
         """);
-    checkValues("Delay", "r.i,d.off,t0", "5/4", "10/(5+1/1000), 0, 1");
-    checkValues("Delay", "r.i,d.off,t0", "7/4", "-10/(5+1000), 1, 1");
-    checkValues("Delay", "r.i,d.off,t0", "9/4", "10/(5+1/1000), 0, 2");
+    checkValues("Delay", "r.i,d.off,t0", "5/4", "10/(5+1/1000), False, 1");
+    checkValues("Delay", "r.i,d.off,t0", "7/4", "-10/(5+1000), True, 1");
+    checkValues("Delay", "r.i,d.off,t0", "9/4", "10/(5+1/1000), False, 2");
   }
 
   /** The events of a millionth part of a second are as far apart as the ones of a second. */
@@ -196,6 +196,6 @@ public class SystemModelSwitchTest extends ModelicaTestCase {
         """);
     check("d = SystemModelSimulate(\"Closes\", 2); {d(\"SimulationInterval\"), "
         + "d({\"x\",\"n\",\"s\"}, 0.5), d({\"n\",\"s\"}, 0.4)}", //
-        "{{0.0,0.5},{0.5,1.0,20.0},{0.0,-1.0}}");
+        "{{0.0,0.5},{0.5,1,20.0},{0,-1.0}}");
   }
 }

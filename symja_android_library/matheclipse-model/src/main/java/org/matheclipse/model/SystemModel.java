@@ -90,8 +90,8 @@ public record SystemModel(String name, String specialization, String description
    * @param isFinal whether the value can't be changed
    * @param scoping <code>"inner"</code> for an element which the components of the model can use,
    *        <code>"outer"</code> for one which a model around this one declares, or the empty string
-   * @param prefix <code>"parameter", "constant", "discrete", "input", "output", "flow"</code> or
-   *        the empty string
+   * @param prefix <code>"parameter", "constant", "discrete", "input", "output", "flow",
+   *        "stream"</code> or the empty string
    * @param type the name of a predefined type or of a model
    * @param name the name, for an array with its size: <code>x[n, 2]</code>
    * @param modifiers the modified attributes, such as <code>start</code>. A value which each element
@@ -128,6 +128,11 @@ public record SystemModel(String name, String specialization, String description
     /** Whether the values of connected variables add up to zero, as currents and forces do. */
     boolean isFlow() {
       return prefix.equals("flow");
+    }
+
+    /** Whether the value belongs to what flows out of the component through a connector. */
+    boolean isStream() {
+      return prefix.equals("stream");
     }
 
     /** Whether the value of a parameter can't be changed. */
@@ -236,6 +241,12 @@ public record SystemModel(String name, String specialization, String description
   /** The scoping of an element which is an inner one for the components and stands for an outer one. */
   static final String INNER_OUTER = "inner outer";
 
+  /**
+   * The start of the name of the inherited class which <code>model extends A</code> extends: the class
+   * <code>A</code> of the packages which the package around it extends.
+   */
+  static final String INHERITED = "extends ";
+
   /** The start of the name of a modifier which replaces an element or a class. */
   static final String REDECLARE = "redeclare ";
 
@@ -258,6 +269,11 @@ public record SystemModel(String name, String specialization, String description
 
     public Extension(String model, Map<String, String> modifiers) {
       this("", model, null, modifiers);
+    }
+
+    /** Whether the base is the inherited class with the same name. */
+    boolean isInherited() {
+      return model.startsWith(INHERITED);
     }
 
     Extension withModifier(String name, String newValue) {
@@ -716,7 +732,11 @@ public record SystemModel(String name, String specialization, String description
     String simpleName = name.substring(name.lastIndexOf('.') + 1);
     StringBuilder buf = new StringBuilder();
     prefixes.forEach(prefix -> buf.append(prefix).append(' '));
-    buf.append(specialization).append(' ').append(simpleName);
+    buf.append(specialization).append(' ');
+    extendsModels.stream().filter(Extension::isInherited).forEach(e -> buf.append(INHERITED));
+    buf.append(simpleName);
+    extendsModels.stream().filter(e -> e.isInherited() && !e.modifiers().isEmpty())
+        .forEach(e -> buf.append(argumentList(e.modifiers())));
     String comment = description.isEmpty() ? "" : " " + quote(description);
     Extension base = extendsModels.size() == 1 ? extendsModels.get(0) : null;
     if (isEnumeration()) {
@@ -733,7 +753,8 @@ public record SystemModel(String name, String specialization, String description
     buf.append(comment).append('\n');
     imports.forEach(name -> line(buf, 1, "import " + name + ";"));
     classes.forEach(c -> c.element().lines().forEach(s -> line(buf, 1, s)));
-    extendsModels.forEach(e -> line(buf, 1, e.toModelica()));
+    extendsModels.stream().filter(e -> !e.isInherited())
+        .forEach(e -> line(buf, 1, e.toModelica()));
     List<Declaration> declarations = new ArrayList<>(parameters);
     declarations.addAll(variables);
     declarations.addAll(components);

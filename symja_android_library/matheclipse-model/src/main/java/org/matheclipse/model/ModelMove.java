@@ -193,7 +193,8 @@ final class ModelMove {
           map(d.modifiers(), type, expression), expression.apply(d.value()),
           expression.apply(d.condition()), map(d.variation(), type, expression)));
     }
-    parts.extendsModels.replaceAll(e -> new Extension(e.prefix(), type.apply(e.model()),
+    parts.extendsModels.replaceAll(e -> new Extension(e.prefix(),
+        e.isInherited() ? e.model() : type.apply(e.model()),
         expression.apply(e.size()), map(e.modifiers(), type, expression)));
     parts.imports.replaceAll(this::imported);
     parts.variation = map(parts.variation, type, expression);

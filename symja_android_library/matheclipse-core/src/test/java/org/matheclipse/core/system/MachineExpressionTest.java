@@ -65,4 +65,31 @@ public class MachineExpressionTest extends ExprEvaluatorTestCase {
         new IExpr[] {F.Plus(F.x, F.y), F.Plus(F.x, F.y, F.CN1), F.Times(F.num(1.0e12), F.x)},
         new ISymbol[] {F.x, F.y}, new double[] {1.0, 1.0}, EvalEngine.get()));
   }
+
+  /** The pressure and the density of a gas, whose sizes are very different, from its energy. */
+  @Test
+  public void testDampedSteps() {
+    ISymbol p = F.Dummy("p");
+    ISymbol d = F.Dummy("d");
+    IExpr[] equations = {F.Subtract(p, F.Times(F.num(287.0), F.num(400.0), d)),
+        F.Subtract(F.Times(p, F.Power(d, F.CN1)), F.num(114800.0)),
+        F.Subtract(F.Times(p, d), F.num(114800.0 * 4.0))};
+    for (boolean isNearer : new boolean[] {false, true}) {
+      double[] solution = MinimumNormNewton.solveDamped(equations, new ISymbol[] {p, d},
+          new double[] {1.0e5, 1.0}, new double[] {1.0e5, 1.0}, isNearer, EvalEngine.get());
+      assertArrayEquals(new double[] {229600.0, 2.0}, solution, 1.0e-4);
+    }
+  }
+
+  /** The first step leads to a point where the logarithm has no real value. */
+  @Test
+  public void testDampedStepWithoutValue() {
+    ISymbol[] x = {F.Dummy("x")};
+    double[] solution = MinimumNormNewton.solveDamped(new IExpr[] {F.Log(x[0])}, x,
+        new double[] {10.0}, new double[] {1.0}, true, EvalEngine.get());
+    assertArrayEquals(new double[] {1.0}, solution, 1.0e-8);
+    // the nearest point isn't a solution
+    assertNull(MinimumNormNewton.solveDamped(new IExpr[] {F.Plus(F.C1, F.Sqr(x[0]))}, x,
+        new double[] {3.0}, new double[] {1.0}, true, EvalEngine.get()));
+  }
 }

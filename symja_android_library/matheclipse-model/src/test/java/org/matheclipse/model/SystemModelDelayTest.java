@@ -174,8 +174,8 @@ public class SystemModelDelayTest extends ModelicaTestCase {
           der(x) = if delay(d and time < 2, 0.2) then 1 else 0;
         end Truth;
         """);
-    checkValues("Truth", "a,b,y,x", "7/10", "1, 0, 1, 1/5");
-    checkValues("Truth", "a,b,y,x", "4/5", "1, 1, 2, 3/10");
+    checkValues("Truth", "a,b,y,x", "7/10", "True, False, 1, 1/5");
+    checkValues("Truth", "a,b,y,x", "4/5", "True, True, 2, 3/10");
     checkValues("Truth", "x", "5/2", "17/10");
     load("""
         model LateEvent

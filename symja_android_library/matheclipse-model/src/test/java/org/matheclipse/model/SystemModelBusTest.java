@@ -71,8 +71,8 @@ public class SystemModelBusTest extends ModelicaTestCase {
           der(x) = bus.result;
         end Nested;
         """);
-    checkValues("Nested", "bus.sub.level,bus.sub.isOn,bus.result,x", "1/2", "1, 0, 0, 0");
-    checkValues("Nested", "bus.sub.level,bus.sub.isOn,bus.result,x", "2", "4, 1, 2, 3/2");
+    checkValues("Nested", "bus.sub.level,bus.sub.isOn,bus.result,x", "1/2", "1, False, 0, 0");
+    checkValues("Nested", "bus.sub.level,bus.sub.isOn,bus.result,x", "2", "4, True, 2, 3/2");
     // a declared element which isn't connected doesn't exist
     check("FreeQ(SystemModelSimulate(\"Nested\", 1)[\"VariableNames\"], \"bus.unused\")", "True");
     check("FreeQ(SystemModelSimulate(\"Nested\", 1)[\"VariableNames\"], \"bus.speed\")", "False");
@@ -191,12 +191,12 @@ public class SystemModelBusTest extends ModelicaTestCase {
         end %s;
         """;
     load(String.format(charger, "Charger", "", "", "Charger"));
-    checkValues("Charger", "i,v,isFull", "1/4", "1, 15/4, 0");
-    checkValues("Charger", "i,v,isFull", "1", "E^(-1), 4, 1");
+    checkValues("Charger", "i,v,isFull", "1/4", "1, 15/4, False");
+    checkValues("Charger", "i,v,isFull", "1", "E^(-1), 4, True");
     // the current follows from the derivative of a voltage, which decides about the current
     load(String.format(charger, "SlowCharger", "Real w(start = 0, fixed = true);",
         "+ w; der(w) = i - w", "SlowCharger"));
-    checkValues("SlowCharger", "i,w,isFull", "1/5", "1, 1-E^(-1/5), 0");
+    checkValues("SlowCharger", "i,w,isFull", "1/5", "1, 1-E^(-1/5), False");
     checkValue("SystemModelSimulate(\"SlowCharger\", 3)[\"v\", 2]", "4");
   }
 

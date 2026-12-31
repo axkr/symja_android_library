@@ -1,11 +1,13 @@
 package org.matheclipse.core.eval.util;
 
+import java.util.stream.IntStream;
 import org.hipparchus.linear.Array2DRowRealMatrix;
 import org.hipparchus.linear.ArrayRealVector;
 import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.linear.RealVector;
 import org.hipparchus.linear.SingularValueDecomposition;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -137,6 +139,164 @@ public final class MinimumNormNewton {
       }
     }
     return null;
+  }
+
+  private static final int MAX_DAMPED_STEPS = 60;
+
+  /** The damping at the start, relative to the square of the greatest singular value. */
+  private static final double DAMPING = 1.0e-6;
+  private static final double MAX_DAMPING = 1.0e6;
+  private static final double MIN_DAMPING = 1.0e-16;
+
+  /**
+   * Solve <code>equations == 0</code> for variables of very different sizes. A step after which an
+   * equation has no value is replaced by a shorter one.
+   *
+   * @param equations expressions of the variables
+   * @param variables the symbols
+   * @param start the values to start from
+   * @param scale the sizes of the variables, greater than zero
+   * @param isNearer whether each step has to bring the equations nearer to zero
+   *        (Levenberg-Marquardt), which is slower, but also works far away from the solution
+   * @return <code>null</code> if no solution was found
+   */
+  public static double[] solveDamped(IExpr[] equations, IExpr[] variables, double[] start,
+      double[] scale, boolean isNearer, EvalEngine engine) {
+    final int m = equations.length;
+    final int n = variables.length;
+    MachineExpression[] machine = new MachineExpression[m];
+    for (int j = 0; j < m; j++) {
+      machine[j] = MachineExpression.compile(equations[j], variables, engine);
+    }
+    // the equations with each variable
+    int[][] uses = new int[n][];
+    for (int i = 0; i < n; i++) {
+      IExpr variable = variables[i];
+      uses[i] = IntStream.range(0, m).filter(j -> !equations[j].isFree(variable)).toArray();
+    }
+    int[] all = IntStream.range(0, m).toArray();
+    double[] x = start.clone();
+    double[] residual = valuesOrNull(all, equations, machine, variables, x, engine);
+    if (residual == null) {
+      return null;
+    }
+    double damping = isNearer ? DAMPING : MIN_DAMPING;
+    for (int step = 0; step < (isNearer ? MAX_DAMPED_STEPS : MAX_STEPS); step++) {
+      double[] rowScale = new double[m];
+      double[][] jacobian = jacobian(uses, equations, machine, variables, x, residual, scale, engine);
+      double[] weighted = new double[m];
+      for (int j = 0; j < m; j++) {
+        for (double value : jacobian[j]) {
+          rowScale[j] = Math.max(rowScale[j], Math.abs(value));
+        }
+        if (!Double.isFinite(rowScale[j])) {
+          return null;
+        }
+        rowScale[j] = rowScale[j] == 0.0 ? 1.0 : rowScale[j];
+        for (int i = 0; i < n; i++) {
+          jacobian[j][i] /= rowScale[j];
+        }
+        weighted[j] = residual[j] / rowScale[j];
+      }
+      double error = norm(weighted);
+      if (error <= STEP_TOLERANCE) {
+        return x;
+      }
+      SingularValueDecomposition svd =
+          new SingularValueDecomposition(new Array2DRowRealMatrix(jacobian, false));
+      double[] values = svd.getSingularValues();
+      double[] projected = svd.getUT().operate(weighted);
+      double[] next = null;
+      double stepSize = 0.0;
+      for (; damping <= MAX_DAMPING; damping *= 10.0) {
+        engine.checkTimeLimit();
+        double limit = damping * values[0] * values[0];
+        double[] scaled = new double[values.length];
+        for (int i = 0; i < values.length; i++) {
+          scaled[i] = values[i] * projected[i] / (values[i] * values[i] + limit);
+        }
+        double[] delta = svd.getV().operate(scaled);
+        double[] candidate = x.clone();
+        stepSize = 0.0;
+        for (int i = 0; i < n; i++) {
+          candidate[i] -= delta[i] * scale[i];
+          stepSize = Math.max(stepSize, Math.abs(delta[i]));
+        }
+        double[] left = valuesOrNull(all, equations, machine, variables, candidate, engine);
+        if (left != null) {
+          double[] weightedLeft = new double[m];
+          for (int j = 0; j < m; j++) {
+            weightedLeft[j] = left[j] / rowScale[j];
+          }
+          if (!isNearer || norm(weightedLeft) < error) {
+            next = candidate;
+            residual = left;
+            break;
+          }
+        }
+      }
+      if (next == null) {
+        // rounding errors
+        return error <= RESIDUAL_TOLERANCE ? x : null;
+      }
+      x = next;
+      damping = Math.max(damping / 100.0, MIN_DAMPING);
+      if (stepSize <= STEP_TOLERANCE) {
+        // rounding errors, or a point where the equations are nearest to zero
+        return error <= RESIDUAL_TOLERANCE ? x : null;
+      }
+    }
+    return null;
+  }
+
+  private static double norm(double[] values) {
+    double sum = 0.0;
+    for (double value : values) {
+      sum += value * value;
+    }
+    return Math.sqrt(sum);
+  }
+
+  /** The slopes with respect to the variables divided by their sizes. */
+  private static double[][] jacobian(int[][] uses, IExpr[] equations, MachineExpression[] machine,
+      IExpr[] variables, double[] x, double[] residual, double[] scale, EvalEngine engine) {
+    double[][] jacobian = new double[residual.length][x.length];
+    for (int i = 0; i < x.length; i++) {
+      engine.checkTimeLimit();
+      double h = 1.0e-6 * Math.max(scale[i], Math.abs(x[i]));
+      double[] next = x.clone();
+      next[i] = x[i] + h;
+      double[] above = valuesOrNull(uses[i], equations, machine, variables, next, engine);
+      next[i] = x[i] - h;
+      double[] below = valuesOrNull(uses[i], equations, machine, variables, next, engine);
+      // the equations may have no value on one side
+      double width = above == null || below == null ? h : 2.0 * h;
+      for (int k = 0; k < uses[i].length; k++) {
+        int j = uses[i][k];
+        jacobian[j][i] = ((above == null ? residual[j] : above[k])
+            - (below == null ? residual[j] : below[k])) / width * scale[i];
+      }
+    }
+    return jacobian;
+  }
+
+  /** The values of some of the equations, <code>null</code> if one of them has none. */
+  private static double[] valuesOrNull(int[] numbers, IExpr[] equations,
+      MachineExpression[] machine, IExpr[] variables, double[] x, EvalEngine engine) {
+    double[] result = new double[numbers.length];
+    try {
+      for (int k = 0; k < result.length; k++) {
+        int j = numbers[k];
+        result[k] = values(new IExpr[] {equations[j]}, new MachineExpression[] {machine[j]},
+            variables, x, engine)[0];
+        if (!Double.isFinite(result[k])) {
+          return null;
+        }
+      }
+      return result;
+    } catch (ArgumentTypeException noValue) {
+      return null;
+    }
   }
 
   private static double[] values(IExpr[] equations, MachineExpression[] machine,
