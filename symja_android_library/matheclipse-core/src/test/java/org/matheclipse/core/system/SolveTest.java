@@ -63,11 +63,14 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "6");
   }
 
-  /** It isn't known which <code>Root</code> objects with parameters are real or positive. */
+  /**
+   * The factor <code>z^5+2*z+7-a</code> has one real root for every <code>a</code>. It isn't known
+   * which <code>Root</code> objects with parameters are positive.
+   */
   @Test
   public void testParametricFactorWithUndecidedRoots() {
     check("Solve((z-a)*(z^5+2*z+7-a)==0, z, Reals)", //
-        "Solve((-a+z)*(7-a+2*z+z^5)==0,z,Reals)");
+        "{{z->a},{z->Root(-7+a-2*#1-#1^5&,1,0)}}");
     check("Solve((z-a)*(z^5+2*z+7-a)==0&&z>0, z)", //
         "{{z->ConditionalExpression(a,a>0)}," //
             + "{z->ConditionalExpression(Root(7-a+2*#1+#1^5&,\n1,0),Root(7-a+2*#1+#1^5&,1,0)>0)}," //

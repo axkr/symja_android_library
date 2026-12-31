@@ -1392,6 +1392,13 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       return rootSet;
     }
 
+    if (degree == 2) {
+      final IExpr doubleRoot =
+          doubleRootOfNonPositive(coefficientList, variable, assumptions, engine);
+      if (doubleRoot.isPresent()) {
+        return doubleRoot;
+      }
+    }
     IExpr condition = realityCondition(coefficientList, degree, assumptions, engine);
     if (condition.isNIL()) {
       return F.NIL;
@@ -1403,6 +1410,58 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       return S.False;
     }
     return F.And(condition, rootSet);
+  }
+
+  /** The sample values of the parameters in {@link #doubleRootOfNonPositive}. */
+  private static final int[] PARAMETER_SAMPLES = {3, -2, 1, 5, 0, -7, 2};
+
+  /**
+   * The real root of a quadratic whose discriminant is positive for no real values of the
+   * parameters, like <code>(x-a)^2+b^2</code>: <code>x==a</code> where the discriminant is zero.
+   *
+   * @return {@link S#False} if it is always negative, or {@link F#NIL} for other quadratics
+   */
+  private static @AllowNIL IExpr doubleRootOfNonPositive(IAST coefficientList, IExpr variable,
+      IExpr assumptions, EvalEngine engine) {
+    final IExpr a1 = coefficientList.arg2();
+    final IExpr a2 = coefficientList.arg3();
+    final IExpr discriminant = engine.evaluate(
+        F.Expand(F.Subtract(F.Sqr(a1), F.Times(F.C4, a2, coefficientList.arg1()))));
+    final IAST parameters = new VariablesSet(discriminant).getVarList();
+    if (parameters.isEmpty()) {
+      return discriminant.isNegativeResult() ? S.False : F.NIL;
+    }
+    if (!discriminant.isPolynomial(parameters)) {
+      return F.NIL;
+    }
+    for (int k = 0; k < PARAMETER_SAMPLES.length; k++) {
+      final IASTAppendable rules = F.ListAlloc(parameters.argSize());
+      for (int i = 1; i < parameters.size(); i++) {
+        rules.append(F.Rule(parameters.get(i),
+            F.ZZ(PARAMETER_SAMPLES[(k + 2 * i) % PARAMETER_SAMPLES.length])));
+      }
+      if (!engine.evalQuiet(F.LessEqual(F.subst(discriminant, rules), F.C0)).isTrue()) {
+        return F.NIL;
+      }
+    }
+    final IExpr positive = TimeLimits.evaluateOrNil(
+        F.Reduce(F.Greater(discriminant, F.C0), parameters, S.Reals), 2000L);
+    if (!positive.isFalse()) {
+      return F.NIL;
+    }
+    final IExpr zero = TimeLimits.evaluateOrNil(
+        F.Reduce(F.Equal(discriminant, F.C0), parameters, S.Reals), 2000L);
+    if (zero.isNIL() || !zero.isFree(S.Reduce, true)) {
+      return F.NIL;
+    }
+    if (zero.isFalse()) {
+      return S.False;
+    }
+    final IExpr root = F.Together(F.Divide(a1, F.Times(F.CN2, a2)));
+    final IExpr value = engine.evaluate(zero.isEqual() && zero.first().isSymbol()
+        ? F.subst(root, zero.first(), zero.second())
+        : root);
+    return zero.isTrue() ? F.Equal(variable, value) : F.And(zero, F.Equal(variable, value));
   }
 
   /**

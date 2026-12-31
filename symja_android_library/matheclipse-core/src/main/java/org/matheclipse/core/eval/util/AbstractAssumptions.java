@@ -811,6 +811,13 @@ public abstract class AbstractAssumptions implements IAssumptions {
       if (assumptions.isRational(expr)) {
         return S.True;
       }
+      if (expr.isVariable()) {
+        // an imaginary part of known sign, Im(c)>0
+        final IExpr im = F.Im(expr);
+        if (assumptions.isPositive(im) || assumptions.isNegative(im)) {
+          return S.False;
+        }
+      }
     }
     if (expr.isNumericFunction()) {
       try {

@@ -24,9 +24,6 @@ import org.junit.jupiter.api.Test;
  */
 public class DocLinksTest {
 
-  /** An old copy of the index in the folder of the function pages; no page leads to it. */
-  private static final String STRAY_INDEX = "functions/99-function-reference.md";
-
   private static final Parser PARSER =
       Parser.builder().extensions(GitHubMarkdown.extensions(true)).build();
 
@@ -48,7 +45,6 @@ public class DocLinksTest {
       files.filter(file -> file.toString().endsWith(".md"))
           .forEach(file -> pages.add(root.relativize(file).toString().replace('\\', '/')));
     }
-    pages.remove(STRAY_INDEX);
     assertTrue(pages.contains("index.md"), folder);
 
     Set<String> broken = new TreeSet<>();

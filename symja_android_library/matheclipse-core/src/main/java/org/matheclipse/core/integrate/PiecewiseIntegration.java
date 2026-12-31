@@ -5,9 +5,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import org.matheclipse.core.convert.VariablesSet;
+import org.matheclipse.core.builtin.AssumptionFunctions;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -143,7 +145,9 @@ public final class PiecewiseIntegration {
       final double low = limitValue(lower);
       final double up = limitValue(upper);
       if (Double.isNaN(low) || Double.isNaN(up)) {
-        return withNumericLimits(f, x, lower, upper, engine);
+        final IExpr decided = betweenDecidedLimits(f, x, lower, upper, engine);
+        return decided.isPresent() ? decided
+            : withNumericLimits(f, x, lower, upper, engine);
       }
       if (low == up) {
         return F.NIL;
@@ -171,6 +175,73 @@ public final class PiecewiseIntegration {
       Errors.rethrowsInterruptException(rex);
     }
     return F.NIL;
+  }
+
+  /**
+   * The integral of a function with numeric break points only, whose order with the symbolic limits
+   * follows from the assumptions: <code>Abs(x)</code> on <code>{x, a, b}</code> for
+   * <code>a &lt; 0 &lt; b</code>.
+   *
+   * @return {@link F#NIL} if there is a symbolic break point or the order isn't decided
+   */
+  private static IExpr betweenDecidedLimits(IExpr f, IExpr x, IExpr lower, IExpr upper,
+      EvalEngine engine) {
+    if (engine.getAssumptions() == null || !isBelow(lower, upper, engine)) {
+      return F.NIL;
+    }
+    final TreeMap<Double, IExpr> points = new TreeMap<Double, IExpr>();
+    points.put(Double.NEGATIVE_INFINITY, F.CNInfinity);
+    points.put(Double.POSITIVE_INFINITY, F.CInfinity);
+    final SymbolicPoint symbolic = new SymbolicPoint();
+    if (!collectBreakPoints(f, x, F.CNInfinity, F.CInfinity, Double.NEGATIVE_INFINITY,
+        Double.POSITIVE_INFINITY, points, symbolic, engine) || symbolic.point.isPresent()) {
+      return F.NIL;
+    }
+    final List<IExpr> nodes = new ArrayList<IExpr>();
+    final List<IExpr> representatives = new ArrayList<IExpr>();
+    IExpr below = F.CNInfinity;
+    for (IExpr point : points.values()) {
+      if (point.isDirectedInfinity() || isBelow(point, lower, engine)) {
+        below = point.isInfinity() ? below : point;
+      } else if (isBelow(lower, point, engine)) {
+        if (nodes.isEmpty()) {
+          nodes.add(lower);
+          representatives.add(below);
+        }
+        if (isBelow(point, upper, engine)) {
+          nodes.add(point);
+        } else if (isBelow(upper, point, engine)) {
+          nodes.add(upper);
+        } else {
+          return F.NIL;
+        }
+        representatives.add(point);
+        if (nodes.get(nodes.size() - 1).equals(upper)) {
+          return integratePieces(f, x, nodes, representatives, F.CEmptyList, engine);
+        }
+      } else {
+        return F.NIL;
+      }
+    }
+    if (nodes.isEmpty()) {
+      nodes.add(lower);
+      representatives.add(below);
+    }
+    nodes.add(upper);
+    representatives.add(F.CInfinity);
+    return integratePieces(f, x, nodes, representatives, F.CEmptyList, engine);
+  }
+
+  /** Whether <code>a &lt;= b</code> holds for numbers or follows from the assumptions. */
+  private static boolean isBelow(IExpr a, IExpr b, EvalEngine engine) {
+    if (a.isNegativeInfinity() || b.isInfinity()) {
+      return true;
+    }
+    if (a.isDirectedInfinity() || b.isDirectedInfinity()) {
+      return false;
+    }
+    return AssumptionFunctions
+        .refineAssumptions(F.LessEqual(a, b), engine.getAssumptions(), engine).isTrue();
   }
 
   /**
@@ -1010,8 +1081,12 @@ public final class PiecewiseIntegration {
     if (u.isFree(x)) {
       return !hasVariables(u);
     }
-    if (Double.isInfinite(low) || Double.isInfinite(up) || !u.isPolynomial(F.list(x))) {
+    if (Double.isInfinite(low) || Double.isInfinite(up)) {
       return false;
+    }
+    if (!u.isPolynomial(F.list(x))) {
+      return isElementaryFunction(u, x)
+          && addPolynomialJumps(u, x, halfIntegers, lower, upper, low, up, points, engine);
     }
     if (!engine.evaluate(F.Exponent(u, x)).isOne()) {
       return addPolynomialJumps(u, x, halfIntegers, lower, upper, low, up, points, engine);
@@ -1045,7 +1120,32 @@ public final class PiecewiseIntegration {
   }
 
   /**
-   * The jumps of a step function with a polynomial argument <code>u</code> of degree 2 or more:
+   * Whether <code>u</code> is composed of rational powers, <code>E^v, Log, Sin, Cos, Sinh, Cosh,
+   * Tanh</code> and <code>ArcTan</code>: it is continuous between the poles and zeros of its
+   * derivative.
+   */
+  private static boolean isElementaryFunction(IExpr u, IExpr x) {
+    if (u.isFree(x)) {
+      return u.isNumericFunction(true) && u.isRealResult();
+    }
+    if (u.equals(x)) {
+      return true;
+    }
+    if (u.isPlus() || u.isTimes()) {
+      return ((IAST) u).forAll(arg -> isElementaryFunction(arg, x));
+    }
+    if (u.isPower()) {
+      return u.exponent().isRational() && isElementaryFunction(u.base(), x)
+          || u.base().isFree(x) && u.base().isNumericFunction(true) && u.base().isPositiveResult()
+              && isElementaryFunction(u.exponent(), x);
+    }
+    return u.isAST1() && u.isFunctionID(ID.Log, ID.Sin, ID.Cos, ID.Sinh, ID.Cosh, ID.Tanh,
+        ID.ArcTan) && isElementaryFunction(u.first(), x);
+  }
+
+  /**
+   * The jumps of a step function with a polynomial argument <code>u</code> of degree 2 or more, or
+   * another elementary function which is continuous on the interval:
    * the range of <code>u</code> on <code>[low, up]</code> is spanned by its values at the ends and
    * at the zeros of its derivative, and every integer (half-integer) <code>k</code> in that range
    * adds the zeros of <code>u-k</code>.
@@ -1062,8 +1162,12 @@ public final class PiecewiseIntegration {
     extrema.put(low, lower);
     extrema.put(up, upper);
     SymbolicPoint symbolic = new SymbolicPoint();
-    if (!addZeros(engine.evaluate(F.D(u, x)), x, lower, upper, low, up, extrema, symbolic,
-        engine) || symbolic.point.isPresent()) {
+    final IExpr derivative = engine.evaluate(F.D(u, x));
+    // a pole of u is one of its derivative, with an infinite value below
+    final boolean hasExtrema = u.isPolynomial(F.list(x))
+        ? addZeros(derivative, x, lower, upper, low, up, extrema, symbolic, engine)
+        : addZerosAndPoles(derivative, x, lower, upper, low, up, extrema, symbolic, engine);
+    if (!hasExtrema || symbolic.point.isPresent()) {
       return false;
     }
     double min = Double.POSITIVE_INFINITY;

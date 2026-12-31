@@ -143,6 +143,10 @@ public final class DefiniteIntegralFormulas {
     if (value.isPresent()) {
       return value;
     }
+    value = formulas.exponentialOverLinear();
+    if (value.isPresent()) {
+      return value;
+    }
     value = formulas.trigonometricLogarithms();
     if (value.isPresent()) {
       return value;
@@ -706,6 +710,57 @@ public final class DefiniteIntegralFormulas {
         : F.Times(F.Gamma(s), F.Gamma(q1), F.Power(F.Gamma(F.Plus(s, q1)), F.CN1));
     return withPositiveRealParts(
         F.Times(c, F.Power(b.n, F.CN1), F.Power(b.a, q), F.Power(upper, p1), beta), p1, q1);
+  }
+
+  /**
+   * <code>E^(-b*x)/(x+c)</code> over <code>{0, Infinity}</code> for a symbolic <code>b</code> whose
+   * real part has no known sign: with <code>E1(z) = ExpIntegralE(1,z)</code> the value is
+   * <code>E^(b*c)*(E1(b*c)+Log(b*c)-Log(b)-Log(c))</code> for <code>Re(b)&gt;0</code>, as
+   * <code>E1(z)+Log(z)</code> has no branch cut. The logarithms cancel for <code>c&gt;0</code>.
+   */
+  private @AllowNIL IExpr exponentialOverLinear() {
+    if (!lower.isZero() || !upper.isInfinity() || !f.isTimes()) {
+      return F.NIL;
+    }
+    final IASTAppendable constant = F.TimesAlloc(4);
+    IExpr[] exponent = null;
+    IExpr[] linear = null;
+    for (IExpr factor : (IAST) f) {
+      if (factor.isFree(x)) {
+        constant.append(factor);
+      } else if (factor.isExp() && exponent == null) {
+        exponent = eval(F.Expand(factor.exponent())).linear(x);
+        if (exponent == null) {
+          return F.NIL;
+        }
+      } else if (factor.isPower() && factor.exponent().isMinusOne() && linear == null) {
+        linear = factor.base().linear(x);
+        if (linear == null) {
+          return F.NIL;
+        }
+      } else {
+        return F.NIL;
+      }
+    }
+    if (exponent == null || linear == null || linear[1].isZero()) {
+      return F.NIL;
+    }
+    final IExpr b = eval(F.Negate(exponent[1]));
+    final IExpr c = eval(F.Divide(linear[0], linear[1]));
+    if (b.isNumericFunction(true) || c.isZero()
+        || eval(F.Refine(F.Greater(F.Re(b), F.C0))).isTrue()
+        || eval(F.Refine(F.Greater(b, F.C0))).isTrue()) {
+      return F.NIL;
+    }
+    final IExpr bc = eval(F.Times(b, c));
+    final IExpr logarithms = isPositive(c) ? F.C0
+        : F.Subtract(F.Log(bc), F.Plus(F.Log(b), F.Log(c)));
+    final IExpr pole = isPositive(c) || c.isNumericFunction(true) && !c.isRealResult() ? S.True
+        : F.Or(F.NotElement(c, S.Reals), F.Greater(c, F.C0));
+    return withCondition(
+        F.Times(constant, F.Power(linear[1], F.CN1), F.Exp(F.Plus(exponent[0], bc)),
+            F.Plus(F.ExpIntegralE(F.C1, bc), logarithms)),
+        F.And(F.Greater(F.Re(b), F.C0), pole));
   }
 
   /** <code>Csc(Pi*s)</code>, which is <code>Sec(Pi*w)</code> for <code>s == 1/2+w</code>. */

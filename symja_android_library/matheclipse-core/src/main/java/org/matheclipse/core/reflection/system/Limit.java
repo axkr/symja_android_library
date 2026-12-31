@@ -3,7 +3,9 @@ package org.matheclipse.core.reflection.system;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -517,10 +519,40 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // axis from one side has the value on that side of the branch cut, not the principal value
     // which substitution returns: Log(-3+I*y) for y -> 0 from below is Log(3)-I*Pi.
     if (data.direction() != Direction.TWO_SIDED && !limitValue.isDirectedInfinity()) {
+      final IExpr reflected = reflectedLogIntegrals(evaledExpr, data, engine);
+      if (reflected.isIndeterminate()) {
+        // the limit isn't found
+        return F.NIL;
+      }
+      if (reflected.isPresent()) {
+        evaledExpr = engine.evalQuiet(reflected);
+        features = LimitFeatures.refresh(features, evaledExpr, symbol);
+      }
+      final IExpr exponential = logIntegralAtZero(evaledExpr, data, engine);
+      if (exponential.isPresent()) {
+        return exponential;
+      }
       IExpr cutRewritten = cutSideNextTo(evaledExpr, symbol, limitValue, data.direction(), engine);
       if (cutRewritten.isPresent()) {
         evaledExpr = engine.evalQuiet(cutRewritten);
         features = LimitFeatures.refresh(features, evaledExpr, symbol);
+      }
+    }
+
+    if (limitValue.isInfinity() || limitValue.isNegativeInfinity()) {
+      final IExpr reflected =
+          offTheCutAtInfinity(evaledExpr, symbol, limitValue.isInfinity(), engine);
+      if (reflected.isPresent()) {
+        evaledExpr = engine.evalQuiet(reflected);
+        features = LimitFeatures.refresh(features, evaledExpr, symbol);
+      }
+    }
+
+    if (data.direction() == Direction.FROM_BELOW && !limitValue.isDirectedInfinity()
+        && hasParametricLog(evaledExpr, symbol)) {
+      final IExpr fromAbove = parametricLogFromBelow(evaledExpr, symbol, limitValue, engine);
+      if (fromAbove.isPresent()) {
+        return fromAbove;
       }
     }
 
@@ -3019,6 +3051,19 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         }
       }
 
+      if (!limit.isDirectedInfinity()
+          && function.has(y -> y.isAST(S.Hypergeometric2F1, 5) && !y.isFree(symbol), true)) {
+        final IExpr atOne = zeroBalancedAtOne(function, symbol, limit, engine);
+        if (atOne.isPresent()) {
+          final IExpr value = engine.evalQuiet(F.Limit(atOne, rule,
+              F.Rule(S.Direction, direction == Direction.FROM_BELOW ? F.C1
+                  : direction == Direction.FROM_ABOVE ? F.CN1 : S.Reals)));
+          if (value.isFree(S.Limit, true) && value.isIndeterminateFree()) {
+            return value;
+          }
+        }
+      }
+
       // HypergeometricPFQ of an argument z -> -Infinity in a product: its leading term
       if ((limit.isInfinity() || limit.isNegativeInfinity())
           && function.has(y -> y.isAST(S.HypergeometricPFQ, 4) && !y.isFree(symbol), true)) {
@@ -4995,7 +5040,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return true;
     }
     if (!value.isNumericFunction(true)) {
-      return value.isZero();
+      return value.isZero() || head == S.Log && isNegativeConstant(value);
     }
     // the variable on the real axis for a cut on the real axis
     IExpr real = value;
@@ -7690,7 +7735,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             direction, engine);
         return s == 0 ? F.NIL : inverse.offTheCut(s);
       }
-      IExpr u = e.isPower() ? e.base() : e.first();
+      IExpr u = e.isPower() ? e.base() : e.isAST(S.PolyLog, 3) ? e.second() : e.first();
       if (e.isAST(S.Arg, 2)) {
         final IExpr arcTan = argAsArcTan(u, x, x0, direction, engine);
         if (arcTan.isPresent()) {
@@ -7698,6 +7743,16 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         }
       }
       IExpr c = engine.evalQuiet(F.subst(u, x, x0));
+      if (e.isAST(S.PolyLog, 3)) {
+        // Li2(u) == Pi^2/6-Log(u)*Log(1-u)-Li2(1-u) with the cut of Log(1-u) for u > 1
+        final IExpr oneMinusU = F.Subtract(F.C1, u);
+        final IExpr log = isNegativeConstant(engine.evalQuiet(F.Subtract(F.C1, c)))
+            ? cutSideNextTo(F.Log(oneMinusU), x, x0, direction, engine)
+            : F.NIL;
+        return log.isNIL() ? F.NIL
+            : F.Plus(F.Times(F.QQ(1, 6), F.Sqr(S.Pi)), F.Times(F.CN1, F.Log(u), log),
+                F.Negate(F.PolyLog(F.C2, oneMinusU)));
+      }
       if (isInverseFunction(e) || !isNegativeConstant(c)) {
         // off the cut, or the branch point
         return F.NIL;
@@ -7733,6 +7788,54 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return F.Plus(reflected, F.Times(F.CI, turn));
     });
     return result.isPresent() && !result.equals(function) ? result : F.NIL;
+  }
+
+  /**
+   * <code>function</code> with each <code>Log(a+b*x)</code> and power <code>(a+b*x)^p</code>, where
+   * <code>a+b*x</code> goes to <code>-Infinity</code> parallel to the real axis with
+   * <code>Im(a) != 0</code>, reflected: <code>Log(-a-b*x) + I*Pi*s</code> with
+   * <code>s == Sign(Im(a))</code>, which holds for every real <code>x</code>.
+   *
+   * @param isPositive whether <code>x</code> goes to <code>Infinity</code>
+   * @return {@link F#NIL} if there are no such functions
+   */
+  private static @AllowNIL IExpr offTheCutAtInfinity(IExpr function, ISymbol x,
+      boolean isPositive, EvalEngine engine) {
+    final IExpr result = function.replaceAll(e -> {
+      final boolean isRoot = e.isPower() && !e.exponent().isInteger() && e.exponent().isFree(x);
+      if (!isRoot && !e.isLog() || e.first().isFree(x)) {
+        return F.NIL;
+      }
+      final IExpr u = e.first();
+      final IExpr[] linear = u.linear(x);
+      if (linear == null || !(isPositive ? linear[1].isNegativeResult()
+          : linear[1].isPositiveResult())) {
+        return F.NIL;
+      }
+      final int s = signOfIm(linear[0], engine);
+      if (s == 0) {
+        return F.NIL;
+      }
+      final IExpr minusU = F.Negate(u);
+      final IExpr turn = F.Times(F.CI, F.ZZ(s), S.Pi);
+      return isRoot
+          ? F.Times(F.Power(minusU, e.exponent()), F.Exp(F.Times(e.exponent(), turn)))
+          : F.Plus(F.Log(minusU), turn);
+    });
+    return result.isPresent() && !result.equals(function) ? result : F.NIL;
+  }
+
+  /** The sign of the imaginary part of <code>a</code>; <code>0</code> if it isn't known. */
+  private static int signOfIm(IExpr a, EvalEngine engine) {
+    if (a.isRealResult() || a.isFree(e -> e.isNumber() && !e.isReal(), true)
+        && engine.getAssumptions() == null) {
+      return 0;
+    }
+    final IExpr im = engine.evalQuiet(F.Im(a));
+    if (im.isPositiveResult() || engine.evalTrue(F.Greater(im, F.C0))) {
+      return 1;
+    }
+    return im.isNegativeResult() || engine.evalTrue(F.Less(im, F.C0)) ? -1 : 0;
   }
 
   /**
@@ -7818,7 +7921,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   /**
    * A call with a branch cut along the negative real axis whose argument depends on <code>x</code>
    * and may be complex, with a complex number or a root in it: <code>Log</code>, <code>Arg</code>, <code>ExpIntegralEi</code>,
-   * <code>CosIntegral</code>, a power with a non-integer real exponent, or
+   * <code>CosIntegral</code>, <code>PolyLog(2,u)</code>, a power with a non-integer real
+   * exponent, or
    * <code>ArcTan(u, v)</code>; and an inverse circular or hyperbolic function, whose cuts are on
    * the real or on the imaginary axis.
    */
@@ -7830,12 +7934,104 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (e.isLog() || e.isAST(S.Arg, 2) || e.isAST(S.ExpIntegralEi, 2)
         || e.isAST(S.CosIntegral, 2) || isInverseFunction(e)) {
       u = e.first();
+    } else if (e.isAST(S.PolyLog, 3) && e.first().isNumEqualInteger(F.C2)) {
+      u = e.second();
     } else if (e.isPower() && e.exponent().isReal() && !e.exponent().isInteger()) {
       u = e.base();
     } else {
       return false;
     }
     return !u.isFree(x) && !u.isFree(z -> z.isComplex() || z == S.I || isRootOf(z, x), true);
+  }
+
+  /**
+   * <code>function</code> with each <code>LogIntegral(u)</code>, whose real argument tends to
+   * <code>0</code> through negative values, as
+   * <code>I*Pi - LogIntegral(-u)*(1 + O(1/Log(-u)))</code>. The dropped term, of the size of
+   * <code>u/Log(-u)^2</code>, times the derivative of <code>function</code> by the call has to
+   * tend to <code>0</code>, or <code>function</code> has to be a multiple of
+   * <code>LogIntegral(u)-I*Pi</code>, where the term is relatively small.
+   *
+   * @return {@link F#NIL} if there are no such calls, {@link S#Indeterminate} if the dropped term
+   *         may change the value
+   */
+  private static @AllowNIL IExpr reflectedLogIntegrals(IExpr function, LimitData data,
+      EvalEngine engine) {
+    final ISymbol x = data.variable();
+    final IExpr x0 = data.limitValue();
+    final Set<IExpr> calls = new LinkedHashSet<IExpr>();
+    function.has(e -> {
+      if (e.isAST(S.LogIntegral, 2) && !e.first().isFree(x) && isRealOnReals(e.first(), x)
+          && engine.evalQuiet(F.subst(e.first(), x, x0)).isZero()
+          && signNextTo(e.first(), x, x0, data.direction(), engine) < 0) {
+        calls.add(e);
+      }
+      return false;
+    }, true);
+    if (calls.isEmpty()) {
+      return F.NIL;
+    }
+    final IExpr iPi = F.Times(F.CI, S.Pi);
+    final IExpr atLimit = F.subst(function, e -> calls.contains(e) ? iPi : F.NIL);
+    final boolean isMultiple = calls.size() == 1
+        && engine.evalQuiet(F.Together(atLimit)).isZero();
+    IExpr result = function;
+    for (IExpr call : calls) {
+      final IExpr minusU = engine.evalQuiet(F.Negate(call.first()));
+      final ISymbol t = F.Dummy("t");
+      final IExpr slope = engine.evalQuiet(F.D(F.subst(function, call, t), t));
+      if (!isMultiple || !slope.isFree(t)) {
+        final IExpr dropped = engine.evalQuiet(F.Limit(
+            F.Times(F.subst(slope, t, iPi), minusU, F.Power(F.Log(minusU), F.CN2)),
+            F.Rule(x, x0), F.Rule(S.Direction,
+                data.direction() == Direction.FROM_BELOW ? F.C1 : F.CN1)));
+        if (!dropped.isZero()) {
+          return S.Indeterminate;
+        }
+      }
+      result = F.subst(result, call, F.Subtract(iPi, F.LogIntegral(minusU)));
+    }
+    return result;
+  }
+
+  /**
+   * The limit at <code>0</code> of a function with <code>LogIntegral(c*x)</code> and
+   * <code>Log(c*x)</code> by <code>x = E^(-s)</code>: <code>LogIntegral(x)*Log(x)/x</code>
+   * becomes <code>s*E^s*ExpIntegralE(1, s)</code> for <code>s -&gt; Infinity</code>.
+   *
+   * @return {@link F#NIL} if the function has another form or the limit isn't found
+   */
+  private static @AllowNIL IExpr logIntegralAtZero(IExpr function, LimitData data,
+      EvalEngine engine) {
+    final ISymbol x = data.variable();
+    if (!data.limitValue().isZero()
+        || function.isFree(e -> e.isAST(S.LogIntegral, 2) && !e.isFree(x), true)
+        || function.isFree(e -> e.isLog() && !e.isFree(x), true)) {
+      return F.NIL;
+    }
+    final IExpr side = data.direction() == Direction.FROM_BELOW ? F.CN1 : F.C1;
+    final ISymbol s = F.Dummy("s");
+    final boolean[] isOther = {false};
+    final IExpr logarithms = F.subst(function, e -> {
+      if (!e.isAST(S.LogIntegral, 2) && !e.isLog() || e.isFree(x)) {
+        return F.NIL;
+      }
+      final IExpr c = engine.evaluate(F.Divide(F.Times(side, e.first()), x));
+      if (!c.isFree(x) || !c.isPositiveResult()) {
+        isOther[0] = true;
+        return F.NIL;
+      }
+      final IExpr log = F.Subtract(F.Log(c), s);
+      // Ei(u) == -E1(-u) for u < 0
+      return e.isLog() ? log : F.Negate(F.ExpIntegralE(F.C1, F.Negate(log)));
+    });
+    if (isOther[0]) {
+      return F.NIL;
+    }
+    final IExpr limit = engine.evalQuiet(
+        F.Limit(F.subst(logarithms, x, F.Times(side, F.Exp(F.Negate(s)))),
+            F.Rule(s, F.CInfinity)));
+    return limit.isFreeAST(S.Limit) && limit.isFree(s) && !limit.isIndeterminate() ? limit : F.NIL;
   }
 
   /** Whether <code>e</code> is an inverse circular or hyperbolic function of one argument. */
@@ -7849,7 +8045,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    * the functions <code>ArcSin, ArcCos, ArcCosh, ArcTanh, ArcCoth</code>, whose cuts are on the real
    * axis.
    *
-   * @param value the real value of the argument at the limit point, which is on the cut
+   * @param value the real value of the argument at the limit point, which is on the cut, or a
+   *        number on the same part of the cut for a symbolic value
    */
   private record InverseCut(IBuiltInSymbol head, IExpr argument, IExpr factor, double value) {
 
@@ -7946,10 +8143,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
     argument = engine.evalQuiet(F.Expand(argument));
     final IExpr c = engine.evalQuiet(F.subst(argument, x, x0));
-    if (!c.isNumericFunction(true) || !c.isRealResult()) {
+    if (c.isNumericFunction(true) && !c.isRealResult()) {
       return null;
     }
-    final double value = c.evalfNaN();
+    // one number of the interval which the assumptions give for a symbolic point
+    final double value = c.isNumericFunction(true) ? c.evalfNaN()
+        : AbstractAssumptions.assumeGreaterThan(c, F.C1) ? 2.0
+            : AbstractAssumptions.assumeLessThan(c, F.CN1) ? -2.0
+                : AbstractAssumptions.assumeGreaterThan(c, F.CN1)
+                    && AbstractAssumptions.assumeLessThan(c, F.C1) ? 0.5 : Double.NaN;
     if (Double.isNaN(value) || Math.abs(value - (head == S.ArcCosh ? 1.0 : -1.0)) < 1.0e-12
         || Math.abs(value - 1.0) < 1.0e-12) {
       // the cut of ArcCosh goes through -1
@@ -7968,6 +8170,53 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         break;
     }
     return isOnCut ? new InverseCut(head, argument, factor, value) : null;
+  }
+
+  /**
+   * <code>function</code> with each <code>Hypergeometric2F1(a,b,a+b,z)</code> with
+   * <code>z -> 1</code> as
+   *
+   * <pre>
+   * Gamma(a+b)/(Gamma(a)*Gamma(b))*(2*PolyGamma(0,1)-PolyGamma(0,a)-PolyGamma(0,b)-Log(1-z))
+   * </pre>
+   *
+   * up to <code>O((1-z)*Log(1-z))</code>. The function has to be linear in it with a coefficient
+   * which has a finite limit, so that the error tends to <code>0</code>.
+   *
+   * @return {@link F#NIL} if there is no such function
+   */
+  private static @AllowNIL IExpr zeroBalancedAtOne(IExpr function, ISymbol x, IExpr x0,
+      EvalEngine engine) {
+    IExpr result = function;
+    final Set<IExpr> calls = new HashSet<IExpr>();
+    function.has(e -> {
+      if (e.isAST(S.Hypergeometric2F1, 5) && !e.isFree(x)) {
+        calls.add(e);
+      }
+      return false;
+    }, true);
+    for (IExpr call : calls) {
+      final IAST h = (IAST) call;
+      final IExpr a = h.arg1();
+      final IExpr b = h.arg2();
+      final IExpr z = h.arg4();
+      if (!a.isFree(x) || !b.isFree(x)
+          || !engine.evalQuiet(F.Expand(F.Subtract(F.Plus(a, b), h.arg3()))).isZero()
+          || !engine.evalQuiet(F.subst(z, x, x0)).isOne()) {
+        return F.NIL;
+      }
+      final ISymbol t = F.Dummy("t");
+      final IExpr coefficient = engine.evalQuiet(F.D(F.subst(result, call, t), t));
+      final IExpr atPoint = engine.evalQuiet(F.subst(coefficient, x, x0));
+      if (!coefficient.isFree(t) || !atPoint.isSpecialsFree()) {
+        return F.NIL;
+      }
+      result = F.subst(result, call,
+          F.Times(F.Gamma(F.Plus(a, b)), F.Power(F.Times(F.Gamma(a), F.Gamma(b)), F.CN1),
+              F.Plus(F.Times(F.C2, F.PolyGamma(F.C0, F.C1)), F.Negate(F.PolyGamma(F.C0, a)),
+                  F.Negate(F.PolyGamma(F.C0, b)), F.Negate(F.Log(F.Subtract(F.C1, z))))));
+    }
+    return result.equals(function) ? F.NIL : engine.evalQuiet(F.Expand(result));
   }
 
   /** A power with a fractional exponent whose base depends on <code>x</code>. */
@@ -8004,6 +8253,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         return inverseCut(e, x, x0, engine) != null;
       }
       IExpr u = e.isPower() ? e.base() : e.first();
+      if (e.isAST(S.PolyLog, 3)) {
+        u = F.Subtract(F.C1, e.second());
+      }
       final IExpr c = engine.evalQuiet(F.subst(u, x, x0));
       return isNegativeConstant(c) || (e.isAST(S.Arg, 2) && u.isPolynomial(F.list(x)));
     }, true);
@@ -8015,8 +8267,47 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         && engine.evalQuiet(F.Denominator(r)).isPolynomial(F.list(x));
   }
 
+  /** Whether <code>c</code> is a negative number, or negative because of the assumptions. */
   private static boolean isNegativeConstant(IExpr c) {
-    return c.isPresent() && c.isNumericFunction() && c.isRealResult() && c.isNegativeResult();
+    if (c.isNIL()) {
+      return false;
+    }
+    if (c.isNumericFunction()) {
+      return c.isRealResult() && c.isNegativeResult();
+    }
+    final EvalEngine engine = EvalEngine.get();
+    return engine.getAssumptions() != null && (AbstractAssumptions.assumeNegative(c)
+        || AssumptionFunctions
+            .refineAssumptions(F.Less(c, F.C0), engine.getAssumptions(), engine).isTrue());
+  }
+
+  /** Whether <code>function</code> has a <code>Log(u)</code> of the variable and a parameter. */
+  private static boolean hasParametricLog(IExpr function, ISymbol x) {
+    return function.has(e -> e.isLog() && !e.first().isFree(x)
+        && e.first().isPolynomial(F.list(x))
+        && e.first().has(v -> v.isVariable() && !v.equals(x), false), true);
+  }
+
+  /**
+   * The limit from below of a function with <code>Log(b*x+c)</code> as the limit of
+   * <code>t = x0-x</code> to <code>0</code> from above: <code>Log(b*(x-x0))</code> isn't
+   * <code>Log(b)+Log(x-x0)</code> where both factors are negative, but <code>Log(-b*t)</code> is
+   * <code>Log(-b)+Log(t)</code> for every <code>b</code>.
+   *
+   * @return {@link F#NIL} if the limit isn't found
+   */
+  private static @AllowNIL IExpr parametricLogFromBelow(IExpr function, ISymbol x, IExpr x0,
+      EvalEngine engine) {
+    final ISymbol t = F.Dummy("t");
+    final IExpr shifted = F.subst(function, x, F.Subtract(x0, t));
+    final IExpr expanded = shifted.replaceAll(e -> e.isAST1() && !e.first().isFree(t)
+        && e.first().isPolynomial(F.list(t)) ? ((IAST) e).setAtCopy(1, F.Expand(e.first()))
+            : F.NIL).orElse(shifted);
+    final IExpr value = engine.evalQuiet(
+        F.Limit(expanded, F.Rule(t, F.C0), F.Rule(S.Direction, F.CN1)));
+    return value.isFree(S.Limit, true) && value.isFree(t, true) && value.isIndeterminateFree()
+        ? value
+        : F.NIL;
   }
 
   /**
@@ -8034,10 +8325,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         // a cancellation: 1-Cos(x) at x == 10^-9 is 0 at machine precision
         value = engine.evalQuiet(F.N(substituted, F.ZZ(30)));
       }
-      if (!value.isReal() || value.isZero()) {
+      if (value.isZero() || !value.isReal() && value.isNumericFunction()) {
         return 0;
       }
-      int s = value.isPositive() ? 1 : -1;
+      // the sign of a*x follows from the assumption a < 0
+      final boolean isPositive = AbstractAssumptions.assumePositive(value);
+      if (!isPositive && !AbstractAssumptions.assumeNegative(value)) {
+        return 0;
+      }
+      int s = isPositive ? 1 : -1;
       if (sign != 0 && s != sign) {
         return 0;
       }

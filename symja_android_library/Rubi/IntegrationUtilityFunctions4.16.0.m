@@ -2616,14 +2616,14 @@ RationalQ[m] && FractionQ[n] && SqrtNumberSumQ[u] && SqrtNumberSumQ[1/v] && GtQ[
 
 FixSimplify[w_.*u_^m_.*v_^n_] :=
   With[{z=Simplify[(-u)^(m/GCD[m,n])*v^(n/GCD[m,n])]},
-  FixSimplify[-w*z^GCD[m,n]]/;
+  FixSimplify[(-1)^m*w*z^GCD[m,n]]/;
  AbsurdNumberQ[z] || SqrtNumberSumQ[z]] /;
 IntegerQ[m] && FractionQ[n] && SqrtNumberSumQ[u] && SqrtNumberSumQ[v] && LtQ[u,0] && GtQ[v,0]
 
 
 FixSimplify[w_.*u_^m_.*v_^n_] :=
   With[{z=Simplify[(-u)^(m/GCD[m,-n])*v^(n/GCD[m,-n])]},
-  FixSimplify[-w*z^GCD[m,-n]]/;
+  FixSimplify[(-1)^m*w*z^GCD[m,-n]]/;
  AbsurdNumberQ[z] || SqrtNumberSumQ[z]] /;
 IntegerQ[m] && FractionQ[n] && SqrtNumberSumQ[u] && SqrtNumberSumQ[1/v] && LtQ[u,0] && GtQ[v,0]
 

@@ -2,6 +2,7 @@ package org.matheclipse.core.integrate;
 
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.basic.MachineProfile;
+import org.matheclipse.core.builtin.AssumptionFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.Errors;
@@ -574,6 +575,12 @@ public final class DiffUnderIntegral {
         conditions.append(atBase);
       }
     }
+    if (base[0].isRational() && !base[0].isZero()
+        && conditions.exists(c -> isEvenIn(c, parameter, engine))) {
+      // Re(p^2)>0 holds on both sides of the imaginary axis, the value starts from one of them
+      conditions.append(base[0].isPositive() ? F.Greater(F.Re(parameter), F.C0)
+          : F.Less(F.Re(parameter), F.C0));
+    }
     IExpr shifted = engine.evaluate(F.subst(back, parameter, base[0]));
     if (!isUsable(shifted)) {
       return F.NIL;
@@ -599,6 +606,20 @@ public final class DiffUnderIntegral {
             : conditions.apply(S.And));
   }
 
+  /** Whether the condition is <code>Re(c*p^k) &gt; 0</code> with an even number <code>k</code>. */
+  private static boolean isEvenIn(IExpr condition, IExpr p, EvalEngine engine) {
+    if (!condition.isAST(S.Greater, 3) || !condition.second().isZero()
+        || !condition.first().isAST(S.Re, 2)) {
+      return false;
+    }
+    final IExpr argument = condition.first().first();
+    final int k = argument.isPolynomial(p)
+        ? engine.evaluate(F.Exponent(argument, p)).toIntDefault()
+        : -1;
+    return k > 0 && k % 2 == 0
+        && engine.evaluate(F.Cancel(F.Divide(argument, F.Power(p, F.ZZ(k))))).isFree(p);
+  }
+
   /**
    * The parameter value where the integral is known and its value there, or <code>null</code>.
    *
@@ -621,6 +642,9 @@ public final class DiffUnderIntegral {
     IASTAppendable integrable = F.ListAlloc(candidates.argSize());
     for (int i = 1; i <= candidates.argSize(); i++) {
       IExpr candidate = candidates.get(i);
+      if (hasOppositeSign(parameter, candidate, engine)) {
+        continue;
+      }
       IExpr at = engine.evaluate(F.subst(f, parameter, candidate));
       if (!isUsable(at)) {
         continue;
@@ -642,6 +666,21 @@ public final class DiffUnderIntegral {
   }
 
   /**
+   * Whether the assumptions give the parameter the opposite sign of the number: the integral
+   * needn't exist between the two, like <code>Erfc(a*x)</code> on the positive axis for
+   * <code>a&lt;0</code> and the base <code>a==1</code>.
+   */
+  private static boolean hasOppositeSign(IExpr parameter, IExpr candidate, EvalEngine engine) {
+    if (engine.getAssumptions() == null || !candidate.isRational() || candidate.isZero()) {
+      return false;
+    }
+    final IExpr relation = candidate.isPositive() ? F.Less(parameter, F.C0)
+        : F.Greater(parameter, F.C0);
+    return AssumptionFunctions.refineAssumptions(relation, engine.getAssumptions(), engine)
+        .isTrue();
+  }
+
+  /**
    * The integral if it comes back as something this rule can go on using, else {@link F#NIL}.
    *
    * <p>
@@ -653,7 +692,7 @@ public final class DiffUnderIntegral {
     // Through the budget rather than TimeConstrained: this runs the Rubi rules, which do not come
     // back to the evaluation loop often enough for a TimeConstrained to end them, while the
     // budget's watchdog interrupts the thread they are running on.
-    IExpr value = IntegrateTimeBudget.runWithin(() -> engine.evaluate(integral),
+    IExpr value = IntegrateTimeBudget.runWithin(() -> engine.evalQuiet(integral),
         MachineProfile.seconds((long) INTEGRAL_SECONDS) * 1000L);
     if (value.isNIL() || value.isAST(S.$Aborted)) {
       return F.NIL;
