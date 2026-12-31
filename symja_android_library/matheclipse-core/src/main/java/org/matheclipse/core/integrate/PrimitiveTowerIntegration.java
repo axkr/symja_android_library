@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.AlgebraUtil;
@@ -284,16 +285,8 @@ public class PrimitiveTowerIntegration {
    */
   public static IExpr withDependentLogs(IExpr integrand, IExpr x, IExpr lower, IExpr upper,
       IASTAppendable conditions, EvalEngine engine) {
-    final Set<IExpr> logs = new HashSet<>();
-    integrand.has(e -> e.isLog() && !e.isFree(x) && logs.add(e) && false, false);
-    if (logs.size() < 2) {
-      return integrand;
-    }
     final IAST limits = F.List(lower, upper);
-    final IExpr collapsed = F.subst(integrand, log -> {
-      if (!logs.contains(log) || !isRealPowerProduct(log, x, engine)) {
-        return F.NIL;
-      }
+    final IExpr collapsed = replaceLogs(integrand, x, engine, log -> {
       final IExpr expansion = engine.evaluate(F.PowerExpand(log));
       if (expansion.equals(log)) {
         return F.NIL;
@@ -331,22 +324,33 @@ public class PrimitiveTowerIntegration {
    */
   public static IExpr withPositiveArguments(IExpr integrand, IExpr x, IExpr lower, IExpr upper,
       EvalEngine engine) {
-    final Set<IExpr> logs = new HashSet<>();
-    integrand.has(e -> e.isLog() && !e.isFree(x) && logs.add(e) && false, false);
-    if (logs.size() < 2) {
-      return integrand;
-    }
     final IAST limits = F.List(lower, upper);
-    return F.subst(integrand, log -> {
-      if (!logs.contains(log) || !isRealPowerProduct(log, x, engine)) {
-        return F.NIL;
-      }
+    return replaceLogs(integrand, x, engine, log -> {
       final IExpr opposite = engine.evaluate(F.Negate(log.first()));
       final IASTAppendable open = F.ListAlloc();
       return isPositiveBetween(opposite, x, limits, open, engine) && open.isEmpty()
           ? F.Plus(F.Log(opposite), F.Times(F.CI, S.Pi))
           : F.NIL;
     });
+  }
+
+  /**
+   * Replace the logarithms of <code>x</code> in <code>integrand</code> which consist of real powers
+   * and products, if there are two or more different logarithms of <code>x</code>.
+   *
+   * @param replacement gives {@link F#NIL} for a logarithm which is kept
+   * @return <code>integrand</code> itself if none is replaced
+   */
+  private static IExpr replaceLogs(IExpr integrand, IExpr x, EvalEngine engine,
+      Function<IExpr, IExpr> replacement) {
+    final Set<IExpr> logs = new HashSet<>();
+    integrand.has(e -> e.isLog() && !e.isFree(x) && logs.add(e) && false, false);
+    if (logs.size() < 2) {
+      return integrand;
+    }
+    return F.subst(integrand, log -> logs.contains(log) && isRealPowerProduct(log, x, engine)
+        ? replacement.apply(log)
+        : F.NIL);
   }
 
   /**
