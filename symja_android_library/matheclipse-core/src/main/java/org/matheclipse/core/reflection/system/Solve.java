@@ -6006,6 +6006,26 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Replace <code>Abs(u)</code>, the only absolute value in <code>expr</code> which depends on
+   * <code>x</code>, by <code>t</code>.
+   *
+   * @param absolute its first element is set to <code>Abs(u)</code>
+   * @return {@link F#NIL} if there is no such <code>Abs(u)</code> or <code>x</code> occurs outside
+   *         of it
+   */
+  private static @AllowNIL IExpr withoutAbs(IExpr expr, IExpr x, ISymbol t, IExpr[] absolute) {
+    final IExpr inAbs = F.subst(expr, e -> {
+      if (e.isAST(S.Abs, 2) && !e.isFree(x, true)
+          && (absolute[0] == null || absolute[0].equals(e))) {
+        absolute[0] = e;
+        return t;
+      }
+      return F.NIL;
+    });
+    return absolute[0] != null && inAbs.isFree(x, true) ? inAbs : F.NIL;
+  }
+
+  /**
    * The real solutions of <code>Abs(u) == v</code> for a value <code>v</code> with parameters:
    * <code>u == -v</code> and <code>u == v</code> under the condition <code>v &gt;= 0</code>.
    *
@@ -6019,15 +6039,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
     final IExpr[] absolute = new IExpr[1];
     final ISymbol t = F.Dummy("t");
-    final IExpr inAbs = F.subst(F.Subtract(equation.first(), equation.second()), e -> {
-      if (e.isAST(S.Abs, 2) && !e.isFree(x, true)
-          && (absolute[0] == null || absolute[0].equals(e))) {
-        absolute[0] = e;
-        return t;
-      }
-      return F.NIL;
-    });
-    if (absolute[0] == null || !inAbs.isFree(x, true)) {
+    final IExpr inAbs = withoutAbs(F.Subtract(equation.first(), equation.second()), x, t, absolute);
+    if (inAbs.isNIL()) {
       return F.NIL;
     }
     final IExpr[] linear = engine.evaluate(F.Expand(inAbs)).linear(t);
@@ -10193,15 +10206,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
     final IExpr[] absolute = new IExpr[1];
     final ISymbol t = F.Dummy("t");
-    final IExpr inAbs = F.subst(equation, e -> {
-      if (e.isAST(S.Abs, 2) && !e.isFree(x, true)
-          && (absolute[0] == null || absolute[0].equals(e))) {
-        absolute[0] = e;
-        return t;
-      }
-      return F.NIL;
-    });
-    if (absolute[0] == null || !inAbs.isFree(x, true)) {
+    final IExpr inAbs = withoutAbs(equation, x, t, absolute);
+    if (inAbs.isNIL()) {
       return F.NIL;
     }
     final IExpr polynomial = engine.evaluate(F.Subtract(inAbs.first(), inAbs.second()));
