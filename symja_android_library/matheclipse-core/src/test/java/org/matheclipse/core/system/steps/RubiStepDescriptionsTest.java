@@ -62,6 +62,20 @@ public class RubiStepDescriptionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testDescriptionsFollowTheCorrectedRules() {
+    // the text is stored apart from the rule and has to show the same factor, pattern and condition
+    assertEquals(
+        "a^(-1/3) ⋆ Integrate[1/((c + d*x)*(1 - 3*d*(x/c))^(1/3)*(1 + 3*d*(x/c))^(1/3)), x]",
+        RubiStepDescriptions.get(502).afterText());
+    assertEquals(
+        "Integrate[(csc[(a) + (b)*(x)]*(c))^(m)*(u)*((d)*sin[(a) + (b)*(x)])^(n), x]",
+        RubiStepDescriptions.get(4719).beforeText());
+    assertEquals(
+        "If EqQ[b c-a d,0]&&EqQ[(d)/(b),2]&&!IntegerQ[p]&&EqQ[m+p-1,0]&&NeQ[n+p+1,0]",
+        RubiStepDescriptions.get(4814).condition());
+  }
+
+  @Test
   public void testAPlumbingRuleHasNoDescription() {
     // rule 3055 only deactivates the trigonometric functions so the trig rules can match; Rubi
     // does not show it as a step of its own

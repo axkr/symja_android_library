@@ -136,6 +136,48 @@ public class RubiRuleCorrectionsTest extends ExprEvaluatorTestCase {
         "-s*Integrate(Zeta(1+s,2+x)/(1+x),x)-Zeta(s,2+x)/(1+x)");
   }
 
+  @Test
+  public void testSineOfDoubledAngle() {
+    // (e*Cos(x))^(1-p)*(f*Sin(x))^(-1-p)*(g*Sin(2*x))^p has a logarithm instead of a power
+    check("Integrate(Cos(x)^(2/3)*Sin(2*x)^(1/3)/Sin(x)^(4/3), x)", //
+        "(Log(Sin(x))*Sin(2*x)^(1/3))/(Cos(x)^(1/3)*Sin(x)^(1/3))");
+    check("Integrate(Sin(x)^(3/2)/(Sqrt(Cos(x))*Sqrt(Sin(2*x))), x)", //
+        "(-Sqrt(Cos(x))*Log(Cos(x))*Sqrt(Sin(x)))/Sqrt(Sin(2*x))");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testHyperbolicCotangentTrinomials() {
+    // Sin(I*x) has the free factor I, whose power stands in front of the substituted integral
+    checkDerivative("Coth(x)*(2+3*Csch(x)+Csch(x)^2)");
+    checkDerivative("Coth(x)*(2+3*Csch(x)^2+Csch(x)^4)");
+    checkDerivative("Coth(1+2*x)^3/(2+5*Csch(1+2*x)+Csch(1+2*x)^2)");
+    checkDerivative("Tanh(x)/(2+3*Csch(x)^2+Csch(x)^4)");
+    checkDerivative("Coth(x)/(2+5*Sinh(x)^2+Sinh(x)^4)");
+    checkDerivative("Coth(x)^3*(2+3*Sinh(x)^2+Sinh(x)^4)");
+    checkDerivative("Coth(x)*Sqrt(2+5*Sinh(x)^2+Sinh(x)^4)");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testCosecantPowerFactor() {
+    // (a+b*Csc(x))^m*(d*Csc(x))^n with a^2==b^2 and a*d/b<0: the factor is a^(2-n)
+    checkDerivative("(2-2*Sec(x))^(1/3)*Sec(x)^(1/3)");
+    checkDerivative("(3-3*Sec(x))^(1/3)*Sqrt(Sec(x))");
+    checkDerivative("(4-4*Csc(x))^(1/3)/Csc(x)^(1/3)");
+    checkDerivative("(2+2*Csc(x))^(1/3)*(-3*Csc(x))^(1/3)", "x->-3/10");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testSecantTimesCosine() {
+    // the rule for (c*Csc(x))^m*(d*Sin(x))^n does not apply to the secant and the cosine
+    checkDerivative("Sec(x)^(1/3)*Sqrt(Cos(x))*(2+Sin(x))");
+    checkDerivative("Sqrt(2*Sec(x))*(3*Cos(x))^(1/3)*Sin(x)^3");
+    checkDerivative("(2*Sec(x))^a*(3*Cos(x))^b*Sin(x)^2", "{a->1/3,b->3/5,x->2/5}");
+    checkDerivative("(2*Csc(x))^(1/3)*Sqrt(3*Sin(x))*(1+2*Cos(x))");
+  }
+
   /** The difference between the derivative of the antiderivative and the integrand at x=7/5. */
   private void checkDerivative(String integrand) {
     checkDerivative(integrand, "x->7/5");
