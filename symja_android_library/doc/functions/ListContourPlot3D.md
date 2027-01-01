@@ -20,7 +20,7 @@ See
 ```
 
 ### Related terms
-`ContourPlot3D`, [ListSurfacePlot3D](ListSurfacePlot3D.md), `ListDensityPlot3D`
+[ContourPlot3D](ContourPlot3D.md), [ListSurfacePlot3D](ListSurfacePlot3D.md), `ListDensityPlot3D`
 
 ### Implementation status
 

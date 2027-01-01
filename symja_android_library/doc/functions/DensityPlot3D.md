@@ -20,7 +20,7 @@ DensityPlot3D(f, {x, xmin, xmax}, {y, ymin, ymax}, {z, zmin, zmax})
 ```
 
 ### Related terms 
-[Raster3D](Raster3D.md), [SliceDensityPlot3D](SliceDensityPlot3D.md), `DensityPlot`, `ContourPlot3D`
+[Raster3D](Raster3D.md), [SliceDensityPlot3D](SliceDensityPlot3D.md), `DensityPlot`, [ContourPlot3D](ContourPlot3D.md)
 
 ### Implementation status
 

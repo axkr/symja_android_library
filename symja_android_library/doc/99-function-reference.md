@@ -428,6 +428,7 @@ Functions in alphabetical order:
 * &#x2705; [ContinuedFractionK](functions/ContinuedFractionK.md)
 * &#x2611; [ContinuousWaveletData](functions/ContinuousWaveletData.md)
 * &#x2611; [ContinuousWaveletTransform](functions/ContinuousWaveletTransform.md)
+* &#x2611; [ContourPlot3D](functions/ContourPlot3D.md)
 * &#x1F9EA; [ContourIntegrate](functions/ContourIntegrate.md)
 * &#x2705; [ContraharmonicMean](functions/ContraharmonicMean.md)
 * &#x2611; [ControlActive](functions/ControlActive.md)

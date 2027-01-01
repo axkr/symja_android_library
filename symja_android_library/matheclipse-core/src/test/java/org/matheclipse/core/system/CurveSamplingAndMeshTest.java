@@ -106,6 +106,16 @@ public class CurveSamplingAndMeshTest extends ExprEvaluatorTestCase {
   public void testContourPlot3DMeshDefaults() {
     check("Options(ContourPlot3D, {Mesh, MeshStyle, MeshFunctions})", //
         "{Mesh->Automatic,MeshStyle->Automatic,MeshFunctions->{#1&,#2&,#3&}}");
+    // by default 15 planes cut the surface across each axis
+    check("gc = First(ContourPlot3D(x + y + z == 0, {x, -4, 4}, {y, -4, 4}, {z, -4, 4})); "
+        + "Table(Union(Round(Flatten(Cases(gc, Line(l_) :> l, Infinity)[[k]], 1)[[All, k]], 0.001)) "
+        + "== Range(-3.5, 3.5, 0.5), {k, 3})", //
+        "{True,True,True}");
+    check("surf(m_) := ContourPlot3D(x + y + z == 0, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, "
+        + "Mesh -> m, PlotPoints -> 6); "
+        + "{surf(Automatic) === surf(15), surf(True) === surf(15), surf(All) === surf(4), "
+        + "Count(surf(None), _Line, Infinity)}", //
+        "{True,True,False,1}");
   }
 
   @Test

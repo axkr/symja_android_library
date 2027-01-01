@@ -169,9 +169,7 @@ public class Graphics3DOptionMatrixTest {
       "Plot3D:WorkingPrecision", //
       // both choose between speed and quality, and there is only one sampler to choose from
       "Plot3D:PerformanceGoal", //
-      "Plot3D:PlotTheme", //
-      // marching cubes produces a triangle soup with no grid to draw mesh lines along
-      "ContourPlot3D:Mesh" //
+      "Plot3D:PlotTheme" //
   );
 
   /** An option must not turn a graphic into something that is no longer a graphic. */

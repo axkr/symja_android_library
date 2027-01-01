@@ -1,6 +1,7 @@
 package org.matheclipse.core.builtin.graphics3d;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.builtin.graphics.RegionDomain;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -42,6 +43,26 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
     // still recognised as a dataset; Plot3DTools.graphics3D puts the label back on the finished
     // primitives, reading it from the original call
     ast = PlotWrapper.stripFirstArgument(ast);
+    if (RegionDomain.isRangeOf(ast)) {
+      final RegionDomain domain = RegionDomain.of(ast.arg2(), 3, engine);
+      if (domain == null) {
+        // Range specification `1` is not of the form {x, xmin, xmax}.
+        return Errors.printMessage(S.ContourPlot3D, "pllim", F.list(ast.arg2()), engine);
+      }
+      options[Plot3DTools.X_REGION_FUNCTION] =
+          domain.regionFunction(options[Plot3DTools.X_REGION_FUNCTION]);
+      return plot(domain.withRanges(ast), argSize + 2, options, engine,
+          domain.withRanges(originalAST), domain);
+    }
+    return plot(ast, argSize, options, engine, originalAST, null);
+  }
+
+  /**
+   * @param ast the call with three ranges
+   * @param domain the region whose bounding box the ranges are, or <code>null</code>
+   */
+  private static IExpr plot(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
+      IAST originalAST, RegionDomain domain) {
     if (argSize < 4 || !Plot3DTools.validRanges3D(ast, S.ContourPlot3D, engine)) {
       return F.NIL;
     }
@@ -149,10 +170,48 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
         }
       }
     }
+    if (domain != null) {
+      final IExpr hull = regionBoundary(domain, vars, min, max,
+          options[Plot3DTools.X_REGION_BOUNDARY_STYLE], engine);
+      if (hull.isPresent()) {
+        surfaces.append(hull);
+      }
+    }
     // no level reached in the box leaves the box without a surface
     IExpr content = surfaces.argSize() > 0 ? surfaces : F.List(F.CEmptyList, F.CEmptyList);
     IExpr[] defaults = Plot3DTools.cubeDefaults(min, max, lighting(content, ownLights));
     return Plot3DTools.graphics3D(content, originalAST, argSize, defaults);
+  }
+
+  /** The opacity of the boundary of a region, unless the style has one. */
+  private static final double BOUNDARY_OPACITY = 0.3;
+
+  /** The colour of the boundary of a region, unless the style has one: a light blue. */
+  private static final IAST BOUNDARY_COLOR =
+      F.ternaryAST3(S.Hue, F.num(0.6), F.num(0.3), F.num(0.95));
+
+  /**
+   * The boundary of the region which a plot is drawn over, as a translucent hull around the
+   * surfaces.
+   *
+   * @param style the value of <code>RegionBoundaryStyle</code>
+   * @return {@link F#NIL} if the boundary isn't drawn
+   */
+  @AllowNIL
+  private static IExpr regionBoundary(RegionDomain domain, ISymbol[] vars, double[] min,
+      double[] max, IExpr style, EvalEngine engine) {
+    if (style.isNone() || style.isFalse()) {
+      return F.NIL;
+    }
+    final IASTAppendable directive = F.ast(S.Directive, 3);
+    directive.append(F.unaryAST1(S.Opacity, F.num(BOUNDARY_OPACITY)));
+    directive.append(BOUNDARY_COLOR);
+    if (style.isList() || style.isAST(S.Directive)) {
+      directive.appendArgs((IAST) style);
+    } else if (!style.isAutomatic()) {
+      directive.append(style);
+    }
+    return RegionPlot3D.boundary(domain.membership(), vars, min, max, directive, engine);
   }
 
   /**
@@ -360,8 +419,9 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
    *
    * <p>
    * {@code Mesh -> n} cuts each axis at n evenly spaced positions strictly inside the plotted
-   * box, {@code Mesh -> {mx, my, mz}} gives each axis its own count or list of positions. Without
-   * an explicit mesh specification the surface is drawn without mesh lines.
+   * box, {@code Mesh -> {mx, my, mz}} gives each axis its own count or list of positions.
+   * {@code Automatic} is the number of lines which the other surface plots have, {@code All} cuts
+   * at every sample.
    */
   private static void addMesh(GraphicsComplexBuilder builder, double[][] axis, IExpr meshOption,
       IExpr meshStyle) {
@@ -369,7 +429,7 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
       return;
     }
     for (int c = 0; c < 3; c++) {
-      double[] positions = meshPositions(meshOption, c, axis[c][0], axis[c][axis[c].length - 1]);
+      double[] positions = meshPositions(meshOption, c, axis[c]);
       if (positions.length == 0) {
         continue;
       }
@@ -400,8 +460,10 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
     return meshStyle;
   }
 
-  /** The positions along axis {@code c}, from {@code min} to {@code max}, where it is cut. */
-  static double[] meshPositions(IExpr meshOption, int c, double min, double max) {
+  /** The positions along axis {@code c} with the given {@code samples} where it is cut. */
+  private static double[] meshPositions(IExpr meshOption, int c, double[] samples) {
+    final double min = samples[0];
+    final double max = samples[samples.length - 1];
     IExpr entry = meshOption;
     if (meshOption.isList()) {
       if (meshOption.argSize() != 3) {
@@ -421,10 +483,11 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
         return java.util.Arrays.copyOf(explicit, n);
       }
     }
-    if (!entry.isInteger()) {
-      return new double[0];
+    if (entry == S.All || entry == S.Full) {
+      return java.util.Arrays.copyOfRange(samples, 1, samples.length - 1);
     }
-    int count = entry.toIntDefault(0);
+    int count = entry.isAutomatic() || entry.isTrue() ? Plot3DTools.AUTOMATIC_MESH_LINES
+        : entry.toIntDefault(0);
     if (count < 1 || !(max > min)) {
       return new double[0];
     }
@@ -521,7 +584,8 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return new int[] {4, Integer.MAX_VALUE};
+    // Element({x, y, z}, region) takes the place of the three ranges
+    return new int[] {RegionDomain.isRangeOf(ast) ? 2 : 4, Integer.MAX_VALUE};
   }
 
   // CPD-OFF the sampling settings of a plot function, the same as those of Plot3D

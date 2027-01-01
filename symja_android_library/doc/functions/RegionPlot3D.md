@@ -21,7 +21,7 @@ RegionPlot3D(pred, {x, xmin, xmax}, {y, ymin, ymax}, {z, zmin, zmax})
 ```
 
 ### Related terms
-`ContourPlot3D`, [Plot3D](Plot3D.md), [Graphics3D](Graphics3D.md)
+[ContourPlot3D](ContourPlot3D.md), [Plot3D](Plot3D.md), [Graphics3D](Graphics3D.md)
 
 ### Implementation status
 

@@ -1269,7 +1269,7 @@ public final class Plot3DTools {
   }
 
   /** The number of mesh lines drawn in each direction when {@code Mesh} is automatic. */
-  private static final int AUTOMATIC_MESH_LINES = 15;
+  static final int AUTOMATIC_MESH_LINES = 15;
 
   /**
    * How many sample steps lie between two mesh lines.

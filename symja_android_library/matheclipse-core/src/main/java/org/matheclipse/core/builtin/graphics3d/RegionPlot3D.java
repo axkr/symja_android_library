@@ -78,7 +78,7 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
         // f(x, y, z) with an undefined f is no condition
         return Errors.printMessage(S.RegionPlot3D, "boolf", F.list(condition), engine);
       }
-      IExpr solid = solid(field, samples, i - 1, min, max, points, options, engine);
+      IExpr solid = solid(field, samples, i - 1, min, max, options, engine);
       if (solid.isPresent()) {
         solids.append(solid);
       }
@@ -100,9 +100,106 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
    */
   @AllowNIL
   private static IExpr solid(RegionField field, double[][][] samples, int index, double[] min,
-      double[] max, int points, IExpr[] options, EvalEngine engine) {
+      double[] max, IExpr[] options, EvalEngine engine) {
     RegionFunctionFilter region =
         RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
+
+    // the lights of the plot go into the style of the surface as well
+    IExpr lighting = options[Plot3DTools.X_LIGHTING];
+    boolean ownLights = lighting != null && lighting.isList();
+    IExpr style = Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE], true,
+        Plot3DTools.ownLights(options));
+    if (ownLights) {
+      style = ((IAST) style).appendAtClone(1, F.Rule(S.Lighting, lighting));
+    }
+
+    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
+    addBoundary(builder, field, samples, min, max, region);
+    // a ColorFunction of x, y and z colours the surface at its vertices, in place of the colour
+    // of the style
+    PlotColorFunction colors = Plot3DTools
+        .plotColors(PlotColorFunction.Family.SURFACE_3D, options, S.RegionPlot3D, engine)
+        .sink(PlotColorFunction.Sink.DIRECTIVE)
+        .ranges(min[0], max[0], min[1], max[1], min[2], max[2]).build();
+    if (colors != null) {
+      IExpr uniform = Plot3DTools.colorVertices(builder, colors, p -> p, engine);
+      if (uniform.isPresent()) {
+        style = ownLights ? F.Directive(F.Rule(S.Lighting, lighting), uniform) : uniform;
+      } else {
+        style = ownLights ? F.Directive(F.Rule(S.Lighting, lighting)) : F.NIL;
+      }
+    }
+    if (style.isPresent()) {
+      Plot3DTools.applyStyle(builder, style, options[Plot3DTools.X_MESH]);
+    } else {
+      // the vertices carry the colours
+      builder.setStyle(F.EdgeForm(S.None));
+    }
+    return builder.build();
+  }
+
+  /** How far outside, relative to the largest value of the field, a point is on the boundary. */
+  private static final double BOUNDARY_MARGIN = 1.0e-9;
+
+  /**
+   * The boundary of a region in space.
+   *
+   * @param condition the condition for a point of the <code>vars</code> to lie in the region
+   * @param min the lower corner of a box around the region, and <code>max</code> the upper one
+   * @return {@link F#NIL} if no part of the region is found in the box
+   */
+  @AllowNIL
+  static IExpr boundary(IExpr condition, ISymbol[] vars, double[] min, double[] max, IExpr style,
+      EvalEngine engine) {
+    final RegionField field =
+        RegionField.of(engine.evaluate(condition), RegionField.variables(vars), engine);
+    if (field == null) {
+      return F.NIL;
+    }
+    final double[][][] samples =
+        MarchingCubes.sample(field::value, min, max, S.None, DEFAULT_PLOT_POINTS, engine, null);
+    // The box touches the region, so samples lie on the boundary of the region itself. They belong
+    // to the region; taken as outside they would give the faces of the box a ragged edge.
+    double largest = 0.0;
+    for (double[][] plane : samples) {
+      for (double[] row : plane) {
+        for (double value : row) {
+          if (Double.isFinite(value)) {
+            largest = Math.max(largest, Math.abs(value));
+          }
+        }
+      }
+    }
+    final double margin = BOUNDARY_MARGIN * largest;
+    for (double[][] plane : samples) {
+      for (double[] row : plane) {
+        for (int k = 0; k < row.length; k++) {
+          row[k] -= margin;
+        }
+      }
+    }
+    final RegionField closed = new RegionField() {
+      @Override
+      double value(double[] at) {
+        return field.value(at) - margin;
+      }
+    };
+    final GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
+    addBoundary(builder, closed, samples, min, max, null);
+    builder.setStyle(style, F.EdgeForm(S.None));
+    return builder.build();
+  }
+
+  /**
+   * Add the closed surface around the points where <code>field</code> is negative, which is closed
+   * on the faces of the box, too.
+   *
+   * @param samples the field on a regular grid of the box
+   * @param region leaves out a part of the box, or <code>null</code>
+   */
+  private static void addBoundary(GraphicsComplexBuilder builder, RegionField field,
+      double[][][] samples, double[] min, double[] max, RegionFunctionFilter region) {
+    final int points = samples.length;
     // the samples inside a layer of "outside" that lies on the faces of the box
     int n = points + 2;
     double outside = 1.0;
@@ -136,41 +233,10 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
       axis[c][n - 1] = max[c];
     }
 
-    // the lights of the plot go into the style of the surface as well
-    IExpr lighting = options[Plot3DTools.X_LIGHTING];
-    boolean ownLights = lighting != null && lighting.isList();
-    IExpr style = Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE], true,
-        Plot3DTools.ownLights(options));
-    if (ownLights) {
-      style = ((IAST) style).appendAtClone(1, F.Rule(S.Lighting, lighting));
-    }
-
-    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
     MarchingCubes.marchingCubes(builder, grid, 0.0, axis, at -> {
       double value = field.value(at);
       return region == null || region.accepts(at[0], at[1], at[2], value) ? value : Double.NaN;
     }, true);
-    // a ColorFunction of x, y and z colours the surface at its vertices, in place of the colour
-    // of the style
-    PlotColorFunction colors = Plot3DTools
-        .plotColors(PlotColorFunction.Family.SURFACE_3D, options, S.RegionPlot3D, engine)
-        .sink(PlotColorFunction.Sink.DIRECTIVE)
-        .ranges(min[0], max[0], min[1], max[1], min[2], max[2]).build();
-    if (colors != null) {
-      IExpr uniform = Plot3DTools.colorVertices(builder, colors, p -> p, engine);
-      if (uniform.isPresent()) {
-        style = ownLights ? F.Directive(F.Rule(S.Lighting, lighting), uniform) : uniform;
-      } else {
-        style = ownLights ? F.Directive(F.Rule(S.Lighting, lighting)) : F.NIL;
-      }
-    }
-    if (style.isPresent()) {
-      Plot3DTools.applyStyle(builder, style, options[Plot3DTools.X_MESH]);
-    } else {
-      // the vertices carry the colours
-      builder.setStyle(F.EdgeForm(S.None));
-    }
-    return builder.build();
   }
 
   /**

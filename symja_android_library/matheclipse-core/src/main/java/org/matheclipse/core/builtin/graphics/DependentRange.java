@@ -106,16 +106,28 @@ public final class DependentRange {
       result.set(1, F.And(result.arg1(), condition));
       return result;
     }
+    result.append(
+        F.Rule(S.RegionFunction, regionFunction(condition, variables, regionOffset, region)));
+    return result;
+  }
+
+  /**
+   * The <code>RegionFunction</code> of a plot for the points where a condition holds.
+   *
+   * @param regionOffset the number of arguments which the plot hands over before the variables
+   * @param given a <code>RegionFunction</code> which has to hold as well, or {@link F#NIL}
+   */
+  static IExpr regionFunction(IExpr condition, ISymbol[] variables, int regionOffset,
+      IExpr given) {
     // the condition in the slots the plot hands the variables over in
     IExpr slots = condition;
-    for (int k = 0; k < n; k++) {
+    for (int k = 0; k < variables.length; k++) {
       slots = F.subst(slots, F.Rule(variables[k], F.Slot(regionOffset + k + 1)));
     }
-    if (region.isPresent() && !region.isAutomatic() && !region.isTrue()) {
-      slots = F.And(slots, F.unaryAST1(region, F.SlotSequence(1)));
+    if (given.isPresent() && !given.isAutomatic() && !given.isTrue()) {
+      slots = F.And(slots, F.unaryAST1(given, F.SlotSequence(1)));
     }
-    result.append(F.Rule(S.RegionFunction, F.Function(slots)));
-    return result;
+    return F.Function(slots);
   }
 
   /**

@@ -110,7 +110,8 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
   /**
    * The variables of a held call with {@link #localIterators()} which are cleared while its
    * arguments are evaluated and the call is run: by default the first elements of the iterators
-   * <code>{x, xmin, xmax}</code> behind the first argument.
+   * <code>{x, xmin, xmax}</code> behind the first argument, and the variables of
+   * <code>Element({x, y}, region)</code> in place of iterators.
    *
    * @param held the call as it was written
    * @return the list of the local variables
@@ -121,6 +122,10 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
       IExpr arg = held.get(i);
       if (arg.isList() && arg.argSize() >= 2 && arg.argSize() <= 4) {
         appendLocalVariable(arg.first(), variables);
+      } else if (i == 2 && arg.isAST(S.Element, 3) && arg.first().isList()) {
+        for (IExpr variable : (IAST) arg.first()) {
+          appendLocalVariable(variable, variables);
+        }
       }
     }
     return variables;
