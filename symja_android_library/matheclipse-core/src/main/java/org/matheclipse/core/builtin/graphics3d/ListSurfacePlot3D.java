@@ -69,7 +69,7 @@ public class ListSurfacePlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     IExpr plotStyle = options[Plot3DTools.X_PLOT_STYLE];
-    IExpr style = Plot3DTools.surfaceStyle(0, plotStyle);
+    IExpr style = Plot3DTools.surfaceStyle(0, plotStyle, true, Plot3DTools.ownLights(options));
     double[] extent = extent(builder);
     PlotColorFunction colors = Plot3DTools
         .plotColors(PlotColorFunction.Family.SURFACE_3D, options, S.ListSurfacePlot3D, engine)

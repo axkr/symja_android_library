@@ -435,6 +435,10 @@ public final class PrimitiveCollector3D {
       }
       case ID.Rule:
       case ID.RuleDelayed:
+        if (ast.argSize() == 2 && ast.arg1() == S.Lighting) {
+          style.lights = Lighting3D.ofSurface(ast.arg2());
+          return true;
+        }
         return applyFontRule(ast, style);
       default:
         return false;
@@ -1290,6 +1294,9 @@ public final class PrimitiveCollector3D {
     if (!Double.isNaN(style.specularity)) {
       node.put("specularity", style.specularity);
       node.put("specularExponent", style.specularExponent);
+    }
+    if (style.lights != null) {
+      Lighting3D.write(node.putArray("lights"), style.lights);
     }
     if (style.glow != null) {
       node.put("glow", rgb(style.glow));

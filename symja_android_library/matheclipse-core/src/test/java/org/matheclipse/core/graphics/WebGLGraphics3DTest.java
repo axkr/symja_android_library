@@ -844,7 +844,7 @@ public class WebGLGraphics3DTest {
 
   /**
    * A ContourPlot3D lights each surface with lights of its own colour and gives the picture no
-   * Lighting. This renderer lights a whole scene alike, so it lights such a scene neutrally.
+   * Lighting. What has no lights of its own in such a scene is lit neutrally.
    */
   @Test
   public void surfacesWithTheirOwnLightsAreLitNeutrally() {
@@ -853,6 +853,21 @@ public class WebGLGraphics3DTest {
             .get("lights");
     assertEquals(4, lights.size(), "the neutral set, not the coloured automatic one");
     assertEquals(rgb(0.35, 0.35, 0.35), lights.get(0).get("color").asInt());
+  }
+
+  /** The lights in the style of a surface go with the surface. */
+  @Test
+  public void aSurfaceCarriesItsOwnLights() {
+    String plot = "Plot3D[x*y,{x,0,1},{y,0,1},PlotPoints->5";
+    JsonNode lights = element(scene(plot + "]"), "Polygon").get("lights");
+    assertEquals(4, lights.size());
+    assertEquals("AmbientLight", lights.get(0).get("type").asText());
+    assertEquals(rgb(0.30100577, 0.224146685, 0.090484535), lights.get(0).get("color").asInt());
+    assertEquals("DirectionalLight", lights.get(1).get("type").asText());
+    assertTrue(lights.get(1).get("fixedToCamera").asBoolean());
+    assertEquals("[0.0,2.0,2.0]", lights.get(1).get("position").toString());
+    assertTrue(element(scene(plot + ",PlotStyle->Red]"), "Polygon").get("lights") == null,
+        "a colour of the call is lit by the lights of the scene");
   }
 
   @Test

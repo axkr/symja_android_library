@@ -227,10 +227,10 @@ public final class Plot3DTools {
    *
    * <p>
    * Lights each surface with lights tinted to that surface's own colour, which comes out as the
-   * surface colour rendered faithfully with a white highlight. The renderer installs one set of
-   * lights for the whole scene and so cannot tint per surface; white light is the setting that
-   * reproduces the same result, and it is what keeps two surfaces in one picture showing the two
-   * different colours they were given. The coloured lights of {@code Lighting -> Automatic} stay
+   * surface colour rendered faithfully with a white highlight. A surface in its default colour
+   * carries such lights in its style, see {@link #ownLights(IExpr[])}. This is the setting for the
+   * others, and it is what keeps two surfaces in one picture showing the two different colours they
+   * were given. The coloured lights of {@code Lighting -> Automatic} stay
    * the default for a hand written {@code Graphics3D}.
    */
   public static final IExpr PLOT_LIGHTING = F.stringx("Neutral");
@@ -272,6 +272,31 @@ public final class Plot3DTools {
    */
   public static final IAST SURFACE_SPECULARITY =
       F.binaryAST2(S.Specularity, F.GrayLevel(F.C1), F.C3);
+
+  /**
+   * The ambient light of each of the first six surfaces of a plot. A surface in its default colour
+   * carries its own lights in shades of that colour. These numbers, the ones of
+   * {@link #SURFACE_LIGHT} and of {@link #SPECULAR_EXPONENT} follow no formula.
+   */
+  private static final double[][] SURFACE_AMBIENT = { //
+      {0.30100577, 0.224146685, 0.090484535}, //
+      {0.196998383, 0.252204821, 0.333209402}, //
+      {0.1830429875, 0.2142476375, 0.0962851875}, //
+      {0.30756835, 0.18676585, 0.147065275}, //
+      {0.4113952, 0.3882496, 0.4805404}, //
+      {0.3544158, 0.2863108, 0.2204774}};
+
+  /** The directional light of each of the first six surfaces of a plot. */
+  private static final double[][] SURFACE_LIGHT = { //
+      {0.2642166, 0.1833123, 0.0426153}, //
+      {0.15473514, 0.21284718, 0.29811516}, //
+      {0.14004525, 0.17289225, 0.04872125}, //
+      {0.2306315, 0.0964065, 0.05229475}, //
+      {0.264244, 0.235312, 0.3506755}, //
+      {0.19301975, 0.1078885, 0.02559675}};
+
+  /** The exponent of the white highlight: from the fourth surface on it is tighter. */
+  private static final int[] SPECULAR_EXPONENT = {3, 3, 3, 6, 6, 6};
 
   /** How much darker than its palette entry a chart element is drawn. */
   private static final double CHART_DARKEN = 0.1;
@@ -380,6 +405,17 @@ public final class Plot3DTools {
    */
   public static IASTAppendable meshSegments(GraphicsComplexBuilder builder, double[][][] grid,
       double[][] values, double[] targets) {
+    return meshSegments(builder, grid, values, targets, null);
+  }
+
+  /**
+   * As {@link #meshSegments(GraphicsComplexBuilder, double[][][], double[][], double[])}, leaving
+   * out the cells which a jump of the surface runs through.
+   *
+   * @param jumps the jumps of the surface, {@code null} for none
+   */
+  static IASTAppendable meshSegments(GraphicsComplexBuilder builder, double[][][] grid,
+      double[][] values, double[] targets, SurfaceJumps jumps) {
     int nx = grid.length;
     int ny = nx > 0 ? grid[0].length : 0;
     IASTAppendable curves = F.ListAlloc(targets.length * 2);
@@ -390,7 +426,9 @@ public final class Plot3DTools {
       IASTAppendable segments = F.ListAlloc(nx + ny);
       for (int i = 0; i < nx - 1; i++) {
         for (int j = 0; j < ny - 1; j++) {
-          traceCell(builder, segments, grid, values, i, j, target);
+          if (jumps == null || !jumps.opens(i, j)) {
+            traceCell(builder, segments, grid, values, i, j, target);
+          }
         }
       }
       appendCurves(curves, segments);
@@ -637,28 +675,22 @@ public final class Plot3DTools {
    */
   public static IExpr withBoundary(GraphicsComplexBuilder builder, double[][][] grid,
       IExpr boundaryStyle, boolean outlinedByDefault, CutCells cutCells) {
-    return withBoundary(builder, grid, boundaryStyle, outlinedByDefault, null, null, cutCells);
+    return withBoundary(builder, grid, boundaryStyle, outlinedByDefault, null, cutCells);
   }
 
   /**
    * As {@link #withBoundary(GraphicsComplexBuilder, double[][][], IExpr, boolean, CutCells)},
-   * leaving out the grid lines a jump of the surface crosses: the two samples there lie on
-   * different sheets, and a line between them would be a stroke up the wall the surface does not
-   * have.
+   * for a surface with jumps: on a grid line a jump crosses the two samples lie on different
+   * sheets, and a line between them would be a stroke up the wall the surface does not have. The
+   * outline runs up to the jump on either side.
    *
-   * @param jumpU set where a jump lies between sample {@code (i, j)} and {@code (i + 1, j)};
-   *        {@code null} for none
-   * @param jumpV set where it lies between {@code (i, j)} and {@code (i, j + 1)}
+   * @param jumps the jumps of the surface, {@code null} for none
    */
   public static IExpr withBoundary(GraphicsComplexBuilder builder, double[][][] grid,
-      IExpr boundaryStyle, boolean outlinedByDefault, boolean[][] jumpU, boolean[][] jumpV,
-      CutCells cutCells) {
+      IExpr boundaryStyle, boolean outlinedByDefault, SurfaceJumps jumps, CutCells cutCells) {
     if (grid != null && drawsBoundary(boundaryStyle, outlinedByDefault)) {
-      IASTAppendable segments = boundarySegments(builder, grid, jumpU, jumpV, cutCells);
-      if (segments.argSize() > 0) {
-        builder.addPrimitive(F.List(boundaryDirective(boundaryStyle),
-            F.binaryAST2(S.Line, segments, F.Rule(S.VertexColors, S.None))));
-      }
+      IASTAppendable segments = boundarySegments(builder, grid, jumps, cutCells);
+      addLines(builder, segments, boundaryDirective(boundaryStyle));
     }
     return builder.build();
   }
@@ -678,7 +710,7 @@ public final class Plot3DTools {
    * the vertex it has and adds nothing.
    */
   private static IASTAppendable boundarySegments(GraphicsComplexBuilder builder,
-      double[][][] grid, boolean[][] jumpU, boolean[][] jumpV, CutCells cuts) {
+      double[][][] grid, SurfaceJumps jumps, CutCells cuts) {
     final boolean[][] cutCells = cuts == null ? null : cuts.drawn();
     int nx = grid.length;
     int ny = nx > 0 ? grid[0].length : 0;
@@ -691,13 +723,15 @@ public final class Plot3DTools {
         if (grid[i][j] == null) {
           continue;
         }
-        if (i + 1 < nx && grid[i + 1][j] != null && (jumpU == null || !jumpU[i][j]) //
+        if (i + 1 < nx && grid[i + 1][j] != null
             && (!isDrawn(grid, cutCells, i, j - 1) || !isDrawn(grid, cutCells, i, j))) {
-          segments.append(F.List(vertex(builder, grid[i][j]), vertex(builder, grid[i + 1][j])));
+          addGridLine(segments, builder, grid[i][j], grid[i + 1][j],
+              jumps == null ? null : jumps.alongU(i, j));
         }
-        if (j + 1 < ny && grid[i][j + 1] != null && (jumpV == null || !jumpV[i][j]) //
+        if (j + 1 < ny && grid[i][j + 1] != null
             && (!isDrawn(grid, cutCells, i - 1, j) || !isDrawn(grid, cutCells, i, j))) {
-          segments.append(F.List(vertex(builder, grid[i][j]), vertex(builder, grid[i][j + 1])));
+          addGridLine(segments, builder, grid[i][j], grid[i][j + 1],
+              jumps == null ? null : jumps.alongV(i, j));
         }
       }
     }
@@ -705,6 +739,149 @@ public final class Plot3DTools {
       segments.appendArgs(cuts.outline());
     }
     return segments;
+  }
+
+  /** Append the line between two samples, which a jump parts, as pairs of vertex numbers. */
+  private static void addGridLine(IASTAppendable segments, GraphicsComplexBuilder builder,
+      double[] from, double[] to, SurfaceJumps.Jump jump) {
+    if (jump == null) {
+      addSegment(segments, vertex(builder, from), vertex(builder, to));
+    } else {
+      addSegment(segments, vertex(builder, from), vertex(builder, jump.before()));
+      addSegment(segments, vertex(builder, jump.after()), vertex(builder, to));
+    }
+  }
+
+  private static void addSegment(IASTAppendable segments, IExpr from, IExpr to) {
+    if (!from.equals(to)) {
+      segments.append(F.List(from, to));
+    }
+  }
+
+  /**
+   * Outline a surface over two parameters where its ranges end, unless it closes on itself there.
+   * The lips of the jumps don't belong to this outline.
+   *
+   * @param jumps the jumps of the surface, {@code null} for none
+   */
+  static void addOpenRim(GraphicsComplexBuilder builder, double[][][] grid, SurfaceJumps jumps) {
+    final int rows = grid.length;
+    final int cols = grid[0].length;
+    final IASTAppendable ends = F.ListAlloc(2 * (rows + cols));
+    for (int i = 0; i < rows; i += rows - 1) {
+      for (int j = 0; j + 1 < cols; j++) {
+        if (grid[i][j] != null && grid[i][j + 1] != null) {
+          addGridLine(ends, builder, grid[i][j], grid[i][j + 1],
+              jumps == null ? null : jumps.alongV(i, j));
+        }
+      }
+    }
+    for (int j = 0; j < cols; j += cols - 1) {
+      for (int i = 0; i + 1 < rows; i++) {
+        if (grid[i][j] != null && grid[i + 1][j] != null) {
+          addGridLine(ends, builder, grid[i][j], grid[i + 1][j],
+              jumps == null ? null : jumps.alongU(i, j));
+        }
+      }
+    }
+    final java.util.Set<IExpr> open = new java.util.HashSet<>();
+    for (IExpr edge : builder.openEdges()) {
+      open.add(edge);
+      open.add(F.List(edge.second(), edge.first()));
+    }
+    addLines(builder, ends.select(open::contains), boundaryDirective(S.Automatic));
+  }
+
+  /**
+   * Draw the lips of the jumps in the style which {@code ExclusionsStyle -> {surfaces, curves}}
+   * gives the curves.
+   */
+  static void addExclusionCurves(GraphicsComplexBuilder builder, SurfaceJumps jumps,
+      IExpr exclusionsStyle) {
+    if (jumps != null && exclusionsStyle.isList2() && !exclusionsStyle.second().isNone()) {
+      addLines(builder, jumps.rim(), exclusionsStyle.second());
+    }
+  }
+
+  /**
+   * The jumps of a surface over two parameters; <code>null</code> if it has none or if
+   * <code>Exclusions</code> is not <code>Automatic</code>.
+   */
+  static SurfaceJumps jumps(double[][][] grid, double[][][] unmasked, SurfaceSampler sampler,
+      double u0, double uStep, double v0, double vStep, IExpr[] options) {
+    return options[X_EXCLUSIONS].isAutomatic()
+        ? SurfaceJumps.detect(grid, unmasked, sampler, u0, uStep, v0, vStep) : null;
+  }
+
+  /**
+   * Draw a surface over two parameters with its mesh.
+   *
+   * @param jumps where the surface is left open, {@code null} if it is continuous
+   * @param patches paints the faces in the colours of {@code MeshShading}, or {@code null}
+   * @param meshOption the mesh along the parameters, not used with {@code patches}
+   */
+  static CutCells addParameterSurface(GraphicsComplexBuilder builder, double[][][] grid,
+      boolean wrapU, boolean wrapV, IExpr[][] colors, double[][][] unmasked, boolean[][] inside,
+      RegionEdge edge, SurfaceJumps jumps, MeshPatches patches, IExpr meshOption,
+      IExpr[] options) {
+    if (patches == null) {
+      return addSurface(builder, grid, wrapU, wrapV, colors, true, meshOption,
+          options[X_MESH_STYLE], unmasked, inside, edge, jumps,
+          (i, j, vertices, positions) -> builder.addPolygon(vertices));
+    }
+    final CutCells cutCells = addSurface(builder, grid, wrapU, wrapV, colors, true, S.None, null,
+        unmasked, inside, edge, jumps, patches);
+    patches.draw(options[X_MESH_STYLE]);
+    return cutCells;
+  }
+
+  /**
+   * The finished surface over two parameters: with the lips of its jumps, and with the outline of
+   * the surface and of every hole a region cut in it, as the options ask for them.
+   */
+  static IExpr withCurves(GraphicsComplexBuilder builder, double[][][] grid, SurfaceJumps jumps,
+      CutCells cutCells, IExpr[] options) {
+    addExclusionCurves(builder, jumps, options[X_EXCLUSIONS_STYLE]);
+    return withBoundary(builder, grid, options[X_BOUNDARY_STYLE], false, jumps, cutCells);
+  }
+
+  /**
+   * Whether the first and the last row (or column) of a grid coincide, as those of a periodic
+   * surface do.
+   *
+   * @param complete whether every sample there has to have a value
+   */
+  static boolean closes(double[][][] grid, boolean alongU, boolean complete) {
+    int rows = grid.length;
+    int cols = grid[0].length;
+    if ((alongU ? rows : cols) < 3) {
+      return false;
+    }
+    int count = alongU ? cols : rows;
+    for (int k = 0; k < count; k++) {
+      double[] first = alongU ? grid[0][k] : grid[k][0];
+      double[] last = alongU ? grid[rows - 1][k] : grid[k][cols - 1];
+      if (first == null || last == null) {
+        if (complete) {
+          return false;
+        }
+        continue;
+      }
+      for (int c = 0; c < 3; c++) {
+        if (Math.abs(first[c] - last[c]) > 1e-9 * (1 + Math.abs(first[c]))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Add lines given as pairs of vertex numbers, in a group of their own which scopes the style. */
+  private static void addLines(GraphicsComplexBuilder builder, IAST segments, IExpr style) {
+    if (segments.argSize() > 0) {
+      builder.addPrimitive(
+          F.List(style, F.binaryAST2(S.Line, segments, F.Rule(S.VertexColors, S.None))));
+    }
   }
 
   private static IExpr vertex(GraphicsComplexBuilder builder, double[] p) {
@@ -719,9 +896,13 @@ public final class Plot3DTools {
    */
   public static IAST surfaceBoundary(GraphicsComplexBuilder builder, double[][][] grid,
       CutCells cutCells) {
-    final IAST segments = boundarySegments(builder, grid, null, null, cutCells);
-    return F.mapRange(1, segments.size(), k -> {
-      final IAST segment = (IAST) segments.get(k);
+    return segments(builder, boundarySegments(builder, grid, null, cutCells));
+  }
+
+  /** Lines of their own for pairs of vertex numbers. */
+  static IAST segments(GraphicsComplexBuilder builder, IAST pairs) {
+    return F.mapRange(1, pairs.size(), k -> {
+      final IAST segment = (IAST) pairs.get(k);
       return segment(builder.coordinatesOf(segment.arg1().toIntDefault()),
           builder.coordinatesOf(segment.arg2().toIntDefault()));
     });
@@ -794,29 +975,86 @@ public final class Plot3DTools {
    * The highlight belongs to the default colour: a style with a colour of its own is used as it is.
    */
   public static IExpr surfaceStyle(int index, IExpr plotStyle) {
-    IExpr explicit = explicitStyle(index, plotStyle);
-    IExpr style = surfaceColor(index, plotStyle);
-    IASTAppendable directive = F.ast(S.Directive, style.argSize() + 2);
-    if (explicit.isNIL() || GraphicsOptions.isColorlessStyle(explicit)) {
-      directive.append(SURFACE_SPECULARITY);
+    return surfaceStyle(index, plotStyle, true, false);
+  }
+
+  /**
+   * The style directive for surface number {@code index}.
+   *
+   * @param highlight whether the default colour gets its highlight
+   * @param ownLights whether the default colour gets its own lights too, see
+   *        {@link #ownLights(IExpr[])}
+   */
+  static IExpr surfaceStyle(int index, IExpr plotStyle, boolean highlight, boolean ownLights) {
+    if (!highlight) {
+      return F.Directive(surfaceColor(index, plotStyle));
     }
-    if (style.isList() || style.isAST(S.Directive)) {
-      directive.appendArgs((IAST) style);
-    } else {
-      directive.append(style);
+    final IExpr explicit = explicitStyle(index, plotStyle);
+    final IASTAppendable directive = F.ast(S.Directive, explicit.argSize() + 3);
+    if (explicit.isNIL() || GraphicsOptions.isColorlessStyle(explicit)) {
+      final boolean lit = ownLights && index < SURFACE_LIGHT.length;
+      directive.append(lit
+          ? F.binaryAST2(S.Specularity, F.GrayLevel(F.C1), F.ZZ(SPECULAR_EXPONENT[index]))
+          : SURFACE_SPECULARITY);
+      directive.append(surfaceColor(index, S.Automatic));
+      if (lit) {
+        directive.append(F.Rule(S.Lighting, surfaceLights(index)));
+      }
+    }
+    if (explicit.isList() || explicit.isAST(S.Directive)) {
+      directive.appendArgs((IAST) explicit);
+    } else if (explicit.isPresent()) {
+      directive.append(explicit);
     }
     return directive;
   }
 
   /**
-   * The style directive for surface number {@code index}: the faces {@code MeshShading} paints are
-   * lit like plain colours, without the highlight of the default style.
-   *
-   * @param shaded whether {@code MeshShading} paints the surface
+   * Whether the surfaces of a plot carry their own lights: the call gives neither a
+   * <code>Lighting</code> nor a <code>ColorFunction</code>, whose colours such lights would tint.
    */
-  public static IExpr surfaceStyle(int index, IExpr plotStyle, boolean shaded) {
-    return shaded ? F.Directive(surfaceColor(index, plotStyle))
-        : surfaceStyle(index, plotStyle);
+  static boolean ownLights(IExpr[] options) {
+    final IExpr colorFunction = options[X_COLOR_FUNCTION];
+    return options[X_LIGHTING].isAutomatic()
+        && (colorFunction.isAutomatic() || colorFunction.isNone());
+  }
+
+  /**
+   * A builder for surface number {@code index} in the style which the options ask for.
+   *
+   * @param vertexColors whether the vertices get colours
+   * @param highlight whether the default colour gets its highlight and its lights
+   */
+  static GraphicsComplexBuilder surfaceBuilder(int index, boolean vertexColors, boolean highlight,
+      IExpr[] options) {
+    final GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, vertexColors);
+    applyStyle(builder,
+        surfaceStyle(index, options[X_PLOT_STYLE], highlight, ownLights(options)),
+        options[X_MESH]);
+    return builder;
+  }
+
+  /** The lights of surface number {@code index} in shades of its default colour. */
+  private static IAST surfaceLights(int index) {
+    IExpr light = rgb(SURFACE_LIGHT[index]);
+    // the light from above the middle of the box: the one of the other two for the first three
+    // surfaces, then a grey, a violet hue and a grey again
+    IExpr middle = index == 4 ? F.ternaryAST3(S.Hue, F.num(0.7), F.C1, F.C1)
+        : index >= 3 ? F.GrayLevel(F.num(0.3)) : light;
+    return F.List( //
+        F.List(F.stringx("Ambient"), rgb(SURFACE_AMBIENT[index])), //
+        directionalLight(light, 0, 2, 2), //
+        directionalLight(middle, 2, 2, 2), //
+        directionalLight(light, 2, 0, 2));
+  }
+
+  private static IAST directionalLight(IExpr color, int x, int y, int z) {
+    return F.List(F.stringx("Directional"), color,
+        F.unaryAST1(S.ImageScaled, F.List(F.ZZ(x), F.ZZ(y), F.ZZ(z))));
+  }
+
+  private static IExpr rgb(double[] c) {
+    return F.RGBColor(c[0], c[1], c[2]);
   }
 
   /** The colour of surface number {@code index}, without the highlight that goes with it. */
@@ -1246,22 +1484,25 @@ public final class Plot3DTools {
       boolean wrapU, boolean wrapV, IExpr[][] colors, boolean smooth, IExpr meshOption,
       IExpr meshStyle, double[][][] unmasked, boolean[][] inside, RegionEdge edge) {
     return addSurface(builder, grid, wrapU, wrapV, colors, smooth, meshOption, meshStyle, unmasked,
-        inside, edge, (i, j, vertices, positions) -> builder.addPolygon(vertices));
+        inside, edge, null, (i, j, vertices, positions) -> builder.addPolygon(vertices));
   }
 
   /**
    * As {@link #addSurface}, handing the faces of the surface to {@code faces}. In a direction that
    * closes on itself this includes the cells between the last sample and the first one.
+   *
+   * @param jumps where the surface is left open, {@code null} if it is continuous
    */
   static CutCells addSurface(GraphicsComplexBuilder builder, double[][][] grid, boolean wrapU,
       boolean wrapV, IExpr[][] colors, boolean smooth, IExpr meshOption, IExpr meshStyle,
-      double[][][] unmasked, boolean[][] inside, RegionEdge edge, CellFaces faces) {
+      double[][][] unmasked, boolean[][] inside, RegionEdge edge, SurfaceJumps jumps,
+      CellFaces faces) {
     int rows = grid.length;
     if (rows == 0) {
       return null;
     }
     int cols = grid[0].length;
-    double[][][] normals = smooth ? vertexNormals(grid, wrapU, wrapV) : null;
+    double[][][] normals = smooth ? vertexNormals(grid, wrapU, wrapV, jumps) : null;
     // one vertex for each sample and one polygon for each cell
     builder.reserve((long) rows * cols, (long) rows * cols);
 
@@ -1279,6 +1520,10 @@ public final class Plot3DTools {
       }
     }
 
+    if (jumps != null) {
+      addLips(builder, grid, normals, colors, jumps);
+    }
+
     int lastRow = wrapU ? rows : rows - 1;
     int lastCol = wrapV ? cols : cols - 1;
     for (int i = 0; i < lastRow; i++) {
@@ -1290,6 +1535,16 @@ public final class Plot3DTools {
         int p3 = indices[i2][j2];
         int p4 = indices[i][j2];
         if (p1 < 0 || p2 < 0 || p3 < 0 || p4 < 0) {
+          continue;
+        }
+        if (jumps != null && (i2 == 0 || j2 == 0)) {
+          // the seam of a surface which closes on itself has no area, but would span the jumps
+          continue;
+        }
+        if (jumps != null && jumps.opens(i, j)) {
+          jumps.drawCell(i, j, grid,
+              (point, normal) -> builder.addVertex(point[0], point[1], point[2], normal, null),
+              faces);
           continue;
         }
         // One winding for every 3D plot: counter-clockwise seen from increasing z, so that the
@@ -1306,14 +1561,51 @@ public final class Plot3DTools {
     int[][][] crossings = unmasked != null && inside != null && edge != null
         ? regionCrossings(builder, unmasked, inside, normals, colors, edge, rows, cols)
         : null;
+    if (crossings != null && jumps != null) {
+      removeJumps(crossings, jumps);
+    }
     CutCells cutCells = crossings == null ? null
-        : addRegionEdgeCells(builder, grid, unmasked, inside, indices, crossings, rows, cols,
-            faces);
+        : addRegionEdgeCells(builder, grid, unmasked, inside, indices, crossings, jumps, rows,
+            cols, faces);
 
     if (showMesh(meshOption)) {
-      addMeshLines(builder, indices, crossings, rows, cols, wrapU, wrapV, meshOption, meshStyle);
+      addMeshLines(builder, indices, crossings, jumps, rows, cols, wrapU, wrapV, meshOption,
+          meshStyle);
     }
     return cutCells;
+  }
+
+  /** Forget the crossings of the region's edge with the grid lines on which the surface jumps. */
+  private static void removeJumps(int[][][] crossings, SurfaceJumps jumps) {
+    for (int i = 0; i < crossings[0].length; i++) {
+      for (int j = 0; j < crossings[0][i].length; j++) {
+        if (jumps.alongU(i, j) != null) {
+          crossings[0][i][j] = -1;
+        }
+        if (jumps.alongV(i, j) != null) {
+          crossings[1][i][j] = -1;
+        }
+      }
+    }
+  }
+
+  /**
+   * Add the points next to the jumps, each with the normal and the colour of the sample on its side.
+   */
+  private static void addLips(GraphicsComplexBuilder builder, double[][][] grid,
+      double[][][] normals, IExpr[][] colors, SurfaceJumps jumps) {
+    final int[][] directions = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (int i = 0; i < grid.length; i++) {
+      for (int j = 0; j < grid[0].length; j++) {
+        for (int[] d : directions) {
+          final double[] lip = grid[i][j] == null ? null : jumps.lip(i, j, d[0], d[1]);
+          if (lip != null) {
+            builder.addVertex(lip[0], lip[1], lip[2], normals == null ? null : normals[i][j],
+                colors == null ? null : colors[i][j]);
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -1445,8 +1737,8 @@ public final class Plot3DTools {
    * one triangle at each of the two corners.
    */
   private static CutCells addRegionEdgeCells(GraphicsComplexBuilder builder, double[][][] grid,
-      double[][][] unmasked, boolean[][] inside, int[][] indices, int[][][] crossings, int rows,
-      int cols, CellFaces faces) {
+      double[][][] unmasked, boolean[][] inside, int[][] indices, int[][][] crossings,
+      SurfaceJumps jumps, int rows, int cols, CellFaces faces) {
     final boolean[][] drawn = new boolean[rows][cols];
     // {side of the cell or -1 for the cut, lower corner i, j, first vertex, second vertex}
     final List<int[]> edges = new java.util.ArrayList<>();
@@ -1465,7 +1757,8 @@ public final class Plot3DTools {
           }
           mixed |= inside[ci[k]][cj[k]] != inside[ci[0]][cj[0]];
         }
-        if (!complete || !mixed) {
+        // a cell which a jump crosses as well has no edge of the region to be cut along
+        if (!complete || !mixed || (jumps != null && jumps.opens(i, j))) {
           continue;
         }
         // the crossing on each of the four cell edges, in the order they are walked
@@ -1578,8 +1871,8 @@ public final class Plot3DTools {
    * however the spacing divides the sampling.
    */
   private static void addMeshLines(GraphicsComplexBuilder builder, int[][] indices,
-      int[][][] crossings, int rows, int cols, boolean wrapU, boolean wrapV, IExpr meshOption,
-      IExpr meshStyle) {
+      int[][][] crossings, SurfaceJumps jumps, int rows, int cols, boolean wrapU, boolean wrapV,
+      IExpr meshOption, IExpr meshStyle) {
     int strideU = meshStride(meshOption, rows);
     int strideV = meshStride(meshOption, cols);
     builder.addPrimitive(
@@ -1590,7 +1883,9 @@ public final class Plot3DTools {
       if (i % strideU != 0 && i != rows - 1) {
         continue;
       }
-      addRun(builder, indices[i], crossings == null ? null : crossings[1][i], cols, wrapV);
+      final int row = i;
+      addRun(builder, indices[i], crossings == null ? null : crossings[1][i], cols, wrapV,
+          jumps == null ? k -> null : k -> jumps.alongV(row, k));
     }
     for (int j = 0; j < cols; j++) {
       if (j % strideV != 0 && j != cols - 1) {
@@ -1604,11 +1899,12 @@ public final class Plot3DTools {
           columnCrossings[i] = crossings[0][i][j];
         }
       }
-      addRun(builder, column, columnCrossings, rows, wrapU);
+      final int col = j;
+      addRun(builder, column, columnCrossings, rows, wrapU,
+          jumps == null ? k -> null : k -> jumps.alongU(k, col));
     }
   }
 
-  /** One mesh line, broken wherever the surface has a hole. */
   /**
    * One mesh line along a row or a column of the grid, broken wherever the surface is.
    *
@@ -1616,9 +1912,12 @@ public final class Plot3DTools {
    * {@code crossings[k]} is the vertex where the edge of a region cuts the grid line between
    * {@code k} and {@code k + 1}, or {@code -1}. Running out to it rather than stopping at the last
    * sample is what keeps the mesh from ending a cell short of a surface that was cut to the region.
+   *
+   * @param jumps the jump between {@code k} and {@code k + 1}, or {@code null}: the line ends there
+   *        and goes on behind it
    */
   private static void addRun(GraphicsComplexBuilder builder, int[] line, int[] crossings, int count,
-      boolean wrap) {
+      boolean wrap, java.util.function.IntFunction<SurfaceJumps.Jump> jumps) {
     // the samples and a crossing at both ends
     IASTAppendable current = F.ListAlloc(count + 2);
     for (int k = 0; k <= count; k++) {
@@ -1627,6 +1926,13 @@ public final class Plot3DTools {
         if (current.argSize() == 0 && crossings != null && k > 0 && line[k - 1] < 0
             && crossings[k - 1] >= 0) {
           current.append(F.ZZ(crossings[k - 1]));
+        }
+        final SurfaceJumps.Jump jump = k > 0 && k < count && line[k - 1] >= 0 ? jumps.apply(k - 1) : null;
+        if (jump != null) {
+          current.append(vertex(builder, jump.before()));
+          builder.addPrimitive(F.Line(current));
+          current = F.ListAlloc(count - k + 2);
+          current.append(vertex(builder, jump.after()));
         }
         current.append(F.ZZ(index));
       } else {
@@ -1656,8 +1962,12 @@ public final class Plot3DTools {
    * <p>
    * Without these the renderer has to infer normals from the triangles, which makes a coarsely
    * sampled surface look faceted; supplying them is what lets a 20 by 20 {@code Plot3D}.
+   *
+   * @param jumps the jumps of the surface, {@code null} for none: the surface at the jump takes the
+   *        place of the sample behind it
    */
-  private static double[][][] vertexNormals(double[][][] grid, boolean wrapU, boolean wrapV) {
+  private static double[][][] vertexNormals(double[][][] grid, boolean wrapU, boolean wrapV,
+      SurfaceJumps jumps) {
     int rows = grid.length;
     int cols = grid[0].length;
     double[][][] normals = new double[rows][cols][];
@@ -1668,8 +1978,8 @@ public final class Plot3DTools {
         if (center == null) {
           continue;
         }
-        double[] du = difference(grid, i, j, 1, 0, rows, cols, wrapU, wrapV);
-        double[] dv = difference(grid, i, j, 0, 1, rows, cols, wrapU, wrapV);
+        double[] du = difference(grid, i, j, 1, 0, rows, cols, wrapU, wrapV, jumps);
+        double[] dv = difference(grid, i, j, 0, 1, rows, cols, wrapU, wrapV, jumps);
         if (du == null || dv == null) {
           continue;
         }
@@ -1690,9 +2000,15 @@ public final class Plot3DTools {
 
   /** A central difference along one grid direction, falling back to a one sided one at an edge. */
   private static double[] difference(double[][][] grid, int i, int j, int di, int dj, int rows,
-      int cols, boolean wrapU, boolean wrapV) {
-    double[] forward = at(grid, i + di, j + dj, rows, cols, wrapU, wrapV);
-    double[] backward = at(grid, i - di, j - dj, rows, cols, wrapU, wrapV);
+      int cols, boolean wrapU, boolean wrapV, SurfaceJumps jumps) {
+    double[] forward = jumps == null ? null : jumps.lip(i, j, di, dj);
+    if (forward == null) {
+      forward = at(grid, i + di, j + dj, rows, cols, wrapU, wrapV);
+    }
+    double[] backward = jumps == null ? null : jumps.lip(i, j, -di, -dj);
+    if (backward == null) {
+      backward = at(grid, i - di, j - dj, rows, cols, wrapU, wrapV);
+    }
     double[] center = grid[i][j];
     if (forward != null && backward != null) {
       return Vec3.subtract(forward, backward);

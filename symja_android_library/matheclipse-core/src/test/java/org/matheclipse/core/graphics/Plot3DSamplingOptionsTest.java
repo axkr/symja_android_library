@@ -144,6 +144,71 @@ public class Plot3DSamplingOptionsTest {
    * their own inside the surface's {@code GraphicsComplex}. The black rim has a similar form, so it
    * is switched off.
    */
+  /**
+   * The largest difference of <code>measure(point)</code> within one face of a surface: the height
+   * of the walls which join the two sides of a jump.
+   */
+  private static double highestWall(String plot, String measure) {
+    return evaluator.eval("Module({g=First(Cases(" + plot + ", _GraphicsComplex, Infinity)),r},"
+        + "r=Map(" + measure + ",g[[1]]);"
+        + "Max(Map(Max(r[[#]])-Min(r[[#]])&,Join@@Cases(g,Polygon(f_,___):>f,Infinity))))").evalf();
+  }
+
+  /** The surfaces over two parameters are left open along a jump, like the graph of a function. */
+  @Test
+  public void parametricSurfacesAreOpenAlongAJump() {
+    String sphere =
+        "SphericalPlot3D(1+UnitStep(p-2)/2,{t,0.5,2.5},{p,0,4},PlotPoints->12,Mesh->None";
+    assertEquals(0.0, highestWall(sphere + ")", "Norm"), 1e-6);
+    assertEquals(0.5, highestWall(sphere + ",Exclusions->None)", "Norm"), 1e-6);
+    String turned = "RevolutionPlot3D(2*UnitStep(s-1.3),{s,0,3},PlotPoints->12,Mesh->None";
+    assertEquals(0.0, highestWall(turned + ")", "Last"), 1e-6);
+    assertEquals(2.0, highestWall(turned + ",Exclusions->None)", "Last"), 1e-6);
+    String sheet = "ParametricPlot3D({v,w,Floor(v+w)},{v,0,2},{w,0,2.1},PlotPoints->12,Mesh->None";
+    assertEquals(0.0, highestWall(sheet + ")", "Last"), 1e-6);
+    assertEquals(1.0, highestWall(sheet + ",Exclusions->None)", "Last"), 1e-6);
+  }
+
+  /** The lips of a cut lie where the jump is, and are drawn in the style of the curves. */
+  @Test
+  public void exclusionsStyleDrawsTheLipsOfAParametricSurface() {
+    String plot = "SphericalPlot3D(1+UnitStep(p-2)/2,{t,0.5,2.5},{p,0,4},PlotPoints->12,Mesh->None,"
+        + "ExclusionsStyle->{None,Blue})";
+    evaluator.eval("lip=Module({g=First(Cases(" + plot + ", _GraphicsComplex, Infinity))},"
+        + "g[[1]][[Union(Flatten(Cases(g,{Blue,Line(l_,___)}:>l,Infinity)))]])");
+    assertEquals("{1.0,1.5}", evaluator.eval("Union(Round(Map(Norm,lip),0.001))").toString());
+    assertTrue(evaluator.eval("Max(Map(Abs(ArcTan(#[[1]],#[[2]])-2)&,lip))").evalf() < 1e-3,
+        "the lips are not at the jump");
+    assertTrue(evaluator.eval("FreeQ(" + plot.replace("UnitStep(p-2)", "1") + ",Blue)").isTrue(),
+        "a surface without a jump has no lips");
+  }
+
+  /** A surface which jumps at the very end of a range ends with the value it tends to. */
+  @Test
+  public void aJumpAtTheEndOfTheRangeIsNotPartOfTheSurface() {
+    String plot = "SphericalPlot3D(1+FractionalPart(p),{t,1,2},{p,0,1},PlotPoints->11,Mesh->None";
+    String largest = ",_GraphicsComplex,Infinity)[[1,1]]))";
+    assertEquals(2.0, evaluator.eval("Max(Map(Norm,Cases(" + plot + ")" + largest).evalf(), 1e-3);
+    assertEquals(1.9, evaluator.eval("Max(Map(Norm,Cases(" + plot + ",Exclusions->None)" + largest)
+        .evalf(), 1e-3);
+  }
+
+  /** A steep part of a surface is not a jump. */
+  @Test
+  public void aSteepSurfaceStaysInOnePiece() {
+    String plot = "SphericalPlot3D(1+Tanh(40*(p-2))/4,{t,0.5,2.5},{p,0,4},PlotPoints->12";
+    assertTrue(evaluator.eval("SameQ(" + plot + ")," + plot + ",Exclusions->None))").isTrue());
+  }
+
+  /** The jumps of a saw tooth with a few samples for each tooth are cut as well. */
+  @Test
+  public void aSawToothIsCutAtEachTooth() {
+    String plot = "Plot3D(FractionalPart(2*x),{x,0.1,2.9},{y,0,1},PlotPoints->25,MaxRecursion->0,"
+        + "Mesh->None";
+    assertTrue(highestWall(plot + ",Exclusions->None)", "Last") > 0.5);
+    assertTrue(highestWall(plot + ")", "Last") < 0.3, "the teeth are joined by walls");
+  }
+
   private static int meshSegments(String plot) {
     String withoutRim = plot.substring(0, plot.length() - 1) + ",BoundaryStyle->None]";
     // every mesh curve is a line of its own; a curve of k points is k - 1 segments

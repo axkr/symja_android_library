@@ -3,6 +3,7 @@ package org.matheclipse.core.graphics.webgl;
 import java.awt.Color;
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.graphics.svg.ColorUtil;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
@@ -80,6 +81,42 @@ public final class Lighting3D {
       return lights;
     }
     return automatic();
+  }
+
+  /**
+   * The lights a surface carries in its own style, <code>Directive[..., Lighting -> {...}]</code>.
+   *
+   * @return the lights, or <code>null</code> if they are not a list of ambient lights and of
+   *         directional lights at an <code>ImageScaled</code> position, which travel with the camera
+   */
+  public static List<Light> ofSurface(IExpr value) {
+    if (!value.isNonEmptyList()) {
+      return null;
+    }
+    List<Light> lights = new ArrayList<>();
+    for (IExpr spec : (IAST) value) {
+      if (!spec.isList() || spec.argSize() < 2 || !spec.first().isString()
+          || ColorUtil.parse(spec.second()) == null) {
+        return null;
+      }
+      String tag = GraphicsOptions3D.unquote(spec.first().toString());
+      Color color = ColorUtil.parse(spec.second());
+      if ("Ambient".equals(tag)) {
+        lights.add(new Light("AmbientLight", color.getRGB() & 0x00FFFFFF));
+        continue;
+      }
+      IExpr at = spec.argSize() >= 3 ? ((IAST) spec).arg3() : S.None;
+      double[] position =
+          at.isAST(S.ImageScaled, 2) ? GraphicsOptions3D.vector(at.first()) : null;
+      if (!"Directional".equals(tag) || position == null) {
+        return null;
+      }
+      Light light = new Light("DirectionalLight", color.getRGB() & 0x00FFFFFF);
+      light.position = position;
+      light.fixedToCamera = true;
+      lights.add(light);
+    }
+    return lights;
   }
 
   private static void parseLight(IAST spec, List<Light> lights) {

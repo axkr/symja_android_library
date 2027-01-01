@@ -200,6 +200,23 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
+    Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
+      @Override
+      public double[] point(double tValue, double angle) {
+        double[] curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine, F.NIL);
+        return curve == null ? null : revolve(curve, axis, angle);
+      }
+
+      @Override
+      public boolean inside(double[] at, double tValue, double angle) {
+        double[] curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine, F.NIL);
+        return curve != null
+            && region.accepts(at[0], at[1], at[2], tValue, angle, radiusOf(curve, axis));
+      }
+    };
+    SurfaceJumps jumps =
+        Plot3DTools.jumps(grid, unmasked, sampler, t[0], tStep, theta[0], thetaStep, options);
+
     double[] box = Plot3DTools.extentOf(grid);
     // the radius of revolution is how far the point is from the axis of it
     double rMin = Double.MAX_VALUE;
@@ -238,47 +255,22 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
       // the shades take the place of the colour function
       colors = null;
     }
-    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colors != null);
-    Plot3DTools.applyStyle(builder,
-        Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE], shaded),
-        options[Plot3DTools.X_MESH]);
+    GraphicsComplexBuilder builder =
+        Plot3DTools.surfaceBuilder(index, colors != null, !shaded, options);
     boolean wrapTheta = !turning && Math.abs((theta[1] - theta[0]) - 2 * Math.PI) < 1e-9;
     // the boundary is placed by halving the curve parameter and the angle rather than the
     // coordinates, so that every trial point stays on the surface of revolution
     Plot3DTools.RegionEdge edge = region == null ? null
-        : Plot3DTools.parameterEdge(new Plot3DTools.SurfaceSampler() {
-          @Override
-          public double[] point(double tValue, double angle) {
-            double[] curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine, F.NIL);
-            if (curve == null) {
-              return null;
-            }
-            return revolve(curve, axis, angle);
-          }
-
-          @Override
-          public boolean inside(double[] at, double tValue, double angle) {
-            double[] curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine, F.NIL);
-            return curve != null
-                && region.accepts(at[0], at[1], at[2], tValue, angle, radiusOf(curve, axis));
-          }
-        }, t[0], tStep, theta[0], thetaStep);
-    final Plot3DTools.CutCells cutCells;
-    if (shaded) {
-      MeshPatches patches = MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
-          new double[] {t[0], theta[0]}, new double[] {tStep, thetaStep},
-          p -> distanceFromAxis(p, axis), options, engine);
-      cutCells = Plot3DTools.addSurface(builder, grid, false, wrapTheta, colors, true, S.None, null,
-          unmasked, insideGrid, edge, patches);
-      patches.draw(options[Plot3DTools.X_MESH_STYLE]);
-    } else {
-      cutCells = Plot3DTools.addSurface(builder, grid, false, wrapTheta, colors, true,
-          options[Plot3DTools.X_MESH], options[Plot3DTools.X_MESH_STYLE], unmasked, insideGrid,
-          edge);
-    }
-    // the rim of the surface, and the rim of every hole a RegionFunction cut in it
-    return Plot3DTools.withBoundary(builder, grid, options[Plot3DTools.X_BOUNDARY_STYLE], false,
-        cutCells);
+        : Plot3DTools.parameterEdge(sampler, t[0], tStep, theta[0], thetaStep);
+    MeshPatches patches = shaded
+        ? MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
+            new double[] {t[0], theta[0]}, new double[] {tStep, thetaStep},
+            p -> distanceFromAxis(p, axis), options, engine)
+        : null;
+    final Plot3DTools.CutCells cutCells = Plot3DTools.addParameterSurface(builder, grid, false,
+        wrapTheta, colors, unmasked, insideGrid, edge, jumps, patches,
+        options[Plot3DTools.X_MESH], options);
+    return Plot3DTools.withCurves(builder, grid, jumps, cutCells, options);
   }
 
   /** {@code true} if the axis of revolution is the z axis. */

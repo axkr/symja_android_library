@@ -138,7 +138,8 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     // the lights of the plot go into the style of the surface as well
     IExpr lighting = options[Plot3DTools.X_LIGHTING];
     boolean ownLights = lighting != null && lighting.isList();
-    IExpr style = Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE]);
+    IExpr style = Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE], true,
+        Plot3DTools.ownLights(options));
     if (ownLights) {
       style = ((IAST) style).appendAtClone(1, F.Rule(S.Lighting, lighting));
     }

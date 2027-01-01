@@ -155,6 +155,7 @@
         if (typeof el.glow === 'number') {
             material.emissive = new THREE.Color(el.glow);
         }
+        if (el.lights) { lightByItself(material, el); }
         if (el.type === 'Polygon') {
             // keeps the mesh overlay from z-fighting with the surface it outlines
             material.polygonOffset = true;
@@ -162,6 +163,65 @@
             material.polygonOffsetUnits = 1;
         }
         return material;
+    }
+
+    /**
+     * Light a surface with the lights it carries itself instead of the ones of the scene.
+     *
+     * <p>They travel with the camera. The sRGB numbers of the colours are multiplied and added as
+     * they are, and a sum above one is cut off for each channel, so a gold surface turns from
+     * brown over orange to yellow. `SVGGraphics3D.shadeByOwnLights` and `SoftwareRenderer.light`
+     * compute the same.
+     */
+    function lightByItself(material, el) {
+        var THREE = global.THREE;
+        var own = {
+            ambient: new THREE.Vector3(), colors: [], directions: [],
+            specularity: typeof el.specularity === 'number' ? el.specularity : 0x11 / 255
+        };
+        el.lights.forEach(function (light) {
+            var color = new THREE.Vector3((light.color >> 16 & 255) / 255,
+                (light.color >> 8 & 255) / 255, (light.color & 255) / 255);
+            if (light.type === 'AmbientLight') {
+                own.ambient.add(color);
+            } else if (light.type === 'DirectionalLight' && light.position) {
+                own.colors.push(color);
+                own.directions.push(new THREE.Vector3(light.position[0], light.position[1],
+                    light.position[2]).normalize());
+            }
+        });
+        var count = own.colors.length;
+        material.userData.ownLights = own;
+        material.customProgramCacheKey = function () { return 'symja-own-lights-' + count; };
+        material.onBeforeCompile = function (shader) {
+            shader.uniforms.ownAmbient = { value: own.ambient };
+            shader.uniforms.ownSpecularity = { value: own.specularity };
+            var declarations = 'uniform vec3 ownAmbient;\nuniform float ownSpecularity;\n';
+            var sum = '';
+            if (count > 0) {
+                shader.uniforms.ownColors = { value: own.colors };
+                shader.uniforms.ownDirections = { value: own.directions };
+                declarations += 'uniform vec3 ownColors[' + count + '];\n'
+                    + 'uniform vec3 ownDirections[' + count + '];\n';
+                sum = 'vec3 ownEye = isOrthographic ? vec3(0.0, 0.0, 1.0)'
+                    + ' : normalize(vViewPosition);\n'
+                    + 'for (int i = 0; i < ' + count + '; i++) {\n'
+                    + '  float cosine = dot(normal, ownDirections[i]);\n'
+                    + '  if (cosine > 0.0) {\n'
+                    + '    float lobe = max(0.0, dot(normal, normalize(ownDirections[i] + ownEye)));\n'
+                    + '    ownDiffuse += ownColors[i] * cosine;\n'
+                    + '    ownHighlight += ownColors[i] * ownSpecularity * pow(lobe, shininess);\n'
+                    + '  }\n'
+                    + '}\n';
+            }
+            shader.fragmentShader = declarations + shader.fragmentShader.replace(
+                '#include <opaque_fragment>',
+                '{\nvec3 ownDiffuse = ownAmbient;\nvec3 ownHighlight = vec3(0.0);\n' + sum
+                + 'vec3 ownColor = clamp(sRGBTransferOETF(vec4(diffuseColor.rgb, 1.0)).rgb'
+                + ' * ownDiffuse + ownHighlight, 0.0, 1.0);\n'
+                + 'outgoingLight = sRGBTransferEOTF(vec4(ownColor, 1.0)).rgb'
+                + ' + totalEmissiveRadiance;\n}\n#include <opaque_fragment>');
+        };
     }
 
     function lineMaterial(el, diagonal) {
@@ -817,6 +877,10 @@
             length = Math.sqrt(v[o] * v[o] + v[o + 1] * v[o + 1] + v[o + 2] * v[o + 2]) || 1;
             ex = -v[o] / length; ey = -v[o + 1] / length; ez = -v[o + 2] / length;
         }
+        if (material.userData.ownLights) {
+            lightVertexByItself(v, o, material, nx, ny, nz, ex, ey, ez);
+            return;
+        }
         var dr = this.ambient[0], dg = this.ambient[1], db = this.ambient[2];
         var sr = 0, sg = 0, sb = 0;
         var specular = material.specular, shininess = material.shininess;
@@ -858,6 +922,40 @@
         v[o + 7] = (v[o + 7] * dg + sg) / Math.PI + emissive.g;
         v[o + 8] = (v[o + 8] * db + sb) / Math.PI + emissive.b;
     };
+
+    function encodeSRGB(c) {
+        return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+    }
+
+    function decodeSRGB(c) {
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+
+    /** The light from a vertex of a surface with its own lights, see `lightByItself`. */
+    function lightVertexByItself(v, o, material, nx, ny, nz, ex, ey, ez) {
+        var own = material.userData.ownLights;
+        var diffuse = own.ambient.toArray();
+        var highlight = [0, 0, 0];
+        for (var i = 0; i < own.colors.length; i++) {
+            var l = own.directions[i];
+            var cosine = nx * l.x + ny * l.y + nz * l.z;
+            if (!(cosine > 0)) { continue; }
+            var hx = l.x + ex, hy = l.y + ey, hz = l.z + ez;
+            var length = Math.sqrt(hx * hx + hy * hy + hz * hz) || 1;
+            var lobe = own.specularity * Math.pow(
+                Math.max(0, (nx * hx + ny * hy + nz * hz) / length), material.shininess);
+            var color = own.colors[i].toArray();
+            for (var k = 0; k < 3; k++) {
+                diffuse[k] += color[k] * cosine;
+                highlight[k] += color[k] * lobe;
+            }
+        }
+        var emissive = material.emissive.toArray();
+        for (k = 0; k < 3; k++) {
+            var shade = encodeSRGB(Math.max(0, v[o + 6 + k])) * diffuse[k] + highlight[k];
+            v[o + 6 + k] = decodeSRGB(Math.max(0, Math.min(1, shade))) + emissive[k];
+        }
+    }
 
     /** The half spaces to keep, in the camera's frame: near, far and the material's own planes. */
     SoftwareRenderer.prototype.clipPlanes = function (material) {

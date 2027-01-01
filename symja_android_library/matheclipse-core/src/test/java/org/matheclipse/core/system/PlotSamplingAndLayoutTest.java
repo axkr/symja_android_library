@@ -381,7 +381,7 @@ public class PlotSamplingAndLayoutTest extends ExprEvaluatorTestCase {
     // a list of one element profiles is one surface each, each in its own colour
     check("g = RevolutionPlot3D({{t^2}, {1 - t}, {3*t}, {Sqrt(t)}}, {t, 0, 1}); "
         + "{Length(Cases(g, _GraphicsComplex, Infinity)), "
-        + "Length(Union(Cases(g, _RGBColor, Infinity)))}", //
+        + "Length(Union(Cases(g, Directive(_, c_RGBColor, ___) :> c, Infinity)))}", //
         "{4,4}");
   }
 

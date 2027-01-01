@@ -1,6 +1,7 @@
 package org.matheclipse.core.graphics.webgl;
 
 import java.awt.Color;
+import java.util.List;
 
 /**
  * The graphics directives in force at the point a 3D primitive is collected.
@@ -143,6 +144,11 @@ public final class Style3D implements Cloneable {
 
   /** {@code Specularity[s, n]} highlight sharpness. */
   public double specularExponent = 30.0;
+
+  /**
+   * The lights which shine on this surface alone, or {@code null} if the lights of the scene do.
+   */
+  public List<Lighting3D.Light> lights = null;
 
   /** {@code Glow} colour, which lights a surface independently of the scene lights. */
   public Color glow = null;

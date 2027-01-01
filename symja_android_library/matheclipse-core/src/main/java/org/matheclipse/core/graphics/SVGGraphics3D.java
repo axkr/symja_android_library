@@ -161,6 +161,11 @@ public class SVGGraphics3D {
       return pictureHeight / (2 * reach);
     }
 
+    /** The unit vector from a point of the scene to the camera. */
+    Vector3 towardsCamera(Vector3 p) {
+      return (perspective && transform == null ? eye.sub(p) : forward.scale(-1)).normalize();
+    }
+
     /** A direction given in camera space, expressed in world space. */
     Vector3 fromCamera(Vector3 cameraSpace) {
       return right.scale(cameraSpace.x).add(up.scale(cameraSpace.y))
@@ -183,21 +188,24 @@ public class SVGGraphics3D {
     final Color back;
     final double specularity;
     final double shininess;
+    /** The lights which shine on this surface alone, or {@code null} for the lights of the scene. */
+    final List<Light> lights;
 
-    Surface(Color front, Color back, double specularity, double shininess) {
+    Surface(Color front, Color back, double specularity, double shininess, List<Light> lights) {
       this.front = front;
       this.back = back;
       this.specularity = specularity;
       this.shininess = shininess;
+      this.lights = lights;
     }
 
     Surface(Color front) {
-      this(front, null, DEFAULT_SPECULARITY, DEFAULT_SHININESS);
+      this(front, null, DEFAULT_SPECULARITY, DEFAULT_SHININESS, null);
     }
 
     /** The same material in another colour, for the parts of a plot that carry their own. */
     Surface with(Color other) {
-      return new Surface(other, back, specularity, shininess);
+      return new Surface(other, back, specularity, shininess, lights);
     }
   }
 
@@ -590,17 +598,18 @@ public class SVGGraphics3D {
    * which is what keeps a surface shaded the same way whichever side of it is being looked at.
    */
   /** The material an element is drawn with, as the scene describes it. */
-  private static Surface surfaceOf(JsonNode element) {
+  private static Surface surfaceOf(JsonNode element, View view) {
     Color front = new Color(element.get("color").asInt());
     Color back = element.has("backColor") ? new Color(element.get("backColor").asInt()) : null;
     double specularity =
         element.has("specularity") ? element.get("specularity").asDouble() : DEFAULT_SPECULARITY;
     double shininess = element.has("specularExponent") ? element.get("specularExponent").asDouble()
         : DEFAULT_SHININESS;
-    return new Surface(front, back, specularity, Math.max(1.0, shininess));
+    return new Surface(front, back, specularity, Math.max(1.0, shininess),
+        element.has("lights") ? lights(element, view) : null);
   }
 
-  private static List<Light> lights(ObjectNode scene, View view) {
+  private static List<Light> lights(JsonNode scene, View view) {
     List<Light> lights = new ArrayList<>();
     if (!scene.has("lights")) {
       return lights;
@@ -655,7 +664,11 @@ public class SVGGraphics3D {
    * shininess. It is a small contribution, but it is what keeps a curved solid from reading as
    * flatter here than it does in the interactive view.
    */
-  private static Color shade(Surface surface, Vector3 normal, List<Light> lights, View view) {
+  private static Color shade(Surface surface, Vector3 normal, List<Light> lights, View view,
+      Vector3 at) {
+    if (surface.lights != null) {
+      return shadeByOwnLights(surface, normal, view.towardsCamera(at));
+    }
     Vector3 n = normal.normalize();
     // a face whose normal points away is being looked at from behind, which is the side
     // FaceForm[front, back] gives its own colour to
@@ -711,6 +724,42 @@ public class SVGGraphics3D {
     return new Color(clamp(toSRGB(r)), clamp(toSRGB(g)), clamp(toSRGB(b)));
   }
 
+  /**
+   * The colour of a surface which carries its own lights, usually in shades of its own colour.
+   *
+   * <p>
+   * The sRGB numbers are multiplied and added as they are, and a sum above one is cut off for each
+   * channel: a gold surface turns from brown over orange to yellow towards the light. The highlight
+   * is the colour of the light times a power of the cosine between the normal and the half vector.
+   *
+   * @param viewDir the unit vector from the surface to the camera
+   */
+  private static Color shadeByOwnLights(Surface surface, Vector3 normal, Vector3 viewDir) {
+    final boolean fromBehind = normal.dot(viewDir) < 0.0;
+    final Vector3 n = normal.normalize().scale(fromBehind ? -1.0 : 1.0);
+    final Color base = fromBehind && surface.back != null ? surface.back : surface.front;
+    final float[] color = base.getRGBColorComponents(null);
+    final double[] diffuse = new double[3];
+    final double[] highlight = new double[3];
+    for (Light light : surface.lights) {
+      final float[] shine = light.color.getRGBColorComponents(null);
+      double incidence = 1.0;
+      double reflected = 0.0;
+      if (!light.ambient) {
+        incidence = Math.max(0.0, n.dot(light.direction));
+        reflected = incidence == 0.0 ? 0.0
+            : surface.specularity * Math.pow(
+                Math.max(0.0, n.dot(light.direction.add(viewDir).normalize())), surface.shininess);
+      }
+      for (int k = 0; k < 3; k++) {
+        diffuse[k] += shine[k] * incidence;
+        highlight[k] += shine[k] * reflected;
+      }
+    }
+    return new Color(clamp(color[0] * diffuse[0] + highlight[0]),
+        clamp(color[1] * diffuse[1] + highlight[1]), clamp(color[2] * diffuse[2] + highlight[2]));
+  }
+
   /** sRGB to the linear light the lighting is added up in. */
   private static double toLinear(double c) {
     return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
@@ -729,7 +778,7 @@ public class SVGGraphics3D {
   private static void collect(JsonNode element, Vector3 dataScale, View view, List<Light> lights,
       double diagonal, List<Renderable> out) {
     String type = element.get("type").asText();
-    Surface color = surfaceOf(element);
+    Surface color = surfaceOf(element, view);
     double opacity = element.has("opacity") ? element.get("opacity").asDouble(1) : 1;
     double[] matrix = matrix(element);
 
@@ -1992,7 +2041,7 @@ public class SVGGraphics3D {
       // keep the side the flat face is facing, so a back face still takes the back colour
       normal = shadingNormal.dot(normal) < 0 ? shadingNormal.scale(-1) : shadingNormal;
     }
-    Color lit = shade(base, normal, lights, view);
+    Color lit = shade(base, normal, lights, view, corners[0]);
     List<Vector3> projected = new ArrayList<>(corners.length);
     for (Vector3 corner : corners) {
       projected.add(view.project(corner));

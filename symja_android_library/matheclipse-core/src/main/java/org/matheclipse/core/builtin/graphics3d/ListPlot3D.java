@@ -181,6 +181,11 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
     return fine;
   }
 
+  /** Whether a call leaves the <code>Lighting</code> to the plot. */
+  private static boolean isAutomaticLighting(IAST originalAST) {
+    return GraphicsOptions.optionValue(originalAST, S.Lighting, S.Automatic).isAutomatic();
+  }
+
   /**
    * Processes a list of {x,y,z} coordinates using Delaunay Triangulation.
    *
@@ -232,7 +237,8 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
 
     // 2. Register them with the builder
     GraphicsComplexBuilder builder = new GraphicsComplexBuilder(false, colorMap != null);
-    Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(index, plotStyleOpt), meshOpt);
+    Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(index, plotStyleOpt, true,
+        colorMap == null && isAutomaticLighting(originalAST)), meshOpt);
     List<PointXYZ> points = new ArrayList<>(samples.size());
     List<double[]> bars = new ArrayList<>();
     for (int i = 0; i < samples.size(); i++) {
@@ -474,7 +480,8 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
     GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colors != null);
-    Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(0, plotStyleOpt), meshOpt);
+    Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(0, plotStyleOpt, true,
+        colorMap == null && isAutomaticLighting(originalAST)), meshOpt);
     // a count or a list of levels for each direction is drawn at levels of x and of y, as the
     // explicit mesh functions are; they replace the lines along the grid of the data
     IExpr meshFunctions = Plot3DTools.coordinateMeshFunctions(meshFunctionsOpt, meshOpt);

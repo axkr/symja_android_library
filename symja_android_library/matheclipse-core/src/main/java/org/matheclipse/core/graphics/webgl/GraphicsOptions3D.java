@@ -382,9 +382,8 @@ public final class GraphicsOptions3D {
     }
     if (lighting == null && ast.argSize() >= 1 && !ast.arg1().isFree(
         x -> x.isRuleAST() && x.first() == org.matheclipse.core.expression.S.Lighting, false)) {
-      // Surfaces which carry lights of their own colour, the way ContourPlot3D writes
-      // them, and no Lighting for the picture: this renderer lights a whole scene alike, so it
-      // lights them neutrally, which keeps each surface its own colour - the point of those lights.
+      // Surfaces which carry lights of their own colour, and no Lighting for the picture: the rest
+      // of the scene is lit neutrally, which keeps every other object its own colour.
       lighting = org.matheclipse.core.expression.F.stringx("Neutral");
     }
   }

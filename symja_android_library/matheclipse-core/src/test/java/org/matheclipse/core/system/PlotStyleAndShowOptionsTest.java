@@ -59,11 +59,11 @@ public class PlotStyleAndShowOptionsTest extends ExprEvaluatorTestCase {
   @Test
   public void testStyleWithoutColorKeepsTheDefaultColor() {
     // one of two surfaces, whose colours differ
-    check("Length(Union(Cases(Plot3D({x,y},{x,0,1},{y,0,1},PlotPoints->4,"
-        + "PlotStyle->Opacity(0.25)), _RGBColor, Infinity)))", //
-        "2");
-    check("Cases(Plot3D({x,y},{x,0,1},{y,0,1},PlotPoints->4,PlotStyle->{Red,Opacity(0.25)}),"
-        + " _RGBColor, Infinity) === {RGBColor(1,0,0), RGBColor(0.368417,0.506779,0.709798)}", //
+    check("Cases(Plot3D({x,y},{x,0,1},{y,0,1},PlotPoints->4,"
+        + "PlotStyle->Opacity(0.25)), Directive(_, c_RGBColor, ___):>c, Infinity)", //
+        "{RGBColor(0.880722,0.611041,0.142051),RGBColor(0.368417,0.506779,0.709798)}");
+    check("Cases(Plot3D({x,y},{x,0,1},{y,0,1},PlotPoints->4,PlotStyle->{Red,Opacity(0.25)})"
+        + "/.(Lighting->_):>Nothing, _RGBColor, Infinity) === {RGBColor(1,0,0), RGBColor(0.368417,0.506779,0.709798)}", //
         "True");
     check("Cases(ParametricPlot3D({t,1-t,t^2},{t,0,1},PlotPoints->4,PlotStyle->Dashed),"
         + " _RGBColor, Infinity) === Cases(ParametricPlot3D({t,1-t,t^2},{t,0,1},PlotPoints->4),"
@@ -93,14 +93,27 @@ public class PlotStyleAndShowOptionsTest extends ExprEvaluatorTestCase {
   /** The highlight belongs to the default colour of a surface. */
   @Test
   public void testHighlightOfSurfaces() {
-    check("Cases(Plot3D({x,y},{x,0,1},{y,0,1},PlotPoints->4,PlotStyle->{Red,Opacity(0.25)}),"
-        + " _Directive, Infinity)", //
+    check("Cases(DeleteCases(Plot3D({x,y},{x,0,1},{y,0,1},PlotPoints->4,"
+        + "PlotStyle->{Red,Opacity(0.25)}), Lighting->_, Infinity), _Directive, Infinity)", //
         "{Directive(RGBColor(1,0,0)),Directive(Specularity(GrayLevel(1),3),"
             + "RGBColor(0.368417,0.506779,0.709798),Opacity(0.25))}");
-    check("Cases(RegionPlot3D(z<0,{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->4,"
-        + "PlotStyle->Opacity(0.25)), _Directive, Infinity)", //
+    check("Cases(DeleteCases(RegionPlot3D(z<0,{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->4,"
+        + "PlotStyle->Opacity(0.25)), Lighting->_, Infinity), _Directive, Infinity)", //
         "{Directive(Specularity(GrayLevel(1),3),RGBColor(0.880722,0.611041,0.142051),"
             + "Opacity(0.25))}");
+  }
+
+  /** A surface in its default colour carries lights in shades of that colour. */
+  @Test
+  public void testLightsOfSurfaces() {
+    String lights = ",{x,0,1},{y,0,1},PlotPoints->4%s), (Lighting->l_List):>Length(l), Infinity)";
+    check("Cases(Plot3D(x*y" + String.format(lights, ""), "{4}");
+    check("Cases(Plot3D(x*y" + String.format(lights, ",PlotStyle->Opacity(0.5)"), "{4}");
+    check("Cases(Plot3D({x,y}" + String.format(lights, ",PlotStyle->{Red,Opacity(0.5)}"), "{4}");
+    // such lights would tint a colour the call chooses, and a Lighting of the call comes first
+    check("Cases(Plot3D(x*y" + String.format(lights, ",PlotStyle->Green"), "{}");
+    check("Cases(Plot3D(x*y" + String.format(lights, ",ColorFunction->Hue"), "{}");
+    check("Cases(Plot3D(x*y" + String.format(lights, ",Lighting->\"Neutral\""), "{}");
   }
 
   @Test

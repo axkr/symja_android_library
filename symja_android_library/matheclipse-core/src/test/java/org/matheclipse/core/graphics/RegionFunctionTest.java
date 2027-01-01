@@ -288,14 +288,16 @@ public class RegionFunctionTest {
    * <p>
    * {@code Plot3D} and {@code ListPlot3D} outline their surface by default, as Mathematica does:
    * its output carries {@code {GrayLevel[0], Line[...]}} even with {@code Mesh -> None}. For them
-   * {@code None} takes the outline away. The other surfaces draw none until asked, so for them
+   * {@code None} takes the outline away. {@code SphericalPlot3D} outlines a surface which is open
+   * at the ends of its ranges. The other surfaces draw none until asked, so for them
    * {@code Automatic} and {@code None} leave the graphic byte for byte the same as no option at
    * all.
    */
   @Test
   public void theThreeDimensionalSurfacesOutlineWhatTheyDrew() {
     String[] outlined = { //
-        "ListPlot3D(Table(i*j,{i,1,8},{j,1,8})", "Plot3D(x+y,{x,-2,2},{y,-2,2},PlotPoints->12"};
+        "ListPlot3D(Table(i*j,{i,1,8},{j,1,8})", "Plot3D(x+y,{x,-2,2},{y,-2,2},PlotPoints->12",
+        "SphericalPlot3D(1,{t,0,3},{p,0,6},PlotPoints->12"};
     for (String base : outlined) {
       assertEquals(lines(base + ",BoundaryStyle->None)") + 1, lines(base + ")"),
           base + " drew no rim by default");
@@ -310,7 +312,6 @@ public class RegionFunctionTest {
 
     String[] bases = { //
         "ParametricPlot3D({Cos(u)*Cos(v),Sin(u)*Cos(v),Sin(v)},{u,0,6},{v,-1,1},PlotPoints->12",
-        "SphericalPlot3D(1,{t,0,3},{p,0,6},PlotPoints->12",
         "RevolutionPlot3D(Sqrt(t),{t,0,4},PlotPoints->12"};
     for (String base : bases) {
       int plain = lines(base + ")");
@@ -323,6 +324,14 @@ public class RegionFunctionTest {
       assertTrue(evaluator.eval("MemberQ(" + base + ",BoundaryStyle->Red),Red,Infinity)").isTrue(),
           base + " did not draw the rim in the style it was given");
     }
+  }
+
+  /** A sphere closes on itself at the seam and at both poles, so there is nothing to outline. */
+  @Test
+  public void aClosedSphereHasNoOutline() {
+    String sphere = "SphericalPlot3D(1,{t,0,Pi},{p,0,2*Pi},PlotPoints->12,Mesh->None";
+    assertEquals(0, lines(sphere + ")"));
+    assertEquals(1, lines(sphere.replace("2*Pi", "3") + ")"));
   }
 
   /** The rim follows the edge a region cut, not the edge of the sampled rectangle. */

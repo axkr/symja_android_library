@@ -92,7 +92,8 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
         boolean shaded = MeshPatches.paints(options);
         GraphicsComplexBuilder builder =
             new GraphicsComplexBuilder(true, colorBuilder != null && !shaded);
-        Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(i, plotStyle, shaded), meshOption);
+        Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(i, plotStyle, !shaded,
+            Plot3DTools.ownLights(options) && !each.hasStyle()), meshOption);
         if (each.hasStyle()) {
           builder.setStyle(each.style);
         }
@@ -304,6 +305,21 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
+    Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
+      @Override
+      public double[] point(double u, double v) {
+        return evaluatePoint(func, engine,
+            F.List(F.Rule(uVar, F.num(u)), F.Rule(vVar, F.num(v))), F.NIL);
+      }
+
+      @Override
+      public boolean inside(double[] point, double u, double v) {
+        return region.accepts(point[0], point[1], point[2], u, v);
+      }
+    };
+    SurfaceJumps jumps =
+        Plot3DTools.jumps(grid, unmasked, sampler, uMin, uStep, vMin, vStep, options);
+
     double[] box = Plot3DTools.extentOf(grid);
     PlotColorFunction colorMap = colorBuilder
         .ranges(box[0], box[1], box[2], box[3], box[4], box[5], uMin, uMax, vMin, vMax).build();
@@ -341,68 +357,28 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
 
     // a parametric surface may close on itself, and welding the seam is what keeps a torus from
     // showing a crease where the last row of quads meets the first
-    boolean wrapU = closes(grid, true);
-    boolean wrapV = closes(grid, false);
+    boolean wrapU = Plot3DTools.closes(grid, true, true);
+    boolean wrapV = Plot3DTools.closes(grid, false, true);
     // the boundary is placed by halving the parameters: a parametric surface can fold, so a
     // straight line between two of its points need not lie on it at all
     Plot3DTools.RegionEdge edge = region == null ? null
-        : Plot3DTools.parameterEdge(new Plot3DTools.SurfaceSampler() {
-          @Override
-          public double[] point(double u, double v) {
-            return evaluatePoint(func, engine,
-                F.List(F.Rule(uVar, F.num(u)), F.Rule(vVar, F.num(v))), F.NIL);
-          }
-
-          @Override
-          public boolean inside(double[] point, double u, double v) {
-            return region.accepts(point[0], point[1], point[2], u, v);
-          }
-        }, uMin, uStep, vMin, vStep);
-    final Plot3DTools.CutCells cutCells;
-    if (shaded) {
-      MeshPatches patches = MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
-          new double[] {uMin, vMin}, new double[] {uStep, vStep}, null, options, engine);
-      cutCells = Plot3DTools.addSurface(builder, grid, wrapU, wrapV, colors, true, S.None, null,
-          unmasked, inside, edge, patches);
-      patches.draw(meshStyle);
-    } else {
-      cutCells = Plot3DTools.addSurface(builder, grid, wrapU, wrapV, colors, true, meshOption,
-          meshStyle, unmasked, inside, edge);
-    }
+        : Plot3DTools.parameterEdge(sampler, uMin, uStep, vMin, vStep);
+    MeshPatches patches = shaded
+        ? MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
+            new double[] {uMin, vMin}, new double[] {uStep, vStep}, null, options, engine)
+        : null;
+    final Plot3DTools.CutCells cutCells = Plot3DTools.addParameterSurface(builder, grid, wrapU,
+        wrapV, colors, unmasked, inside, edge, jumps, patches, meshOption, options);
     if (byFunctions) {
       // traced once the grid is in the builder: the crossings are placed between its vertices
       IASTAppendable segments = F.ListAlloc(8);
       for (int k = 0; k < values.size(); k++) {
-        segments.appendArgs(Plot3DTools.meshSegments(builder, grid, values.get(k), levels.get(k)));
+        segments.appendArgs(
+            Plot3DTools.meshSegments(builder, grid, values.get(k), levels.get(k), jumps));
       }
       Plot3DTools.addMeshSegments(builder, segments, meshStyle);
     }
-    // the rim of the surface, and the rim of every hole a RegionFunction cut in it
-    return Plot3DTools.withBoundary(builder, grid, options[Plot3DTools.X_BOUNDARY_STYLE], false,
-        cutCells);
-  }
-
-  /** Whether the grid's first and last row (or column) coincide, as a periodic surface's do. */
-  private static boolean closes(double[][][] grid, boolean alongU) {
-    int rows = grid.length;
-    int cols = grid[0].length;
-    if ((alongU ? rows : cols) < 3) {
-      return false;
-    }
-    int count = alongU ? cols : rows;
-    for (int k = 0; k < count; k++) {
-      double[] first = alongU ? grid[0][k] : grid[k][0];
-      double[] last = alongU ? grid[rows - 1][k] : grid[k][cols - 1];
-      if (first == null || last == null) {
-        return false;
-      }
-      for (int c = 0; c < 3; c++) {
-        if (Math.abs(first[c] - last[c]) > 1e-9 * (1 + Math.abs(first[c]))) {
-          return false;
-        }
-      }
-    }
-    return true;
+    return Plot3DTools.withCurves(builder, grid, jumps, cutCells, options);
   }
 
   private static double fraction(double value, double min, double max) {

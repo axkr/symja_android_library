@@ -169,6 +169,25 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
+    Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
+      @Override
+      public double[] point(double t, double p) {
+        double value = radiusAt(radius, thetaVar, t, phiVar, p, engine);
+        if (!Double.isFinite(value)) {
+          return null;
+        }
+        return new double[] {value * Math.sin(t) * Math.cos(p), value * Math.sin(t) * Math.sin(p),
+            value * Math.cos(t)};
+      }
+
+      @Override
+      public boolean inside(double[] point, double t, double p) {
+        return region.accepts(point[0], point[1], point[2], t, p, distanceFromOrigin(point));
+      }
+    };
+    SurfaceJumps jumps = Plot3DTools.jumps(grid, unmasked, sampler, theta[0], thetaStep, phi[0],
+        phiStep, options);
+
     double[] box = Plot3DTools.extentOf(grid);
     PlotColorFunction colorMap = colorBuilder
         .ranges(box[0], box[1], box[2], box[3], box[4], box[5], theta[0], theta[1], phi[0], phi[1],
@@ -185,7 +204,7 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
           double[] point = grid[i][j];
           // the whole tuple: where the point is, the two angles that put it there, and the radius
           colors[i][j] = colorMap.color(point[0], point[1], point[2], theta[0] + i * thetaStep,
-              phi[0] + j * phiStep, radii[i][j]);
+              phi[0] + j * phiStep, jumps == null ? radii[i][j] : Math.copySign(distanceFromOrigin(point), radii[i][j]));
         }
       }
     }
@@ -195,49 +214,32 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
       // the shades take the place of the colour function
       colors = null;
     }
-    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colors != null);
-    Plot3DTools.applyStyle(builder,
-        Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE], shaded),
-        options[Plot3DTools.X_MESH]);
-    // a full azimuth closes the surface, so the seam at phi = 2 Pi is welded to the one at 0
-    boolean wrapPhi = Math.abs(Math.abs(phi[1] - phi[0]) - 2 * Math.PI) < 1e-9;
+    GraphicsComplexBuilder builder =
+        Plot3DTools.surfaceBuilder(index, colors != null, !shaded, options);
+    // a full azimuth closes the surface, so the seam at phi = 2 Pi is welded to the one at 0,
+    // unless the radius is a different one there
+    boolean wrapPhi = Math.abs(Math.abs(phi[1] - phi[0]) - 2 * Math.PI) < 1e-9
+        && Plot3DTools.closes(grid, false, false);
     // the boundary is placed by halving the angles rather than the coordinates, so that every
     // trial point stays on the surface
     Plot3DTools.RegionEdge edge = region == null ? null
-        : Plot3DTools.parameterEdge(new Plot3DTools.SurfaceSampler() {
-          @Override
-          public double[] point(double t, double p) {
-            double value = radiusAt(radius, thetaVar, t, phiVar, p, engine);
-            if (!Double.isFinite(value)) {
-              return null;
-            }
-            return new double[] {value * Math.sin(t) * Math.cos(p),
-                value * Math.sin(t) * Math.sin(p), value * Math.cos(t)};
-          }
-
-          @Override
-          public boolean inside(double[] point, double t, double p) {
-            double value = Math.sqrt(
-                point[0] * point[0] + point[1] * point[1] + point[2] * point[2]);
-            return region.accepts(point[0], point[1], point[2], t, p, value);
-          }
-        }, theta[0], thetaStep, phi[0], phiStep);
-    final Plot3DTools.CutCells cutCells;
-    if (shaded) {
-      MeshPatches patches = MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
-          new double[] {theta[0], phi[0]}, new double[] {thetaStep, phiStep},
-          p -> Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]), options, engine);
-      cutCells = Plot3DTools.addSurface(builder, grid, false, wrapPhi, colors, true, S.None, null,
-          unmasked, insideGrid, edge, patches);
-      patches.draw(options[Plot3DTools.X_MESH_STYLE]);
-    } else {
-      cutCells = Plot3DTools.addSurface(builder, grid, false, wrapPhi, colors, true,
-          options[Plot3DTools.X_MESH], options[Plot3DTools.X_MESH_STYLE], unmasked, insideGrid,
-          edge);
+        : Plot3DTools.parameterEdge(sampler, theta[0], thetaStep, phi[0], phiStep);
+    MeshPatches patches = shaded
+        ? MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
+            new double[] {theta[0], phi[0]}, new double[] {thetaStep, phiStep},
+            SphericalPlot3D::distanceFromOrigin, options, engine)
+        : null;
+    final Plot3DTools.CutCells cutCells = Plot3DTools.addParameterSurface(builder, grid, false,
+        wrapPhi, colors, unmasked, insideGrid, edge, jumps, patches, options[Plot3DTools.X_MESH],
+        options);
+    if (options[Plot3DTools.X_BOUNDARY_STYLE].isAutomatic()) {
+      Plot3DTools.addOpenRim(builder, grid, jumps);
     }
-    // the rim of the surface, and the rim of every hole a RegionFunction cut in it
-    return Plot3DTools.withBoundary(builder, grid, options[Plot3DTools.X_BOUNDARY_STYLE], false,
-        cutCells);
+    return Plot3DTools.withCurves(builder, grid, jumps, cutCells, options);
+  }
+
+  private static double distanceFromOrigin(double[] p) {
+    return Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
   }
 
   /** The radius in one direction, or {@code NaN} where the function has no value there. */
@@ -245,7 +247,7 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
       EvalEngine engine) {
     try {
       return engine
-          .evaluate(F.subst(radius, F.List(F.Rule(thetaVar, F.num(t)), F.Rule(phiVar, F.num(p)))))
+          .evalQuiet(F.subst(radius, F.List(F.Rule(thetaVar, F.num(t)), F.Rule(phiVar, F.num(p)))))
           .evalfNaN();
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);

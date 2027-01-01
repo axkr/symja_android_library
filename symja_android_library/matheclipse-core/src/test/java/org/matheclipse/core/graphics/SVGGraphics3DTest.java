@@ -57,6 +57,30 @@ public class SVGGraphics3DTest {
     return svg.split("<" + tag + "\\b", -1).length - 1;
   }
 
+  /**
+   * A surface in the default colour goes from brown over orange to yellow, the colour its own
+   * lights give it, and not to the pale tone of a white light.
+   */
+  @Test
+  public void theDefaultSurfaceTurnsYellowTowardsTheLight() {
+    String svg = svg("SphericalPlot3D[1,{t,0,Pi},{p,0,2*Pi},Mesh->None]");
+    Matcher fill = Pattern.compile("<polygon[^>]*fill=\"#(..)(..)(..)\"").matcher(svg);
+    int yellow = 0;
+    int brown = 0;
+    while (fill.find()) {
+      int r = Integer.parseInt(fill.group(1), 16);
+      int g = Integer.parseInt(fill.group(2), 16);
+      int b = Integer.parseInt(fill.group(3), 16);
+      if (r == 255 && g > 200 && b < 80) {
+        yellow++;
+      } else if (r < 130 && g < 75 && b < 30) {
+        brown++;
+      }
+    }
+    assertTrue(yellow > 50, "no yellow side: " + yellow);
+    assertTrue(brown > 50, "no brown side: " + brown);
+  }
+
   /** The distinct fill colours of the polygons, which is what lighting shows up as. */
   private static Set<String> fills(String svg) {
     Set<String> colours = new HashSet<>();

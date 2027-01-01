@@ -29,6 +29,14 @@ With `JSForm` you can display the generated JavaScript form of the `Manipulate` 
 >> Plot3D(Sin(x*y), {x, -1.5, 1.5}, {y, -1.5, 1.5}) // JSForm
 ```
 
+The surface is left open where the function jumps. `ExclusionsStyle->{None, style}` draws the edges of the cut in `style`, and `Exclusions->None` draws the surface in one piece:
+
+```
+>> Plot3D(Floor(x+y/2), {x, 0, 2}, {y, 0, 2}, ExclusionsStyle->{None, Red}) 
+```
+
+The same options work in `SphericalPlot3D`, `RevolutionPlot3D` and `ParametricPlot3D`.
+
 ### Related terms 
 [JSForm](JSForm.md) [Manipulate](Manipulate.md) [ParametricPlot](ParametricPlot.md) [Plot](Plot.md)
 
