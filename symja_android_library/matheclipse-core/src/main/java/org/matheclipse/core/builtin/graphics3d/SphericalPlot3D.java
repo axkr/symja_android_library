@@ -111,16 +111,34 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   private static IExpr buildSurface(IExpr radius, int index, ISymbol thetaVar, double[] theta,
-      ISymbol phiVar, double[] phi, int[] samples, IExpr[] options,
+      ISymbol phiVar, double[] phi, int[] plotPoints, IExpr[] options,
       PlotColorFunction.Builder colorBuilder,
       EvalEngine engine) {
+    RegionFunctionFilter region =
+        RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
+    Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
+      @Override
+      public double[] point(double t, double p) {
+        double value = radiusAt(radius, thetaVar, t, phiVar, p, engine);
+        if (!Double.isFinite(value)) {
+          return null;
+        }
+        return new double[] {value * Math.sin(t) * Math.cos(p), value * Math.sin(t) * Math.sin(p),
+            value * Math.cos(t)};
+      }
+
+      @Override
+      public boolean inside(double[] point, double t, double p) {
+        return region.accepts(point[0], point[1], point[2], t, p, distanceFromOrigin(point));
+      }
+    };
+    final int[] samples = Plot3DTools.refinedSamples(plotPoints, sampler, theta, phi,
+        options[Plot3DTools.X_MAX_RECURSION], engine);
     int nTheta = samples[0];
     int nPhi = samples[1];
     double thetaStep = (theta[1] - theta[0]) / (nTheta - 1);
     double phiStep = (phi[1] - phi[0]) / (nPhi - 1);
 
-    RegionFunctionFilter region =
-        RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
     // the same points, region or no region, so that a cell the boundary crosses is still a cell
     double[][][] unmasked = region == null ? null : new double[nTheta][nPhi][];
     boolean[][] insideGrid = region == null ? null : new boolean[nTheta][nPhi];
@@ -169,22 +187,6 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
-      @Override
-      public double[] point(double t, double p) {
-        double value = radiusAt(radius, thetaVar, t, phiVar, p, engine);
-        if (!Double.isFinite(value)) {
-          return null;
-        }
-        return new double[] {value * Math.sin(t) * Math.cos(p), value * Math.sin(t) * Math.sin(p),
-            value * Math.cos(t)};
-      }
-
-      @Override
-      public boolean inside(double[] point, double t, double p) {
-        return region.accepts(point[0], point[1], point[2], t, p, distanceFromOrigin(point));
-      }
-    };
     SurfaceJumps jumps = Plot3DTools.jumps(grid, unmasked, sampler, theta[0], thetaStep, phi[0],
         phiStep, options);
 
@@ -233,7 +235,7 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
         wrapPhi, colors, unmasked, insideGrid, edge, jumps, patches, options[Plot3DTools.X_MESH],
         options);
     if (options[Plot3DTools.X_BOUNDARY_STYLE].isAutomatic()) {
-      Plot3DTools.addOpenRim(builder, grid, jumps);
+      Plot3DTools.addRangeOutline(builder, grid, jumps);
     }
     return Plot3DTools.withCurves(builder, grid, jumps, cutCells, options);
   }

@@ -84,6 +84,17 @@ public final class Lighting3D {
   }
 
   /**
+   * Whether the lights of a scene are added up with the sRGB numbers of the surface colours as they
+   * are, and without a highlight, for every surface without a <code>Specularity</code>. That keeps
+   * the colours of a <code>ColorFunction</code> as bright under <code>"Neutral"</code> lights as the
+   * function gives them.
+   */
+  public static boolean isPlain(IExpr value) {
+    return value != null && value.isString()
+        && "Neutral".equalsIgnoreCase(GraphicsOptions3D.unquote(value.toString()));
+  }
+
+  /**
    * The lights a surface carries in its own style, <code>Directive[..., Lighting -> {...}]</code>.
    *
    * @return the lights, or <code>null</code> if they are not a list of ambient lights and of
@@ -254,9 +265,13 @@ public final class Lighting3D {
   public static List<Light> neutral() {
     List<Light> lights = new ArrayList<>();
     lights.add(new Light("AmbientLight", rgb(0.35, 0.35, 0.35)));
-    addCameraLight(lights, 0.37, 0.37, 0.37, new double[] {2, 0, 2});
-    addCameraLight(lights, 0.37, 0.37, 0.37, new double[] {2, 2, 2});
-    addCameraLight(lights, 0.37, 0.37, 0.37, new double[] {0, 2, 2});
+    for (double[] position : new double[][] {{2, 0, 2}, {2, 2, 2}, {0, 2, 2}}) {
+      // these positions are the directions themselves, as they are for the lights of a surface
+      Light light = new Light("DirectionalLight", rgb(0.37, 0.37, 0.37));
+      light.position = position;
+      light.fixedToCamera = true;
+      lights.add(light);
+    }
     return lights;
   }
 

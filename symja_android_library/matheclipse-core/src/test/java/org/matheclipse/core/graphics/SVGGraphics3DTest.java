@@ -3,6 +3,7 @@ package org.matheclipse.core.graphics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -396,5 +397,36 @@ public class SVGGraphics3DTest {
       assertTrue(count(svg, "polygon") > 0, tube + " draws the tube");
       assertEquals(0, count(svg, "polyline"), tube + " draws no outline");
     }
+  }
+
+  /**
+   * The colours of a {@code ColorFunction} are multiplied with the neutral lights as they are. The
+   * lights stand at {2,0,2}, {2,2,2} and {0,2,2} as seen from the camera.
+   */
+  @Test
+  public void coloursKeepTheirBrightnessUnderNeutralLights() {
+    Set<String> fills = fills(svg("Plot3D[0,{x,0,1},{y,0,1},Mesh->None,PlotPoints->4,"
+        + "ColorFunction->Function[{x,y,z},RGBColor[0.2,0.4,0.6]]]"));
+    assertEquals(1, fills.size(), fills.toString());
+    double back = 2.0 / Math.sqrt(1.3 * 1.3 + 2.4 * 2.4 + 2.0 * 2.0);
+    double up = Math.sqrt(1.0 - back * back);
+    double light = 0.35
+        + 0.37 * (back / Math.sqrt(2) + (up + back) / Math.sqrt(3) + (up + back) / Math.sqrt(2));
+    int fill = Integer.parseInt(fills.iterator().next().substring(1), 16);
+    assertEquals(0.2 * light * 255, fill >> 16 & 255, 2);
+    assertEquals(0.4 * light * 255, fill >> 8 & 255, 2);
+    assertEquals(0.6 * light * 255, fill & 255, 2);
+  }
+
+  /** The picture is fitted to the box, whether the box is drawn or not. */
+  @Test
+  public void anUndrawnBoxKeepsItsPlace() {
+    String plot = "SphericalPlot3D[1,{t,0,Pi},{p,0,2*Pi},PlotPoints->8,Mesh->None,Axes->False";
+    Pattern polygon = Pattern.compile("<polygon points=\"([^\"]*)\"");
+    List<String> boxed =
+        polygon.matcher(svg(plot + "]")).results().map(r -> r.group(1)).sorted().toList();
+    List<String> unboxed = polygon.matcher(svg(plot + ",Boxed->False]")).results()
+        .map(r -> r.group(1)).sorted().toList();
+    assertEquals(boxed, unboxed);
   }
 }

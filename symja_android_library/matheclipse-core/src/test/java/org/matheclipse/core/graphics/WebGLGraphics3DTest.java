@@ -855,6 +855,16 @@ public class WebGLGraphics3DTest {
     assertEquals(rgb(0.35, 0.35, 0.35), lights.get(0).get("color").asInt());
   }
 
+  /** Neutral light multiplies the colours as they are, the other lights don't. */
+  @Test
+  public void onlyNeutralLightIsPlain() {
+    assertTrue(scene("Plot3D[x*y,{x,0,1},{y,0,1},PlotPoints->5,ColorFunction->Hue]")
+        .get("plainLights").asBoolean());
+    assertTrue(scene("Graphics3D[Sphere[],Lighting->\"Neutral\"]").has("plainLights"));
+    assertEquals(false, scene("Graphics3D[Sphere[]]").has("plainLights"));
+    assertEquals(false, scene("Graphics3D[Sphere[],Lighting->\"Accent\"]").has("plainLights"));
+  }
+
   /** The lights in the style of a surface go with the surface. */
   @Test
   public void aSurfaceCarriesItsOwnLights() {

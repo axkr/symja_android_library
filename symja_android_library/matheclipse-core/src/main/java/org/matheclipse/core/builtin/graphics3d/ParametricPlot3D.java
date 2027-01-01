@@ -92,13 +92,14 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
         boolean shaded = MeshPatches.paints(options);
         GraphicsComplexBuilder builder =
             new GraphicsComplexBuilder(true, colorBuilder != null && !shaded);
-        Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(i, plotStyle, !shaded,
+        Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(i, plotStyle,
+            !shaded && !Plot3DTools.hasColorFunction(options),
             Plot3DTools.ownLights(options) && !each.hasStyle()), meshOption);
         if (each.hasStyle()) {
           builder.setStyle(each.style);
         }
         IExpr complex =
-            createSurfaceGeometry(each.datum, uRange, vRange, samples[0], samples[1], engine,
+            createSurfaceGeometry(each.datum, uRange, vRange, samples, engine,
                 builder, colorBuilder, region, options);
         if (complex.isPresent()) {
           graphicsList.append(each.wrapTooltip(complex));
@@ -256,8 +257,8 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
    * two parameters, drawn inside the surface's {@code GraphicsComplex}. {@code MeshShading} paints
    * the patches between the mesh lines, see {@link MeshPatches}.
    */
-  private @AllowNIL IExpr createSurfaceGeometry(IExpr func, IAST uRange, IAST vRange, int uCount,
-      int vCount, EvalEngine engine, GraphicsComplexBuilder builder,
+  private @AllowNIL IExpr createSurfaceGeometry(IExpr func, IAST uRange, IAST vRange,
+      int[] plotPoints, EvalEngine engine, GraphicsComplexBuilder builder,
       PlotColorFunction.Builder colorBuilder, RegionFunctionFilter region, IExpr[] options) {
     IExpr meshOption = options[Plot3DTools.X_MESH];
     IExpr meshStyle = options[Plot3DTools.X_MESH_STYLE];
@@ -271,6 +272,22 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
     if (uBounds == null || vBounds == null) {
       return F.NIL;
     }
+    Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
+      @Override
+      public double[] point(double u, double v) {
+        return evaluatePoint(func, engine,
+            F.List(F.Rule(uVar, F.num(u)), F.Rule(vVar, F.num(v))), F.NIL);
+      }
+
+      @Override
+      public boolean inside(double[] point, double u, double v) {
+        return region.accepts(point[0], point[1], point[2], u, v);
+      }
+    };
+    final int[] samples = Plot3DTools.refinedSamples(plotPoints, sampler, uBounds, vBounds,
+        options[Plot3DTools.X_MAX_RECURSION], engine);
+    final int uCount = samples[0];
+    final int vCount = samples[1];
     double uMin = uBounds[0];
     double uMax = uBounds[1];
     double vMin = vBounds[0];
@@ -305,18 +322,6 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
-      @Override
-      public double[] point(double u, double v) {
-        return evaluatePoint(func, engine,
-            F.List(F.Rule(uVar, F.num(u)), F.Rule(vVar, F.num(v))), F.NIL);
-      }
-
-      @Override
-      public boolean inside(double[] point, double u, double v) {
-        return region.accepts(point[0], point[1], point[2], u, v);
-      }
-    };
     SurfaceJumps jumps =
         Plot3DTools.jumps(grid, unmasked, sampler, uMin, uStep, vMin, vStep, options);
 

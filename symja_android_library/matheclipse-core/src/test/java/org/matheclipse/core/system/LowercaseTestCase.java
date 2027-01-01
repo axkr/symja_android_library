@@ -19796,7 +19796,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check(
         "q(x_) := Piecewise({{{x, 0}, x < 0.5}, {{1 - x, 1}, x >= 0.5}}); "
             + "Cases(ParametricPlot3D(With({s = q(u)}, Flatten@{s[[1]], s[[2]], v}), {u, 0, 1}, "
-            + "{v, 0, 1}, PlotPoints -> 2, Exclusions -> None), "
+            + "{v, 0, 1}, PlotPoints -> 2, MaxRecursion -> 0, Exclusions -> None), "
             + "GraphicsComplex(v_, ___) :> v, Infinity)", //
         "{{{0.0,0.0,0.0},{0.0,0.0,1.0},{0.0,1.0,0.0},{0.0,1.0,1.0}}}");
   }

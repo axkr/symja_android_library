@@ -759,14 +759,17 @@ public final class Plot3DTools {
   }
 
   /**
-   * Outline a surface over two parameters where its ranges end, unless it closes on itself there.
-   * The lips of the jumps don't belong to this outline.
+   * Outline a surface over two parameters where its ranges end. A surface which closes on itself in
+   * the second parameter is outlined by one line along the seam, and a side which shrinks to a point
+   * has no line. The lips of the jumps don't belong to this outline.
    *
    * @param jumps the jumps of the surface, {@code null} for none
    */
-  static void addOpenRim(GraphicsComplexBuilder builder, double[][][] grid, SurfaceJumps jumps) {
+  static void addRangeOutline(GraphicsComplexBuilder builder, double[][][] grid,
+      SurfaceJumps jumps) {
     final int rows = grid.length;
     final int cols = grid[0].length;
+    final boolean seam = closes(grid, false, false);
     final IASTAppendable ends = F.ListAlloc(2 * (rows + cols));
     for (int i = 0; i < rows; i += rows - 1) {
       for (int j = 0; j + 1 < cols; j++) {
@@ -776,20 +779,33 @@ public final class Plot3DTools {
         }
       }
     }
-    for (int j = 0; j < cols; j += cols - 1) {
-      for (int i = 0; i + 1 < rows; i++) {
-        if (grid[i][j] != null && grid[i + 1][j] != null) {
-          addGridLine(ends, builder, grid[i][j], grid[i + 1][j],
-              jumps == null ? null : jumps.alongU(i, j));
-        }
-      }
+    if (!seam) {
+      addColumn(ends, builder, grid, cols - 1, jumps);
+      addColumn(ends, builder, grid, 0, jumps);
     }
     final java.util.Set<IExpr> open = new java.util.HashSet<>();
     for (IExpr edge : builder.openEdges()) {
       open.add(edge);
       open.add(F.List(edge.second(), edge.first()));
     }
-    addLines(builder, ends.select(open::contains), boundaryDirective(S.Automatic));
+    final IASTAppendable outline = F.ListAlloc(ends.argSize() + rows);
+    outline.appendArgs(ends.select(open::contains));
+    if (seam) {
+      // both sides of the seam are the same line
+      addColumn(outline, builder, grid, 0, jumps);
+    }
+    addLines(builder, outline, F.GrayLevel(F.num(0.2)));
+  }
+
+  /** Append the grid line along the first parameter at column <code>j</code>. */
+  private static void addColumn(IASTAppendable segments, GraphicsComplexBuilder builder,
+      double[][][] grid, int j, SurfaceJumps jumps) {
+    for (int i = 0; i + 1 < grid.length; i++) {
+      if (grid[i][j] != null && grid[i + 1][j] != null) {
+        addGridLine(segments, builder, grid[i][j], grid[i + 1][j],
+            jumps == null ? null : jumps.alongU(i, j));
+      }
+    }
   }
 
   /**
@@ -1014,22 +1030,28 @@ public final class Plot3DTools {
    * <code>Lighting</code> nor a <code>ColorFunction</code>, whose colours such lights would tint.
    */
   static boolean ownLights(IExpr[] options) {
+    return options[X_LIGHTING].isAutomatic() && !hasColorFunction(options);
+  }
+
+  /** Whether the call gives a <code>ColorFunction</code>. */
+  static boolean hasColorFunction(IExpr[] options) {
     final IExpr colorFunction = options[X_COLOR_FUNCTION];
-    return options[X_LIGHTING].isAutomatic()
-        && (colorFunction.isAutomatic() || colorFunction.isNone());
+    return !colorFunction.isAutomatic() && !colorFunction.isNone();
   }
 
   /**
    * A builder for surface number {@code index} in the style which the options ask for.
    *
-   * @param vertexColors whether the vertices get colours
+   * @param vertexColors whether the vertices get colours, which take the place of the default colour
+   *        and its highlight
    * @param highlight whether the default colour gets its highlight and its lights
    */
   static GraphicsComplexBuilder surfaceBuilder(int index, boolean vertexColors, boolean highlight,
       IExpr[] options) {
     final GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, vertexColors);
     applyStyle(builder,
-        surfaceStyle(index, options[X_PLOT_STYLE], highlight, ownLights(options)),
+        surfaceStyle(index, options[X_PLOT_STYLE], highlight && !vertexColors,
+            ownLights(options)),
         options[X_MESH]);
     return builder;
   }
@@ -1625,6 +1647,100 @@ public final class Plot3DTools {
 
     /** Whether that point belongs to the region. */
     boolean inside(double[] point, double u, double v);
+  }
+
+  /** How often <code>MaxRecursion -> Automatic</code> doubles the samples of a direction. */
+  private static final int AUTOMATIC_RECURSION = 2;
+
+  /** The most samples per direction which <code>MaxRecursion -> Automatic</code> refines to. */
+  private static final int AUTOMATIC_GRID_POINTS = 101;
+
+  /** How far a surface may bulge out of its grid lines, as a share of its largest extent. */
+  private static final double GRID_TOLERANCE = 0.002;
+
+  /** About as many grid lines are examined per direction. */
+  private static final int EXAMINED_LINES = 10;
+
+  /**
+   * The number of samples per parameter which <code>MaxRecursion</code> refines
+   * <code>PlotPoints</code> to. The samples of a direction are doubled as long as the surface bulges
+   * visibly out of the straight lines between them.
+   *
+   * @param samples the <code>PlotPoints</code> per parameter
+   * @param u the start and the end of the first parameter
+   * @param v the start and the end of the second parameter
+   */
+  static int[] refinedSamples(int[] samples, SurfaceSampler sampler, double[] u, double[] v,
+      IExpr maxRecursion, EvalEngine engine) {
+    final boolean automatic = maxRecursion.isAutomatic();
+    final int levels = automatic ? AUTOMATIC_RECURSION : maxRecursion.toIntDefault(0);
+    final int limit = automatic ? AUTOMATIC_GRID_POINTS : MAX_GRID_POINTS;
+    int nu = samples[0];
+    int nv = samples[1];
+    for (int level = 0; level < levels; level++) {
+      final boolean refineU = 2 * nu - 1 <= limit && bulges(sampler, u, v, nu, nv, true, engine);
+      final boolean refineV = 2 * nv - 1 <= limit && bulges(sampler, u, v, nu, nv, false, engine);
+      if (!refineU && !refineV) {
+        break;
+      }
+      nu = refineU ? 2 * nu - 1 : nu;
+      nv = refineV ? 2 * nv - 1 : nv;
+    }
+    return new int[] {nu, nv};
+  }
+
+  /**
+   * Whether the surface lies away from a grid line halfway between two samples. Where it jumps, the
+   * point halfway is next to one of the samples; more samples don't help there.
+   */
+  private static boolean bulges(SurfaceSampler sampler, double[] u, double[] v, int nu, int nv,
+      boolean alongU, EvalEngine engine) {
+    final int lines = alongU ? nv : nu;
+    final int count = 2 * (alongU ? nu : nv) - 1;
+    final double[] low = {Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE};
+    final double[] high = {-Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE};
+    double bulge = 0.0;
+    for (int line = 0; line < lines; line += Math.max(1, lines / EXAMINED_LINES)) {
+      engine.checkTimeLimit();
+      final double across = line / (lines - 1.0);
+      double[] before = null;
+      double[] halfway = null;
+      for (int k = 0; k < count; k++) {
+        final double along = k / (count - 1.0);
+        final double[] point = sampler.point(u[0] + (alongU ? along : across) * (u[1] - u[0]),
+            v[0] + (alongU ? across : along) * (v[1] - v[0]));
+        if (point != null) {
+          for (int c = 0; c < 3; c++) {
+            low[c] = Math.min(low[c], point[c]);
+            high[c] = Math.max(high[c], point[c]);
+          }
+        }
+        if ((k & 1) == 1) {
+          halfway = point;
+          continue;
+        }
+        if (before != null && halfway != null && point != null) {
+          bulge = Math.max(bulge, bulge(before, halfway, point));
+        }
+        before = point;
+      }
+    }
+    final double extent =
+        Math.max(high[0] - low[0], Math.max(high[1] - low[1], high[2] - low[2]));
+    return bulge > GRID_TOLERANCE * extent;
+  }
+
+  /** The distance of <code>m</code> from the line through <code>a</code> and <code>b</code>. */
+  private static double bulge(double[] a, double[] m, double[] b) {
+    final double[] toMiddle = Vec3.subtract(m, a);
+    final double[] chord = Vec3.subtract(b, a);
+    final double before = Vec3.length(toMiddle);
+    final double after = Vec3.length(Vec3.subtract(b, m));
+    if (Math.min(before, after) < 0.1 * Math.max(before, after)) {
+      return 0.0;
+    }
+    final double length = Vec3.length(chord);
+    return length == 0.0 ? before : Vec3.length(Vec3.cross(toMiddle, chord)) / length;
   }
 
   /**

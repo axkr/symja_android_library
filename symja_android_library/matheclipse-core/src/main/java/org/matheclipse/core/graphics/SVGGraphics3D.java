@@ -421,6 +421,9 @@ public class SVGGraphics3D {
     // the outline around a face is taken
     RenderList collected = new RenderList();
     if (scene.has("elements")) {
+      if (scene.has("plainLights")) {
+        lightPlainly(scene);
+      }
       for (JsonNode element : scene.get("elements")) {
         collect(element, dataScale, view, lights, diagonal, collected);
       }
@@ -445,7 +448,19 @@ public class SVGGraphics3D {
     addBox(scene, min, max, view, renderables);
     addAxes(scene, ranges, min, max, dataScale, view, maxDim, renderables);
 
-    return write(scene, renderables, width, height, view);
+    return write(scene, renderables, corners(min, max), width, height, view);
+  }
+
+  /**
+   * Give the lights of the scene to the surfaces which have neither lights nor a
+   * <code>Specularity</code> of their own, see {@link #shadeByOwnLights}. They show no highlight.
+   */
+  private static void lightPlainly(ObjectNode scene) {
+    for (JsonNode node : scene.get("elements")) {
+      if (!node.has("lights") && !node.has("specularity")) {
+        ((ObjectNode) node).put("specularity", 0.0).set("lights", scene.get("lights"));
+      }
+    }
   }
 
   /** The visible range per axis, as the converter resolved it. */
@@ -1107,8 +1122,8 @@ public class SVGGraphics3D {
     }
     Vector3 base = tip.sub(direction.normalize().scale(size));
     // an arrowhead is a solid cone, drawn in the line's own colour
-    barrel(base, tip, size * 0.35, true, false, new Surface(color), opacity, matrix, dataScale,
-        view, lights, out);
+    barrel(base, tip, size * 0.35, true, false, surfaceOf(element, view), opacity, matrix,
+        dataScale, view, lights, out);
   }
 
   /** The diameter of a point without a PointSize, as a fraction of the picture width. */
@@ -1142,6 +1157,16 @@ public class SVGGraphics3D {
 
   // ------------------------------------------------------------- box and axes
 
+  /** The corners of the box; bit <code>k</code> of an index chooses the end on axis k. */
+  private static Vector3[] corners(Vector3 min, Vector3 max) {
+    Vector3[] corner = new Vector3[8];
+    for (int i = 0; i < 8; i++) {
+      corner[i] = new Vector3((i & 1) == 0 ? min.x : max.x, (i & 2) == 0 ? min.y : max.y,
+          (i & 4) == 0 ? min.z : max.z);
+    }
+    return corner;
+  }
+
   private static void addBox(ObjectNode scene, Vector3 min, Vector3 max, View view,
       List<Renderable> out) {
     if (scene.has("boxed") && !scene.get("boxed").asBoolean()) {
@@ -1149,11 +1174,7 @@ public class SVGGraphics3D {
     }
     Color color =
         scene.has("boxColor") ? new Color(scene.get("boxColor").asInt()) : new Color(0xA0A0A0);
-    Vector3[] corner = new Vector3[8];
-    for (int i = 0; i < 8; i++) {
-      corner[i] = new Vector3((i & 1) == 0 ? min.x : max.x, (i & 2) == 0 ? min.y : max.y,
-          (i & 4) == 0 ? min.z : max.z);
-    }
+    Vector3[] corner = corners(min, max);
     int[][] edges = {{0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7}, {7, 6}, {6, 4}, {0, 4}, {1, 5},
         {2, 6}, {3, 7}};
     for (int[] edge : edges) {
@@ -1804,13 +1825,23 @@ public class SVGGraphics3D {
     }
   }
 
-  private static String write(ObjectNode scene, List<Renderable> renderables, double width,
-      double height, View view) {
+  /**
+   * @param corners the corners of the box, which the picture is fitted to whether the box is drawn
+   *        or not
+   */
+  private static String write(ObjectNode scene, List<Renderable> renderables, Vector3[] corners,
+      double width, double height, View view) {
     nudgeSurfaceLines(renderables);
     Collections.sort(renderables);
     repairOrder(renderables);
 
     List<Vector3> all = new ArrayList<>();
+    for (Vector3 corner : corners) {
+      Vector3 projected = view.project(corner);
+      if (projected.z > view.near) {
+        all.add(projected);
+      }
+    }
     for (Renderable r : renderables) {
       if (r instanceof Face) {
         all.addAll(((Face) r).points);

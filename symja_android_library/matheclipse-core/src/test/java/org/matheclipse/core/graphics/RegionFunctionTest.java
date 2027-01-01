@@ -288,7 +288,7 @@ public class RegionFunctionTest {
    * <p>
    * {@code Plot3D} and {@code ListPlot3D} outline their surface by default, as Mathematica does:
    * its output carries {@code {GrayLevel[0], Line[...]}} even with {@code Mesh -> None}. For them
-   * {@code None} takes the outline away. {@code SphericalPlot3D} outlines a surface which is open
+   * {@code None} takes the outline away. {@code SphericalPlot3D} outlines a surface in a dark grey
    * at the ends of its ranges. The other surfaces draw none until asked, so for them
    * {@code Automatic} and {@code None} leave the graphic byte for byte the same as no option at
    * all.
@@ -304,8 +304,9 @@ public class RegionFunctionTest {
       assertTrue(
           evaluator.eval("SameQ(" + base + ")," + base + ",BoundaryStyle->Automatic))").isTrue(),
           base + " is not outlined the way Automatic outlines it");
-      assertTrue(evaluator.eval("MemberQ(" + base + "),{GrayLevel(0),_Line},Infinity)").isTrue(),
-          base + " did not draw the default rim black");
+      String rim = base.startsWith("Spherical") ? "GrayLevel(0.2)" : "GrayLevel(0)";
+      assertTrue(evaluator.eval("MemberQ(" + base + "),{" + rim + ",_Line},Infinity)").isTrue(),
+          base + " did not draw the default rim in " + rim);
       assertTrue(evaluator.eval("MemberQ(" + base + ",BoundaryStyle->Red),Red,Infinity)").isTrue(),
           base + " did not draw the rim in the style it was given");
     }
@@ -326,11 +327,19 @@ public class RegionFunctionTest {
     }
   }
 
-  /** A sphere closes on itself at the seam and at both poles, so there is nothing to outline. */
+  /** The ranges of a closed sphere end in the seam from pole to pole, which is drawn once. */
   @Test
-  public void aClosedSphereHasNoOutline() {
-    String sphere = "SphericalPlot3D(1,{t,0,Pi},{p,0,2*Pi},PlotPoints->12,Mesh->None";
-    assertEquals(0, lines(sphere + ")"));
+  public void aClosedSphereIsOutlinedByItsSeam() {
+    String sphere =
+        "SphericalPlot3D(1,{t,0,Pi},{p,0,2*Pi},PlotPoints->12,MaxRecursion->0,Mesh->None";
+    assertEquals(1, lines(sphere + ")"));
+    assertEquals(0, lines(sphere + ",BoundaryStyle->None)"));
+    evaluator.eval("seam=Module({g=First(Cases(" + sphere + "),_GraphicsComplex,Infinity))},"
+        + "Map(g[[1]][[#]]&,First(Cases(g,Line(l_,___):>l,Infinity))))");
+    assertEquals("11", evaluator.eval("Length(seam)").toString());
+    assertTrue(evaluator
+        .eval("AllTrue(Flatten(seam,1),#[[1]]>-10^-9&&Abs(#[[2]])<10^-9&)").isTrue(),
+        "the seam lies at the start of the second range");
     assertEquals(1, lines(sphere.replace("2*Pi", "3") + ")"));
   }
 

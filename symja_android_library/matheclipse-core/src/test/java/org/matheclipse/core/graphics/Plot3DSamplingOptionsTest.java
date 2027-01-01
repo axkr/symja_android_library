@@ -186,7 +186,8 @@ public class Plot3DSamplingOptionsTest {
   /** A surface which jumps at the very end of a range ends with the value it tends to. */
   @Test
   public void aJumpAtTheEndOfTheRangeIsNotPartOfTheSurface() {
-    String plot = "SphericalPlot3D(1+FractionalPart(p),{t,1,2},{p,0,1},PlotPoints->11,Mesh->None";
+    String plot = "SphericalPlot3D(1+FractionalPart(p),{t,1,2},{p,0,1},PlotPoints->11,"
+        + "MaxRecursion->0,Mesh->None";
     String largest = ",_GraphicsComplex,Infinity)[[1,1]]))";
     assertEquals(2.0, evaluator.eval("Max(Map(Norm,Cases(" + plot + ")" + largest).evalf(), 1e-3);
     assertEquals(1.9, evaluator.eval("Max(Map(Norm,Cases(" + plot + ",Exclusions->None)" + largest)
@@ -323,5 +324,49 @@ public class Plot3DSamplingOptionsTest {
   public void anOrdinaryDelayedRuleIsNotReadAsAnOption() {
     assertEquals(F.C2, evaluator.eval("Replace(f(1),f(x_):>x+1)"));
     assertEquals(F.ZZ(100), evaluator.eval("f(1)/.f(x_):>x+99"));
+  }
+
+  /**
+   * The parametric surfaces double their samples while the surface bulges out of the straight lines
+   * between them: twice at most, unless {@code MaxRecursion} gives a number.
+   */
+  @Test
+  public void aCoarseParametricSurfaceIsRefined() {
+    String wavy = "SphericalPlot3D[2+Sin[3*p]*Sin[4*t]/5,{t,0.5,2.5},{p,0,3},Mesh->None,"
+        + "PlotPoints->10";
+    assertEquals(37 * 37, vertices(wavy + "]"));
+    assertEquals(37 * 37, vertices(wavy + ",MaxRecursion->Automatic]"));
+    assertEquals(19 * 19, vertices(wavy + ",MaxRecursion->1]"));
+    assertEquals(100, vertices(wavy + ",MaxRecursion->0]"));
+    // only the direction which bends
+    assertEquals(37 * 10,
+        vertices("ParametricPlot3D[{u,v,Sin[5*u]},{u,0,2},{v,0,1},Mesh->None,PlotPoints->10]"));
+    // a circle needs one doubling only
+    assertEquals(10 * 19,
+        vertices("RevolutionPlot3D[{1+t,t},{t,0,1},{a,0,3},Mesh->None,PlotPoints->10]"));
+  }
+
+  /** More samples change nothing about a flat surface, a jump or the default grid of a sphere. */
+  @Test
+  public void aResolvedParametricSurfaceKeepsItsSamples() {
+    assertEquals(100,
+        vertices("ParametricPlot3D[{u,v,u+2*v},{u,0,2},{v,0,1},Mesh->None,PlotPoints->10]"));
+    assertEquals(144, vertices("ParametricPlot3D[{u,v,Floor[u]},{u,0,2.1},{v,0,1},Mesh->None,"
+        + "PlotPoints->12,Exclusions->None]"));
+    assertEquals(1600, vertices("SphericalPlot3D[1,{t,0.5,2.5},{p,0,5},Mesh->None]"));
+  }
+
+  /** The highlight belongs to the default colour, which a ColorFunction replaces. */
+  @Test
+  public void aColorFunctionTakesTheHighlightAway() {
+    for (String plot : new String[] {"Plot3D(x*y,{x,0,1},{y,0,1},PlotPoints->5",
+        "ListPlot3D({{1,2,3},{2,3,1},{1,1,2}}",
+        "ParametricPlot3D({u,v,u*v},{u,0,1},{v,0,1},PlotPoints->5",
+        "RevolutionPlot3D(t^2,{t,0,1},PlotPoints->5",
+        "SphericalPlot3D(1,{t,0,2},{p,0,2},PlotPoints->5"}) {
+      assertTrue(evaluator.eval("FreeQ(" + plot + "),Specularity)").isFalse(), plot);
+      assertTrue(evaluator.eval("FreeQ(" + plot + ",ColorFunction->Hue),Specularity)").isTrue(),
+          plot);
+    }
   }
 }

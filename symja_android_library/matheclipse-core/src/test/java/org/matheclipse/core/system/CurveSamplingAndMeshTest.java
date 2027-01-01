@@ -230,9 +230,10 @@ public class CurveSamplingAndMeshTest extends ExprEvaluatorTestCase {
   public void testMeshShadingOfTheDefaultMesh() {
     // two lines on samples in each direction: 3 x 3 patches of 2 x 2 cells, the shades of the first
     // parameter in the rows of the matrix
-    String shading = "PlotPoints -> 7, Mesh -> 2, MeshShading -> {{Red, Green}, {Blue, Cyan}})";
+    String shading = "MaxRecursion -> 0, PlotPoints -> 7, Mesh -> 2, "
+        + "MeshShading -> {{Red, Green}, {Blue, Cyan}})";
     String faces = "{{{0,0,1},8},{{0,1,0},8},{{0,1,1},4},{{1,0,0},16}}";
-    check(faceColors("Plot3D(x - y, {x, 0, 6}, {y, 0, 6}, MaxRecursion -> 0, " + shading), //
+    check(faceColors("Plot3D(x - y, {x, 0, 6}, {y, 0, 6}, " + shading), //
         faces);
     check(faceColors("ParametricPlot3D({a, b, a + b}, {a, 0, 6}, {b, 0, 6}, " + shading), //
         faces);
@@ -260,8 +261,8 @@ public class CurveSamplingAndMeshTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testMeshShadingWithNoneAndAutomatic() {
-    String plot = "RevolutionPlot3D({3 + s, s}, {s, 0, 6}, {a, 0, 3}, PlotPoints -> 7, Mesh -> 2, "
-        + "MeshShading -> {{None, Automatic}, {Opacity(0.5), Red}})";
+    String plot = "RevolutionPlot3D({3 + s, s}, {s, 0, 6}, {a, 0, 3}, PlotPoints -> 7, "
+        + "MaxRecursion -> 0, Mesh -> 2, MeshShading -> {{None, Automatic}, {Opacity(0.5), Red}})";
     // None leaves the patch open, Automatic keeps the style of the surface
     check("Cases(" + plot + ", {s___, Polygon(p_)} :> {{s}, Length(p)}, Infinity)", //
         "{{{},8},{{Opacity(0.5)},8},{{RGBColor(1,0,0)},4}}");

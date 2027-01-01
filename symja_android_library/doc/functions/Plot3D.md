@@ -37,6 +37,12 @@ The surface is left open where the function jumps. `ExclusionsStyle->{None, styl
 
 The same options work in `SphericalPlot3D`, `RevolutionPlot3D` and `ParametricPlot3D`.
 
+These three functions double the samples in each direction up to two times while the surface is visibly curved between them. `MaxRecursion->n` sets the number of doublings, and with `MaxRecursion->0` the surface is drawn with the `PlotPoints` as given:
+
+```
+>> SphericalPlot3D(1+Sin(4*p)*Sin(6*t)/8, {t, 0, Pi}, {p, 0, 2*Pi}, PlotPoints->20, Mesh->None, ColorFunction->Function({x,y,z,t,p,r}, Hue(r))) 
+```
+
 ### Related terms 
 [JSForm](JSForm.md) [Manipulate](Manipulate.md) [ParametricPlot](ParametricPlot.md) [Plot](Plot.md)
 

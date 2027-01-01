@@ -477,6 +477,9 @@ public class WebGLGraphics3D {
 
     List<Lighting3D.Light> lights = Lighting3D.parse(options.lighting);
     Lighting3D.write(root.putArray("lights"), lights);
+    if (Lighting3D.isPlain(options.lighting)) {
+      root.put("plainLights", true);
+    }
   }
 
   /**

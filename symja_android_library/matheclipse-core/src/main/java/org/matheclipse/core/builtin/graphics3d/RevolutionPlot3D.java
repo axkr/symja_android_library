@@ -141,8 +141,26 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   private static IExpr buildSurface(IExpr func, int index, IExpr tVar, double[] t,
-      IExpr thetaVar, double[] theta, double[] axis, int[] samples, IExpr[] options,
+      IExpr thetaVar, double[] theta, double[] axis, int[] plotPoints, IExpr[] options,
       PlotColorFunction.Builder colorBuilder, EvalEngine engine) {
+    RegionFunctionFilter region =
+        RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
+    Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
+      @Override
+      public double[] point(double tValue, double angle) {
+        double[] curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine, F.NIL);
+        return curve == null ? null : revolve(curve, axis, angle);
+      }
+
+      @Override
+      public boolean inside(double[] at, double tValue, double angle) {
+        double[] curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine, F.NIL);
+        return curve != null
+            && region.accepts(at[0], at[1], at[2], tValue, angle, radiusOf(curve, axis));
+      }
+    };
+    final int[] samples = Plot3DTools.refinedSamples(plotPoints, sampler, t, theta,
+        options[Plot3DTools.X_MAX_RECURSION], engine);
     int nT = samples[0];
     int nTheta = samples[1];
     double tStep = (t[1] - t[0]) / (nT - 1);
@@ -151,8 +169,6 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     // the profile may change with the angle it is turned by
     final boolean turning = thetaVar.isPresent() && !func.isFree(thetaVar, true);
 
-    RegionFunctionFilter region =
-        RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
     // the same points, region or no region, so that a cell the boundary crosses is still a cell
     double[][][] unmasked = region == null ? null : new double[nT][nTheta][];
     boolean[][] insideGrid = region == null ? null : new boolean[nT][nTheta];
@@ -200,20 +216,6 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
-      @Override
-      public double[] point(double tValue, double angle) {
-        double[] curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine, F.NIL);
-        return curve == null ? null : revolve(curve, axis, angle);
-      }
-
-      @Override
-      public boolean inside(double[] at, double tValue, double angle) {
-        double[] curve = evaluateCurve(func, tVar, tValue, thetaVar, angle, engine, F.NIL);
-        return curve != null
-            && region.accepts(at[0], at[1], at[2], tValue, angle, radiusOf(curve, axis));
-      }
-    };
     SurfaceJumps jumps =
         Plot3DTools.jumps(grid, unmasked, sampler, t[0], tStep, theta[0], thetaStep, options);
 

@@ -184,8 +184,8 @@ public class ComplexPlot3D extends AbstractFunctionOptionEvaluator {
     final double capped = maxHeight;
 
     GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, true);
-    Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(0, options[Plot3DTools.X_PLOT_STYLE]),
-        options[Plot3DTools.X_MESH]);
+    Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(0, options[Plot3DTools.X_PLOT_STYLE],
+        false, false), options[Plot3DTools.X_MESH]);
     // the boundary is placed by halving the sample point rather than the drawn coordinates, so
     // that the height at the crossing is the one the function really takes there
     Plot3DTools.RegionEdge edge = region == null ? null

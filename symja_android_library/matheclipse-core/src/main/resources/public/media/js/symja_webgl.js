@@ -276,7 +276,9 @@
         var geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(el.points, 3));
         if (el.vertexColors && el.vertexColors.length > 0) {
-            geometry.setAttribute('color', new THREE.Float32BufferAttribute(el.vertexColors, 3));
+            // an attribute is read as linear light, the scene writes sRGB numbers
+            geometry.setAttribute('color',
+                new THREE.Float32BufferAttribute(el.vertexColors.map(decodeSRGB), 3));
         }
         if (el.indices) {
             geometry.setIndex(el.indices);
@@ -378,7 +380,7 @@
             mesh.setMatrixAt(i, matrix);
             if (el.vertexColors && el.vertexColors.length >= (i + 1) * 3) {
                 color.setRGB(el.vertexColors[i * 3], el.vertexColors[i * 3 + 1],
-                    el.vertexColors[i * 3 + 2]);
+                    el.vertexColors[i * 3 + 2], THREE.SRGBColorSpace);
                 mesh.setColorAt(i, color);
             }
         }
@@ -1680,6 +1682,12 @@
         if (data.elements) {
             for (var i = 0; i < data.elements.length; i++) {
                 var el = data.elements[i];
+                if (data.plainLights && !el.lights && typeof el.specularity !== 'number') {
+                    // the surface is lit by the lights of the scene as by lights of its own,
+                    // `SVGGraphics3D.lightPlainly` does the same
+                    el.lights = data.lights;
+                    el.specularity = 0;
+                }
                 var built = null;
                 var group = new THREE.Group();
                 switch (el.type) {
