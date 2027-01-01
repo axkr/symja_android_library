@@ -149,16 +149,16 @@ Models of Symja, and `.mo` files which are read completely. The components are l
 
 They have no heat ports, supports and kinds of initialization (`initType`); the ones of the imported library do.
 
-413 of the 489 examples of the version 4.2 in `Blocks`, `Clocked`, `ComplexBlocks`, `Electrical`, `Magnetic`, `Math`,
+422 of the 489 examples of the version 4.2 in `Blocks`, `Clocked`, `ComplexBlocks`, `Electrical`, `Magnetic`, `Math`,
 `Mechanics`, `StateGraph`, `Thermal` and `Utilities` can be simulated within 45 seconds each, among them all of
 `Mechanics.MultiBody`, with ideal diodes and thyristors, friction which sticks, `delay`, clocks and expandable
-connectors. Of 306 which were compared with OpenModelica 258 have the same results. Most of the 76 examples which
-don't finish need more time, such as machines at an inverter.
+connectors. 16 of the 422 stop before the end, such as rectifiers with a drive. Of 306 which were compared with
+OpenModelica 258 have the same results. Most of the other examples need more time or find no values for the start, such
+as machines at an inverter.
 
-24 of the 44 examples in `Fluid` and `Media` can be simulated within 35 seconds, such as tanks, valves, a heating
-system and mixtures of gases. The other ones mostly need more time, such as pipes which are divided into many
-segments, refrigerants and moist air. `DrumBoiler` and `PumpingSystem` find no values for the start, and
-`ControlledTanks` stops when the second tank runs empty for the last time.
+38 of the 44 examples in `Fluid` and `Media` can be simulated within 60 seconds, such as tanks, valves, pumps, a drum
+boiler, a heating system, refrigerants and moist air. Longer take pipes which are divided into many segments, such as
+`HeatExchangerSimulation` and `BranchingDynamicPipes`, and the batch plant with water of two phases.
 
 Not possible are:
 
@@ -191,9 +191,12 @@ Things to know:
   may not depend on variables. The depth of a recursion may not depend on variables. An argument may be a function,
   also with some of its own arguments, `area(function parabola(a = 3), 2)`.
 - `inStream` and `actualStream` of a connector with several connections is the mixture of what flows into it.
-  While nothing flows it is the mean value of the others. A connector with `stream` variables needs a `flow` variable.
+  While nothing flows it is the mean value of the others. A connector whose flow never comes from it,
+  such as the one of a sensor with `m_flow(min = 0)`, is left out. A connector with `stream` variables needs a `flow` variable.
 - The properties of real media are calculated by long functions, so models with water or refrigerants take
   much more time than the ones with a liquid of constant density.
+- The results which belong to equations without a closed form are solved again for each time that is asked for,
+  near a point of the simulation. Between the steps they are as exact as the states are there.
 - `assert` is checked if its condition is known before the simulation. Otherwise, and in a branch whose own
   condition isn't known, it is ignored. One in a function which is computed for numbers is checked at each time.
 - An Integer or Boolean variable which an algorithm sets only under a condition keeps its last value. The values
@@ -207,7 +210,8 @@ Things to know:
   gives another one. Such a variable is checked just behind the other events at the same time.
 - A subscript which changes during the simulation, `v[i]`, is a `Piecewise` expression with a branch for each element.
 - Values at the start which `initial equation` or `fixed = false` parameters need are searched near the start
-  values. If the equations have several solutions, this may be another one than in other tools.
+  values. If the equations have several solutions, this may be another one than in other tools. If there is
+  no solution near them, the search is repeated from other values, such as 1, -1 and 0.
   A state without a start value gets the one which gives a variable with
   `stateSelect = StateSelect.prefer` its start value.
   The values of a parameter with `fixed = false` for which there is an initial equation `p = ...` with other
