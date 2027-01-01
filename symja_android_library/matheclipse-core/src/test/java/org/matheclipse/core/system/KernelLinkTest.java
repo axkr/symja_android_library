@@ -3,8 +3,13 @@ package org.matheclipse.core.system;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
@@ -270,5 +275,88 @@ public class KernelLinkTest {
     }
     thread.join(5_000);
     assertEquals(false, thread.isAlive());
+  }
+
+  /**
+   * A process which writes nothing and doesn't end by itself. As for a pipe on Windows, closing its
+   * output waits until a read of it has ended.
+   */
+  private static final class SilentProcess extends Process {
+    final CountDownLatch reading = new CountDownLatch(1);
+    final CountDownLatch ended = new CountDownLatch(1);
+    final CountDownLatch inputClosed = new CountDownLatch(1);
+
+    private final InputStream output = new InputStream() {
+      @Override
+      public synchronized int read() {
+        reading.countDown();
+        while (true) {
+          try {
+            ended.await();
+            return -1;
+          } catch (InterruptedException ie) {
+            // an interrupt doesn't end the read of a pipe
+          }
+        }
+      }
+
+      @Override
+      public synchronized void close() {
+        inputClosed.countDown();
+      }
+    };
+
+    @Override
+    public OutputStream getOutputStream() {
+      return new ByteArrayOutputStream();
+    }
+
+    @Override
+    public InputStream getInputStream() {
+      return output;
+    }
+
+    @Override
+    public InputStream getErrorStream() {
+      return InputStream.nullInputStream();
+    }
+
+    @Override
+    public int waitFor() throws InterruptedException {
+      ended.await();
+      return 0;
+    }
+
+    @Override
+    public int exitValue() {
+      if (ended.getCount() > 0) {
+        throw new IllegalThreadStateException();
+      }
+      return 0;
+    }
+
+    @Override
+    public void destroy() {
+      ended.countDown();
+    }
+  }
+
+  @Test
+  public void testCloseDoesNotWaitForRead() throws Exception {
+    final SilentProcess process = new SilentProcess();
+    final LinkEntry link = LinkRegistry.register("silent", process.getInputStream(),
+        process.getOutputStream(), process);
+    assertTrue(process.reading.await(10, TimeUnit.SECONDS));
+    final Thread closing = new Thread(() -> LinkRegistry.close(link.uuid()), "test-close");
+    closing.setDaemon(true);
+    closing.start();
+    closing.join(10_000);
+    try {
+      assertEquals(false, closing.isAlive());
+      assertEquals(0L, process.ended.getCount());
+      assertTrue(process.inputClosed.await(10, TimeUnit.SECONDS));
+    } finally {
+      process.destroy();
+    }
   }
 }

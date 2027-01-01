@@ -163,6 +163,22 @@ public final class LinkEntry {
   }
 
   private void read() {
+    try {
+      readFrames();
+    } finally {
+      closeInput();
+    }
+  }
+
+  private void closeInput() {
+    try {
+      in.close();
+    } catch (IOException ioe) {
+      //
+    }
+  }
+
+  private void readFrames() {
     while (!closed.get()) {
       LinkCodec.Frame frame;
       try {
@@ -244,7 +260,14 @@ public final class LinkEntry {
     LinkCodec.writeInterrupt(out, number);
   }
 
-  /** Say goodbye, stop reading, and let the process on the other end go. */
+  /**
+   * Say goodbye, stop reading, and let the process on the other end go.
+   *
+   * <p>
+   * The input is closed by the thread which reads it. On Windows closing a pipe waits for a read of
+   * it which has begun, and this read may end only with the process on the other end, which
+   * {@link LinkRegistry#close} ends after this method.
+   */
   public void close() {
     if (!closed.compareAndSet(false, true)) {
       return;
@@ -259,14 +282,11 @@ public final class LinkEntry {
     } catch (IOException ioe) {
       //
     }
-    try {
-      in.close();
-    } catch (IOException ioe) {
-      //
-    }
     Thread thread = reader;
     if (thread != null) {
       thread.interrupt();
+    } else {
+      closeInput();
     }
   }
 }
