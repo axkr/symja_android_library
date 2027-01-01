@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin.graphics3d;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -67,13 +68,13 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
     IASTAppendable graphicsList = F.ListAlloc(functions.argSize());
     final VisibleRange visible = new VisibleRange(options);
     options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.argSize());
+    List<Supplier<IExpr>> surfaces = new ArrayList<>();
     for (int k = 1; k <= functions.argSize(); k++) {
-      IExpr surface = buildSurface(functions.get(k), k - 1, thetaVar, theta, phiVar, phi, samples,
-          options, colorBuilder, engine, visible);
-      if (surface.isPresent()) {
-        graphicsList.append(surface);
-      }
+      surfaces.add(buildSurface(functions.get(k), k - 1, thetaVar, theta, phiVar, phi, samples,
+          options, colorBuilder, engine, visible));
     }
+    // each surface is cut at the range of all of them
+    surfaces.forEach(surface -> graphicsList.appendIfPresent(surface.get()));
     if (graphicsList.argSize() == 0) {
       return F.NIL;
     }
@@ -111,8 +112,14 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
     return new double[] {min, max};
   }
 
-  private static IExpr buildSurface(IExpr radius, int index, ISymbol thetaVar, double[] theta,
-      ISymbol phiVar, double[] phi, int[] plotPoints, IExpr[] options,
+  /**
+   * Sample a surface.
+   *
+   * @return draws the surface, once all surfaces are sampled; it gives {@code F.NIL} if there is
+   *         nothing to draw
+   */
+  private static Supplier<IExpr> buildSurface(IExpr radius, int index, ISymbol thetaVar,
+      double[] theta, ISymbol phiVar, double[] phi, int[] plotPoints, IExpr[] options,
       PlotColorFunction.Builder colorBuilder, EvalEngine engine, VisibleRange visible) {
     RegionFunctionFilter region =
         RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
@@ -144,8 +151,6 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
     boolean[][] insideGrid = region == null ? null : new boolean[nTheta][nPhi];
     double[][][] grid = new double[nTheta][nPhi][];
     double[][] radii = new double[nTheta][nPhi];
-    double rMin = Double.MAX_VALUE;
-    double rMax = -Double.MAX_VALUE;
     boolean any = false;
 
     for (int i = 0; i < nTheta; i++) {
@@ -177,32 +182,44 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
           }
         }
         radii[i][j] = r;
-        rMin = Math.min(rMin, r);
-        rMax = Math.max(rMax, r);
         grid[i][j] = new double[] {px, py, pz};
         any = true;
       }
     }
     if (!any) {
-      return F.NIL;
+      return () -> F.NIL;
     }
 
-    final VisibleRange.Samples part = visible.cut(grid, unmasked, insideGrid, sampler,
-        theta[0], thetaStep, phi[0], phiStep);
-    if (part.isMasked()) {
-      rMin = Double.MAX_VALUE;
-      rMax = -Double.MAX_VALUE;
-      for (int i = 0; i < nTheta; i++) {
-        for (int j = 0; j < nPhi; j++) {
-          if (grid[i][j] != null) {
-            rMin = Math.min(rMin, radii[i][j]);
-            rMax = Math.max(rMax, radii[i][j]);
-          }
+    final Supplier<VisibleRange.Samples> taken =
+        visible.take(grid, unmasked, insideGrid, sampler, theta[0], thetaStep, phi[0], phiStep);
+    return () -> drawSurface(taken.get(), radii, index, theta, phi, options, colorBuilder, engine);
+  }
+
+  /**
+   * Draw the part of a surface which is in the visible range.
+   *
+   * @param radii the radius of each sample
+   */
+  private static IExpr drawSurface(VisibleRange.Samples part, double[][] radii, int index,
+      double[] theta, double[] phi, IExpr[] options, PlotColorFunction.Builder colorBuilder,
+      EvalEngine engine) {
+    final double[][][] grid = part.grid();
+    final int nTheta = grid.length;
+    final int nPhi = grid[0].length;
+    final double thetaStep = (theta[1] - theta[0]) / (nTheta - 1);
+    final double phiStep = (phi[1] - phi[0]) / (nPhi - 1);
+    double rMin = Double.MAX_VALUE;
+    double rMax = -Double.MAX_VALUE;
+    for (int i = 0; i < nTheta; i++) {
+      for (int j = 0; j < nPhi; j++) {
+        if (grid[i][j] != null) {
+          rMin = Math.min(rMin, radii[i][j]);
+          rMax = Math.max(rMax, radii[i][j]);
         }
       }
     }
-    SurfaceJumps jumps = Plot3DTools.jumps(grid, part.unmasked(), part.sampler(), theta[0], thetaStep, phi[0],
-        phiStep, options);
+    SurfaceJumps jumps =
+        Plot3DTools.jumps(part, theta[0], thetaStep, phi[0], phiStep, options);
 
     final double[] box = part.box();
     PlotColorFunction colorMap = colorBuilder
@@ -230,6 +247,14 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
       // the shades take the place of the colour function
       colors = null;
     }
+    final Plot3DTools.SurfaceColors coloring = colors == null ? null : (point, i, j) -> {
+      final double t = theta[0] + i * thetaStep;
+      final double p = phi[0] + j * phiStep;
+      // the radius with its sign
+      final double r = Math.sin(t) * (point[0] * Math.cos(p) + point[1] * Math.sin(p))
+          + point[2] * Math.cos(t);
+      return colorMap.color(point[0], point[1], point[2], t, p, r);
+    };
     GraphicsComplexBuilder builder =
         Plot3DTools.surfaceBuilder(index, colors != null, !shaded, options);
     // a full azimuth closes the surface, so the seam at phi = 2 Pi is welded to the one at 0,
@@ -246,8 +271,8 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
             SphericalPlot3D::distanceFromOrigin, options, engine)
         : null;
     final Plot3DTools.CutCells cutCells = Plot3DTools.addParameterSurface(builder, grid, false,
-        wrapPhi, colors, part.unmasked(), part.inside(), edge, jumps, patches, options[Plot3DTools.X_MESH],
-        options);
+        wrapPhi, colors, coloring, part.unmasked(), part.inside(), edge, jumps, patches,
+        options[Plot3DTools.X_MESH], options);
     if (options[Plot3DTools.X_BOUNDARY_STYLE].isAutomatic()) {
       Plot3DTools.addRangeOutline(builder, grid, jumps);
     }

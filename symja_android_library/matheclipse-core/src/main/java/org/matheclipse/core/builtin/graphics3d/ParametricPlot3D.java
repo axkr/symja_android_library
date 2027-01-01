@@ -1,9 +1,9 @@
 package org.matheclipse.core.builtin.graphics3d;
 
-import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.graphics.PlotEndpoints;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -87,6 +87,8 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
           PlotColorFunction.Family.PARAMETRIC_3D_UV, options, S.ParametricPlot3D, engine);
 
       IExpr plotStyle = Plot3DTools.plotStyle(options, functions.size());
+      List<PlotWrapper> wrappers = new ArrayList<>();
+      List<Supplier<IExpr>> surfaces = new ArrayList<>();
       for (int i = 0; i < functions.size(); i++) {
         PlotWrapper each = PlotWrapper.of(functions.get(i));
         // the shades of MeshShading take the place of the colour function
@@ -99,11 +101,15 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
         if (each.hasStyle()) {
           builder.setStyle(each.style);
         }
-        IExpr complex =
-            createSurfaceGeometry(each.datum, uRange, vRange, samples, engine,
-                builder, colorBuilder, region, options, visible);
+        wrappers.add(each);
+        surfaces.add(createSurfaceGeometry(each.datum, uRange, vRange, samples, engine, builder,
+            colorBuilder, region, options, visible));
+      }
+      // each surface is cut at the range of all of them
+      for (int i = 0; i < surfaces.size(); i++) {
+        IExpr complex = surfaces.get(i).get();
         if (complex.isPresent()) {
-          graphicsList.append(each.wrapTooltip(complex));
+          graphicsList.append(wrappers.get(i).wrapTooltip(complex));
         }
       }
     } else {
@@ -261,28 +267,27 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * The surface with its outline, or {@code F.NIL} when the parametrisation gave nothing to draw.
+   * Sample a surface.
    *
    * <p>
    * With explicit {@code MeshFunctions} the mesh follows levels of those functions rather than the
    * two parameters, drawn inside the surface's {@code GraphicsComplex}. {@code MeshShading} paints
    * the patches between the mesh lines, see {@link MeshPatches}.
+   *
+   * @return draws the surface with its outline, once all surfaces are sampled; it gives
+   *         {@code F.NIL} when the parametrisation gave nothing to draw
    */
-  private @AllowNIL IExpr createSurfaceGeometry(IExpr func, IAST uRange, IAST vRange,
+  private Supplier<IExpr> createSurfaceGeometry(IExpr func, IAST uRange, IAST vRange,
       int[] plotPoints, EvalEngine engine, GraphicsComplexBuilder builder,
       PlotColorFunction.Builder colorBuilder, RegionFunctionFilter region, IExpr[] options,
       VisibleRange visible) {
-    IExpr meshOption = options[Plot3DTools.X_MESH];
-    IExpr meshStyle = options[Plot3DTools.X_MESH_STYLE];
-    IExpr meshFunctions = options[Plot3DTools.X_MESH_FUNCTIONS];
     IExpr monitor = options[Plot3DTools.X_EVALUATION_MONITOR];
-    boolean shaded = MeshPatches.paints(options);
     ISymbol uVar = (ISymbol) uRange.arg1();
     ISymbol vVar = (ISymbol) vRange.arg1();
     double[] uBounds = increasing(uRange.arg2().evalfNaN(), uRange.arg3().evalfNaN());
     double[] vBounds = increasing(vRange.arg2().evalfNaN(), vRange.arg3().evalfNaN());
     if (uBounds == null || vBounds == null) {
-      return F.NIL;
+      return () -> F.NIL;
     }
     Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
       @Override
@@ -331,17 +336,41 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
     if (!any) {
-      return F.NIL;
+      return () -> F.NIL;
     }
 
-    final VisibleRange.Samples part = visible.cut(grid, unmasked, inside, sampler, uMin,
-        uStep, vMin, vStep);
-    SurfaceJumps jumps = Plot3DTools.jumps(grid, part.unmasked(), part.sampler(), uMin, uStep, vMin,
-        vStep, options);
+    final Supplier<VisibleRange.Samples> taken =
+        visible.take(grid, unmasked, inside, sampler, uMin, uStep, vMin, vStep);
+    return () -> drawSurface(taken.get(), new double[] {uMin, vMin}, new double[] {uMax, vMax},
+        new double[] {uStep, vStep}, builder, colorBuilder, options, engine);
+  }
+
+  /**
+   * Draw the part of a surface which is in the visible range.
+   *
+   * @param start the first values of the two parameters
+   * @param end the last values of the two parameters
+   * @param step the distances between the samples
+   */
+  private static IExpr drawSurface(VisibleRange.Samples part, double[] start, double[] end,
+      double[] step, GraphicsComplexBuilder builder, PlotColorFunction.Builder colorBuilder,
+      IExpr[] options, EvalEngine engine) {
+    IExpr meshOption = options[Plot3DTools.X_MESH];
+    IExpr meshStyle = options[Plot3DTools.X_MESH_STYLE];
+    IExpr meshFunctions = options[Plot3DTools.X_MESH_FUNCTIONS];
+    boolean shaded = MeshPatches.paints(options);
+    final double uMin = start[0];
+    final double vMin = start[1];
+    final double uStep = step[0];
+    final double vStep = step[1];
+    final double[][][] grid = part.grid();
+    final int uCount = grid.length;
+    final int vCount = grid[0].length;
+    SurfaceJumps jumps = Plot3DTools.jumps(part, uMin, uStep, vMin, vStep, options);
 
     final double[] box = part.box();
     PlotColorFunction colorMap = colorBuilder
-        .ranges(box[0], box[1], box[2], box[3], box[4], box[5], uMin, uMax, vMin, vMax).build();
+        .ranges(box[0], box[1], box[2], box[3], box[4], box[5], uMin, end[0], vMin, end[1]).build();
     IExpr[][] colors = null;
     if (colorMap != null && !shaded) {
       colors = new IExpr[uCount][vCount];
@@ -357,14 +386,15 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
+    final Plot3DTools.SurfaceColors coloring = colors == null ? null
+        : (p, i, j) -> colorMap.color(p[0], p[1], p[2], uMin + i * uStep, vMin + j * vStep);
+
     boolean byFunctions = !shaded && meshFunctions != S.Automatic && !meshFunctions.isNone()
         && !meshOption.isNone();
     List<double[][]> values = new ArrayList<>();
     List<double[]> levels = new ArrayList<>();
     if (byFunctions) {
       IAST list = meshFunctions.isList() ? (IAST) meshFunctions : F.list(meshFunctions);
-      double[] start = {uMin, vMin};
-      double[] step = {uStep, vStep};
       for (int k = 1; k < list.size(); k++) {
         double[][] v = Plot3DTools.meshFunctionValues(grid, list.get(k), start, step, engine);
         values.add(v);
@@ -387,7 +417,8 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
             new double[] {uMin, vMin}, new double[] {uStep, vStep}, null, options, engine)
         : null;
     final Plot3DTools.CutCells cutCells = Plot3DTools.addParameterSurface(builder, grid, wrapU,
-        wrapV, colors, part.unmasked(), part.inside(), edge, jumps, patches, meshOption, options);
+        wrapV, colors, coloring, part.unmasked(), part.inside(), edge, jumps, patches, meshOption,
+        options);
     if (byFunctions) {
       // traced once the grid is in the builder: the crossings are placed between its vertices
       IASTAppendable segments = F.ListAlloc(8);

@@ -1,6 +1,9 @@
 package org.matheclipse.core.builtin.graphics3d;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.function.Supplier;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -94,9 +97,11 @@ final class VisibleRange {
    * @param inside which samples are drawn, or <code>null</code> if all are
    * @param sampler the surface and the part of it which is drawn
    * @param box the visible extent, as {@link Plot3DTools#extentOf(double[][][])} has it
+   * @param usual the extent outside of which a sample lies at a pole, if the visible one is larger
+   *        because of the other surfaces; otherwise <code>null</code>
    */
   record Samples(double[][][] grid, double[][][] unmasked, boolean[][] inside,
-      Plot3DTools.SurfaceSampler sampler, double[] box) {
+      Plot3DTools.SurfaceSampler sampler, double[] box, double[] usual) {
 
     /** Whether only a part of the samples is drawn, and the surface is cut along its edge. */
     boolean isMasked() {
@@ -104,32 +109,56 @@ final class VisibleRange {
     }
   }
 
+  /** How far from a sample without a value the surface is looked at, in steps of the grid. */
+  private static final double NEXT_TO_A_SAMPLE = 1e-7;
+
   /**
-   * Take in one more surface and leave out what lies beyond a pole. The edge of the range becomes an
-   * edge of the surface, as the one of a <code>RegionFunction</code> is, so the two sides of a pole
-   * are not connected.
+   * Take in one more surface, which is cut at the range of all surfaces once the last one is taken
+   * in. What lies beyond a pole is left out: the edge of the range becomes an edge of the surface, as
+   * the one of a <code>RegionFunction</code> is, so the two sides of a pole are not connected.
    *
    * @param grid the samples, in which those outside the range are deleted
    * @param unmasked the samples before a region was cut out of them, or <code>null</code>
    * @param inside which samples are in the region, or <code>null</code>
    * @param u0 the first parameter at index zero, and {@code uStep} the distance between samples
+   * @return gives the samples in the range
    */
-  Samples cut(double[][][] grid, double[][][] unmasked, boolean[][] inside,
+  Supplier<Samples> take(double[][][] grid, double[][][] unmasked, boolean[][] inside,
       Plot3DTools.SurfaceSampler sampler, double u0, double uStep, double v0, double vStep) {
-    final double[] visible = add(grid, (i, j) -> {
+    final Surface surface = (i, j) -> {
       final double u = u0 + i * uStep;
       final double v = v0 + j * vStep;
       final double[] p = sampler.point(u, v);
       return p == null || unmasked != null && !sampler.inside(p, u, v) ? null : p;
-    });
-    boolean leavesOut = false;
+    };
+    final double[] whole = Plot3DTools.extentOf(grid);
+    final double[] usual = add(grid, surface);
+    return () -> {
+      // a side at which the surface runs towards a pole is the one of the common range
+      final double[] visible = usual.clone();
+      boolean wider = false;
+      for (int i = 0; i < 6; i++) {
+        if (usual[i] != whole[i]) {
+          visible[i] = box[i];
+          wider |= box[i] != usual[i];
+        }
+      }
+      return cut(grid, unmasked, inside, sampler, surface, visible, wider ? usual : null);
+    };
+  }
+
+  private static Samples cut(double[][][] grid, double[][][] unmasked, boolean[][] inside,
+      Plot3DTools.SurfaceSampler sampler, Surface surface, double[] visible, double[] usual) {
+    final List<int[]> atPoles =
+        usual == null ? List.of() : samplesAtPoles(unmasked == null ? grid : unmasked, usual);
+    boolean leavesOut = !atPoles.isEmpty();
     for (double[][] row : grid) {
       for (double[] p : row) {
         leavesOut |= p != null && !contains(visible, p);
       }
     }
     if (!leavesOut) {
-      return new Samples(grid, unmasked, inside, sampler, visible);
+      return new Samples(grid, unmasked, inside, sampler, visible, usual);
     }
     final boolean hasRegion = unmasked != null;
     final double[][][] all = hasRegion ? unmasked : new double[grid.length][][];
@@ -146,6 +175,14 @@ final class VisibleRange {
         }
       }
     }
+    for (int[] at : atPoles) {
+      final double side = at[0] > 0 ? -NEXT_TO_A_SAMPLE : NEXT_TO_A_SAMPLE;
+      final double across = at[1] > 0 ? -NEXT_TO_A_SAMPLE : NEXT_TO_A_SAMPLE;
+      final double[] p = surface.at(at[0] + side, at[1] + across);
+      if (p != null && !contains(visible, p)) {
+        all[at[0]][at[1]] = p;
+      }
+    }
     return new Samples(grid, all, drawn, new Plot3DTools.SurfaceSampler() {
       @Override
       public double[] point(double u, double v) {
@@ -156,10 +193,36 @@ final class VisibleRange {
       public boolean inside(double[] point, double u, double v) {
         return contains(visible, point) && (!hasRegion || sampler.inside(point, u, v));
       }
-    }, visible);
+    }, visible, usual);
   }
 
-  private static boolean contains(double[] box, double[] p) {
+  /** The samples without a value, as they lie on a pole, next to one which is far away. */
+  private static List<int[]> samplesAtPoles(double[][][] samples, double[] usual) {
+    final List<int[]> result = new ArrayList<>();
+    for (int i = 0; i < samples.length; i++) {
+      for (int j = 0; j < samples[i].length; j++) {
+        if (samples[i][j] == null) {
+          for (int[] d : DIRECTIONS) {
+            final int row = i + d[0];
+            final int col = j + d[1];
+            if (row >= 0 && row < samples.length && col >= 0 && col < samples[i].length
+                && samples[row][col] != null && !contains(usual, samples[row][col])) {
+              result.add(new int[] {i, j});
+              break;
+            }
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /** How far a coordinate of a point lies outside a box; negative if it lies inside. */
+  static double excess(double[] box, double[] p, int axis) {
+    return Math.max(box[2 * axis] - p[axis], p[axis] - box[2 * axis + 1]);
+  }
+
+  static boolean contains(double[] box, double[] p) {
     return p[0] >= box[0] && p[0] <= box[1] && p[1] >= box[2] && p[1] <= box[3] && p[2] >= box[4]
         && p[2] <= box[5];
   }

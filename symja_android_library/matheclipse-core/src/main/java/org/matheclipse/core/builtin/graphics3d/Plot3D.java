@@ -383,8 +383,11 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
           if (cut[i][j] || cut[i + 1][j] || cut[i][j + 1] || cut[i + 1][j + 1]
               || jumps.opens(i, j)) {
             jumps.drawCell(i, j, whole,
-                (point, normal) -> builder.addVertex(point[0], point[1], point[2], normal,
-                    colorMap == null ? null : colorMap.color(point[0], point[1], point[2])),
+                (at, normal) -> {
+                  final double[] point = at.point();
+                  return builder.addVertex(point[0], point[1], point[2], normal,
+                      colorMap == null ? null : colorMap.color(point[0], point[1], point[2]));
+                },
                 (ci, cj, vertices, positions) -> builder.addPolygon(vertices));
           }
         }

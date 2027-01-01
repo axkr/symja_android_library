@@ -183,6 +183,53 @@ public class Plot3DSamplingOptionsTest {
         "a surface without a jump has no lips");
   }
 
+  /** <code>Arg(v+I*w)</code> jumps along the negative <code>v</code> axis, up to the origin. */
+  private static final String ARG =
+      "ParametricPlot3D({v,w,Arg(v+I*w)},{v,-1,1.05},{w,-1,1.03},PlotPoints->24,MaxRecursion->0,"
+          + "Mesh->None,BoundaryStyle->None";
+
+  /** Each vertex has its own colour, also the one in the cell in which the jump ends. */
+  @Test
+  public void everyVertexAtAJumpIsColoured() {
+    for (String region : new String[] {"", ",RegionFunction->(#1^2+#2^2<0.8&)",
+        ",RegionFunction->(#3<2.9&)"}) {
+      String plot = ARG + region + ",ColorFunction->(Hue(#3)&),ColorFunctionScaling->False)";
+      // the hue of a vertex is its height
+      assertEquals("True", evaluator.eval("Module({g=First(Cases(" + plot
+          + ",_GraphicsComplex,Infinity)),c},c=First(Cases(g,(VertexColors->x_):>x,Infinity));"
+          + "Length(c)==Length(g[[1]])&&FreeQ(c,Automatic)&&"
+          + "Max(Abs(Map(First,c)-Map(Last,g[[1]])))<0.4)").toString(), region);
+    }
+  }
+
+  /** The area of the faces seen from above, which shows a missing cell. */
+  private static double areaFromAbove(String plot) {
+    return evaluator.eval("Module({g=First(Cases(" + plot + ",_GraphicsComplex,Infinity)),p},"
+        + "p=g[[1]];Total(Map(Abs(Total(Map("
+        + "p[[#[[1]],1]]*p[[#[[2]],2]]-p[[#[[2]],1]]*p[[#[[1]],2]]&,"
+        + "Partition(Append(#,First(#)),2,1))))/2&,Join@@Cases(g,Polygon(f_,___):>f,Infinity))))")
+        .evalf();
+  }
+
+  /** Where a jump meets the edge of a region, the cell is cut along both. */
+  @Test
+  public void aJumpRunsUpToTheEdgeOfTheRegion() {
+    double cell = 2.05 / 23 * 2.03 / 23;
+    for (String region : new String[] {"#1^2+#2^2<0.8", "#1>-0.5", "#1+2*#2>-1.2",
+        "(#1+0.5)^2+#2^2>0.1"}) {
+      String plot = ARG + ",RegionFunction->(" + region + "&)";
+      double whole = areaFromAbove(plot + ",Exclusions->None)");
+      assertEquals(whole, areaFromAbove(plot + ")"), 0.05 * cell, region);
+      // the lips are 2*Pi apart
+      assertTrue(highestWall(plot + ")", "Last") < 4.0, region + " joins the lips");
+    }
+    // the region ends at the jump on one side only
+    String oneSided = ARG + ",RegionFunction->(#3<2.9&)";
+    assertTrue(evaluator.eval("Max(Cases(" + oneSided
+        + "),GraphicsComplex(p_,___):>Max(p[[All,3]]),Infinity))").evalf() <= 2.9);
+    assertTrue(highestWall(oneSided + ")", "Last") < 4.0);
+  }
+
   /** A surface which jumps at the very end of a range ends with the value it tends to. */
   @Test
   public void aJumpAtTheEndOfTheRangeIsNotPartOfTheSurface() {

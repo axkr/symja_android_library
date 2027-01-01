@@ -7,10 +7,12 @@ import java.util.function.DoubleFunction;
 import java.util.function.UnaryOperator;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.graphics.GraphicsOptions;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 
@@ -396,15 +398,154 @@ public final class InfiniteRange {
         changed = perAxis(value, this::listOfPositions);
       }
     } else if (name == S.Exclusions) {
-      changed = withCoordinates(value);
+      changed = withCoordinates(variables.size() == 1 ? exclusionsAtPositions(value) : value);
     } else if (name == S.EvaluationMonitor) {
       changed = withCoordinates(value);
     } else if (name == S.PlotRange && offset == 0) {
       changed = perAxis(value, this::listOfPositions);
     } else if (name == S.AxesOrigin && offset == 0) {
       changed = perAxis(value, x -> listOfPositions(F.list(x)).first());
+    } else if ((name == S.Epilog || name == S.Prolog) && offset == 0 && plot.head() != S.Plot3D) {
+      // over a three dimensional plot they are drawn in the coordinates of the image
+      changed = graphicsAtPositions(value);
     }
     return changed == value ? option : ((IAST) option).setAtCopy(2, changed);
+  }
+
+  /**
+   * The <code>Exclusions</code> of a curve, in which a number is a value of the variable. A number
+   * which isn't on the axis excludes nothing.
+   */
+  private IExpr exclusionsAtPositions(IExpr value) {
+    if (value.isList()) {
+      IASTAppendable result = F.ListAlloc(value.argSize());
+      for (IExpr entry : (IAST) value) {
+        result.append(exclusionsAtPositions(entry));
+      }
+      return result;
+    }
+    if (Double.isNaN(value.evalfNaN()) && !isInfinite(value)) {
+      return value;
+    }
+    double position = position(value);
+    return Double.isNaN(position) ? F.CEmptyList : F.num(position);
+  }
+
+  /** Graphics primitives, wherever they are written in lists and wrappers, at their positions. */
+  private IExpr graphicsAtPositions(IExpr graphics) {
+    if (graphics.isList()) {
+      return ((IAST) graphics).map(this::graphicsAtPositions, 1);
+    }
+    if (!graphics.isAST() || graphics.argSize() < 1 || !graphics.head().isBuiltInSymbol()) {
+      return graphics;
+    }
+    IAST primitive = (IAST) graphics;
+    IExpr first = primitive.arg1();
+    switch (((IBuiltInSymbol) primitive.head()).ordinal()) {
+      case ID.Point:
+      case ID.Line:
+      case ID.Polygon:
+      case ID.Triangle:
+      case ID.Arrow:
+      case ID.BezierCurve:
+      case ID.BSplineCurve:
+      case ID.GraphicsComplex:
+        // the primitives of a complex name its points by their numbers
+        return primitive.setAtCopy(1, pointsAtPositions(first));
+      case ID.Text:
+      case ID.Inset:
+        return primitive.argSize() < 2 ? primitive
+            : primitive.setAtCopy(2, pointsAtPositions(primitive.arg2()));
+      case ID.Rectangle:
+        return rectangleAtPositions(primitive);
+      case ID.Circle:
+      case ID.Disk:
+        return ellipseAtPositions(primitive);
+      case ID.Style:
+      case ID.Tooltip:
+      case ID.Annotation:
+      case ID.Hyperlink:
+      case ID.Button:
+      case ID.EventHandler:
+      case ID.StatusArea:
+      case ID.GraphicsGroup:
+        return primitive.setAtCopy(1, graphicsAtPositions(first));
+      default:
+        return graphics;
+    }
+  }
+
+  /** A point of two coordinates or a nested list of points, with their positions. */
+  private IExpr pointsAtPositions(IExpr points) {
+    if (points.isAST(S.Offset, 3)) {
+      return ((IAST) points).setAtCopy(2, pointsAtPositions(points.second()));
+    }
+    if (!points.isList()) {
+      // Scaled and ImageScaled count from the sides of the picture
+      return points.isAST(S.Line) || points.isAST(S.BezierCurve) || points.isAST(S.BSplineCurve) //
+          ? graphicsAtPositions(points)
+          : points;
+    }
+    if (isPoint(points)) {
+      return perAxis(points, x -> listOfPositions(F.list(x)).first());
+    }
+    return ((IAST) points).map(this::pointsAtPositions, 1);
+  }
+
+  private static boolean isPoint(IExpr expr) {
+    return expr.isList2() && !expr.first().isList() && !expr.second().isList()
+        && (!expr.first().isAST() || isInfinite(expr.first())
+            || expr.first().isNumericFunction(true));
+  }
+
+  /** <code>Rectangle({x,y})</code> is a square with sides of length 1. */
+  private IExpr rectangleAtPositions(IAST rectangle) {
+    IExpr corner = rectangle.arg1();
+    if (!isPoint(corner)) {
+      return rectangle;
+    }
+    IAST changed = rectangle.setAtCopy(1, pointsAtPositions(corner));
+    if (rectangle.argSize() > 1 && !rectangle.arg2().isRuleAST()) {
+      return changed.setAtCopy(2, pointsAtPositions(rectangle.arg2()));
+    }
+    IASTAppendable result = changed.copyAppendable(1);
+    result.append(2, pointsAtPositions(
+        EvalEngine.get().evaluate(F.Plus(corner, F.List(F.C1, F.C1)))));
+    return result;
+  }
+
+  /** A circle or a disk, which fills the positions between its smallest and largest coordinates. */
+  private IExpr ellipseAtPositions(IAST circle) {
+    IExpr center = circle.arg1();
+    IExpr radius = circle.argSize() > 1 ? circle.arg2() : F.C1;
+    IAST radii = radius.isList2() ? (IAST) radius : F.List(radius, radius);
+    if (!isPoint(center) || Double.isNaN(radii.arg1().evalfNaN())
+        || Double.isNaN(radii.arg2().evalfNaN())) {
+      return circle;
+    }
+    IASTAppendable newCenter = ((IAST) center).copyAppendable();
+    IASTAppendable newRadii = radii.copyAppendable();
+    for (int k = 1; k <= ends.size() && k <= 2; k++) {
+      if (ends.get(k - 1) != null) {
+        double x = newCenter.get(k).evalfNaN();
+        double r = radii.get(k).evalfNaN();
+        double low = position(F.num(x - r));
+        double high = position(F.num(x + r));
+        if (Double.isNaN(low) || Double.isNaN(high)) {
+          return circle;
+        }
+        newCenter.set(k, F.num((low + high) / 2.0));
+        newRadii.set(k, F.num((high - low) / 2.0));
+      }
+    }
+    IASTAppendable result = circle.copyAppendable();
+    result.set(1, newCenter);
+    if (circle.argSize() > 1) {
+      result.set(2, newRadii);
+    } else {
+      result.append(newRadii);
+    }
+    return result;
   }
 
   private static boolean isFunction(IExpr value) {

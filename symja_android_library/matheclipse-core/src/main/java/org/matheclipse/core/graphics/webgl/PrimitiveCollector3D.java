@@ -798,14 +798,62 @@ public final class PrimitiveCollector3D {
     double[][] box = new double[3][];
     boolean limited = false;
     for (int i = 0; i < 3 && i < plotRange.length; i++) {
-      if (plotRange[i] != null && plotRange[i].length == 2 && plotRange[i][0] < plotRange[i][1]) {
-        box[i] = new double[] {scale(plotRange[i][0], scaling[i]), scale(plotRange[i][1], scaling[i])};
-        limited |= Double.isFinite(box[i][0]) && Double.isFinite(box[i][1]);
-      }
+      box[i] = scaledRange(plotRange[i], scaling[i]);
+      limited |= box[i] != null;
     }
     if (limited) {
       clipBox = box;
     }
+  }
+
+  /**
+   * The part of an axis which an explicit <code>PlotRange</code> shows, in the coordinates after the
+   * scaling, which are the ones of the elements and of the box.
+   *
+   * @param range the <code>{min, max}</code> as it was given, or <code>null</code>
+   * @param type the scaling function of the axis
+   * @return the lower end first; an end which doesn't exist on the axis, like the one of a
+   *         logarithmic axis at 0, is infinite. <code>null</code> if the axis isn't limited
+   */
+  public static double[] scaledRange(double[] range, String type) {
+    if (range == null || range.length != 2 || !(range[0] < range[1])) {
+      return null;
+    }
+    final double a = scale(range[0], type);
+    final double b = scale(range[1], type);
+    if (Double.isNaN(b)) {
+      return null;
+    }
+    return Double.isNaN(a) ? new double[] {Double.NEGATIVE_INFINITY, b}
+        : new double[] {Math.min(a, b), Math.max(a, b)};
+  }
+
+  /** How far outside a range something still belongs to it, as a part of the range. */
+  private static final double RANGE_TOLERANCE = 1e-6;
+
+  /**
+   * How far outside a {@link #scaledRange(double[], String) scaled range} something still belongs to
+   * it: a rounding error must not remove what lies on a side of the box.
+   */
+  public static double tolerance(double[] range) {
+    return RANGE_TOLERANCE
+        * (Double.isInfinite(range[0]) ? Math.max(1.0, Math.abs(range[1])) : range[1] - range[0]);
+  }
+
+  /** The point moved onto the sides of {@link #clipBox} which it misses by a rounding error. */
+  private double[] snapped(double[] point) {
+    double[] result = point;
+    for (int axis = 0; axis < 3; axis++) {
+      if (clipBox[axis] != null) {
+        final double inside =
+            Math.max(clipBox[axis][0], Math.min(clipBox[axis][1], point[axis]));
+        if (inside != point[axis] && Math.abs(inside - point[axis]) <= tolerance(clipBox[axis])) {
+          result = result == point ? point.clone() : result;
+          result[axis] = inside;
+        }
+      }
+    }
+    return result;
   }
 
   /** The parts of the polylines inside {@link #clipBox}; a part which leaves the box ends there. */
@@ -814,8 +862,8 @@ public final class PrimitiveCollector3D {
     for (List<double[]> line : polylines) {
       List<double[]> current = new ArrayList<>();
       for (int i = 0; i + 1 < line.size(); i++) {
-        double[] p = line.get(i);
-        double[] q = line.get(i + 1);
+        double[] p = snapped(line.get(i));
+        double[] q = snapped(line.get(i + 1));
         double t0 = 0.0;
         double t1 = 1.0;
         boolean visible = true;
@@ -865,7 +913,8 @@ public final class PrimitiveCollector3D {
     return result;
   }
 
-  private static double[] along(double[] p, double[] q, double t) {
+  /** The point between <code>p</code> and <code>q</code> at a part <code>t</code> of the way. */
+  public static double[] along(double[] p, double[] q, double t) {
     return new double[] {p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]),
         p[2] + t * (q[2] - p[2])};
   }
@@ -975,6 +1024,7 @@ public final class PrimitiveCollector3D {
     }
     IAST vertexColors = optionList(ast, S.VertexColors);
     if (clipBox != null && transform.isIdentity() && vertexColors == null) {
+      points.replaceAll(this::snapped);
       points.removeIf(p -> !isInBox(p));
     }
     if (points.isEmpty()) {
@@ -1841,6 +1891,7 @@ public final class PrimitiveCollector3D {
      * @param box one <code>{min, max}</code> per axis, or <code>null</code> for an open axis
      */
     void clip(double[][] box) {
+      points.replaceAll(PrimitiveCollector3D.this::snapped);
       for (int axis = 0; axis < 3; axis++) {
         if (box[axis] != null) {
           clip(axis, box[axis][0], 1.0);

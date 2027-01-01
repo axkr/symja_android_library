@@ -280,14 +280,12 @@ public class WebGLGraphics3D {
     return root;
   }
 
-  /** How far outside the range the cut is made, as a part of the range. */
-  private static final double RANGE_TOLERANCE = 1e-6;
-
   /**
    * The sides of an explicit {@code PlotRange} where something sticks out, as half spaces in the form
-   * of {@code clipPlanes}. Lines, polygons and points are cut already; this is for the solids, which
-   * only the renderer turns into faces. The size of what sticks out doesn't count any more, as the
-   * default thickness of lines and points is a part of the size of the scene.
+   * of {@code clipPlanes}, in the coordinates after the scaling. Lines, polygons and points are cut
+   * already; this is for the solids, which only the renderer turns into faces. The size of what
+   * sticks out doesn't count any more, as the default thickness of lines and points is a part of the
+   * size of the scene.
    */
   private static void writeRangePlanes(ObjectNode root, Bounds3D bounds,
       GraphicsOptions3D options) {
@@ -296,11 +294,11 @@ public class WebGLGraphics3D {
     }
     ArrayNode planes = mapper.createArrayNode();
     for (int i = 0; i < 3; i++) {
-      double[] range = options.plotRange(i);
-      if (range == null || !(range[0] < range[1])) {
+      double[] range = PrimitiveCollector3D.scaledRange(options.plotRange(i), options.scaling(i));
+      if (range == null) {
         continue;
       }
-      double tolerance = RANGE_TOLERANCE * (range[1] - range[0]);
+      double tolerance = PrimitiveCollector3D.tolerance(range);
       if (bounds.min[i] < range[0] - tolerance) {
         planes.addArray().add(i == 0 ? 1 : 0).add(i == 1 ? 1 : 0).add(i == 2 ? 1 : 0)
             .add(tolerance - range[0]);
@@ -324,9 +322,13 @@ public class WebGLGraphics3D {
   private static double[][] resolveRanges(Bounds3D bounds, GraphicsOptions3D options) {
     double[][] ranges = bounds.ranges();
     for (int i = 0; i < 3; i++) {
-      double[] range = options.plotRange(i);
+      double[] range = PrimitiveCollector3D.scaledRange(options.plotRange(i), options.scaling(i));
       if (range != null) {
-        ranges[i] = range;
+        // an end which the axis doesn't have is left to the data
+        double low = Double.isInfinite(range[0]) ? ranges[i][0] : range[0];
+        if (low < range[1]) {
+          ranges[i] = new double[] {low, range[1]};
+        }
       }
     }
     options.applyTickFunctions(ranges);

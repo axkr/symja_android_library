@@ -4,7 +4,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.DoubleFunction;
-import java.util.function.ToIntBiFunction;
+import org.matheclipse.core.graphics.RegionClip;
+import org.matheclipse.core.graphics.webgl.PrimitiveCollector3D;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -49,10 +51,36 @@ final class SurfaceJumps {
   private final Jump[][] alongV;
   /** The lips of the cuts as pairs of vertex numbers. */
   private final IASTAppendable rim = F.ListAlloc();
+  /** The surface at a place in the grid, <code>null</code> if it isn't known between the samples. */
+  private final GridSurface surface;
 
   SurfaceJumps(int rows, int cols) {
+    this(rows, cols, null);
+  }
+
+  private SurfaceJumps(int rows, int cols, GridSurface surface) {
     this.alongU = new Jump[rows][cols];
     this.alongV = new Jump[rows][cols];
+    this.surface = surface;
+  }
+
+  /**
+   * A surface over two parameters at a place in its grid, where whole numbers are the samples.
+   *
+   * @param region whether only a part of the surface is drawn
+   * @param smallest the smallest jump which opens the surface
+   */
+  private record GridSurface(Plot3DTools.SurfaceSampler sampler, double u0, double uStep,
+      double v0, double vStep, boolean region, double smallest) {
+
+    double[] point(double i, double j) {
+      return sampler.point(u0 + i * uStep, v0 + j * vStep);
+    }
+
+    /** Whether the point at a place is drawn. */
+    boolean inside(double[] point, double i, double j) {
+      return !region || sampler.inside(point, u0 + i * uStep, v0 + j * vStep);
+    }
   }
 
   /**
@@ -81,7 +109,8 @@ final class SurfaceJumps {
       return null;
     }
     final double[][][] samples = unmasked == null ? grid : unmasked;
-    final SurfaceJumps jumps = new SurfaceJumps(rows, cols);
+    final SurfaceJumps jumps = new SurfaceJumps(rows, cols,
+        new GridSurface(sampler, u0, uStep, v0, vStep, unmasked != null, smallest));
     boolean any = false;
     for (int d = 0; d < 2; d++) {
       final int di = 1 - d;
@@ -111,6 +140,128 @@ final class SurfaceJumps {
     }
     jumps.trimEnds(grid, unmasked);
     return jumps;
+  }
+
+  /**
+   * Open a surface at the poles between two samples which both lie in the visible range. The surface
+   * ends at the range on both sides, as it does at a jump.
+   *
+   * @param jumps the jumps of the surface, or <code>null</code> if it has none
+   * @param usual the range outside of which a sample lies at a pole
+   * @param visible the visible range
+   * @return <code>null</code> if there are neither jumps nor such poles
+   */
+  static SurfaceJumps openPoles(SurfaceJumps jumps, double[][][] grid, double[][][] unmasked,
+      Plot3DTools.SurfaceSampler sampler, double u0, double uStep, double v0, double vStep,
+      double[] usual, double[] visible) {
+    final double[][][] samples = unmasked == null ? grid : unmasked;
+    final int rows = samples.length;
+    final int cols = samples[0].length;
+    final SurfaceJumps result = jumps != null ? jumps
+        : new SurfaceJumps(rows, cols,
+            new GridSurface(sampler, u0, uStep, v0, vStep, unmasked != null, 0.0));
+    boolean any = jumps != null;
+    for (int d = 0; d < 2; d++) {
+      final int di = 1 - d;
+      final int dj = d;
+      final Jump[][] found = d == 0 ? result.alongU : result.alongV;
+      for (int i = 0; i + di < rows; i++) {
+        EvalEngine.get().checkTimeLimit();
+        for (int j = 0; j + dj < cols; j++) {
+          final double[] a = samples[i][j];
+          final double[] b = samples[i + di][j + dj];
+          if (a == null || b == null || found[i][j] != null || !VisibleRange.contains(visible, a)
+              || !VisibleRange.contains(visible, b)
+              || VisibleRange.contains(usual, a) && VisibleRange.contains(usual, b)) {
+            continue;
+          }
+          final int row = i;
+          final int col = j;
+          found[i][j] =
+              poleBetween(t -> result.surface.point(row + t * di, col + t * dj), a, b, usual,
+                  visible);
+          any |= found[i][j] != null;
+        }
+      }
+    }
+    return any ? result : null;
+  }
+
+  /** The ends of the visible surface on a line which leaves the range between two samples. */
+  private static Jump poleBetween(DoubleFunction<double[]> line, double[] a, double[] b,
+      double[] usual, double[] visible) {
+    for (int axis = 0; axis < 3; axis++) {
+      if (VisibleRange.excess(usual, a, axis) <= 0.0
+          && VisibleRange.excess(usual, b, axis) <= 0.0) {
+        continue;
+      }
+      for (int end = 0; end < 2; end++) {
+        final double top = topOutside(line, end, end == 0 ? a : b, visible, axis);
+        if (!Double.isNaN(top)) {
+          return openedAt(line, top, a, b, visible);
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Climb on a line from one of its ends to where a coordinate is farther away, until it is outside
+   * the range.
+   *
+   * @return the position outside the range, or <code>NaN</code> if none was found
+   */
+  private static double topOutside(DoubleFunction<double[]> line, double end, double[] atEnd,
+      double[] visible, int axis) {
+    double top = end;
+    double best = VisibleRange.excess(visible, atEnd, axis);
+    double h = 0.5;
+    for (int k = 0; k < RegionClip.CROSSING_ITERATIONS; k++) {
+      double next = top;
+      for (double t : new double[] {top - h, top + h}) {
+        final double[] p = t < 0.0 || t > 1.0 ? null : line.apply(t);
+        final double excess =
+            p == null ? Double.NEGATIVE_INFINITY : VisibleRange.excess(visible, p, axis);
+        if (excess > best) {
+          best = excess;
+          next = t;
+        }
+      }
+      if (best > 0.0) {
+        return next;
+      }
+      if (next == top) {
+        h /= 2.0;
+      }
+      top = next;
+    }
+    return Double.NaN;
+  }
+
+  /** The line opened where it is outside the range, which it is at the position <code>top</code>. */
+  private static Jump openedAt(DoubleFunction<double[]> line, double top, double[] a, double[] b,
+      double[] visible) {
+    double lo = 0.0;
+    double hi = 1.0;
+    double loOut = top;
+    double hiOut = top;
+    for (int k = 0; k < RegionClip.CROSSING_ITERATIONS; k++) {
+      final double[] p = line.apply((lo + loOut) / 2.0);
+      if (p != null && VisibleRange.contains(visible, p)) {
+        lo = (lo + loOut) / 2.0;
+        a = p;
+      } else {
+        loOut = (lo + loOut) / 2.0;
+      }
+      final double[] q = line.apply((hi + hiOut) / 2.0);
+      if (q != null && VisibleRange.contains(visible, q)) {
+        hi = (hi + hiOut) / 2.0;
+        b = q;
+      } else {
+        hiOut = (hi + hiOut) / 2.0;
+      }
+    }
+    return new Jump(a, b, lo, hi, true);
   }
 
   /** Whether three neighbours on a grid line are far from evenly spaced; true at its ends. */
@@ -237,16 +388,6 @@ final class SurfaceJumps {
     }
   }
 
-  /** The jump between sample <code>(i, j)</code> and <code>(i + 1, j)</code>, or null. */
-  Jump alongU(int i, int j) {
-    return alongU[i][j];
-  }
-
-  /** The jump between sample <code>(i, j)</code> and <code>(i, j + 1)</code>, or null. */
-  Jump alongV(int i, int j) {
-    return alongV[i][j];
-  }
-
   void setAlongU(int i, int j, Jump jump) {
     alongU[i][j] = jump;
   }
@@ -281,157 +422,404 @@ final class SurfaceJumps {
         || alongV[i + 1][j] != null || alongU[i][j + 1] != null || alongV[i][j] != null);
   }
 
+  /**
+   * The point up to which the surface is drawn on the way from sample <code>(i, j)</code> to the jump
+   * before its neighbour <code>(i + di, j + dj)</code>: the lip, or the edge of the region if it
+   * comes first. <code>null</code> without a jump.
+   */
+  OutlinePoint end(double[] sample, int i, int j, int di, int dj) {
+    final Jump jump = jumpBetween(i, j, di, dj);
+    if (jump == null) {
+      return null;
+    }
+    final double t = di + dj > 0 ? jump.lo : 1.0 - jump.hi;
+    final OutlinePoint lip =
+        new OutlinePoint(lip(i, j, di, dj), 0.0, i + t * di, j + t * dj, 0);
+    return surface == null || surface.inside(lip.point, lip.i, lip.j) ? lip
+        : edgeBetween(new OutlinePoint(sample, 0.0, i, j, 0), lip, true);
+  }
+
+  /**
+   * The jump between two samples which are both drawn, with the points up to which the surface is
+   * drawn next to it; <code>null</code> without a jump.
+   */
+  Jump drawnBetween(double[] from, double[] to, int i, int j, int di, int dj) {
+    final Jump jump = jumpBetween(i, j, di, dj);
+    return jump == null ? null
+        : new Jump(end(from, i, j, di, dj).point, end(to, i + di, j + dj, -di, -dj).point, jump.lo,
+            jump.hi, jump.settled);
+  }
+
   /** The lips of the cells drawn with {@link #drawCell}, as pairs of vertex numbers. */
   IAST rim() {
     return rim;
   }
 
+  /** The outline goes on along the jump. */
+  private static final int CUT = -1;
+  /** The outline goes on through the cell, in which the jump ends. */
+  private static final int SPLIT = -2;
+  /** The outline goes on along the edge of the region. */
+  private static final int EDGE = -3;
+
   /**
-   * Draw the cell with the lower corner <code>(i, j)</code>: the polygons its corners fall into
-   * once the crossed sides are taken away, each closed along the jump by the two points that bound
-   * it. A cell without a jump is drawn whole.
+   * A point on the outline of a part of a cell.
    *
-   * @param whole the samples; nothing is drawn if a corner is missing
-   * @param vertices the vertex number of a point, given the normal of the polygon it belongs to
+   * @param position where it lies on the outline of the cell, see {@link Plot3DTools.CellFaces}
+   * @param i its place in the grid, with the sample <code>(i, j)</code> at whole numbers
+   * @param side the side of the cell on which the outline goes on to the next point, or how else it
+   *        does
    */
-  void drawCell(int i, int j, double[][][] whole, ToIntBiFunction<double[], double[]> vertices,
-      Plot3DTools.CellFaces faces) {
-    final double[][] corner = {whole[i][j], whole[i + 1][j], whole[i + 1][j + 1], whole[i][j + 1]};
-    for (double[] p : corner) {
-      if (p == null) {
-        return;
-      }
+  record OutlinePoint(double[] point, double position, double i, double j, int side) {
+
+    /** A point at a position on a side of the cell with the lower corner <code>(i, j)</code>. */
+    static OutlinePoint on(double[] point, double position, int i, int j, int side) {
+      final int k = (int) position;
+      final double t = position - k;
+      return new OutlinePoint(point, position, //
+          k == 0 ? i + t : k == 1 ? i + 1 : k == 2 ? i + 1 - t : i, //
+          k == 0 ? j : k == 1 ? j + t : k == 2 ? j + 1 : j + 1 - t, side);
     }
-    // the sides of the cell in the order its corners are walked; the last two run backwards
-    final Jump[] jump = {alongU[i][j], alongV[i + 1][j], alongU[i][j + 1], alongV[i][j]};
-    int count = 0;
-    int first = -1;
-    for (int k = 3; k >= 0; k--) {
-      if (jump[k] != null) {
-        count++;
-        first = k;
-      }
-    }
-    final Outline outline = new Outline(i, j, vertices, faces);
-    if (count == 0) {
-      for (int k = 0; k < 4; k++) {
-        outline.add(corner[k], k);
-      }
-      outline.close(false);
-      return;
-    }
-    if (count == 1) {
-      // the cut ends inside the cell: it is opened along the crossed side only, and split at the
-      // middle of the side opposite so that neither half spans the jump
-      final int a = (first + 2) % 4;
-      final int b = (first + 3) % 4;
-      final double[] middle = {(corner[a][0] + corner[b][0]) / 2.0,
-          (corner[a][1] + corner[b][1]) / 2.0, (corner[a][2] + corner[b][2]) / 2.0};
-      outline.addSide(jump[first], first, false);
-      outline.add(corner[(first + 1) % 4], (first + 1) % 4);
-      outline.add(corner[a], a);
-      outline.add(middle, a + 0.5);
-      outline.close(false);
-      outline.add(middle, a + 0.5);
-      outline.add(corner[b], b);
-      outline.add(corner[first], first);
-      outline.addSide(jump[first], first, true);
-      outline.close(false);
-      return;
-    }
-    for (int s = 0; s < 4; s++) {
-      if (jump[s] == null) {
-        continue;
-      }
-      // the corners after side s, up to the next side the jump crosses
-      outline.addSide(jump[s], s, false);
-      int k = (s + 1) % 4;
-      outline.add(corner[k], k);
-      while (jump[k] == null) {
-        k = (k + 1) % 4;
-        outline.add(corner[k], k);
-      }
-      outline.addSide(jump[k], k, true);
-      outline.close(true);
+
+    private OutlinePoint goingOn(int nextSide) {
+      return new OutlinePoint(point, position, i, j, nextSide);
     }
   }
 
-  /** Collects the corners of one polygon of a cell. */
-  private final class Outline {
+  /** The vertices of a surface. */
+  @FunctionalInterface
+  interface Vertices {
+    /** The number of the vertex at a point, given the normal of the polygon it belongs to. */
+    int vertexOf(OutlinePoint point, double[] normal);
+  }
+
+  /** One cell of the grid with the jumps on its sides. */
+  private final class Cell {
     private final int i;
     private final int j;
-    private final ToIntBiFunction<double[], double[]> vertices;
-    private final Plot3DTools.CellFaces faces;
-    private final List<double[]> points = new ArrayList<>(6);
-    private final List<Double> positions = new ArrayList<>(6);
+    private final double[][] corner;
+    /** The sides of the cell in the order its corners are walked; the last two run backwards. */
+    private final Jump[] jump;
+    private int count = 0;
+    private int first = -1;
 
-    Outline(int i, int j, ToIntBiFunction<double[], double[]> vertices,
-        Plot3DTools.CellFaces faces) {
+    /** The corners in the region, and where its edge crosses the sides without a jump. */
+    private boolean[] drawn;
+    private OutlinePoint[] crossings;
+
+    Cell(int i, int j, double[][][] whole) {
       this.i = i;
       this.j = j;
-      this.vertices = vertices;
-      this.faces = faces;
+      this.corner =
+          new double[][] {whole[i][j], whole[i + 1][j], whole[i + 1][j + 1], whole[i][j + 1]};
+      this.jump = new Jump[] {alongU[i][j], alongV[i + 1][j], alongU[i][j + 1], alongV[i][j]};
+      for (int k = 3; k >= 0; k--) {
+        if (jump[k] != null) {
+          count++;
+          first = k;
+        }
+      }
     }
 
-    void add(double[] point, double position) {
-      points.add(point);
-      positions.add(position);
+    boolean isComplete() {
+      return corner[0] != null && corner[1] != null && corner[2] != null && corner[3] != null;
     }
 
-    /** The surface at a jump on side <code>s</code>, next to the corner the side starts at or not. */
-    void addSide(Jump jump, int s, boolean atStart) {
+    private OutlinePoint corner(int k) {
+      return OutlinePoint.on(corner[k % 4], k % 4, i, j, k % 4);
+    }
+
+    /** The surface at the jump on side <code>s</code>, next to the corner it starts at or not. */
+    private OutlinePoint lip(int s, boolean atStart, int side) {
       final boolean forward = s < 2;
-      final double t = Math.min((jump.lo + jump.hi) / 2.0, 1.0 - 1.0e-9);
-      add(atStart == forward ? jump.before : jump.after, s + (forward ? t : 1.0 - t));
+      final boolean before = atStart == forward;
+      final double middle = Math.min((jump[s].lo + jump[s].hi) / 2.0, 1.0 - 1.0e-9);
+      final double t = before ? jump[s].lo : jump[s].hi;
+      return new OutlinePoint(before ? jump[s].before : jump[s].after,
+          s + (forward ? middle : 1.0 - middle), s == 1 ? i + 1 : s == 3 ? i : i + t,
+          s == 0 ? j : s == 2 ? j + 1 : j + t, side);
     }
 
     /**
-     * Draw the polygon.
-     *
-     * @param endsOnCut whether the line from its last point to the first one runs along the jump
+     * The polygons into which the corners fall once the crossed sides are taken away, each closed
+     * along the jump by the two points that bound it.
      */
-    void close(boolean endsOnCut) {
-      final double[] normal = normal();
-      final int n = points.size();
-      final int[] face = new int[n];
-      final double[] where = new double[n];
-      int count = 0;
-      int vertex = 0;
-      int start = 0;
-      for (int k = 0; k < n; k++) {
-        vertex = vertices.applyAsInt(points.get(k), normal);
-        if (k == 0) {
-          start = vertex;
+    private List<List<OutlinePoint>> sheets() {
+      final List<List<OutlinePoint>> sheets = new ArrayList<>();
+      if (count == 0) {
+        sheets.add(List.of(corner(0), corner(1), corner(2), corner(3)));
+      } else if (count == 1) {
+        // the cut ends inside the cell: it is opened along the crossed side only, and split at the
+        // middle of the side opposite so that neither half spans the jump
+        final int a = (first + 2) % 4;
+        final int b = (first + 3) % 4;
+        final OutlinePoint middle = OutlinePoint.on(
+            PrimitiveCollector3D.along(corner[a], corner[b], 0.5), a + 0.5, i, j, a);
+        sheets.add(List.of(lip(first, false, first), corner(first + 1), corner(a),
+            middle.goingOn(SPLIT)));
+        sheets.add(List.of(middle, corner(b), corner(first), lip(first, true, SPLIT)));
+      } else {
+        for (int s = 0; s < 4; s++) {
+          if (jump[s] == null) {
+            continue;
+          }
+          // the corners after side s, up to the next side the jump crosses
+          final List<OutlinePoint> sheet = new ArrayList<>(6);
+          sheet.add(lip(s, false, s));
+          int k = (s + 1) % 4;
+          sheet.add(corner(k));
+          while (jump[k] == null) {
+            k = (k + 1) % 4;
+            sheet.add(corner(k));
+          }
+          sheet.add(lip(k, true, CUT));
+          sheets.add(sheet);
         }
-        if (count == 0 || (face[count - 1] != vertex && face[0] != vertex)) {
-          face[count] = vertex;
-          where[count++] = positions.get(k);
-        }
       }
-      if (count >= 3) {
-        faces.add(i, j, Arrays.copyOf(face, count), Arrays.copyOf(where, count));
-      }
-      if (endsOnCut && vertex != start) {
-        rim.append(F.List(F.ZZ(vertex), F.ZZ(start)));
-      }
-      points.clear();
-      positions.clear();
+      return sheets;
     }
 
-    /** Newell's normal of the polygon, or <code>null</code> if it has no area. */
-    private double[] normal() {
-      double nx = 0.0;
-      double ny = 0.0;
-      double nz = 0.0;
-      for (int k = 0; k < points.size(); k++) {
-        final double[] p = points.get(k);
-        final double[] q = points.get((k + 1) % points.size());
-        nx += (p[1] - q[1]) * (p[2] + q[2]);
-        ny += (p[2] - q[2]) * (p[0] + q[0]);
-        nz += (p[0] - q[0]) * (p[1] + q[1]);
+    /** The parts of the sheets which lie in the region. */
+    private List<List<OutlinePoint>> parts() {
+      if (count == 1 && drawn[(first + 2) % 4] != drawn[(first + 3) % 4]) {
+        return partsAtEdge();
       }
-      final double length = Math.sqrt(nx * nx + ny * ny + nz * nz);
-      return length > 1e-12 ? new double[] {nx / length, ny / length, nz / length} : null;
+      final List<List<OutlinePoint>> parts = new ArrayList<>();
+      for (List<OutlinePoint> sheet : sheets()) {
+        parts.addAll(partsOf(sheet, true));
+      }
+      return parts;
     }
+
+    /**
+     * The two parts of a cell in which a jump runs from one side to the edge of the region, and the
+     * jump on this edge is looked for.
+     */
+    private List<List<OutlinePoint>> partsAtEdge() {
+      final List<List<OutlinePoint>> parts =
+          partsOf(List.of(lip(first, false, first), corner(first + 1), corner(first + 2),
+              corner(first + 3), corner(first), lip(first, true, EDGE)), false);
+      if (parts.size() != 2) {
+        return parts;
+      }
+      final List<OutlinePoint> before = parts.get(0);
+      final List<OutlinePoint> behind = parts.get(1);
+      final OutlinePoint p = before.get(before.size() - 1);
+      final OutlinePoint q = behind.get(0);
+      final Jump onEdge = locate(
+          t -> surface.point(p.i + t * (q.i - p.i), p.j + t * (q.j - p.j)), p.point, q.point,
+          surface.smallest);
+      if (onEdge != null && !onEdge.settled) {
+        // the edge itself is the one of the range at a pole
+        return parts;
+      }
+      // without a jump on the edge it has ended before
+      final int next = onEdge == null ? SPLIT : CUT;
+      final double[] middle = PrimitiveCollector3D.along(p.point, q.point, 0.5);
+      before.add(new OutlinePoint(onEdge == null ? middle : onEdge.before, p.position, p.i, p.j,
+          next));
+      behind.add(0, new OutlinePoint(onEdge == null ? middle : onEdge.after, q.position, q.i, q.j,
+          EDGE));
+      behind.set(behind.size() - 1, behind.get(behind.size() - 1).goingOn(next));
+      return parts;
+    }
+
+    /**
+     * The parts of an outline in the region, each with the points where the edge of the region
+     * crosses the outline; none if such a point isn't known.
+     */
+    private List<List<OutlinePoint>> partsOf(List<OutlinePoint> outline, boolean closed) {
+      final List<List<OutlinePoint>> parts = new ArrayList<>();
+      final int n = outline.size();
+      final boolean startsInside = isDrawn(outline.get(0));
+      boolean inside = startsInside;
+      List<OutlinePoint> part = inside ? new ArrayList<>() : null;
+      for (int m = 0; m < n; m++) {
+        final OutlinePoint p = outline.get(m);
+        if (inside) {
+          part.add(p);
+        }
+        if (m == n - 1 && !closed) {
+          break;
+        }
+        final OutlinePoint q = outline.get((m + 1) % n);
+        final boolean next = isDrawn(q);
+        if (next != inside) {
+          final OutlinePoint crossing = crossing(p, q, inside);
+          if (crossing == null) {
+            return List.of();
+          }
+          if (inside) {
+            part.add(crossing.goingOn(EDGE));
+            parts.add(part);
+            part = null;
+          } else {
+            part = new ArrayList<>();
+            part.add(crossing.goingOn(p.side));
+          }
+        }
+        inside = next;
+      }
+      if (part != null) {
+        if (closed && startsInside && !parts.isEmpty()) {
+          // the first part begins in the middle of this one
+          part.addAll(parts.get(0));
+          parts.set(0, part);
+        } else {
+          parts.add(part);
+        }
+      }
+      return parts;
+    }
+
+    private boolean isDrawn(OutlinePoint p) {
+      final int k = (int) p.position;
+      // a corner, or the middle of a side whose ends are both drawn or both not
+      return p.position == k || jump[k] == null ? drawn[k] : surface.inside(p.point, p.i, p.j);
+    }
+
+    /** Where the edge of the region crosses the outline between two of its points. */
+    private OutlinePoint crossing(OutlinePoint p, OutlinePoint q, boolean leaves) {
+      if (p.side >= 0 && jump[p.side] == null) {
+        return crossings[p.side];
+      }
+      final OutlinePoint edge = edgeBetween(leaves ? p : q, leaves ? q : p, p.side >= 0);
+      if (p.side < 0) {
+        return edge;
+      }
+      final double t = switch (p.side) {
+        case 0 -> edge.i - i;
+        case 1 -> edge.j - j;
+        case 2 -> i + 1 - edge.i;
+        default -> j + 1 - edge.j;
+      };
+      return new OutlinePoint(edge.point, p.side + Math.max(0.0, Math.min(1.0 - 1.0e-9, t)), edge.i,
+          edge.j, p.side);
+    }
+
+    /**
+     * Draw a polygon.
+     *
+     * @param edges collects its edges as {@link Plot3DTools#addRegionEdgeCells} has them, or
+     *        <code>null</code>
+     */
+    private boolean draw(List<OutlinePoint> polygon, Vertices vertices, Plot3DTools.CellFaces faces,
+        List<int[]> edges) {
+      final double[] normal = normal(polygon);
+      final int n = polygon.size();
+      final int[] vertex = new int[n];
+      final int[] face = new int[n];
+      final double[] where = new double[n];
+      int corners = 0;
+      for (int k = 0; k < n; k++) {
+        vertex[k] = vertices.vertexOf(polygon.get(k), normal);
+        if (corners == 0 || (face[corners - 1] != vertex[k] && face[0] != vertex[k])) {
+          face[corners] = vertex[k];
+          where[corners++] = polygon.get(k).position;
+        }
+      }
+      if (corners >= 3) {
+        faces.add(i, j, Arrays.copyOf(face, corners), Arrays.copyOf(where, corners));
+      }
+      for (int k = 0; k < n; k++) {
+        final int from = vertex[k];
+        final int to = vertex[(k + 1) % n];
+        final int side = polygon.get(k).side;
+        if (from == to) {
+          continue;
+        }
+        if (side == CUT) {
+          rim.append(F.List(F.ZZ(from), F.ZZ(to)));
+        } else if (edges != null
+            && (side == EDGE || side >= 0 && !(drawn[side] && drawn[(side + 1) % 4]))) {
+          edges.add(new int[] {Math.max(side, -1), i, j, from, to});
+        }
+      }
+      return corners >= 3;
+    }
+  }
+
+  /**
+   * Draw the cell with the lower corner <code>(i, j)</code>, sheet by sheet. A cell without a jump is
+   * drawn whole.
+   *
+   * @param whole the samples; nothing is drawn if a corner is missing
+   */
+  void drawCell(int i, int j, double[][][] whole, Vertices vertices,
+      Plot3DTools.CellFaces faces) {
+    final Cell cell = new Cell(i, j, whole);
+    if (cell.isComplete()) {
+      for (List<OutlinePoint> sheet : cell.sheets()) {
+        cell.draw(sheet, vertices, faces, null);
+      }
+    }
+  }
+
+  /**
+   * As {@link #drawCell}, only the part of the cell which lies in the region.
+   *
+   * @param whole the samples in and outside the region
+   * @param inside which samples lie in the region
+   * @param crossings where the edge of the region crosses the sides of the cell without a jump,
+   *        <code>null</code> where it doesn't
+   * @param edges collects the edges of the polygons as {@link Plot3DTools#addRegionEdgeCells} has
+   *        them
+   * @return whether the cell shows a part of the surface
+   */
+  boolean drawPart(int i, int j, double[][][] whole, boolean[][] inside, OutlinePoint[] crossings,
+      Vertices vertices, Plot3DTools.CellFaces faces, List<int[]> edges) {
+    final Cell cell = new Cell(i, j, whole);
+    if (!cell.isComplete()) {
+      return false;
+    }
+    cell.drawn = new boolean[] {inside[i][j], inside[i + 1][j], inside[i + 1][j + 1],
+        inside[i][j + 1]};
+    cell.crossings = crossings;
+    boolean any = false;
+    for (List<OutlinePoint> part : cell.parts()) {
+      any |= cell.draw(part, vertices, faces, edges);
+    }
+    return any;
+  }
+
+  /**
+   * The last point in the region on the way from a point in it to one outside.
+   *
+   * @param onSurface whether the way runs over the surface, or straight between the points
+   */
+  private OutlinePoint edgeBetween(OutlinePoint in, OutlinePoint out, boolean onSurface) {
+    double lo = 0.0;
+    double hi = 1.0;
+    OutlinePoint best = in;
+    for (int k = 0; k < RegionClip.CROSSING_ITERATIONS; k++) {
+      final double t = (lo + hi) / 2.0;
+      final double i = in.i + t * (out.i - in.i);
+      final double j = in.j + t * (out.j - in.j);
+      final double[] point =
+          onSurface ? surface.point(i, j) : PrimitiveCollector3D.along(in.point, out.point, t);
+      if (point != null && surface.inside(point, i, j)) {
+        lo = t;
+        best = new OutlinePoint(point, in.position, i, j, in.side);
+      } else {
+        hi = t;
+      }
+    }
+    return best;
+  }
+
+  /** Newell's normal of a polygon, or <code>null</code> if it has no area. */
+  private static double[] normal(List<OutlinePoint> polygon) {
+    double nx = 0.0;
+    double ny = 0.0;
+    double nz = 0.0;
+    for (int k = 0; k < polygon.size(); k++) {
+      final double[] p = polygon.get(k).point;
+      final double[] q = polygon.get((k + 1) % polygon.size()).point;
+      nx += (p[1] - q[1]) * (p[2] + q[2]);
+      ny += (p[2] - q[2]) * (p[0] + q[0]);
+      nz += (p[0] - q[0]) * (p[1] + q[1]);
+    }
+    final double length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    return length > 1e-12 ? new double[] {nx / length, ny / length, nz / length} : null;
   }
 }

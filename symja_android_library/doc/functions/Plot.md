@@ -28,6 +28,12 @@ A bound of the range can be infinite. The axis then squeezes the range into a fi
 >> Plot(Sin(x)/(1+x), {x, 0, Infinity}) 
 ```
 
+Options such as `Ticks`, `Exclusions`, `Epilog` or `PlotRange` take the coordinates, too:
+
+```
+>> Plot(ArcTan(x), {x, -Infinity, Infinity}, Epilog -> {Red, PointSize(0.02), Point({10, ArcTan(10)})}) 
+```
+
 ### Related terms 
 [JSForm](JSForm.md) [Manipulate](Manipulate.md) [ParametricPlot](ParametricPlot.md) [Plot3D](Plot3D.md)
 

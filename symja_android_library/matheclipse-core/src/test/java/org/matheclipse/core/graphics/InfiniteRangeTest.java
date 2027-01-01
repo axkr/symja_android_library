@@ -220,4 +220,57 @@ public class InfiniteRangeTest {
     check("Round(option(Plot(ArcTan(x),{x,-Infinity,Infinity},AxesOrigin->{5,0}),AxesOrigin),"
         + "0.01)", "{4.14,0.0}");
   }
+
+  /** The graphics drawn over or under the plot are given in the coordinates of the plot. */
+  @Test
+  public void epilogAndPrologTakeCoordinates() {
+    String plot = "option(Plot(ArcTan(x),{x,-Infinity,Infinity},Epilog->";
+    // the coordinates 2, 5, 10 stand at 1.92582, 4.14214, 6.18034
+    check(plot + "Point({10,1})),Epilog)", "Point({6.18034,1})");
+    check(plot + "{Red,PointSize(0.02),Point({{2,1},{-5,1}}),Line({{{2,0},{5,3}}}),"
+        + "Text(\"a\",{10,1},{-1,0})}),Epilog)",
+        "{RGBColor(1,0,0),PointSize(0.02),Point({{1.92582,1},{-4.14214,1}}),"
+            + "Line({{{1.92582,0},{4.14214,3}}}),Text(a,{6.18034,1},{-1,0})}");
+    check(plot + "{Point(Scaled({1/2,1/3})),Text(\"b\",Scaled({1/2,1})),"
+        + "Inset(Graphics(Point({10,1})),{10,1},{2,2}),Tooltip(Point({5,1}),\"{2,5}\")}),"
+        + "Epilog)",
+        "{Point(Scaled({1/2,1/3})),Text(b,Scaled({1/2,1})),"
+            + "Inset(Graphics(Point({10,1})),{6.18034,1},{2,2}),"
+            + "Tooltip(Point({4.14214,1}),{2,5})}");
+    // a box from 2 to 10, and a disc which fills the box from 0 to 10
+    check(plot + "Rectangle({2,0},{10,1})),Epilog)", "Rectangle({1.92582,0},{6.18034,1})");
+    check(plot + "Disk({5,1},5)),Epilog)", "Disk({3.09017,1},{3.09017,5})");
+    check("option(Plot(ArcTan(x),{x,0,Infinity},Prolog->Point({Infinity,1})),Prolog)",
+        "Point({9.99999,1})");
+    check(plot + "GraphicsComplex({{2,1},{5,1}},Line({1,2}))),Epilog)",
+        "GraphicsComplex({{1.92582,1},{4.14214,1}},Line({1,2}))");
+    check("option(ContourPlot(ArcTan(x)*y,{x,0,1},{y,0,Infinity},Epilog->Point({5,5})),Epilog)",
+        "Point({5,4.14214})");
+    check("option(LogLinearPlot(1/(1+x),{x,1,Infinity},Epilog->Point({100000,1/2})),Epilog)",
+        "Point({4.14214,1/2})");
+    // the axes of a curve are the ones of its points
+    check("option(ParametricPlot({ArcTan(t),1/(1+t^2)},{t,-Infinity,Infinity},"
+        + "Epilog->Point({1,1})),Epilog)", "Point({1,1})");
+  }
+
+  /** A curve is broken at a coordinate which is given as a number. */
+  @Test
+  public void numbersInExclusionsAreCoordinates() {
+    // the coordinates 5 and 20 and the power 5 of 10 stand at 4.142, 7.808 and 4.142
+    checkEnds("Plot(ArcTan(x),{x,-Infinity,Infinity},Exclusions->{20})", "{7.808,10}");
+    checkEnds("Plot(ArcTan(x),{x,-Infinity,Infinity},Exclusions->5)", "{4.142,10}");
+    checkEnds("Plot(ArcTan(x),{x,-Infinity,Infinity},Exclusions->{5,x==20})",
+        "{4.142,7.808,10}");
+    // a logarithmic axis is sampled up to 9.5
+    checkEnds("LogLinearPlot(1/(1+x),{x,1,Infinity},Exclusions->{-2,100000})", "{4.142,9.5}");
+    // the parameter 2, where the curve is at 2/3
+    checkEnds("ParametricPlot({t/(1+t),Exp(-t)},{t,0,Infinity},Exclusions->{2})", "{2/3,1}");
+  }
+
+  /** The lines of a plot end next to these numbers, one step of the sampling away at most. */
+  private void checkEnds(String plot, String ends) {
+    String last = "Map(#[[-1,1]]&,Cases(" + plot + ",Line(p_):>p,Infinity))";
+    check("Length(" + last + ")==Length(" + ends + ")", "True");
+    check("Max(Abs(" + last + "-" + ends + "))<0.35", "True");
+  }
 }

@@ -3,6 +3,7 @@ package org.matheclipse.core.graphics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Locale;
 import org.junit.jupiter.api.BeforeAll;
@@ -209,6 +210,149 @@ public class PlotRange3DClippingTest {
     int whole = faces(ball + "{-1,1}}]");
     int half = faces(ball + "{0,1}}]");
     assertTrue(half < 0.6 * whole, half + " of " + whole + " faces");
+  }
+
+  private static final String[] SURFACES = {"Plot3D[2*Sin[x*y],{x,-2,2},{y,-2,2},",
+      "Graphics3D[{Polygon[{{-2,-2,-3},{2,-2,-3},{0,2,3}}],Point[{0,0,1/4}]},",
+      "Graphics3D[Line[{{-1,0,-3},{1,0,3}}],"};
+
+  /** The range is written in the numbers of the axis, which a reversed axis runs through downwards. */
+  @Test
+  public void aReversedAxisIsCutAtItsRange() {
+    for (String surface : SURFACES) {
+      JsonNode scene = scene(surface + "ScalingFunctions->{\"Identity\",\"Identity\",\"Reverse\"},"
+          + "PlotRange->{-1/2,1},PlotRangePadding->None]");
+      assertTrue(scene.get("elements").size() > 0, surface + " is empty");
+      assertEquals(-1.0, low(scene, 2), 1e-9);
+      assertEquals(0.5, high(scene, 2), 1e-9);
+      assertFalse(scene.has("rangePlanes"), surface);
+      double[] z = extent(scene, 2);
+      if (!surface.contains("Point")) {
+        assertEquals(-1.0, z[0], 1e-5);
+        assertEquals(0.5, z[1], 1e-5);
+      }
+    }
+    assertNotNull(element(
+        scene(SURFACES[1] + "ScalingFunctions->\"Reverse\",PlotRange->{-1/2,1}]"), "Point"));
+  }
+
+  /** The box of a logarithmic axis stands at the logarithms, as its contents do. */
+  @Test
+  public void aLogarithmicAxisIsCutAtItsRange() {
+    String surface = "Graphics3D[{Polygon[{{0,0,1},{1,0,1},{0,1,10^4}}],"
+        + "Cuboid[{0,0,10},{1,1,1000}]},"
+        + "ScalingFunctions->{\"Identity\",\"Identity\",\"Log\"},PlotRangePadding->None,";
+    JsonNode all = scene(surface + "PlotRange->{{0,1},{0,1},{10,1000}}]");
+    assertEquals(1.0, low(all, 2), 1e-9);
+    assertEquals(3.0, high(all, 2), 1e-9);
+    assertFalse(all.has("rangePlanes"), "nothing sticks out of the box");
+    double[] z = extent(all, 2);
+    assertEquals(1.0, z[0], 1e-5);
+    assertEquals(3.0, z[1], 1e-5);
+
+    JsonNode half = scene(surface + "PlotRange->{{0,1},{0,1},{10,100}}]");
+    assertEquals(2.0, high(half, 2), 1e-9);
+    assertEquals(1, half.get("rangePlanes").size());
+    assertEquals(2.0, half.get("rangePlanes").get(0).get(3).asDouble(), 1e-5);
+    // a range from 0 or below has no end on this axis
+    JsonNode open = scene(surface + "PlotRange->{{0,1},{0,1},{0,100}}]");
+    assertEquals(0.0, low(open, 2), 1e-9);
+    assertEquals(2.0, high(open, 2), 1e-9);
+    assertEquals(2.0, extent(open, 2)[1], 1e-5);
+  }
+
+  /** What lies on a side of the box belongs to it, in spite of a rounding error. */
+  @Test
+  public void aFaceOnTheLimitIsDrawn() {
+    String flat = "Plot3D[0.1+0.2,{x,0,1},{y,0,1},Mesh->None,BoundaryStyle->None,";
+    JsonNode polygon = element(scene(flat + "PlotRange->{0,0.3}]"), "Polygon");
+    assertNotNull(polygon, "the plane is cut away");
+    assertTrue(polygon.get("indices").size() > 6);
+    JsonNode scene = scene("Graphics3D[{Point[{0,0,0.1+0.2}],Line[{{0,0,0.1+0.2},{1,0,0.1+0.2}}]},"
+        + "PlotRange->{{0,1},{0,1},{0,0.3}}]");
+    assertNotNull(element(scene, "Point"));
+    assertNotNull(element(scene, "Line"));
+    assertNull(element(scene("Graphics3D[Point[{0,0,0.31}],PlotRange->{{0,1},{0,1},{0,0.3}}]"),
+        "Point"));
+  }
+
+  /** The smallest and largest coordinate of the vertices of the polygons and lines of a scene. */
+  private static double[] extent(JsonNode scene, int axis) {
+    double[] extent = {Double.MAX_VALUE, -Double.MAX_VALUE};
+    for (JsonNode element : scene.get("elements")) {
+      if (element.has("polylines")) {
+        element.get("polylines").forEach(line -> extend(extent, line, axis));
+      } else if (element.get("type").asText().equals("Polygon")) {
+        extend(extent, element.get("points"), axis);
+      }
+    }
+    return extent;
+  }
+
+  private static void extend(double[] extent, JsonNode points, int axis) {
+    for (int i = axis; i < points.size(); i += 3) {
+      extent[0] = Math.min(extent[0], points.get(i).asDouble());
+      extent[1] = Math.max(extent[1], points.get(i).asDouble());
+    }
+  }
+
+  /** Every surface with a pole goes on up to the sides of the box which all of them share. */
+  @Test
+  public void allSurfacesEndAtTheSharedBox() {
+    for (String plot : new String[] {
+        "ParametricPlot3D[{{1/(u^2-v^2+2),u,v},{20*u,u,v}},{u,-2,2},{v,-2,2}",
+        "ParametricPlot3D[{{20*u,u,v},{1/(u^2-v^2+2),u,v}},{u,-2,2},{v,-2,2}"}) {
+      for (String exclusions : new String[] {"]", ",Exclusions->None]"}) {
+        JsonNode scene = scene(plot + ",Mesh->None,BoundaryStyle->None" + exclusions);
+        int surfaces = 0;
+        for (JsonNode element : scene.get("elements")) {
+          if (!element.get("type").asText().equals("Polygon")) {
+            continue;
+          }
+          surfaces++;
+          double[] x = {Double.MAX_VALUE, -Double.MAX_VALUE};
+          JsonNode points = element.get("points");
+          extend(x, points, 0);
+          assertEquals(-40.0, x[0], 0.01, plot);
+          assertEquals(40.0, x[1], 0.01, plot);
+          if (x[1] - x[0] > 0 && isReciprocal(points)) {
+            assertNoFaceThroughThePole(element);
+          }
+        }
+        assertEquals(2, surfaces);
+      }
+    }
+    JsonNode turned = scene("RevolutionPlot3D[{{r,1/(r-1)},{r,30*r-45}},{r,0,3},Mesh->None]");
+    JsonNode sphere = scene("SphericalPlot3D[{2/Cos[t],30},{t,0,Pi},{p,0,2*Pi},Mesh->None]");
+    double[] z = {Double.MAX_VALUE, -Double.MAX_VALUE};
+    extend(z, element(turned, "Polygon").get("points"), 2);
+    assertEquals(45.0, z[1], 0.1);
+    double[] x = {Double.MAX_VALUE, -Double.MAX_VALUE};
+    extend(x, element(sphere, "Polygon").get("points"), 0);
+    assertEquals(30.0, x[1], 0.1);
+  }
+
+  private static boolean isReciprocal(JsonNode points) {
+    for (int i = 0; i < points.size(); i += 3) {
+      double u = points.get(i + 1).asDouble();
+      if (Math.abs(points.get(i).asDouble() - 20 * u) > 1e-3) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** <code>1/(u^2-v^2+2)</code> has one sign on each side of the pole. */
+  private static void assertNoFaceThroughThePole(JsonNode polygon) {
+    JsonNode points = polygon.get("points");
+    JsonNode indices = polygon.get("indices");
+    for (int t = 0; t < indices.size(); t += 3) {
+      int negative = 0;
+      for (int k = 0; k < 3; k++) {
+        negative += points.get(3 * indices.get(t + k).asInt()).asDouble() < 0 ? 1 : 0;
+      }
+      assertTrue(negative == 0 || negative == 3, "a face runs through the pole");
+    }
   }
 
   private static int faces(String input) {

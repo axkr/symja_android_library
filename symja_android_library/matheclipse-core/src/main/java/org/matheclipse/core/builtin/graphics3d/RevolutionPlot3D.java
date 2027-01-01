@@ -1,7 +1,9 @@
 package org.matheclipse.core.builtin.graphics3d;
 
 import org.matheclipse.core.builtin.graphics.PlotEndpoints;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -79,13 +81,13 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     IASTAppendable graphicsList = F.ListAlloc(functions.size());
     final VisibleRange visible = new VisibleRange(options);
     options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.size());
+    List<Supplier<IExpr>> surfaces = new ArrayList<>();
     for (int k = 0; k < functions.size(); k++) {
-      IExpr surface = buildSurface(functions.get(k), k, tVar, t, thetaVar, theta, axis, samples,
-          options, colorBuilder, engine, visible);
-      if (surface.isPresent()) {
-        graphicsList.append(surface);
-      }
+      surfaces.add(buildSurface(functions.get(k), k, tVar, t, thetaVar, theta, axis, samples,
+          options, colorBuilder, engine, visible));
     }
+    // each surface is cut at the range of all of them
+    surfaces.forEach(surface -> graphicsList.appendIfPresent(surface.get()));
     if (graphicsList.argSize() == 0) {
       return F.NIL;
     }
@@ -141,7 +143,13 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     return axis;
   }
 
-  private static IExpr buildSurface(IExpr func, int index, IExpr tVar, double[] t,
+  /**
+   * Sample a surface.
+   *
+   * @return draws the surface, once all surfaces are sampled; it gives {@code F.NIL} if there is
+   *         nothing to draw
+   */
+  private static Supplier<IExpr> buildSurface(IExpr func, int index, IExpr tVar, double[] t,
       IExpr thetaVar, double[] theta, double[] axis, int[] plotPoints, IExpr[] options,
       PlotColorFunction.Builder colorBuilder, EvalEngine engine,
       VisibleRange visible) {
@@ -215,13 +223,25 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
     if (!any) {
-      return F.NIL;
+      return () -> F.NIL;
     }
 
-    final VisibleRange.Samples part = visible.cut(grid, unmasked, insideGrid, sampler, t[0],
-        tStep, theta[0], thetaStep);
-    SurfaceJumps jumps = Plot3DTools.jumps(grid, part.unmasked(), part.sampler(), t[0], tStep,
-        theta[0], thetaStep, options);
+    final Supplier<VisibleRange.Samples> taken =
+        visible.take(grid, unmasked, insideGrid, sampler, t[0], tStep, theta[0], thetaStep);
+    return () -> drawSurface(taken.get(), index, t, theta, axis, turning, options, colorBuilder,
+        engine);
+  }
+
+  /** Draw the part of a surface which is in the visible range. */
+  private static IExpr drawSurface(VisibleRange.Samples part, int index, double[] t,
+      double[] theta, double[] axis, boolean turning, IExpr[] options,
+      PlotColorFunction.Builder colorBuilder, EvalEngine engine) {
+    final double[][][] grid = part.grid();
+    final int nT = grid.length;
+    final int nTheta = grid[0].length;
+    final double tStep = (t[1] - t[0]) / (nT - 1);
+    final double thetaStep = (theta[1] - theta[0]) / (nTheta - 1);
+    SurfaceJumps jumps = Plot3DTools.jumps(part, t[0], tStep, theta[0], thetaStep, options);
 
     final double[] box = part.box();
     // the radius of revolution is how far the point is from the axis of it
@@ -261,6 +281,9 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
       // the shades take the place of the colour function
       colors = null;
     }
+    final Plot3DTools.SurfaceColors coloring = colors == null ? null
+        : (p, i, j) -> colorMap.color(p[0], p[1], p[2], t[0] + i * tStep, theta[0] + j * thetaStep,
+            distanceFromAxis(p, axis));
     GraphicsComplexBuilder builder =
         Plot3DTools.surfaceBuilder(index, colors != null, !shaded, options);
     boolean wrapTheta = !turning && Math.abs((theta[1] - theta[0]) - 2 * Math.PI) < 1e-9;
@@ -274,7 +297,7 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
             p -> distanceFromAxis(p, axis), options, engine)
         : null;
     final Plot3DTools.CutCells cutCells = Plot3DTools.addParameterSurface(builder, grid, false,
-        wrapTheta, colors, part.unmasked(), part.inside(), edge, jumps, patches,
+        wrapTheta, colors, coloring, part.unmasked(), part.inside(), edge, jumps, patches,
         options[Plot3DTools.X_MESH], options);
     return Plot3DTools.withCurves(builder, grid, jumps, cutCells, options);
   }

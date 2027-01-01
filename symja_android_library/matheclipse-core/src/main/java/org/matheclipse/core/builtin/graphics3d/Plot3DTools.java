@@ -746,12 +746,13 @@ public final class Plot3DTools {
         if (i + 1 < nx && grid[i + 1][j] != null
             && (!isDrawn(grid, cutCells, i, j - 1) || !isDrawn(grid, cutCells, i, j))) {
           addGridLine(segments, builder, grid[i][j], grid[i + 1][j],
-              jumps == null ? null : jumps.alongU(i, j));
+              jumps == null ? null : jumps.drawnBetween(grid[i][j], grid[i + 1][j], i, j, 1, 0));
         }
         if (j + 1 < ny && grid[i][j + 1] != null
             && (!isDrawn(grid, cutCells, i - 1, j) || !isDrawn(grid, cutCells, i, j))) {
           addGridLine(segments, builder, grid[i][j], grid[i][j + 1],
-              jumps == null ? null : jumps.alongV(i, j));
+              jumps == null ? null
+                  : jumps.drawnBetween(grid[i][j], grid[i][j + 1], i, j, 0, 1));
         }
       }
     }
@@ -795,7 +796,8 @@ public final class Plot3DTools {
       for (int j = 0; j + 1 < cols; j++) {
         if (grid[i][j] != null && grid[i][j + 1] != null) {
           addGridLine(ends, builder, grid[i][j], grid[i][j + 1],
-              jumps == null ? null : jumps.alongV(i, j));
+              jumps == null ? null
+                  : jumps.drawnBetween(grid[i][j], grid[i][j + 1], i, j, 0, 1));
         }
       }
     }
@@ -823,7 +825,7 @@ public final class Plot3DTools {
     for (int i = 0; i + 1 < grid.length; i++) {
       if (grid[i][j] != null && grid[i + 1][j] != null) {
         addGridLine(segments, builder, grid[i][j], grid[i + 1][j],
-            jumps == null ? null : jumps.alongU(i, j));
+            jumps == null ? null : jumps.drawnBetween(grid[i][j], grid[i + 1][j], i, j, 1, 0));
       }
     }
   }
@@ -840,33 +842,40 @@ public final class Plot3DTools {
   }
 
   /**
-   * The jumps of a surface over two parameters; <code>null</code> if it has none or if
-   * <code>Exclusions</code> is not <code>Automatic</code>.
+   * The jumps of a surface over two parameters, if <code>Exclusions</code> is
+   * <code>Automatic</code>, and the poles between two visible samples; <code>null</code> if it has
+   * none.
    */
-  static SurfaceJumps jumps(double[][][] grid, double[][][] unmasked, SurfaceSampler sampler,
-      double u0, double uStep, double v0, double vStep, IExpr[] options) {
-    return options[X_EXCLUSIONS].isAutomatic()
-        ? SurfaceJumps.detect(grid, unmasked, sampler, u0, uStep, v0, vStep) : null;
+  static SurfaceJumps jumps(VisibleRange.Samples part, double u0, double uStep, double v0,
+      double vStep, IExpr[] options) {
+    final SurfaceJumps jumps = options[X_EXCLUSIONS].isAutomatic()
+        ? SurfaceJumps.detect(part.grid(), part.unmasked(), part.sampler(), u0, uStep, v0, vStep)
+        : null;
+    return part.usual() == null ? jumps
+        : SurfaceJumps.openPoles(jumps, part.grid(), part.unmasked(), part.sampler(), u0, uStep, v0,
+            vStep, part.usual(), part.box());
   }
 
   /**
    * Draw a surface over two parameters with its mesh.
    *
+   * @param colors the colours of the samples, or {@code null}
+   * @param coloring the colours between the samples, or {@code null}
    * @param jumps where the surface is left open, {@code null} if it is continuous
    * @param patches paints the faces in the colours of {@code MeshShading}, or {@code null}
    * @param meshOption the mesh along the parameters, not used with {@code patches}
    */
   static CutCells addParameterSurface(GraphicsComplexBuilder builder, double[][][] grid,
-      boolean wrapU, boolean wrapV, IExpr[][] colors, double[][][] unmasked, boolean[][] inside,
-      RegionEdge edge, SurfaceJumps jumps, MeshPatches patches, IExpr meshOption,
-      IExpr[] options) {
+      boolean wrapU, boolean wrapV, IExpr[][] colors, SurfaceColors coloring,
+      double[][][] unmasked, boolean[][] inside, RegionEdge edge, SurfaceJumps jumps,
+      MeshPatches patches, IExpr meshOption, IExpr[] options) {
     if (patches == null) {
-      return addSurface(builder, grid, wrapU, wrapV, colors, true, meshOption,
+      return addSurface(builder, grid, wrapU, wrapV, colors, coloring, true, meshOption,
           options[X_MESH_STYLE], unmasked, inside, edge, jumps,
           (i, j, vertices, positions) -> builder.addPolygon(vertices));
     }
-    final CutCells cutCells = addSurface(builder, grid, wrapU, wrapV, colors, true, S.None, null,
-        unmasked, inside, edge, jumps, patches);
+    final CutCells cutCells = addSurface(builder, grid, wrapU, wrapV, colors, coloring, true,
+        S.None, null, unmasked, inside, edge, jumps, patches);
     patches.draw(options[X_MESH_STYLE]);
     return cutCells;
   }
@@ -1501,6 +1510,16 @@ public final class Plot3DTools {
     double[] crossing(int i1, int j1, int i2, int j2);
   }
 
+  /** The colour of a surface at a point between its samples. */
+  @FunctionalInterface
+  interface SurfaceColors {
+    /**
+     * @param point the point of the surface
+     * @param i its place in the grid, with the sample {@code (i, j)} at whole numbers
+     */
+    IExpr colorAt(double[] point, double i, double j);
+  }
+
   /** Takes the faces of a surface cell by cell. */
   @FunctionalInterface
   public interface CellFaces {
@@ -1537,20 +1556,21 @@ public final class Plot3DTools {
   public static CutCells addSurface(GraphicsComplexBuilder builder, double[][][] grid,
       boolean wrapU, boolean wrapV, IExpr[][] colors, boolean smooth, IExpr meshOption,
       IExpr meshStyle, double[][][] unmasked, boolean[][] inside, RegionEdge edge) {
-    return addSurface(builder, grid, wrapU, wrapV, colors, smooth, meshOption, meshStyle, unmasked,
-        inside, edge, null, (i, j, vertices, positions) -> builder.addPolygon(vertices));
+    return addSurface(builder, grid, wrapU, wrapV, colors, null, smooth, meshOption, meshStyle,
+        unmasked, inside, edge, null, (i, j, vertices, positions) -> builder.addPolygon(vertices));
   }
 
   /**
    * As {@link #addSurface}, handing the faces of the surface to {@code faces}. In a direction that
    * closes on itself this includes the cells between the last sample and the first one.
    *
+   * @param coloring the colours of the points at a jump, {@code null} if {@code colors} is
    * @param jumps where the surface is left open, {@code null} if it is continuous
    */
   static CutCells addSurface(GraphicsComplexBuilder builder, double[][][] grid, boolean wrapU,
-      boolean wrapV, IExpr[][] colors, boolean smooth, IExpr meshOption, IExpr meshStyle,
-      double[][][] unmasked, boolean[][] inside, RegionEdge edge, SurfaceJumps jumps,
-      CellFaces faces) {
+      boolean wrapV, IExpr[][] colors, SurfaceColors coloring, boolean smooth, IExpr meshOption,
+      IExpr meshStyle, double[][][] unmasked, boolean[][] inside, RegionEdge edge,
+      SurfaceJumps jumps, CellFaces faces) {
     int rows = grid.length;
     if (rows == 0) {
       return null;
@@ -1574,10 +1594,16 @@ public final class Plot3DTools {
       }
     }
 
+    final SurfaceJumps.Vertices atJumps = (at, normal) -> {
+      final double[] p = at.point();
+      return builder.addVertex(p[0], p[1], p[2], normal,
+          coloring == null ? null : coloring.colorAt(p, at.i(), at.j()));
+    };
     if (jumps != null) {
-      addLips(builder, grid, normals, colors, jumps);
+      addLips(grid, normals, jumps, atJumps);
     }
 
+    final boolean clipped = unmasked != null && inside != null && edge != null;
     int lastRow = wrapU ? rows : rows - 1;
     int lastCol = wrapV ? cols : cols - 1;
     for (int i = 0; i < lastRow; i++) {
@@ -1596,9 +1622,11 @@ public final class Plot3DTools {
           continue;
         }
         if (jumps != null && jumps.opens(i, j)) {
-          jumps.drawCell(i, j, grid,
-              (point, normal) -> builder.addVertex(point[0], point[1], point[2], normal, null),
-              faces);
+          if (!clipped) {
+            jumps.drawCell(i, j, grid, atJumps, faces);
+          }
+          // the edge of a region may run between the corners and the jump, so such a cell is drawn
+          // with the cells on the edge
           continue;
         }
         // One winding for every 3D plot: counter-clockwise seen from increasing z, so that the
@@ -1612,50 +1640,34 @@ public final class Plot3DTools {
     // Every grid line the region boundary crosses gets one vertex, shared by the two cells that
     // meet along it and by the mesh line that runs down it. Placing it once is what keeps the cut
     // cells from cracking apart and the mesh from stopping a sample short of the edge.
-    int[][][] crossings = unmasked != null && inside != null && edge != null
-        ? regionCrossings(builder, unmasked, inside, normals, colors, edge, rows, cols)
+    int[][][] crossings = clipped
+        ? regionCrossings(builder, unmasked, inside, normals, colors, edge, jumps, rows, cols)
         : null;
-    if (crossings != null && jumps != null) {
-      removeJumps(crossings, jumps);
-    }
     CutCells cutCells = crossings == null ? null
         : addRegionEdgeCells(builder, grid, unmasked, inside, indices, crossings, jumps, rows,
-            cols, faces);
+            cols, atJumps, faces);
 
     if (showMesh(meshOption)) {
-      addMeshLines(builder, indices, crossings, jumps, rows, cols, wrapU, wrapV, meshOption,
+      addMeshLines(builder, grid, indices, crossings, jumps, rows, cols, wrapU, wrapV, meshOption,
           meshStyle);
     }
     return cutCells;
   }
 
-  /** Forget the crossings of the region's edge with the grid lines on which the surface jumps. */
-  private static void removeJumps(int[][][] crossings, SurfaceJumps jumps) {
-    for (int i = 0; i < crossings[0].length; i++) {
-      for (int j = 0; j < crossings[0][i].length; j++) {
-        if (jumps.alongU(i, j) != null) {
-          crossings[0][i][j] = -1;
-        }
-        if (jumps.alongV(i, j) != null) {
-          crossings[1][i][j] = -1;
-        }
-      }
-    }
-  }
-
   /**
-   * Add the points next to the jumps, each with the normal and the colour of the sample on its side.
+   * Add the points up to which the surface is drawn next to the jumps, each with the normal of the
+   * sample on its side.
    */
-  private static void addLips(GraphicsComplexBuilder builder, double[][][] grid,
-      double[][][] normals, IExpr[][] colors, SurfaceJumps jumps) {
+  private static void addLips(double[][][] grid, double[][][] normals, SurfaceJumps jumps,
+      SurfaceJumps.Vertices vertices) {
     final int[][] directions = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     for (int i = 0; i < grid.length; i++) {
       for (int j = 0; j < grid[0].length; j++) {
         for (int[] d : directions) {
-          final double[] lip = grid[i][j] == null ? null : jumps.lip(i, j, d[0], d[1]);
+          final SurfaceJumps.OutlinePoint lip =
+              grid[i][j] == null ? null : jumps.end(grid[i][j], i, j, d[0], d[1]);
           if (lip != null) {
-            builder.addVertex(lip[0], lip[1], lip[2], normals == null ? null : normals[i][j],
-                colors == null ? null : colors[i][j]);
+            vertices.vertexOf(lip, normals == null ? null : normals[i][j]);
           }
         }
       }
@@ -1825,8 +1837,8 @@ public final class Plot3DTools {
    *         {@code (i, j)} to {@code (i, j + 1)}, each {@code -1} where the boundary does not cross
    */
   private static int[][][] regionCrossings(GraphicsComplexBuilder builder, double[][][] unmasked,
-      boolean[][] inside, double[][][] normals, IExpr[][] colors, RegionEdge edge, int rows,
-      int cols) {
+      boolean[][] inside, double[][][] normals, IExpr[][] colors, RegionEdge edge,
+      SurfaceJumps jumps, int rows, int cols) {
     int[][] alongU = new int[rows][cols];
     int[][] alongV = new int[rows][cols];
     for (int[] row : alongU) {
@@ -1839,11 +1851,13 @@ public final class Plot3DTools {
       for (int j = 0; j < cols; j++) {
         if (i + 1 < rows) {
           alongU[i][j] =
-              crossingVertex(builder, unmasked, inside, normals, colors, edge, i, j, i + 1, j);
+              crossingVertex(builder, unmasked, inside, normals, colors, edge, jumps, i, j,
+                  i + 1, j);
         }
         if (j + 1 < cols) {
           alongV[i][j] =
-              crossingVertex(builder, unmasked, inside, normals, colors, edge, i, j, i, j + 1);
+              crossingVertex(builder, unmasked, inside, normals, colors, edge, jumps, i, j,
+                  i, j + 1);
         }
       }
     }
@@ -1858,8 +1872,8 @@ public final class Plot3DTools {
    * along the edge is lit and coloured like the surface it belongs to.
    */
   private static int crossingVertex(GraphicsComplexBuilder builder, double[][][] unmasked,
-      boolean[][] inside, double[][][] normals, IExpr[][] colors, RegionEdge edge, int i1, int j1,
-      int i2, int j2) {
+      boolean[][] inside, double[][][] normals, IExpr[][] colors, RegionEdge edge,
+      SurfaceJumps jumps, int i1, int j1, int i2, int j2) {
     if (inside[i1][j1] == inside[i2][j2] || unmasked[i1][j1] == null || unmasked[i2][j2] == null) {
       return -1;
     }
@@ -1867,7 +1881,10 @@ public final class Plot3DTools {
     int fj = inside[i1][j1] ? j1 : j2;
     int ti = inside[i1][j1] ? i2 : i1;
     int tj = inside[i1][j1] ? j2 : j1;
-    double[] point = edge.crossing(fi, fj, ti, tj);
+    // the surface may end at a jump before it reaches the boundary
+    final SurfaceJumps.OutlinePoint atJump =
+        jumps == null ? null : jumps.end(unmasked[fi][fj], fi, fj, ti - fi, tj - fj);
+    double[] point = atJump == null ? edge.crossing(fi, fj, ti, tj) : atJump.point();
     if (point == null) {
       return -1;
     }
@@ -1882,11 +1899,11 @@ public final class Plot3DTools {
    * The corners that are inside and the points where the boundary meets the cell's own edges,
    * walked in the order the quads are, so the winding - and with it which face the lights see -
    * stays the same. A cell whose inside corners are diagonally opposite is crossed twice: it shows
-   * one triangle at each of the two corners.
+   * one triangle at each of the two corners. A cell which a jump crosses is cut at the jump first.
    */
   private static CutCells addRegionEdgeCells(GraphicsComplexBuilder builder, double[][][] grid,
       double[][][] unmasked, boolean[][] inside, int[][] indices, int[][][] crossings,
-      SurfaceJumps jumps, int rows, int cols, CellFaces faces) {
+      SurfaceJumps jumps, int rows, int cols, SurfaceJumps.Vertices atJumps, CellFaces faces) {
     final boolean[][] drawn = new boolean[rows][cols];
     // {side of the cell or -1 for the cut, lower corner i, j, first vertex, second vertex}
     final List<int[]> edges = new java.util.ArrayList<>();
@@ -1905,8 +1922,8 @@ public final class Plot3DTools {
           }
           mixed |= inside[ci[k]][cj[k]] != inside[ci[0]][cj[0]];
         }
-        // a cell which a jump crosses as well has no edge of the region to be cut along
-        if (!complete || !mixed || (jumps != null && jumps.opens(i, j))) {
+        final boolean opened = jumps != null && jumps.opens(i, j);
+        if (!complete || !mixed && !opened) {
           continue;
         }
         // the crossing on each of the four cell edges, in the order they are walked
@@ -1916,6 +1933,18 @@ public final class Plot3DTools {
           edgePosition[k] = onEdge[k] < 0 ? k
               : k + fractionBetween(builder.coordinatesOf(onEdge[k]), unmasked[ci[k]][cj[k]],
                   unmasked[ci[(k + 1) % 4]][cj[(k + 1) % 4]]);
+        }
+        if (opened) {
+          // cut at the jump first, and its sheets along the edge of the region
+          final SurfaceJumps.OutlinePoint[] onSides = new SurfaceJumps.OutlinePoint[4];
+          for (int k = 0; k < 4; k++) {
+            if (onEdge[k] >= 0) {
+              onSides[k] = SurfaceJumps.OutlinePoint.on(builder.coordinatesOf(onEdge[k]),
+                  edgePosition[k], i, j, k);
+            }
+          }
+          drawn[i][j] = jumps.drawPart(i, j, unmasked, inside, onSides, atJumps, faces, edges);
+          continue;
         }
         if (inside[i][j] == inside[i + 1][j + 1] && inside[i + 1][j] == inside[i][j + 1]) {
           for (int k = 0; k < 4; k++) {
@@ -2018,7 +2047,8 @@ public final class Plot3DTools {
    * The last line in each direction is always drawn, so the surface is bounded on all four sides
    * however the spacing divides the sampling.
    */
-  private static void addMeshLines(GraphicsComplexBuilder builder, int[][] indices,
+  private static void addMeshLines(GraphicsComplexBuilder builder, double[][][] grid,
+      int[][] indices,
       int[][][] crossings, SurfaceJumps jumps, int rows, int cols, boolean wrapU, boolean wrapV,
       IExpr meshOption, IExpr meshStyle) {
     int strideU = meshStride(meshOption, rows);
@@ -2033,7 +2063,8 @@ public final class Plot3DTools {
       }
       final int row = i;
       addRun(builder, indices[i], crossings == null ? null : crossings[1][i], cols, wrapV,
-          jumps == null ? k -> null : k -> jumps.alongV(row, k));
+          jumps == null ? k -> null : k -> jumps.drawnBetween(grid[row][k],
+              grid[row][k + 1], row, k, 0, 1));
     }
     for (int j = 0; j < cols; j++) {
       if (j % strideV != 0 && j != cols - 1) {
@@ -2049,7 +2080,8 @@ public final class Plot3DTools {
       }
       final int col = j;
       addRun(builder, column, columnCrossings, rows, wrapU,
-          jumps == null ? k -> null : k -> jumps.alongU(k, col));
+          jumps == null ? k -> null : k -> jumps.drawnBetween(grid[k][col],
+              grid[k + 1][col], k, col, 1, 0));
     }
   }
 

@@ -4828,31 +4828,7 @@ final class FlatModel {
     /** The forms of the calls in the equations; equal ones share their last values. */
     private final Map<IAST, Form> forms = new ConcurrentHashMap<>();
 
-    /** The numbers for one of the forms. */
-    private record Point(NumericProcedure.NumberFunction function, double[] numbers) {
-      @Override
-      public boolean equals(Object other) {
-        return other instanceof Point point && function == point.function
-            && Arrays.equals(numbers, point.numbers);
-      }
-
-      @Override
-      public int hashCode() {
-        return Arrays.hashCode(numbers);
-      }
-    }
-
-    private static final int MAX_POINTS = 64;
-
-    /** The numbers in the outputs at the last points. */
-    private final Map<Point, double[]> points = new LinkedHashMap<>(MAX_POINTS, 0.75f, true) {
-      private static final long serialVersionUID = 1L;
-
-      @Override
-      protected boolean removeEldestEntry(Map.Entry<Point, double[]> eldest) {
-        return size() > MAX_POINTS;
-      }
-    };
+    private final LastValues points = new LastValues();
 
     @Override
     public double machineValue(double[] arguments) {
@@ -4883,12 +4859,9 @@ final class FlatModel {
 
     private double number(NumericProcedure.NumberFunction function, double[] numbers,
         int element) {
-      Point point = new Point(function, numbers);
-      synchronized (points) {
-        double[] known = points.get(point);
-        if (known != null) {
-          return element < known.length ? known[element] : Double.NaN;
-        }
+      double[] known = points.get(function, numbers);
+      if (known != null) {
+        return element < known.length ? known[element] : Double.NaN;
       }
       if (failures.get() > MAX_FAILURES) {
         return Double.NaN;
@@ -4903,9 +4876,7 @@ final class FlatModel {
         // the evaluation of the call gives the message
         return Double.NaN;
       }
-      synchronized (points) {
-        points.put(point, values);
-      }
+      points.put(function, numbers, values);
       return element < values.length ? values[element] : Double.NaN;
     }
 
