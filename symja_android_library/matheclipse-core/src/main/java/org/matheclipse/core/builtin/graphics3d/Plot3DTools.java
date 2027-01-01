@@ -223,17 +223,43 @@ public final class Plot3DTools {
   }
 
   /**
-   * The lighting a plotted surface is lit by.
-   *
-   * <p>
-   * Lights each surface with lights tinted to that surface's own colour, which comes out as the
-   * surface colour rendered faithfully with a white highlight. A surface in its default colour
-   * carries such lights in its style, see {@link #ownLights(IExpr[])}. This is the setting for the
-   * others, and it is what keeps two surfaces in one picture showing the two different colours they
-   * were given. The coloured lights of {@code Lighting -> Automatic} stay
-   * the default for a hand written {@code Graphics3D}.
+   * The lighting which shows the colours of a <code>ColorFunction</code> as they are given, see
+   * {@link #plotLighting}.
    */
   public static final IExpr PLOT_LIGHTING = F.stringx("Neutral");
+
+  /**
+   * The <code>Lighting</code> of a plot.
+   *
+   * <p>
+   * A surface in its default colour carries lights in shades of that colour in its style, see
+   * {@link #ownLights(IExpr[])}. A surface in a colour given by the call is lit by the coloured
+   * lights of <code>Automatic</code>, as an object in a hand written <code>Graphics3D</code> is. A
+   * <code>ColorFunction</code> and <code>MeshShading</code> need the white lights of
+   * {@link #PLOT_LIGHTING}.
+   *
+   * @param content the graphics primitives of the plot
+   * @param ownLights whether the surfaces in a default colour carry their own lights
+   */
+  static IExpr plotLighting(IExpr content, boolean ownLights) {
+    return ownLights && hasStyledSurface(content) ? S.Automatic : PLOT_LIGHTING;
+  }
+
+  /** The <code>Lighting</code> of a plot with the common options of the surface plots. */
+  static IExpr plotLighting(IExpr content, IExpr[] options) {
+    return plotLighting(content, ownLights(options) && !MeshPatches.paints(options));
+  }
+
+  /** Whether there are faces without lights and without vertex colours of their own. */
+  private static boolean hasStyledSurface(IExpr content) {
+    if (content.isAST(S.GraphicsComplex) && content.argSize() >= 2) {
+      final IExpr primitives = content.second();
+      return GraphicsOptions.optionValue((IAST) content, S.VertexColors, F.NIL).isNIL()
+          && primitives.isFree(x -> x.isRuleAST() && x.first() == S.Lighting, false)
+          && !primitives.isFree(x -> x.isAST(S.Polygon), false);
+    }
+    return content.isAST() && ((IAST) content).exists(Plot3DTools::hasStyledSurface);
+  }
 
   /** The mesh line colour which is drawn on a surface. */
   public static final IAST MESH_STYLE = F.GrayLevel(F.num(0.2));
@@ -264,16 +290,6 @@ public final class Plot3DTools {
       {0.280264, 0.715, 0.429209}};
 
   /**
-   * The white highlight on a plotted surface.
-   *
-   * <p>
-   * Without it a surface reads as flat paint. The exponent of 3 is a broad, soft highlight rather
-   * than the tight one a polished solid would have.
-   */
-  public static final IAST SURFACE_SPECULARITY =
-      F.binaryAST2(S.Specularity, F.GrayLevel(F.C1), F.C3);
-
-  /**
    * The ambient light of each of the first six surfaces of a plot. A surface in its default colour
    * carries its own lights in shades of that colour. These numbers, the ones of
    * {@link #SURFACE_LIGHT} and of {@link #SPECULAR_EXPONENT} follow no formula.
@@ -295,7 +311,10 @@ public final class Plot3DTools {
       {0.264244, 0.235312, 0.3506755}, //
       {0.19301975, 0.1078885, 0.02559675}};
 
-  /** The exponent of the white highlight: from the fourth surface on it is tighter. */
+  /**
+   * The exponent of the white highlight of a surface with its own lights: 3 is a broad, soft one,
+   * from the fourth surface on it is tighter.
+   */
   private static final int[] SPECULAR_EXPONENT = {3, 3, 3, 6, 6, 6};
 
   /** How much darker than its palette entry a chart element is drawn. */
@@ -1008,12 +1027,12 @@ public final class Plot3DTools {
     final IExpr explicit = explicitStyle(index, plotStyle);
     final IASTAppendable directive = F.ast(S.Directive, explicit.argSize() + 3);
     if (explicit.isNIL() || GraphicsOptions.isColorlessStyle(explicit)) {
-      final boolean lit = ownLights && index < SURFACE_LIGHT.length;
-      directive.append(lit
-          ? F.binaryAST2(S.Specularity, F.GrayLevel(F.C1), F.ZZ(SPECULAR_EXPONENT[index]))
-          : SURFACE_SPECULARITY);
+      if (ownLights && index < SURFACE_LIGHT.length) {
+        directive.append(
+            F.binaryAST2(S.Specularity, F.GrayLevel(F.C1), F.ZZ(SPECULAR_EXPONENT[index])));
+      }
       directive.append(surfaceColor(index, S.Automatic));
-      if (lit) {
+      if (ownLights) {
         directive.append(F.Rule(S.Lighting, surfaceLights(index)));
       }
     }
@@ -1058,6 +1077,13 @@ public final class Plot3DTools {
 
   /** The lights of surface number {@code index} in shades of its default colour. */
   private static IAST surfaceLights(int index) {
+    if (index >= SURFACE_LIGHT.length) {
+      // the lights of "Neutral"
+      IExpr grey = F.GrayLevel(F.num(0.37));
+      return F.List(F.List(F.stringx("Ambient"), F.GrayLevel(F.num(0.35))), //
+          directionalLight(grey, 0, 2, 2), directionalLight(grey, 2, 2, 2),
+          directionalLight(grey, 2, 0, 2));
+    }
     IExpr light = rgb(SURFACE_LIGHT[index]);
     // the light from above the middle of the box: the one of the other two for the first three
     // surfaces, then a grey, a violet hue and a grey again
@@ -2187,7 +2213,8 @@ public final class Plot3DTools {
     IExpr result = graphics3D(graphicsList, originalAST, argSize,
         new IExpr[] {F.Rule(S.PlotRange, options[X_PLOT_RANGE]),
             F.Rule(S.BoxRatios, automaticBoxRatios(options[X_BOX_RATIOS], graphicsList)),
-            F.Rule(S.Axes, S.True), F.Rule(S.Lighting, PLOT_LIGHTING)});
+            F.Rule(S.Axes, S.True),
+            F.Rule(S.Lighting, plotLighting(graphicsList, options))});
     return withSymmetricPlotRange(result);
   }
 
@@ -2263,17 +2290,19 @@ public final class Plot3DTools {
 
   /**
    * The default options of a plot over the box from <code>min</code> to <code>max</code>: that box
-   * as <code>PlotRange</code>, <code>BoxRatios -> {1, 1, 1}</code>, <code>Axes -> True</code> and,
-   * if <code>lighting</code> is set, the plot lighting.
+   * as <code>PlotRange</code>, <code>BoxRatios -> {1, 1, 1}</code>, <code>Axes -> True</code> and
+   * the <code>Lighting</code>.
+   *
+   * @param lighting {@link F#NIL} for a plot without that option
    */
-  static IExpr[] cubeDefaults(double[] min, double[] max, boolean lighting) {
+  static IExpr[] cubeDefaults(double[] min, double[] max, IExpr lighting) {
     IExpr plotRange =
         F.Rule(S.PlotRange, F.List(F.List(F.num(min[0]), F.num(max[0])),
             F.List(F.num(min[1]), F.num(max[1])), F.List(F.num(min[2]), F.num(max[2]))));
     IExpr boxRatios = F.Rule(S.BoxRatios, F.List(F.C1, F.C1, F.C1));
     IExpr axes = F.Rule(S.Axes, S.True);
-    return lighting
-        ? new IExpr[] {plotRange, boxRatios, axes, F.Rule(S.Lighting, PLOT_LIGHTING)}
+    return lighting.isPresent()
+        ? new IExpr[] {plotRange, boxRatios, axes, F.Rule(S.Lighting, lighting)}
         : new IExpr[] {plotRange, boxRatios, axes};
   }
 

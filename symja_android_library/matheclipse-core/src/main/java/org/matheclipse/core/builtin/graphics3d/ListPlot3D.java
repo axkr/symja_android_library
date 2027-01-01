@@ -280,7 +280,9 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
     }
 
     return Plot3DTools.withVerticalPlotRange(Plot3DTools.graphics3D(graphicsComplex, originalAST,
-        argSize, surfaceDefaults(plotRangeOpt, boxRatiosOpt)), S.All, S.All);
+        argSize,
+        surfaceDefaults(plotRangeOpt, boxRatiosOpt, graphicsComplex, isAutomaticLighting(originalAST))),
+        S.All, S.All);
   }
 
   /** Whether <code>expr</code> is a non-empty list of <code>{x, y, z}</code> number triples. */
@@ -291,11 +293,15 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
   /**
    * The default options of a surface: the <code>PlotRange</code>, the <code>BoxRatios</code> (flat
    * if not given as a list), axes and the plot lighting.
+   *
+   * @param ownLights see {@link Plot3DTools#plotLighting(IExpr, boolean)}
    */
-  private static IExpr[] surfaceDefaults(IExpr plotRange, IExpr boxRatios) {
+  private static IExpr[] surfaceDefaults(IExpr plotRange, IExpr boxRatios, IExpr content,
+      boolean ownLights) {
     return new IExpr[] {F.Rule(S.PlotRange, plotRange),
         F.Rule(S.BoxRatios, boxRatios.isList() ? boxRatios : Plot3DTools.FLAT_BOX_RATIOS),
-        F.Rule(S.Axes, S.True), F.Rule(S.Lighting, Plot3DTools.PLOT_LIGHTING)};
+        F.Rule(S.Axes, S.True),
+        F.Rule(S.Lighting, Plot3DTools.plotLighting(content, ownLights))};
   }
 
   /**
@@ -501,7 +507,9 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
     }
 
     return Plot3DTools.withVerticalPlotRange(Plot3DTools.graphics3D(graphicsComplex, originalAST,
-        argSize, surfaceDefaults(plotRangeOpt, boxRatiosOpt)), S.All, S.All);
+        argSize,
+        surfaceDefaults(plotRangeOpt, boxRatiosOpt, graphicsComplex, isAutomaticLighting(originalAST))),
+        S.All, S.All);
   }
 
   /**

@@ -812,9 +812,9 @@ public class WebGLGraphics3DTest {
       assertTrue(lights.get(i).get("fixedToCamera").asBoolean(),
           "the lights travel with the camera, so shading holds while the scene is turned");
     }
-    // ImageScaled coordinates run across the box, so the direction is measured from its centre
-    assertEquals(1.5, lights.get(1).get("position").get(0).asDouble(), 1e-9);
-    assertEquals(-0.5, lights.get(1).get("position").get(1).asDouble(), 1e-9);
+    // the ImageScaled position {2,0,2} is the direction the light comes from
+    assertEquals(2.0, lights.get(1).get("position").get(0).asDouble(), 1e-9);
+    assertEquals(0.0, lights.get(1).get("position").get(1).asDouble(), 1e-9);
   }
 
   /** An unstyled line is not lit, so white would make it invisible; it is black. */
@@ -855,14 +855,71 @@ public class WebGLGraphics3DTest {
     assertEquals(rgb(0.35, 0.35, 0.35), lights.get(0).get("color").asInt());
   }
 
-  /** Neutral light multiplies the colours as they are, the other lights don't. */
+  /** Lights which move with the camera multiply the colours as they are, lamps in the scene don't. */
   @Test
-  public void onlyNeutralLightIsPlain() {
+  public void cameraLightIsPlain() {
     assertTrue(scene("Plot3D[x*y,{x,0,1},{y,0,1},PlotPoints->5,ColorFunction->Hue]")
         .get("plainLights").asBoolean());
     assertTrue(scene("Graphics3D[Sphere[],Lighting->\"Neutral\"]").has("plainLights"));
-    assertEquals(false, scene("Graphics3D[Sphere[]]").has("plainLights"));
-    assertEquals(false, scene("Graphics3D[Sphere[],Lighting->\"Accent\"]").has("plainLights"));
+    assertTrue(scene("Graphics3D[Sphere[]]").has("plainLights"));
+    assertFalse(scene("Graphics3D[Sphere[],Lighting->{{\"Point\",Red,{2,2,2}}}]").has("plainLights"));
+  }
+
+  /** A surface in a given colour is lit as an object in a hand written Graphics3D is. */
+  @Test
+  public void aStyledSurfaceIsLitByTheColouredLights() {
+    for (String plot : new String[] {"Plot3D[u*v", "ParametricPlot3D[{u,v,u*v}"}) {
+      String input = plot + ",{u,0,1},{v,0,1},PlotPoints->5";
+      assertEquals(rgb(0.4, 0.2, 0.2), ambient(input + ",PlotStyle->Orange]"), input);
+      JsonNode polygon = element(
+          scene(input + ",PlotStyle->{Orange,Specularity[White,10]}]"), "Polygon");
+      assertFalse(polygon.has("lights"), input);
+      // white light on a default surface and on the colours of a function
+      assertEquals(rgb(0.35, 0.35, 0.35), ambient(input + "]"), input);
+      assertEquals(rgb(0.35, 0.35, 0.35), ambient(input + ",ColorFunction->Hue]"), input);
+      assertEquals(rgb(0.35, 0.35, 0.35),
+          ambient(input + ",PlotStyle->Orange,Lighting->\"Neutral\"]"), input);
+    }
+  }
+
+  private static int ambient(String input) {
+    JsonNode light = scene(input).get("lights").get(0);
+    assertEquals("AmbientLight", light.get("type").asText());
+    return light.get("color").asInt();
+  }
+
+  /**
+   * The parameters run over this sphere twice, the second time with the opposite orientation. Two
+   * equal sheets with opposite normals flicker through each other, so each face is there once.
+   */
+  @Test
+  public void aSurfaceWhichIsCoveredTwiceIsDrawnOnce() {
+    String sphere = "ParametricPlot3D[{Sin[u]*Sin[v],Cos[u]*Sin[v],Cos[v]},{u,-Pi,Pi},"
+        + "{v,-Pi,Pi},PlotPoints->9,MaxRecursion->0,PlotStyle->Orange,Mesh->None]";
+    JsonNode indices = element(scene(sphere), "Polygon").get("indices");
+    java.util.Set<List<Integer>> faces = new java.util.HashSet<>();
+    for (int t = 0; t + 2 < indices.size(); t += 3) {
+      List<Integer> face = new ArrayList<>(List.of(indices.get(t).asInt(),
+          indices.get(t + 1).asInt(), indices.get(t + 2).asInt()));
+      java.util.Collections.sort(face);
+      // the facets at the poles have no area
+      if (face.stream().distinct().count() == 3) {
+        assertTrue(faces.add(face), "the face " + face + " is there twice");
+      }
+    }
+    // 8 triangles around each pole and 16 quadrilaterals between them
+    assertEquals(48, faces.size());
+  }
+
+  /** The renderer of a page is loaded after the scene is queued, so the page draws the queue. */
+  @Test
+  public void aStandalonePageDrawsItsScene() {
+    String page =
+        WebGLGraphics3D.generateStandaloneHTML((IAST) evaluator.eval("Graphics3D[Cuboid[]]"));
+    int queued = page.indexOf("window.SymjaWebGLQueue.push(['webgl-container'");
+    assertTrue(queued > 0);
+    String module = page.substring(queued, page.indexOf("</script>", queued));
+    assertTrue(module.contains("window.drainSymjaWebGLQueue();"), "the page never draws its queue");
   }
 
   /** The lights in the style of a surface go with the surface. */

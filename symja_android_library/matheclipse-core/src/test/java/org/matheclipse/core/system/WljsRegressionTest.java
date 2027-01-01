@@ -1961,10 +1961,10 @@ public class WljsRegressionTest extends ExprEvaluatorTestCase {
     check("Length[Cases[ContourPlot3D[x^2 + y^2 + z^2, {x, -1, 1}, {y, -1, 1}, {z, 0, 1}, "
         + "Contours -> {1}, Mesh -> None, PlotPoints -> 10, BoundaryStyle -> None], _Line, Infinity]]", //
         "0");
-    // a style that was asked for keeps the neutral lights
+    // a colour that was asked for is lit by the coloured lights
     check("Cases[Rest[List @@ ContourPlot3D[x^2 + y^2 + z^2, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, "
         + "Contours -> {1}, ContourStyle -> Red, PlotPoints -> 10]], HoldPattern[Lighting -> _]]", //
-        "{Lighting->Neutral}");
+        "{Lighting->Automatic}");
   }
 
   /**

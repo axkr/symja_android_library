@@ -1,10 +1,14 @@
 package org.matheclipse.core.graphics;
 
+import java.nio.IntBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -30,6 +34,8 @@ public class GraphicsComplexBuilder {
   private int vertexCounter;
   private final boolean useNormals;
   private final boolean useColors;
+  /** Whether a vertex has got a colour. */
+  private boolean colored = false;
   private final IASTAppendable styles;
 
   /**
@@ -79,7 +85,7 @@ public class GraphicsComplexBuilder {
     }
     if (vertexColorList.isPresent()) {
       gc.append(F.Rule(S.VertexColors, vertexColorList));
-    } else if (useColors && colors.argSize() > 0) {
+    } else if (colored) {
       gc.append(F.Rule(S.VertexColors, colors));
     }
 
@@ -144,6 +150,7 @@ public class GraphicsComplexBuilder {
       }
       if (useColors) {
         colors.append(color != null ? color : S.Automatic);
+        colored |= color != null;
       }
     }
     return vertexMap.get(key);
@@ -186,17 +193,40 @@ public class GraphicsComplexBuilder {
     return color == S.Automatic ? null : color;
   }
 
+  /** The sorted vertex numbers of every polygon added so far. */
+  private final Set<IntBuffer> polygonKeys = new HashSet<>();
+
   /**
-   * Append a triangle face to the shared polygon group.
+   * Whether no polygon with these vertices was added before.
+   *
+   * <p>
+   * A parametrisation can run over its surface twice, a sphere for example with both angles from 0
+   * to 2*Pi. The second sheet has the vertices of the first one, and its faces the other winding.
+   * Drawn as well it would fight with the first sheet for every pixel, and the shared normals would
+   * point away from its front.
    */
-  public void addPolygon(int v1, int v2, int v3) {
-    polygonIndices.append(F.List(F.ZZ(v1), F.ZZ(v2), F.ZZ(v3)));
+  private boolean isNew(int... indices) {
+    final int[] key = indices.clone();
+    Arrays.sort(key);
+    return polygonKeys.add(IntBuffer.wrap(key));
   }
 
   /**
-   * Append an arbitrary n-gon face.
+   * Append a triangle face to the shared polygon group, unless it lies there already.
+   */
+  public void addPolygon(int v1, int v2, int v3) {
+    if (isNew(v1, v2, v3)) {
+      polygonIndices.append(F.List(F.ZZ(v1), F.ZZ(v2), F.ZZ(v3)));
+    }
+  }
+
+  /**
+   * Append an arbitrary n-gon face, unless it lies there already.
    */
   public void addPolygon(int[] indices) {
+    if (!isNew(indices)) {
+      return;
+    }
     IASTAppendable polyArgs = F.ListAlloc(indices.length);
     for (int idx : indices) {
       polyArgs.append(F.ZZ(idx));
@@ -303,6 +333,7 @@ public class GraphicsComplexBuilder {
       polygons.add(polygon(p));
     }
     polygonIndices = F.ListAlloc();
+    polygonKeys.clear();
     return polygons;
   }
 

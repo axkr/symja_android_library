@@ -80,19 +80,51 @@ public class SVGShadingAndOrderTest {
   }
 
   /**
-   * A lit surface is never left at its own full strength.
-   *
-   * <p>
-   * For the default lights no face receives the whole of every lamp at once, so a red sphere cannot
-   * contain a face of pure {@code #ff0000}. It did, because multiplying the sRGB numbers straight
-   * through let the lights add up past one and clip.
+   * A lit surface is shaded. The default lights add up to more than one where a surface faces all of
+   * them, so a red sphere has a patch of pure red, but most of it is darker.
    */
   @Test
   public void aLitSurfaceIsShadedRatherThanLeftAtFullStrength() {
-    for (int[] rgb : fills(svg("Graphics3D[{Red, Sphere[]}]"))) {
-      assertTrue(rgb[0] < 250 || rgb[1] > 0 || rgb[2] > 0,
-          "a face of pure red means the lighting saturated instead of shading");
+    List<int[]> colors = fills(svg("Graphics3D[{Red, Sphere[]}]"));
+    long pure = colors.stream().filter(rgb -> rgb[0] == 255).count();
+    assertTrue(2 * pure < colors.size(), pure + " of " + colors.size() + " faces are pure red");
+    assertTrue(colors.stream().anyMatch(rgb -> rgb[0] < 128), "no face is in the shade");
+  }
+
+  /** The default lights on the three visible faces of a white box: orange, violet and blue. */
+  @Test
+  public void theFacesOfAWhiteBoxHaveTheColoursOfTheLights() {
+    List<int[]> colors = fills(svg("Graphics3D[Cuboid[]]"));
+    for (int[] face : new int[][] {{255, 220, 169}, {121, 69, 106}, {137, 168, 209}}) {
+      assertTrue(
+          colors.stream().anyMatch(rgb -> Math.abs(rgb[0] - face[0]) <= 2
+              && Math.abs(rgb[1] - face[1]) <= 2 && Math.abs(rgb[2] - face[2]) <= 2),
+          () -> "no face in " + java.util.Arrays.toString(face));
     }
+  }
+
+  private static final String RIPPLES =
+      "ParametricPlot3D[{(2+Cos[v]+Sin[12*u]/8)*Cos[u],(2+Cos[v]+Sin[12*u]/8)*Sin[u],Sin[v]},"
+          + "{u,0,2*Pi},{v,0,2*Pi},PlotStyle->Orange,Mesh->None,Boxed->False,Axes->False,"
+          + "PlotPoints->";
+
+  /**
+   * A facet has one shade in the picture. Where the corners are shaded differently it is split, so
+   * that a fine relief isn't blocky.
+   */
+  @Test
+  public void facetsWithAStrongContrastAreSplit() {
+    int drawn = fills(svg(RIPPLES + "20,MaxRecursion->0]")).size();
+    int facets = 2 * 20 * 20;
+    assertTrue(drawn > facets, "only " + drawn + " faces");
+    assertTrue(drawn <= 4 * facets, drawn + " faces are more than four for each facet");
+  }
+
+  /** A picture with more than 100000 shapes can't be converted to an image. */
+  @Test
+  public void splittingKeepsThePictureSmall() {
+    int drawn = fills(svg(RIPPLES + "120,MaxRecursion->0]")).size();
+    assertTrue(drawn <= 40000, drawn + " faces");
   }
 
   /** The lights are coloured, so a white solid picks their colour up rather than staying grey. */

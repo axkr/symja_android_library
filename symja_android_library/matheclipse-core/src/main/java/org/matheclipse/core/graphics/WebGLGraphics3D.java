@@ -477,7 +477,7 @@ public class WebGLGraphics3D {
 
     List<Lighting3D.Light> lights = Lighting3D.parse(options.lighting);
     Lighting3D.write(root.putArray("lights"), lights);
-    if (Lighting3D.isPlain(options.lighting)) {
+    if (Lighting3D.isPlain(lights)) {
       root.put("plainLights", true);
     }
   }
@@ -602,6 +602,8 @@ public class WebGLGraphics3D {
     html.append("  window.SymjaWebGLQueue = window.SymjaWebGLQueue || [];\n");
     html.append("  window.SymjaWebGLQueue.push(['webgl-container', ").append(jsonData)
         .append("]);\n");
+    // a module runs after every ordinary script, so the renderer has looked at the queue already
+    html.append("  if (window.drainSymjaWebGLQueue) { window.drainSymjaWebGLQueue(); }\n");
     html.append("</script>\n");
     html.append(rendererTag);
     html.append("</body></html>");

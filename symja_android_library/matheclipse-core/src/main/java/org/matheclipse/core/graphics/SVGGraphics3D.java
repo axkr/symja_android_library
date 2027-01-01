@@ -4,10 +4,12 @@ import static j2html.TagCreator.tag;
 import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.PriorityQueue;
 import org.matheclipse.core.interfaces.IAST;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -120,6 +122,9 @@ public class SVGGraphics3D {
      */
     double[] transform = null;
     double[] projection = null;
+
+    /** The longest side of the box around the scene. */
+    double sceneSize = 1.0;
 
     /** Camera space: x to the right, y up, z away from the viewer into the scene. */
     Vector3 project(Vector3 p) {
@@ -415,6 +420,7 @@ public class SVGGraphics3D {
         scene.has("diagonal") ? scene.get("diagonal").asDouble(size.length()) : size.length();
 
     View view = camera(scene, center, maxDim, size, dataScale);
+    view.sceneSize = maxDim;
     List<Light> lights = lights(scene, view);
 
     // the elements are gathered into a list that also carries each one's creases, from which
@@ -452,13 +458,16 @@ public class SVGGraphics3D {
   }
 
   /**
-   * Give the lights of the scene to the surfaces which have neither lights nor a
-   * <code>Specularity</code> of their own, see {@link #shadeByOwnLights}. They show no highlight.
+   * Give the lights of the scene to the surfaces which have no lights of their own, see
+   * {@link #shadeByOwnLights}. They show no highlight without a <code>Specularity</code>.
    */
   private static void lightPlainly(ObjectNode scene) {
     for (JsonNode node : scene.get("elements")) {
-      if (!node.has("lights") && !node.has("specularity")) {
-        ((ObjectNode) node).put("specularity", 0.0).set("lights", scene.get("lights"));
+      if (!node.has("lights")) {
+        ((ObjectNode) node).set("lights", scene.get("lights"));
+        if (!node.has("specularity")) {
+          ((ObjectNode) node).put("specularity", 0.0);
+        }
       }
     }
   }
@@ -875,6 +884,127 @@ public class SVGGraphics3D {
     return new Creases(color, opacity, width, angle);
   }
 
+  /** The difference of a colour channel, out of 255, between two corners which splits a facet. */
+  private static final int SHADE_STEP = 24;
+
+  /** A facet whose sides are shorter than this share of the scene isn't split. */
+  private static final double SMALLEST_SPLIT = 0.01;
+
+  /**
+   * The facets which a surface is split into at most. A picture with more than 100000 shapes can't be
+   * converted to an image.
+   */
+  private static final int MAX_SPLIT_FACETS = 40000;
+
+  /** Splitting makes at most this many facets out of one on average. */
+  private static final int SPLIT_FACTOR = 4;
+
+  /** A corner of a facet of a sampled surface. */
+  private record Corner(Vector3 at, Vector3 normal, Color color) {
+
+    static Corner halfway(Corner a, Corner b) {
+      return new Corner(lerp(a.at, b.at, 0.5),
+          a.normal == null || b.normal == null ? null : a.normal.add(b.normal).scale(0.5),
+          a.color == null || b.color == null ? null : mean(a.color, b.color));
+    }
+
+    private static Color mean(Color... colors) {
+      int r = 0;
+      int g = 0;
+      int b = 0;
+      for (Color color : colors) {
+        r += color.getRed();
+        g += color.getGreen();
+        b += color.getBlue();
+      }
+      final int n = colors.length;
+      return new Color((r + n / 2) / n, (g + n / 2) / n, (b + n / 2) / n);
+    }
+  }
+
+  /** A facet of a sampled surface, and how far the shades of its corners are apart. */
+  private record SmoothFace(Corner a, Corner b, Corner c, int contrast) {
+
+    static SmoothFace of(Surface base, List<Light> lights, View view, Corner a, Corner b,
+        Corner c) {
+      if (a.normal == null || b.normal == null || c.normal == null
+          || longestSide(a.at, b.at, c.at) <= SMALLEST_SPLIT * view.sceneSize) {
+        return new SmoothFace(a, b, c, 0);
+      }
+      final Vector3 sum = a.normal.add(b.normal).add(c.normal);
+      final Color sa = cornerShade(base, a, sum, lights, view);
+      final Color sb = cornerShade(base, b, sum, lights, view);
+      final Color sc = cornerShade(base, c, sum, lights, view);
+      return new SmoothFace(a, b, c,
+          Math.max(distance(sa, sb), Math.max(distance(sb, sc), distance(sc, sa))));
+    }
+  }
+
+  /**
+   * Add the facets of a sampled surface. A flat fill has one shade, so the facets whose corners are
+   * shaded visibly differently are split into four, those with the largest contrast first; otherwise
+   * a surface with a fine relief looks blocky.
+   *
+   * @param split whether facets may be split
+   */
+  private static void addSmoothFaces(List<Renderable> out, View view, List<Light> lights,
+      Surface base, double opacity, List<SmoothFace> faces, boolean split) {
+    List<SmoothFace> drawn = faces;
+    if (split) {
+      final int limit = Math.min(MAX_SPLIT_FACETS, SPLIT_FACTOR * faces.size());
+      drawn = new ArrayList<>(Math.max(faces.size(), limit));
+      final PriorityQueue<SmoothFace> queue =
+          new PriorityQueue<>(Comparator.comparingInt((SmoothFace face) -> -face.contrast));
+      for (SmoothFace face : faces) {
+        (face.contrast > SHADE_STEP ? queue : drawn).add(face);
+      }
+      while (!queue.isEmpty() && drawn.size() + queue.size() + 3 <= limit) {
+        final SmoothFace face = queue.poll();
+        final Corner ab = Corner.halfway(face.a, face.b);
+        final Corner bc = Corner.halfway(face.b, face.c);
+        final Corner ca = Corner.halfway(face.c, face.a);
+        for (Corner[] part : new Corner[][] {{face.a, ab, ca}, {ab, face.b, bc}, {ca, bc, face.c},
+            {ab, bc, ca}}) {
+          final SmoothFace quarter =
+              SmoothFace.of(base, lights, view, part[0], part[1], part[2]);
+          (quarter.contrast > SHADE_STEP ? queue : drawn).add(quarter);
+        }
+      }
+      drawn.addAll(queue);
+    }
+    for (SmoothFace face : drawn) {
+      final Corner a = face.a;
+      final Corner b = face.b;
+      final Corner c = face.c;
+      final Vector3 normal = a.normal == null || b.normal == null || c.normal == null ? null
+          : a.normal.add(b.normal).add(c.normal);
+      addShadedFace(out, view, lights,
+          a.color == null || b.color == null || c.color == null ? base
+              : base.with(Corner.mean(a.color, b.color, c.color)),
+          opacity, normal == null || normal.length() == 0 ? null : normal.normalize(), a.at, b.at,
+          c.at);
+    }
+  }
+
+  /** The shade of a corner, on the side of the surface which <code>facing</code> points to. */
+  private static Color cornerShade(Surface base, Corner corner, Vector3 facing,
+      List<Light> lights, View view) {
+    final Vector3 normal = corner.normal.length() == 0 ? facing : corner.normal;
+    return normal.length() == 0 ? Color.BLACK
+        : shade(corner.color == null ? base : base.with(corner.color), normal, lights, view,
+            corner.at);
+  }
+
+  /** The largest difference of a channel of two colours. */
+  private static int distance(Color a, Color b) {
+    return Math.max(Math.abs(a.getRed() - b.getRed()),
+        Math.max(Math.abs(a.getGreen() - b.getGreen()), Math.abs(a.getBlue() - b.getBlue())));
+  }
+
+  private static double longestSide(Vector3 a, Vector3 b, Vector3 c) {
+    return Math.max(a.sub(b).length(), Math.max(b.sub(c).length(), c.sub(a).length()));
+  }
+
   /** An indexed triangle mesh, one flat facet per triangle. */
   private static void polygons(JsonNode element, Surface color, double opacity, double[] matrix,
       Vector3 dataScale, View view, List<Light> lights, List<Renderable> out) {
@@ -890,6 +1020,10 @@ public class SVGGraphics3D {
     }
     JsonNode vertexColors = element.get("vertexColors");
     JsonNode vertexNormals = element.get("vertexNormals");
+    // the outline is taken from the facets as they are sampled
+    final boolean split =
+        !(out instanceof RenderList) || ((RenderList) out).creases == null;
+    final List<SmoothFace> faces = new ArrayList<>(indices.size() / 3);
 
     for (int t = 0; t + 2 < indices.size(); t += 3) {
       int a = indices.get(t).asInt();
@@ -898,37 +1032,32 @@ public class SVGGraphics3D {
       if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size()) {
         continue;
       }
-      Vector3 pa = vertices.get(a);
-      Vector3 pb = vertices.get(b);
-      Vector3 pc = vertices.get(c);
-      Surface base = color;
-      if (vertexColors != null && vertexColors.size() >= (a + 1) * 3) {
-        // one colour per facet, averaged over its corners, is as far as a flat fill can go
-        base = color.with(average(vertexColors, a, b, c));
-      }
       // A surface that was sampled smoothly carries a normal per vertex. Shading each facet by
       // its own flat normal instead makes a curved surface look faceted, and turns a highlight
       // into a scatter of bright triangles; averaging the three vertex normals follows the
       // surface the sampling meant, which is what the interactive output shows.
-      Vector3 smooth = averageNormal(vertexNormals, a, b, c, matrix, dataScale);
-      addShadedFace(out, view, lights, base, opacity, smooth, pa, pb, pc);
+      final Corner[] corners = new Corner[3];
+      for (int k = 0; k < 3; k++) {
+        final int index = indices.get(t + k).asInt();
+        corners[k] = new Corner(vertices.get(index),
+            cornerNormal(vertexNormals, index, matrix, dataScale),
+            vertexColors != null && vertexColors.size() >= (index + 1) * 3
+                ? average(vertexColors, index)
+                : null);
+      }
+      faces.add(SmoothFace.of(color, lights, view, corners[0], corners[1], corners[2]));
     }
+    addSmoothFaces(out, view, lights, color, opacity, faces, split);
   }
 
-  /** The averaged vertex normal of one facet, or {@code null} when the scene supplied none. */
-  private static Vector3 averageNormal(JsonNode normals, int a, int b, int c, double[] matrix,
+  /** The normal of one vertex, or {@code null} when the scene supplied none. */
+  private static Vector3 cornerNormal(JsonNode normals, int index, double[] matrix,
       Vector3 dataScale) {
-    if (normals == null || normals.size() < (Math.max(a, Math.max(b, c)) + 1) * 3) {
+    if (normals == null || normals.size() < (index + 1) * 3) {
       return null;
     }
-    Vector3 sum = new Vector3(0, 0, 0);
-    for (int index : new int[] {a, b, c}) {
-      sum = sum.add(new Vector3(normals.get(index * 3).asDouble(),
-          normals.get(index * 3 + 1).asDouble(), normals.get(index * 3 + 2).asDouble()));
-    }
-    if (sum.length() == 0) {
-      return null;
-    }
+    Vector3 sum = new Vector3(normals.get(index * 3).asDouble(),
+        normals.get(index * 3 + 1).asDouble(), normals.get(index * 3 + 2).asDouble());
     if (matrix != null) {
       // a direction is carried by the rotation part of the transformation only
       sum = new Vector3(matrix[0] * sum.x + matrix[4] * sum.y + matrix[8] * sum.z,
@@ -936,10 +1065,9 @@ public class SVGGraphics3D {
           matrix[2] * sum.x + matrix[6] * sum.y + matrix[10] * sum.z);
     }
     // the box scaling stretches the geometry, so a normal follows its reciprocal
-    Vector3 scaled = new Vector3(dataScale.x == 0 ? sum.x : sum.x / dataScale.x,
+    return new Vector3(dataScale.x == 0 ? sum.x : sum.x / dataScale.x,
         dataScale.y == 0 ? sum.y : sum.y / dataScale.y,
         dataScale.z == 0 ? sum.z : sum.z / dataScale.z);
-    return scaled.length() == 0 ? null : scaled.normalize();
   }
 
   private static void sphere(Vector3 centre, double radius, Surface color, double opacity,

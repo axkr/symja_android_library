@@ -135,7 +135,7 @@ public class StreamPlot3D extends AbstractFunctionEvaluator {
           : F.unaryAST1(S.Line, points));
     }
     return Plot3DTools.graphics3D(primitives, ast, 4,
-        Plot3DTools.cubeDefaults(min, max, false));
+        Plot3DTools.cubeDefaults(min, max, F.NIL));
   }
 
   /**

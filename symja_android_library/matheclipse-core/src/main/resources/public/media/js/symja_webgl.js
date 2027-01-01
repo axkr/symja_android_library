@@ -1682,11 +1682,11 @@
         if (data.elements) {
             for (var i = 0; i < data.elements.length; i++) {
                 var el = data.elements[i];
-                if (data.plainLights && !el.lights && typeof el.specularity !== 'number') {
+                if (data.plainLights && !el.lights) {
                     // the surface is lit by the lights of the scene as by lights of its own,
                     // `SVGGraphics3D.lightPlainly` does the same
                     el.lights = data.lights;
-                    el.specularity = 0;
+                    if (typeof el.specularity !== 'number') { el.specularity = 0; }
                 }
                 var built = null;
                 var group = new THREE.Group();

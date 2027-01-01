@@ -136,7 +136,8 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       IExpr zLabel = functions.argSize() == 1 ? ((IAST) functions).arg1() : F.NIL;
       IExpr graphics = Plot3DTools.graphics3D(surfaces, originalAST, argSize,
           new IExpr[] {F.Rule(S.PlotRange, options[X_PLOT_RANGE]), F.Rule(S.BoxRatios, boxRatios),
-              F.Rule(S.Axes, S.True), F.Rule(S.Lighting, Plot3DTools.PLOT_LIGHTING)},
+              F.Rule(S.Axes, S.True),
+              F.Rule(S.Lighting, Plot3DTools.plotLighting(surfaces, options))},
           false, new IExpr[] {xVar, yVar, zLabel});
       return Plot3DTools.withVerticalPlotRange(graphics, F.List(F.num(xMinD), F.num(xMaxD)),
           F.List(F.num(yMinD), F.num(yMaxD)));

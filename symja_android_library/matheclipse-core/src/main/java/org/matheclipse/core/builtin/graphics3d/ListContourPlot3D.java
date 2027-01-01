@@ -74,8 +74,7 @@ public class ListContourPlot3D extends AbstractFunctionOptionEvaluator {
         .ranges(min[0], max[0], min[1], max[1], min[2], max[2], levels[0],
             levels[levels.length - 1])
         .build();
-    boolean ownLights =
-        levelColors == null && (styleSource == null || styleSource.isAutomatic());
+    boolean ownLights = levelColors == null && Plot3DTools.ownLights(options);
 
     double[][] axis = ContourPlot3D.axis(min, max, counts);
     IASTAppendable surfaces = F.ListAlloc(levels.length);
@@ -89,7 +88,8 @@ public class ListContourPlot3D extends AbstractFunctionOptionEvaluator {
         surfaces.append(complex);
       }
     }
-    IExpr[] defaults = Plot3DTools.cubeDefaults(min, max, !ownLights);
+    IExpr[] defaults = Plot3DTools.cubeDefaults(min, max,
+        ContourPlot3D.lighting(surfaces, ownLights));
     if (!dataRange) {
       // without a DataRange the box is fitted to the surfaces
       defaults[0] = F.Rule(S.PlotRange, S.All);

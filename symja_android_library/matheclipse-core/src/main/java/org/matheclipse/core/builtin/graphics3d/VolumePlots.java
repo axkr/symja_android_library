@@ -264,7 +264,7 @@ public final class VolumePlots {
           F.List(F.num(box.max[0]), F.num(box.max[1]), F.num(box.max[2]))));
       raster.append(F.Rule(S.ColorFunction, colorFunction));
       return Plot3DTools.graphics3D(F.List(raster), ast, argSize,
-          Plot3DTools.cubeDefaults(box.min, box.max, true));
+          Plot3DTools.cubeDefaults(box.min, box.max, Plot3DTools.PLOT_LIGHTING));
     }
 
     @Override
@@ -441,7 +441,7 @@ public final class VolumePlots {
         builder.addPrimitive(F.List(BOUNDARY_STYLE, rim));
       }
       return Plot3DTools.graphics3D(F.List(builder.build()), ast, argSize,
-          Plot3DTools.cubeDefaults(box.min, box.max, true));
+          Plot3DTools.cubeDefaults(box.min, box.max, Plot3DTools.PLOT_LIGHTING));
     }
   }
 
@@ -563,7 +563,7 @@ public final class VolumePlots {
         content.append(F.List(BOUNDARY_STYLE, F.Line(rim.argSize() == 1 ? rim.arg1() : rim)));
       }
       return Plot3DTools.graphics3D(content, ast, argSize,
-          Plot3DTools.cubeDefaults(box.min, box.max, true));
+          Plot3DTools.cubeDefaults(box.min, box.max, Plot3DTools.PLOT_LIGHTING));
     }
   }
 

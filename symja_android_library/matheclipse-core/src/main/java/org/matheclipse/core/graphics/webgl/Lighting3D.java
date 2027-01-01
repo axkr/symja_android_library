@@ -64,6 +64,10 @@ public final class Lighting3D {
       return automatic();
     }
     if (value.isList()) {
+      List<Light> withCamera = ofSurface(value);
+      if (withCamera != null) {
+        return withCamera;
+      }
       IAST list = (IAST) value;
       // Lighting -> {{"Ambient", colour}, ...} uses string tagged pairs
       for (int i = 1; i <= list.argSize(); i++) {
@@ -85,13 +89,14 @@ public final class Lighting3D {
 
   /**
    * Whether the lights of a scene are added up with the sRGB numbers of the surface colours as they
-   * are, and without a highlight, for every surface without a <code>Specularity</code>. That keeps
-   * the colours of a <code>ColorFunction</code> as bright under <code>"Neutral"</code> lights as the
-   * function gives them.
+   * are, and with a highlight only for a surface with a <code>Specularity</code>. This is the
+   * shading of every named set of lights, and of every list of ambient lights and of directional
+   * lights which travel with the camera. Lights at a place in the scene are added up in linear
+   * light by the renderer.
    */
-  public static boolean isPlain(IExpr value) {
-    return value != null && value.isString()
-        && "Neutral".equalsIgnoreCase(GraphicsOptions3D.unquote(value.toString()));
+  public static boolean isPlain(List<Light> lights) {
+    return lights.stream().allMatch(light -> "AmbientLight".equals(light.type)
+        || ("DirectionalLight".equals(light.type) && light.fixedToCamera));
   }
 
   /**
@@ -266,11 +271,7 @@ public final class Lighting3D {
     List<Light> lights = new ArrayList<>();
     lights.add(new Light("AmbientLight", rgb(0.35, 0.35, 0.35)));
     for (double[] position : new double[][] {{2, 0, 2}, {2, 2, 2}, {0, 2, 2}}) {
-      // these positions are the directions themselves, as they are for the lights of a surface
-      Light light = new Light("DirectionalLight", rgb(0.37, 0.37, 0.37));
-      light.position = position;
-      light.fixedToCamera = true;
-      lights.add(light);
+      addCameraLight(lights, 0.37, 0.37, 0.37, position);
     }
     return lights;
   }
@@ -286,17 +287,14 @@ public final class Lighting3D {
    * Install a light at a position as {@code ImageScaled}.
    *
    * <p>
-   * Those coordinates run from 0 to 1 across the displayed box, so the direction the light shines
-   * from is the offset of the position from the centre of that box rather than the position itself.
-   * The light travels with the camera, which is what keeps a surface lit the same way while it is
-   * being turned.
+   * The position is the direction the light shines from, in the axes of the camera: right, up and
+   * towards the viewer. The light travels with the camera, which is what keeps a surface lit the
+   * same way while it is being turned.
    */
   private static void addCameraLight(List<Light> lights, double r, double g, double b,
       double[] imageScaled) {
     Light light = new Light("DirectionalLight", rgb(r, g, b));
-    light.intensity = 1.0;
-    light.position =
-        new double[] {imageScaled[0] - 0.5, imageScaled[1] - 0.5, imageScaled[2] - 0.5};
+    light.position = imageScaled;
     light.fixedToCamera = true;
     lights.add(light);
   }

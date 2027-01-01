@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin.graphics3d;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -111,10 +112,8 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
         .ranges(min[0], max[0], min[1], max[1], min[2], max[2], lowestLevel, highestLevel)
         .build();
 
-    // With nothing asked for, every surface is lit by lights of its own colour, as Mathematica
-    // lights its contour surfaces, and the picture carries no Lighting option of its own.
-    boolean ownLights = levelColors == null && Plot3DTools.ownLights(options)
-        && (styleSource == null || styleSource.isAutomatic());
+    // A surface in its default colour is lit by lights in shades of that colour.
+    boolean ownLights = levelColors == null && Plot3DTools.ownLights(options);
     IExpr boundaryStyle = options[Plot3DTools.X_BOUNDARY_STYLE];
     IASTAppendable surfaces = F.ListAlloc(surfaceCount);
     int surfaceIndex = 0;
@@ -152,8 +151,18 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
     }
     // no level reached in the box leaves the box without a surface
     IExpr content = surfaces.argSize() > 0 ? surfaces : F.List(F.CEmptyList, F.CEmptyList);
-    IExpr[] defaults = Plot3DTools.cubeDefaults(min, max, !ownLights);
+    IExpr[] defaults = Plot3DTools.cubeDefaults(min, max, lighting(content, ownLights));
     return Plot3DTools.graphics3D(content, originalAST, argSize, defaults);
+  }
+
+  /**
+   * The <code>Lighting</code> of a contour plot, {@link F#NIL} if all its surfaces carry their own
+   * lights.
+   */
+  @AllowNIL
+  static IExpr lighting(IExpr content, boolean ownLights) {
+    final IExpr lighting = Plot3DTools.plotLighting(content, ownLights);
+    return ownLights && !lighting.isAutomatic() ? F.NIL : lighting;
   }
 
   /**
@@ -323,14 +332,10 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * The style of contour surface number <code>surfaceIndex</code> without a colour function: lit
-   * in its own colour, else from the style option.
+   * The style of contour surface number <code>surfaceIndex</code> without a colour function.
    */
   static IExpr uncolouredLevelStyle(int surfaceIndex, boolean ownLights, IExpr styleSource) {
-    if (ownLights) {
-      return Plot3DTools.surfaceStyle(surfaceIndex, S.Automatic, true, true);
-    }
-    return Plot3DTools.surfaceStyle(surfaceIndex, styleSource);
+    return Plot3DTools.surfaceStyle(surfaceIndex, styleSource, true, ownLights);
   }
 
   /**

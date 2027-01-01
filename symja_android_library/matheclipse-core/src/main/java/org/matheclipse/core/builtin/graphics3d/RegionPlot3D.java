@@ -84,7 +84,8 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
-    IExpr[] defaults = Plot3DTools.cubeDefaults(min, max, true);
+    IExpr[] defaults = Plot3DTools.cubeDefaults(min, max,
+        Plot3DTools.plotLighting(solids, options));
     // an empty region gives two empty lists of primitives
     IExpr result = Plot3DTools.graphics3D(
         solids.argSize() > 0 ? solids : F.list(F.CEmptyList, F.CEmptyList), originalAST, argSize,
