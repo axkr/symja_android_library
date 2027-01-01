@@ -645,11 +645,24 @@ public final class DefiniteIntegralFormulas {
    * <code>x^p*(a+b*x^n)^q</code> over <code>{0, Infinity}</code> or between two zeros, and
    * <code>x^p*Log(x)^k</code> over <code>{0, upper}</code>, where <code>p</code> or <code>q</code>
    * has parameters. The value has the condition for the convergence at the limits, unless the
-   * assumptions decide it.
+   * assumptions decide it. Another finite lower limit is moved to <code>0</code>.
    */
   private @AllowNIL IExpr symbolicExponents() {
-    if (!lower.isZero() || !f.isTimes() && !f.isPower()) {
+    if (!f.isTimes() && !f.isPower()) {
       return F.NIL;
+    }
+    if (!lower.isZero()) {
+      if (!lower.isNumericFunction(true) || !f.exists(e -> !e.isNumber())
+          || factors(f).forAll(e -> !e.isPower() || e.exponent().isNumber())) {
+        return F.NIL;
+      }
+      final IAST moved = factors(f).map(e -> {
+        final IExpr base = e.isPower() ? e.base() : e;
+        final IExpr atLower = eval(F.Expand(F.subst(base, x, F.Plus(lower, x))));
+        return e.isPower() ? F.Power(atLower, F.subst(e.exponent(), x, F.Plus(lower, x))) : atLower;
+      }, 1);
+      return new DefiniteIntegralFormulas(eval(moved), x, F.C0,
+          upper.isInfinity() ? upper : eval(F.Subtract(upper, lower)), engine).symbolicExponents();
     }
     final IASTAppendable c = F.TimesAlloc(4);
     IExpr p = F.C0;
@@ -668,6 +681,11 @@ public final class DefiniteIntegralFormulas {
       } else if (base.isLog() && base.first().equals(x) && k == 0 && exponent.isInteger()
           && exponent.isPositive() && exponent.toIntDefault() <= MAX_LOG_POWER) {
         k = exponent.toIntDefault();
+      } else if (base.isTimes() && base.first().isRational()
+          && ((IAST) base).rest().oneIdentity1().equals(x)) {
+        // (r*x)^e == r^e*x^e for x > 0
+        c.append(F.Power(base.first(), exponent));
+        p = eval(F.Plus(p, exponent));
       } else if (base.isPlus() && b == null) {
         final PowerForm form = new PowerForm();
         if (!form.multiply(base, F.C1) || form.k != 0 || form.binomials.size() != 1
@@ -710,14 +728,25 @@ public final class DefiniteIntegralFormulas {
       return withPositiveRealParts(F.Times(c, F.Power(b.n, F.CN1),
           F.Power(b.a, F.Negate(difference)), F.Power(b.b, F.Negate(s)), beta), s, difference);
     }
-    if (!isPositive(b.a) || !isPositive(upper) || !valueAt(b, upper).isZero()) {
+    if (!isPositive(upper) || !valueAt(b, upper).isZero()) {
       return F.NIL;
+    }
+    final IExpr a;
+    if (isPositive(b.a)) {
+      a = b.a;
+    } else {
+      // (-a-b*x^n)^q == (-1)^q*(a+b*x^n)^q for a+b*x^n > 0
+      a = eval(F.Negate(b.a));
+      if (!isPositive(a)) {
+        return F.NIL;
+      }
+      c.append(F.Power(F.CN1, q));
     }
     final IExpr q1 = eval(F.Plus(q, F.C1));
     final IExpr beta = s.isOne() ? F.Power(q1, F.CN1)
         : F.Times(F.Gamma(s), F.Gamma(q1), F.Power(F.Gamma(F.Plus(s, q1)), F.CN1));
     return withPositiveRealParts(
-        F.Times(c, F.Power(b.n, F.CN1), F.Power(b.a, q), F.Power(upper, p1), beta), p1, q1);
+        F.Times(c, F.Power(b.n, F.CN1), F.Power(a, q), F.Power(upper, p1), beta), p1, q1);
   }
 
   /**
@@ -786,8 +815,9 @@ public final class DefiniteIntegralFormulas {
    */
   private @AllowNIL IExpr withPositiveRealParts(IExpr value, IExpr... numbers) {
     final IASTAppendable conditions = F.ast(S.And, numbers.length);
-    for (IExpr number : numbers) {
-      if (!isPositive(number)) {
+    for (int i = 0; i < numbers.length; i++) {
+      final IExpr number = numbers[i];
+      if (!isPositive(number) && !isImpliedByOther(numbers, i)) {
         // Re(1/z)>0 is Re(z)>0
         final IExpr z = number.isPower() && number.exponent().isNegative()
             ? eval(F.Power(number, F.CN1))
@@ -796,6 +826,39 @@ public final class DefiniteIntegralFormulas {
       }
     }
     return withCondition(value, conditions.isEmpty() ? S.True : conditions);
+  }
+
+  /**
+   * Whether <code>Re(numbers[i])&gt;0</code> follows from the condition for another number: both are
+   * <code>r*n+s</code> of the same <code>n</code> with <code>r&gt;0</code>, and the bound
+   * <code>-s/r</code> of the other one is larger. Of two equal bounds the first one is kept.
+   */
+  private boolean isImpliedByOther(IExpr[] numbers, int i) {
+    final IASTAppendable variables =
+        new org.matheclipse.core.convert.VariablesSet(numbers[i]).getVarList().copyAppendable();
+    if (variables.argSize() != 1) {
+      return false;
+    }
+    final IRational bound = lowerBound(numbers[i], variables.arg1());
+    if (bound == null) {
+      return false;
+    }
+    for (int j = 0; j < numbers.length; j++) {
+      final IRational other = j == i ? null : lowerBound(numbers[j], variables.arg1());
+      if (other != null && (other.isGT(bound) || j < i && other.equals(bound))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The <code>-s/r</code> of <code>r*n+s</code> with <code>r&gt;0</code>, else <code>null</code>. */
+  private IRational lowerBound(IExpr number, IExpr n) {
+    final IExpr[] linear = eval(F.Expand(number)).linear(n);
+    return linear != null && linear[0].isRational() && linear[1].isRational()
+        && linear[1].isPositive()
+            ? ((IRational) linear[0]).divideBy((IRational) linear[1]).negate()
+            : null;
   }
 
   /** The value under a condition, which the assumptions may decide. */

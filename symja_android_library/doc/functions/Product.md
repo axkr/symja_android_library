@@ -122,6 +122,16 @@ Cos(Pi*x)
 Product((3+k)/(1+k),{k,1,Infinity})
 ```
 
+The factors may have the index in the base and in the exponent:
+
+```
+>> Product((1+1/k)^k, {k, 1, n})
+(1+n)^(1+n)/Gamma(2+n)
+
+>> Product((k/(k+1))^k, {k, 1, Infinity})
+0
+```
+
 The products of `2^k + 1` for `k` from `1` to `n`; the first one is the empty product: [OEIS - A028362](https://oeis.org/A028362)
 
 ```

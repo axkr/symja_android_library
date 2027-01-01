@@ -174,9 +174,11 @@ public class NProductTest extends ExprEvaluatorTestCase {
     check("Product(1-Sqrt((3-2*Prime(k))^2)/((3-2*Prime(k))*Prime(k)^3), {k, 1, Infinity})", //
         "Product(1-Sqrt((3-2*Prime(k))^2)/((3-2*Prime(k))*Prime(k)^3),{k,1,Infinity})");
     check("NProduct(1-1/(Prime(k)*Sqrt((1-2*Prime(k))^2)), {k, 1, Infinity})", //
-        "NProduct(1-1/(Prime(k)*Sqrt((1-2*Prime(k))^2)),{k,1,Infinity})");
+        "0.740308");
+    check("NProduct(1-1/(Prime(k)*(2*Prime(k)-1)), {k, 1, Infinity})", //
+        "0.740308");
     check("NSum(1/(Prime(k)*Sqrt((2-3*Prime(k))^2)), {k, 1, Infinity})", //
-        "NSum(1/(Prime(k)*Sqrt((2-3*Prime(k))^2)),{k,1,Infinity})");
+        "0.206188");
   }
 
   /** Factors with roots don't combine, so only the first 100 are divided out. */

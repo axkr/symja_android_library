@@ -1634,6 +1634,18 @@ public class SeriesFunctions {
    * create a power series of <code>expr</code> up to order <code>(x- x0)^n</code> at the point
    * <code>x = x0</code> </blockquote>
    */
+  /**
+   * The series of a product like <code>E^(-1/x)*ExpIntegralEi(1/x)</code>, in which the exponential
+   * factors cancel, as a part of a larger expression.
+   *
+   * @return <code>null</code> if the product has another form
+   */
+  public static ASTSeriesData exponentialIntegralProduct(IAST times, IExpr x, IExpr x0, int n,
+      EvalEngine engine) {
+    final IExpr series = Series.scaledExponentialIntegral(times, x, x0, n, engine);
+    return series instanceof ASTSeriesData ? (ASTSeriesData) series : null;
+  }
+
   private static final class Series extends AbstractFunctionEvaluator {
 
     /**
@@ -2863,7 +2875,8 @@ public class SeriesFunctions {
      * <code>ExpIntegralE(m, z)</code>, or of <code>E^(-z)</code> and
      * <code>ExpIntegralEi(z)</code>, with integers <code>a</code> and <code>m</code> where
      * <code>z</code> is <code>c*x^k</code> at <code>Infinity</code> or <code>c/(x-x0)^k</code> at a
-     * finite <code>x0</code>. The exponential factors cancel:
+     * finite <code>x0</code>, or a polynomial in <code>x</code> or <code>1/(x-x0)</code>. The
+     * exponential factors cancel:
      * <code>E^z*ExpIntegralE(m, z) ~ Sum((-1)^j*Pochhammer(m, j)/z^(j+1))</code> (DLMF 8.20.2).
      * Terms smaller than every power, like <code>I*Pi*E^z</code> for a negative <code>z</code>, are
      * dropped. A further factor may be a power of <code>x-x0</code>.
@@ -2919,11 +2932,22 @@ public class SeriesFunctions {
           || !constant.isFree(t)) {
         return F.NIL;
       }
-      if (isGamma) {
-        factors.append(F.Power(z, F.ZZ(1 - index)));
+      if (isEi && !isExponentialDominant(integral.first(), t, x0.isInfinity(), engine)) {
+        return F.NIL;
       }
       final int[] exponent = new int[1];
       final IExpr c = monomialCoefficient(z, t, exponent);
+      if (c.isNIL()) {
+        final IExpr scale =
+            monomialCoefficient(engine.evaluate(factors.oneIdentity1()), t, exponent);
+        return scale.isNIL() ? F.NIL
+            : scaledExponentialIntegral(z, index, isGamma ? 1 - index : 0,
+                F.Times(isEi ? F.CN1 : F.C1, F.Exp(constant), scale), exponent[0], t, x, x0, n,
+                engine);
+      }
+      if (isGamma) {
+        factors.append(F.Power(z, F.ZZ(1 - index)));
+      }
       final long k = -(long) exponent[0];
       final IExpr scale = monomialCoefficient(engine.evaluate(factors.oneIdentity1()), t, exponent);
       final long shift = exponent[0];
@@ -2950,6 +2974,83 @@ public class SeriesFunctions {
             engine.evaluate(F.Times(F.CN1, F.ZZ(index + j), F.Power(c, F.CN1), coefficient));
       }
       return new ASTSeriesData(x, x0, coefficients, (int) first, (int) end, 1);
+    }
+
+    /**
+     * Whether <code>E^(-u)*ExpIntegralEi(u)</code> has a series in powers of <code>t</code>.
+     * <code>ExpIntegralEi(u)</code> is <code>-ExpIntegralE(1,-u)</code> for a real <code>u</code>,
+     * up to a constant which is small against <code>E^u</code> for a positive one, and
+     * <code>I*Pi*Sign(Im(u))-ExpIntegralE(1,-u)</code> for the other numbers. The product
+     * <code>I*Pi*E^(-u)</code> gets small only if the real part of <code>u</code> grows: it
+     * oscillates for <code>u = I/t</code> and grows for <code>u = I-1/t</code>. Symbolic
+     * coefficients are taken as real.
+     *
+     * @param u a polynomial in <code>1/t</code>
+     * @param oneSided <code>true</code> if <code>t</code> is positive, <code>false</code> if it has
+     *        both signs
+     */
+    private static boolean isExponentialDominant(IExpr u, ISymbol t, boolean oneSided,
+        EvalEngine engine) {
+      final IExpr polynomial = engine.evaluate(F.Expand(F.subst(u, t, F.Power(t, F.CN1))));
+      if (!polynomial.isPolynomial(t)) {
+        return false;
+      }
+      if (engine.evaluate(F.ComplexExpand(F.Im(polynomial))).isZero()) {
+        return true;
+      }
+      final int degree = engine.evaluate(F.Exponent(polynomial, t)).toIntDefault();
+      if (degree < 1 || !oneSided && (degree & 1) != 0) {
+        return false;
+      }
+      final IExpr leading = F.Coefficient(polynomial, t, F.ZZ(degree));
+      return engine.evaluate(F.ComplexExpand(F.Re(leading))).isPositiveResult();
+    }
+
+    /**
+     * The series of <code>factor*t^shift*z^p*E^z*ExpIntegralE(m, z)</code> for a polynomial
+     * <code>z</code> in <code>1/t</code> like <code>1+1/t</code>: with <code>w = 1/z</code> it is the
+     * one of <code>factor*t^shift*z^p*w*(1-m*w*(1-(m+1)*w*(1-...)))</code>.
+     *
+     * @param t the small variable <code>1/x</code> or <code>x-x0</code>
+     */
+    private static @AllowNIL IExpr scaledExponentialIntegral(IExpr z, int m, int p, IExpr factor,
+        int shift, ISymbol t, IExpr x, IExpr x0, int n, EvalEngine engine) {
+      final IExpr polynomial = engine.evaluate(F.Expand(F.subst(z, t, F.Power(t, F.CN1))));
+      final int k = polynomial.isPolynomial(t)
+          ? engine.evaluate(F.Exponent(polynomial, t)).toIntDefault()
+          : Config.INVALID_INT;
+      if (F.isNotPresent(k) || k < 1) {
+        return F.NIL;
+      }
+      // the order of the leading term, and the orders after it
+      final long first = (1L - p) * k + shift;
+      final long orders = Math.max(n - first, 0L);
+      if (orders > MAX_ASYMPTOTIC_TERMS || Math.abs(first) > Short.MAX_VALUE) {
+        return F.NIL;
+      }
+      final IExpr w =
+          engine.evaluate(F.Series(F.Power(z, F.CN1), F.List(t, F.C0, F.ZZ(k + orders))));
+      if (!(w instanceof ASTSeriesData)) {
+        return F.NIL;
+      }
+      IExpr sum = F.C1;
+      for (long j = orders / k + 1L; j >= 1L; j--) {
+        engine.checkTimeLimit();
+        sum = engine.evaluate(F.Plus(F.C1, F.Times(F.ZZ(1L - m - j), w, sum)));
+      }
+      final IExpr result = engine.evaluate(F.Series(
+          F.Times(F.Normal(F.Times(w, sum)), factor, F.Power(t, F.ZZ(shift)), F.Power(z, F.ZZ(p))),
+          F.List(t, F.C0, F.ZZ(first + orders))));
+      if (!(result instanceof ASTSeriesData)
+          || ((ASTSeriesData) result).puiseuxDenominator() != 1) {
+        return F.NIL;
+      }
+      final ASTSeriesData series = (ASTSeriesData) result;
+      final IASTAppendable coefficients = F.ListAlloc((int) orders + 1);
+      for (long i = first; i <= first + orders; i++) {
+        coefficients.append(series.coefficient((int) i));
+      }
+      return new ASTSeriesData(x, x0, coefficients, (int) first, (int) (first + orders) + 1, 1);
     }
 
     /**
@@ -3148,11 +3249,21 @@ public class SeriesFunctions {
           || function.isAST(S.ExpIntegralEi, 2)) {
         IExpr arg = function.isAST(S.ExpIntegralEi, 2) ? function.first() : function.second();
         IExpr c = scaleOf(arg, x, engine);
+        // E1(z) ~ E^(-z)*Sum((-1)^k*k!/z^(k+1)), Ei(z) ~ E^z*Sum(k!/z^(k+1)) for z -> Infinity
+        final boolean isEi = function.isAST(S.ExpIntegralEi, 2);
+        if (c.isNIL() && n >= 0 && arg.isPolynomial(x)
+            && engine.evaluate(F.Coefficient(arg, x, F.Exponent(arg, x))).isPositiveResult()) {
+          final IExpr inverse = isEi ? F.Negate(arg) : arg;
+          final IExpr scaled = scaledExponentialIntegral(F.Times(F.Exp(inverse), function), x,
+              F.CInfinity, Math.max(n, 1), engine);
+          final IExpr exponent = engine.evaluate(F.Series(F.Negate(inverse), iterator));
+          return scaled.isPresent() && exponent instanceof ASTSeriesData
+              ? F.Times(scaled, F.Power(S.E, exponent))
+              : F.NIL;
+        }
         if (c.isNIL() || !c.isPositiveResult() || n < 0) {
           return F.NIL;
         }
-        // E1(z) ~ E^(-z)*Sum((-1)^k*k!/z^(k+1)), Ei(z) ~ E^z*Sum(k!/z^(k+1)) for z -> Infinity
-        boolean isEi = function.isAST(S.ExpIntegralEi, 2);
         IExpr z = F.Times(c, x);
         // keep at least the leading term (1/x)^1
         final int order = Math.max(n, 1);
@@ -6541,12 +6652,15 @@ public class SeriesFunctions {
     }
 
     /**
-     * Test if <code>expr</code> is <code>EllipticTheta(a, z, q)</code> or
-     * <code>QPochhammer(a, q)</code> with a nome <code>q</code> which depends on <code>x</code>
-     * and vanishes at <code>x0</code>: there the function is a q-series in <code>x</code>.
+     * Test if <code>expr</code> is <code>EllipticTheta(a, z, q)</code>,
+     * <code>QPochhammer(a, q)</code> or <code>InverseEllipticNomeQ(q)</code> with a nome
+     * <code>q</code> which depends on <code>x</code> and vanishes at <code>x0</code>: there the
+     * function is a q-series in <code>x</code>. Also <code>EllipticNomeQ(q)</code>, whose
+     * derivatives grow fast.
      */
     private static boolean isNomeSeriesCall(IExpr expr, IExpr x, IExpr x0, EvalEngine engine) {
-      if ((expr.isAST(S.EllipticTheta, 4) || expr.isAST(S.QPochhammer, 3))
+      if ((expr.isAST(S.EllipticTheta, 4) || expr.isAST(S.QPochhammer, 3)
+          || expr.isAST(S.EllipticNomeQ, 2) || expr.isAST(S.InverseEllipticNomeQ, 2))
           && !expr.last().isFree(x)) {
         return engine.evalQuiet(F.subst(expr.last(), x, x0)).isZero();
       }

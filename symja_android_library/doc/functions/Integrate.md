@@ -53,6 +53,12 @@ Pi^3/12
 
 >> Integrate(x*(x-3)/(E^x-1), {x,0,Infinity})
 -Pi^2/2+2*Zeta(3)
+
+>> Integrate(x^2*Csch(3*x), {x,0,Infinity})
+7/54*Zeta(3)
+
+>> Integrate(Cos(x)*Sqrt(6*x-x^2), {x,0,6})
+3*Pi*BesselJ(1,3)*Cos(3)
 ```
 
 The reciprocals of the integrals of `x^n*(1 - x)^n` from `0` to `1` for `n = 0, 1, 2, ...`: [OEIS - A002457](https://oeis.org/A002457)

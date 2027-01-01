@@ -28,6 +28,13 @@ For a negative integer `a` the series ends, and the result is a polynomial:
 1-2*x+x^2/2
 ```
 
+`Hypergeometric1F1(1, b, z)` with a half-integer `b` and a real number `z` is written with `Erf` or `Erfi`:
+
+```
+>> Hypergeometric1F1(1, 7/2, 4)
+-55/64+15/256*E^4*Sqrt(Pi)*Erf(2)
+```
+
 The number of ways to place any number of rooks which don't attack each other on a board of `n` rows and `n` columns, for `n = 0, 1, 2, ...`: [OEIS - A002720](https://oeis.org/A002720)
 
 ```

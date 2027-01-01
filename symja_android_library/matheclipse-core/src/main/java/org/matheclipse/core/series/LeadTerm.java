@@ -645,6 +645,16 @@ public class LeadTerm {
           return scale(argLead, F.Times(F.C1D2, F.Sqrt(S.Pi)), engine);
         }
         break;
+      case ID.EllipticNomeQ:
+        if (sign > 0) {
+          return scale(argLead, F.QQ(1, 16), engine);
+        }
+        break;
+      case ID.InverseEllipticNomeQ:
+        if (sign > 0) {
+          return scale(argLead, F.C16, engine);
+        }
+        break;
       case ID.Gamma:
         return gammaLead(argLead, arg, sign, t, logx, engine, depth);
       case ID.Abs:

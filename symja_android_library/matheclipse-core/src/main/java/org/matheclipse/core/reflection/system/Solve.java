@@ -1133,17 +1133,65 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           IExpr list1Root = FindRoot.rootsOnly(() -> engine.evaluate( //
               F.FindRoot(originalExpr, //
                   F.List(variable, seed.add(Config.DEFAULT_ROOTS_CHOP_DELTA)))));
+          if (!list1Root.isList1()) {
+            list1Root = rootBeside(originalExpr, variable, seed.doubleValue(), 1.0, engine);
+          }
           if (list1Root.isList1()) {
             addWithConjugate(list1Root.first(), originalExpr, solutionSet, engine);
           }
           list1Root = FindRoot.rootsOnly(() -> engine.evaluate( //
               F.FindRoot(originalExpr, //
                   F.List(variable, seed.subtract(Config.DEFAULT_ROOTS_CHOP_DELTA)))));
+          if (!list1Root.isList1()) {
+            list1Root = rootBeside(originalExpr, variable, seed.doubleValue(), -1.0, engine);
+          }
           if (list1Root.isList1()) {
             addWithConjugate(list1Root.first(), originalExpr, solutionSet, engine);
           }
         }
       }
+    }
+
+    /** The most steps of {@link #rootBeside}. */
+    private static final int MAX_BRACKET_STEPS = 40;
+
+    /**
+     * The root of <code>expr</code> between the extremum at <code>start</code> and the first point
+     * of growing distance in the given direction where the sign is another one. Next to the
+     * extremum the slope is almost 0, so that Newton's first step can lead too far away. The steps
+     * get twice as long each time, and half as long towards the end of the real domain.
+     *
+     * @param direction <code>1.0</code> or <code>-1.0</code>
+     * @return the rules of <code>FindRoot</code>, or {@link F#NIL} if there is no change of the sign
+     */
+    private static @AllowNIL IExpr rootBeside(IExpr expr, IExpr variable, double start,
+        double direction, EvalEngine engine) {
+      final IExpr f = expr.isEqual() ? F.Subtract(expr.first(), expr.second()) : expr;
+      final double atStart =
+          engine.evalQuiet(F.N(F.subst(f, variable, F.num(start)))).evalfNaN();
+      if (!Double.isFinite(atStart) || atStart == 0.0) {
+        return F.NIL;
+      }
+      double inner = start;
+      double step = 1.0e-3 * Math.max(1.0, Math.abs(start));
+      double factor = 2.0;
+      for (int i = 0; i < MAX_BRACKET_STEPS; i++) {
+        final double outer = inner + direction * step;
+        final double value =
+            engine.evalQuiet(F.N(F.subst(f, variable, F.num(outer)))).evalfNaN();
+        if (!Double.isFinite(value)) {
+          factor = 0.5;
+        } else if (value * atStart < 0.0) {
+          final IExpr bracket =
+              F.List(variable, F.num(Math.min(inner, outer)), F.num(Math.max(inner, outer)));
+          return FindRoot.rootsOnly(() -> engine.evalQuiet(
+              F.FindRoot(f, bracket, F.Rule(S.Method, F.stringx("Brent")))));
+        } else {
+          inner = outer;
+        }
+        step *= factor;
+      }
+      return F.NIL;
     }
 
     /**
@@ -1152,17 +1200,35 @@ public class Solve extends AbstractFunctionOptionEvaluator {
      */
     private static void addWithConjugate(IExpr rule, IExpr expr, Set<IExpr> solutionSet,
         EvalEngine engine) {
-      solutionSet.add(rule);
       final IExpr root = rule.second();
+      if (hasNearRoot(solutionSet, root)) {
+        return;
+      }
+      solutionSet.add(rule);
       if (root.isNumber() && !root.isReal()) {
         IExpr conjugate = ((INumber) root).conjugate();
         IExpr f = expr.isEqual() ? F.Subtract(expr.first(), expr.second()) : expr;
         double atRoot = engine.evalN(F.Abs(F.subst(f, rule.first(), root))).evalfNaN();
         double atConjugate = engine.evalN(F.Abs(F.subst(f, rule.first(), conjugate))).evalfNaN();
-        if (atConjugate <= 1.0e-8 + 10.0 * atRoot) {
+        if (atConjugate <= 1.0e-8 + 10.0 * atRoot && !hasNearRoot(solutionSet, conjugate)) {
           solutionSet.add(F.Rule(rule.first(), conjugate));
         }
       }
+    }
+
+    /** Whether the solutions have a number which differs from <code>root</code> by rounding only. */
+    private static boolean hasNearRoot(Set<IExpr> solutionSet, IExpr root) {
+      if (!root.isNumber()) {
+        return false;
+      }
+      final org.hipparchus.complex.Complex z = root.evalfc();
+      for (IExpr rule : solutionSet) {
+        if (rule.second().isInexactNumber()
+            && rule.second().evalfc().subtract(z).norm() <= 1.0e-10 * Math.max(1.0, z.norm())) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /**

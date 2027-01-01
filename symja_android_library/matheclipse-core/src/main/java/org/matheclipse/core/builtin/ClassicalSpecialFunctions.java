@@ -293,6 +293,9 @@ public final class ClassicalSpecialFunctions {
         // the nome 1 is the limit of the parameter 1
         return q.isInexactNumber() ? F.CD1 : F.C1;
       }
+      if (q.isExp() && q.exponent().equals(F.CNPi)) {
+        return F.C1D2;
+      }
       if (!isNumeric(ast, engine)) {
         return F.NIL;
       }

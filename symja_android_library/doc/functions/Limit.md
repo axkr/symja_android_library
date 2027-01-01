@@ -62,6 +62,13 @@ Indeterminate
 ```
 
 
+The leading term of `Hyperfactorial`, with the constant `Glaisher`:
+
+```
+>> Limit(Hyperfactorial(n)/(n^(n^2/2+n/2+1/12)*E^(-n^2/4)), n->Infinity)
+Glaisher
+```
+
 The real part of a function next to a pole:
 
 ```

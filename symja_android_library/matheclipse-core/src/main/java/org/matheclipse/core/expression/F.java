@@ -4274,6 +4274,10 @@ public class F extends S {
     return new AST1(EllipticNomeQ, m);
   }
 
+  public static IAST InverseEllipticNomeQ(final IExpr m) {
+    return new AST1(InverseEllipticNomeQ, m);
+  }
+
   public static IAST EllipticPi(final IExpr n, final IExpr m) {
     return new AST2(EllipticPi, n, m);
   }

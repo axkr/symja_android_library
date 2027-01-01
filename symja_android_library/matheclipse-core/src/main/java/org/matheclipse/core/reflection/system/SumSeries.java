@@ -416,6 +416,9 @@ final class SumSeries {
 
   /** A square root of <code>w</code>, for functions which are even in it. */
   private static IExpr squareRoot(IExpr w) {
+    if (w.isTimes()) {
+      return ((IAST) w).map(SumSeries::squareRoot, 1);
+    }
     if (w.isPower() && w.exponent().isEvenResult() && w.exponent().isInteger()) {
       return F.Power(w.base(), F.Times(F.C1D2, w.exponent()));
     }
@@ -463,8 +466,9 @@ final class SumSeries {
       return F.NIL;
     }
     // Sum(w^k/(2*k+1)!!, {k,0,Infinity}) == E^(w/2)*Sqrt(Pi/(2*w))*Erf(Sqrt(w/2))
-    final IExpr odd = F.Times(F.Exp(F.Times(F.C1D2, w)), F.Sqrt(F.CPiHalf), F.Power(w, F.CN1D2),
-        F.Erf(F.Times(F.C1DSqrt2, F.Sqrt(w))));
+    final IExpr root = squareRoot(w);
+    final IExpr odd = F.Times(F.Exp(F.Times(F.C1D2, w)), F.Sqrt(F.CPiHalf), F.Power(root, F.CN1),
+        F.Erf(F.Times(F.C1DSqrt2, root)));
     return minusHead(linear[1] == 1 ? odd : F.Plus(F.C1, F.Times(w, odd)), this::termAt);
   }
 

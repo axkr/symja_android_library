@@ -455,7 +455,8 @@ public class Product extends ListFunctions.Table implements ProductRules {
         return withValues;
       }
     }
-    return engine.preevalForwardBackwardAST(ast, 1);
+    return Sum.hasNumericIterators(ast) && Sum.hasIndexInParameter(ast, engine) ? ast
+        : engine.preevalForwardBackwardAST(ast, 1);
   }
 
   /**
@@ -655,6 +656,13 @@ public class Product extends ListFunctions.Table implements ProductRules {
                 // to 0 or diverge depends on its sign, which Limit doesn't know either
                 return F.NIL;
               }
+              if (from.isInteger()) {
+                final IExpr divergent = divergentPowerProduct(arg1, var, (IInteger) from, engine);
+                if (divergent.isPresent()) {
+                  return divergent.isZero() ? F.C0
+                      : Errors.printMessage(S.Product, "div", F.List(), engine);
+                }
+              }
               // the limit of the partial products: a closed form with Infinity substituted is
               // Gamma(Infinity)^2/Gamma(Infinity)^2, Indeterminate
               ISymbol upper = F.Dummy("m");
@@ -678,7 +686,8 @@ public class Product extends ListFunctions.Table implements ProductRules {
               }
             }
             // Divert to the Hypergeometric Symbolic Product Engine
-            IExpr symProd = tryClosedFormReduction(arg1, var, from, to, engine);
+            IExpr symProd = to.isInfinity() && hasVariablePower(arg1, var) ? F.NIL
+                : tryClosedFormReduction(arg1, var, from, to, engine);
             if (symProd.isPresent() && to.isInfinity()
                 && (!engine.evalQuiet(symProd).isFree(S.Indeterminate, true)
                     || hasInfiniteSpecialArgument(symProd))) {
@@ -1004,7 +1013,14 @@ public class Product extends ListFunctions.Table implements ProductRules {
             final IExpr lowerPart = upperPart.isNIL() ? F.NIL
                 : tryClosedFormReduction(engine.evaluate(F.Power(denominator, exponent)), k, lower,
                     upper, pochhammerForm, engine);
-            return lowerPart.isPresent() ? engine.evaluate(F.Divide(upperPart, lowerPart)) : F.NIL;
+            if (lowerPart.isNIL()) {
+              return F.NIL;
+            }
+            final IExpr powers = engine.evaluate(F.Divide(upperPart, lowerPart));
+            // Hyperfactorial(n+1)/Hyperfactorial(n) == (n+1)^(n+1)
+            return upper.isSymbol() && !powers.isFree(S.Hyperfactorial, true)
+                ? Limit.alignIntegerShiftedGammas(powers, (ISymbol) upper, engine).orElse(powers)
+                : powers;
           }
           // k^k: a base of the index is no constant of the product of the powers
           return hyperfactorialProduct(base, exponent, k, lower, upper, pochhammerForm, engine);
@@ -2475,6 +2491,57 @@ public class Product extends ListFunctions.Table implements ProductRules {
       return F.CComplexInfinity;
     }
     // a parameter in s
+    return F.NIL;
+  }
+
+  /** Whether <code>f</code> has a power whose base and exponent both contain <code>k</code>. */
+  private static boolean hasVariablePower(IExpr f, ISymbol k) {
+    return !f.isFree(x -> x.isPower() && !x.base().isFree(k) && !x.exponent().isFree(k), true);
+  }
+
+  /** The number of factors which are tested to be positive before the asymptotic behaviour. */
+  private static final int POSITIVE_FACTORS = 10;
+
+  /**
+   * The value of <code>Product(f, {k, from, Infinity})</code> which doesn't converge to a nonzero
+   * number, for a factor with a power whose base and exponent contain <code>k</code>, as
+   * <code>(1+1/k)^k</code>. The logarithm of a positive factor decides: if it tends to a number
+   * <code>L != 0</code> or to an infinity, or if <code>k*Log(f)</code> does so, the partial products
+   * tend to <code>0</code> for a negative value, and grow beyond every bound for a positive one.
+   *
+   * @return <code>0</code>, {@link F#CInfinity} if the product diverges, or {@link F#NIL} if the
+   *         product may converge, or a factor isn't known to be positive
+   */
+  private static @AllowNIL IExpr divergentPowerProduct(IExpr f, ISymbol k, IInteger from,
+      EvalEngine engine) {
+    if (!hasVariablePower(f, k)) {
+      return F.NIL;
+    }
+    for (int i = 0; i < POSITIVE_FACTORS; i++) {
+      final IExpr factor = engine.evalQuiet(F.subst(f, k, from.add(i)));
+      if (!factor.isPositiveResult()) {
+        return F.NIL;
+      }
+    }
+    final IASTAppendable logs = F.PlusAlloc(4);
+    for (IExpr factor : f.isTimes() ? (IAST) f : F.Times(f)) {
+      logs.append(factor.isPower() ? F.Times(factor.exponent(), F.Log(factor.base()))
+          : F.Log(factor));
+    }
+    final IExpr log = engine.evalQuiet(logs.oneIdentity0());
+    for (IExpr g : new IExpr[] {log, F.Times(k, log)}) {
+      final IExpr limit = engine.evalQuiet(F.TimeConstrained(
+          F.Limit(g, F.Rule(k, F.CInfinity)), F.ZZ(LIMIT_SECONDS)));
+      if (limit.isNegativeInfinity() || limit.isNegativeResult()) {
+        return F.C0;
+      }
+      if (limit.isInfinity() || limit.isPositiveResult()) {
+        return F.CInfinity;
+      }
+      if (!limit.isZero()) {
+        return F.NIL;
+      }
+    }
     return F.NIL;
   }
 

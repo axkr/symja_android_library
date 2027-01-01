@@ -2321,6 +2321,17 @@ public class EllipticIntegrals {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       final IExpr m = ast.arg1();
+      if (m.isZero() || m.isOne()) {
+        // the nome vanishes with the parameter, and is 1 for the parameter 1
+        return m;
+      }
+      if (m.equals(F.C1D2)) {
+        return F.Exp(F.Negate(S.Pi));
+      }
+      if (m.isMinusOne() && !m.isInexactNumber()) {
+        // EllipticNomeQ(m/(m-1)) == -EllipticNomeQ(m)
+        return F.Negate(F.Exp(F.Negate(S.Pi)));
+      }
       if (m.isRational() && F.C1.lessThan(m).isTrue() && !engine.isNumericMode()) {
         // E^(-Pi*EllipticK(1-m)/EllipticK(m))
         return F.Exp(F.Times(F.CN1, F.Pi, F.EllipticK(F.Subtract(F.C1, m)),

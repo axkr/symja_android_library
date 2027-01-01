@@ -285,6 +285,16 @@ The summand may be a list:
 {1/2*n*(1+n),1/6*n*(1+n)*(1+2*n)}
 ```
 
+A series with double factorials, Fibonacci or Lucas numbers is summed in terms of powers and `Gamma`:
+
+```
+>> Sum(LucasL(2*k)*x^k/k!, {k, 0, Infinity})
+E^(1/2*(3-Sqrt(5))*x)+E^(1/2*(3+Sqrt(5))*x)
+
+>> Sum((-1)^k/((2*k-1)!!*(2*k+1)!!), {k, 1, Infinity})
+-1/2*Pi*StruveH(1,1)
+```
+
 The sums of `k^k` for `k` from `1` to `n`: [OEIS - A001923](https://oeis.org/A001923)
 
 ```

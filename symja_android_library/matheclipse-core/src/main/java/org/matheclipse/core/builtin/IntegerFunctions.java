@@ -3660,13 +3660,13 @@ public class IntegerFunctions {
   private static final long MIN_REAL_DIGITS = 20;
 
   /**
-   * The digits of a non-negative real number in a base greater than <code>36</code>, which has no
-   * digit characters. An approximate number has as many significant digits in the base as its
-   * precision allows.
+   * The digits of a non-negative rational number in any base, or of a real number in a base greater
+   * than <code>36</code>, which has no digit characters. An approximate number has as many
+   * significant digits in the base as its precision allows.
    *
    * @return <code>null</code> for a number which has no finite value
    */
-  private static RealDigitsResult realDigitsLargeRadix(IReal realNumber, int radix, long length,
+  private static RealDigitsResult realDigitsExact(IReal realNumber, int radix, long length,
       long startDigit) {
     BigInteger num;
     BigInteger den;
@@ -3806,14 +3806,13 @@ public class IntegerFunctions {
       Aprational aprational = new Aprational(numer, denom);
       RealDigitsResult rd = RealDigitsResult.create(aprational, radix);
       return F.list(withoutLeadingZeros(rd.getDigitsList()), F.ZZ(rd.getNumberOfLeftDigits()));
-    } else if (radix > 36) {
-      RealDigitsResult rd = realDigitsLargeRadix(realNumber, radix, length, startDigit);
+    } else if (radix > 36 || realNumber.isRational()) {
+      // the digits of an exact number are computed exactly: 3/4+2^(-2000) starts with 7,5,0
+      RealDigitsResult rd = realDigitsExact(realNumber, radix, length, startDigit);
       if (rd == null) {
         return F.NIL;
       }
       return F.list(rd.getDigitsList(), F.ZZ(rd.getNumberOfLeftDigits()));
-    } else if (realNumber.isInteger()) {
-      apfloat = new Apint(((IInteger) realNumber).toBigNumerator());
     } else if (realNumber instanceof Num && realNumber.isZero() && F.isNotPresent(startDigit)) {
       // a machine zero has no known digits; its exponent is the one of 2^-1075 in the given base
       IExpr exponent = F.ZZ((long) Math.ceil(-1075.0 * Math.log(2.0) / Math.log(radix)));

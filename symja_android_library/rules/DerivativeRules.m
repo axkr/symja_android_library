@@ -158,6 +158,7 @@ Derivative(0,1,0)[EllipticPi] = 1/((1-Sin(#2)^2*#)*Sqrt(1-Sin(#2)^2*#3))&,
 Derivative(0,0,1)[EllipticPi] = (EllipticPi(#,#2,#3)+EllipticE(#2,#3)/(-1+#3)+(-Sin(2*#2)*#3)/(2*(-1+#3)*Sqrt(1-Sin(#2)^2*#3)))/(2*(#-#3))&,
 Derivative(1,0)[JacobiZeta] = Sqrt(1-Sin(#)^2*#2)-EllipticE(#2)/(EllipticK(#2)*Sqrt(1-Sin(#)^2*#2))&,
 Derivative(1)[EllipticNomeQ] = Piecewise({{(Pi^2*EllipticNomeQ(#))/(4*(1-#)*#*EllipticK(#)^2), #!=0}}, 1/16)&,
+Derivative(1)[InverseEllipticNomeQ] = Piecewise({{(4*(1-InverseEllipticNomeQ(#))*InverseEllipticNomeQ(#)*EllipticK(InverseEllipticNomeQ(#))^2)/(Pi^2*#), #!=0}}, 16)&,
 Derivative(0,1,0)[EllipticTheta] = EllipticThetaPrime(#,#2,#3)&,
 Derivative(1)[ModularLambda] = I*Pi*EllipticTheta(3,0,E^(I*Pi*#))^4*(1-ModularLambda(#))*ModularLambda(#)&,
 

@@ -1158,7 +1158,7 @@ public final class IntegralRepresentations {
    * <code>f</code> whose Mellin transform <code>M</code> is a quotient of Gamma functions: the
    * Bessel, Struve and Airy functions, the sine and cosine integrals,
    * <code>ExpIntegralE</code>, <code>EllipticK</code>, <code>Hypergeometric2F1</code>,
-   * <code>Csch</code> and <code>Sech</code>, and the products <code>BesselJ*BesselJ</code>,
+   * <code>Csch</code>, <code>Sech</code>, their squares and derivatives, and the products <code>BesselJ*BesselJ</code>,
    * <code>BesselK*BesselK</code>. The strip of <code>s</code> in which the integral converges is
    * the condition of the result.
    */
@@ -1171,8 +1171,10 @@ public final class IntegralRepresentations {
     if (!f.isAST()) {
       return null;
     }
+    final IExpr hyperbolicArgument = hyperbolicArgument(ctx, shape.others);
     if (ctx.parameters.isEmpty() && s.isInteger()
-        && (f.isSin() || f.isCos() || f.isPower() || f.isAST(S.Csch, 2) || f.isAST(S.Sech, 2))) {
+        && (hyperbolicArgument == null ? f.isSin() || f.isCos() || f.isPower()
+            : ((IInteger) s).isLT(F.C3))) {
       // elementary, with an elementary value which is found without the table
       return null;
     }
@@ -1183,7 +1185,7 @@ public final class IntegralRepresentations {
       return f.isSin() || f.isCos() ? dampedTrigonometric(ctx, shape, s)
           : dampedBesselJ(ctx, shape, s);
     }
-    if (shape.others.size() == 2) {
+    if (shape.others.size() == 2 && hyperbolicArgument == null) {
       IExpr g = shape.others.get(1);
       if (!f.isAST2() || !g.isAST2() || !f.head().equals(g.head())) {
         return null;
@@ -1197,10 +1199,11 @@ public final class IntegralRepresentations {
     // f(k*x^m): the substitution u == k*x^m gives the transform of f at s/m, divided by Abs(m)
     IExpr argument;
     int kind = SINGLE;
-    if (f.isPower()) {
-      if (isReciprocal(f, S.Sinh) || isReciprocal(f, S.Cosh)) {
-        argument = f.base().first();
-      } else if (f.exponent().equals(F.C2) && f.base().isAST(S.ArcTan, 2)) {
+    if (hyperbolicArgument != null) {
+      argument = hyperbolicArgument;
+      kind = HYPERBOLIC;
+    } else if (f.isPower()) {
+      if (f.exponent().equals(F.C2) && f.base().isAST(S.ArcTan, 2)) {
         argument = f.base().first();
         kind = ARCTAN_SQUARED;
       } else if ((f.base().isSin() || f.base().isCos()) && f.exponent().isInteger()) {
@@ -1266,6 +1269,9 @@ public final class IntegralRepresentations {
             F.Subtract(F.C1, F.Power(F.C2, F.Subtract(F.C1, sm))), F.Zeta(sm)), false,
             positive(sm), F.Unequal(sm, F.C1));
         break;
+      case HYPERBOLIC:
+        transform = hyperbolicTransform(shape.others, sm);
+        break;
       default:
         transform = singleTransform(f, sm);
         break;
@@ -1285,6 +1291,87 @@ public final class IntegralRepresentations {
   private static final int LOG_ONE_PLUS = 3;
   private static final int COTH_MINUS_ONE = 4;
   private static final int ONE_MINUS_TANH = 5;
+  private static final int HYPERBOLIC = 6;
+
+  /**
+   * The argument <code>u</code> of <code>Csch(u)</code>, <code>Sech(u)</code>, their squares, or of
+   * their derivatives <code>Coth(u)*Csch(u)</code> and <code>Tanh(u)*Sech(u)</code>.
+   *
+   * @return <code>null</code> for other factors
+   */
+  private static IExpr hyperbolicArgument(Context ctx, java.util.List<IExpr> factors) {
+    final IExpr f = factors.get(0);
+    if (factors.size() == 1) {
+      if (f.isAST(S.Csch, 2) || f.isAST(S.Sech, 2)) {
+        return f.first();
+      }
+      return f.isPower() && (f.exponent().equals(F.C2)
+          && (f.base().isAST(S.Csch, 2) || f.base().isAST(S.Sech, 2))
+          || (f.exponent().isMinusOne() || f.exponent().equals(F.CN2))
+              && (f.base().isAST(S.Sinh, 2) || f.base().isAST(S.Cosh, 2))) ? f.base().first()
+                  : null;
+    }
+    final IExpr g = factors.get(1);
+    return f.isAST1() && g.isAST1() && f.first().equals(g.first())
+        && (isPair(f, g, S.Coth, S.Csch) || isPair(f, g, S.Tanh, S.Sech)) ? f.first() : null;
+  }
+
+  private static boolean isPair(IExpr f, IExpr g, ISymbol head1, ISymbol head2) {
+    return f.head() == head1 && g.head() == head2 || f.head() == head2 && g.head() == head1;
+  }
+
+  /**
+   * The transform of the factors of {@link #hyperbolicArgument}. Those of the squares and products
+   * follow from integration by parts and the ones of <code>Coth(x)-1</code>,
+   * <code>1-Tanh(x)</code>, <code>Csch(x)</code> and <code>Sech(x)</code> at <code>s-1</code>.
+   */
+  private static Answer hyperbolicTransform(java.util.List<IExpr> factors, IExpr s) {
+    final IExpr f = factors.get(0);
+    // evaluated, so that dirichletBeta and the gates recognize the integers
+    final IExpr r = s.subtract(F.C1);
+    if (factors.size() == 2) {
+      return f.isAST(S.Coth, 2) || f.isAST(S.Csch, 2) //
+          ? transform(F.Times(F.C2, F.Gamma(s), F.Subtract(F.C1, F.Power(F.C2, F.Negate(r))),
+              F.Zeta(r)), false, F.Greater(s, F.C2))
+          : s.equals(F.C2) ? transform(F.Times(F.C1D2, S.Pi), false)
+              : transform(F.Times(F.C2, F.Gamma(s), dirichletBeta(r)), false, positive(s),
+                  F.Unequal(s, F.C2));
+    }
+    final boolean isSquare = f.isPower() && !f.exponent().isMinusOne();
+    final IExpr function = f.isPower() ? f.base() : f;
+    final boolean isSinh = function.isAST(S.Csch, 2) || function.isAST(S.Sinh, 2);
+    if (isSquare) {
+      if (!isSinh && s.equals(F.C2)) {
+        // the limit of (1-2^(2-s))*Zeta(s-1)
+        return transform(F.Log(F.C2), false);
+      }
+      final IExpr factor = F.Times(F.Power(F.C2, F.Subtract(F.C2, s)), F.Gamma(s), F.Zeta(r));
+      return isSinh ? transform(factor, false, F.Greater(s, F.C2))
+          : transform(F.Times(factor, F.Subtract(F.C1, F.Power(F.C2, F.Subtract(F.C2, s)))), false,
+              positive(s), F.Unequal(s, F.C2));
+    }
+    return isSinh
+        ? transform(F.Times(F.C2, F.Gamma(s), F.Subtract(F.C1, F.Power(F.C2, F.Negate(s))),
+            F.Zeta(s)), false, F.Greater(s, F.C1))
+        : transform(F.Times(F.C2, F.Gamma(s), dirichletBeta(s)), false, positive(s));
+  }
+
+  /**
+   * <code>1-3^(-s)+5^(-s)-7^(-s)+...</code>, a rational multiple of <code>Pi^s</code> for an odd
+   * integer <code>s</code>.
+   */
+  private static IExpr dirichletBeta(IExpr s) {
+    if (s.equals(F.C2)) {
+      return S.Catalan;
+    }
+    if (s.isInteger() && s.isPositive() && ((IInteger) s).isOdd()) {
+      final IExpr even = F.Subtract(s, F.C1);
+      return F.Times(F.Power(F.Times(F.C1D2, S.Pi), s), F.Abs(F.EulerE(even)),
+          F.Power(F.Times(F.C2, F.Factorial(even)), F.CN1));
+    }
+    return F.Times(F.Power(F.C4, F.Negate(s)),
+        F.Subtract(F.HurwitzZeta(s, F.C1D4), F.HurwitzZeta(s, F.QQ(3, 4))));
+  }
 
   /**
    * <code>constant*k^(-s)*M(s)/Abs(m)</code> for the transform <code>M</code> at
@@ -1423,14 +1510,6 @@ public final class IntegralRepresentations {
       return transform(F.Times(F.Gamma(s), F.Power(F.C3, F.Negate(third)),
           F.Power(F.Gamma(third), F.CN1)), true, positive(s));
     }
-    if (f.isAST(S.Csch, 2) || isReciprocal(f, S.Sinh)) {
-      return transform(F.Times(F.C2, F.Gamma(s), F.Subtract(F.C1, F.Power(F.C2, F.Negate(s))),
-          F.Zeta(s)), false, F.Greater(s, F.C1));
-    }
-    if (f.isAST(S.Sech, 2) || isReciprocal(f, S.Cosh)) {
-      return transform(F.Times(F.Power(F.C2, F.Subtract(F.C1, F.Times(F.C2, s))), F.Gamma(s),
-          F.Subtract(F.HurwitzZeta(s, F.C1D4), F.HurwitzZeta(s, F.QQ(3, 4)))), false, positive(s));
-    }
     if (f.isAST(S.EllipticK, 2)) {
       return transform(F.Times(F.C1D2, F.Gamma(s), F.Sqr(F.Gamma(F.Subtract(F.C1D2, s))),
           F.Power(F.Gamma(F.Subtract(F.C1, s)), F.CN1)), true, positive(s), F.Less(s, F.C1D2));
@@ -1481,11 +1560,6 @@ public final class IntegralRepresentations {
           true, positive(F.Plus(s, nu)), F.Less(F.Plus(s, nu), F.C1), F.Less(s, F.QQ(3, 2)));
     }
     return null;
-  }
-
-  /** Whether <code>f</code> is <code>1/head(u)</code>. */
-  private static boolean isReciprocal(IExpr f, ISymbol head) {
-    return f.isPower() && f.exponent().isMinusOne() && f.base().isAST(head, 2);
   }
 
   /** The transform of <code>BesselJ(mu,x)*BesselJ(nu,x)</code> or of the product with K. */

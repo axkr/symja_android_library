@@ -101,10 +101,11 @@ public class BigFractionSym extends AbstractFractionSym {
     if (Config.MAX_BIT_LENGTH < bitLength) {
       BigIntegerLimitExceeded.throwIt(bitLength);
     }
-    BigFraction fraction = new BigFraction(nom, denom);
-    fNumerator = fraction.getNumerator();
-    fDenominator = fraction.getDenominator();
-    fFraction = fraction;
+    final BigInteger gcd = gcd(nom, denom);
+    final BigInteger divisor = denom.signum() < 0 ? gcd.negate() : gcd;
+    final boolean reduced = divisor.equals(BigInteger.ONE);
+    fNumerator = reduced ? nom : nom.divide(divisor);
+    fDenominator = reduced ? denom : denom.divide(divisor);
   }
 
   @Override
@@ -135,13 +136,18 @@ public class BigFractionSym extends AbstractFractionSym {
     if (tdenom.equals(odenom)) {
       return valueOf(toBigNumerator().add(other.toBigNumerator()), tdenom);
     }
-    BigInteger gcd = tdenom.gcd(odenom);
+    // a common divisor of the new numerator and denominator divides the gcd of the denominators
+    BigInteger gcd = gcd(tdenom, odenom);
     BigInteger tdenomgcd = tdenom.divide(gcd);
     BigInteger odenomgcd = odenom.divide(gcd);
     BigInteger newnum =
         toBigNumerator().multiply(odenomgcd).add(other.toBigNumerator().multiply(tdenomgcd));
-    BigInteger newdenom = tdenom.multiply(odenomgcd);
-    return valueOf(newnum, newdenom);
+    if (newnum.signum() == 0) {
+      return FractionSym.ZERO;
+    }
+    BigInteger rest = gcd(newnum, gcd);
+    return rest.equals(BigInteger.ONE) ? ofReduced(newnum, tdenom.multiply(odenomgcd))
+        : ofReduced(newnum.divide(rest), tdenomgcd.multiply(odenom.divide(rest)));
   }
 
   @Override
@@ -154,7 +160,7 @@ public class BigFractionSym extends AbstractFractionSym {
     }
     IInteger p1 = (IInteger) parm1;
     BigInteger newnum = toBigNumerator().add(toBigDenominator().multiply(p1.toBigNumerator()));
-    return valueOf(newnum, toBigDenominator()).normalize();
+    return ofReduced(newnum, toBigDenominator()).normalize();
   }
 
   @Override
@@ -290,8 +296,8 @@ public class BigFractionSym extends AbstractFractionSym {
         c = c.negate();
         d = d.negate();
       }
-      BigInteger g1 = fNumerator.gcd(c);
-      BigInteger g2 = fDenominator.gcd(d.abs());
+      BigInteger g1 = gcd(fNumerator, c);
+      BigInteger g2 = gcd(fDenominator, d.abs());
       return ofReduced(fNumerator.divide(g1).multiply(d.divide(g2)),
           fDenominator.divide(g2).multiply(c.divide(g1)));
     }
@@ -608,7 +614,7 @@ public class BigFractionSym extends AbstractFractionSym {
       return FractionSym.ZERO;
     }
     // (a/b) * c is (a * c/g) / (b/g) with g = gcd(b, c)
-    BigInteger g = fDenominator.gcd(other);
+    BigInteger g = gcd(fDenominator, other);
     return ofReduced(fNumerator.multiply(other.divide(g)), fDenominator.divide(g));
   }
 
@@ -633,8 +639,8 @@ public class BigFractionSym extends AbstractFractionSym {
     // (a/b) * (c/d) is (a/g1 * c/g2) / (b/g2 * d/g1) with g1 = gcd(a, d), g2 = gcd(b, c)
     BigInteger c = other.toBigNumerator();
     BigInteger d = other.toBigDenominator();
-    BigInteger g1 = fNumerator.gcd(d);
-    BigInteger g2 = fDenominator.gcd(c);
+    BigInteger g1 = gcd(fNumerator, d);
+    BigInteger g2 = gcd(fDenominator, c);
     return ofReduced(fNumerator.divide(g1).multiply(c.divide(g2)),
         fDenominator.divide(g2).multiply(d.divide(g1)));
   }

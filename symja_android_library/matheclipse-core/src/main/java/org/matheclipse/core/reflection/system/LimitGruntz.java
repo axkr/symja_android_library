@@ -26,6 +26,7 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reflection.system.Limit.Direction;
 import org.matheclipse.core.series.Lead;
@@ -476,58 +477,51 @@ public class LimitGruntz {
    * buried inside Log/Exp/... bails conservatively).
    */
   private static IExpr[] splitWFactor(IExpr arg, IExpr w, EvalEngine engine) {
-    int minDegree = Integer.MAX_VALUE;
-    if (arg.isPlus()) {
-      for (int i = 1; i < ((IAST) arg).size(); i++) {
-        int d = wDegree(((IAST) arg).get(i), w);
-        if (d <= 0) {
-          return null;
-        }
-        minDegree = Math.min(minDegree, d);
-      }
-    } else {
-      minDegree = wDegree(arg, w);
-      if (minDegree <= 0) {
+    IRational minDegree = null;
+    final IAST terms = arg.isPlus() ? (IAST) arg : F.Plus(arg);
+    for (IExpr term : terms) {
+      final IRational d = wDegree(term, w);
+      if (d == null || !d.isPositive()) {
         return null;
       }
+      minDegree = minDegree == null || d.compareTo(minDegree) < 0 ? d : minDegree;
     }
     // Expand is required: the engine does NOT distribute (w+w*z)/w over the sum on its
     // own, and an undistributed quotient would fail the residual-degree check below.
-    IExpr rest = engine.evaluate(F.Expand(F.Divide(arg, F.Power(w, F.ZZ(minDegree)))));
-    if (!rest.isPlus() && !rest.isFree(w) && wDegree(rest, w) == Integer.MIN_VALUE) {
+    IExpr rest = engine.evaluate(F.Expand(F.Divide(arg, F.Power(w, minDegree))));
+    if (!rest.isPlus() && !rest.isFree(w) && wDegree(rest, w) == null) {
       return null; // division did not cancel structurally
     }
-    return new IExpr[] {F.ZZ(minDegree), rest};
+    return new IExpr[] {minDegree, rest};
   }
 
   /**
-   * Integer w-degree of a single multiplicative term: 0 when free of w, the summed power of direct
-   * {@code w}/{@code w^int} factors of a Times/Power, {@link Integer#MIN_VALUE} when w occurs any
+   * The w-degree of a single multiplicative term: 0 when free of w, the summed power of direct
+   * {@code w}/{@code w^rational} factors of a Times/Power, <code>null</code> when w occurs any
    * other way (unsupported).
    */
-  private static int wDegree(IExpr term, IExpr w) {
+  private static IRational wDegree(IExpr term, IExpr w) {
     if (term.isFree(w)) {
-      return 0;
+      return F.C0;
     }
     if (term.equals(w)) {
-      return 1;
+      return F.C1;
     }
     if (term.isPower() && term.base().equals(w)) {
-      int e = term.exponent().toIntDefault();
-      return e == Integer.MIN_VALUE ? Integer.MIN_VALUE : e;
+      return term.exponent().isRational() ? (IRational) term.exponent() : null;
     }
     if (term.isTimes()) {
-      int sum = 0;
-      for (int i = 1; i < ((IAST) term).size(); i++) {
-        int d = wDegree(((IAST) term).get(i), w);
-        if (d == Integer.MIN_VALUE) {
-          return Integer.MIN_VALUE;
+      IRational sum = F.C0;
+      for (IExpr factor : (IAST) term) {
+        final IRational d = wDegree(factor, w);
+        if (d == null) {
+          return null;
         }
-        sum += d;
+        sum = sum.add(d);
       }
       return sum;
     }
-    return Integer.MIN_VALUE;
+    return null;
   }
 
   /**
@@ -1256,15 +1250,24 @@ public class LimitGruntz {
         // Log(t) == Log(w)/q
         IExpr logt = q > 1 ? F.Divide(logw, F.ZZ(q)) : logw;
         IExpr coefficient = engine.evalQuiet(F.subst(lead.coefficient(), logx, logt));
-        if (!coefficient.isPresent() || coefficient.isZero()) {
+        if (!coefficient.isPresent() || coefficient.isZero() || !isFinite(coefficient)) {
+          // the leading terms cancel, in the sum or in a denominator of the coefficient
           return null;
         }
         return new Lead(coefficient, exponent, F.NIL);
+      }
+      if (!isFinite(lead.coefficient())) {
+        return null;
       }
       return q > 1 ? new Lead(lead.coefficient(), exponent, F.NIL) : lead;
     } finally {
       run.inSeries = oldInSeries;
     }
+  }
+
+  /** Whether a leading coefficient contains neither an infinity nor <code>Indeterminate</code>. */
+  private static boolean isFinite(IExpr coefficient) {
+    return coefficient.isFree(x -> x.isDirectedInfinity() || x.isIndeterminate(), true);
   }
 
   /** Set while {@link #evaluateLimit} resolves a Stirling-substituted expression. */
@@ -1273,12 +1276,13 @@ public class LimitGruntz {
 
   /**
    * Test if <code>expr</code> contains <code>Gamma</code>, <code>LogGamma</code>,
-   * <code>Factorial</code> or <code>Pochhammer</code> of an argument which diverges to
-   * <code>Infinity</code>.
+   * <code>Factorial</code>, <code>Hyperfactorial</code> or <code>Pochhammer</code> of an argument
+   * which diverges to <code>Infinity</code>.
    */
   static boolean hasDivergentGammaFamily(IExpr expr, ISymbol x) {
     return expr.has(sub -> {
-      if (sub.isAST(S.Gamma, 2) || sub.isAST(S.LogGamma, 2) || sub.isAST(S.Factorial, 2)) {
+      if (sub.isAST(S.Gamma, 2) || sub.isAST(S.LogGamma, 2) || sub.isAST(S.Factorial, 2)
+          || sub.isAST(S.Hyperfactorial, 2)) {
         return !sub.first().isFree(x, true) && Limit.divergesAtInfinity(sub.first(), x);
       }
       if (sub.isAST(S.Pochhammer, 3)) {
@@ -1663,6 +1667,46 @@ public class LimitGruntz {
   static IExpr stirlingLogGamma(IExpr arg, EvalEngine engine) {
     return engine.evaluate(F.Plus(F.Times(arg, F.Log(arg)), F.Negate(arg),
         F.Times(F.C1D2, F.Log(F.Divide(F.Times(F.C2, S.Pi), arg))), stirlingCorrection(arg)));
+  }
+
+  /**
+   * <code>Log(Hyperfactorial(z)) ~ Log(Glaisher) + (z^2/2 + z/2 + 1/12)*Log(z) - z^2/4
+   * - Sum(BernoulliB(2*k+2)/(2*k*(2*k+1)*(2*k+2)*z^(2*k)), {k, 1, terms})</code>, only valid for a
+   * divergent argument; cut like {@link #stirlingLogGamma(IExpr, EvalEngine)}.
+   */
+  static IExpr stirlingLogHyperfactorial(IExpr z, EvalEngine engine) {
+    return engine.evaluate(F.Plus(F.Log(S.Glaisher),
+        F.Times(hyperfactorialExponent(z), F.Log(z)), hyperfactorialCorrection(z)));
+  }
+
+  /**
+   * <code>Hyperfactorial(z)</code> as <code>Glaisher*z^(z^2/2+z/2+1/12)*E^(...)</code>, see
+   * {@link #stirlingLogHyperfactorial(IExpr, EvalEngine)}: a power of <code>z</code> cancels in a
+   * quotient.
+   */
+  static IExpr stirlingHyperfactorial(IExpr z, EvalEngine engine) {
+    return engine.evaluate(F.Times(S.Glaisher, F.Power(z, hyperfactorialExponent(z)),
+        F.Exp(hyperfactorialCorrection(z))));
+  }
+
+  /** <code>z^2/2 + z/2 + 1/12</code> */
+  private static IExpr hyperfactorialExponent(IExpr z) {
+    return F.Plus(F.Times(F.C1D2, F.Sqr(z)), F.Times(F.C1D2, z), F.QQ(1, 12));
+  }
+
+  private static IExpr hyperfactorialCorrection(IExpr z) {
+    final Object[] order = STIRLING_ORDER.get();
+    final int terms = order == null ? 1 : (Integer) order[0];
+    final IASTAppendable sum = F.PlusAlloc(terms + 2);
+    sum.append(F.Times(F.CN1D4, F.Sqr(z)));
+    for (int k = 1; k <= terms; k++) {
+      sum.append(F.Times(F.QQ(-1, 2L * k * (2 * k + 1) * (2 * k + 2)), F.BernoulliB(F.ZZ(2 * k + 2)),
+          F.Power(z, F.ZZ(-2 * k))));
+    }
+    if (order != null) {
+      sum.append(F.Times((ISymbol) order[1], F.Power(z, F.ZZ(-2 * terms - 2))));
+    }
+    return sum;
   }
 
   /**
@@ -2591,6 +2635,11 @@ public class LimitGruntz {
               return F.Log(F.Gamma(arg));
             }
             return stirlingLogGamma(arg, engine);
+          }
+          case ID.Hyperfactorial: {
+            IExpr arg = replaceLogStirling(innerAst.arg1(), x, engine);
+            return divergesAtInfinity(arg, x) ? stirlingLogHyperfactorial(arg, engine)
+                : F.Log(F.Hyperfactorial(arg));
           }
         }
       } else if (head == S.LogGamma) {

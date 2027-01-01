@@ -71,6 +71,13 @@ Power: Infinite expression 1/Sqrt(0) encountered.{x->4.0}
 {x->4.0}
 ```
 
+A Newton step which would make the residual larger is halved, up to ten times. So the search doesn't jump away from the start value or run in a cycle:
+
+```
+>> FindRoot(x^3-2*x+2==0, {x, 0})
+{x->-1.76929}
+```
+
 If `MaxIterations` is used up before the search converges, `FindRoot` reports it and returns the best point it reached.
 
 See

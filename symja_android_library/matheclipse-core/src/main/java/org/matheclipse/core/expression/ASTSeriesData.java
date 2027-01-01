@@ -1862,15 +1862,22 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
         return null;
       }
     } else if (function.isTimes()) {
+      final ASTSeriesData scaled =
+          SeriesFunctions.exponentialIntegralProduct((IAST) function, x, x0, n, engine);
+      if (scaled != null) {
+        return scaled;
+      }
       Optional<IExpr[]> numeratorDenominatorParts = AlgebraUtil.fractionalParts(function, false);
       if (numeratorDenominatorParts.isPresent()) {
         IExpr[] parts = numeratorDenominatorParts.get();
+        boolean isExpansionNeeded = true;
         if (x0.isZero() && denominator == 1 && n >= 0
             && degreeBound(function, x) > 4L * n + 64) {
           // the expanded numerator and denominator would have a much higher degree than needed
           IRational[] coefficients =
               TruncatedPowerSeries.truncatedPowerSeries(function, x, n, engine);
           if (coefficients != null) {
+            isExpansionNeeded = false;
             ASTSeriesData truncated = new ASTSeriesData(x, x0, 0, n + 1, 1);
             boolean nonZero = false;
             for (int i = 0; i <= n; i++) {
@@ -1883,7 +1890,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
             result = nonZero ? truncated : null;
           }
         }
-        if (result == null && x0.isZero() && parts[0].isPolynomial(x)
+        if (result == null && isExpansionNeeded && x0.isZero() && parts[0].isPolynomial(x)
             && parts[1].isPolynomial(x)) {
           IExpr sd = AlgebraUtil.polynomialTaylorSeries(parts, x, x0, n, denominator);
           if (sd.isPresent()) {
@@ -1989,6 +1996,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     } else if (n >= 0 && (result = logarithmicSeriesAtOne((IAST) function, x, x0, n, direction,
         engine)) != null) {
       // the power series with the logarithm of the distance of the argument to 1
+    } else if (n >= 0 && (result = nomeSeries((IAST) function, x, x0, n, direction,
+        engine)) != null) {
+      // the power series with rational coefficients
     } else if (function.isAST1() && n >= 0 && !function.first().isFree(x)
         && (result = arcTangentConstantSeries((IAST) function, x, x0, n, direction,
             engine)) != null) {
@@ -2872,6 +2882,103 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     }
     return togetherLogarithmicCoefficients(
         seriesDataRecursive(engine.evaluate(sum), x, x0, n, direction, engine), engine);
+  }
+
+  /**
+   * The series of <code>EllipticNomeQ(g)</code> and <code>InverseEllipticNomeQ(g)</code> at a point
+   * where <code>g</code> vanishes. With <code>c(k) == (Pochhammer(1/2,k)/k!)^2</code> and
+   * <code>r(k) == Sum(1/((j+1)*(2*j+1)), {j,0,k-1})</code>:
+   *
+   * <pre>
+   * EllipticNomeQ(m) == m/16*E^(2*Sum(c(k)*r(k)*m^k, {k,0,Infinity})/Sum(c(k)*m^k, {k,0,Infinity}))
+   * InverseEllipticNomeQ(q) == 16*q*Product((1+q^(2*k))/(1+q^(2*k-1)), {k,1,Infinity})^8
+   * </pre>
+   *
+   * @return <code>null</code> for another function or another point
+   */
+  private static ASTSeriesData nomeSeries(IAST function, IExpr x, IExpr x0, int n, int direction,
+      EvalEngine engine) {
+    final boolean nome = function.isAST(S.EllipticNomeQ, 2);
+    if (!nome && !function.isAST(S.InverseEllipticNomeQ, 2)) {
+      return null;
+    }
+    final IExpr g = function.first();
+    if (g.isFree(x) || !engine.evalQuiet(F.subst(g, x, x0)).isZero()) {
+      return null;
+    }
+    final ASTSeriesData inner = seriesDataRecursive(g, x, x0, n, direction, engine);
+    final int terms = inner == null ? -1 : powersUpToOrder(inner, n);
+    if (terms < 0) {
+      return null;
+    }
+    final IRational[] coefficients =
+        nome ? nomeCoefficients(terms, engine) : inverseNomeCoefficients(terms, engine);
+    final IASTAppendable sum = F.PlusAlloc(terms);
+    for (int k = 1; k <= terms; k++) {
+      engine.checkTimeLimit();
+      sum.append(F.Times(coefficients[k], F.Power(g, F.ZZ(k))));
+    }
+    return seriesDataRecursive(engine.evaluate(sum), x, x0, n, direction, engine);
+  }
+
+  /** The coefficients of <code>m^0,...,m^n</code> of <code>EllipticNomeQ(m)</code>. */
+  private static IRational[] nomeCoefficients(int n, EvalEngine engine) {
+    // l == 2*Sum(c(k)*r(k)*m^k)/Sum(c(k)*m^k) by the division of the series
+    final IRational[] c = new IRational[n + 1];
+    final IRational[] l = new IRational[n + 1];
+    IRational r = F.C0;
+    for (int k = 0; k <= n; k++) {
+      engine.checkTimeLimit();
+      c[k] = k == 0 ? F.C1
+          : c[k - 1].multiply(F.QQ((2L * k - 1) * (2L * k - 1), 4L * k * k));
+      IRational sum = c[k].multiply(r).multiply(F.C2);
+      for (int j = 0; j < k; j++) {
+        sum = sum.subtract(l[j].multiply(c[k - j]));
+      }
+      l[k] = sum;
+      r = r.add(F.QQ(1, (k + 1L) * (2L * k + 1)));
+    }
+    // e == E^l: k*e(k) == Sum(j*l(j)*e(k-j), {j,1,k})
+    final IRational[] e = new IRational[n + 1];
+    final IRational[] result = new IRational[n + 1];
+    result[0] = F.C0;
+    for (int k = 0; k < n; k++) {
+      engine.checkTimeLimit();
+      IRational sum = k == 0 ? F.C1 : F.C0;
+      for (int j = 1; j <= k; j++) {
+        sum = sum.add(l[j].multiply(F.QQ(j, k)).multiply(e[k - j]));
+      }
+      e[k] = sum;
+      result[k + 1] = sum.multiply(F.QQ(1, 16));
+    }
+    return result;
+  }
+
+  /** The coefficients of <code>q^0,...,q^n</code> of <code>InverseEllipticNomeQ(q)</code>. */
+  private static IRational[] inverseNomeCoefficients(int n, EvalEngine engine) {
+    final BigInteger[] p = new BigInteger[n + 1];
+    java.util.Arrays.fill(p, BigInteger.ZERO);
+    p[0] = BigInteger.ONE;
+    for (int k = 1; k <= n; k++) {
+      engine.checkTimeLimit();
+      for (int i = 0; i < 8; i++) {
+        if (k % 2 == 0) {
+          for (int j = n; j >= k; j--) {
+            p[j] = p[j].add(p[j - k]);
+          }
+        } else {
+          for (int j = k; j <= n; j++) {
+            p[j] = p[j].subtract(p[j - k]);
+          }
+        }
+      }
+    }
+    final IRational[] result = new IRational[n + 1];
+    result[0] = F.C0;
+    for (int k = 1; k <= n; k++) {
+      result[k] = F.ZZ(p[k - 1].shiftLeft(4));
+    }
+    return result;
   }
 
   /** Write the coefficients with a logarithm over a common denominator. */

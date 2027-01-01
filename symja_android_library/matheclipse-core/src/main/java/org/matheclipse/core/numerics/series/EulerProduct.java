@@ -13,6 +13,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.apfloat.ApcomplexZetaMath;
 import org.matheclipse.external.apfloat.PrimeLogarithmSum;
@@ -46,6 +47,10 @@ import org.matheclipse.external.apfloat.PrimeLogarithmSum;
  * <code>-Zeta'(n)/Zeta(n) == Sum(Log(p)/(p^n-1))</code>: their sum is
  * <code>Sum(v(m)*L(m), {m, 2, ...})</code> with <code>v(m) == Sum(MoebiusMu(k)*c(m/k))</code> and
  * this logarithmic derivative without the primes below <code>Q</code> as <code>L(m)</code>.
+ * <p>
+ * Another factor or term, which is a power series in <code>x</code> with rational coefficients like
+ * <code>Sqrt(1-1/p^2)</code> or <code>Log(1-1/p)/p</code>, is summed in the same way with the
+ * coefficients of {@link ReciprocalSeries}.
  * <p>
  * The bound <code>Q</code> is beyond the roots of the polynomials, so that the terms decrease
  * geometrically; the factors or terms of the primes below it are multiplied or added as they are.
@@ -189,7 +194,7 @@ public final class EulerProduct {
   private EulerProduct() {}
 
   /** The value with exact numbers, also inside of <code>N(...)</code>. */
-  private static IExpr exact(EvalEngine engine, IExpr x) {
+  static IExpr exact(EvalEngine engine, IExpr x) {
     return engine.withQuietMode(() -> engine.evaluateNonNumeric(x));
   }
 
@@ -197,11 +202,12 @@ public final class EulerProduct {
    * The product of <code>function</code> over <code>Prime(k)</code> for
    * <code>k = start, start+1, ...</code>.
    *
-   * @param function the factor, a rational function of <code>Prime(k)</code> and its roots only
+   * @param function the factor, a rational function of <code>Prime(k)</code> and its roots, or a
+   *        function with a {@link ReciprocalSeries}
    * @param k the index
    * @param start the first index, at least 1
    * @param precision the number of digits of the result
-   * @return <code>null</code> if the factor isn't such a rational function, isn't
+   * @return <code>null</code> if the factor isn't such a function, isn't
    *         <code>1 + O(1/p^s)</code> with <code>s &gt; 1</code>, has a pole at one of the primes or
    *         its roots are too large
    */
@@ -209,7 +215,13 @@ public final class EulerProduct {
       EvalEngine engine) {
     PrimeFunction f = primeFunction(function, k, start, engine);
     if (f == null) {
-      return null;
+      if (function.isPower() && function.base().equals(F.Prime(k))) {
+        // p^g(p) is E^(g(p)*Log(p))
+        final Apfloat log = sum(F.Times(function.exponent(), F.Log(function.base())), k, start,
+            precision + 5L, engine);
+        return log == null ? null : ApfloatMath.exp(log).precision(precision);
+      }
+      return analyticValue(function, k, start, precision, true, false, engine);
     }
     IRational[][] ab = reciprocalFactor(f);
     if (ab == null) {
@@ -443,9 +455,9 @@ public final class EulerProduct {
    * The sum of <code>function</code> over <code>Prime(k)</code> for
    * <code>k = start, start+1, ...</code>.
    *
-   * @param function the term, a rational function of <code>Prime(k)</code> and its roots only, or
-   *        <code>A + B*Log(Prime(k))</code> with such a function <code>A</code> and a rational
-   *        function <code>B</code> of <code>Prime(k)</code>
+   * @param function the term, a rational function of <code>Prime(k)</code> and its roots, a function
+   *        with a {@link ReciprocalSeries}, or <code>A + B*Log(Prime(k))</code> with such a function
+   *        <code>A</code> and a function <code>B</code> without roots of <code>Prime(k)</code>
    * @param k the index
    * @param start the first index, at least 1
    * @param precision the number of digits of the result
@@ -486,7 +498,10 @@ public final class EulerProduct {
   private static Apfloat sum(IExpr function, ISymbol k, long start, long precision,
       boolean timesLog, EvalEngine engine) {
     PrimeFunction f = primeFunction(function, k, start, engine);
-    if (f == null || (timesLog && f.root > 1)) {
+    if (f == null) {
+      return analyticValue(function, k, start, precision, false, timesLog, engine);
+    }
+    if (timesLog && f.root > 1) {
       return null;
     }
     final IRational[] num = f.num;
@@ -538,6 +553,135 @@ public final class EulerProduct {
       }
     }
     return value.precision(precision);
+  }
+
+  /** The number of coefficients which show the growth of all of them. */
+  private static final int GROWTH_TERMS = 48;
+
+  /** The primes below this bound are evaluated one by one, which leaves few zeta functions. */
+  private static final double MIN_ANALYTIC_BOUND = 200.0;
+
+  /**
+   * The product or sum over the primes of a function with a {@link ReciprocalSeries}: the sum of
+   * this series, or of the one of the logarithm of a factor.
+   *
+   * @param timesLog multiply each term of a sum by the logarithm of its prime
+   * @return <code>null</code> if there is no such series, if a factor isn't
+   *         <code>1+O(1/p^2)</code> or a term <code>O(1/p^2)</code>, or if the function has no real
+   *         value at one of the primes
+   */
+  private static Apfloat analyticValue(IExpr function, ISymbol k, long start, long precision,
+      boolean isProduct, boolean timesLog, EvalEngine engine) {
+    final IExpr prime = F.Prime(k);
+    if (start < 1L || start > 100_000L || function.isFree(prime, true)) {
+      return null;
+    }
+    final ISymbol p = F.Dummy("p");
+    final IExpr r = F.subst(function, prime, p);
+    if (!r.isFree(k, true)) {
+      return null;
+    }
+    final java.util.function.IntFunction<IRational[]> seriesUpTo = n -> {
+      // never fewer terms than in the first call, which finds the leading term: that of
+      // Log(1+1/p^30) is beyond the number of terms which the sum needs
+      ReciprocalSeries s = ReciprocalSeries.of(r, p, Math.max(n, GROWTH_TERMS) + 8, engine);
+      if (s != null && isProduct) {
+        s = s.log();
+      }
+      return s == null || s.isZero() || s.valuation() < 2 ? null : s.coefficients(n);
+    };
+    final IRational[] first = seriesUpTo.apply(GROWTH_TERMS);
+    if (first == null) {
+      return null;
+    }
+    final long firstPrime = exact(engine, F.Prime(F.ZZ(start))).toLongDefault();
+    if (!F.isPresent(firstPrime)) {
+      return null;
+    }
+    final PrimeFunction f = new PrimeFunction(r, p, null, null, 1, firstPrime);
+    double growth = 1.0;
+    for (int n = GROWTH_TERMS / 4; n <= GROWTH_TERMS; n++) {
+      if (!first[n].isZero()) {
+        growth = Math.max(growth, Math.pow(10.0, log10(first[n]) / n));
+      }
+    }
+    f.bound = Math.max(1.25 * growth, Math.sqrt(MIN_ANALYTIC_BOUND / 4.0));
+    if (!f.setPrimes()) {
+      return null;
+    }
+    f.bound = 1.25 * growth;
+    // a sum is about as small as the leading term at the first prime, a product is about 1
+    final long sumPrecision =
+        precision + (isProduct ? 0L : leadingZeros(first, firstPrime));
+    final Apfloat tail = zetaSum(f, sumPrecision, n -> {
+      final IRational[] c = seriesUpTo.apply(n);
+      return c == null ? null : weights(c, n, timesLog);
+    }, timesLog, engine);
+    if (tail == null) {
+      return null;
+    }
+    final long workingPrecision = sumPrecision + 10L;
+    Apfloat value = tail.precision(workingPrecision);
+    if (isProduct) {
+      value = ApfloatMath.exp(value);
+    }
+    for (long q : f.primes) {
+      if (q < firstPrime) {
+        continue;
+      }
+      engine.checkTimeLimit();
+      Apfloat at = valueAt(r, p, q, workingPrecision, engine);
+      if (at == null) {
+        return null;
+      }
+      if (isProduct) {
+        if (at.signum() == 0) {
+          return Apfloat.ZERO;
+        }
+        value = value.multiply(at);
+      } else {
+        if (timesLog) {
+          at = at.multiply(ApfloatMath.log(new Apfloat(q, workingPrecision)));
+        }
+        value = value.add(at);
+      }
+    }
+    return value.precision(precision);
+  }
+
+  /**
+   * The number of zeros after the decimal point of the leading term of the series with the
+   * coefficients <code>c</code> of <code>1, 1/p, 1/p^2, ...</code> at <code>prime</code>.
+   */
+  private static long leadingZeros(IRational[] c, long prime) {
+    int n = 0;
+    while (n < c.length && c[n].isZero()) {
+      n++;
+    }
+    final double log = n < c.length ? log10(c[n]) : 0.0;
+    return Math.max(0L, (long) Math.ceil(n * Math.log10(prime) - log));
+  }
+
+  /**
+   * The value of <code>function</code> at a prime.
+   *
+   * @return <code>null</code> if it isn't a real number
+   */
+  private static Apfloat valueAt(IExpr function, ISymbol p, long prime, long precision,
+      EvalEngine engine) {
+    final IExpr exact = exact(engine, F.subst(function, p, F.ZZ(prime)));
+    if (exact.isRational()) {
+      return exact.isZero() ? Apfloat.ZERO : apfloat((IRational) exact, precision);
+    }
+    // the significant figures of the output are the ones of the caller
+    final int significantFigures = engine.getSignificantFigures();
+    try {
+      final IExpr value =
+          engine.withQuietMode(() -> engine.evalN(exact, precision + 10L));
+      return value.isReal() ? ((IReal) value).apfloatValue() : null;
+    } finally {
+      engine.setSignificantFigures(significantFigures);
+    }
   }
 
   /**
@@ -679,6 +823,9 @@ public final class EulerProduct {
     while (terms <= MAX_TERMS) {
       engine.checkTimeLimit();
       IRational[] w = weightsUpTo.apply(terms);
+      if (w == null) {
+        return null;
+      }
       double largest = 0.0;
       double tail = Double.NEGATIVE_INFINITY;
       for (int n = 2; n <= terms; n++) {

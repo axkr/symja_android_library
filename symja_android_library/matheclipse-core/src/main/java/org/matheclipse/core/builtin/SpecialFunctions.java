@@ -137,6 +137,9 @@ public class SpecialFunctions {
     /** Largest argument magnitude handed to the arbitrary precision routine. */
     private static final double MAX_BETA_ARGUMENT = 1.0e6;
 
+    /** The most factors of the product <code>b*(1+b)*...*(n-1+b)</code> for a symbolic b. */
+    private static final int MAX_SYMBOLIC_BETA_FACTORS = 1000;
+
     @Override
     public @AllowNIL IExpr functionExpand(final IAST ast, EvalEngine engine) {
       int argSize = ast.argSize();
@@ -175,10 +178,17 @@ public class SpecialFunctions {
           break;
 
         case 2: {
-          IExpr a = ast.arg1();
-          IExpr b = ast.arg2();
+          // a positive integer as the first argument, the smaller one of two
+          final boolean isSwapped = ast.arg2().isInteger() && ast.arg2().isPositive()
+              && !(ast.arg1().isInteger() && ast.arg1().isPositive()
+                  && ((IInteger) ast.arg1()).isLE((IInteger) ast.arg2()));
+          IExpr a = isSwapped ? ast.arg2() : ast.arg1();
+          IExpr b = isSwapped ? ast.arg1() : ast.arg2();
 
-          if (a.isInteger() && a.isPositive()) {
+          // the product of many symbolic factors is longer than the quotient of Gamma functions
+          final int maxFactors =
+              b.isRational() ? Config.MAX_POLYNOMIAL_DEGREE : MAX_SYMBOLIC_BETA_FACTORS;
+          if (a.isInteger() && a.isPositive() && ((IInteger) a).isLE(F.ZZ(maxFactors))) {
             IInteger n = (IInteger) a;
             int ni = n.toIntDefault();
             IExpr product = b.isRational()

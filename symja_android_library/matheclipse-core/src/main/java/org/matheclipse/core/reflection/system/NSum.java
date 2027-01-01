@@ -383,16 +383,20 @@ public class NSum extends Sum {
     if (arg1.isPlus()) {
       IASTMutable sums = ((IAST) arg1).apply(S.Plus);
       int divergent = 0;
+      // without a value, like a sum over the primes which may diverge
+      int undecided = 0;
       for (int i = 1; i < sums.size(); i++) {
         IAST part = ast.setAtCopy(1, sums.get(i));
         IExpr value = engine.evalQuiet(part);
         if (value.isDirectedInfinity() || value.isIndeterminate()
             || value.isAST(S.NSum) && isNumericSummand(sums.get(i), ast.arg2())) {
           divergent++;
+        } else if (value.isAST(S.NSum)) {
+          undecided++;
         }
         sums.set(i, value.isNumber() ? value : part);
       }
-      if (divergent == 0) {
+      if (divergent == 0 && undecided < 2) {
         return sums;
       }
       // 1/k-1/(k+1): a sum may converge where the sums of its parts diverge
@@ -400,7 +404,7 @@ public class NSum extends Sum {
           org.matheclipse.core.basic.MachineProfile.millis(SYMBOLIC_SUMMAND_MILLIS));
       if (together.isPresent() && !together.isPlus()) {
         arg1 = together;
-      } else if (divergent == 1) {
+      } else if (divergent == 1 && undecided == 0) {
         return sums;
       }
       // else the terms are summed as they are: Zeta(k)-1 has no common factor
@@ -467,12 +471,25 @@ public class NSum extends Sum {
       }
       if (arithmeticSummand) {
         preevaluateSymbolic = true;
+        if (variable.isSymbol() && F.isPresent(start)) {
+          // a function of Prime(k): a sum of logarithms of zeta functions
+          final Apfloat primeSum = EulerProduct.sum(exactValue(summand, engine),
+              (ISymbol) variable, start, Math.max(digits, ParserConfig.MACHINE_PRECISION + 4),
+              engine);
+          if (primeSum != null) {
+            return digits > ParserConfig.MACHINE_PRECISION ? F.num(primeSum)
+                : F.num(primeSum.doubleValue());
+          }
+        }
       }
       if (preevaluateSymbolic) {
         IAST sum = F.Sum(summand, limits);
         IAST preevaledSum = engine.preevalForwardBackwardAST(sum, 1);
 
-        IExpr temp = evaluateSum(preevaledSum, engine);
+        // a series is split into the ones of its terms only if all of them have a value
+        IExpr temp = upperLimit.isInfinity() && preevaledSum.arg1().isPlus()
+            ? engine.evalQuiet(preevaledSum)
+            : evaluateSum(preevaledSum, engine);
         if (temp.isPresent() && !temp.isAST(S.Sum)) {
           // a sum which is only written in another way, with Gamma(Prime(k)+1), isn't a value
           if (temp.isNumericFunction(true) || (arithmeticSummand && temp.isFree(S.Sum, true))) {
@@ -526,15 +543,6 @@ public class NSum extends Sum {
         // no closed form: any extrapolation would only give a wrong number. Terms bounded by a
         // geometrically decreasing majorant are added one by one
         IExpr summandValue = exactValue(summand, engine);
-        if (variable.isSymbol() && F.isPresent(start)) {
-          // a rational function of Prime(k): a sum of logarithms of zeta functions
-          org.apfloat.Apfloat primeSum = EulerProduct.sum(summandValue, (ISymbol) variable,
-              start, Math.max(digits, ParserConfig.MACHINE_PRECISION + 4), engine);
-          if (primeSum != null) {
-            return digits > ParserConfig.MACHINE_PRECISION ? F.num(primeSum)
-                : F.num(primeSum.doubleValue());
-          }
-        }
         IExpr dominated = dominatedSum(summandValue, variable, lowerLimit, digits, engine);
         if (dominated.isPresent()) {
           return dominated;

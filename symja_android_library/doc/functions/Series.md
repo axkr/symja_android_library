@@ -17,7 +17,14 @@ See:
 >> Series(f(x),{x,a,3})  
 f(a)+f'(a)*(-a+x)+1/2*f''(a)*(-a+x)^2+1/6*Derivative(3)[f][a]*(-a+x)^3+O(-a+x)^4
 ```
-				
+
+An exponential integral times the exponential function which cancels its growth has a series at an essential singularity:
+
+```
+>> Series(Exp(x+2)*ExpIntegralE(1,2+x), {x, Infinity, 4})
+1/x-3/x^2+10/x^3-38/x^4+O(1/x)^5
+```
+
 The [A053614 Numbers that are not the sum of distinct triangular numbers. ](https://oeis.org/A053614) integer sequence
 
 ```

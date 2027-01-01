@@ -708,6 +708,17 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           + " approaches " + limitValue);
     }
 
+    if (evaledExpr.isTimes()) {
+      IExpr powers = variablePowersLimit((IAST) evaledExpr, data, engine);
+      if (powers.isPresent()) {
+        return hit(Strategy.POWER_LIMIT, powers);
+      }
+      IExpr elliptic = ellipticFactorsLimit((IAST) evaledExpr, data, engine);
+      if (elliptic.isPresent()) {
+        return hit(Strategy.TIMES_LIMIT, elliptic);
+      }
+    }
+
     if (limitValue.isInfinity() && (evaledExpr.isTimes() || evaledExpr.isPower())) {
       IExpr dominant = dominantExponentialLimit(evaledExpr, data, engine);
       if (dominant.isPresent()) {
@@ -1189,6 +1200,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           case ID.LogGamma:
           case ID.Pochhammer:
           case ID.PolyGamma:
+          case ID.Hyperfactorial:
             gammaOrHarmonic = true;
             break;
           case ID.HarmonicNumber:
@@ -3255,7 +3267,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           IExpr aligned = alignIntegerShiftedGammas(function, symbol, engine);
           if (aligned.isPresent()) {
             function = aligned;
-            if (function.isFree(g -> g.isAST(S.Gamma), true)) {
+            if (function.isFree(g -> g.isAST(S.Gamma) || g.isAST(S.Hyperfactorial), true)) {
               return evalLimit(function, new LimitData(symbol, limit, rule, direction), engine);
             }
           }
@@ -5502,6 +5514,39 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The limit of a product with incomplete elliptic integrals which tend to finite numbers other
+   * than <code>0</code>: these numbers times the limit of the other factors. The antiderivative of
+   * <code>1/Sqrt((x^2+a)*(x^2+b))</code> is an algebraic function times
+   * <code>EllipticF(ArcTan(x/c), m)</code>, whose derivatives don't get simpler.
+   *
+   * @return {@link F#NIL} if there is no such factor or the limit of the other factors isn't found
+   */
+  private static @AllowNIL IExpr ellipticFactorsLimit(IAST times, LimitData data,
+      EvalEngine engine) {
+    final ISymbol x = data.variable();
+    final IAST[] split = times.filter(f -> (f.isAST(S.EllipticF, 3) || f.isAST(S.EllipticE, 3)
+        || f.isAST(S.EllipticPi, 4)) && !f.first().isFree(x)
+        && ((IAST) f).forAll(arg -> arg.isFree(x), 2));
+    if (split[0].argSize() == 0 || split[1].argSize() == 0) {
+      return F.NIL;
+    }
+    IExpr constant = F.C1;
+    for (IExpr factor : split[0]) {
+      final IExpr limit = evalLimitQuiet(factor, data);
+      if (!limit.isNumericFunction(true) || !limit.isSpecialsFree()
+          || !engine.evalQuiet(F.PossibleZeroQ(limit)).isFalse()) {
+        return F.NIL;
+      }
+      constant = F.Times(constant, limit);
+    }
+    final IExpr rest = evalLimitQuiet(split[1].oneIdentity1(), data);
+    if (rest.isNIL() || !rest.isFree(S.Limit) || !rest.isIndeterminateFree() || !rest.isFree(x)) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.Times(constant, rest));
+  }
+
+  /**
    * At <code>+/-Infinity</code>: a sum with <code>1</code> or <code>-1</code> in place of
    * <code>Tanh(u)</code> and <code>Coth(u)</code> for a polynomial <code>u</code>, and without its
    * exponentially decreasing terms, if an algebraic function is left, like <code>5+x</code> for
@@ -6895,6 +6940,77 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return realPart.isZero() ? S.Indeterminate : F.NIL;
   }
 
+  /** <code>E^Limit(exponent)</code> in closed form, or {@link F#NIL} if the limit is unknown. */
+  @AllowNIL
+  private static IExpr expOfLimit(IExpr exponent, LimitData data, EvalEngine engine) {
+    IExpr limit = evalLimitQuiet(exponent, data);
+
+    // Fallback to Gruntz if L'Hopital returns Indeterminate or fails
+    if (!limit.isIndeterminateFree() || limit.isNIL()) {
+      limit = LimitGruntz.evaluateLimit(exponent, data.variable(), data.limitValue(),
+          data.direction(), engine);
+    }
+    if (limit.isNIL() || limit.isAST(S.Limit) || !limit.isIndeterminateFree()) {
+      return F.NIL;
+    }
+    // Use PowerExpand to cleanly format terms like E^(Log(a)/2) into Sqrt(a)
+    IExpr power = engine.evaluate(F.PowerExpand(F.Exp(limit)));
+    // PowerExpand leaves E^(3*Log(3)) alone - collapse a constant result to its closed form
+    // so (2^x+3^x)^(3/x) reports 27 rather than E^(3*Log(3))
+    return power.isFree(data.variable()) ? LimitGruntz.collapseConstant(power, engine) : power;
+  }
+
+  /**
+   * The limit of a product with several powers of a variable exponent, such as
+   * <code>2^x*(x/(2*x-1))^x</code>. The powers can tend to 0 and to infinity while their product
+   * has a finite limit, so their logarithms are added before the limit is taken:
+   * <code>f1^g1*f2^g2 == E^(g1*Log(f1)+g2*Log(f2))</code> for bases which are positive near the
+   * limit point.
+   *
+   * @return {@link F#NIL} if there are less than two such powers, if none of them has a variable
+   *         base, if a base is not known to be positive, or if a limit is unknown
+   */
+  @AllowNIL
+  private static IExpr variablePowersLimit(IAST timesAST, LimitData data, EvalEngine engine) {
+    final ISymbol variable = data.variable();
+    final IASTAppendable logs = F.PlusAlloc(timesAST.size());
+    final IASTAppendable rest = F.TimesAlloc(timesAST.size());
+    boolean variableBase = false;
+    for (IExpr factor : timesAST) {
+      if (factor.isPower() && !factor.exponent().isFree(variable)) {
+        logs.append(F.Times(factor.exponent(), F.Log(factor.base())));
+        variableBase |= !factor.base().isFree(variable);
+      } else {
+        rest.append(factor);
+      }
+    }
+    if (!variableBase || logs.argSize() < 2) {
+      return F.NIL;
+    }
+    for (IExpr factor : timesAST) {
+      if (factor.isPower() && !factor.exponent().isFree(variable)) {
+        final IExpr base = factor.base();
+        final boolean positive = base.isFree(variable) ? base.isPositiveResult()
+            : decidedSign(signAtLimitPoint(base, data, engine)) > 0;
+        if (!positive) {
+          return F.NIL;
+        }
+      }
+    }
+    final IExpr powers = expOfLimit(engine.evaluate(logs), data, engine);
+    if (powers.isNIL() || rest.isEmpty()) {
+      return powers;
+    }
+    final IExpr factors = evalLimitQuiet(engine.evaluate(rest), data);
+    if (factors.isNIL() || !factors.isFree(S.Limit)) {
+      return F.NIL;
+    }
+    final IExpr product = engine.evalQuiet(F.Times(factors, powers));
+    return !product.isIndeterminateFree() || isZeroTimesInfinity(F.Times(factors, powers), engine)
+        ? F.NIL
+        : product;
+  }
+
   private static IExpr powerLimit(final IAST powerAST, LimitData data, EvalEngine engine) {
     IExpr base = powerAST.arg1();
     IExpr exponent = powerAST.arg2();
@@ -6904,25 +7020,10 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // MUST be at the very top to prevent 1^Infinity, 0^0, and Infinity^0 forms
     // from being prematurely evaluated to Indeterminate by naive base/exponent checks.
     if (!base.isFree(data.variable()) && !exponent.isFree(data.variable())) {
-      IExpr expLogBase = engine.evaluate(F.Times(exponent, F.Log(base)));
-
-      IExpr limitExpLog = evalLimitQuiet(expLogBase, data);
-
-      // Fallback to Gruntz if L'Hopital returns Indeterminate or fails
-      if (!limitExpLog.isIndeterminateFree() || limitExpLog.isNIL()) {
-        limitExpLog = LimitGruntz.evaluateLimit(expLogBase, data.variable(), data.limitValue(),
-            data.direction(), engine);
-      }
-
-      if (limitExpLog.isPresent() && !limitExpLog.isAST(S.Limit)
-          && limitExpLog.isIndeterminateFree()) {
-        // Use PowerExpand to cleanly format terms like E^(Log(a)/2) into Sqrt(a)
-        IExpr powerResult = engine.evaluate(F.PowerExpand(F.Exp(limitExpLog)));
-        // PowerExpand leaves E^(3*Log(3)) alone - collapse a constant result to its closed form
-        // so (2^x+3^x)^(3/x) reports 27 rather than E^(3*Log(3))
-        return powerResult.isFree(data.variable())
-            ? LimitGruntz.collapseConstant(powerResult, engine)
-            : powerResult;
+      IExpr powerResult =
+          expOfLimit(engine.evaluate(F.Times(exponent, F.Log(base))), data, engine);
+      if (powerResult.isPresent()) {
+        return powerResult;
       }
     }
 
@@ -7307,8 +7408,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // to completely bypass massive Gruntz exponential towers.
     if (stirlingApplies
         && (function.isTimes() || function.isPower() || function.isAST(S.Gamma, 2)
-            || function.isAST(S.Factorial, 2) || function.isAST(S.Pochhammer, 3))) {
-
+            || function.isAST(S.Factorial, 2) || function.isAST(S.Pochhammer, 3)
+            || function.isAST(S.Hyperfactorial, 2))) {
 
       // Exp(Limit(Log(f))) reconstructs f only when f is eventually POSITIVE. For a
       // negative f the sign lives in the imaginary part of Log(f) (Log(-a) = Log(a) + I*Pi)
@@ -8615,16 +8716,19 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    * <code>function</code> with each <code>Gamma(x+c)</code>, <code>c</code> rational, written as
    * <code>Gamma(x+c0)*(x+c0)*(x+c0+1)*...*(x+c-1)</code>, <code>c0</code> the smallest shift which
    * differs from <code>c</code> by an integer: the Gammas of one class cancel in the evaluation of
-   * a product, or in <code>Together</code> of a sum.
+   * a product, or in <code>Together</code> of a sum. In the same way
+   * <code>Hyperfactorial(x+c) == Hyperfactorial(x+c0)*(x+c0+1)^(x+c0+1)*...*(x+c)^(x+c)</code>.
    *
-   * @return {@link F#NIL} if there are no two such Gammas
+   * @return {@link F#NIL} if there are no two such functions
    */
-  private static IExpr alignIntegerShiftedGammas(IExpr function, ISymbol x, EvalEngine engine) {
+  @AllowNIL
+  static IExpr alignIntegerShiftedGammas(IExpr function, ISymbol x, EvalEngine engine) {
+    // the key is the function of the fractional part of the shift
     java.util.Map<IExpr, IRational> smallest = new java.util.HashMap<>();
     java.util.Map<IExpr, java.util.Set<IRational>> shifts = new java.util.HashMap<>();
     java.util.List<IExpr> gammas = new java.util.ArrayList<>();
     function.has(e -> {
-      if (e.isAST(S.Gamma, 2)) {
+      if (e.isAST(S.Gamma, 2) || e.isAST(S.Hyperfactorial, 2)) {
         gammas.add(e);
       }
       return false;
@@ -8635,7 +8739,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         continue;
       }
       IRational shift = (IRational) c;
-      IExpr key = engine.evaluate(F.Subtract(shift, F.Floor(shift)));
+      IExpr key = F.unaryAST1(g.head(), shift.subtract(shift.floor()));
       IRational min = smallest.get(key);
       if (min == null || shift.isLT(min)) {
         smallest.put(key, shift);
@@ -8646,14 +8750,14 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     IExpr replaced = F.subst(function, e -> {
-      if (!e.isAST(S.Gamma, 2)) {
+      if (!e.isAST(S.Gamma, 2) && !e.isAST(S.Hyperfactorial, 2)) {
         return F.NIL;
       }
       IExpr c = engine.evaluate(F.Subtract(e.first(), x));
       if (!c.isRational()) {
         return F.NIL;
       }
-      IExpr key = engine.evaluate(F.Subtract(c, F.Floor(c)));
+      IExpr key = F.unaryAST1(e.head(), ((IRational) c).subtract(((IRational) c).floor()));
       IRational c0 = smallest.get(key);
       if (c0 == null || shifts.get(key).size() < 2) {
         return F.NIL;
@@ -8662,10 +8766,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       if (difference <= 0 || difference > MAX_GAMMA_SHIFT) {
         return F.NIL;
       }
+      final boolean gamma = e.isAST(S.Gamma, 2);
       IASTAppendable product = F.TimesAlloc(difference + 1);
-      product.append(F.Gamma(F.Plus(x, c0)));
+      product.append(F.unaryAST1(e.head(), F.Plus(x, c0)));
       for (int j = 0; j < difference; j++) {
-        product.append(F.Plus(x, c0, F.ZZ(j)));
+        final IExpr factor = engine.evaluate(F.Plus(x, c0, F.ZZ(gamma ? j : j + 1)));
+        product.append(gamma ? factor : F.Power(factor, factor));
       }
       return product;
     });
@@ -8916,6 +9022,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             return F.Gamma(arg); // Stirling invalid for a non-divergent argument
           }
           return LimitGruntz.stirlingGamma(arg, engine);
+        }
+        case ID.Hyperfactorial: {
+          if (!ast.isAST1()) {
+            break;
+          }
+          IExpr arg = replaceStirling(ast.arg1(), x, engine);
+          return divergesAtInfinity(arg, x)
+              ? LimitGruntz.stirlingHyperfactorial(arg, engine)
+              : F.Hyperfactorial(arg);
         }
         case ID.LogGamma: {
           if (!ast.isAST1()) {

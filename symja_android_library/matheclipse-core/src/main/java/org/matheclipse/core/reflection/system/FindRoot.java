@@ -616,11 +616,9 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
             }
           }
           // try {
-          MonitoredNewtonSolver nrs = new MonitoredNewtonSolver(accuracy, monitor == null ? null
-              : x -> monitor.step(F.list(xVar), new double[] {x}));
-          // the function is evaluated at the start value and after every iteration
-          final int evaluations =
-              maxIterations < Integer.MAX_VALUE ? maxIterations + 1 : maxIterations;
+          MonitoredNewtonSolver nrs = new MonitoredNewtonSolver(accuracy, maxIterations,
+              monitor == null ? null : x -> monitor.step(F.list(xVar), new double[] {x}));
+          final int evaluations = nrs.maxEvaluations();
           if (maxMaybeNull == null) {
             try {
               return F.num(
@@ -792,7 +790,9 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
    * Newton's iteration of {@link NewtonRaphsonSolver}, which tells <code>stepConsumer</code> every
    * point it steps to. A step below the accuracy ends the iteration only if the function value
    * there is below the accuracy too, or the step is at the rounding level of the point: near a pole
-   * of a steep function the steps are small while the root is still far away.
+   * of a steep function the steps are small while the root is still far away. A step to a larger
+   * absolute value of the function is halved until the value gets smaller, so that the search stays
+   * near its start value.
    */
   private static final class MonitoredNewtonSolver extends NewtonRaphsonSolver {
     /** the consumer of the steps or <code>null</code> */
@@ -800,9 +800,19 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     /** the point with the smallest absolute value of the function so far */
     double bestPoint = Double.NaN;
 
-    MonitoredNewtonSolver(double absoluteAccuracy, java.util.function.DoubleConsumer stepConsumer) {
+    /** the most steps; the function is evaluated more often in the line search */
+    private final int maxSteps;
+
+    MonitoredNewtonSolver(double absoluteAccuracy, int maxSteps,
+        java.util.function.DoubleConsumer stepConsumer) {
       super(absoluteAccuracy);
+      this.maxSteps = maxSteps;
       this.stepConsumer = stepConsumer;
+    }
+
+    /** The bound of the function evaluations of {@link #maxSteps} steps. */
+    int maxEvaluations() {
+      return (int) Math.min(Integer.MAX_VALUE, (2L + MAX_LINE_SEARCH_HALVINGS) * (maxSteps + 1L));
     }
 
     @Override
@@ -814,7 +824,7 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       double fPrevious = Double.NaN;
       double dPrevious = Double.NaN;
       double bestValue = Double.POSITIVE_INFINITY;
-      while (true) {
+      for (int steps = 0; steps <= maxSteps; steps++) {
         org.hipparchus.analysis.differentiation.UnivariateDerivative1 y0 =
             computeObjectiveValueAndDerivative1(x0);
         // a step out of the real domain of the function, past the branch point of
@@ -824,6 +834,25 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
             && Double.isFinite(fPrevious); i++) {
           x0 = xPrevious + 0.5 * (x0 - xPrevious);
           y0 = computeObjectiveValueAndDerivative1(x0);
+        }
+        if (Math.abs(y0.getValue()) > Math.abs(fPrevious)) {
+          double x = x0;
+          for (int i = 0; i < MAX_LINE_SEARCH_HALVINGS; i++) {
+            x = xPrevious + 0.5 * (x - xPrevious);
+            // a trial point may be a pole, which is only left out
+            final double trial = x;
+            final org.hipparchus.analysis.differentiation.UnivariateDerivative1 y =
+                EvalEngine.get().withQuietMode(() -> computeObjectiveValueAndDerivative1(trial));
+            if (Math.abs(y.getValue()) < Math.abs(fPrevious)) {
+              x0 = x;
+              y0 = y;
+              break;
+            }
+          }
+        }
+        if (steps > 0 && stepConsumer != null) {
+          // only now it is known where the step ends
+          stepConsumer.accept(x0);
         }
         final double f0 = y0.getValue();
         final double d0 = y0.getPartialDerivative(1);
@@ -848,16 +877,18 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
         xPrevious = x0;
         fPrevious = f0;
         dPrevious = d0;
-        if (stepConsumer != null) {
-          stepConsumer.accept(x1);
-        }
         final double change = Math.abs(x1 - x0);
         if (change <= absoluteAccuracy && (change <= ROUNDING_STEP * Math.max(1.0, Math.abs(x1))
             || Math.abs(computeObjectiveValue(x1)) <= absoluteAccuracy)) {
+          if (stepConsumer != null) {
+            stepConsumer.accept(x1);
+          }
           return x1;
         }
         x0 = x1;
       }
+      throw new MathIllegalStateException(
+          org.hipparchus.exception.LocalizedCoreFormats.MAX_COUNT_EXCEEDED, maxSteps);
     }
   }
 
@@ -2156,17 +2187,23 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
           onEdge = true;
           break;
         }
-        final double merit = 0.5 * fx * fx;
-        final double meritSlope = fx * slopeOfF * step;
+        // the square of a large value overflows: the function is scaled by a power of 2, which
+        // doesn't change the rounding
+        final double scale = Math.scalb(1.0, -Math.max(0, Math.getExponent(fx)));
+        final double scaledValue = scale * fx;
+        final double merit = 0.5 * scaledValue * scaledValue;
+        final double meritSlope = scaledValue * (scale * slopeOfF) * step;
         double alpha = 1.0;
         double previousAlpha = 0.0;
         double previousMerit = 0.0;
         double next;
         double fNext;
         while (true) {
+          engine.checkTimeLimit();
           next = x + alpha * step;
           fNext = f.value(next);
-          double nextMerit = 0.5 * fNext * fNext;
+          final double scaledNext = scale * fNext;
+          final double nextMerit = 0.5 * scaledNext * scaledNext;
           if (Double.isFinite(fNext) && Math.abs(fNext) > accuracy
               && f.value(new org.hipparchus.analysis.differentiation.UnivariateDerivative1(next,
                   1.0)).getFirstDerivative() == 0.0) {
@@ -2180,8 +2217,9 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
           if (alpha < 1.0e-12) {
             return F.NIL;
           }
+          final boolean hasMerit = Double.isFinite(fNext) && Double.isFinite(nextMerit);
           double trial;
-          if (!Double.isFinite(fNext)) {
+          if (!hasMerit) {
             trial = 0.1 * alpha;
           } else if (previousAlpha == 0.0) {
             trial = -meritSlope / (2.0 * (nextMerit - merit - meritSlope));
@@ -2189,11 +2227,12 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
             trial = Math.min(cubicLineSearchStep(alpha, nextMerit, previousAlpha, previousMerit,
                 merit, meritSlope), 0.5 * alpha);
           }
-          if (Double.isFinite(fNext)) {
+          if (hasMerit) {
             previousAlpha = alpha;
             previousMerit = nextMerit;
           }
-          alpha = Math.max(trial, 0.1 * alpha);
+          // a model of values which are too large for it has no minimum
+          alpha = Double.isFinite(trial) ? Math.max(trial, 0.1 * alpha) : 0.1 * alpha;
         }
         if (monitor != null) {
           monitor.step(F.list(xVar), new double[] {next});

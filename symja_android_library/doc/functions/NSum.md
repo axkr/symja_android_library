@@ -47,6 +47,16 @@ The terms with a periodic factor like `KroneckerSymbol(k, m)`, `DirichletCharact
 1.45249
 ```
 
+A series or a product over the primes of a function of `1/Prime(k)` is calculated with the values of `PrimeZetaP`:
+
+```
+>> NSum(1-Cos(2/Prime(k)), {k, 1, Infinity})
+0.854658
+
+>> NProduct(Cos(1/Prime(k)), {k, 1, Infinity})
+0.792194
+```
+
 An alternating or oscillating series whose terms grow at most like a power of `k` has the value of its Abel summation:
 
 ```

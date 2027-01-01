@@ -194,10 +194,19 @@ public class RealDigitsResult {
     final IExpr[] digitArray = new IExpr[(int) length];
     if (lowExp <= firstExp) {
       BigInteger n = floorTimesPower(num, den, b, -lowExp);
-      for (long p = lowExp; p <= firstExp; p++) {
-        BigInteger[] qr = n.divideAndRemainder(b);
-        digitArray[(int) (firstExp - p)] = F.ZZ(qr[1].intValue());
-        n = qr[0];
+      if (radix <= Character.MAX_RADIX) {
+        final String str = n.toString(radix);
+        for (long p = lowExp; p <= firstExp; p++) {
+          final long index = str.length() - 1 - (p - lowExp);
+          digitArray[(int) (firstExp - p)] =
+              index < 0 ? F.C0 : F.ZZ(Character.digit(str.charAt((int) index), radix));
+        }
+      } else {
+        for (long p = lowExp; p <= firstExp; p++) {
+          BigInteger[] qr = n.divideAndRemainder(b);
+          digitArray[(int) (firstExp - p)] = F.ZZ(qr[1].intValue());
+          n = qr[0];
+        }
       }
     }
     digitsList = F.ListAlloc((int) length);

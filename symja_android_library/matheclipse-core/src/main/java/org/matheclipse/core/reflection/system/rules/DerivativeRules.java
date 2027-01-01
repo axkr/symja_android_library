@@ -13,7 +13,7 @@ public class DerivativeRules {
    * <li>index 0 - number of equal rules in <code>RULES</code></li>
 	 * </ul>
 	 */
-  final public static int[] SIZES = { 224, 0 };
+  final public static int[] SIZES = { 225, 0 };
 
   final public static IAST RULES = List(
     IInit(Derivative, SIZES),
@@ -440,6 +440,9 @@ public class DerivativeRules {
     // Derivative(1)[EllipticNomeQ]=Piecewise({{(Pi^2*EllipticNomeQ(#1))/(4*(1-#1)*#1*EllipticK(#1)^2),#1!=0}},1/16)&
     ISet($(CDerivative1,EllipticNomeQ),
       Function(Piecewise(list(list(Times(CPiSqr,EllipticNomeQ(Slot1),Power(Times(C4,Subtract(C1,Slot1),Slot1,Sqr(EllipticK(Slot1))),CN1)),Unequal(Slot1,C0))),QQ(1L,16L))), true),
+    // Derivative(1)[InverseEllipticNomeQ]=Piecewise({{(4*(1-InverseEllipticNomeQ(#1))*InverseEllipticNomeQ(#1)*EllipticK(InverseEllipticNomeQ(#1))^2)/(Pi^2*#1),#1!=0}},16)&
+    ISet($(CDerivative1,InverseEllipticNomeQ),
+      Function(Piecewise(list(list(Times(C4,Subtract(C1,InverseEllipticNomeQ(Slot1)),InverseEllipticNomeQ(Slot1),Sqr(EllipticK(InverseEllipticNomeQ(Slot1))),Power(Times(CPiSqr,Slot1),CN1)),Unequal(Slot1,C0))),C16)), true),
     // Derivative(0,1,0)[EllipticTheta]=EllipticThetaPrime(#1,#2,#3)&
     ISet($(Derivative(C0,C1,C0),EllipticTheta),
       Function(EllipticThetaPrime(Slot1,Slot2,Slot(C3))), true),

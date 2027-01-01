@@ -310,7 +310,9 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       result = new SolveData(options).of(ast, true, true, engine);
     }
     if (result.isNIL()) {
-      return result;
+      // the sign changes of the equation with machine numbers, then Newton steps
+      return DataPrecision.refineSolutions(ast.arg1(), ast.arg2(),
+          withRootsOnRealLine(options, ast, () -> F.NIL, engine), precision, engine);
     }
     if (!result.isFree(x -> x instanceof Num || x instanceof ComplexNum, true)
         && ast.argSize() >= 2 && ast.arg1().isFree(IExpr::isInexactNumber, true)) {

@@ -114,8 +114,11 @@ public final class BesselAngleIntegration {
    */
   public static @AllowNIL IExpr integrate(IExpr f, IExpr x, IExpr a, IExpr b, EvalEngine engine) {
     if (!x.isVariable() || a.isDirectedInfinity() || b.isDirectedInfinity()
-        || !a.isFree(x, true) || !b.isFree(x, true) || f.isFree(y -> isOuter(y, x), false)) {
+        || !a.isFree(x, true) || !b.isFree(x, true)) {
       return F.NIL;
+    }
+    if (f.isFree(y -> isOuter(y, x), false)) {
+      return integrateChord(f, x, a, b, engine);
     }
     final IExpr reduced = engine.evalQuiet(F.Expand(F.TrigReduce(f)));
     final IAST terms = reduced.isPlus() ? (IAST) reduced : F.Plus(reduced);
@@ -146,6 +149,122 @@ public final class BesselAngleIntegration {
       sum.append(value);
     }
     return engine.evaluate(sum.oneIdentity0());
+  }
+
+  /** The largest exponent of a radicand in {@link #integrateChord}. */
+  private static final int MAX_CHORD_POWER = 20;
+
+  /**
+   * A circular, hyperbolic or exponential function of a linear argument, times a polynomial, times
+   * half-integer powers of polynomials with the product <code>-h*((x-c)^2-r^2)</code>, like
+   * <code>E^x/Sqrt(1-x^2)</code> or <code>Cos(x)*Sqrt(x)/Sqrt(2-x)</code>, over a range between two
+   * of the points <code>c-r, c, c+r</code>. With <code>x == c+r*Cos(t)</code> it is an integral over
+   * the angle <code>t</code>.
+   */
+  private static @AllowNIL IExpr integrateChord(IExpr f, IExpr x, IExpr a, IExpr b,
+      EvalEngine engine) {
+    if (!f.isTimes() || f.isFree(y -> isKernel(y, x), false)) {
+      return F.NIL;
+    }
+    final IASTAppendable rest = F.TimesAlloc(f.argSize() + 1);
+    final List<IExpr> radicands = new ArrayList<>(2);
+    for (IExpr factor : splitQuotients((IAST) f, x)) {
+      if (factor.isPower() && factor.exponent().isFraction() && !factor.base().isFree(x, true)) {
+        // the power with the exponent -1/2 is the one of the substitution
+        final IRational exponent = ((IRational) factor.exponent()).add(F.C1D2);
+        final int n = exponent.toIntDefault();
+        if (F.isNotPresent(n) || n < 0 || n > MAX_CHORD_POWER
+            || !factor.base().isPolynomialOfMaxDegree(x, 2)) {
+          return F.NIL;
+        }
+        radicands.add(factor.base());
+        rest.append(F.Power(factor.base(), exponent));
+      } else if (factor.isFree(y -> y.isPower() && !y.isFree(x, true)
+          && !(y.isExp() || y.exponent().isInteger() && y.exponent().isPositive()), false)) {
+        rest.append(factor);
+      } else {
+        return F.NIL;
+      }
+    }
+    if (radicands.isEmpty() || radicands.size() > 2) {
+      return F.NIL;
+    }
+    final IExpr product =
+        engine.evaluate(F.Expand(radicands.size() == 1 ? radicands.get(0)
+            : F.Times(radicands.get(0), radicands.get(1))));
+    final IExpr q = product.isPolynomialOfMaxDegree(x, 2)
+        ? engine.evaluate(F.CoefficientList(product, x))
+        : F.NIL;
+    if (q.isNIL() || !q.isList3()) {
+      return F.NIL;
+    }
+    final IAST coefficients = (IAST) q;
+    final IExpr h = engine.evaluate(F.Negate(coefficients.arg3()));
+    if (!isPositive(h, engine)) {
+      return F.NIL;
+    }
+    final IExpr center = engine.evaluate(F.Divide(coefficients.arg2(), F.Times(F.C2, h)));
+    final IExpr r = engine.evalQuiet(
+        F.Refine(F.Sqrt(F.Together(F.Plus(F.Sqr(center), F.Divide(coefficients.arg1(), h))))));
+    if (!isPositive(r, engine)) {
+      return F.NIL;
+    }
+    final IExpr from = angle(b, center, r, engine);
+    final IExpr to = angle(a, center, r, engine);
+    if (from.isNIL() || to.isNIL() || !engine.evalTrue(F.Less(from, to))) {
+      return F.NIL;
+    }
+    final IExpr middle = F.Times(F.C1D2, F.Plus(a, b));
+    for (IExpr radicand : radicands) {
+      if (!isPositive(engine.evaluate(F.subst(radicand, x, middle)), engine)) {
+        return F.NIL;
+      }
+    }
+    rest.append(F.Power(h, F.CN1D2));
+    final IExpr t = F.Dummy("t");
+    return integrate(
+        engine.evaluate(F.subst(rest, x, F.Plus(center, F.Times(r, F.Cos(t))))), t, from, to,
+        engine);
+  }
+
+  /**
+   * <code>(p/q)^r</code> as the factors <code>p^r</code> and <code>q^(-r)</code>, the same number for
+   * <code>p &gt; 0</code> and <code>q &gt; 0</code>.
+   */
+  private static IAST splitQuotients(IAST product, IExpr x) {
+    final IASTAppendable factors = F.TimesAlloc(product.argSize() + 1);
+    for (IExpr factor : product) {
+      final int position = factor.isPower() && factor.exponent().isFraction()
+          && factor.base().isTimes()
+              ? ((IAST) factor.base())
+                  .indexOf(y -> y.isPower() && y.exponent().isMinusOne() && !y.isFree(x, true))
+              : -1;
+      if (position > 0) {
+        final IAST quotient = (IAST) factor.base();
+        final IExpr exponent = factor.exponent();
+        factors.append(F.Power(quotient.removeAtCopy(position).oneIdentity1(), exponent));
+        factors.append(F.Power(quotient.get(position).base(), exponent.negate()));
+      } else {
+        factors.append(factor);
+      }
+    }
+    return factors;
+  }
+
+  /** The <code>t</code> in <code>{0,Pi/2,Pi}</code> with <code>x == center+r*Cos(t)</code>. */
+  private static @AllowNIL IExpr angle(IExpr x, IExpr center, IExpr r, EvalEngine engine) {
+    final IExpr cos = engine.evalQuiet(F.Together(F.Divide(F.Subtract(x, center), r)));
+    return cos.isOne() ? F.C0 : cos.isZero() ? F.CPiHalf : cos.isMinusOne() ? S.Pi : F.NIL;
+  }
+
+  private static boolean isPositive(IExpr e, EvalEngine engine) {
+    return e.isPositiveResult() || !e.isNumber() && engine.evalTrue(F.Greater(e, F.C0));
+  }
+
+  /** A function <code>E^y, Cos(y), Sin(y), Cosh(y), Sinh(y)</code> of a linear <code>y</code>. */
+  private static boolean isKernel(IExpr y, IExpr x) {
+    final IExpr argument = y.isExp() ? y.exponent() : isTrig(y) ? y.first() : F.NIL;
+    return argument.isPresent() && !argument.isFree(x, true) && argument.linear(x) != null;
   }
 
   /** A function whose argument contains a <code>Cos</code> or <code>Sin</code> of <code>x</code>. */

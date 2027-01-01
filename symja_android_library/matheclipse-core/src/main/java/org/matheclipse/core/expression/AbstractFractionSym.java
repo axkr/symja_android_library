@@ -413,9 +413,38 @@ public abstract class AbstractFractionSym implements IFraction {
       return BigInteger.ONE;
     } else if (hasIntValue(i1) && hasIntValue(i2)) {
       return BigInteger.valueOf(AbstractIntegerSym.gcd(i1.intValue(), i2.intValue()));
-    } else {
+    } else if (i1.bitLength() < LARGE_GCD_BITS || i2.bitLength() < LARGE_GCD_BITS) {
       return i1.gcd(i2);
+    } else {
+      return largeGcd(i1.abs(), i2.abs());
     }
+  }
+
+  /** The bits of both integers from which {@link #largeGcd(BigInteger, BigInteger)} is used. */
+  private static final int LARGE_GCD_BITS = 4096;
+
+  /**
+   * The greatest common divisor of two large positive integers. The time of
+   * {@link BigInteger#gcd(BigInteger)} grows with the square of the size. The powers of
+   * <code>2</code> are split off before, and one division, whose time grows slower, finds out
+   * whether the smaller odd part divides the larger one: these are the usual cases for
+   * denominators which are powers.
+   */
+  private static BigInteger largeGcd(BigInteger i1, BigInteger i2) {
+    final int twos1 = i1.getLowestSetBit();
+    final int twos2 = i2.getLowestSetBit();
+    final BigInteger odd1 = i1.shiftRight(twos1);
+    final BigInteger odd2 = i2.shiftRight(twos2);
+    final boolean ordered = odd1.compareTo(odd2) >= 0;
+    final BigInteger small = ordered ? odd2 : odd1;
+    BigInteger odd = small;
+    if (!small.equals(BigInteger.ONE)) {
+      final BigInteger rest = (ordered ? odd1 : odd2).mod(small);
+      if (rest.signum() != 0) {
+        odd = small.gcd(rest.shiftRight(rest.getLowestSetBit()));
+      }
+    }
+    return odd.shiftLeft(Math.min(twos1, twos2));
   }
 
   /**

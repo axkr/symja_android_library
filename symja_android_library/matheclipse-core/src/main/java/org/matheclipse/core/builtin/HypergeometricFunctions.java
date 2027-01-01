@@ -1682,6 +1682,42 @@ public class HypergeometricFunctions {
       return current;
     }
 
+    /** The largest <code>Abs(b)</code> in {@link #halfInteger1F1}. */
+    private static final int MAX_HALF_INTEGER = 20;
+
+    /**
+     * <code>Hypergeometric1F1(1, b, z)</code> for a half-integer <code>b</code> and an exact real
+     * number <code>z</code> in terms of <code>Erf(Sqrt(z))</code>, or of
+     * <code>Erfi(Sqrt(-z))</code> for <code>z &lt; 0</code>, where the incomplete Gamma function is
+     * complex: with <code>z*1F1(1,b+1,z) == b*(1F1(1,b,z)-1)</code> from
+     * <code>1F1(1,3/2,z) == E^z*Sqrt(Pi)*Erf(Sqrt(z))/(2*Sqrt(z))</code>.
+     *
+     * @return {@link F#NIL} for other arguments
+     */
+    private static @AllowNIL IExpr halfInteger1F1(IExpr b, IExpr z) {
+      if (!b.isFraction() || !((IRational) b).denominator().equals(F.C2) || z.isZero()
+          || !z.isNumericFunction(true) || !z.isRealResult()
+          || !z.isFree(x -> x.isInexactNumber(), false)) {
+        return F.NIL;
+      }
+      final int n = ((IRational) b).subtract(F.C3D2).toIntDefault();
+      final boolean isNegative = z.isNegativeResult();
+      if (F.isNotPresent(n) || Math.abs(n) > MAX_HALF_INTEGER
+          || !isNegative && !z.isPositiveResult()) {
+        return F.NIL;
+      }
+      final IExpr root = F.Sqrt(isNegative ? F.Negate(z) : z);
+      IExpr result = F.Times(F.C1D2, F.Exp(z), F.Sqrt(S.Pi),
+          isNegative ? F.Erfi(root) : F.Erf(root), F.Power(root, F.CN1));
+      for (int k = 0; k < n; k++) {
+        result = F.Times(F.QQ(2 * k + 3, 2), F.Power(z, F.CN1), F.Subtract(result, F.C1));
+      }
+      for (int k = -1; k >= n; k--) {
+        result = F.Plus(F.C1, F.Times(F.QQ(2, 2 * k + 3), z, result));
+      }
+      return n == 0 ? result : F.Expand(result);
+    }
+
     private static IExpr hypergeometric1F1Recursive(int a, IExpr b, IExpr z) {
       if (a == 0) {
         // Hypergeometric1F1(0,b,z) = 1
@@ -1691,6 +1727,10 @@ public class HypergeometricFunctions {
         if (b.isOne()) {
           // Hypergeometric1F1(1,1,z) = E^z
           return F.Exp(z);
+        }
+        final IExpr byErf = halfInteger1F1(b, z);
+        if (byErf.isPresent()) {
+          return byErf;
         }
         // (-1+b)*E^n*n^(1-b)*(Gamma(-1+b)-Gamma(-1+b,n))
         return F.Times(F.Plus(F.CN1, b), F.Exp(z), F.Power(z, F.Subtract(F.C1, b)),
@@ -1781,6 +1821,10 @@ public class HypergeometricFunctions {
         return F.Power(S.E, z);
       }
       if (a.isOne() && !b.isOne()) {
+        final IExpr byErf = halfInteger1F1(b, z);
+        if (byErf.isPresent()) {
+          return byErf;
+        }
         // (-1 + b)*E^z*z^(1 - b)*(Gamma(-1 + b) - Gamma(-1 + b, z))
         // CPD-OFF special-value tables and numeric dispatch per function
         return F.Times(F.Plus(F.CN1, b), F.Power(S.E, z), F.Power(z, F.Plus(F.C1, F.Negate(b))),
@@ -3012,7 +3056,7 @@ public class HypergeometricFunctions {
         aVector = F.CEmptyList;
       }
       if (bLength > 0) {
-        if (aVector.isPresent() && aLength > 0 && aVector.arg1().isZero()) {
+        if (aVector.isPresent() && aLength > 0 && aVector.exists(x -> x.isZero())) {
           // https://functions.wolfram.com/HypergeometricFunctions/HypergeometricPFQ/03/01/03/0001/
           return F.C1;
         }
@@ -3045,11 +3089,9 @@ public class HypergeometricFunctions {
         return F.C1;
       }
       if (aVector.argSize() > 0) {
-        // The sorted first parameter decides. A series with p>q+1 has no value unless it ends, so
-        // there every upper parameter is looked at: {-7/2,-2} ends with the term of z^2.
-        int n = divergent ? lastTermExponent(aVector) : (aVector.arg1().isMathematicalIntegerNegative()
-            ? aVector.arg1().toIntDefault() : 0);
-        if (F.isPresent(n) && n < 0) {
+        // the series with the upper parameters {-7/2,-2} ends with the term of z^2
+        final int n = lastTermExponent(aVector);
+        if (n < 0) {
           if (z.isInexactNumber() || a.isInexactVector() > 0 || b.isInexactVector() > 0) {
             // the terms of the polynomial alternate: summed with the digits which they cancel
             IExpr series = seriesHypergeometricPFQ(aVector, bVector, z, engine);

@@ -670,6 +670,7 @@ Functions in alphabetical order:
 * &#x2705; [EllipticF](functions/EllipticF.md)
 * &#x2611; [EllipticFilterModel](functions/EllipticFilterModel.md)
 * &#x2705; [EllipticK](functions/EllipticK.md)
+* &#x2705; [EllipticNomeQ](functions/EllipticNomeQ.md)
 * &#x2705; [EllipticPi](functions/EllipticPi.md)
 * &#x2611; [EmitSound](functions/EmitSound.md)
 * &#x2705; [Enclose](functions/Enclose.md)

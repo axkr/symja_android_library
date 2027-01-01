@@ -28,6 +28,9 @@ See
 
 >> 12*Beta(1.0, 2, 3)
 1.0
+
+>> FunctionExpand(Beta(a, 3))
+2/(a*(1+a)*(2+a))
 ```
 
 ### Related terms

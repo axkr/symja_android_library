@@ -967,7 +967,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
     // a polynomial division with 30-digit coefficients did not end
     check(
         "Solve(Tan(10`30)==2`30*ArcCot(x)*(-1`30+4`30*Sin(x)^2)/(4`30*(1.4`30+Cos(2`30*x))+2`30),x)", //
-        "{{x->1.8407092046828334656986275922}}");
+        "{{x->1.1279496204979477652026405017}}");
     check("Solve(Tan(10.0)==2.0*ArcCot(x)*(-1.0+4.0*Sin(x)^2)/(4.0*(1.4+Cos(2.0*x))+2.0),x)", //
         "{{x->1.84071}}");
   }
@@ -1577,7 +1577,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
   @Tag(TestTags.SLOW)
   public void testNSolve() {
     check("NSolve(2*x^(x-3)==3^(x-2),x)", //
-        "{{x->2.0}}");
+        "{{x->2.0},{x->4.20273}}");
 
     // the rules follow the order of the variables
     check("Chop(NSolve({0==(x-3)^2+(y-3)^2-4,0==-x^2+10*x-26+y},{y,x}))", //
@@ -1656,7 +1656,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
 
     // prints error message / wrong result in numeric mode
     check("NSolve(2*x^(x-3)==3^(x-2),x)", //
-        "{{x->2.0}}");
+        "{{x->2.0},{x->4.20273}}");
 
     // https://github.com/tranleduy2000/ncalc/issues/79
     // 0x + 50y + 2z = 20
@@ -2219,9 +2219,9 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve({8.0*E - 9 == x0/x1, x0==x1^4.0},{x0, x1}) ", //
         "{{x0->-14.88721+I*(-25.78541),x1->-1.16797+I*(-2.02298)},{x0->-14.88721+I*25.78541,x1->-1.16797+I*2.02298},{x0->29.77443,x1->2.33594}}");
     // eval quiet without message
-    // the numerical search finds one of the solutions
+    // the numerical search finds some of the solutions
     check("Solve({x0^2.0*Sin(x1)==5.0,x1^3.0*Cos(x0)==5.0},{x0,x1}) ", //
-        "{{x0->76.80692,x1->3.14075}}");
+        "{{x0->4.91191,x1->2.93284},{x0->76.80692,x1->3.14075}}");
 
     // // ifun message will be printed:
     check("Solve({Sin(x0)==5.0},{x0}, GenerateConditions->False)", //
