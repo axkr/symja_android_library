@@ -176,12 +176,71 @@ public class ListDensityPlot extends DensityPlot {
     if (meshLines.isPresent()) {
       primitives.append(meshLines);
     }
-    ContourPlot.appendBoundary(primitives, defined, gridData.xMin, gridData.yMin, gridData.stepX,
-        gridData.stepY, GraphicsOptions.optionValue(originalAST, S.BoundaryStyle, S.Automatic));
+    IExpr boundaryStyle = GraphicsOptions.optionValue(originalAST, S.BoundaryStyle, S.Automatic);
+    if (region == null) {
+      ContourPlot.appendBoundary(primitives, defined, null, gridData.xMin, gridData.yMin,
+          gridData.stepX, gridData.stepY, boundaryStyle);
+    } else if (ContourPlot.drawsBoundary(boundaryStyle)) {
+      appendRegionBoundary(primitives, gridData.zGrid, region, interpolationOrder, xRange, yRange,
+          cellsX, cellsY, boundaryStyle);
+    }
 
     graphicsOptions.setBoundingBox(new double[] {xRange[0], xRange[1], yRange[0], yRange[1]});
 
     return createGraphicsFunction(primitives, graphicsOptions, wrappedAST);
+  }
+
+  /**
+   * Draws the outline of the part of the picture the region accepts.
+   *
+   * <p>
+   * The raster asks the region about each of its own cells, so the outline is traced on the grid of
+   * the raster too, which is finer than the grid of the data.
+   */
+  private static void appendRegionBoundary(IASTAppendable primitives, double[][] zGrid,
+      RegionFunctionFilter region, int interpolationOrder, double[] xRange, double[] yRange,
+      int cellsX, int cellsY, IExpr boundaryStyle) {
+    double stepX = (xRange[1] - xRange[0]) / cellsX;
+    double stepY = (yRange[1] - yRange[0]) / cellsY;
+    double[][] values = new double[cellsX + 1][cellsY + 1];
+    boolean[][] inside = new boolean[cellsX + 1][cellsY + 1];
+    for (int i = 0; i <= cellsX; i++) {
+      double gx = (zGrid.length - 1) * (double) i / cellsX;
+      for (int j = 0; j <= cellsY; j++) {
+        double gy = (zGrid[0].length - 1) * (double) j / cellsY;
+        double z = cornerValue(zGrid, gx, gy, interpolationOrder);
+        values[i][j] = z;
+        inside[i][j] = Double.isFinite(z)
+            && region.accepts(xRange[0] + i * stepX, yRange[0] + j * stepY, z);
+      }
+    }
+    double[][][][] cellClip = ContourPlot.regionClips(inside, region, values, xRange[0], yRange[0],
+        stepX, stepY, cellsX, cellsY);
+    ContourPlot.appendBoundary(primitives, inside, cellClip, xRange[0], yRange[0], stepX, stepY,
+        boundaryStyle);
+  }
+
+  /**
+   * The value at the corner of a raster cell. A corner may lie on the border between data cells
+   * with and without a value; it has one if any of the raster cells around it has.
+   */
+  private static double cornerValue(double[][] zGrid, double gx, double gy,
+      int interpolationOrder) {
+    final double offset = 1.0e-6;
+    for (int k = 0; k < 4; k++) {
+      double x = gx + ((k & 1) == 0 ? offset : -offset);
+      double y = gy + ((k & 2) == 0 ? offset : -offset);
+      if (x < 0.0 || y < 0.0 || zGrid.length > 1 && x > zGrid.length - 1
+          || zGrid[0].length > 1 && y > zGrid[0].length - 1) {
+        continue;
+      }
+      double z =
+          interpolationOrder == 0 ? nearest(zGrid, x, y) : triangular(zGrid, x, y);
+      if (Double.isFinite(z)) {
+        return z;
+      }
+    }
+    return Double.NaN;
   }
 
   /**

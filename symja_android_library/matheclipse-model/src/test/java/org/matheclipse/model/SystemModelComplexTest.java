@@ -155,4 +155,34 @@ public class SystemModelComplexTest extends ModelicaTestCase {
     checkValues("First", "a.p.i,b.p.ref.gamma", "1", "-2, 3");
     checkValues("Second", "a.p.i,b.p.ref.gamma", "1", "-2, 3");
   }
+
+  /** The results of a function which are too long for expressions are calculated in numbers. */
+  @Test
+  public void testComplexNumbersInFunction() {
+    load("""
+        package P
+          function g input Real x; output Real y;
+          algorithm
+            y := x;
+            for i in 1:2 loop y := y + 1/y; end for;
+          end g;
+          function f input Real x; output Real y;
+          protected
+            Complex z;
+          algorithm
+            z := Complex(x, 1);
+            for i in 1:3 loop z := z*z/(z + Complex(1, 0)) - 0.5*z; end for;
+            y := z.re + 2*z.im + .P.g(x);
+          end f;
+          model Values Real y = f(1 + time), x(start = 1, fixed = true);
+          equation der(x) = y;
+          end Values;
+          model Unknown Real y(start = 2), x(start = 0, fixed = true);
+          equation f(y) = 3 + 0.1*time; der(x) = y;
+          end Unknown;
+        end P;
+        """);
+    checkValues("P.Values", "x,y", "1", "3.8509090, 3.0270418");
+    checkValues("P.Unknown", "y", "1", "2.1718995");
+  }
 }

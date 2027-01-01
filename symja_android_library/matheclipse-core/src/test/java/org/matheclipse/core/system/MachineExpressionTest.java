@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
@@ -91,5 +92,103 @@ public class MachineExpressionTest extends ExprEvaluatorTestCase {
     // the nearest point isn't a solution
     assertNull(MinimumNormNewton.solveDamped(new IExpr[] {F.Plus(F.C1, F.Sqr(x[0]))}, x,
         new double[] {3.0}, new double[] {1.0}, true, EvalEngine.get()));
+  }
+
+  /** The sum of a list times a factor, whose call only needs the numbers which change. */
+  private static final class ScaledTotal extends AbstractCoreFunctionEvaluator
+      implements MachineFunction {
+    @Override
+    public IExpr evaluate(IAST ast, EvalEngine engine) {
+      return F.NIL;
+    }
+
+    @Override
+    public double machineValue(double[] arguments) {
+      return Double.NaN;
+    }
+
+    @Override
+    public Call machineCall(IAST ast) {
+      if (!ast.arg1().isList()) {
+        return null;
+      }
+      double factor = ast.arg2().toString().equals("twice") ? 2.0 : 1.0;
+      return new Call(((IAST) ast.arg1()).stream().toList(),
+          numbers -> factor * Arrays.stream(numbers).sum());
+    }
+  }
+
+  @Test
+  public void testMachineCall() {
+    ISymbol total = F.localFunction("scaledTotal", new ScaledTotal());
+    IExpr[] variables = {F.x, F.y};
+    MachineExpression machine = MachineExpression.compile(
+        F.Plus(F.C1, F.binaryAST2(total, F.List(F.x, F.C3, F.y), F.stringx("twice"))), variables,
+        EvalEngine.get());
+    assertEquals(21.0, machine.value(new double[] {2.0, 5.0}), 1.0e-12);
+    assertNull(MachineExpression.compile(F.binaryAST2(total, F.x, F.stringx("twice")), variables,
+        EvalEngine.get()));
+  }
+
+  /** Each of many equations contains only a few of the variables. */
+  @Test
+  public void testManyEquations() {
+    int n = 200;
+    ISymbol[] x = new ISymbol[n];
+    double[] start = new double[n];
+    double[] size = new double[n];
+    for (int i = 0; i < n; i++) {
+      x[i] = F.Dummy("x" + i);
+      start[i] = 0.5;
+      size[i] = 1.0;
+    }
+    IExpr[] equations = new IExpr[n];
+    double[] expected = new double[n];
+    for (int i = 0; i < n; i++) {
+      // the solution is 1+i/n for x(i)
+      expected[i] = 1.0 + (double) i / n;
+      int next = (i + 1) % n;
+      double value = Math.pow(expected[i], 3) + 0.1 * (1.0 + (double) next / n);
+      equations[i] = F.Plus(F.Power(x[i], F.C3), F.Times(F.num(0.1), x[next]), F.num(-value));
+    }
+    double[] solution =
+        MinimumNormNewton.solveDamped(equations, x, start, size, false, EvalEngine.get());
+    assertArrayEquals(expected, solution, 1.0e-8);
+    // the last equation contradicts the first one
+    equations[n - 1] = F.Plus(equations[0], F.C1);
+    assertNull(MinimumNormNewton.solveDamped(equations, x, start, size, false, EvalEngine.get()));
+  }
+
+  /** One of many equations follows from the others, and one variable is free. */
+  @Test
+  public void testManyDependentEquations() {
+    int n = 130;
+    ISymbol[] x = new ISymbol[n];
+    double[] start = new double[n];
+    double[] size = new double[n];
+    for (int i = 0; i < n; i++) {
+      x[i] = F.Dummy("x" + i);
+      start[i] = i + 0.1 * Math.sin(i);
+      size[i] = 1.0;
+    }
+    for (boolean isCubic : new boolean[] {false, true}) {
+      IExpr[] equations = new IExpr[n];
+      for (int i = 0; i < n; i++) {
+        // around the ring each value is greater by 1 than the one before
+        IExpr difference = F.Subtract(x[(i + 1) % n], x[i]);
+        IExpr step = i == n - 1 ? F.ZZ(1 - n) : F.C1;
+        equations[i] = isCubic
+            ? F.Subtract(F.Plus(difference, F.Power(difference, F.C3)),
+                F.Plus(step, F.Power(step, F.C3)))
+            : F.Subtract(difference, step);
+      }
+      for (boolean isNearer : new boolean[] {false, true}) {
+        double[] solution = MinimumNormNewton.solveDamped(equations, x, start, size, isNearer,
+            EvalEngine.get());
+        assertEquals(1.0, solution[1] - solution[0], 1.0e-8);
+        // the free variable stays near its start value
+        assertEquals(start[n / 2], solution[n / 2], isCubic ? 5.0 : 0.2);
+      }
+    }
   }
 }

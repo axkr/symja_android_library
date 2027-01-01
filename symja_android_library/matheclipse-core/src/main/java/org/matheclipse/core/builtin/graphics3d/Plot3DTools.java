@@ -583,16 +583,6 @@ public final class Plot3DTools {
   }
 
   /**
-   * The outline of a sampled surface: its rim, and the rim of every hole in it.
-   *
-   * <p>
-   * This is what {@code BoundaryStyle} draws. A grid edge is on the outline when both its ends
-   * carry a value but the surface stops there - either because the edge is on the border of the
-   * sampled rectangle, or because one of the two cells beside it is missing a corner. That covers
-   * the edge a {@code RegionFunction} cuts and the seam an {@code Exclusions} curve opens without
-   * either of them having to say so.
-   */
-  /**
    * Whether {@code BoundaryStyle} asks for an outline, for a plot that draws none by default.
    *
    * @see #drawsBoundary(IExpr, boolean)
@@ -642,42 +632,29 @@ public final class Plot3DTools {
    * @param grid the sampled points the surface was built from, {@code null} where it has none
    * @param boundaryStyle the {@code BoundaryStyle} option value
    * @param outlinedByDefault whether {@code Automatic} draws the outline for this plot
+   * @param cutCells the cells which {@link #addSurface} cut: the outline runs along the cuts. With
+   *        {@code null} no cell was cut
    */
   public static IExpr withBoundary(GraphicsComplexBuilder builder, double[][][] grid,
-      IExpr boundaryStyle, boolean outlinedByDefault) {
-    return withBoundary(builder, grid, boundaryStyle, outlinedByDefault, null, null);
+      IExpr boundaryStyle, boolean outlinedByDefault, CutCells cutCells) {
+    return withBoundary(builder, grid, boundaryStyle, outlinedByDefault, null, null, cutCells);
   }
 
   /**
-   * As {@link #withBoundary(GraphicsComplexBuilder, double[][][], IExpr, boolean)}, leaving out the
-   * grid lines a jump of the surface crosses: the two samples there lie on different sheets, and a
-   * line between them would be a stroke up the wall the surface does not have.
+   * As {@link #withBoundary(GraphicsComplexBuilder, double[][][], IExpr, boolean, CutCells)},
+   * leaving out the grid lines a jump of the surface crosses: the two samples there lie on
+   * different sheets, and a line between them would be a stroke up the wall the surface does not
+   * have.
    *
    * @param jumpU set where a jump lies between sample {@code (i, j)} and {@code (i + 1, j)};
    *        {@code null} for none
    * @param jumpV set where it lies between {@code (i, j)} and {@code (i, j + 1)}
    */
   public static IExpr withBoundary(GraphicsComplexBuilder builder, double[][][] grid,
-      IExpr boundaryStyle, boolean outlinedByDefault, boolean[][] jumpU, boolean[][] jumpV) {
-    return withBoundary(builder, grid, boundaryStyle, outlinedByDefault, jumpU, jumpV, null);
-  }
-
-  /**
-   * As {@link #withBoundary(GraphicsComplexBuilder, double[][][], IExpr, boolean, boolean[][],
-   * boolean[][])}, with the outline running along the cuts of the cells which
-   * {@link #addSurface} cut.
-   *
-   * @param cutCells {@code null} for none
-   */
-  public static IExpr withBoundary(GraphicsComplexBuilder builder, double[][][] grid,
       IExpr boundaryStyle, boolean outlinedByDefault, boolean[][] jumpU, boolean[][] jumpV,
       CutCells cutCells) {
     if (grid != null && drawsBoundary(boundaryStyle, outlinedByDefault)) {
-      IASTAppendable segments = boundarySegments(builder, grid, jumpU, jumpV,
-          cutCells == null ? null : cutCells.drawn());
-      if (cutCells != null) {
-        segments.appendArgs(cutCells.outline());
-      }
+      IASTAppendable segments = boundarySegments(builder, grid, jumpU, jumpV, cutCells);
       if (segments.argSize() > 0) {
         builder.addPrimitive(F.List(boundaryDirective(boundaryStyle),
             F.binaryAST2(S.Line, segments, F.Rule(S.VertexColors, S.None))));
@@ -687,12 +664,22 @@ public final class Plot3DTools {
   }
 
   /**
-   * The outline of {@link #surfaceBoundary(double[][][])} as pairs of vertex numbers of the builder
-   * that holds the surface. Every point on it is a sample the surface already added, so asking the
-   * builder for it answers the vertex it has and adds nothing.
+   * The outline of a sampled surface: its rim, and the rim of every hole in it, as pairs of vertex
+   * numbers of the builder that holds the surface.
+   *
+   * <p>
+   * This is what {@code BoundaryStyle} draws. A grid edge is on the outline when both its ends
+   * carry a value but the surface stops there - either because the edge is on the border of the
+   * sampled rectangle, or because one of the two cells beside it isn't drawn. Where the edge of a
+   * region runs through a cell, the outline is the cut.
+   *
+   * <p>
+   * Every point on it is a vertex the surface already added, so asking the builder for it answers
+   * the vertex it has and adds nothing.
    */
   private static IASTAppendable boundarySegments(GraphicsComplexBuilder builder,
-      double[][][] grid, boolean[][] jumpU, boolean[][] jumpV, boolean[][] cutCells) {
+      double[][][] grid, boolean[][] jumpU, boolean[][] jumpV, CutCells cuts) {
+    final boolean[][] cutCells = cuts == null ? null : cuts.drawn();
     int nx = grid.length;
     int ny = nx > 0 ? grid[0].length : 0;
     IASTAppendable segments = F.ListAlloc(Math.max(4, nx + ny));
@@ -714,6 +701,9 @@ public final class Plot3DTools {
         }
       }
     }
+    if (cuts != null) {
+      segments.appendArgs(cuts.outline());
+    }
     return segments;
   }
 
@@ -721,29 +711,20 @@ public final class Plot3DTools {
     return F.ZZ(builder.addVertex(p[0], p[1], p[2], null, null));
   }
 
-  public static IASTAppendable surfaceBoundary(double[][][] grid) {
-    int nx = grid.length;
-    int ny = nx > 0 ? grid[0].length : 0;
-    IASTAppendable lines = F.ListAlloc(Math.max(4, nx + ny));
-    if (nx < 2 || ny < 2) {
-      return lines;
-    }
-    for (int i = 0; i < nx; i++) {
-      for (int j = 0; j < ny; j++) {
-        if (grid[i][j] == null) {
-          continue;
-        }
-        if (i + 1 < nx && grid[i + 1][j] != null //
-            && (!cellComplete(grid, i, j - 1) || !cellComplete(grid, i, j))) {
-          lines.append(segment(grid[i][j], grid[i + 1][j]));
-        }
-        if (j + 1 < ny && grid[i][j + 1] != null //
-            && (!cellComplete(grid, i - 1, j) || !cellComplete(grid, i, j))) {
-          lines.append(segment(grid[i][j], grid[i][j + 1]));
-        }
-      }
-    }
-    return lines;
+  /**
+   * The outline of a sampled surface as lines of its own, for a plot that draws it outside the
+   * {@code GraphicsComplex}: the rim, and the rim of every hole in it.
+   *
+   * @param cutCells the cells which {@link #addSurface} cut, or {@code null} for none
+   */
+  public static IAST surfaceBoundary(GraphicsComplexBuilder builder, double[][][] grid,
+      CutCells cutCells) {
+    final IAST segments = boundarySegments(builder, grid, null, null, cutCells);
+    return F.mapRange(1, segments.size(), k -> {
+      final IAST segment = (IAST) segments.get(k);
+      return segment(builder.coordinatesOf(segment.arg1().toIntDefault()),
+          builder.coordinatesOf(segment.arg2().toIntDefault()));
+    });
   }
 
   /** Whether the cell whose lower corner is {@code (i, j)} exists and has all four corners. */

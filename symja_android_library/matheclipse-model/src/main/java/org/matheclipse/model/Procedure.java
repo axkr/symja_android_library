@@ -606,33 +606,102 @@ final class Procedure {
   }
 
   private void checkSize(String variable, IExpr value) {
-    if (!isNumeric && size(value, 0) > MAX_SIZE) {
+    if (!isNumeric && (size(value, 0) > MAX_SIZE || !isExpandable(value))) {
       throw notSymbolic("the expression of " + variable + " gets too long");
     }
   }
 
-  /** The number of the parts of an expression, or a number above the largest one which is allowed. */
   private static int size(IExpr expr, int start) {
+    return size(expr, start, MAX_SIZE);
+  }
+
+  /** The number of the parts of an expression, or a number above the largest one which is allowed. */
+  static int size(IExpr expr, int start, int largest) {
     int size = start + 1;
     if (expr.isAST()) {
       for (IExpr part : (IAST) expr) {
-        if (size > MAX_SIZE) {
+        if (size > largest) {
           return size;
         }
-        size = size(part, size);
+        size = size(part, size, largest);
       }
     }
     return size;
   }
 
-  /** The number of the parts of the longer equations in an expression. */
+  /** The most terms of an expression in an equation, whose sides are expanded. */
+  private static final double MAX_TERMS = 100_000.0;
+
+  /** Whether an expression and its parts can be expanded without too many terms. */
+  static boolean isExpandable(IExpr expr) {
+    return !expr.has(x -> (x.isTimes() || x.isPower()) && terms(x) > MAX_TERMS, true);
+  }
+
+  /** A bound for the number of the terms of an expanded expression. */
+  static double terms(IExpr expr) {
+    Set<IExpr> factors = new HashSet<>();
+    collectFactors(expr, factors);
+    return expanded(expr, factors.size()).terms;
+  }
+
+  /** The parts of an expression which its expansion doesn't change. */
+  private static void collectFactors(IExpr expr, Set<IExpr> factors) {
+    if (expr.isPlus() || expr.isTimes()) {
+      ((IAST) expr).forEach(part -> collectFactors(part, factors));
+    } else if (isPolynomialPower(expr)) {
+      collectFactors(expr.base(), factors);
+    } else if (!expr.isNumber()) {
+      factors.add(expr);
+    }
+  }
+
+  private static boolean isPolynomialPower(IExpr expr) {
+    return expr.isPower() && expr.exponent().toIntDefault() > 0;
+  }
+
+  /** The number of the terms of a polynomial and its degree. */
+  private record Expanded(double terms, double degree) {
+
+    /** There aren't more terms than products of the factors up to this degree. */
+    static Expanded of(double terms, double degree, int factors) {
+      double products = 1.0;
+      for (int i = 1; i <= factors && products < terms; i++) {
+        products *= (degree + i) / i;
+      }
+      return new Expanded(Math.min(terms, products), degree);
+    }
+  }
+
+  private static Expanded expanded(IExpr expr, int factors) {
+    if (expr.isPlus() || expr.isTimes()) {
+      double terms = expr.isPlus() ? 0.0 : 1.0;
+      double degree = 0.0;
+      for (IExpr part : (IAST) expr) {
+        Expanded next = expanded(part, factors);
+        terms = expr.isPlus() ? terms + next.terms : terms * next.terms;
+        degree = expr.isPlus() ? Math.max(degree, next.degree) : degree + next.degree;
+      }
+      return Expanded.of(terms, degree, factors);
+    }
+    if (isPolynomialPower(expr)) {
+      Expanded base = expanded(expr.base(), factors);
+      int exponent = expr.exponent().toIntDefault();
+      return Expanded.of(Math.pow(base.terms, exponent), base.degree * exponent, factors);
+    }
+    return new Expanded(1.0, expr.isNumber() ? 0.0 : 1.0);
+  }
+
+  /**
+   * The number of the parts of the longer equations in an expression, or a number above the allowed
+   * one if expanding their sides gives too many terms.
+   */
   private static int sizeOfEquations(IExpr expr) {
     if (!expr.isAST()) {
       return 0;
     }
     if (expr.isAST(S.Equal) || expr.isAST(S.Unequal)) {
       int size = size(expr, 0);
-      return size > SMALL_SIZE ? size : 0;
+      return size <= SMALL_SIZE ? 0 : isExpandable(expr) ? size : MAX_WORK;
     }
     int sum = 0;
     for (IExpr part : (IAST) expr) {

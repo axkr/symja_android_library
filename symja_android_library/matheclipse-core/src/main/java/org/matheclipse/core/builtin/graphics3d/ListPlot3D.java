@@ -488,7 +488,7 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
 
     // the rim of the surface, and the rim of every hole a RegionFunction or a datum without a
     // value left in it; Automatic draws it, as Mathematica does
-    IExpr graphicsComplex = Plot3DTools.withBoundary(builder, grid, boundaryStyle, true);
+    IExpr graphicsComplex = Plot3DTools.withBoundary(builder, grid, boundaryStyle, true, null);
     if (graphicsComplex.isNIL()) {
       return F.NIL;
     }

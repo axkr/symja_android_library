@@ -6,10 +6,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import java.util.function.BinaryOperator;
 import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoubleUnaryOperator;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.hipparchus.complex.Complex;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.ApfloatNum;
@@ -29,8 +32,8 @@ import org.matheclipse.model.SystemModel.StatementBranch;
  * {@link Procedure} executes the statements with expressions and reads their source code each time. A
  * simulation calls the properties of a medium thousands of times, so this class translates the
  * statements once into a tree which calculates with machine numbers. A value is a {@link Double},
- * also the one of an integer, a {@link Boolean}, a {@link String}, a {@link FunctionValue}, or an
- * <code>Object[]</code> for an array or a record.
+ * also the one of an integer, a {@link Boolean}, a {@link String}, a {@link Complex}, a
+ * {@link FunctionValue}, or an <code>Object[]</code> for an array or another record.
  *
  * <p>
  * A function with something which isn't translated here throws a {@link NotCompiledException}. Then
@@ -86,6 +89,9 @@ final class NumericProcedure {
     /** The class with this name, <code>null</code> if there is none which can be translated. */
     Source source(String name, ModelicaParser.Names scope);
 
+    /** Whether the class with this name is the one of the complex numbers. */
+    boolean isComplexNumber(String name, ModelicaParser.Names scope);
+
     /** The function which is the value of an argument, and the names of the arguments it has. */
     Map.Entry<Source, List<String>> function(IExpr value);
   }
@@ -134,27 +140,66 @@ final class NumericProcedure {
     this.engine = engine;
   }
 
-  /** A translated function, which is called with expressions. */
-  @FunctionalInterface
+  /** A translated function. Its calls may still throw a {@link NotCompiledException}. */
   interface Translated {
     List<IExpr> call(List<IExpr> arguments, Map<String, IExpr> named);
+
+    /**
+     * A function of the numbers in the arguments which aren't known yet.
+     *
+     * @param numbers gets the expressions of these numbers
+     * @return <code>null</code> if the function or an argument can't be translated
+     */
+    NumberFunction ofNumbers(List<IExpr> arguments, Map<String, IExpr> named,
+        List<IExpr> numbers);
   }
 
-  /** The translation of a function; its call may still throw a {@link NotCompiledException}. */
+  /** Gives all numbers in the outputs of a function. */
+  @FunctionalInterface
+  interface NumberFunction {
+    double[] values(double[] numbers);
+  }
+
   synchronized Translated translated(Source source) {
     Compiled function = compiled(source);
-    return (arguments, named) -> call(function, arguments, named);
+    return new Translated() {
+      @Override
+      public List<IExpr> call(List<IExpr> arguments, Map<String, IExpr> named) {
+        synchronized (NumericProcedure.this) {
+          return function.expressions(results(function, positions(function, arguments, named,
+              NumericProcedure.this::value)));
+        }
+      }
+
+      @Override
+      public NumberFunction ofNumbers(List<IExpr> arguments, Map<String, IExpr> named,
+          List<IExpr> numbers) {
+        synchronized (NumericProcedure.this) {
+          if (function.reason != null) {
+            return null;
+          }
+          try {
+            Object[] open = positions(function, arguments, named, x -> open(x, numbers));
+            return x -> {
+              synchronized (NumericProcedure.this) {
+                Object[] values = open.clone();
+                for (int i = 0; i < values.length; i++) {
+                  values[i] = filled(open[i], x);
+                }
+                return numbers(results(function, values));
+              }
+            };
+          } catch (NotCompiledException unusual) {
+            return null;
+          }
+        }
+      }
+    };
   }
 
-  /**
-   * The values of the outputs of a function.
-   *
-   * @param arguments the values of the arguments without a name
-   * @param named the other arguments
-   * @throws NotCompiledException if {@link Procedure} has to be used
-   */
-  private synchronized List<IExpr> call(Compiled function, List<IExpr> arguments,
-      Map<String, IExpr> named) {
+  /** The arguments of a call by their positions, where one without a value is <code>null</code>. */
+  private static Object[] positions(Compiled function, List<IExpr> arguments,
+      Map<String, IExpr> named, Function<IExpr, Object> value) {
     if (function.reason != null) {
       throw new NotCompiledException(function.reason);
     }
@@ -163,12 +208,21 @@ final class NumericProcedure {
       throw new NotCompiledException("too many arguments");
     }
     for (int i = 0; i < arguments.size(); i++) {
-      values[i] = value(arguments.get(i));
+      values[i] = value.apply(arguments.get(i));
     }
-    named.forEach((id, value) -> values[function.input(id)] = value(value));
+    named.forEach((id, x) -> values[function.input(id)] = value.apply(x));
+    return values;
+  }
+
+  /**
+   * The values of the outputs of a function.
+   *
+   * @throws NotCompiledException if {@link Procedure} has to be used
+   */
+  private Object[] results(Compiled function, Object[] values) {
     int outer = depth;
     try {
-      return function.expressions(function.call(values));
+      return function.call(values);
     } catch (ClassCastException | NullPointerException | IndexOutOfBoundsException
         | NegativeArraySizeException unusual) {
       // the other way gives a message
@@ -179,6 +233,67 @@ final class NumericProcedure {
   }
 
   // --------------------------------------------------------------------------------- values
+
+  /** The place of a number, or of a condition, in an argument which isn't known yet. */
+  private record Open(int index, boolean isCondition) {
+  }
+
+  /** An argument with the places of the numbers which aren't known yet. */
+  private Object open(IExpr expr, List<IExpr> numbers) {
+    if (expr.isList()) {
+      return ((IAST) expr).stream().map(x -> open(x, numbers)).toArray();
+    }
+    Map.Entry<Source, List<String>> function = loader.function(expr);
+    if (function != null) {
+      return functionValue(function, (IAST) expr, x -> open(x, numbers));
+    }
+    if (expr.isReal() || expr.isTrue() || expr.isFalse() || expr.isString()
+        || ModelicaComplex.isComplex(expr)) {
+      return value(expr);
+    }
+    boolean isCondition = expr.isAnd() || expr.isOr() || expr.isNot() || expr.isComparatorFunction()
+        || expr.isEqual() || expr.isAST(S.Unequal);
+    numbers.add(isCondition ? F.Boole(expr) : expr);
+    return new Open(numbers.size() - 1, isCondition);
+  }
+
+  /** The argument with the numbers in their places. */
+  private static Object filled(Object argument, double[] numbers) {
+    if (argument instanceof Open open) {
+      double number = numbers[open.index];
+      if (Double.isNaN(number)) {
+        throw new NoValueException();
+      }
+      return open.isCondition ? (Object) (number != 0.0) : (Object) number;
+    }
+    if (argument instanceof Object[] values) {
+      return Arrays.stream(values).map(x -> filled(x, numbers)).toArray();
+    }
+    if (argument instanceof FunctionValue function) {
+      return new FunctionValue(function.function,
+          (Object[]) filled(function.arguments, numbers));
+    }
+    return argument;
+  }
+
+  /** All numbers in some values, where one which is something else is <code>NaN</code>. */
+  private static double[] numbers(Object value) {
+    if (value instanceof Object[] values) {
+      return Arrays.stream(values).flatMapToDouble(x -> Arrays.stream(numbers(x))).toArray();
+    }
+    return new double[] {value instanceof Double number ? number : Double.NaN};
+  }
+
+  private FunctionValue functionValue(Map.Entry<Source, List<String>> function, IAST expr,
+      Function<IExpr, Object> value) {
+    Compiled compiled = compiled(function.getKey());
+    Object[] arguments = new Object[compiled.inputs.size()];
+    int i = 2;
+    for (String id : function.getValue()) {
+      arguments[compiled.input(id)] = value.apply(expr.get(i++));
+    }
+    return new FunctionValue(compiled, arguments);
+  }
 
   private Object value(IExpr expr) {
     if (expr instanceof ApfloatNum) {
@@ -204,15 +319,12 @@ final class NumericProcedure {
       }
       return value;
     }
+    if (ModelicaComplex.isComplex(expr)) {
+      return new Complex(number(value(expr.first())), number(value(expr.second())));
+    }
     Map.Entry<Source, List<String>> function = loader.function(expr);
     if (function != null) {
-      Compiled compiled = compiled(function.getKey());
-      Object[] arguments = new Object[compiled.inputs.size()];
-      int i = 2;
-      for (String id : function.getValue()) {
-        arguments[compiled.input(id)] = value(((IAST) expr).get(i++));
-      }
-      return new FunctionValue(compiled, arguments);
+      return functionValue(function, (IAST) expr, this::value);
     }
     throw new NotCompiledException("not a number: " + expr);
   }
@@ -234,6 +346,10 @@ final class NumericProcedure {
       }
       return list;
     }
+    if (value instanceof Complex number) {
+      return ModelicaComplex.of(expression(number.getReal(), "Real", null),
+          expression(number.getImaginary(), "Real", null));
+    }
     if (value instanceof Double number) {
       if (!Double.isFinite(number)) {
         // the other outputs may have a value
@@ -252,6 +368,9 @@ final class NumericProcedure {
 
   /** Whether an array has the values of the elements of one record. */
   private static boolean isRecord(Object[] values, Fields fields) {
+    if (fields == COMPLEX) {
+      return false;
+    }
     if (!fields.hasScalar) {
       throw new NotCompiledException("a record or an array of records");
     }
@@ -282,10 +401,26 @@ final class NumericProcedure {
     return f.applyAsDouble(number(value));
   }
 
-  /** @param isExpanded whether a number may be combined with each element of an array */
-  private static Object map(Object a, Object b, boolean isExpanded, DoubleBinaryOperator f) {
+  private static boolean hasComplex(Object value) {
+    return value instanceof Complex
+        || value instanceof Object[] values && Arrays.stream(values).anyMatch(v -> hasComplex(v));
+  }
+
+  private static Complex complex(Object value) {
+    return value instanceof Complex number ? number : new Complex(number(value));
+  }
+
+  /**
+   * @param isExpanded whether a number may be combined with each element of an array
+   * @param g the operation for two numbers one of which is complex
+   */
+  private static Object map(Object a, Object b, boolean isExpanded, DoubleBinaryOperator f,
+      BinaryOperator<Complex> g) {
     if (a instanceof Double x && b instanceof Double y) {
       return f.applyAsDouble(x, y);
+    }
+    if (!(a instanceof Object[]) && !(b instanceof Object[])) {
+      return g.apply(complex(a), complex(b));
     }
     Object[] first = a instanceof Object[] x ? x : null;
     Object[] second = b instanceof Object[] y ? y : null;
@@ -296,7 +431,7 @@ final class NumericProcedure {
     Object[] result = new Object[first == null ? second.length : first.length];
     for (int i = 0; i < result.length; i++) {
       result[i] =
-          map(first == null ? a : first[i], second == null ? b : second[i], isExpanded, f);
+          map(first == null ? a : first[i], second == null ? b : second[i], isExpanded, f, g);
     }
     return result;
   }
@@ -324,7 +459,7 @@ final class NumericProcedure {
       return x * y;
     }
     if (!(a instanceof Object[] first) || !(b instanceof Object[] second)) {
-      return map(a, b, true, (x, y) -> x * y);
+      return map(a, b, true, (x, y) -> x * y, Complex::multiply);
     }
     boolean isFirstMatrix = isMatrix(first);
     boolean isSecondMatrix = isMatrix(second);
@@ -413,6 +548,17 @@ final class NumericProcedure {
     boolean hasScalar = false;
   }
 
+  /** The parts of a complex number, whose value is a {@link Complex}. */
+  private static final Fields COMPLEX = new Fields();
+
+  static {
+    for (String part : List.of("re", "im")) {
+      COMPLEX.names.add(part);
+      COMPLEX.types.add(null);
+      COMPLEX.typeNames.add("Real");
+    }
+  }
+
   /** A variable of a function. */
   private record Slot(int index, Fields fields) {
   }
@@ -492,17 +638,12 @@ final class NumericProcedure {
                 : new Reader(declaration.value(), input.valueScope(), this).all();
         slots.put(declaration.baseName(), new Slot(index, fields));
         String id = declaration.baseName();
-        boolean isInteger = declaration.type().equals("Integer");
         steps.add(frame -> {
           if (frame.values[index] == null) {
             if (value == null) {
               throw new NotCompiledException("no value of " + id);
             }
             frame.values[index] = copied(value.eval(frame));
-          }
-          if (isInteger && frame.values[index] instanceof Double number
-              && number != Math.rint(number)) {
-            throw new NotCompiledException("not an integer");
           }
           return End.NORMAL;
         });
@@ -602,7 +743,7 @@ final class NumericProcedure {
 
     /** The value before the first statement: nothing, or a record of zeros. */
     private Node openValue(Declaration declaration, Fields fields, ModelicaParser.Names scope) {
-      if (fields == null) {
+      if (fields == null || fields == COMPLEX) {
         return frame -> null;
       }
       Source record = loader.source(declaration.type(), scope);
@@ -612,6 +753,7 @@ final class NumericProcedure {
         Fields own = fields(part, element.scope(), 1);
         Node single = part.value() != null
             ? new Reader(part.value(), element.valueScope(), this).all()
+            : own == COMPLEX ? frame -> Complex.ZERO //
             : own != null ? openValue(part, own, element.scope())
                 : part.type().equals("Boolean") ? frame -> Boolean.FALSE
                     : part.type().equals("String") ? frame -> "" : frame -> 0.0;
@@ -749,7 +891,8 @@ final class NumericProcedure {
           boolean isError = statement.value().startsWith(Procedure.ERROR);
           yield frame -> {
             if (isError) {
-              throw new NotCompiledException("an error message");
+              throw FlatModel.unsupported("a function can't be used: it ends with an error: "
+                  + statement.value().substring(Procedure.ERROR.length()));
             }
             return End.NORMAL;
           };
@@ -928,6 +1071,9 @@ final class NumericProcedure {
     if (SystemModel.isVariableType(variable.type())) {
       return null;
     }
+    if (loader.isComplexNumber(variable.type(), scope)) {
+      return COMPLEX;
+    }
     Source record = level > 10 ? null : loader.source(variable.type(), scope);
     if (record == null) {
       throw new NotCompiledException("not a type of a variable: " + variable.type());
@@ -963,6 +1109,10 @@ final class NumericProcedure {
   private static Object part(Object value, Selector[] selectors, int level, Frame frame) {
     if (level == selectors.length) {
       return value;
+    }
+    if (value instanceof Complex number) {
+      return selectors[level].index(frame, 2).equals(0) ? number.getReal()
+          : number.getImaginary();
     }
     Object[] elements = (Object[]) value;
     Object index = selectors[level].index(frame, elements.length);
@@ -1179,7 +1329,10 @@ final class NumericProcedure {
       Node node = term();
       if (isNegative) {
         Node positive = node;
-        node = frame -> map(positive.eval(frame), x -> -x);
+        node = frame -> {
+          Object value = positive.eval(frame);
+          return value instanceof Complex number ? number.negate() : map(value, x -> -x);
+        };
       }
       while (true) {
         boolean isExpanded = peek().startsWith(".");
@@ -1191,13 +1344,14 @@ final class NumericProcedure {
         Node first = node;
         Node second = term();
         if (isDifference) {
-          node = frame -> map(first.eval(frame), second.eval(frame), isExpanded, (x, y) -> x - y);
+          node = frame -> map(first.eval(frame), second.eval(frame), isExpanded, (x, y) -> x - y,
+              Complex::subtract);
         } else {
           node = frame -> {
             Object a = first.eval(frame);
             Object b = second.eval(frame);
             return a instanceof String text && b instanceof String other ? text + other
-                : map(a, b, isExpanded, Double::sum);
+                : map(a, b, isExpanded, Double::sum, Complex::add);
           };
         }
       }
@@ -1212,11 +1366,13 @@ final class NumericProcedure {
           node = frame -> times(first.eval(frame), second.eval(frame));
         } else if (accept(".*")) {
           Node second = factor();
-          node = frame -> map(first.eval(frame), second.eval(frame), true, (x, y) -> x * y);
+          node = frame -> map(first.eval(frame), second.eval(frame), true, (x, y) -> x * y,
+              Complex::multiply);
         } else if (peek().equals("/") || peek().equals("./")) {
           position++;
           Node second = factor();
-          node = frame -> map(first.eval(frame), second.eval(frame), true, (x, y) -> x / y);
+          node = frame -> map(first.eval(frame), second.eval(frame), true, (x, y) -> x / y,
+              Complex::divide);
         } else {
           return node;
         }
@@ -1236,7 +1392,7 @@ final class NumericProcedure {
         if (!isExpanded && a instanceof Object[]) {
           throw new NotCompiledException("the power of a matrix");
         }
-        return map(a, b, true, NumericProcedure::power);
+        return map(a, b, true, NumericProcedure::power, NumericProcedure::power);
       };
     }
 
@@ -1279,6 +1435,11 @@ final class NumericProcedure {
       if (accept("function")) {
         String name = path();
         return functionValue(name, true);
+      }
+      if (c == '.' && isName(tokens.get(position + 1))) {
+        // the name is looked up from the outermost level
+        position++;
+        return name();
       }
       if (isName(token)) {
         return name();
@@ -1538,13 +1699,51 @@ final class NumericProcedure {
         int arguments = position;
         Node node = simpleName.indexOf('.') < 0 ? predefined(simpleName) : null;
         if (node != null) {
-          return node;
+          return isForComplexNumbers(name) ? realOrComplex(node, name, arguments) : node;
         }
         position = arguments;
       }
       position = start;
       Call call = userCall(path());
       return frame -> call.results(frame)[0];
+    }
+
+    /** Whether a package declares a function with a predefined name for complex numbers. */
+    private boolean isForComplexNumbers(String name) {
+      if (function(name) == null && !SPECIAL.contains(name)) {
+        return false;
+      }
+      Source source = loader.source(name, scope);
+      return source != null && source.elements().stream()
+          .anyMatch(element -> element.declaration().prefix().equals("input")
+              && loader.isComplexNumber(element.declaration().type(), element.scope()));
+    }
+
+    /**
+     * The call of a predefined function, or for complex numbers the one of the function with the
+     * same name.
+     *
+     * @param start the position of the arguments
+     */
+    private Node realOrComplex(Node predefined, String name, int start) {
+      int end = position;
+      List<Node> arguments = new ArrayList<>();
+      Call call;
+      try {
+        position = start + 1;
+        do {
+          arguments.add(expression());
+        } while (accept(","));
+        position = start;
+        call = userCall(name);
+      } catch (NotCompiledException onlyPredefined) {
+        return predefined;
+      } finally {
+        position = end;
+      }
+      return frame -> arguments.stream().anyMatch(argument -> hasComplex(argument.eval(frame)))
+          ? call.results(frame)[0]
+          : predefined.eval(frame);
     }
 
     private Call userCall(String name) {
@@ -1581,6 +1780,15 @@ final class NumericProcedure {
           named.forEach((id, node) -> all[value.function().input(id)] = node.eval(frame));
           return value.function().call(all);
         };
+      }
+      if (loader.isComplexNumber(name, scope)) {
+        Node re = !arguments.isEmpty() ? arguments.get(0) : named.get("re");
+        Node im = arguments.size() > 1 ? arguments.get(1) : named.get("im");
+        if (re == null || arguments.size() > 2) {
+          throw new NotCompiledException("the parts of a complex number");
+        }
+        return frame -> new Object[] {new Complex(number(re.eval(frame)),
+            im == null ? 0.0 : number(im.eval(frame)))};
       }
       Source source = loader.source(name, scope);
       if (source == null) {
@@ -1728,6 +1936,19 @@ final class NumericProcedure {
 
   private static double power(double x, double y) {
     return y == 2.0 ? x * x : y == 1.0 ? x : y == 0.5 ? Math.sqrt(x) : Math.pow(x, y);
+  }
+
+  /** The power of a complex number, where a small integer means a product. */
+  private static Complex power(Complex x, Complex y) {
+    double n = y.getReal();
+    if (y.getImaginary() != 0.0 || n != Math.rint(n) || Math.abs(n) > 4.0) {
+      return x.pow(y);
+    }
+    Complex result = Complex.ONE;
+    for (int i = 0; i < Math.abs(n); i++) {
+      result = result.multiply(x);
+    }
+    return n < 0.0 ? result.reciprocal() : result;
   }
 
   private static DoubleUnaryOperator function(String name) {

@@ -263,20 +263,22 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
                 && region.accepts(at[0], at[1], at[2], tValue, angle, radiusOf(curve, axis));
           }
         }, t[0], tStep, theta[0], thetaStep);
+    final Plot3DTools.CutCells cutCells;
     if (shaded) {
       MeshPatches patches = MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
           new double[] {t[0], theta[0]}, new double[] {tStep, thetaStep},
           p -> distanceFromAxis(p, axis), options, engine);
-      Plot3DTools.addSurface(builder, grid, false, wrapTheta, colors, true, S.None, null, unmasked,
-          insideGrid, edge, patches);
+      cutCells = Plot3DTools.addSurface(builder, grid, false, wrapTheta, colors, true, S.None, null,
+          unmasked, insideGrid, edge, patches);
       patches.draw(options[Plot3DTools.X_MESH_STYLE]);
     } else {
-      Plot3DTools.addSurface(builder, grid, false, wrapTheta, colors, true,
+      cutCells = Plot3DTools.addSurface(builder, grid, false, wrapTheta, colors, true,
           options[Plot3DTools.X_MESH], options[Plot3DTools.X_MESH_STYLE], unmasked, insideGrid,
           edge);
     }
     // the rim of the surface, and the rim of every hole a RegionFunction cut in it
-    return Plot3DTools.withBoundary(builder, grid, options[Plot3DTools.X_BOUNDARY_STYLE], false);
+    return Plot3DTools.withBoundary(builder, grid, options[Plot3DTools.X_BOUNDARY_STYLE], false,
+        cutCells);
   }
 
   /** {@code true} if the axis of revolution is the z axis. */

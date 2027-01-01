@@ -18,6 +18,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.DoublePredicate;
+import java.util.function.DoubleUnaryOperator;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -27,10 +30,12 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
+import org.matheclipse.core.eval.util.MachineFunction;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.visit.VisitorReplaceAll;
@@ -137,6 +142,10 @@ final class FlatModel {
     boolean isFlow = false;
     /** Whether the value belongs to what flows out of the component through its connector. */
     boolean isStream = false;
+    /** Whether the limits of a flow variable say that nothing flows out of its component. */
+    BooleanSupplier isOnlyIn = () -> false;
+    /** Whether they say that nothing flows into it. */
+    BooleanSupplier isOnlyOut = () -> false;
     /** Whether the variable has its initial value at any time. */
     boolean isHeld = false;
     /** Whether the variable isn't one of the source code. */
@@ -935,6 +944,12 @@ final class FlatModel {
         IExpr start = layer.modifiers.remove(id + ".start");
         IExpr fixed = layer.modifiers.remove(id + ".fixed");
         IExpr select = layer.modifiers.get(id + ".stateSelect");
+        IExpr min = layer.modifiers.get(id + ".min");
+        IExpr max = layer.modifiers.get(id + ".max");
+        if (variable.isFlow()) {
+          // the equations of all components use them
+          postpone(connecting, () -> directions(variable, layer.scope, min, max));
+        }
         starts.add(() -> {
           start(variable, layer.scope, unwrapped(start), unwrapped(fixed));
           stateSelect(variable, layer.scope, select);
@@ -2107,6 +2122,58 @@ final class FlatModel {
       }
     }
     return arrays.get(array);
+  }
+
+  /** Read the limits of a flow variable or of the elements of an array of them. */
+  private void directions(Declaration variable, Scope scope, IExpr min, IExpr max) {
+    BooleanSupplier isOnlyIn = limit(variable, scope, "min", min, x -> x >= 0.0);
+    BooleanSupplier isOnlyOut = limit(variable, scope, "max", max, x -> x <= 0.0);
+    elements(scope.prefix + variable.baseName()).forEach(element -> {
+      element.isOnlyIn = isOnlyIn;
+      element.isOnlyOut = isOnlyOut;
+    });
+  }
+
+  /**
+   * Whether the number of an attribute is known and fulfills a condition. The attribute is read when
+   * the answer is used for the first time.
+   */
+  private BooleanSupplier limit(Declaration variable, Scope scope, String attribute, IExpr given,
+      DoublePredicate condition) {
+    String text = variable.modifiers().get(attribute);
+    if (given == null && text == null) {
+      return () -> false;
+    }
+    Boolean[] known = new Boolean[1];
+    return () -> {
+      if (known[0] == null) {
+        known[0] = holds(() -> given == null ? expression(text, scope) : unwrapped(given),
+            condition);
+      }
+      return known[0];
+    };
+  }
+
+  /**
+   * Whether an expression, which is only a hint, has a number which fulfills a condition. Only then
+   * the equations depend on the parameters in it.
+   */
+  private boolean holds(Supplier<IExpr> hint, DoublePredicate condition) {
+    List<Parameter> open =
+        parameters.values().stream().filter(parameter -> parameter.known == null).toList();
+    boolean isUsed = false;
+    try {
+      IExpr expr = hint.get();
+      isUsed = !isVaried(expr, new HashSet<>())
+          && condition.test(engine.evalN(knownValue(expr)).evalfNaN());
+    } catch (ArgumentTypeException unknown) {
+      // the flow may have both directions
+    } finally {
+      if (!isUsed) {
+        open.forEach(parameter -> parameter.known = null);
+      }
+    }
+    return isUsed;
   }
 
   /** Read how much a variable or the elements of an array should be states. */
@@ -3395,12 +3462,16 @@ final class FlatModel {
     String end = stream.substring(SystemModel.enclosing(own).length());
     List<IExpr> values = new ArrayList<>();
     List<IExpr> weights = new ArrayList<>();
-    for (String other : flowSets.getOrDefault(lastFlow(flow), List.of())) {
-      if (other.equals(flow)) {
-        continue;
-      }
+    List<String> others = flowSets.getOrDefault(lastFlow(flow), List.of()).stream()
+        .filter(other -> !other.equals(flow)).toList();
+    for (String other : others) {
       boolean isOtherInside = other.endsWith(INSIDE);
       String variable = isOtherInside ? other.substring(0, other.length() - 1) : other;
+      if (others.size() > 1 && (isOtherInside ? variables.get(variable).isOnlyOut
+          : variables.get(variable).isOnlyIn).getAsBoolean()) {
+        // nothing comes from there, such as from a sensor of the pressure
+        continue;
+      }
       String otherStream = SystemModel.enclosing(variable) + end;
       IExpr value = valueOf(variables.get(variable));
       values.add(isOtherInside ? mixed(otherStream, false)
@@ -3408,7 +3479,7 @@ final class FlatModel {
       weights.add(F.Max(isOtherInside ? value : F.Negate(value), F.num(SMALLEST_FLOW)));
     }
     if (values.isEmpty()) {
-      return valueOf(variables.get(stream));
+      return isInside && !others.isEmpty() ? F.C0 : valueOf(variables.get(stream));
     }
     if (values.stream().distinct().count() == 1) {
       return values.get(0);
@@ -4218,11 +4289,80 @@ final class FlatModel {
     return nestedCall(type, List.of(), all);
   }
 
+  /** The results of a call with some variables. */
+  private record KnownCall(List<IExpr> variables, List<IExpr> results) {
+  }
+
+  /** The calls of functions by their arguments with a placeholder for each variable. */
+  private final Map<List<Object>, KnownCall> knownCalls = new HashMap<>();
+
+  /** The place of a variable in {@link #knownCalls}, with its number and its type. */
+  private static final ISymbol PLACE = F.Dummy("place");
+
+  /**
+   * Call a function. The segments of a pipe call the same functions with other variables, which only
+   * have to be exchanged in the results.
+   */
   private List<IExpr> symbolicOrNumericCall(Type type, List<IExpr> arguments,
       Map<String, IExpr> named) {
     if (Stream.concat(arguments.stream(), named.values().stream()).allMatch(FlatModel::areNumbers)) {
-      return call(type, arguments, named);
+      List<IExpr> values = translatedCall(type, arguments, named);
+      return values == null ? call(type, arguments, named) : values;
     }
+    Map<IExpr, IExpr> places = new LinkedHashMap<>();
+    UnaryOperator<IExpr> withPlaces = expr -> replace(expr, x -> {
+      Variable variable = variableOf(x);
+      return variable == null ? F.NIL
+          : places.computeIfAbsent(x,
+              y -> F.binaryAST2(PLACE, F.ZZ(places.size()), F.stringx(variable.type)));
+    });
+    List<Object> key = new ArrayList<>(type.key());
+    arguments.forEach(value -> key.add(withPlaces.apply(value)));
+    named.forEach((id, value) -> key.addAll(List.of(id, withPlaces.apply(value))));
+    List<IExpr> variables = List.copyOf(places.keySet());
+    KnownCall known = knownCalls.get(key);
+    if (known == null) {
+      List<IExpr> results = newCall(type, arguments, named);
+      if (results != null) {
+        knownCalls.put(key, new KnownCall(variables, List.copyOf(results)));
+      }
+      return results;
+    }
+    if (known.variables.equals(variables)) {
+      return known.results;
+    }
+    Map<IExpr, IExpr> others = new HashMap<>();
+    for (int i = 0; i < variables.size(); i++) {
+      others.put(known.variables.get(i), variables.get(i));
+    }
+    return known.results.stream().map(result -> ModelicaArrays.map(
+        replace(result, x -> others.getOrDefault(x, F.NIL)),
+        x -> ModelicaComplex.mapParts(x, engine::evaluate))).toList();
+  }
+
+  /** The functions which can't be translated. */
+  private final Set<List<Object>> untranslated = new HashSet<>();
+
+  /**
+   * The results of a function for numbers, <code>null</code> if they have to be calculated in the
+   * other way, which also gives the messages.
+   */
+  private List<IExpr> translatedCall(Type type, List<IExpr> arguments, Map<String, IExpr> named) {
+    if (!type.model().isFunction() || untranslated.contains(type.key())) {
+      return null;
+    }
+    try {
+      List<IExpr> values = numericProcedure.translated(source(type)).call(arguments, named);
+      return values != null && values.stream().allMatch(FlatModel::areNumbers) ? values : null;
+    } catch (NumericProcedure.NotCompiledException other) {
+      untranslated.add(type.key());
+      return null;
+    } catch (NumericProcedure.NoValueException | ArgumentTypeException message) {
+      return null;
+    }
+  }
+
+  private List<IExpr> newCall(Type type, List<IExpr> arguments, Map<String, IExpr> named) {
     List<Object> form = new ArrayList<>(type.key());
     arguments.forEach(value -> form.add(formOf(value)));
     named.forEach((id, value) -> form.addAll(List.of(id, formOf(value))));
@@ -4325,7 +4465,7 @@ final class FlatModel {
 
   /** The value of a parameter, or {@link F#NIL} if it isn't known before the simulation. */
   @AllowNIL
-  private IExpr exampleValue(Parameter parameter) {
+  IExpr exampleValue(Parameter parameter) {
     IExpr known = parameter.known;
     try {
       return knownValue(parameter);
@@ -4438,7 +4578,8 @@ final class FlatModel {
    * The slope of a numeric function. The first argument is the position of the number which changes
    * among all numbers in the other arguments, which are the ones of the function.
    */
-  private static final class SlopeFunction extends AbstractCoreFunctionEvaluator {
+  private static final class SlopeFunction extends AbstractCoreFunctionEvaluator
+      implements MachineFunction {
     /** The cube root of the smallest difference to one gives the best step of a central difference. */
     private static final double STEP = Math.cbrt(Math.ulp(1.0));
 
@@ -4459,18 +4600,60 @@ final class FlatModel {
         }
         numbers.append(value);
       }
-      double[] x = new double[1];
-      changed(numbers, position, 0.0, x);
-      double size = Math.abs(x[0]);
+      double[] number = new double[1];
+      changed(numbers, position, x -> {
+        number[0] = x.evalf();
+        return x;
+      });
+      double slope = slope(number[0], x -> value(numbers, position, x, evalEngine));
+      return Double.isFinite(slope) ? F.num(slope) : F.NIL;
+    }
+
+    /** The first argument is the number which changes, the other ones are for the function. */
+    @Override
+    public double machineValue(double[] arguments) {
+      return Double.NaN;
+    }
+
+    @Override
+    public Call machineCall(IAST ast) {
+      if (!(function instanceof IBuiltInSymbol symbol
+          && symbol.getEvaluator() instanceof NumericFunction numeric)) {
+        return null;
+      }
+      ISymbol place = F.Dummy("x");
+      IExpr[] number = new IExpr[1];
+      Call call = numeric.machineCall((IAST) changed(ast.rest().setAtCopy(0, function),
+          ast.arg1().toIntDefault(), x -> {
+            number[0] = x;
+            return place;
+          }));
+      int index = call == null ? -1 : call.numbers().indexOf(place);
+      if (index < 0) {
+        return null;
+      }
+      List<IExpr> numbers = new ArrayList<>(call.numbers());
+      numbers.set(index, number[0]);
+      return new Call(numbers, values -> {
+        double[] changed = values.clone();
+        return slope(values[index], x -> {
+          changed[index] = x;
+          return call.function().machineValue(changed);
+        });
+      });
+    }
+
+    /** The slope of a function which returns <code>NaN</code> where it has no value. */
+    private static double slope(double x, DoubleUnaryOperator f) {
+      double size = Math.abs(x);
       double step = size == 0.0 ? STEP : STEP * size;
-      Difference difference = difference(numbers, position, step, evalEngine);
+      Difference difference = difference(f, x, step);
       while (step < STEP && difference.isRounded()) {
         // the number is so small that the function can't show such a small change
         step = Math.min(STEP, step * (difference.change() == 0.0 ? 100.0 : 10.0));
-        difference = difference(numbers, position, step, evalEngine);
+        difference = difference(f, x, step);
       }
-      double slope = difference.change() / difference.width();
-      return Double.isFinite(slope) ? F.num(slope) : F.NIL;
+      return difference.change() / difference.width();
     }
 
     /**
@@ -4486,50 +4669,42 @@ final class FlatModel {
       }
     }
 
-    private static Difference difference(IAST call, int position, double step,
-        EvalEngine engine) {
-      double[] x = new double[1];
-      double above = value(call, position, step, x, engine);
-      double upper = x[0];
-      double below = value(call, position, -step, x, engine);
-      double lower = x[0];
+    private static Difference difference(DoubleUnaryOperator f, double x, double step) {
+      double upper = x + step;
+      double above = f.applyAsDouble(upper);
+      double lower = x - step;
+      double below = f.applyAsDouble(lower);
       if (Double.isNaN(above) || Double.isNaN(below)) {
         // the function ends at this point
-        double middle = value(call, position, 0.0, x, engine);
+        double middle = f.applyAsDouble(x);
         if (Double.isNaN(above)) {
           above = middle;
-          upper = x[0];
+          upper = x;
         } else {
           below = middle;
-          lower = x[0];
+          lower = x;
         }
       }
       return new Difference(above - below, upper - lower,
           Math.max(Math.abs(above), Math.abs(below)));
     }
 
-    /** The value after a step, <code>NaN</code> if there is none; <code>x</code> gets the number. */
-    private static double value(IAST call, int position, double step, double[] x,
-        EvalEngine engine) {
+    /** The value for another number, <code>NaN</code> if there is none. */
+    private static double value(IAST call, int position, double x, EvalEngine engine) {
       try {
-        IExpr value = engine.evaluate(changed(call, position, step, x));
+        IExpr value = engine.evaluate(changed(call, position, number -> F.num(x)));
         return value.isReal() ? value.evalf() : Double.NaN;
       } catch (ArgumentTypeException outside) {
         return Double.NaN;
       }
     }
 
-    private static IExpr changed(IAST call, int position, double step, double[] x) {
+    /** Change the number at a position. */
+    private static IExpr changed(IAST call, int position, UnaryOperator<IExpr> f) {
       int[] index = {position};
       IASTAppendable result = F.ast(call.head(), call.size());
       for (IExpr argument : call) {
-        result.append(mapNumbers(argument, number -> {
-          if (index[0]-- != 0) {
-            return number;
-          }
-          x[0] = number.evalf() + step;
-          return F.num(x[0]);
-        }));
+        result.append(mapNumbers(argument, x -> index[0]-- == 0 ? f.apply(x) : x));
       }
       return result;
     }
@@ -4546,6 +4721,12 @@ final class FlatModel {
           return type == null || !type.model().isFunction() && !isRecord(type.model())
               || isComplex(type.model()) || ExternalFunctions.isExternal(type.model().name()) ? null
                   : FlatModel.this.source(type);
+        }
+
+        @Override
+        public boolean isComplexNumber(String name, ModelicaParser.Names scope) {
+          SystemModel type = registry.find(name, ((ModelNames) scope).model);
+          return type != null && isComplex(type);
         }
 
         @Override
@@ -4579,7 +4760,8 @@ final class FlatModel {
    * The numbers in the outputs of a function of the model, which are computed for numbers. The first
    * argument is the position of the number.
    */
-  private final class NumericFunction extends AbstractCoreFunctionEvaluator {
+  private final class NumericFunction extends AbstractCoreFunctionEvaluator
+      implements MachineFunction {
     private final Type type;
     /** The number of the arguments without a name. */
     private final int count;
@@ -4639,18 +4821,110 @@ final class FlatModel {
       return value.isIndeterminate() ? F.NIL : value;
     }
 
+    /** The arguments of a call with some of its numbers left open. */
+    private record Form(NumericProcedure.NumberFunction function, List<IExpr> numbers) {
+    }
+
+    /** The forms of the calls in the equations; equal ones share their last values. */
+    private final Map<IAST, Form> forms = new ConcurrentHashMap<>();
+
+    /** The numbers for one of the forms. */
+    private record Point(NumericProcedure.NumberFunction function, double[] numbers) {
+      @Override
+      public boolean equals(Object other) {
+        return other instanceof Point point && function == point.function
+            && Arrays.equals(numbers, point.numbers);
+      }
+
+      @Override
+      public int hashCode() {
+        return Arrays.hashCode(numbers);
+      }
+    }
+
+    private static final int MAX_POINTS = 64;
+
+    /** The numbers in the outputs at the last points. */
+    private final Map<Point, double[]> points = new LinkedHashMap<>(MAX_POINTS, 0.75f, true) {
+      private static final long serialVersionUID = 1L;
+
+      @Override
+      protected boolean removeEldestEntry(Map.Entry<Point, double[]> eldest) {
+        return size() > MAX_POINTS;
+      }
+    };
+
+    @Override
+    public double machineValue(double[] arguments) {
+      return Double.NaN;
+    }
+
+    @Override
+    public Call machineCall(IAST ast) {
+      int element = ast.arg1().toIntDefault();
+      if (element < 0) {
+        return null;
+      }
+      Form form = forms.computeIfAbsent(ast.rest(), this::form);
+      return form.function == null ? null
+          : new Call(form.numbers, x -> number(form.function, x, element));
+    }
+
+    /** @param arguments the arguments of the function with any head */
+    private Form form(IAST arguments) {
+      List<IExpr> numbers = new ArrayList<>();
+      List<IExpr> all = arguments.stream().toList();
+      Map<String, IExpr> named = new HashMap<>();
+      for (int i = 0; i < names.size(); i++) {
+        named.put(names.get(i), all.get(count + i));
+      }
+      return new Form(translated().ofNumbers(all.subList(0, count), named, numbers), numbers);
+    }
+
+    private double number(NumericProcedure.NumberFunction function, double[] numbers,
+        int element) {
+      Point point = new Point(function, numbers);
+      synchronized (points) {
+        double[] known = points.get(point);
+        if (known != null) {
+          return element < known.length ? known[element] : Double.NaN;
+        }
+      }
+      if (failures.get() > MAX_FAILURES) {
+        return Double.NaN;
+      }
+      double[] values;
+      try {
+        values = function.values(numbers);
+      } catch (NumericProcedure.NotCompiledException other) {
+        failures.incrementAndGet();
+        return Double.NaN;
+      } catch (NumericProcedure.NoValueException | ArgumentTypeException outside) {
+        // the evaluation of the call gives the message
+        return Double.NaN;
+      }
+      synchronized (points) {
+        points.put(point, values);
+      }
+      return element < values.length ? values[element] : Double.NaN;
+    }
+
+    private NumericProcedure.Translated translated() {
+      NumericProcedure.Translated procedure = translated.get();
+      if (procedure == null) {
+        procedure = numericProcedure.translated(source(type));
+        translated.set(procedure);
+      }
+      return procedure;
+    }
+
     /** The values of the function, <code>null</code> if it can't be translated. */
     private List<IExpr> numericValues(List<IExpr> arguments, Map<String, IExpr> named) {
       if (failures.get() > MAX_FAILURES) {
         return null;
       }
       try {
-        NumericProcedure.Translated procedure = translated.get();
-        if (procedure == null) {
-          procedure = numericProcedure.translated(source(type));
-          translated.set(procedure);
-        }
-        return procedure.call(arguments, named);
+        return translated().call(arguments, named);
       } catch (NumericProcedure.NotCompiledException other) {
         failures.incrementAndGet();
         return null;

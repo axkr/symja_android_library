@@ -777,7 +777,8 @@ public class ContourPlot extends ListPlot {
       }
     }
 
-    appendBoundary(primitives, defined, xRange[0], yRange[0], stepX, stepY, boundaryStyle);
+    appendBoundary(primitives, defined, cellClip, xRange[0], yRange[0], stepX, stepY,
+        boundaryStyle);
   }
 
   /**
@@ -888,20 +889,29 @@ public class ContourPlot extends ListPlot {
     }
   }
 
+  /** Whether {@code BoundaryStyle} asks for an outline; {@code Automatic} does not. */
+  static boolean drawsBoundary(IExpr boundaryStyle) {
+    return boundaryStyle != null && boundaryStyle.isPresent() && !boundaryStyle.isAutomatic()
+        && !boundaryStyle.isNone();
+  }
+
   /**
    * Draws the outline of what was plotted, when {@code BoundaryStyle} asks for one.
    *
    * <p>
    * That is the rim of the sampled rectangle, and the rim of every hole in it - so it is also the
-   * edge a {@code RegionFunction} cuts, without the option having to know a region was given.
+   * edge a {@code RegionFunction} cuts.
+   *
+   * @param cellClip the line the region edge follows through each cell, see {@link #regionClips};
+   *        {@code null} when there is no region
    */
-  static void appendBoundary(IASTAppendable primitives, boolean[][] defined, double x0, double y0,
-      double stepX, double stepY, IExpr boundaryStyle) {
-    if (boundaryStyle == null || !boundaryStyle.isPresent() || boundaryStyle.isAutomatic()
-        || boundaryStyle.isNone()) {
+  static void appendBoundary(IASTAppendable primitives, boolean[][] defined,
+      double[][][][] cellClip, double x0, double y0, double stepX, double stepY,
+      IExpr boundaryStyle) {
+    if (!drawsBoundary(boundaryStyle)) {
       return;
     }
-    IAST boundary = GraphicsOptions.gridBoundary(defined, x0, y0, stepX, stepY);
+    IAST boundary = GraphicsOptions.gridBoundary(defined, cellClip, x0, y0, stepX, stepY);
     if (boundary.argSize() == 0) {
       return;
     }

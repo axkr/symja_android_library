@@ -45,4 +45,41 @@ public class SystemModelStreamTest extends ModelicaTestCase {
         + "model M C a, b; equation connect(a, b); a.p = 1; a.h = 1; b.h = 2; end M; end NoFlow;");
     checkError("flow", "NoFlow.M");
   }
+
+  /** Nothing comes from a connector whose flow is never negative, such as the one of a sensor. */
+  @Test
+  public void testFlowOnlyInto() {
+    load("package Sensed " + LIBRARY
+        + "model Sensor Port port(m(min = 0)); equation port.m = 0; port.h = 99; end Sensor; "
+        + "model Tee parameter Real m = 0; Pump a(m = m, h = 10), b(m = m, h = 20); "
+        + "Reservoir c(p = 2, h = 0); Sensor s; Real i = inStream(c.port.h), "
+        + "j = inStream(s.port.h), k = inStream(a.port.h); equation connect(a.port, b.port); "
+        + "connect(b.port, c.port); connect(c.port, s.port); end Tee; "
+        + "model Pair Reservoir c(p = 2, h = 5); Sensor s; Real i = inStream(c.port.h), "
+        + "j = inStream(s.port.h); equation connect(c.port, s.port); end Pair; end Sensed;");
+    // without a flow the values are the mean ones
+    checkValues("Sensed.Tee", "i,j,k", "1", "15, 10, 10");
+    checkValues("Sensed.Pair", "i,j", "1", "99, 5");
+  }
+
+  /** The limit of a flow is only a hint, on whose parameters the equations don't depend. */
+  @Test
+  public void testParameterInLimit() {
+    load("package Limited " + LIBRARY
+        + "connector Pin Real v; flow Real i; end Pin; "
+        + "model Load parameter Real k = 2; Pin p(i(min = -k, max = k)); "
+        + "equation p.v = k*p.i; end Load; "
+        + "model Cap Pin p; Real v(start = 1, fixed = true); equation p.v = v; der(v) = p.i; "
+        + "end Cap; model Net parameter Real k = 2; Load a(k = k); Cap c; "
+        + "equation connect(a.p, c.p); end Net; "
+        + "model Drain parameter Real least = 0; Port port(m(min = least)); "
+        + "equation port.m = -1; port.h = 99; end Drain; "
+        + "model Tee parameter Real k = 0; Pump a(m = 1, h = 10); Drain d(least = k); "
+        + "Reservoir c(p = 2, h = 0); Real i = inStream(c.port.h); equation "
+        + "connect(a.port, c.port); connect(c.port, d.port); end Tee; end Limited;");
+    checkParametric("Limited.Net", "c.v", "3", "1", "Exp(-1/3)");
+    checkParametric("Limited.Net", "c.v", "2", "1", "Exp(-1/2)");
+    // both flows count for a limit which may change
+    checkParametric("Limited.Tee", "i", "-5", "1", "109/2");
+  }
 }

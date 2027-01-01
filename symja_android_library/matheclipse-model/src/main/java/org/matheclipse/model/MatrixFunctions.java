@@ -96,9 +96,9 @@ final class MatrixFunctions {
   }
 
   private static IExpr inverse(IAST a, String name, EvalEngine engine) {
-    IExpr inverse = engine.evaluateNIL(F.unaryAST1(S.Inverse, a));
+    IExpr inverse = engine.evalQuietNIL(F.unaryAST1(S.Inverse, a));
     if (!inverse.isList()) {
-      throw FlatModel.unsupported("the matrix of " + name + " has no inverse");
+      throw FlatModel.unsupported("the matrix of " + name + " is singular");
     }
     return inverse;
   }

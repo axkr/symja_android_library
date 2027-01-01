@@ -222,20 +222,22 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
             return region.accepts(point[0], point[1], point[2], t, p, value);
           }
         }, theta[0], thetaStep, phi[0], phiStep);
+    final Plot3DTools.CutCells cutCells;
     if (shaded) {
       MeshPatches patches = MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
           new double[] {theta[0], phi[0]}, new double[] {thetaStep, phiStep},
           p -> Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]), options, engine);
-      Plot3DTools.addSurface(builder, grid, false, wrapPhi, colors, true, S.None, null, unmasked,
-          insideGrid, edge, patches);
+      cutCells = Plot3DTools.addSurface(builder, grid, false, wrapPhi, colors, true, S.None, null,
+          unmasked, insideGrid, edge, patches);
       patches.draw(options[Plot3DTools.X_MESH_STYLE]);
     } else {
-      Plot3DTools.addSurface(builder, grid, false, wrapPhi, colors, true,
+      cutCells = Plot3DTools.addSurface(builder, grid, false, wrapPhi, colors, true,
           options[Plot3DTools.X_MESH], options[Plot3DTools.X_MESH_STYLE], unmasked, insideGrid,
           edge);
     }
     // the rim of the surface, and the rim of every hole a RegionFunction cut in it
-    return Plot3DTools.withBoundary(builder, grid, options[Plot3DTools.X_BOUNDARY_STYLE], false);
+    return Plot3DTools.withBoundary(builder, grid, options[Plot3DTools.X_BOUNDARY_STYLE], false,
+        cutCells);
   }
 
   /** The radius in one direction, or {@code NaN} where the function has no value there. */

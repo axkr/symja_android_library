@@ -17,6 +17,8 @@ import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.function.UnaryOperator;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -80,6 +82,8 @@ final class ImplicitSystem {
   private final Map<IExpr, Integer> slots = new LinkedHashMap<>();
   /** The steps to the other values, each one after the ones it needs. */
   private final List<Step> steps = new ArrayList<>();
+  /** The positions of the values which each step gives. */
+  private final List<int[]> targets = new ArrayList<>();
   /** The number of the step to each value, by the position of the value. */
   private final Map<Integer, Integer> stepOf = new HashMap<>();
   /** The numbers near which the values are searched, by their positions. */
@@ -285,10 +289,20 @@ final class ImplicitSystem {
         x -> x.isAST(head) ? other.apply(x.first().toIntDefault()) : F.NIL);
   }
 
-  /** Search the values from now on near other numbers. */
-  void setStart(int slot, double value) {
-    start[slot] = value;
+  /** Search the values from now on near other numbers, and not near the ones at the last points. */
+  void setStarts(Map<Integer, Double> values) {
+    values.forEach((slot, value) -> start[slot] = value);
+    lastPoints.set(List.of());
   }
+
+  /** Whether the equations had a solution at the last point, as far as it was needed. */
+  boolean isSolved() {
+    List<Known> points = lastPoints.get();
+    return points.isEmpty() || points.get(0).isSolved();
+  }
+
+  /** The values at the last points, with the latest ones first. */
+  private final AtomicReference<List<Known>> lastPoints = new AtomicReference<>(List.of());
 
   // ---------------------------------------------------------------------------- the structure
 
@@ -591,6 +605,7 @@ final class ImplicitSystem {
 
   private void addStep(Step step, int... targets) {
     Arrays.stream(targets).forEach(target -> stepOf.put(target, steps.size()));
+    this.targets.add(targets);
     steps.add(step);
   }
 
@@ -691,6 +706,8 @@ final class ImplicitSystem {
     if (!isFinished) {
       synchronized (path) {
         path.clear();
+        pathStep = 1;
+        pathCount = 0;
       }
     }
     this.isFinished = isFinished;
@@ -705,37 +722,67 @@ final class ImplicitSystem {
    */
   private final List<Known> path = new ArrayList<>();
 
+  /** Each point whose number is a multiple of this one is kept, so that the start isn't lost. */
+  private long pathStep = 1;
+  private long pathCount = 0;
+
   private void addToPath(Known known) {
     synchronized (path) {
+      if (pathCount++ % pathStep != 0) {
+        return;
+      }
       if (path.size() >= MAX_PATH) {
-        for (int i = path.size() - 1; i >= 0; i -= 2) {
+        // the ones with an odd multiple
+        for (int i = path.size() - 1; i > 0; i -= 2) {
           path.remove(i);
         }
+        pathStep *= 2;
       }
       path.add(known);
     }
   }
 
-  /** The values during the integration which are nearest in time, <code>null</code> without any. */
-  private Known nearest(double[] numbers) {
+  /** The number of the points nearest in time of which the most similar one is taken. */
+  private static final int NEAREST = 8;
+
+  /**
+   * The values during the integration near the time of some arguments which are most similar to
+   * them, preferably with the same held conditions, or <code>null</code> without any.
+   */
+  private Known onPath(double[] numbers) {
+    int given = 2 + states.size();
     synchronized (path) {
-      Known best = null;
-      double smallest = Double.POSITIVE_INFINITY;
-      boolean isSame = false;
-      int given = 2 + states.size();
-      for (Known known : path) {
-        double[] other = known.numbers;
-        double distance = Math.abs(other[1] - numbers[1]);
-        boolean isOne =
-            Arrays.equals(other, given, other.length, numbers, given, numbers.length);
-        if (isOne == isSame ? distance < smallest : isOne) {
-          best = known;
-          smallest = distance;
-          isSame = isOne;
+      List<Known> same = path.stream().filter(known -> Arrays.equals(known.numbers, given,
+          known.numbers.length, numbers, given, numbers.length)).toList();
+      return similar((same.isEmpty() ? path : same).stream()
+          .sorted(Comparator.comparingDouble(known -> Math.abs(known.numbers[1] - numbers[1])))
+          .limit(NEAREST).toList(), numbers);
+    }
+  }
+
+  /**
+   * The point with the most similar arguments, <code>null</code> without any. The latest one may be
+   * a step which was too large and led to another solution of the equations.
+   */
+  private static Known similar(List<Known> points, double[] numbers) {
+    Known best = null;
+    double smallest = Double.POSITIVE_INFINITY;
+    for (Known point : points) {
+      double[] other = point.numbers;
+      double distance = 0.0;
+      // the first number tells which value is asked for
+      for (int i = 1; i < numbers.length && distance < smallest; i++) {
+        if (other[i] != numbers[i]) {
+          distance +=
+              Math.abs(other[i] - numbers[i]) / (Math.abs(other[i]) + Math.abs(numbers[i]));
         }
       }
-      return best;
+      if (best == null || distance < smallest) {
+        best = point;
+        smallest = distance;
+      }
     }
+    return best;
   }
 
   /** The value where the equations have no solution, as in a step which is much too large. */
@@ -758,12 +805,26 @@ final class ImplicitSystem {
     }
   }
 
+  /** The number of the points for which the values were searched. */
+  private final AtomicLong numberOfPoints = new AtomicLong();
+
   /** An expression of the values. */
   private final class Value {
     private final IExpr expr;
     private final int[] positions;
     private final IExpr[] keys;
     private final MachineExpression machine;
+
+    /**
+     * How often in a row the evaluation gave no number of a useful size either, where the machine
+     * numbers give none. At another point it may give one again.
+     */
+    private final AtomicInteger confirmed = new AtomicInteger();
+    /** The number of the point to which the count belongs. */
+    private volatile long confirmedAt = 0;
+    private static final int MAX_CONFIRMED = 50;
+    /** Larger numbers only occur where the search went too far. */
+    private static final double USEFUL_SIZE = 1.0e100;
 
     Value(IExpr expr) {
       this.expr = expr;
@@ -793,13 +854,22 @@ final class ImplicitSystem {
         }
       }
       double value = machine == null ? Double.NaN : machine.value(values);
-      if (Double.isNaN(value)) {
+      if (Double.isNaN(value) && confirmedAt != numberOfPoints.get()) {
+        confirmedAt = numberOfPoints.get();
+        confirmed.set(0);
+      }
+      if (Double.isNaN(value) && (machine == null || confirmed.get() < MAX_CONFIRMED)) {
         Map<IExpr, IExpr> rules = new HashMap<>();
         for (int i = 0; i < values.length; i++) {
           rules.put(keys[i], F.num(values[i]));
         }
         // the search may try numbers where there is no value, as 1/0
         value = engine.evalQuiet(F.N(F.subst(expr, y -> rules.getOrDefault(y, F.NIL)))).evalfNaN();
+        if (Math.abs(value) < USEFUL_SIZE) {
+          confirmed.set(0);
+        } else {
+          confirmed.incrementAndGet();
+        }
       }
       return value;
     }
@@ -878,15 +948,22 @@ final class ImplicitSystem {
         differences(x, numbers);
         return true;
       }
-      for (int attempt = guess == null ? 1 : 0; attempt < (isLinear ? 2 : 4); attempt++) {
-        // the last values, the ones at the start, 0 and 1
+      for (int attempt = guess == null ? 1 : 0; attempt < (isLinear ? 2 : ATTEMPTS); attempt++) {
         for (int i = 0; i < numbers.length; i++) {
           double last = attempt == 0 ? guess[open[i]] : Double.NaN;
           numbers[i] = Math.abs(last) < NO_SOLUTION ? last
-              : attempt < 2 ? start[open[i]] : attempt == 2 ? 0.0 : 1.0;
+              : startOf(attempt, start[open[i]]);
         }
-        if (iterate(x, numbers) || attempt == 0 && !isLinear && follow(x, numbers, guess)) {
+        double[] first = numbers.clone();
+        if (iterate(x, numbers)) {
           return true;
+        }
+        if (attempt == 0 && !isLinear) {
+          // a flow may change its direction within a few parts of 10^7
+          System.arraycopy(first, 0, numbers, 0, first.length);
+          if (iterate(x, numbers, FINE) || follow(x, numbers, guess)) {
+            return true;
+          }
         }
       }
       if (numbers.length == 1 && !isLinear) {
@@ -906,6 +983,22 @@ final class ImplicitSystem {
       Arrays.fill(numbers, NO_SOLUTION);
       differences(x, numbers);
       return false;
+    }
+
+    private static final int ATTEMPTS = 6;
+
+    /**
+     * The value from which an attempt starts: the one at the start of the simulation, then the same
+     * with 1 and -1 for each 0, since the slope of a kinetic term is 0 without a flow, then 0 and 1.
+     */
+    private static double startOf(int attempt, double start) {
+      return switch (attempt) {
+        case 2 -> start == 0.0 ? 1.0 : start;
+        case 3 -> start == 0.0 ? -1.0 : start;
+        case 4 -> 0.0;
+        case 5 -> 1.0;
+        default -> start;
+      };
     }
 
     /** Follow the solution from the values at the last evaluation, in steps as small as needed. */
@@ -937,26 +1030,57 @@ final class ImplicitSystem {
       return done == 1.0;
     }
 
-    /** Newton's method, with smaller steps if a whole one leads away from the solution. */
+    /** The slopes at the last solution. */
+    private volatile double[][] lastSlopes = null;
+
+    /** The size of the changes with which the slopes at a value less than one are calculated. */
+    private static final double COARSE = 1.0;
+    private static final double FINE = 1.0e-3;
+
+    /**
+     * The slopes of the differences at the open values.
+     *
+     * @param least a smaller value is changed as if it had this size
+     */
+    private double[][] slopes(double[] x, double[] numbers, double[] now, double least) {
+      double[][] slopes = new double[left.length][open.length];
+      for (int k = 0; k < open.length; k++) {
+        double h = isLinear ? 1.0 : 1.0e-7 * Math.max(least, Math.abs(numbers[k]));
+        double[] moved = numbers.clone();
+        moved[k] += h;
+        double[] next = differences(x, moved);
+        for (int i = 0; i < left.length; i++) {
+          slopes[i][k] = (next[i] - now[i]) / h;
+        }
+      }
+      return slopes;
+    }
+
+    /**
+     * Newton's method, with smaller steps if a whole one leads away from the solution. The slopes
+     * at another point are used as long as the steps get small fast with them.
+     */
     private boolean iterate(double[] x, double[] numbers) {
+      return iterate(x, numbers, COARSE);
+    }
+
+    private boolean iterate(double[] x, double[] numbers, double least) {
       double[] now = differences(x, numbers);
+      double[][] slopes = isLinear || least != COARSE ? null : lastSlopes;
+      boolean isOld = slopes != null;
+      double[] delta = isOld ? solve(slopes, now) : null;
       for (int step = 0; step < MAX_STEPS; step++) {
         engine.checkTimeLimit();
-        double[][] jacobian = new double[left.length][open.length];
-        for (int k = 0; k < open.length; k++) {
-          double h = isLinear ? 1.0 : 1.0e-7 * Math.max(1.0, Math.abs(numbers[k]));
-          double[] moved = numbers.clone();
-          moved[k] += h;
-          double[] next = differences(x, moved);
-          for (int i = 0; i < left.length; i++) {
-            jacobian[i][k] = (next[i] - now[i]) / h;
+        if (delta == null) {
+          isOld = false;
+          slopes = slopes(x, numbers, now, least);
+          delta = solve(slopes, now);
+          if (delta == null) {
+            return false;
           }
         }
-        double[] delta = solve(jacobian, now);
-        if (delta == null) {
-          return false;
-        }
         double[] last = numbers.clone();
+        double[] before = now;
         double size = size(delta, last);
         double part = 1.0;
         while (true) {
@@ -965,16 +1089,35 @@ final class ImplicitSystem {
           }
           now = differences(x, numbers);
           if (isLinear) {
-            return true;
-          }
-          if (part == 1.0 && size <= 1.0e-10) {
-            if (numbers.length == 1 && now.length == 1) {
-              refine(x, numbers, now[0]);
+            // the error of the slopes counts as much as the way from the guess was long
+            double[] rest = size > SHORT_WAY ? solve(slopes, now) : null;
+            if (rest != null) {
+              for (int k = 0; k < numbers.length; k++) {
+                numbers[k] -= rest[k];
+              }
+              differences(x, numbers);
             }
             return true;
           }
-          double[] rest = solve(jacobian, now);
-          if (rest != null && size(rest, last) <= (1.0 - part / 4) * size) {
+          boolean isSmall = part == 1.0 && size <= 1.0e-10;
+          double[] rest = isSmall && !isOld ? delta : solve(slopes, now);
+          double left = rest == null ? Double.NaN : size(rest, last);
+          if (isSmall && (!isOld || left <= FAST * size)) {
+            if (numbers.length == 1 && now.length == 1) {
+              refine(x, numbers, now[0]);
+            }
+            lastSlopes = slopes;
+            return true;
+          }
+          if (left <= (isOld ? FAST : 1.0 - part / 4) * size) {
+            isOld = part == 1.0 && left <= FAST * size;
+            delta = isOld ? rest : null;
+            break;
+          }
+          if (isOld) {
+            System.arraycopy(last, 0, numbers, 0, last.length);
+            now = before;
+            delta = null;
             break;
           }
           if (part < SMALLEST_PART) {
@@ -985,6 +1128,12 @@ final class ImplicitSystem {
       }
       return false;
     }
+
+    /** A step of a linear block, relative to its values, whose rounding errors don't matter. */
+    private static final double SHORT_WAY = 1.0e-6;
+
+    /** The part of a step which the next one with the same slopes may be. */
+    private static final double FAST = 0.2;
 
     /** Improve a single small number, which is found up to a part of 1 and not of its own size. */
     private void refine(double[] x, double[] numbers, double now) {
@@ -1111,6 +1260,31 @@ final class ImplicitSystem {
       return Arrays.stream(stepsTo(slot)).anyMatch(unsolved::get);
     }
 
+    synchronized boolean isSolved() {
+      return unsolved.isEmpty();
+    }
+
+    /** Take the values which don't depend on the arguments with other numbers. */
+    void reuse(Known other) {
+      BitSet changed = new BitSet();
+      for (int i = 0; i < arguments.size(); i++) {
+        if (x[i] != other.numbers[i + 1]) {
+          changed.set(i);
+        }
+      }
+      synchronized (other) {
+        for (int i = 0; i < isDone.length; i++) {
+          if (!isDone[i] && other.isDone[i] && !uses()[i].intersects(changed)) {
+            for (int slot : targets.get(i)) {
+              x[slot] = other.x[slot];
+            }
+            unsolved.set(i, other.unsolved.get(i));
+            isDone[i] = true;
+          }
+        }
+      }
+    }
+
     synchronized double value(int slot) {
       for (int i : stepsTo(slot)) {
         if (!isDone[i]) {
@@ -1120,6 +1294,29 @@ final class ImplicitSystem {
       }
       return x[slot];
     }
+  }
+
+  /** The numbers of the arguments on which each step depends. */
+  private volatile BitSet[] uses = null;
+
+  private BitSet[] uses() {
+    BitSet[] result = uses;
+    if (result == null) {
+      result = new BitSet[steps.size()];
+      for (int i = 0; i < result.length; i++) {
+        result[i] = new BitSet();
+        for (int slot : steps.get(i).needed()) {
+          Integer step = stepOf.get(slot);
+          if (step == null) {
+            result[i].set(slot);
+          } else if (step != i) {
+            result[i].or(result[step]);
+          }
+        }
+      }
+      uses = result;
+    }
+    return result;
   }
 
   private final Map<Integer, int[]> stepsTo = new ConcurrentHashMap<>();
@@ -1146,11 +1343,13 @@ final class ImplicitSystem {
    * The function of the number of a value and of the arguments, which gives the value in numbers.
    */
   private final class Solution extends AbstractCoreFunctionEvaluator implements MachineFunction {
-    /** The number of points whose values are kept: the search for events compares two of them. */
-    private static final int POINTS = 4;
-
-    /** The values at the last points, with the latest ones first. */
-    private final AtomicReference<List<Known>> last = new AtomicReference<>(List.of());
+    /**
+     * The number of points whose values are kept. The search for the events goes through the same
+     * points of a step for one event after the other.
+     */
+    private static final int POINTS = 200;
+    /** The number of the latest points from which values are copied. */
+    private static final int REUSED = 4;
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine evalEngine) {
@@ -1172,7 +1371,7 @@ final class ImplicitSystem {
 
     @Override
     public double machineValue(double[] numbers) {
-      List<Known> points = last.get();
+      List<Known> points = lastPoints.get();
       Known known = null;
       for (Known point : points) {
         if (point.isFor(numbers)) {
@@ -1181,16 +1380,22 @@ final class ImplicitSystem {
         }
       }
       if (known == null) {
-        Known before = isFinished ? nearest(numbers) : null;
-        known = new Known(numbers.clone(),
-            before != null || points.isEmpty() ? before : points.get(0));
+        numberOfPoints.incrementAndGet();
+        Known before = isFinished ? onPath(numbers) : null;
+        known = new Known(numbers.clone(), before != null ? before : similar(points, numbers));
+        points.stream().limit(REUSED).forEach(known::reuse);
         if (!isFinished) {
           addToPath(known);
         }
         List<Known> next = new ArrayList<>(POINTS);
         next.add(known);
-        next.addAll(points.subList(0, Math.min(points.size(), POINTS - 1)));
-        last.set(next);
+        for (int i = 0; i < Math.min(points.size(), POINTS - 1); i++) {
+          // the search may find a solution from other values later
+          if (i < REUSED || points.get(i).isSolved()) {
+            next.add(points.get(i));
+          }
+        }
+        lastPoints.set(next);
       }
       int slot = (int) numbers[0];
       double value = known.value(slot);

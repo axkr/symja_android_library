@@ -143,11 +143,20 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   /** The number of explicit steps between two checks whether the system has become stiff. */
   private static final int STIFFNESS_CHECK_STEPS = 500;
 
+  /** The first step relative to the way, if the derivatives near the start give no size for it. */
+  static final double SMALL_START = 1.0e-9;
+
+  /** The number of explicit steps before the first of these checks. */
+  private static final int FIRST_STIFFNESS_CHECK = 50;
+
   /**
    * The explicit integration only switches when it would still need more than this many steps of
    * the current size to reach its target.
    */
   private static final double STIFFNESS_REMAINING_STEPS = 500.0;
+
+  /** The same at the first check, whose steps may still be small because of a short transient. */
+  private static final double FIRST_REMAINING_STEPS = 1.0e5;
 
   /**
    * The step size times the most negative real part of an eigenvalue of the Jacobian above which a
@@ -5329,8 +5338,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         if (recorder.lastState != null) {
           model.finish(recorder.lastState);
           whole = join(whole, model);
-          start = new ODEState(recorder.lastState.getTime(),
-              recorder.lastState.getPrimaryState().clone());
+          start = method.restart(recorder.lastState);
         }
         evaluations += integrator.getEvaluations();
         integrator = method.createStiffIntegrator(system, target, engine);
@@ -5339,10 +5347,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         continue;
       } catch (MathRuntimeException mre) {
         final ODEState reachedState = recorder.lastState != null ? recorder.lastState : start;
-        final double shorter = failing.shorterStep(reachedState.getTime());
+        final double shorter = failing.shorterStep(reachedState.getTime(), target);
         if (integrator instanceof AdaptiveStepsizeIntegrator && shorter > method.minStep
             && shorterSteps < MAX_SHORTER_STEPS
-            && method.lastResetTime != reachedState.getTime()) {
+            && (method.lastResetTime != reachedState.getTime() || method.lastResetState != null)) {
           // a trial step led to a state where the equations have no solution
           if (recorder.lastState != null) {
             model.finish(recorder.lastState);
@@ -5350,12 +5358,28 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
             shorterSteps = 0;
           }
           shorterSteps++;
-          start = new ODEState(reachedState.getTime(), reachedState.getPrimaryState().clone());
+          start = method.restart(reachedState);
           evaluations += integrator.getEvaluations();
           integrator = stiff ? method.createStiffIntegrator(system, target, engine)
               : method.createIntegrator(system, engine);
           ((AdaptiveStepsizeIntegrator) integrator)
               .setInitialStepSize(Math.min(shorter, method.maxStep));
+          continue;
+        }
+        if (monitor != null && Math.abs(reachedState.getTime() - system.t0) //
+            <= SMALL_START * Math.abs(target - system.t0)) {
+          // no explicit step leads away from the start; the stiff integrator evaluates the
+          // derivatives only within its small first steps
+          evaluations += integrator.getEvaluations();
+          integrator = method.createStiffIntegrator(system, target, engine);
+          stiff = true;
+          monitor = null;
+          shorterSteps = 0;
+          if (recorder.lastState != null) {
+            model.finish(recorder.lastState);
+            whole = join(whole, model);
+            start = method.restart(recorder.lastState);
+          }
           continue;
         }
         if (mre.getSpecifier() == LocalizedODEFormats.MULTISTEP_STARTER_STOPPED_EARLY
@@ -5365,8 +5389,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           if (recorder.lastState != null) {
             model.finish(recorder.lastState);
             whole = join(whole, model);
-            start = new ODEState(recorder.lastState.getTime(),
-                recorder.lastState.getPrimaryState().clone());
+            start = method.restart(recorder.lastState);
           }
           evaluations += integrator.getEvaluations();
           integrator = method.createOneStepIntegrator();
@@ -5432,15 +5455,22 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   private static final class FailingTime implements OrdinaryDifferentialEquation {
     private final OrdinaryDifferentialEquation fEquation;
     private double fTime = Double.NaN;
+    /** Whether the integrator found no size for its first step. */
+    private boolean fIsLost = false;
 
     FailingTime(OrdinaryDifferentialEquation equation) {
       fEquation = equation;
     }
 
-    /** The next step to try from <code>t</code>, <code>NaN</code> if nothing else has failed. */
-    double shorterStep(double t) {
-      final double step = 0.25 * Math.abs(fTime - t);
+    /**
+     * The next step to try from <code>t</code>, <code>NaN</code> if nothing else has failed.
+     *
+     * @param target the time at the end of the integration
+     */
+    double shorterStep(double t, double target) {
+      final double step = fIsLost ? SMALL_START * Math.abs(target - t) : 0.25 * Math.abs(fTime - t);
       fTime = Double.NaN;
+      fIsLost = false;
       return step;
     }
 
@@ -5451,8 +5481,19 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     @Override
     public double[] computeDerivatives(double t, double[] state) {
+      if (Double.isNaN(t)) {
+        fIsLost = true;
+      }
       try {
-        return fEquation.computeDerivatives(t, state);
+        final double[] derivatives = fEquation.computeDerivatives(t, state);
+        for (double derivative : derivatives) {
+          if (Double.isNaN(derivative)) {
+            // the integrator may stop because of it
+            fTime = t;
+            break;
+          }
+        }
+        return derivatives;
       } catch (MathRuntimeException mre) {
         fTime = t;
         throw mre;
@@ -5484,7 +5525,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   /**
    * Watches the steps of an explicit integrator for the sign of a stiff system: steps which are
    * kept small by the stability of the method along a fast decaying direction rather than by its
-   * accuracy. Every {@link #STIFFNESS_CHECK_STEPS} steps, while the target is still more than
+   * accuracy. After {@link #FIRST_STIFFNESS_CHECK} and then every {@link #STIFFNESS_CHECK_STEPS}
+   * steps, while the target is still more than {@link #FIRST_REMAINING_STEPS} or
    * {@link #STIFFNESS_REMAINING_STEPS} steps away, it compares the largest step of the last ones
    * with the most negative real part of the eigenvalues of the Jacobian, approximated by finite
    * differences. A stability bounded step size keeps hitting the bound and falling back, so the
@@ -5494,7 +5536,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private final OrdinaryDifferentialEquation fODE;
     private final double fTarget;
     /** The number of steps since the last check. */
-    private int fSteps = 0;
+    private int fSteps = STIFFNESS_CHECK_STEPS - FIRST_STIFFNESS_CHECK;
+    /** The number of steps to the target which have to remain at the next check. */
+    private double fRemaining = FIRST_REMAINING_STEPS;
     /** The largest step since the last check. */
     private double fMaxStep = 0.0;
     /** The state at the end of the last completed step. */
@@ -5516,15 +5560,18 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       final ODEStateAndDerivative start = interpolator.getPreviousState();
       fMaxStep = Math.max(fMaxStep,
           Math.abs(interpolator.getCurrentState().getTime() - start.getTime()));
-      if (++fSteps < STIFFNESS_CHECK_STEPS || start != fLastState) {
-        // too early, or an event has just changed the state, which the check waits for
+      if (++fSteps < STIFFNESS_CHECK_STEPS
+          || start != fLastState && fSteps < STIFFNESS_CHECK_STEPS + FIRST_STIFFNESS_CHECK) {
+        // too early, or an event has just changed the state. The check waits for a step after
+        // another one, but there is none if a value near zero changes its sign all the time.
         return;
       }
       final double step = fMaxStep;
+      final double remaining = fRemaining;
       fSteps = 0;
       fMaxStep = 0.0;
-      if (!(step > 0.0)
-          || Math.abs(fTarget - start.getTime()) < STIFFNESS_REMAINING_STEPS * step) {
+      fRemaining = STIFFNESS_REMAINING_STEPS;
+      if (!(step > 0.0) || Math.abs(fTarget - start.getTime()) < remaining * step) {
         return;
       }
       if (step * decayRate(start, interpolator.isForward()) > STIFFNESS_RATIO) {
@@ -5576,16 +5623,135 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         // constant rates; the decomposition of the zero matrix fails
         return 0.0;
       }
+      final double[][] matrix = withoutZeroRows(jacobian);
+      if (matrix.length == 0) {
+        return 0.0;
+      }
+      final double[][] balanced = balanced(matrix);
+      double rate = decayRate(balanced, forward);
+      if (Double.isNaN(rate)) {
+        rate = decayRate(matrix, forward);
+      }
+      if (Double.isNaN(rate)) {
+        final double largest = largestEigenvalue(balanced);
+        rate = forward ? -largest : largest;
+        if (rate < 0.0) {
+          // the one at the other end is the largest one after a shift
+          for (int i = 0; i < balanced.length; i++) {
+            balanced[i][i] -= largest;
+          }
+          final double other = largestEigenvalue(balanced) + largest;
+          rate = forward ? -other : other;
+        }
+      }
+      return Math.max(0.0, rate);
+    }
+
+    /** The rate for a matrix, <code>NaN</code> if its eigenvalues aren't found. */
+    private static double decayRate(double[][] matrix, boolean forward) {
       try {
         double rate = 0.0;
         for (org.hipparchus.complex.Complex lambda : new org.hipparchus.linear.EigenDecompositionNonSymmetric(
-            new org.hipparchus.linear.Array2DRowRealMatrix(jacobian, false)).getEigenvalues()) {
+            new org.hipparchus.linear.Array2DRowRealMatrix(matrix, true)).getEigenvalues()) {
           rate = Math.max(rate, forward ? -lambda.getReal() : lambda.getReal());
         }
         return rate;
       } catch (MathRuntimeException mre) {
-        return 0.0;
+        return Double.NaN;
       }
+    }
+
+    /**
+     * A matrix with the same eigenvalues except for zeros. The components which only events change
+     * have rows of zeros.
+     */
+    private static double[][] withoutZeroRows(double[][] matrix) {
+      double[][] result = matrix;
+      while (true) {
+        final double[][] a = result;
+        final int[] kept = java.util.stream.IntStream.range(0, a.length)
+            .filter(i -> java.util.Arrays.stream(a[i]).anyMatch(x -> x != 0.0)).toArray();
+        if (kept.length == a.length) {
+          return a;
+        }
+        result = java.util.Arrays.stream(kept)
+            .mapToObj(i -> java.util.Arrays.stream(kept).mapToDouble(j -> a[i][j]).toArray())
+            .toArray(double[][]::new);
+      }
+    }
+
+    /**
+     * A matrix with the same eigenvalues whose rows have about the size of its columns. The states
+     * may have units as different as the ones of a mass fraction and an energy.
+     */
+    private static double[][] balanced(double[][] matrix) {
+      final int n = matrix.length;
+      final double[][] a =
+          java.util.Arrays.stream(matrix).map(double[]::clone).toArray(double[][]::new);
+      boolean isDone = false;
+      for (int round = 0; round < MAX_BALANCING && !isDone; round++) {
+        isDone = true;
+        for (int i = 0; i < n; i++) {
+          double row = 0.0;
+          double column = 0.0;
+          for (int j = 0; j < n; j++) {
+            if (j != i) {
+              row += Math.abs(a[i][j]);
+              column += Math.abs(a[j][i]);
+            }
+          }
+          if (row == 0.0 || column == 0.0) {
+            continue;
+          }
+          // a power of two changes no digits
+          final double factor = Math.scalb(1.0, Math.getExponent(Math.sqrt(row / column)));
+          if (factor != 1.0) {
+            isDone = false;
+            for (int j = 0; j < n; j++) {
+              a[i][j] /= factor;
+              a[j][i] *= factor;
+            }
+          }
+        }
+      }
+      return a;
+    }
+
+    private static final int MAX_BALANCING = 20;
+
+    /** The steps of the power iteration. */
+    private static final int MAX_POWER = 100;
+
+    /** The real eigenvalue with the largest absolute value, approximated by a power iteration. */
+    private static double largestEigenvalue(double[][] matrix) {
+      final int n = matrix.length;
+      double[] x = new double[n];
+      for (int i = 0; i < n; i++) {
+        x[i] = 1.0 / (i + 1);
+      }
+      double eigenvalue = 0.0;
+      for (int step = 0; step < MAX_POWER; step++) {
+        final double[] next = new double[n];
+        double product = 0.0;
+        double squares = 0.0;
+        double largest = 0.0;
+        for (int i = 0; i < n; i++) {
+          for (int j = 0; j < n; j++) {
+            next[i] += matrix[i][j] * x[j];
+          }
+          product += next[i] * x[i];
+          squares += x[i] * x[i];
+          largest = Math.max(largest, Math.abs(next[i]));
+        }
+        eigenvalue = product / squares;
+        if (!(largest > 0.0) || Double.isInfinite(largest)) {
+          break;
+        }
+        for (int i = 0; i < n; i++) {
+          x[i] = next[i] / largest;
+        }
+      }
+      return Double.isFinite(eigenvalue) ? eigenvalue : 0.0;
     }
   }
 
@@ -5707,6 +5873,13 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     /** The state after that action, or <code>null</code>. */
     double[] lastResetState = null;
+
+    /** The state from which another integration goes on after the last step ended in this one. */
+    ODEState restart(ODEState reached) {
+      final boolean isReset = lastResetState != null && lastResetTime == reached.getTime();
+      return new ODEState(reached.getTime(),
+          (isReset ? lastResetState : reached.getPrimaryState()).clone());
+    }
 
     /**
      * <code>"DiscontinuityProcessing"</code>: whether the right hand sides are split where a step
@@ -6323,6 +6496,14 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       RosenbrockIntegrator integrator = new RosenbrockIntegrator(stiffMinStep, maxStep, absolute,
           relative, SymbolicJacobian.create(system, engine), engine::checkTimeLimit,
           repeatsSteps ? history : null);
+      if (system.derivatives != null && system.layout == null) {
+        final boolean[] constant = new boolean[system.derivatives.length];
+        for (int i = 0; i < constant.length; i++) {
+          constant[i] = system.derivatives[i].isZero() && (system.constraints == null
+              || !system.constraints.isAlgebraic(system.stateExpressions[i]));
+        }
+        integrator.setConstant(constant);
+      }
       if (!Double.isNaN(startingStepSize)) {
         integrator.setInitialStepSize(Math.min(startingStepSize, maxStep));
       }
@@ -7079,6 +7260,13 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     /** The rules for these symbols. */
     private IExpr fMarks = F.NIL;
 
+    /** Whether the condition or the action contains a derivative. */
+    private final boolean fUsesRates;
+
+    /** The translated new values in the action, by the expressions themselves. */
+    private final java.util.Map<IExpr, MachineExpression> fMachineValues =
+        new java.util.IdentityHashMap<>();
+
     private WhenEventDetector(FirstOrderSystem system, EvalEngine engine, IExpr condition,
         IExpr function, boolean becomesTrue, boolean isEquation, Occurrence last, IExpr guard,
         IExpr action, boolean forward, MethodSettings settings) {
@@ -7104,6 +7292,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       this.fMachineCondition = system.layout == null
           ? settings.machineExpression(F.If(explicitCondition(), F.C1, F.C0), system, engine)
           : null;
+      this.fUsesRates =
+          !F.List(condition, guard.orElse(F.C0), action).isFree(S.Derivative, true);
+      if (system.layout == null) {
+        translate(action);
+      }
       // a discrete function only changes in the events, which look at it themselves
       double interval = fIsDiscrete ? Double.POSITIVE_INFINITY : settings.eventCheckInterval;
       if (condition.isEqual() && condition.first().isAST(S.Mod, 3)
@@ -7117,6 +7310,35 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       this.fCheckInterval = interval;
       this.fParts = !isEquation && !fIsDiscrete && system.layout == null ? parts(condition)
           : java.util.Collections.emptyList();
+    }
+
+    /** Translate the new values which the rules in an action give to the state. */
+    private void translate(IExpr action) {
+      if (action.isList() || action.isAST(S.CompoundExpression)) {
+        ((IAST) action).forEach(part -> translate(part));
+      } else if (action.isRuleAST()) {
+        final IExpr value = action.second();
+        if (value.isList()) {
+          ((IAST) value).forEach(part -> translate(F.Rule(action.first(), part)));
+        } else {
+          final MachineExpression machine = fSettings.machineExpression(value, fSystem, fEngine);
+          if (machine != null) {
+            fMachineValues.put(value, machine);
+          }
+        }
+      }
+    }
+
+    /** The new value of a component of the state. */
+    private IExpr newValue(IExpr expr, IAST rules) {
+      final MachineExpression machine = fMachineValues.get(expr);
+      if (machine != null) {
+        final double value = machine.value(fSettings.point(rules, fSystem));
+        if (Double.isFinite(value)) {
+          return F.num(value);
+        }
+      }
+      return fEngine.evalN(F.subst(expr, rules));
     }
 
     /** The differences of the sides of the comparisons in a condition, if there are several. */
@@ -7151,7 +7373,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       final double[] now = point(state);
       final double[] next = point(shifted(state, fForward ? fCheckInterval : -fCheckInterval));
       for (MachineExpression part : fParts) {
-        if (part.value(now) * part.value(next) <= 0.0) {
+        final double before = part.value(now);
+        final double after = part.value(next);
+        // the sides of a comparison which stay equal don't change their order
+        if (before * after <= 0.0 && before != after) {
           return fCheckInterval / CLOSER_LOOKS;
         }
       }
@@ -8125,8 +8350,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private double[] rates(ODEStateAndDerivative before, double[] state) {
       boolean isUsed = false;
       for (WhenEventDetector detector : fAll) {
-        isUsed |= !F.List(detector.fCondition, detector.fGuard.orElse(F.C0), detector.fAction)
-            .isFree(S.Derivative, true);
+        isUsed |= detector.fUsesRates;
       }
       return !isUsed || staysSliding(before, state) ? before.getPrimaryDerivative()
           : ratesAfter(before, state);
@@ -8293,7 +8517,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           return value == 1.0 ? 1 : 0;
         }
       }
-      final IExpr value = fEngine.evalN(F.subst(explicitCondition(), rules));
+      // a state may give a complex number, which can't be compared: then the answer is unknown
+      final IExpr value =
+          fEngine.withQuietMode(() -> fEngine.evalN(F.subst(explicitCondition(), rules)));
       return value.isTrue() ? 1 : value.isFalse() ? 0 : -1;
     }
 
@@ -8346,7 +8572,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         int component = fSystem.componentIndex(lhs);
         if (component >= 0) {
           double[] trial = newState.clone();
-          if (fSystem.store(fEngine.evalN(F.subst(rhs, rules)), trial, component)) {
+          if (fSystem.store(newValue(rhs, rules), trial, component)) {
             System.arraycopy(trial, 0, newState, 0, trial.length);
             return true;
           }

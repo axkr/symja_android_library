@@ -239,7 +239,7 @@ public class DensityPlot extends ListPlot {
     if (meshLines.isPresent()) {
       primitives.append(meshLines);
     }
-    ContourPlot.appendBoundary(primitives, defined, xRange[0], yRange[0], stepX, stepY,
+    ContourPlot.appendBoundary(primitives, defined, cellClip, xRange[0], yRange[0], stepX, stepY,
         boundaryStyle);
 
     IExpr legends = GraphicsOptions.optionValue(originalAST, S.PlotLegends, S.None);

@@ -1,5 +1,7 @@
 package org.matheclipse.model;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -258,5 +260,179 @@ public class SystemModelImplicitTest extends ModelicaTestCase {
     load("model Vessel Gas gas(t = 300); Real m(start = 1, fixed = true); equation "
         + "m = gas.d/2; der(m) = 1; end Vessel;");
     checkValues("Vessel", "gas.d,gas.p", "1", "4, 344400");
+  }
+
+  /** The equations have only a solution for a flow to the left, and no slope without a flow. */
+  @Test
+  public void testDirectionAtStart() {
+    load("""
+        function loss
+          input Real m, c;
+          output Real y;
+        algorithm
+          y := 0;
+          for i in 1:2 loop y := y + c*m^2/2; end for;
+        end loss;
+        model Kinetic
+          Real m(start = 0), a(start = 5), b(start = 5);
+        equation
+          a = 1 - (if m > 0 then loss(m, 1) else -loss(m, 2)); b = 2 + loss(m, 0.5); a = b;
+        end Kinetic;
+        """);
+    checkValues("Kinetic", "m,a", "1", "-Sqrt(2/3), 7/3");
+  }
+
+  /** The results belong to the solution which the simulation follows, for each time. */
+  @Test
+  public void testTwoSolutions() {
+    load("""
+        model Roots
+          Real m(start = -1), x(start = 0, fixed = true);
+        equation
+          m^2 + exp(m)/10 = 1 + 0.5*sin(5*time); der(x) = m;
+          when sample(0.1, 0.1) then reinit(x, 0); end when;
+        end Roots;
+        """);
+    checkValues("Roots", "m", "3/10", "-1.212018104");
+    checkValues("Roots", "m", "1", "-0.685684575");
+    checkValues("Roots", "m", "5/2", "-0.963685963");
+  }
+
+  @Test
+  public void testConditionOfUnknownBeforeStart() {
+    load("""
+        model Before
+          Real x, y(start = 1, fixed = true);
+        initial equation
+          pre(x) = 3;
+        equation
+          x = 2*y; der(y) = -y;
+        end Before;
+        """);
+    checkValues("Before", "x", "1", "2/E");
+  }
+
+  @Test
+  public void testWithoutStates() {
+    load("""
+        function cube
+          input Real x;
+          output Real y;
+        algorithm
+          y := 1;
+          for i in 1:3 loop y := y*x; end for;
+        end cube;
+        model Static
+          Real y(start = 1);
+        equation
+          cube(y) + sinh(y)/10 = 2 + time;
+        end Static;
+        """);
+    checkValues("Static", "y", "1", "1.410677269");
+  }
+
+  /** A function of a matrix, which has no value for a step that is too large. */
+  @Test
+  public void testStepWithoutValue() {
+    load("""
+        function power
+          input Real u;
+          output Real y;
+        protected
+          Real m[2, 2], s;
+        algorithm
+          s := 1;
+          while s < abs(u) loop s := 2*s; end while;
+          m := {{u, 0}, {0, u}};
+          m := m^3;
+          y := u + m[1, 1] + 0*s;
+        end power;
+        model Ends
+          Real x(start = 0.3, fixed = true), z(start = 1);
+        equation
+          power(z) = 5 + sqrt(x);
+          der(x) = if x > 0.02 then -0.2 + 1e-6*z else 0;
+        end Ends;
+        """);
+    checkValues("Ends", "x,z", "1/2", "0.2000008, 1.5708717");
+    checkValues("Ends", "x,z", "5/2", "0.02, 1.5337121");
+  }
+
+  /** There is no slope at the start values of a derivative and of another variable. */
+  @Test
+  public void testStartOfDerivative() {
+    load("""
+        model Product
+          Real x(start = 1, fixed = true), v(start = 0), w(start = 0);
+          parameter Real k = 1;
+        equation
+          der(x) = v; v^2 + w^2 = k + x; v*w = 0.5*x;
+        end Product;
+        model Root
+          Real x(start = 4, fixed = true), v(start = 1);
+        equation
+          der(x) = v; v^2 = x;
+        end Root;
+        """);
+    checkValues("Product", "v,w", "0", "(1+Sqrt(3))/2, (Sqrt(3)-1)/2");
+    checkParametric("Product", "x", "1", "0", "1");
+    checkValues("Root", "x,v", "1", "25/4, 5/2");
+  }
+
+  /** The value at the start is the solution on the side of the start value. */
+  @Test
+  public void testSignOfStartValue() {
+    load("""
+        function square
+          input Real u;
+          output Real y;
+        protected
+          Real s;
+        algorithm
+          s := 1;
+          while s < abs(u) loop s := 2*s; end while;
+          y := u*u + 0*s;
+        end square;
+        model Side
+          Real x, v(start = -0.4), w(start = 1);
+        initial equation
+          w = 1;
+        equation
+          der(x) = -0.1; square(v) = 4 + 0.1*x; w + 0.01*w^3 = x;
+        end Side;
+        """);
+    checkValues("Side", "v", "0", "-Sqrt(4.101)");
+  }
+
+  /** The goals of the user count, also if only one of them is given. */
+  @Test
+  public void testGivenPrecisionGoal() {
+    load("""
+        function cubic
+          input Real u;
+          output Real y;
+        protected
+          Real s;
+        algorithm
+          s := 1;
+          while s < abs(u) loop s := 2*s; end while;
+          y := u + u^3 + 0*s;
+        end cubic;
+        model Decay
+          Real x(start = 1, fixed = true), z(start = 1);
+        equation
+          cubic(z) = 5 + log(x); der(x) = -z*x*(1 + sin(9*time));
+        end Decay;
+        """);
+    double exact = valueWithGoals(",PrecisionGoal->10,AccuracyGoal->10");
+    assertEquals(exact, valueWithGoals(""), 1.0e-8);
+    assertEquals(exact, valueWithGoals(",PrecisionGoal->10"), 1.0e-8);
+    double error = Math.abs(valueWithGoals(",PrecisionGoal->3") - exact);
+    assertTrue(error > 1.0e-7 && error < 1.0e-4, "error " + error);
+  }
+
+  private double valueWithGoals(String goals) {
+    return evaluator.eval(
+        "SystemModelSimulate(\"Decay\", 3, Method->{\"NDSolve\"" + goals + "})[\"x\", 1]").evalf();
   }
 }

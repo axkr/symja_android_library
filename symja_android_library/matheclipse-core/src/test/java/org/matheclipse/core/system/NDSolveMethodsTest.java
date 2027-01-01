@@ -346,4 +346,41 @@ public class NDSolveMethodsTest extends ExprEvaluatorTestCase {
         + "DiscreteVariables->{n})", //
         "{0.0,1.0}");
   }
+
+  /** The values between the steps of a stiff method are as exact as the ones at the steps. */
+  @Test
+  public void testValuesWithinStiffSteps() {
+    check("Module({f=NDSolveValue({y'(t)==-100000*(y(t)-Cos(t)),y(0)==1},y,{t,0,2},"
+        + "Method->\"StiffnessSwitching\")},"
+        + "Max(Table(Abs(f(t)-(10^10*Cos(t)+10^5*Sin(t))/(1+10^10)),{t,0.5,1.99,0.0171}))<10^-8)", //
+        "True");
+  }
+
+  /** The numbers of the steps show that the stiff method takes over early. */
+  @Test
+  public void testEarlySwitchToStiffMethod() {
+    check("Module({c=0}, NDSolve({y'(t)==-10^6*(y(t)-Cos(t)),y(0)==1},y,{t,0,10},"
+        + "StepMonitor:>c++); c<1000)", //
+        "True");
+  }
+
+  /** A component which only events change, and a stiff one. */
+  @Test
+  public void testEventsWithStiffMethod() {
+    check("Module({s=NDSolveValue({y'(t)==-10^5*(y(t)-k(t)),y(0)==0,k(0)==1,"
+        + "WhenEvent(Mod(t,1)==0,k(t)->k(t)+1)},{y,k},{t,0,3.5},DiscreteVariables->{k})},"
+        + "Round({s[[1]][0.5],s[[1]][1.5],s[[1]][3.4],s[[2]][3.4]},10^-6)//N)", //
+        "{1.0,2.0,4.0,4.0}");
+  }
+
+  /** A step beyond the end of the domain of the right hand side is repeated with a smaller size. */
+  @Test
+  public void testStepWithoutValue() {
+    check("Abs(NDSolveValue({y'(t)==-Sqrt(y(t)),y(0)==1},y(1.99),{t,0,1.99})-0.005^2)<10^-7", //
+        "True");
+    check("Abs(NDSolveValue({y'(t)==1/Log(y(t)),y(0)==1/2},y(0.153),{t,0,0.153})*"
+        + "(Log(NDSolveValue({y'(t)==1/Log(y(t)),y(0)==1/2},y(0.153),{t,0,0.153}))-1)"
+        + "-(1/2*(Log(1/2)-1)+0.153))<10^-6", //
+        "True");
+  }
 }

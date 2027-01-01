@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin.graphics3d;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.graphics.PlotEndpoints;
 import java.util.ArrayList;
 import java.util.List;
@@ -95,16 +96,11 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
         if (each.hasStyle()) {
           builder.setStyle(each.style);
         }
-        double[][][] grid =
+        IExpr complex =
             createSurfaceGeometry(each.datum, uRange, vRange, samples[0], samples[1], engine,
                 builder, colorBuilder, region, options);
-        if (grid != null) {
-          // the rim of the surface, and the rim of every hole a RegionFunction cut in it
-          IExpr complex = Plot3DTools.withBoundary(builder, grid,
-              options[Plot3DTools.X_BOUNDARY_STYLE], false);
-          if (complex.isPresent()) {
-            graphicsList.append(each.wrapTooltip(complex));
-          }
+        if (complex.isPresent()) {
+          graphicsList.append(each.wrapTooltip(complex));
         }
       }
     } else {
@@ -252,14 +248,14 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * The sampled grid, or {@code null} when the parametrisation gave nothing to draw.
+   * The surface with its outline, or {@code F.NIL} when the parametrisation gave nothing to draw.
    *
    * <p>
    * With explicit {@code MeshFunctions} the mesh follows levels of those functions rather than the
    * two parameters, drawn inside the surface's {@code GraphicsComplex}. {@code MeshShading} paints
    * the patches between the mesh lines, see {@link MeshPatches}.
    */
-  private double[][][] createSurfaceGeometry(IExpr func, IAST uRange, IAST vRange, int uCount,
+  private @AllowNIL IExpr createSurfaceGeometry(IExpr func, IAST uRange, IAST vRange, int uCount,
       int vCount, EvalEngine engine, GraphicsComplexBuilder builder,
       PlotColorFunction.Builder colorBuilder, RegionFunctionFilter region, IExpr[] options) {
     IExpr meshOption = options[Plot3DTools.X_MESH];
@@ -272,7 +268,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
     double[] uBounds = increasing(uRange.arg2().evalfNaN(), uRange.arg3().evalfNaN());
     double[] vBounds = increasing(vRange.arg2().evalfNaN(), vRange.arg3().evalfNaN());
     if (uBounds == null || vBounds == null) {
-      return null;
+      return F.NIL;
     }
     double uMin = uBounds[0];
     double uMax = uBounds[1];
@@ -305,7 +301,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
     if (!any) {
-      return null;
+      return F.NIL;
     }
 
     double[] box = Plot3DTools.extentOf(grid);
@@ -362,16 +358,17 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
             return region.accepts(point[0], point[1], point[2], u, v);
           }
         }, uMin, uStep, vMin, vStep);
+    final Plot3DTools.CutCells cutCells;
     if (shaded) {
       MeshPatches patches = MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
           new double[] {uMin, vMin}, new double[] {uStep, vStep}, null, options, engine);
-      Plot3DTools.addSurface(builder, grid, wrapU, wrapV, colors, true, S.None, null, unmasked,
-          inside, edge, patches);
+      cutCells = Plot3DTools.addSurface(builder, grid, wrapU, wrapV, colors, true, S.None, null,
+          unmasked, inside, edge, patches);
       patches.draw(meshStyle);
-      return grid;
+    } else {
+      cutCells = Plot3DTools.addSurface(builder, grid, wrapU, wrapV, colors, true, meshOption,
+          meshStyle, unmasked, inside, edge);
     }
-    Plot3DTools.addSurface(builder, grid, wrapU, wrapV, colors, true, meshOption, meshStyle,
-        unmasked, inside, edge);
     if (byFunctions) {
       // traced once the grid is in the builder: the crossings are placed between its vertices
       IASTAppendable segments = F.ListAlloc(8);
@@ -380,7 +377,9 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       }
       Plot3DTools.addMeshSegments(builder, segments, meshStyle);
     }
-    return grid;
+    // the rim of the surface, and the rim of every hole a RegionFunction cut in it
+    return Plot3DTools.withBoundary(builder, grid, options[Plot3DTools.X_BOUNDARY_STYLE], false,
+        cutCells);
   }
 
   /** Whether the grid's first and last row (or column) coincide, as a periodic surface's do. */

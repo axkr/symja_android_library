@@ -203,8 +203,9 @@ public class ComplexPlot3D extends AbstractFunctionOptionEvaluator {
             return region.accepts(F.complexNum(re, im), value);
           }
         }, minRe, dRe, minIm, dIm);
-    Plot3DTools.addSurface(builder, grid, false, false, colors, true, options[Plot3DTools.X_MESH],
-        options[Plot3DTools.X_MESH_STYLE], unmasked, insideGrid, edge);
+    final Plot3DTools.CutCells cutCells = Plot3DTools.addSurface(builder, grid, false, false,
+        colors, true, options[Plot3DTools.X_MESH], options[Plot3DTools.X_MESH_STYLE], unmasked,
+        insideGrid, edge);
     IExpr graphicsComplex = builder.build();
     if (graphicsComplex.isNIL()) {
       return F.NIL;
@@ -216,7 +217,8 @@ public class ComplexPlot3D extends AbstractFunctionOptionEvaluator {
       // A region punches holes in the rectangle, so the rim is no longer one closed line round it.
       // The shared outline follows the edge of whatever was drawn, holes included, which is the
       // edge the region cut.
-      IExpr outline = region == null ? boundaryLine(grid) : Plot3DTools.surfaceBoundary(grid);
+      IExpr outline = region == null ? boundaryLine(grid)
+          : Plot3DTools.surfaceBoundary(builder, grid, cutCells);
       graphicsComplex = F.List(graphicsComplex,
           boundaryStyle == S.Automatic ? S.Black : boundaryStyle, outline);
     }

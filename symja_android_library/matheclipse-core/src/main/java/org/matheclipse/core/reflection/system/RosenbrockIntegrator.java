@@ -98,6 +98,9 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
   /** The values at earlier times which a step longer than their delay reads, or null. */
   private final DelayHistory fHistory;
 
+  /** The components whose derivatives are always zero: only events change them. */
+  private boolean[] fConstant = null;
+
   /**
    * @param minStep the smallest step before the integration gives up
    * @param maxStep the largest step
@@ -115,6 +118,11 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
     this.fJacobian = jacobian;
     this.fCheck = check;
     this.fHistory = history;
+  }
+
+  /** @param constant which of the components have always the derivative zero */
+  void setConstant(boolean[] constant) {
+    fConstant = constant;
   }
 
   @Override
@@ -161,13 +169,20 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
           scale[i] = getStepSizeHelper().getTolerance(i, FastMath.abs(y[i]));
         }
         hNew = initializeStep(forward, 4, scale, start);
+        if (!Double.isFinite(hNew)) {
+          hNew = NDSolve.SMALL_START * (finalTime - t);
+        }
         firstTime = false;
       }
 
       double error = Double.POSITIVE_INFINITY;
       boolean rejected = false;
       double[] yNew = null;
+      double[] fNew = null;
       while (!(error < 1.0)) {
+        if (fCheck != null) {
+          fCheck.run();
+        }
         setStepSize(hNew);
         if (forward ? t + getStepSize() >= finalTime : t + getStepSize() <= finalTime) {
           setStepSize(finalTime - t);
@@ -297,20 +312,37 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
             hNew = getStepSizeHelper().filterStep(h * MIN_REDUCTION, forward, false);
           }
         }
+        if (error < 1.0) {
+          fNew = computeDerivatives(t + h, yNew);
+          if (!isFinite(fNew)) {
+            // the step ends where the equations have no value
+            if (FastMath.abs(h * MIN_REDUCTION) < getMinStep()) {
+              throw new MathIllegalStateException(
+                  LocalizedODEFormats.NAN_APPEARING_DURING_INTEGRATION, t + h);
+            }
+            error = Double.POSITIVE_INFINITY;
+            rejected = true;
+            hNew = getStepSizeHelper().filterStep(h * MIN_REDUCTION, forward, false);
+          }
+        }
       }
 
       final double h = getStepSize();
       final double stepEnd = t + h;
-      final double[] fNew = computeDerivatives(stepEnd, yNew);
-      for (double value : fNew) {
-        if (!Double.isFinite(value)) {
-          throw new MathIllegalStateException(LocalizedODEFormats.NAN_APPEARING_DURING_INTEGRATION,
-              stepEnd);
+      final ODEStateAndDerivative end = mapper.mapStateAndDerivative(stepEnd, yNew, fNew);
+      final double[] v2 = w2.clone(), v3 = w3.clone();
+      final StepInterpolator interpolator =
+          new StepInterpolator(forward, start, end, start, end, mapper, y.clone(), yNew, v2, v3);
+      final double[] c1 = correction(interpolator, t + h / 3, matrix, pivot, lower, upper, derives);
+      final double[] c2 =
+          correction(interpolator, t + 2 * h / 3, matrix, pivot, lower, upper, derives);
+      if (isFinite(c1) && isFinite(c2)) {
+        // the cubic through the ends of the step and both corrected values
+        for (int i = 0; i < n; i++) {
+          v2[i] += 4.5 * (2.0 * c1[i] - c2[i]);
+          v3[i] += 13.5 * (c2[i] - c1[i]);
         }
       }
-      final ODEStateAndDerivative end = mapper.mapStateAndDerivative(stepEnd, yNew, fNew);
-      final StepInterpolator interpolator = new StepInterpolator(forward, start, end, start, end,
-          mapper, y.clone(), yNew, w2.clone(), w3.clone());
       setStepStart(acceptStep(interpolator, finalTime));
       if (resetOccurred() || getStepStart().getTime() != stepEnd) {
         // an event changed the state or stopped the step early: start afresh from its derivative
@@ -346,6 +378,34 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
   }
 
   /**
+   * The correction of the continuous extension at a time within the step. For a component which
+   * decays fast the extension is less exact than the ends of the step. There its value follows from
+   * the others, and one step of Newton's method finds it. For the other components the correction
+   * is of the size of the error.
+   *
+   * @param matrix the decomposed matrix of the step
+   */
+  private double[] correction(StepInterpolator step, double t, double[][] matrix, int[] pivot,
+      int lower, int upper, boolean derives) {
+    final ODEStateAndDerivative state = step.getInterpolatedState(t);
+    final double[] y = state.getCompleteState();
+    if (derives) {
+      fJacobian.derive(t, y);
+    }
+    final double[] slope = state.getCompleteDerivative();
+    // not a part of the stepping, whose number of evaluations is limited
+    final double[] correction = getEquations().computeDerivatives(t, y).clone();
+    for (int i = 0; i < correction.length; i++) {
+      correction[i] = derives && fJacobian.isDerived(i) ? 0.0 : correction[i] - slope[i];
+    }
+    solve(matrix, pivot, lower, upper, correction);
+    if (derives) {
+      fJacobian.deriveChange(correction);
+    }
+    return correction;
+  }
+
+  /**
    * The partial derivatives at <code>(t, y)</code>, from the {@link Jacobian} if it can, otherwise
    * by forward differences.
    *
@@ -360,9 +420,22 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
     final double root = FastMath.sqrt(FastMath.ulp(1.0));
     final double[] shifted = y.clone();
     for (int j = 0; j < n; j++) {
-      final double delta = root * FastMath.max(1.0e-5, FastMath.abs(y[j]));
+      if (fConstant != null && j < fConstant.length && fConstant[j]) {
+        // this component stays the same during a step
+        for (int i = 0; i < n; i++) {
+          dfdy[i][j] = 0.0;
+        }
+        continue;
+      }
+      double delta = root * FastMath.max(1.0e-5, FastMath.abs(y[j]));
       shifted[j] = y[j] + delta;
-      final double[] f = computeDerivatives(t, shifted);
+      double[] f = computeDerivatives(t, shifted);
+      if (!isFinite(f)) {
+        // there may be values only on the other side
+        delta = -delta;
+        shifted[j] = y[j] + delta;
+        f = computeDerivatives(t, shifted);
+      }
       for (int i = 0; i < n; i++) {
         dfdy[i][j] = (f[i] - f0[i]) / delta;
       }
@@ -374,6 +447,15 @@ final class RosenbrockIntegrator extends AdaptiveStepsizeIntegrator {
       dfdt[i] = (f[i] - f0[i]) / delta;
     }
     return false;
+  }
+
+  private static boolean isFinite(double[] values) {
+    for (double value : values) {
+      if (!Double.isFinite(value)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static boolean isFinite(double[][] dfdy, double[] dfdt) {

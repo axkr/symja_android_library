@@ -145,6 +145,11 @@ public class ListContourPlot extends ContourPlot {
     graphicsOptions
         .setBoundingBox(new double[] {gridData.xMin, gridData.xMax, gridData.yMin, gridData.yMax});
 
+    // the cells the edge of the region runs through, and the line it follows through each
+    double[][][][] cellClip = ContourPlot.regionClips(defined, region, gridData.zGrid,
+        gridData.xMin, gridData.yMin, gridData.stepX, gridData.stepY, gridData.zGrid.length - 1,
+        gridData.zGrid[0].length - 1);
+
     // Generate Primitives
     IASTAppendable primitives = F.ListAlloc();
     boolean contourLines =
@@ -152,7 +157,7 @@ public class ListContourPlot extends ContourPlot {
     generateContoursFromGrid(primitives, gridData, contoursOption, contourStyle, contourShading,
         colorFunctionScaling, contourLines,
         GraphicsOptions.optionValue(originalAST, S.ColorFunction, S.Automatic), engine, defined,
-        region);
+        cellClip);
 
     // Mesh draws the sampling grid over the contours, as it does for the function plots
     IExpr meshLines = GraphicsOptions.meshGrid(
@@ -161,8 +166,8 @@ public class ListContourPlot extends ContourPlot {
     if (meshLines.isPresent()) {
       primitives.append(meshLines);
     }
-    ContourPlot.appendBoundary(primitives, defined, gridData.xMin, gridData.yMin, gridData.stepX,
-        gridData.stepY, GraphicsOptions.optionValue(originalAST, S.BoundaryStyle, S.Automatic));
+    ContourPlot.appendBoundary(primitives, defined, cellClip, gridData.xMin, gridData.yMin,
+        gridData.stepX, gridData.stepY, GraphicsOptions.optionValue(originalAST, S.BoundaryStyle, S.Automatic));
 
     return createGraphicsFunction(primitives, graphicsOptions, wrappedAST);
   }
@@ -465,7 +470,7 @@ public class ListContourPlot extends ContourPlot {
   private void generateContoursFromGrid(IASTAppendable primitives, GridData gd,
       IExpr contoursOption, IExpr contourStyle, IExpr contourShading, boolean colorFunctionScaling,
       boolean contourLines, IExpr colorFunctionOpt, EvalEngine engine, boolean[][] inside,
-      RegionFunctionFilter region) {
+      double[][][][] cellClip) {
     PlotColorFunction colorMap = PlotColorFunction
         .of(PlotColorFunction.Family.FIELD_2D, colorFunctionOpt, F.booleSymbol(colorFunctionScaling),
             S.ListContourPlot, engine)
@@ -508,10 +513,6 @@ public class ListContourPlot extends ContourPlot {
 
     int gridX = gd.zGrid.length - 1;
     int gridY = gd.zGrid[0].length - 1;
-
-    // the cells the edge of the region runs through, and the line it follows through each
-    double[][][][] cellClip = ContourPlot.regionClips(inside, region, gd.zGrid, gd.xMin, gd.yMin,
-        gd.stepX, gd.stepY, gridX, gridY);
 
     // 1. Shading (Polygons)
     if (contourShading != S.None && !contourShading.isFalse()) {

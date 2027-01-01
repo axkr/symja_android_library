@@ -2,6 +2,7 @@ package org.matheclipse.core.eval.util;
 
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -110,26 +111,25 @@ public final class MachineExpression {
       default:
         break;
     }
-    final Node[] args = new Node[size - 1];
-    for (int i = 1; i < size; i++) {
-      args[i - 1] = node(ast.get(i), indices, engine);
-      if (args[i - 1] == null) {
-        return null;
-      }
+    if (expr.head() instanceof IBuiltInSymbol symbol
+        && symbol.getEvaluator() instanceof MachineFunction function) {
+      final MachineFunction.Call call = function.machineCall(ast);
+      final Node[] numbers = call == null ? null : nodes(call.numbers(), indices, engine);
+      return numbers == null ? null : x -> {
+        final double[] values = new double[numbers.length];
+        for (int i = 0; i < values.length; i++) {
+          values[i] = numbers[i].value(x);
+        }
+        return call.function().machineValue(values);
+      };
+    }
+    final Node[] args = nodes(ast.stream().toList(), indices, engine);
+    if (args == null) {
+      return null;
     }
     if (expr.head() instanceof DelayedValueExpr delayed && args.length == 1) {
       final Node time = args[0];
       return x -> delayed.machineValue(time.value(x));
-    }
-    if (expr.head() instanceof IBuiltInSymbol symbol
-        && symbol.getEvaluator() instanceof MachineFunction function) {
-      return x -> {
-        final double[] values = new double[args.length];
-        for (int i = 0; i < values.length; i++) {
-          values[i] = args[i].value(x);
-        }
-        return function.machineValue(values);
-      };
     }
     switch (expr.headID()) {
       case ID.Plus:
@@ -180,6 +180,18 @@ public final class MachineExpression {
         return args.length == 1 ? unary(expr.headID(), args[0])
             : args.length == 2 ? binary(expr.headID(), args[0], args[1]) : null;
     }
+  }
+
+  /** @return <code>null</code> if one of the expressions isn't translated */
+  private static Node[] nodes(List<IExpr> exprs, Map<IExpr, Integer> indices, EvalEngine engine) {
+    final Node[] nodes = new Node[exprs.size()];
+    for (int i = 0; i < nodes.length; i++) {
+      nodes[i] = node(exprs.get(i), indices, engine);
+      if (nodes[i] == null) {
+        return null;
+      }
+    }
+    return nodes;
   }
 
   private static Node piecewise(IAST piecewise, Map<IExpr, Integer> indices, EvalEngine engine) {

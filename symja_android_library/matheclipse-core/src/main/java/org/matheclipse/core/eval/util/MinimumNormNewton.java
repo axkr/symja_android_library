@@ -1,5 +1,15 @@
 package org.matheclipse.core.eval.util;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import org.hipparchus.linear.Array2DRowRealMatrix;
 import org.hipparchus.linear.ArrayRealVector;
@@ -9,7 +19,6 @@ import org.hipparchus.linear.SingularValueDecomposition;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.F;
-import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 
 /**
@@ -71,6 +80,47 @@ public final class MinimumNormNewton {
     return x;
   }
 
+  /** The positions of the variables which each of the equations contains, in ascending order. */
+  public static int[][] variablesOf(IExpr[] equations, IExpr[] variables) {
+    Map<IExpr, Integer> positions = new HashMap<>();
+    for (int i = 0; i < variables.length; i++) {
+      positions.put(variables[i], i);
+    }
+    int[][] result = new int[equations.length][];
+    for (int j = 0; j < result.length; j++) {
+      BitSet used = new BitSet();
+      equations[j].isFree(x -> {
+        Integer position = positions.get(x);
+        if (position != null) {
+          used.set(position);
+        }
+        return false;
+      }, true);
+      result[j] = used.stream().toArray();
+    }
+    return result;
+  }
+
+  /** The positions of the equations with each of the variables. */
+  private static int[][] equationsWith(IExpr[] equations, IExpr[] variables) {
+    BitSet[] uses = new BitSet[variables.length];
+    Arrays.setAll(uses, i -> new BitSet());
+    int[][] contained = variablesOf(equations, variables);
+    for (int j = 0; j < contained.length; j++) {
+      for (int i : contained[j]) {
+        uses[i].set(j);
+      }
+    }
+    return Arrays.stream(uses).map(used -> used.stream().toArray()).toArray(int[][]::new);
+  }
+
+  private static MachineExpression[] compiled(IExpr[] equations, IExpr[] variables,
+      EvalEngine engine) {
+    return Arrays.stream(equations)
+        .map(equation -> MachineExpression.compile(equation, variables, engine))
+        .toArray(MachineExpression[]::new);
+  }
+
   /**
    * Solve <code>equations == 0</code> near the given values.
    *
@@ -83,24 +133,23 @@ public final class MinimumNormNewton {
       EvalEngine engine) {
     final int m = equations.length;
     final int n = variables.length;
-    MachineExpression[] machine = new MachineExpression[m];
-    for (int j = 0; j < m; j++) {
-      machine[j] = MachineExpression.compile(equations[j], variables, engine);
-    }
+    MachineExpression[] machine = compiled(equations, variables, engine);
+    int[][] uses = equationsWith(equations, variables);
+    int[] all = IntStream.range(0, m).toArray();
     double[] x = start.clone();
     for (int step = 0; step < MAX_STEPS; step++) {
-      engine.checkTimeLimit();
-      double[] residual = values(equations, machine, variables, x, engine);
+      double[] residual = values(all, equations, machine, variables, x, engine);
       double[][] jacobian = new double[m][n];
       for (int i = 0; i < n; i++) {
+        engine.checkTimeLimit();
         double h = 1.0e-6 * Math.max(1.0, Math.abs(x[i]));
         double[] next = x.clone();
         next[i] = x[i] + h;
-        double[] above = values(equations, machine, variables, next, engine);
+        double[] above = values(uses[i], equations, machine, variables, next, engine);
         next[i] = x[i] - h;
-        double[] below = values(equations, machine, variables, next, engine);
-        for (int j = 0; j < m; j++) {
-          jacobian[j][i] = (above[j] - below[j]) / (2.0 * h);
+        double[] below = values(uses[i], equations, machine, variables, next, engine);
+        for (int k = 0; k < uses[i].length; k++) {
+          jacobian[uses[i][k]][i] = (above[k] - below[k]) / (2.0 * h);
         }
       }
       // equations between large and between small numbers count the same
@@ -128,7 +177,7 @@ public final class MinimumNormNewton {
         largestValue = Math.max(largestValue, Math.abs(x[i]));
       }
       if (largestStep <= STEP_TOLERANCE * largestValue) {
-        double[] left = values(equations, machine, variables, x, engine);
+        double[] left = values(all, equations, machine, variables, x, engine);
         for (int j = 0; j < m; j++) {
           if (!(Math.abs(left[j]) <= RESIDUAL_TOLERANCE * largestValue
               * Math.max(1.0, rowScale[j]))) {
@@ -162,50 +211,29 @@ public final class MinimumNormNewton {
    */
   public static double[] solveDamped(IExpr[] equations, IExpr[] variables, double[] start,
       double[] scale, boolean isNearer, EvalEngine engine) {
-    final int m = equations.length;
-    final int n = variables.length;
-    MachineExpression[] machine = new MachineExpression[m];
-    for (int j = 0; j < m; j++) {
-      machine[j] = MachineExpression.compile(equations[j], variables, engine);
-    }
-    // the equations with each variable
-    int[][] uses = new int[n][];
-    for (int i = 0; i < n; i++) {
-      IExpr variable = variables[i];
-      uses[i] = IntStream.range(0, m).filter(j -> !equations[j].isFree(variable)).toArray();
-    }
-    int[] all = IntStream.range(0, m).toArray();
+    MachineExpression[] machine = compiled(equations, variables, engine);
     double[] x = start.clone();
+    final int n = x.length;
+    int[] all = IntStream.range(0, equations.length).toArray();
     double[] residual = valuesOrNull(all, equations, machine, variables, x, engine);
     if (residual == null) {
       return null;
     }
+    int[][] uses = equationsWith(equations, variables);
+    if (all.length == n && n > MAX_DENSE) {
+      return solveSparse(uses, equations, machine, variables, x, residual, scale, isNearer, engine);
+    }
     double damping = isNearer ? DAMPING : MIN_DAMPING;
     for (int step = 0; step < (isNearer ? MAX_DAMPED_STEPS : MAX_STEPS); step++) {
-      double[] rowScale = new double[m];
-      double[][] jacobian = jacobian(uses, equations, machine, variables, x, residual, scale, engine);
-      double[] weighted = new double[m];
-      for (int j = 0; j < m; j++) {
-        for (double value : jacobian[j]) {
-          rowScale[j] = Math.max(rowScale[j], Math.abs(value));
-        }
-        if (!Double.isFinite(rowScale[j])) {
-          return null;
-        }
-        rowScale[j] = rowScale[j] == 0.0 ? 1.0 : rowScale[j];
-        for (int i = 0; i < n; i++) {
-          jacobian[j][i] /= rowScale[j];
-        }
-        weighted[j] = residual[j] / rowScale[j];
-      }
-      double error = norm(weighted);
-      if (error <= STEP_TOLERANCE) {
-        return x;
+      Linear linear = Linear.of(
+          jacobian(uses, equations, machine, variables, x, residual, scale, engine), residual);
+      if (linear == null || linear.error <= STEP_TOLERANCE) {
+        return linear == null ? null : x;
       }
       SingularValueDecomposition svd =
-          new SingularValueDecomposition(new Array2DRowRealMatrix(jacobian, false));
+          new SingularValueDecomposition(new Array2DRowRealMatrix(linear.jacobian, false));
       double[] values = svd.getSingularValues();
-      double[] projected = svd.getUT().operate(weighted);
+      double[] projected = svd.getUT().operate(linear.residual);
       double[] next = null;
       double stepSize = 0.0;
       for (; damping <= MAX_DAMPING; damping *= 10.0) {
@@ -223,30 +251,276 @@ public final class MinimumNormNewton {
           stepSize = Math.max(stepSize, Math.abs(delta[i]));
         }
         double[] left = valuesOrNull(all, equations, machine, variables, candidate, engine);
-        if (left != null) {
-          double[] weightedLeft = new double[m];
-          for (int j = 0; j < m; j++) {
-            weightedLeft[j] = left[j] / rowScale[j];
-          }
-          if (!isNearer || norm(weightedLeft) < error) {
-            next = candidate;
-            residual = left;
-            break;
-          }
+        if (left != null && (!isNearer || norm(weighted(left, linear.rowScale)) < linear.error)) {
+          next = candidate;
+          residual = left;
+          break;
         }
       }
       if (next == null) {
         // rounding errors
-        return error <= RESIDUAL_TOLERANCE ? x : null;
+        return linear.error <= RESIDUAL_TOLERANCE ? x : null;
       }
       x = next;
       damping = Math.max(damping / 100.0, MIN_DAMPING);
       if (stepSize <= STEP_TOLERANCE) {
         // rounding errors, or a point where the equations are nearest to zero
-        return error <= RESIDUAL_TOLERANCE ? x : null;
+        return linear.error <= RESIDUAL_TOLERANCE ? x : null;
       }
     }
     return null;
+  }
+
+  /** Divide each row by its largest value; <code>null</code> if a value isn't finite. */
+  private static double[] scaleRows(double[][] matrix) {
+    double[] scale = new double[matrix.length];
+    for (int j = 0; j < scale.length; j++) {
+      for (double value : matrix[j]) {
+        scale[j] = Math.max(scale[j], Math.abs(value));
+      }
+      if (!Double.isFinite(scale[j])) {
+        return null;
+      }
+      scale[j] = scale[j] == 0.0 ? 1.0 : scale[j];
+      for (int i = 0; i < matrix[j].length; i++) {
+        matrix[j][i] /= scale[j];
+      }
+    }
+    return scale;
+  }
+
+  private static double[] weighted(double[] residual, double[] rowScale) {
+    double[] weighted = new double[residual.length];
+    Arrays.setAll(weighted, j -> residual[j] / rowScale[j]);
+    return weighted;
+  }
+
+  /**
+   * The linear equations of a step.
+   *
+   * @param jacobian the slopes, where the largest one of each row is 1
+   * @param rowScale what the rows were divided by
+   * @param residual the residuals, divided in the same way
+   * @param error the norm of these residuals
+   */
+  private record Linear(double[][] jacobian, double[] rowScale, double[] residual, double error) {
+
+    /** Scale the slopes; <code>null</code> if one of them isn't finite. */
+    static Linear of(double[][] jacobian, double[] residual) {
+      double[] rowScale = scaleRows(jacobian);
+      if (rowScale == null) {
+        return null;
+      }
+      double[] weighted = weighted(residual, rowScale);
+      return new Linear(jacobian, rowScale, weighted, norm(weighted));
+    }
+  }
+
+  /** The most equations whose singular values are computed in each damped step. */
+  private static final int MAX_DENSE = 120;
+  /** The smallest part of a step of a large system. */
+  private static final double SMALLEST_PART = 1.0e-6;
+
+  /** Newton's method for as many equations as variables, most of which are in few equations. */
+  private static double[] solveSparse(int[][] uses, IExpr[] equations, MachineExpression[] machine,
+      IExpr[] variables, double[] start, double[] startResidual, double[] scale, boolean isNearer,
+      EvalEngine engine) {
+    int[] all = IntStream.range(0, equations.length).toArray();
+    double[] x = start;
+    double[] residual = startResidual;
+    for (int step = 0; step < MAX_DAMPED_STEPS; step++) {
+      Linear linear = Linear.of(
+          jacobian(uses, equations, machine, variables, x, residual, scale, engine), residual);
+      if (linear == null || linear.error <= STEP_TOLERANCE) {
+        return linear == null ? null : x;
+      }
+      UnaryOperator<double[]> values =
+          candidate -> valuesOrNull(all, equations, machine, variables, candidate, engine);
+      double[] delta = eliminated(linear.jacobian, linear.residual, 0.0, engine);
+      Next next = Next.of(x, delta, scale, linear, isNearer, values);
+      if (next == null && linear.error > RESIDUAL_TOLERANCE || size(delta) > LARGE_STEP) {
+        // if an equation follows from the others, the errors of the slopes may hide it
+        Next other = Next.of(x, eliminated(linear.jacobian, linear.residual, SLOPE_ERROR, engine),
+            scale, linear, isNearer, values);
+        if (next == null || other != null && other.error <= 2.0 * next.error) {
+          next = other;
+        }
+      }
+      if (next == null || next.stepSize <= STEP_TOLERANCE) {
+        // rounding errors, or a point where the equations are nearest to zero
+        return linear.error <= RESIDUAL_TOLERANCE ? next == null ? x : next.x : null;
+      }
+      x = next.x;
+      residual = next.residual;
+    }
+    return null;
+  }
+
+  /** A step relative to the sizes of the variables which may come from errors of the slopes. */
+  private static final double LARGE_STEP = 1.0e4;
+
+  private static double size(double[] delta) {
+    return Arrays.stream(delta).map(Math::abs).max().orElse(0.0);
+  }
+
+  /** The values after a step of a large system, the residuals there and their weighted norm. */
+  private record Next(double[] x, double[] residual, double stepSize, double error) {
+
+    /** Go as far as the equations have values; <code>null</code> if there is no such way. */
+    static Next of(double[] x, double[] delta, double[] scale, Linear linear, boolean isNearer,
+        UnaryOperator<double[]> values) {
+      for (double part = 1.0; part >= SMALLEST_PART; part /= 2) {
+        double[] candidate = x.clone();
+        for (int i = 0; i < delta.length; i++) {
+          candidate[i] -= part * delta[i] * scale[i];
+        }
+        double[] left = values.apply(candidate);
+        double error = left == null ? Double.NaN : norm(weighted(left, linear.rowScale));
+        if (left != null && (!isNearer || error < (1.0 - part / 4) * linear.error)) {
+          return new Next(candidate, left, part * size(delta), error);
+        }
+      }
+      return null;
+    }
+  }
+
+  /** The relative error of a slope, which is calculated from two values. */
+  private static final double SLOPE_ERROR = 1.0e-6;
+
+  /** The part of the largest number in a column which its pivot may be. */
+  private static final double PIVOT_PART = 0.1;
+
+  /**
+   * The solution of <code>a.x == b</code> for a square matrix which consists mostly of zeros, with
+   * the columns and rows of few numbers first. If the matrix is singular, this is the shortest one
+   * for as many rows as there are independent ones; the other rows may contradict them.
+   *
+   * @param rounding the relative size of a difference of two numbers which counts as zero
+   */
+  static double[] eliminated(double[][] a, double[] b, double rounding, EvalEngine engine) {
+    int n = b.length;
+    double[] right = b.clone();
+    List<Map<Integer, Double>> rows = new ArrayList<>();
+    List<Set<Integer>> columns = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      columns.add(new HashSet<>());
+    }
+    for (int j = 0; j < n; j++) {
+      Map<Integer, Double> row = new HashMap<>();
+      for (int i = 0; i < n; i++) {
+        if (a[j][i] != 0.0) {
+          row.put(i, a[j][i]);
+          columns.get(i).add(j);
+        }
+      }
+      rows.add(row);
+    }
+    BitSet open = new BitSet();
+    open.set(0, n);
+    int[] pivotRow = new int[n];
+    int[] pivotColumn = new int[n];
+    int rank = 0;
+    List<Integer> free = new ArrayList<>();
+    while (!open.isEmpty()) {
+      engine.checkTimeLimit();
+      int column = open.stream().boxed().min(Comparator.comparingInt(i -> columns.get(i).size()))
+          .get();
+      double largest = columns.get(column).stream()
+          .mapToDouble(j -> Math.abs(rows.get(j).get(column))).max().orElse(0.0);
+      if (!(largest > RANK_TOLERANCE)) {
+        // the other rows don't determine this value
+        open.clear(column);
+        free.add(column);
+        columns.get(column).forEach(j -> rows.get(j).remove(column));
+        columns.get(column).clear();
+        continue;
+      }
+      int row = columns.get(column).stream()
+          .filter(j -> Math.abs(rows.get(j).get(column)) >= PIVOT_PART * largest)
+          .min(Comparator.<Integer>comparingInt(j -> rows.get(j).size())
+              .thenComparing(Comparator.naturalOrder()))
+          .get();
+      pivotRow[rank] = row;
+      pivotColumn[rank++] = column;
+      open.clear(column);
+      Map<Integer, Double> pivot = rows.get(row);
+      pivot.keySet().forEach(i -> columns.get(i).remove(row));
+      double value = pivot.get(column);
+      for (int j : columns.get(column)) {
+        Map<Integer, Double> other = rows.get(j);
+        double factor = other.remove(column) / value;
+        right[j] -= factor * right[row];
+        pivot.forEach((i, entry) -> {
+          if (i != column) {
+            other.merge(i, -factor * entry, (x, y) -> Math.abs(x + y) <= rounding * Math.abs(x)
+                ? 0.0
+                : x + y);
+            columns.get(i).add(j);
+          }
+        });
+      }
+      columns.get(column).clear();
+    }
+    int[] order = Arrays.copyOf(pivotRow, rank);
+    double[] x = substituted(rows, order, pivotColumn, right, new double[n]);
+    if (free.isEmpty()) {
+      return x;
+    }
+    // the changes of the solution with each of the free values
+    double[][] changes = new double[free.size()][];
+    for (int i = 0; i < changes.length; i++) {
+      engine.checkTimeLimit();
+      double[] unit = new double[n];
+      unit[free.get(i)] = 1.0;
+      changes[i] = substituted(rows, order, pivotColumn, new double[n], unit);
+    }
+    double[][] products = new double[changes.length][changes.length];
+    double[] way = new double[changes.length];
+    for (int i = 0; i < changes.length; i++) {
+      way[i] = -product(changes[i], x);
+      for (int k = 0; k < changes.length; k++) {
+        products[i][k] = product(changes[i], changes[k]);
+      }
+    }
+    double[] shortest = linearSolve(products, way);
+    for (int i = 0; shortest != null && i < changes.length; i++) {
+      for (int k = 0; k < n; k++) {
+        x[k] += shortest[i] * changes[i][k];
+      }
+    }
+    return x;
+  }
+
+  private static double product(double[] a, double[] b) {
+    double sum = 0.0;
+    for (int i = 0; i < a.length; i++) {
+      sum += a[i] * b[i];
+    }
+    return sum;
+  }
+
+  /**
+   * The values of the columns with a pivot.
+   *
+   * @param rows the rows after the elimination
+   * @param pivotRow the rows with a pivot in their order
+   * @param x the values of the other columns, which gets the result
+   */
+  private static double[] substituted(List<Map<Integer, Double>> rows, int[] pivotRow,
+      int[] pivotColumn, double[] right, double[] x) {
+    for (int k = pivotRow.length - 1; k >= 0; k--) {
+      double sum = right[pivotRow[k]];
+      double value = Double.NaN;
+      for (Map.Entry<Integer, Double> entry : rows.get(pivotRow[k]).entrySet()) {
+        if (entry.getKey() == pivotColumn[k]) {
+          value = entry.getValue();
+        } else {
+          sum -= entry.getValue() * x[entry.getKey()];
+        }
+      }
+      x[pivotColumn[k]] = sum / value;
+    }
+    return x;
   }
 
   private static double norm(double[] values) {
@@ -283,36 +557,30 @@ public final class MinimumNormNewton {
   /** The values of some of the equations, <code>null</code> if one of them has none. */
   private static double[] valuesOrNull(int[] numbers, IExpr[] equations,
       MachineExpression[] machine, IExpr[] variables, double[] x, EvalEngine engine) {
-    double[] result = new double[numbers.length];
     try {
-      for (int k = 0; k < result.length; k++) {
-        int j = numbers[k];
-        result[k] = values(new IExpr[] {equations[j]}, new MachineExpression[] {machine[j]},
-            variables, x, engine)[0];
-        if (!Double.isFinite(result[k])) {
-          return null;
-        }
-      }
-      return result;
+      double[] result = values(numbers, equations, machine, variables, x, engine);
+      return Arrays.stream(result).allMatch(Double::isFinite) ? result : null;
     } catch (ArgumentTypeException noValue) {
       return null;
     }
   }
 
-  private static double[] values(IExpr[] equations, MachineExpression[] machine,
+  /** The values of the equations with these numbers. */
+  private static double[] values(int[] numbers, IExpr[] equations, MachineExpression[] machine,
       IExpr[] variables, double[] x, EvalEngine engine) {
-    double[] result = new double[equations.length];
-    IASTAppendable rules = null;
-    for (int j = 0; j < result.length; j++) {
-      result[j] = machine[j] != null ? machine[j].value(x) : Double.NaN;
-      if (!Double.isFinite(result[j])) {
+    double[] result = new double[numbers.length];
+    Map<IExpr, IExpr> rules = null;
+    for (int k = 0; k < result.length; k++) {
+      int j = numbers[k];
+      result[k] = machine[j] != null ? machine[j].value(x) : Double.NaN;
+      if (!Double.isFinite(result[k])) {
         if (rules == null) {
-          rules = F.ListAlloc(x.length);
+          rules = new HashMap<>();
           for (int i = 0; i < x.length; i++) {
-            rules.append(F.Rule(variables[i], F.num(x[i])));
+            rules.put(variables[i], F.num(x[i]));
           }
         }
-        result[j] = engine.evalN(F.subst(equations[j], rules)).evalfNaN();
+        result[k] = engine.evalN(F.subst(equations[j], rules)).evalfNaN();
       }
     }
     return result;

@@ -887,58 +887,75 @@ public class GraphicsOptions {
    * The outline of a sampled rectangle: its rim, and the rim of every hole in it.
    *
    * <p>
-   * This is what {@code BoundaryStyle} draws for the plots that sample a grid. A grid edge is on
-   * the outline when both of its ends carry a value but the drawing stops there - either because
-   * the edge is on the border of the sampled rectangle, or because one of the two cells beside it
-   * is missing a corner. That covers the edge a {@code RegionFunction} cuts and the hole a function
-   * without a value leaves without either of them having to say so. It is the two dimensional twin
-   * of {@code Plot3DTools.surfaceBoundary}.
+   * This is what {@code BoundaryStyle} draws for the plots that sample a grid. The side of a cell
+   * is on the outline when the cell is drawn and the one on the other side of it is not - because
+   * it lies beyond the border of the sampled rectangle, or because one of its corners has no value.
+   * A cell the edge of a region runs through is drawn up to the line that cuts it, so the outline
+   * runs along that line. It is the two dimensional twin of the outline {@code Plot3DTools} draws.
    *
    * @param defined which grid nodes carry a value, indexed {@code [x][y]}
+   * @param cellClip the line the edge of a region follows through each cell, as
+   *        {@link RegionClip#cellBoundary} returns it, {@code null} for a cell which isn't cut;
+   *        {@code null} when there is no region
    * @param x0 the x coordinate of node {@code 0}
    * @param y0 the y coordinate of node {@code 0}
    * @param stepX the x distance between neighbouring nodes
    * @param stepY the y distance between neighbouring nodes
    */
-  public static IASTAppendable gridBoundary(boolean[][] defined, double x0, double y0, double stepX,
-      double stepY) {
+  public static IASTAppendable gridBoundary(boolean[][] defined, double[][][][] cellClip, double x0,
+      double y0, double stepX, double stepY) {
     int nx = defined.length;
     int ny = nx > 0 ? defined[0].length : 0;
     IASTAppendable lines = F.ListAlloc(Math.max(4, nx + ny));
-    if (nx < 2 || ny < 2) {
-      return lines;
-    }
-    for (int i = 0; i < nx; i++) {
-      for (int j = 0; j < ny; j++) {
-        if (!defined[i][j]) {
+    for (int i = 0; i + 1 < nx; i++) {
+      for (int j = 0; j + 1 < ny; j++) {
+        if (!cellDrawn(defined, cellClip, i, j)) {
           continue;
         }
-        if (i + 1 < nx && defined[i + 1][j] //
-            && (!cellComplete(defined, i, j - 1) || !cellComplete(defined, i, j))) {
-          lines.append(gridSegment(x0, y0, stepX, stepY, i, j, i + 1, j));
+        final double[][] corners = {{x0 + i * stepX, y0 + j * stepY},
+            {x0 + (i + 1) * stepX, y0 + j * stepY}, {x0 + (i + 1) * stepX, y0 + (j + 1) * stepY},
+            {x0 + i * stepX, y0 + (j + 1) * stepY}};
+        final boolean[] inside =
+            {defined[i][j], defined[i + 1][j], defined[i + 1][j + 1], defined[i][j + 1]};
+        // the cells beside the four sides, in the order the corners are walked
+        final boolean[] open = {!cellDrawn(defined, cellClip, i, j - 1),
+            !cellDrawn(defined, cellClip, i + 1, j), !cellDrawn(defined, cellClip, i, j + 1),
+            !cellDrawn(defined, cellClip, i - 1, j)};
+        int crossings = 0;
+        for (int k = 0; k < 4; k++) {
+          final int next = (k + 1) % 4;
+          if (inside[k] && inside[next]) {
+            if (open[k]) {
+              lines.append(lineSegment(corners[k], corners[next]));
+            }
+          } else if (inside[k] != inside[next]) {
+            // the crossings are found in this same order
+            final double[] crossing = cellClip[i][j][crossings++];
+            if (open[k]) {
+              lines.append(lineSegment(corners[inside[k] ? k : next], crossing));
+            }
+          }
         }
-        if (j + 1 < ny && defined[i][j + 1] //
-            && (!cellComplete(defined, i - 1, j) || !cellComplete(defined, i, j))) {
-          lines.append(gridSegment(x0, y0, stepX, stepY, i, j, i, j + 1));
+        if (crossings > 0) {
+          lines.append(lineSegment(cellClip[i][j][0], cellClip[i][j][1]));
         }
       }
     }
     return lines;
   }
 
-  /** Whether the cell whose lower corner is {@code (i, j)} exists and has all four corners. */
-  private static boolean cellComplete(boolean[][] defined, int i, int j) {
+  /** Whether the cell whose lower corner is {@code (i, j)} exists and is drawn, whole or cut. */
+  private static boolean cellDrawn(boolean[][] defined, double[][][][] cellClip, int i, int j) {
     if (i < 0 || j < 0 || i + 1 >= defined.length || j + 1 >= defined[0].length) {
       return false;
     }
-    return defined[i][j] && defined[i + 1][j] && defined[i][j + 1] && defined[i + 1][j + 1];
+    return defined[i][j] && defined[i + 1][j] && defined[i][j + 1] && defined[i + 1][j + 1]
+        || cellClip != null && cellClip[i][j] != null;
   }
 
-  private static IExpr gridSegment(double x0, double y0, double stepX, double stepY, int i1, int j1,
-      int i2, int j2) {
-    return F.Line(F.List(//
-        F.List(F.num(x0 + i1 * stepX), F.num(y0 + j1 * stepY)), //
-        F.List(F.num(x0 + i2 * stepX), F.num(y0 + j2 * stepY))));
+  private static IExpr lineSegment(double[] from, double[] to) {
+    return F.Line(F.List(F.List(F.num(from[0]), F.num(from[1])), //
+        F.List(F.num(to[0]), F.num(to[1]))));
   }
 
   /**

@@ -154,7 +154,8 @@ public final class RegionClip {
    *
    * @param corners the four cell corners, in order round it
    * @param inside whether each corner belongs to the region, in the same order
-   * @return {@code {pointA, pointB, referencePointInside}}, or {@code null}
+   * @return {@code {pointA, pointB, referencePointInside}}, or {@code null}; the two points come in
+   *         the order their sides are walked in, starting at the first corner
    */
   public static double[][] cellBoundary(Membership member, double[][] corners, boolean[] inside) {
     double[][] crossings = new double[4][];

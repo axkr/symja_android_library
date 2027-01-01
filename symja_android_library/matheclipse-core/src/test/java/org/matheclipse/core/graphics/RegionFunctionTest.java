@@ -2,13 +2,21 @@ package org.matheclipse.core.graphics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
+import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 
 /**
@@ -337,6 +345,85 @@ public class RegionFunctionTest {
     }
   }
 
+  /** The sides of the polygons as pairs of points, and how many polygons each belongs to. */
+  private static Map<Set<IExpr>, Integer> polygonSides(IExpr graphic) {
+    Map<Set<IExpr>, Integer> sides = new HashMap<>();
+    IAST points = (IAST) evaluator.getEvalEngine()
+        .evaluate(F.First(F.Cases(graphic, F.$b(S.GraphicsComplex), F.CInfinity))).first();
+    IAST polygons = (IAST) evaluator.getEvalEngine()
+        .evaluate(F.Cases(graphic, F.$b(S.Polygon), F.CInfinity));
+    for (IExpr polygon : polygons) {
+      IAST faces = (IAST) polygon.first();
+      for (IExpr element : faces.arg1().isList() ? faces : F.list(faces)) {
+        IAST face = (IAST) element;
+        for (int k = 1; k <= face.argSize(); k++) {
+          IExpr from = points.get(face.get(k).toIntDefault());
+          IExpr to = points.get(face.get(k % face.argSize() + 1).toIntDefault());
+          if (!from.equals(to)) {
+            sides.merge(Set.of(from, to), 1, Integer::sum);
+          }
+        }
+      }
+    }
+    return sides;
+  }
+
+  /** The segments of the lines as pairs of points, the points taken from the complex or given. */
+  private static Set<Set<IExpr>> lineSegments(IExpr graphic) {
+    Set<Set<IExpr>> segments = new HashSet<>();
+    IAST points = (IAST) evaluator.getEvalEngine()
+        .evaluate(F.First(F.Cases(graphic, F.$b(S.GraphicsComplex), F.CInfinity))).first();
+    IAST lines =
+        (IAST) evaluator.getEvalEngine().evaluate(F.Cases(graphic, F.$b(S.Line), F.CInfinity));
+    for (IExpr line : lines) {
+      IAST list = (IAST) line.first();
+      // one segment of two points in space, or a list of pairs of vertex numbers
+      boolean spatial = list.arg1().first().isReal() && list.arg1().argSize() == 3;
+      for (IExpr element : spatial ? F.list(list) : list) {
+        IAST pair = (IAST) element;
+        IExpr from = spatial ? pair.arg1() : points.get(pair.arg1().toIntDefault());
+        IExpr to = spatial ? pair.arg2() : points.get(pair.arg2().toIntDefault());
+        segments.add(Set.of(from, to));
+      }
+    }
+    return segments;
+  }
+
+  /**
+   * The outline runs along the edge of the patches a region leaves, not across them.
+   *
+   * <p>
+   * A side of the outline belongs to one polygon; a side two polygons share lies inside a patch.
+   * The patches here are only a few samples wide, so most of each of them is cells the region cut.
+   */
+  @Test
+  public void theOutlineIsNotDrawnOnThePatches() {
+    String[] plots = { //
+        "RevolutionPlot3D({2+Cos(t),Sin(t)},{t,0,3},PlotPoints->20,"
+            + "RegionFunction->Function({x,y,z,t,p,r},Sin(5*t)*Sin(4*p)>0.2)",
+        "RevolutionPlot3D({2+Cos(t),Sin(t)},{t,0,3},PlotPoints->20,MeshShading->{Red,Blue},"
+            + "RegionFunction->Function({x,y,z,t,p,r},Sin(5*t)*Sin(4*p)>0.2)",
+        "ParametricPlot3D({u,v,u*v},{u,0,3},{v,0,3},PlotPoints->20,"
+            + "RegionFunction->Function({x,y,z,u,v},Sin(5*u)*Sin(4*v)>0.2)",
+        "SphericalPlot3D(2+Cos(t),{t,0,3},{p,0,6},PlotPoints->20,"
+            + "RegionFunction->Function({x,y,z,t,p,r},Sin(5*t)*Sin(4*p)>0.2)",
+        "ComplexPlot3D(z^2,{z,-2-2*I,2+2*I},PlotPoints->20,"
+            + "RegionFunction->Function({z,f},Sin(4*Re(z))*Sin(3*Im(z))>0.2)",
+        "Plot3D(x-y,{x,0,3},{y,0,3},PlotPoints->20,"
+            + "RegionFunction->Function({x,y,z},Sin(5*x)*Sin(4*y)>0.2)"};
+    for (String plot : plots) {
+      IExpr graphic = evaluator.eval(plot + ",Mesh->None,BoundaryStyle->Yellow)");
+      Set<Set<IExpr>> rim = new HashSet<>();
+      polygonSides(graphic).forEach((side, polygons) -> {
+        if (polygons == 1) {
+          rim.add(side);
+        }
+      });
+      assertTrue(rim.size() > 50, plot + " has patches");
+      assertEquals(rim, lineSegments(graphic), plot);
+    }
+  }
+
   /**
    * {@code ComplexPlot3D} outlines the domain it drew.
    *
@@ -377,6 +464,90 @@ public class RegionFunctionTest {
 
     String density = "DensityPlot(x*y,{x,0,3},{y,0,3},PlotPoints->10";
     assertTrue(lines(density + ",BoundaryStyle->Red)") > lines(density + ")"));
+  }
+
+  /**
+   * The polylines of a {@code Line} as {@code {x, y}} points: {@code points} are given as they are
+   * or as vertex numbers of the complex with the coordinates {@code vertices}.
+   */
+  private static void polylines(IAST points, IAST vertices, List<double[][]> result) {
+    if (points.arg1().isList() && points.arg1().first().isList()
+        || points.arg1().isList() && points.arg1().first().isInteger()) {
+      for (IExpr part : points) {
+        polylines((IAST) part, vertices, result);
+      }
+      return;
+    }
+    double[][] line = new double[points.argSize()][];
+    for (int k = 0; k < line.length; k++) {
+      IExpr point = points.get(k + 1);
+      IExpr at = point.isList() ? point : vertices.get(point.toIntDefault());
+      line[k] = new double[] {at.first().evalf(), at.second().evalf()};
+    }
+    result.add(line);
+  }
+
+  /** The lines drawn in {@code Yellow}, which is the style the outline is asked for in. */
+  private static List<double[][]> yellowLines(String plot) {
+    List<double[][]> result = new ArrayList<>();
+    IExpr graphic = evaluator.eval(plot);
+    IAST complexes = (IAST) evaluator.getEvalEngine()
+        .evaluate(F.Cases(graphic, F.$b(S.GraphicsComplex), F.CInfinity));
+    IAST vertices = complexes.isEmpty() ? F.CEmptyList : (IAST) complexes.arg1().first();
+    IAST groups = (IAST) evaluator.getEvalEngine()
+        .evaluate(F.Cases(graphic, F.List(F.eval(S.Yellow), F.$ps("x")), F.CInfinity));
+    for (IExpr group : groups) {
+      for (IExpr line : (IAST) evaluator.getEvalEngine()
+          .evaluate(F.Cases(group, F.$b(S.Line), F.CInfinity))) {
+        polylines((IAST) line.first(), vertices, result);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The outline follows the edge of the region, not the cells of the sampling grid inside it: a
+   * quarter of a disc is outlined by its arc and its two radii on the rim of the plot.
+   */
+  @Test
+  public void theFlatOutlineFollowsTheRegionEdge() {
+    String region = "RegionFunction->Function({x,y,z},x^2+y^2<2.25),BoundaryStyle->Yellow)";
+    String data = "(Table(x+2*y,{y,0,2,0.1},{x,0,2,0.1}),DataRange->{{0,2},{0,2}},";
+    String[] plots = { //
+        "ContourPlot(x+2*y,{x,0,2},{y,0,2},PlotPoints->20," + region,
+        "DensityPlot(x+2*y,{x,0,2},{y,0,2},PlotPoints->20," + region,
+        "ListContourPlot" + data + region, //
+        "ListDensityPlot" + data + region};
+    for (String plot : plots) {
+      double length = 0.0;
+      for (double[][] line : yellowLines(plot)) {
+        for (int k = 0; k < line.length; k++) {
+          double x = line[k][0];
+          double y = line[k][1];
+          double offEdge = Math.min(Math.min(x, y), Math.abs(Math.hypot(x, y) - 1.5));
+          assertEquals(0.0, offEdge, 0.005, plot + " at " + x + ", " + y);
+          if (k > 0) {
+            length += Math.hypot(x - line[k - 1][0], y - line[k - 1][1]);
+          }
+        }
+      }
+      assertEquals(3.0 + 0.75 * Math.PI, length, 0.02, plot);
+    }
+  }
+
+  /** Without a region the outline is the frame, and the frame of a hole without values. */
+  @Test
+  public void theFlatOutlineGoesRoundAHole() {
+    String plot = "DensityPlot(If(Abs(x-2)<0.9&&Abs(y-2)<0.9,Indeterminate,x+y),{x,0,4},{y,0,4},"
+        + "PlotPoints->8,BoundaryStyle->Yellow)";
+    double length = 0.0;
+    for (double[][] line : yellowLines(plot)) {
+      for (int k = 1; k < line.length; k++) {
+        length += Math.hypot(line[k][0] - line[k - 1][0], line[k][1] - line[k - 1][1]);
+      }
+    }
+    // the samples at 1.5, 2 and 2.5 have no value, which leaves the hole from 1 to 3
+    assertEquals(16.0 + 8.0, length, 1.0e-9);
   }
 
   // -----------------------------------------------------------------------------------------
