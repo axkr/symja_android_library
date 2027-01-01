@@ -130,11 +130,19 @@ public class GraphicsComplexBuilder {
    * seamless continuous mesh for lighting calculation.
    */
   public int addVertex(double x, double y, double z, double[] normal, IExpr color) {
+    return addVertex(0, x, y, z, normal, color);
+  }
+
+  /**
+   * Adds a vertex of one <code>part</code> of a surface. It is welded to the vertices of the same
+   * part only, so that two parts which meet in a sharp edge keep their own normals there.
+   */
+  public int addVertex(int part, double x, double y, double z, double[] normal, IExpr color) {
     // Scaled rounding eliminates microscopic floating-point seam gaps
     long kx = Math.round(x * 1e5);
     long ky = Math.round(y * 1e5);
     long kz = Math.round(z * 1e5);
-    String key = kx + "_" + ky + "_" + kz;
+    String key = part == 0 ? kx + "_" + ky + "_" + kz : kx + "_" + ky + "_" + kz + "_" + part;
 
     if (!vertexMap.containsKey(key)) {
       vertexMap.put(key, vertexCounter++);

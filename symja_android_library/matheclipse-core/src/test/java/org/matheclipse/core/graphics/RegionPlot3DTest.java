@@ -80,6 +80,40 @@ public class RegionPlot3DTest {
     }
   }
 
+  /** A solid which fills its box up to a side has a smooth rim there. */
+  @Test
+  public void testRimOnASideOfTheBox() {
+    for (String condition : new String[] {"x^2+y^2<=1&&-1<=z<=1", "x^2+y^2<1&&Abs(z)<1"}) {
+      evaluator.eval("p=RegionPlot3D(" + condition
+          + ",{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->20)");
+      evaluator.eval("v=First(Cases(p,GraphicsComplex(w_,__):>w,Infinity))");
+      evaluator.eval("rim=Select(v,Abs(#[[3]]-1)<1.0*^-6&&Norm(Most(#))>0.999&)");
+      assertTrue(count("Length(rim)") > 40, condition);
+      assertEquals("True",
+          eval("Max(Differences(Sort(Map(ArcTan(#[[1]],#[[2]])&,rim))))<0.25"), condition);
+    }
+    // a condition which holds on a side of the box only has no volume
+    assertEquals("0", eval("Length(Cases(RegionPlot3D((x-1)^2<0||x>=1,{x,-1,1},{y,-1,1},{z,-1,1},"
+        + "PlotPoints->8),_Polygon,Infinity))"));
+  }
+
+  /** A flat side on the box meets the rest of the surface in a sharp edge. */
+  @Test
+  public void testFlatSidesHaveTheirOwnNormals() {
+    evaluator.eval("g=First(Cases(RegionPlot3D(x^2+y^2<(1-z)^2/4,{x,-1,1},{y,-1,1},{z,-1,1},"
+        + "PlotPoints->12),_GraphicsComplex,Infinity))");
+    evaluator.eval("n=VertexNormals/.Cases(g,_Rule)");
+    evaluator.eval("t=Flatten(Cases(g,Polygon(l_,___):>l,Infinity),1)");
+    evaluator.eval("base=Select(t,Max(Abs(g[[1,#,3]]+1))<1.0*^-9&)");
+    assertTrue(count("Length(base)") > 20);
+    assertEquals("{{0,0,-1}}", eval("Union(Round(n[[Union(Flatten(base))]]))"));
+    assertEquals("0.0", eval("N(Max(Abs(n[[Union(Flatten(base)),1]])))"));
+    // the normals of the slanted side point away from the axis, at its lower end too
+    assertEquals("True", eval("side=Union(Flatten(Complement(t,base)));"
+        + "low=Select(side,g[[1,#,3]]<-0.999&);"
+        + "Length(low)>10&&Min(Map(n[[#,1]]*g[[1,#,1]]+n[[#,2]]*g[[1,#,2]]&,low))>0.5"));
+  }
+
   @Test
   public void testSphereStaysNearTheUnitSphere() {
     evaluator.eval("p=RegionPlot3D(x^2+y^2+z^2<1,{x,-1.5,1.5},{y,-1.5,1.5},{z,-1.5,1.5})");

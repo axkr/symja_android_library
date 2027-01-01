@@ -70,6 +70,7 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
       RegionField field = RegionField.of(condition, RegionField.variables(vars), engine);
       double[][][] samples = null;
       if (field != null) {
+        field = field.inBox(min, max);
         samples = MarchingCubes.sample(field::value, min, max,
             options[Plot3DTools.X_EVALUATION_MONITOR], points, engine,
             RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine));
@@ -138,9 +139,6 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     return builder.build();
   }
 
-  /** How far outside, relative to the largest value of the field, a point is on the boundary. */
-  private static final double BOUNDARY_MARGIN = 1.0e-9;
-
   /**
    * The boundary of a region in space.
    *
@@ -151,41 +149,16 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
   @AllowNIL
   static IExpr boundary(IExpr condition, ISymbol[] vars, double[] min, double[] max, IExpr style,
       EvalEngine engine) {
-    final RegionField field =
+    final RegionField condition3D =
         RegionField.of(engine.evaluate(condition), RegionField.variables(vars), engine);
-    if (field == null) {
+    if (condition3D == null) {
       return F.NIL;
     }
+    final RegionField field = condition3D.inBox(min, max);
     final double[][][] samples =
         MarchingCubes.sample(field::value, min, max, S.None, DEFAULT_PLOT_POINTS, engine, null);
-    // The box touches the region, so samples lie on the boundary of the region itself. They belong
-    // to the region; taken as outside they would give the faces of the box a ragged edge.
-    double largest = 0.0;
-    for (double[][] plane : samples) {
-      for (double[] row : plane) {
-        for (double value : row) {
-          if (Double.isFinite(value)) {
-            largest = Math.max(largest, Math.abs(value));
-          }
-        }
-      }
-    }
-    final double margin = BOUNDARY_MARGIN * largest;
-    for (double[][] plane : samples) {
-      for (double[] row : plane) {
-        for (int k = 0; k < row.length; k++) {
-          row[k] -= margin;
-        }
-      }
-    }
-    final RegionField closed = new RegionField() {
-      @Override
-      double value(double[] at) {
-        return field.value(at) - margin;
-      }
-    };
     final GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
-    addBoundary(builder, closed, samples, min, max, null);
+    addBoundary(builder, field, samples, min, max, null);
     builder.setStyle(style, F.EdgeForm(S.None));
     return builder.build();
   }

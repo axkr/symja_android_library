@@ -34,6 +34,42 @@ abstract class RegionField {
     return true;
   }
 
+  /** The distance from a face of the box, relative to the width of the box. */
+  private static final double FACE_DISTANCE = 1.0e-9;
+
+  /**
+   * This field in a box, with the values on the faces taken from just inside the box.
+   *
+   * <p>
+   * A region which fills its box up to a face has the value <code>0</code> all over that face, which
+   * is neither inside nor outside, and the surface gets a ragged edge there.
+   */
+  RegionField inBox(double[] min, double[] max) {
+    final RegionField field = this;
+    final double[] low = new double[min.length];
+    final double[] high = new double[min.length];
+    for (int c = 0; c < min.length; c++) {
+      final double distance = FACE_DISTANCE * (max[c] - min[c]);
+      low[c] = min[c] + distance;
+      high[c] = max[c] - distance;
+    }
+    return new RegionField() {
+      @Override
+      double value(double[] at) {
+        final double[] inside = new double[at.length];
+        for (int c = 0; c < at.length; c++) {
+          inside[c] = Math.min(Math.max(at[c], low[c]), high[c]);
+        }
+        return field.value(inside);
+      }
+
+      @Override
+      boolean isDecided() {
+        return field.isDecided();
+      }
+    };
+  }
+
   /**
    * @param condition the condition on the <code>variables</code>
    * @return <code>null</code> if <code>condition</code> cannot be one, such as a number or a list

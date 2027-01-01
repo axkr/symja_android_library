@@ -153,14 +153,24 @@ public final class MarchingCubes {
             if (edges[e] == -1) {
               break;
             }
+            double[][] corners = new double[3][];
+            for (int v = 0; v < 3; v++) {
+              corners[v] = interpolateEdge(contour, corner, edges[e + v], i, j, k, axis[0], axis[1],
+                  axis[2], grid, step[0], step[1], step[2], function, crossings, solid);
+            }
+            // a flat side of a solid on the box meets the rest of the surface in a sharp edge
+            final int part = solid ? boxSide(corners, axis) : 0;
             int[] face = new int[3];
             for (int v = 0; v < 3; v++) {
-              double[] pointAndNormal = interpolateEdge(contour, corner, edges[e + v], i, j, k,
-                  axis[0], axis[1], axis[2], grid, step[0], step[1], step[2], function, crossings);
-              face[v] = builder.addVertex(pointAndNormal[0], pointAndNormal[1], pointAndNormal[2],
-                  new double[] {side * pointAndNormal[3], side * pointAndNormal[4],
-                      side * pointAndNormal[5]},
-                  null);
+              final double[] at = corners[v];
+              final double[] normal;
+              if (part == 0) {
+                normal = new double[] {side * at[3], side * at[4], side * at[5]};
+              } else {
+                normal = new double[3];
+                normal[(part - 1) / 2] = (part & 1) == 1 ? -1.0 : 1.0;
+              }
+              face[v] = builder.addVertex(part, at[0], at[1], at[2], normal, null);
             }
             // A crossing that lands exactly on a grid corner is shared by the edges meeting
             // there, so two corners of the triangle weld to one vertex and it covers no area.
@@ -181,6 +191,25 @@ public final class MarchingCubes {
         }
       }
     }
+  }
+
+  /**
+   * The side of the box which a triangle lies on: <code>1</code> and <code>2</code> for the lower
+   * and the upper end of the first axis, <code>3</code> to <code>6</code> for the other axes, or
+   * <code>0</code> for a triangle inside the box.
+   */
+  private static int boxSide(double[][] corners, double[][] axis) {
+    for (int c = 0; c < 3; c++) {
+      final double low = axis[c][0];
+      final double high = axis[c][axis[c].length - 1];
+      if (corners[0][c] == low && corners[1][c] == low && corners[2][c] == low) {
+        return 2 * c + 1;
+      }
+      if (corners[0][c] == high && corners[1][c] == high && corners[2][c] == high) {
+        return 2 * c + 2;
+      }
+    }
+    return 0;
   }
 
   /**
@@ -226,7 +255,7 @@ public final class MarchingCubes {
   private static double[] interpolateEdge(double target, double[] val, int edge, int i, int j,
       int k, double[] xVals, double[] yVals, double[] zVals, double[][][] grid, double dx,
       double dy, double dz, ToDoubleFunction<double[]> function,
-      Map<List<Double>, Double> crossings) {
+      Map<List<Double>, Double> crossings, boolean solid) {
     // the same numbering the triangle table is written against, taken from it rather than
     // repeated here, because a private copy that drifts from the table shreds the surface
     int[][] edgeToVertices = MarchingCubesTables.EDGE_VERTICES;
@@ -261,11 +290,15 @@ public final class MarchingCubes {
       t = swap ? 1.0 - at : at;
     }
 
-    double[] n1 = gradient(grid, i + o1[0], j + o1[1], k + o1[2], dx, dy, dz);
-    double[] n2 = gradient(grid, i + o2[0], j + o2[1], k + o2[2], dx, dy, dz);
-    double nx = n1[0] + t * (n2[0] - n1[0]);
-    double ny = n1[1] + t * (n2[1] - n1[1]);
-    double nz = n1[2] + t * (n2[2] - n1[2]);
+    double[] n1 = gradient(grid, i + o1[0], j + o1[1], k + o1[2], dx, dy, dz, solid);
+    double[] n2 = gradient(grid, i + o2[0], j + o2[1], k + o2[2], dx, dy, dz, solid);
+    // At the rim of a flat side of a solid the sample inside may belong to the flat side; the one
+    // outside belongs to the surface which ends there.
+    final double weight = solid && (isEnd(x1, x2, xVals) || isEnd(y1, y2, yVals)
+        || isEnd(z1, z2, zVals)) ? (value1 < target ? 1.0 : 0.0) : t;
+    double nx = n1[0] + weight * (n2[0] - n1[0]);
+    double ny = n1[1] + weight * (n2[1] - n1[1]);
+    double nz = n1[2] + weight * (n2[2] - n1[2]);
     double length = Math.sqrt(nx * nx + ny * ny + nz * nz);
     if (length > 1e-12) {
       // the field grows inwards, so the outward normal is the negated gradient
@@ -278,6 +311,11 @@ public final class MarchingCubes {
       nz = 1;
     }
     return new double[] {x1 + t * (x2 - x1), y1 + t * (y2 - y1), z1 + t * (z2 - z1), nx, ny, nz};
+  }
+
+  /** Whether both coordinates are the same end of an <code>axis</code>. */
+  private static boolean isEnd(double first, double second, double[] axis) {
+    return first == second && (first == axis[0] || first == axis[axis.length - 1]);
   }
 
   /**
@@ -330,21 +368,25 @@ public final class MarchingCubes {
         from[2] + t * (to[2] - from[2])};
   }
 
-  /** A central difference gradient of the sampled field, one sided at the edges of the grid. */
+  /**
+   * A central difference gradient of the sampled field, one sided at the edges of the grid. The
+   * outermost layer around a <code>solid</code> only closes its surface and has no samples.
+   */
   private static double[] gradient(double[][][] grid, int i, int j, int k, double dx, double dy,
-      double dz) {
-    double gx = difference(value(grid, i + 1, j, k), value(grid, i - 1, j, k),
-        value(grid, i, j, k), dx);
-    double gy = difference(value(grid, i, j + 1, k), value(grid, i, j - 1, k),
-        value(grid, i, j, k), dy);
-    double gz = difference(value(grid, i, j, k + 1), value(grid, i, j, k - 1),
-        value(grid, i, j, k), dz);
+      double dz, boolean solid) {
+    final int layer = solid ? 1 : 0;
+    double gx = difference(value(grid, i + 1, j, k, layer), value(grid, i - 1, j, k, layer),
+        value(grid, i, j, k, layer), dx);
+    double gy = difference(value(grid, i, j + 1, k, layer), value(grid, i, j - 1, k, layer),
+        value(grid, i, j, k, layer), dy);
+    double gz = difference(value(grid, i, j, k + 1, layer), value(grid, i, j, k - 1, layer),
+        value(grid, i, j, k, layer), dz);
     return new double[] {gx, gy, gz};
   }
 
-  private static double value(double[][][] grid, int i, int j, int k) {
-    if (i < 0 || j < 0 || k < 0 || i >= grid.length || j >= grid[i].length
-        || k >= grid[i][j].length) {
+  private static double value(double[][][] grid, int i, int j, int k, int layer) {
+    if (i < layer || j < layer || k < layer || i >= grid.length - layer
+        || j >= grid[i].length - layer || k >= grid[i][j].length - layer) {
       return Double.NaN;
     }
     return grid[i][j][k];
