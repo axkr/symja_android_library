@@ -10,6 +10,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.graphics.GraphicsComplexBuilder;
 import org.matheclipse.core.graphics.GraphicsOptions;
 import org.matheclipse.core.graphics.PlotColorFunction;
+import org.matheclipse.core.graphics.PlotRangePaddingSpec;
 import org.matheclipse.core.graphics.PlotWrapper;
 import org.matheclipse.core.graphics.RegionClip;
 import org.matheclipse.core.graphics.Vec3;
@@ -1351,6 +1352,11 @@ public final class Plot3DTools {
     double[] bounds = {Double.MAX_VALUE, -Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE,
         Double.MAX_VALUE, -Double.MAX_VALUE};
     collectExtent(content, bounds);
+    return proportionsOf(bounds);
+  }
+
+  /** The side lengths of a box <code>{xMin, xMax, yMin, yMax, zMin, zMax}</code>, the largest 1. */
+  private static IExpr proportionsOf(double[] bounds) {
     double dx = bounds[1] - bounds[0];
     double dy = bounds[3] - bounds[2];
     double dz = bounds[5] - bounds[4];
@@ -2210,11 +2216,31 @@ public final class Plot3DTools {
    */
   static IExpr surfaceGraphics3D(IAST graphicsList, IAST originalAST, int argSize,
       IExpr[] options) {
+    return surfaceGraphics3D(graphicsList, originalAST, argSize, options, null);
+  }
+
+  /**
+   * The same, for a plot whose automatic range can leave out a part of the surfaces.
+   *
+   * @param visible the range of the samples, or <code>null</code> if everything is shown
+   */
+  static IExpr surfaceGraphics3D(IAST graphicsList, IAST originalAST, int argSize, IExpr[] options,
+      VisibleRange visible) {
+    final boolean cut = visible != null && visible.isCut();
+    final IExpr boxRatios = cut && options[X_BOX_RATIOS] == S.Automatic //
+        ? proportionsOf(visible.box())
+        : automaticBoxRatios(options[X_BOX_RATIOS], graphicsList);
     IExpr result = graphics3D(graphicsList, originalAST, argSize,
-        new IExpr[] {F.Rule(S.PlotRange, options[X_PLOT_RANGE]),
-            F.Rule(S.BoxRatios, automaticBoxRatios(options[X_BOX_RATIOS], graphicsList)),
-            F.Rule(S.Axes, S.True),
-            F.Rule(S.Lighting, plotLighting(graphicsList, options))});
+        new IExpr[] {F.Rule(S.PlotRange, options[X_PLOT_RANGE]), F.Rule(S.BoxRatios, boxRatios),
+            F.Rule(S.Axes, S.True), F.Rule(S.Lighting, plotLighting(graphicsList, options)),
+            cut ? F.Rule(S.PlotRangePadding, S.Automatic) : null});
+    if (cut) {
+      result = withOption(result, S.PlotRange, range -> visible.plotRange());
+      // a range in numbers has no padding of its own
+      return withOption(result, S.PlotRangePadding, padding -> padding == S.Automatic //
+          ? F.unaryAST1(S.Scaled, F.num(PlotRangePaddingSpec.AUTOMATIC_FRACTION))
+          : F.NIL);
+    }
     return withSymmetricPlotRange(result);
   }
 
@@ -2227,7 +2253,7 @@ public final class Plot3DTools {
    * @param graphic a <code>Graphics3D</code>, possibly inside <code>Legended</code>
    */
   private static IExpr withSymmetricPlotRange(IExpr graphic) {
-    return withPlotRange(graphic, Plot3DTools::symmetricPlotRange);
+    return withOption(graphic, S.PlotRange, Plot3DTools::symmetricPlotRange);
   }
 
   /** The box a number or a bare pair stands for, {@link F#NIL} for any other plot range. */
@@ -2252,7 +2278,8 @@ public final class Plot3DTools {
    * @param graphic a <code>Graphics3D</code>, possibly inside <code>Legended</code>
    */
   static IExpr withVerticalPlotRange(IExpr graphic, IExpr xRange, IExpr yRange) {
-    return withPlotRange(graphic, plotRange -> verticalPlotRange(plotRange, xRange, yRange));
+    return withOption(graphic, S.PlotRange,
+        plotRange -> verticalPlotRange(plotRange, xRange, yRange));
   }
 
   /** The box a number stands for, {@link F#NIL} for any other plot range. */
@@ -2264,14 +2291,15 @@ public final class Plot3DTools {
   }
 
   /**
-   * The graphic with another value of its <code>PlotRange</code> option.
+   * The graphic with another value of an option it has.
    *
    * @param graphic a <code>Graphics3D</code>, possibly inside <code>Legended</code>
-   * @param newRange the new value for the current one, or {@link F#NIL} to keep it
+   * @param newValue the new value for the current one, or {@link F#NIL} to keep it
    */
-  private static IExpr withPlotRange(IExpr graphic, UnaryOperator<IExpr> newRange) {
+  private static IExpr withOption(IExpr graphic, IBuiltInSymbol name,
+      UnaryOperator<IExpr> newValue) {
     if (graphic.isAST(S.Legended) && graphic.argSize() >= 1) {
-      IExpr inner = withPlotRange(graphic.first(), newRange);
+      IExpr inner = withOption(graphic.first(), name, newValue);
       return inner == graphic.first() ? graphic : ((IAST) graphic).setAtCopy(1, inner);
     }
     if (!graphic.isAST(S.Graphics3D)) {
@@ -2280,9 +2308,9 @@ public final class Plot3DTools {
     IAST g = (IAST) graphic;
     for (int i = 2; i < g.size(); i++) {
       IExpr option = g.get(i);
-      if (option.isRuleAST() && option.first() == S.PlotRange) {
-        IExpr range = newRange.apply(option.second());
-        return range.isPresent() ? g.setAtCopy(i, F.Rule(S.PlotRange, range)) : graphic;
+      if (option.isRuleAST() && option.first() == name) {
+        IExpr value = newValue.apply(option.second());
+        return value.isPresent() ? g.setAtCopy(i, F.Rule(name, value)) : graphic;
       }
     }
     return graphic;

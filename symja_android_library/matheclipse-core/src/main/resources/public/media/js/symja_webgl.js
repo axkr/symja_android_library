@@ -146,6 +146,7 @@
             flatShading: false
         };
         var material = new THREE.MeshPhongMaterial(params);
+        material.userData.closedSolid = closed;
         if (typeof el.specularity === 'number') {
             var s = Math.round(Math.max(0, Math.min(1, el.specularity)) * 255);
             material.specular = new THREE.Color((s << 16) | (s << 8) | s);
@@ -1644,10 +1645,13 @@
         // the normals follow the same scaling: scaling a point by s turns n.p + d into
         // (n/s).p' + d. They are applied to the contents alone, not through the renderer, so the
         // box and the axes around the scene stay whole.
+        // The sides of an explicit PlotRange cut the solids which stick out in the same way. They come
+        // last, as ClipPlanesStyle counts the ClipPlanes.
         var clipPlanes = [];
-        if (data.clipPlanes) {
-            for (var ci = 0; ci < data.clipPlanes.length; ci++) {
-                var spec = data.clipPlanes[ci];
+        var halfSpaces = (data.clipPlanes || []).concat(data.rangePlanes || []);
+        if (halfSpaces.length > 0) {
+            for (var ci = 0; ci < halfSpaces.length; ci++) {
+                var spec = halfSpaces[ci];
                 if (!spec || spec.length < 4) { continue; }
                 var normal = new THREE.Vector3(spec[0] / scaleVector.x, spec[1] / scaleVector.y,
                     spec[2] / scaleVector.z);
@@ -1745,6 +1749,10 @@
                     for (var mi = 0; mi < materials.length; mi++) {
                         materials[mi].clippingPlanes = clipPlanes;
                         materials[mi].clipShadows = true;
+                        if (materials[mi].userData.closedSolid && !materials[mi].transparent) {
+                            // where a solid is cut open its inside can be seen
+                            materials[mi].side = THREE.DoubleSide;
+                        }
                     }
                 }
             });

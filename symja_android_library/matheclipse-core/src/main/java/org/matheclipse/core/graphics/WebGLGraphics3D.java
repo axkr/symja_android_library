@@ -268,6 +268,7 @@ public class WebGLGraphics3D {
     }
 
     double[][] ranges = resolveRanges(collector.bounds, options);
+    writeRangePlanes(root, collector.bounds, options);
     writeScene(root, options, ranges, collector.bounds.diagonal());
 
     if (showLegend) {
@@ -277,6 +278,43 @@ public class WebGLGraphics3D {
       }
     }
     return root;
+  }
+
+  /** How far outside the range the cut is made, as a part of the range. */
+  private static final double RANGE_TOLERANCE = 1e-6;
+
+  /**
+   * The sides of an explicit {@code PlotRange} where something sticks out, as half spaces in the form
+   * of {@code clipPlanes}. Lines, polygons and points are cut already; this is for the solids, which
+   * only the renderer turns into faces. The size of what sticks out doesn't count any more, as the
+   * default thickness of lines and points is a part of the size of the scene.
+   */
+  private static void writeRangePlanes(ObjectNode root, Bounds3D bounds,
+      GraphicsOptions3D options) {
+    if (bounds.isEmpty()) {
+      return;
+    }
+    ArrayNode planes = mapper.createArrayNode();
+    for (int i = 0; i < 3; i++) {
+      double[] range = options.plotRange(i);
+      if (range == null || !(range[0] < range[1])) {
+        continue;
+      }
+      double tolerance = RANGE_TOLERANCE * (range[1] - range[0]);
+      if (bounds.min[i] < range[0] - tolerance) {
+        planes.addArray().add(i == 0 ? 1 : 0).add(i == 1 ? 1 : 0).add(i == 2 ? 1 : 0)
+            .add(tolerance - range[0]);
+        bounds.min[i] = Math.min(range[0], bounds.max[i]);
+      }
+      if (bounds.max[i] > range[1] + tolerance) {
+        planes.addArray().add(i == 0 ? -1 : 0).add(i == 1 ? -1 : 0).add(i == 2 ? -1 : 0)
+            .add(range[1] + tolerance);
+        bounds.max[i] = Math.max(range[1], bounds.min[i]);
+      }
+    }
+    if (planes.size() > 0) {
+      root.set("rangePlanes", planes);
+    }
   }
 
   /**

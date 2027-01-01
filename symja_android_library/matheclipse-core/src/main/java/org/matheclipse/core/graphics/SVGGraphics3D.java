@@ -436,7 +436,11 @@ public class SVGGraphics3D {
     }
     List<Renderable> renderables = collected;
     // the scene is cut before the box and the axes are added, so the frame stays whole
-    double[][] clip = clipPlanes(scene, view, dataScale);
+    double[][] range = clipPlanes(scene, "rangePlanes", view, dataScale);
+    if (range != null) {
+      renderables = clipAll(renderables, range);
+    }
+    double[][] clip = clipPlanes(scene, "clipPlanes", view, dataScale);
     if (clip != null) {
       addClipPlaneSurfaces(scene, clip, min, max, view, lights, renderables);
       renderables = clipAll(renderables, clip);
@@ -1427,11 +1431,12 @@ public class SVGGraphics3D {
    *
    * @return one {@code {a, b, c, d}} per plane, keeping the side where the value is positive
    */
-  private static double[][] clipPlanes(ObjectNode scene, View view, Vector3 dataScale) {
-    if (!scene.has("clipPlanes")) {
+  private static double[][] clipPlanes(ObjectNode scene, String name, View view,
+      Vector3 dataScale) {
+    if (!scene.has(name)) {
       return null;
     }
-    JsonNode node = scene.get("clipPlanes");
+    JsonNode node = scene.get(name);
     List<double[]> planes = new ArrayList<>();
     for (JsonNode plane : node) {
       if (plane.size() < 4) {

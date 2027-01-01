@@ -113,6 +113,28 @@ public final class PrimitiveCollector3D {
     process(expr, style, null, Transform3D.IDENTITY);
   }
 
+  /** Record a corner of a clipped polygon in the data extent: on a limited axis the box ends it. */
+  private void trackInBox(double[] point) {
+    final double[] p = point.clone();
+    for (int axis = 0; axis < 3; axis++) {
+      if (clipBox[axis] != null && Double.isFinite(p[axis])) {
+        p[axis] = Math.max(clipBox[axis][0], Math.min(clipBox[axis][1], p[axis]));
+      }
+    }
+    bounds.add(p);
+  }
+
+  /** Whether a point lies in the box of an explicit <code>PlotRange</code>. */
+  private boolean isInBox(double[] p) {
+    for (int axis = 0; axis < 3; axis++) {
+      if (clipBox[axis] != null
+          && !(p[axis] >= clipBox[axis][0] && p[axis] <= clipBox[axis][1])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** Record a point in the data extent, after the transformation in force has been applied. */
   private void track(double[] point, Transform3D transform) {
     bounds.add(transform.isIdentity() ? point : transform.apply(point));
@@ -711,6 +733,16 @@ public final class PrimitiveCollector3D {
     if (mesh.indices.isEmpty()) {
       return;
     }
+    final boolean clipped = clipBox != null && transform.isIdentity();
+    if (clipped) {
+      for (double[] p : mesh.points) {
+        trackInBox(p);
+      }
+      mesh.clip(clipBox);
+      if (mesh.indices.isEmpty()) {
+        return;
+      }
+    }
     vertexBudget -= mesh.indices.size();
     if (vertexBudget < 0) {
       return;
@@ -722,7 +754,9 @@ public final class PrimitiveCollector3D {
     ArrayNode points = node.putArray("points");
     for (double[] p : mesh.points) {
       points.add(p[0]).add(p[1]).add(p[2]);
-      track(p, transform);
+      if (!clipped) {
+        track(p, transform);
+      }
     }
     ArrayNode indices = node.putArray("indices");
     for (int index : mesh.indices) {
@@ -755,7 +789,7 @@ public final class PrimitiveCollector3D {
    */
   private double[][] clipBox;
 
-  /** Lines are clipped to the explicit ranges of <code>plotRange</code> from now on. */
+  /** Lines, polygons and points are clipped to the explicit ranges of <code>plotRange</code>. */
   public void setClipBox(double[][] plotRange) {
     clipBox = null;
     if (plotRange == null) {
@@ -939,6 +973,10 @@ public final class PrimitiveCollector3D {
     } finally {
       endMarkers(style, transform, false);
     }
+    IAST vertexColors = optionList(ast, S.VertexColors);
+    if (clipBox != null && transform.isIdentity() && vertexColors == null) {
+      points.removeIf(p -> !isInBox(p));
+    }
     if (points.isEmpty()) {
       return;
     }
@@ -951,7 +989,6 @@ public final class PrimitiveCollector3D {
       track(p, transform);
     }
     writeSize(node, "pointSize", style.pointSize);
-    IAST vertexColors = optionList(ast, S.VertexColors);
     if (vertexColors != null) {
       ArrayNode colors = node.putArray("vertexColors");
       for (int i = 0; i < points.size(); i++) {
@@ -1795,6 +1832,111 @@ public final class PrimitiveCollector3D {
       colors.add(null);
       normals.add(null);
       return points.size() - 1;
+    }
+
+    /**
+     * Cut the triangles at the sides of a box. A cut edge gets a corner with the colour and the
+     * normal between those of its ends, which the triangles on both sides of the edge share.
+     *
+     * @param box one <code>{min, max}</code> per axis, or <code>null</code> for an open axis
+     */
+    void clip(double[][] box) {
+      for (int axis = 0; axis < 3; axis++) {
+        if (box[axis] != null) {
+          clip(axis, box[axis][0], 1.0);
+          clip(axis, box[axis][1], -1.0);
+        }
+      }
+    }
+
+    /** Keep what has a positive distance <code>side * (p[axis] - limit)</code>. */
+    private void clip(int axis, double limit, double side) {
+      boolean outside = false;
+      for (double[] p : points) {
+        outside |= side * (p[axis] - limit) < 0.0;
+      }
+      if (!outside) {
+        return;
+      }
+      final Map<Long, Integer> cuts = new HashMap<>();
+      final List<Integer> kept = new ArrayList<>(indices.size());
+      final int[] corners = new int[4];
+      for (int t = 0; t + 2 < indices.size(); t += 3) {
+        int count = 0;
+        for (int k = 0; k < 3; k++) {
+          final int a = indices.get(t + k);
+          final int b = indices.get(t + (k + 1) % 3);
+          final double da = side * (points.get(a)[axis] - limit);
+          final double db = side * (points.get(b)[axis] - limit);
+          if (da >= 0.0) {
+            corners[count++] = a;
+          }
+          if (da > 0.0 && db < 0.0 || da < 0.0 && db > 0.0) {
+            corners[count++] = cuts.computeIfAbsent(((long) Math.min(a, b) << 32) | Math.max(a, b),
+                edge -> between((int) (edge >> 32), (int) (edge & 0xFFFFFFFFL), axis, limit));
+          }
+        }
+        for (int k = 1; k + 1 < count; k++) {
+          kept.add(corners[0]);
+          kept.add(corners[k]);
+          kept.add(corners[k + 1]);
+        }
+      }
+      indices.clear();
+      indices.addAll(kept);
+      removeUnused();
+    }
+
+    /** A new vertex where the edge from <code>a</code> to <code>b</code> meets the limit. */
+    private int between(int a, int b, int axis, double limit) {
+      final double[] p = points.get(a);
+      final double[] q = points.get(b);
+      final double t = (limit - p[axis]) / (q[axis] - p[axis]);
+      final double[] point = along(p, q, t);
+      point[axis] = limit;
+      final int index = add(point);
+      final Color c = colors.get(a);
+      final Color d = colors.get(b);
+      if (c != null && d != null) {
+        colors.set(index, new Color(mix(c.getRed(), d.getRed(), t),
+            mix(c.getGreen(), d.getGreen(), t), mix(c.getBlue(), d.getBlue(), t),
+            mix(c.getAlpha(), d.getAlpha(), t)));
+      } else {
+        colors.set(index, c == null ? d : c);
+      }
+      final double[] m = normals.get(a);
+      final double[] n = normals.get(b);
+      normals.set(index, m == null ? n : n == null ? m : along(m, n, t));
+      return index;
+    }
+
+    private int mix(int from, int to, double t) {
+      return Math.max(0, Math.min(255, (int) Math.round(from + t * (to - from))));
+    }
+
+    /** Drop the vertices which no triangle has. */
+    private void removeUnused() {
+      final int[] renumbered = new int[points.size()];
+      java.util.Arrays.fill(renumbered, -1);
+      final List<double[]> usedPoints = new ArrayList<>();
+      final List<Color> usedColors = new ArrayList<>();
+      final List<double[]> usedNormals = new ArrayList<>();
+      for (int k = 0; k < indices.size(); k++) {
+        final int index = indices.get(k);
+        if (renumbered[index] < 0) {
+          renumbered[index] = usedPoints.size();
+          usedPoints.add(points.get(index));
+          usedColors.add(colors.get(index));
+          usedNormals.add(normals.get(index));
+        }
+        indices.set(k, renumbered[index]);
+      }
+      points.clear();
+      points.addAll(usedPoints);
+      colors.clear();
+      colors.addAll(usedColors);
+      normals.clear();
+      normals.addAll(usedNormals);
     }
 
     /** Attach the colour and normal that belong to a vertex, wherever they were specified. */

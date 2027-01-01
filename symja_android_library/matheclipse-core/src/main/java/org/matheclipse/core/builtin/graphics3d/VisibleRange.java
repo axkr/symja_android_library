@@ -1,0 +1,315 @@
+package org.matheclipse.core.builtin.graphics3d;
+
+import java.util.Arrays;
+import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
+import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IExpr;
+
+/**
+ * The part of space which <code>PlotRange -> Automatic</code> shows of parametric surfaces and
+ * curves.
+ *
+ * <p>
+ * That is everything, unless a coordinate has a pole, as <code>1/(u^2-v^2+1)</code> has. The samples
+ * next to a pole are arbitrarily large, and a box around them would show the rest of the surface as
+ * a dot. The range then ends a few times the spread of the middle half of the values away from it.
+ *
+ * <p>
+ * A value is taken for the edge of a pole if it is far away from the others and from a sample next
+ * to it as well, and if the surface goes on growing between the samples. A surface which grows fast
+ * but smoothly, like a spiral shell, is shown completely, and so is what lies behind a jump.
+ */
+final class VisibleRange {
+
+  /** How many times the distance of the quartiles the range goes beyond them at a pole. */
+  private static final double REACH = 2.5;
+
+  /**
+   * The distance of two neighbouring samples at a pole, as a part of the distance of the larger one
+   * from the median. It is at least one half for a simple pole.
+   */
+  private static final double STEP_AT_A_POLE = 0.4;
+
+  /** How many times farther away than the largest sample the surface gets on the way to a pole. */
+  private static final double GROWTH_AT_A_POLE = 4.0;
+
+  /** From this many times the spread on a sample lies on the pole itself, up to rounding. */
+  private static final double ON_A_POLE = 1e6;
+
+  private static final int CLIMBING_STEPS = 24;
+
+  private static final int[][] DIRECTIONS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+  /** With fewer samples the quartiles say nothing. */
+  private static final int MIN_SAMPLES = 10;
+
+  private final boolean automatic;
+  private final double[] box = {Double.MAX_VALUE, -Double.MAX_VALUE, Double.MAX_VALUE,
+      -Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE};
+  private boolean cut = false;
+
+  /** @param options the option values of a surface plot, see {@link Plot3DTools#surfaceExtras} */
+  VisibleRange(IExpr[] options) {
+    automatic = options[Plot3DTools.X_PLOT_RANGE] == S.Automatic;
+  }
+
+  /** The surface between its samples. */
+  @FunctionalInterface
+  interface Surface {
+    /**
+     * The point at a position in the grid, where whole numbers are the samples; <code>null</code> if
+     * nothing is drawn there.
+     */
+    double[] at(double i, double j);
+  }
+
+  /**
+   * Take in the samples of one more surface.
+   *
+   * @param grid {@code [i][j]} coordinate triples, {@code null} where there is no sample; a curve is
+   *        a grid of one row
+   * @param surface the surface which was sampled
+   * @return the visible extent of this surface, as {@link Plot3DTools#extentOf(double[][][])} has it
+   */
+  double[] add(double[][][] grid, Surface surface) {
+    final double[] extent = Plot3DTools.extentOf(grid);
+    if (automatic) {
+      for (int axis = 0; axis < 3; axis++) {
+        cutPoles(grid, surface, axis, extent);
+      }
+    }
+    for (int i = 0; i < 6; i += 2) {
+      box[i] = Math.min(box[i], extent[i]);
+      box[i + 1] = Math.max(box[i + 1], extent[i + 1]);
+    }
+    return extent;
+  }
+
+  /**
+   * The samples of one surface.
+   *
+   * @param grid the samples which are drawn, <code>null</code> where there is none
+   * @param unmasked the samples before a part was cut out of them, or <code>null</code> if none was
+   * @param inside which samples are drawn, or <code>null</code> if all are
+   * @param sampler the surface and the part of it which is drawn
+   * @param box the visible extent, as {@link Plot3DTools#extentOf(double[][][])} has it
+   */
+  record Samples(double[][][] grid, double[][][] unmasked, boolean[][] inside,
+      Plot3DTools.SurfaceSampler sampler, double[] box) {
+
+    /** Whether only a part of the samples is drawn, and the surface is cut along its edge. */
+    boolean isMasked() {
+      return unmasked != null;
+    }
+  }
+
+  /**
+   * Take in one more surface and leave out what lies beyond a pole. The edge of the range becomes an
+   * edge of the surface, as the one of a <code>RegionFunction</code> is, so the two sides of a pole
+   * are not connected.
+   *
+   * @param grid the samples, in which those outside the range are deleted
+   * @param unmasked the samples before a region was cut out of them, or <code>null</code>
+   * @param inside which samples are in the region, or <code>null</code>
+   * @param u0 the first parameter at index zero, and {@code uStep} the distance between samples
+   */
+  Samples cut(double[][][] grid, double[][][] unmasked, boolean[][] inside,
+      Plot3DTools.SurfaceSampler sampler, double u0, double uStep, double v0, double vStep) {
+    final double[] visible = add(grid, (i, j) -> {
+      final double u = u0 + i * uStep;
+      final double v = v0 + j * vStep;
+      final double[] p = sampler.point(u, v);
+      return p == null || unmasked != null && !sampler.inside(p, u, v) ? null : p;
+    });
+    boolean leavesOut = false;
+    for (double[][] row : grid) {
+      for (double[] p : row) {
+        leavesOut |= p != null && !contains(visible, p);
+      }
+    }
+    if (!leavesOut) {
+      return new Samples(grid, unmasked, inside, sampler, visible);
+    }
+    final boolean hasRegion = unmasked != null;
+    final double[][][] all = hasRegion ? unmasked : new double[grid.length][][];
+    final boolean[][] drawn = hasRegion ? inside : new boolean[grid.length][grid[0].length];
+    for (int i = 0; i < grid.length; i++) {
+      if (!hasRegion) {
+        all[i] = grid[i].clone();
+      }
+      for (int j = 0; j < grid[i].length; j++) {
+        final double[] p = grid[i][j];
+        drawn[i][j] = p != null && contains(visible, p);
+        if (!drawn[i][j]) {
+          grid[i][j] = null;
+        }
+      }
+    }
+    return new Samples(grid, all, drawn, new Plot3DTools.SurfaceSampler() {
+      @Override
+      public double[] point(double u, double v) {
+        return sampler.point(u, v);
+      }
+
+      @Override
+      public boolean inside(double[] point, double u, double v) {
+        return contains(visible, point) && (!hasRegion || sampler.inside(point, u, v));
+      }
+    }, visible);
+  }
+
+  private static boolean contains(double[] box, double[] p) {
+    return p[0] >= box[0] && p[0] <= box[1] && p[1] >= box[2] && p[1] <= box[3] && p[2] >= box[4]
+        && p[2] <= box[5];
+  }
+
+  /**
+   * Whether a line between two samples of a curve runs through a pole: they lie beyond opposite ends
+   * of the range.
+   *
+   * @param box the visible extent of the curve
+   */
+  static boolean isPoleBetween(double[] box, double[] p, double[] q) {
+    for (int axis = 0; axis < 3; axis++) {
+      final double low = box[2 * axis];
+      final double high = box[2 * axis + 1];
+      if (p[axis] < low && q[axis] > high || p[axis] > high && q[axis] < low) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether the range leaves out a part of the surfaces. */
+  boolean isCut() {
+    return cut;
+  }
+
+  /** The extent of all surfaces, as {@link Plot3DTools#extentOf(double[][][])} has it. */
+  double[] box() {
+    return box;
+  }
+
+  /** The range as the value of a <code>PlotRange</code> option. */
+  IAST plotRange() {
+    return F.List(F.List(F.num(box[0]), F.num(box[1])), F.List(F.num(box[2]), F.num(box[3])),
+        F.List(F.num(box[4]), F.num(box[5])));
+  }
+
+  private void cutPoles(double[][][] grid, Surface surface, int axis, double[] extent) {
+    int count = 0;
+    for (double[][] row : grid) {
+      for (double[] p : row) {
+        if (p != null) {
+          count++;
+        }
+      }
+    }
+    if (count <= MIN_SAMPLES) {
+      return;
+    }
+    final double[] values = new double[count];
+    int next = 0;
+    for (double[][] row : grid) {
+      for (double[] p : row) {
+        if (p != null) {
+          values[next++] = p[axis];
+        }
+      }
+    }
+    Arrays.sort(values);
+    final double median = values[count / 2];
+    final double q1 = values[count / 4];
+    final double q3 = values[(int) (count * 3L / 4)];
+    final double spread = q3 - q1;
+    if (!(spread > 10.0 * Math.ulp(Math.max(Math.abs(q1), Math.abs(q3))))) {
+      return;
+    }
+    final double low = q1 - REACH * spread;
+    final double high = q3 + REACH * spread;
+    if (values[0] < low && isAtPole(grid, surface, axis, values[0], median, spread)) {
+      extent[2 * axis] = low;
+      cut = true;
+    }
+    if (values[count - 1] > high
+        && isAtPole(grid, surface, axis, values[count - 1], median, spread)) {
+      extent[2 * axis + 1] = high;
+      cut = true;
+    }
+  }
+
+  /**
+   * Whether the largest or smallest coordinate belongs to a pole: a sample next to it is far away
+   * from it, and the coordinate grows without an end on the way towards the pole. Behind a jump the
+   * surface is as far away, but it stays where it is.
+   */
+  private static boolean isAtPole(double[][][] grid, Surface surface, int axis, double value,
+      double median, double spread) {
+    final double distance = Math.abs(value - median);
+    final double step = STEP_AT_A_POLE * distance;
+    for (int i = 0; i < grid.length; i++) {
+      for (int j = 0; j < grid[i].length; j++) {
+        final double[] p = grid[i][j];
+        if (p != null && p[axis] == value
+            && (isFar(grid, i - 1, j, axis, value, step) || isFar(grid, i + 1, j, axis, value, step)
+                || isFar(grid, i, j - 1, axis, value, step)
+                || isFar(grid, i, j + 1, axis, value, step))) {
+          return distance > ON_A_POLE * spread
+              || grows(surface, i, j, grid.length - 1, grid[i].length - 1, axis, value, median);
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean isFar(double[][][] grid, int i, int j, int axis, double value,
+      double step) {
+    return i >= 0 && i < grid.length && j >= 0 && j < grid[i].length && grid[i][j] != null
+        && Math.abs(grid[i][j][axis] - value) > step;
+  }
+
+  /**
+   * Climb from a sample to larger distances from the median, in steps which get smaller where there
+   * is none, and see whether the distance becomes {@link #GROWTH_AT_A_POLE} times the one of the
+   * sample.
+   *
+   * @param i0 the position of the sample in the grid, whose last position is
+   *        <code>(iMax, jMax)</code>
+   */
+  private static boolean grows(Surface surface, double i0, double j0, int iMax, int jMax, int axis,
+      double value, double median) {
+    final double side = value < median ? -1.0 : 1.0;
+    final double enough = GROWTH_AT_A_POLE * Math.abs(value - median);
+    double best = Math.abs(value - median);
+    double i = i0;
+    double j = j0;
+    double h = 0.5;
+    for (int k = 0; k < CLIMBING_STEPS; k++) {
+      double iNext = i;
+      double jNext = j;
+      for (int[] d : DIRECTIONS) {
+        final double it = i + d[0] * h;
+        final double jt = j + d[1] * h;
+        if (it < 0.0 || it > iMax || jt < 0.0 || jt > jMax) {
+          continue;
+        }
+        final double[] p = surface.at(it, jt);
+        if (p != null && side * (p[axis] - median) > best) {
+          best = side * (p[axis] - median);
+          iNext = it;
+          jNext = jt;
+        }
+      }
+      if (best >= enough) {
+        return true;
+      }
+      if (iNext == i && jNext == j) {
+        h /= 2.0;
+      }
+      i = iNext;
+      j = jNext;
+    }
+    return false;
+  }
+}

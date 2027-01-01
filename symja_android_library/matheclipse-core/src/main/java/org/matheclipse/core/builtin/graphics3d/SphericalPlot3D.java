@@ -65,10 +65,11 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
         .plotColors(PlotColorFunction.Family.SPHERICAL_3D, options, S.SphericalPlot3D, engine);
 
     IASTAppendable graphicsList = F.ListAlloc(functions.argSize());
+    final VisibleRange visible = new VisibleRange(options);
     options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.argSize());
     for (int k = 1; k <= functions.argSize(); k++) {
       IExpr surface = buildSurface(functions.get(k), k - 1, thetaVar, theta, phiVar, phi, samples,
-          options, colorBuilder, engine);
+          options, colorBuilder, engine, visible);
       if (surface.isPresent()) {
         graphicsList.append(surface);
       }
@@ -76,7 +77,7 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
     if (graphicsList.argSize() == 0) {
       return F.NIL;
     }
-    return Plot3DTools.surfaceGraphics3D(graphicsList, originalAST, argSize, options);
+    return Plot3DTools.surfaceGraphics3D(graphicsList, originalAST, argSize, options, visible);
   }
 
   /**
@@ -112,8 +113,7 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
 
   private static IExpr buildSurface(IExpr radius, int index, ISymbol thetaVar, double[] theta,
       ISymbol phiVar, double[] phi, int[] plotPoints, IExpr[] options,
-      PlotColorFunction.Builder colorBuilder,
-      EvalEngine engine) {
+      PlotColorFunction.Builder colorBuilder, EvalEngine engine, VisibleRange visible) {
     RegionFunctionFilter region =
         RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
     Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
@@ -187,10 +187,24 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    SurfaceJumps jumps = Plot3DTools.jumps(grid, unmasked, sampler, theta[0], thetaStep, phi[0],
+    final VisibleRange.Samples part = visible.cut(grid, unmasked, insideGrid, sampler,
+        theta[0], thetaStep, phi[0], phiStep);
+    if (part.isMasked()) {
+      rMin = Double.MAX_VALUE;
+      rMax = -Double.MAX_VALUE;
+      for (int i = 0; i < nTheta; i++) {
+        for (int j = 0; j < nPhi; j++) {
+          if (grid[i][j] != null) {
+            rMin = Math.min(rMin, radii[i][j]);
+            rMax = Math.max(rMax, radii[i][j]);
+          }
+        }
+      }
+    }
+    SurfaceJumps jumps = Plot3DTools.jumps(grid, part.unmasked(), part.sampler(), theta[0], thetaStep, phi[0],
         phiStep, options);
 
-    double[] box = Plot3DTools.extentOf(grid);
+    final double[] box = part.box();
     PlotColorFunction colorMap = colorBuilder
         .ranges(box[0], box[1], box[2], box[3], box[4], box[5], theta[0], theta[1], phi[0], phi[1],
             rMin, rMax)
@@ -224,15 +238,15 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
         && Plot3DTools.closes(grid, false, false);
     // the boundary is placed by halving the angles rather than the coordinates, so that every
     // trial point stays on the surface
-    Plot3DTools.RegionEdge edge = region == null ? null
-        : Plot3DTools.parameterEdge(sampler, theta[0], thetaStep, phi[0], phiStep);
+    Plot3DTools.RegionEdge edge = !part.isMasked() ? null
+        : Plot3DTools.parameterEdge(part.sampler(), theta[0], thetaStep, phi[0], phiStep);
     MeshPatches patches = shaded
-        ? MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
+        ? MeshPatches.ofParameters(builder, part.isMasked() ? part.unmasked() : grid,
             new double[] {theta[0], phi[0]}, new double[] {thetaStep, phiStep},
             SphericalPlot3D::distanceFromOrigin, options, engine)
         : null;
     final Plot3DTools.CutCells cutCells = Plot3DTools.addParameterSurface(builder, grid, false,
-        wrapPhi, colors, unmasked, insideGrid, edge, jumps, patches, options[Plot3DTools.X_MESH],
+        wrapPhi, colors, part.unmasked(), part.inside(), edge, jumps, patches, options[Plot3DTools.X_MESH],
         options);
     if (options[Plot3DTools.X_BOUNDARY_STYLE].isAutomatic()) {
       Plot3DTools.addRangeOutline(builder, grid, jumps);

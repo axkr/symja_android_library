@@ -65,6 +65,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
         isSurface ? Plot3DTools.MAX_GRID_POINTS : Plot3DTools.MAX_CURVE_POINTS);
     IExpr meshOption = options[Plot3DTools.X_MESH];
     IASTAppendable graphicsList = F.ListAlloc(functions.size());
+    final VisibleRange visible = new VisibleRange(options);
     RegionFunctionFilter region =
         RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
 
@@ -100,7 +101,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
         }
         IExpr complex =
             createSurfaceGeometry(each.datum, uRange, vRange, samples, engine,
-                builder, colorBuilder, region, options);
+                builder, colorBuilder, region, options, visible);
         if (complex.isPresent()) {
           graphicsList.append(each.wrapTooltip(complex));
         }
@@ -133,7 +134,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
         }
         createCurveGeometry(each.datum, range, samples[0], engine, builder,
             options[Plot3DTools.X_EVALUATION_MONITOR], region, curveColors,
-            CurveMesh.of(options));
+            CurveMesh.of(options), visible);
         IExpr complex = builder.build();
         if (complex.isPresent()) {
           graphicsList.append(each.wrapTooltip(complex));
@@ -143,7 +144,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
 
     // every curve was empty, or no sample had a numeric value - pos(t) of an undefined pos: an
     // empty picture, not a call that could not be read, the way Plot3D answers for f(x, y)
-    return Plot3DTools.surfaceGraphics3D(graphicsList, originalAST, argSize, options);
+    return Plot3DTools.surfaceGraphics3D(graphicsList, originalAST, argSize, options, visible);
   }
 
   /**
@@ -172,7 +173,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
    */
   private void createCurveGeometry(IExpr func, IAST range, int pointsCount, EvalEngine engine,
       GraphicsComplexBuilder builder, IExpr monitor, RegionFunctionFilter region,
-      PlotColorFunction.Builder colorBuilder, CurveMesh mesh) {
+      PlotColorFunction.Builder colorBuilder, CurveMesh mesh, VisibleRange visible) {
     ISymbol uVar = (ISymbol) range.arg1();
     double[] bounds = increasing(range.arg2().evalfNaN(), range.arg3().evalfNaN());
     if (bounds == null) {
@@ -193,9 +194,13 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       }
       points[i] = point;
     }
+    final double[] box = visible.add(new double[][][] {points}, (i, j) -> {
+      final double u = uMin + j * step;
+      final double[] p = evaluatePoint(func, engine, F.List(F.Rule(uVar, F.num(u))), F.NIL);
+      return p == null || region != null && !region.accepts(p[0], p[1], p[2], u) ? null : p;
+    });
     PlotColorFunction colorMap = null;
     if (colorBuilder != null) {
-      double[] box = Plot3DTools.extentOf(new double[][][] {points});
       colorMap =
           colorBuilder.ranges(box[0], box[1], box[2], box[3], box[4], box[5], uMin, uMax).build();
     }
@@ -210,6 +215,12 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
     IASTAppendable currentColors = colorMap == null ? F.NIL : F.ListAlloc(pointsCount);
     for (int i = 0; i < pointsCount; i++) {
       double[] point = points[i];
+      if (point != null && i > 0 && points[i - 1] != null
+          && VisibleRange.isPoleBetween(box, points[i - 1], point)) {
+        appendLine(builder, currentLine, currentColors);
+        currentLine = F.ListAlloc(pointsCount);
+        currentColors = colorMap == null ? F.NIL : F.ListAlloc(pointsCount);
+      }
       if (point != null) {
         currentLine.append(F.ZZ(builder.addVertex(point[0], point[1], point[2], null, null)));
         if (colorMap != null) {
@@ -259,7 +270,8 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
    */
   private @AllowNIL IExpr createSurfaceGeometry(IExpr func, IAST uRange, IAST vRange,
       int[] plotPoints, EvalEngine engine, GraphicsComplexBuilder builder,
-      PlotColorFunction.Builder colorBuilder, RegionFunctionFilter region, IExpr[] options) {
+      PlotColorFunction.Builder colorBuilder, RegionFunctionFilter region, IExpr[] options,
+      VisibleRange visible) {
     IExpr meshOption = options[Plot3DTools.X_MESH];
     IExpr meshStyle = options[Plot3DTools.X_MESH_STYLE];
     IExpr meshFunctions = options[Plot3DTools.X_MESH_FUNCTIONS];
@@ -322,10 +334,12 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    SurfaceJumps jumps =
-        Plot3DTools.jumps(grid, unmasked, sampler, uMin, uStep, vMin, vStep, options);
+    final VisibleRange.Samples part = visible.cut(grid, unmasked, inside, sampler, uMin,
+        uStep, vMin, vStep);
+    SurfaceJumps jumps = Plot3DTools.jumps(grid, part.unmasked(), part.sampler(), uMin, uStep, vMin,
+        vStep, options);
 
-    double[] box = Plot3DTools.extentOf(grid);
+    final double[] box = part.box();
     PlotColorFunction colorMap = colorBuilder
         .ranges(box[0], box[1], box[2], box[3], box[4], box[5], uMin, uMax, vMin, vMax).build();
     IExpr[][] colors = null;
@@ -366,14 +380,14 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
     boolean wrapV = Plot3DTools.closes(grid, false, true);
     // the boundary is placed by halving the parameters: a parametric surface can fold, so a
     // straight line between two of its points need not lie on it at all
-    Plot3DTools.RegionEdge edge = region == null ? null
-        : Plot3DTools.parameterEdge(sampler, uMin, uStep, vMin, vStep);
+    Plot3DTools.RegionEdge edge = !part.isMasked() ? null
+        : Plot3DTools.parameterEdge(part.sampler(), uMin, uStep, vMin, vStep);
     MeshPatches patches = shaded
-        ? MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
+        ? MeshPatches.ofParameters(builder, part.isMasked() ? part.unmasked() : grid,
             new double[] {uMin, vMin}, new double[] {uStep, vStep}, null, options, engine)
         : null;
     final Plot3DTools.CutCells cutCells = Plot3DTools.addParameterSurface(builder, grid, wrapU,
-        wrapV, colors, unmasked, inside, edge, jumps, patches, meshOption, options);
+        wrapV, colors, part.unmasked(), part.inside(), edge, jumps, patches, meshOption, options);
     if (byFunctions) {
       // traced once the grid is in the builder: the crossings are placed between its vertices
       IASTAppendable segments = F.ListAlloc(8);

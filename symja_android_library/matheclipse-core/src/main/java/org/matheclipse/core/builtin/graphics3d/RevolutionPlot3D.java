@@ -77,10 +77,11 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
         .plotColors(PlotColorFunction.Family.REVOLUTION_3D, options, S.RevolutionPlot3D, engine);
 
     IASTAppendable graphicsList = F.ListAlloc(functions.size());
+    final VisibleRange visible = new VisibleRange(options);
     options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.size());
     for (int k = 0; k < functions.size(); k++) {
       IExpr surface = buildSurface(functions.get(k), k, tVar, t, thetaVar, theta, axis, samples,
-          options, colorBuilder, engine);
+          options, colorBuilder, engine, visible);
       if (surface.isPresent()) {
         graphicsList.append(surface);
       }
@@ -88,7 +89,7 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     if (graphicsList.argSize() == 0) {
       return F.NIL;
     }
-    return Plot3DTools.surfaceGraphics3D(graphicsList, originalAST, argSize, options);
+    return Plot3DTools.surfaceGraphics3D(graphicsList, originalAST, argSize, options, visible);
   }
 
   /**
@@ -142,7 +143,8 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
 
   private static IExpr buildSurface(IExpr func, int index, IExpr tVar, double[] t,
       IExpr thetaVar, double[] theta, double[] axis, int[] plotPoints, IExpr[] options,
-      PlotColorFunction.Builder colorBuilder, EvalEngine engine) {
+      PlotColorFunction.Builder colorBuilder, EvalEngine engine,
+      VisibleRange visible) {
     RegionFunctionFilter region =
         RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
     Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
@@ -216,10 +218,12 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    SurfaceJumps jumps =
-        Plot3DTools.jumps(grid, unmasked, sampler, t[0], tStep, theta[0], thetaStep, options);
+    final VisibleRange.Samples part = visible.cut(grid, unmasked, insideGrid, sampler, t[0],
+        tStep, theta[0], thetaStep);
+    SurfaceJumps jumps = Plot3DTools.jumps(grid, part.unmasked(), part.sampler(), t[0], tStep,
+        theta[0], thetaStep, options);
 
-    double[] box = Plot3DTools.extentOf(grid);
+    final double[] box = part.box();
     // the radius of revolution is how far the point is from the axis of it
     double rMin = Double.MAX_VALUE;
     double rMax = -Double.MAX_VALUE;
@@ -262,15 +266,15 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     boolean wrapTheta = !turning && Math.abs((theta[1] - theta[0]) - 2 * Math.PI) < 1e-9;
     // the boundary is placed by halving the curve parameter and the angle rather than the
     // coordinates, so that every trial point stays on the surface of revolution
-    Plot3DTools.RegionEdge edge = region == null ? null
-        : Plot3DTools.parameterEdge(sampler, t[0], tStep, theta[0], thetaStep);
+    Plot3DTools.RegionEdge edge = !part.isMasked() ? null
+        : Plot3DTools.parameterEdge(part.sampler(), t[0], tStep, theta[0], thetaStep);
     MeshPatches patches = shaded
-        ? MeshPatches.ofParameters(builder, region == null ? grid : unmasked,
+        ? MeshPatches.ofParameters(builder, part.isMasked() ? part.unmasked() : grid,
             new double[] {t[0], theta[0]}, new double[] {tStep, thetaStep},
             p -> distanceFromAxis(p, axis), options, engine)
         : null;
     final Plot3DTools.CutCells cutCells = Plot3DTools.addParameterSurface(builder, grid, false,
-        wrapTheta, colors, unmasked, insideGrid, edge, jumps, patches,
+        wrapTheta, colors, part.unmasked(), part.inside(), edge, jumps, patches,
         options[Plot3DTools.X_MESH], options);
     return Plot3DTools.withCurves(builder, grid, jumps, cutCells, options);
   }
