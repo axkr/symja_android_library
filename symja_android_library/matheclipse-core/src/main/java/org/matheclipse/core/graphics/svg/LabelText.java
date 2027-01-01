@@ -226,6 +226,9 @@ public final class LabelText {
     if (expr.isInfinity()) {
       return "\u221E";
     }
+    if (expr.isNegativeInfinity()) {
+      return "-\u221E";
+    }
     if (expr.isPlus()) {
       return sum((IAST) expr);
     }

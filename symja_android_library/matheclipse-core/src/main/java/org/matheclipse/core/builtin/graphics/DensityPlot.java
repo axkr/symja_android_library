@@ -397,4 +397,9 @@ public class DensityPlot extends ListPlot {
     optionSet.add(S.None, S.ClippingStyle);
     setOptions(newSymbol, optionSet.keys(), optionSet.values());
   }
+
+  @Override
+  protected boolean infiniteRanges() {
+    return true;
+  }
 }

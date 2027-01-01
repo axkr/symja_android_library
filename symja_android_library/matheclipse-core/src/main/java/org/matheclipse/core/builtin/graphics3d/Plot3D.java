@@ -976,4 +976,9 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     options.add(S.Automatic, S.TargetUnits);
     setOptions(newSymbol, options.keys(), options.values());
   }
+
+  @Override
+  protected boolean infiniteRanges() {
+    return true;
+  }
 }

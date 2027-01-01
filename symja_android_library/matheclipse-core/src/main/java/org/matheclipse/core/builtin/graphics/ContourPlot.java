@@ -1481,4 +1481,9 @@ public class ContourPlot extends ListPlot {
     // new IExpr[] {S.Automatic, S.True, S.Automatic, F.C1, S.True, S.False} //
     // );
   }
+
+  @Override
+  protected boolean infiniteRanges() {
+    return true;
+  }
 }

@@ -373,4 +373,10 @@ public class PolarPlot extends Plot {
         new GraphicsOptions.OptionSet().add(GraphicsOptions.listPlotDefaultOptionKeys(), defaults));
     setOptions(newSymbol, optionSet.keys(), optionSet.values());
   }
+
+  @Override
+  protected boolean infiniteRanges() {
+    // the variable is an angle, which has no axis
+    return false;
+  }
 }

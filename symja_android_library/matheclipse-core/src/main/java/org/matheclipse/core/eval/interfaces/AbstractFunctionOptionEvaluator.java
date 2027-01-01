@@ -95,6 +95,16 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
   }
 
   /**
+   * Whether a range <code>{x, -Infinity, Infinity}</code> or one with a single infinite bound is
+   * plotted on an axis which squeezes it into a finite length.
+   *
+   * @see org.matheclipse.core.builtin.graphics.InfiniteRange
+   */
+  protected boolean infiniteRanges() {
+    return false;
+  }
+
+  /**
    * The variables of a held call with {@link #localIterators()} which are cleared while its
    * arguments are evaluated and the call is run: by default the first elements of the iterators
    * <code>{x, xmin, xmax}</code> behind the first argument.
@@ -236,6 +246,11 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
       final Errors.CheckScope quiet =
           samplesQuietly() ? Errors.enterQuiet(SINGULARITY_MESSAGES) : null;
       try {
+        org.matheclipse.core.builtin.graphics.InfiniteRange infinite =
+            infiniteRanges() ? org.matheclipse.core.builtin.graphics.InfiniteRange.of(call) : null;
+        if (infinite != null) {
+          return infinite.labelled(body.apply(infinite.call()));
+        }
         int regionOffset = dependentRangeOffset();
         if (regionOffset != org.matheclipse.core.builtin.graphics.DependentRange.UNSUPPORTED) {
           // {y, ymin(x), ymax(x)}: plotted over the numbers the bounds reach, as a region

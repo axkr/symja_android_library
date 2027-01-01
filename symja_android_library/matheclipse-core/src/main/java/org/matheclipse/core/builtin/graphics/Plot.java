@@ -827,4 +827,9 @@ public class Plot extends ListPlot {
         new GraphicsOptions.OptionSet().add(GraphicsOptions.listPlotDefaultOptionKeys(), defaults));
     setOptions(newSymbol, optionSet.keys(), optionSet.values());
   }
+
+  @Override
+  protected boolean infiniteRanges() {
+    return true;
+  }
 }
