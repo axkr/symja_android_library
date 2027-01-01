@@ -134,4 +134,90 @@ public class InfiniteRangeTest {
     assertTrue(svg.contains("-\u221E"), "the label -Infinity");
     assertFalse(svg.contains("Infinity"), "no label in words");
   }
+
+  @Test
+  public void aLogarithmicAxisRunsOverThePowersOfTen() {
+    check("option(LogLinearPlot(x/(20+x),{x,1,Infinity}),Ticks)[[1,All,2]]",
+        "{1,10,Superscript(10,5),Superscript(10,10),Superscript(10,20),Infinity}");
+    check("First(option(LogLinearPlot(Exp(-x),{x,0,Infinity}),Ticks)[[1,All,2]])", "0");
+    // the coordinate 10^5 stands where 5 stands on a linear axis
+    check("Round(Cases(option(LogLinearPlot(x/(20+x),{x,1,Infinity},"
+        + "Ticks->{{100000},Automatic}),Ticks),_Real,Infinity),0.0001)", "{4.1421}");
+    // the curve at the position s is the function at 10^(100*s/(100-s^2))
+    check("Max(Map(Abs(#[[2]]-1/(1+20*10^(-100*#[[1]]/(100-#[[1]]^2))))&,"
+        + "First(Cases(LogLinearPlot(x/(20+x),{x,1,Infinity},PlotRange->All),"
+        + "Line(p_):>p,Infinity))))<10^(-9)", "True");
+  }
+
+  @Test
+  public void aLogarithmicAxisHasNoNegativeEnd() {
+    check("Head(LogLinearPlot(ArcTan(x),{x,-Infinity,Infinity}))", "LogLinearPlot");
+  }
+
+  @Test
+  public void aDoublyLogarithmicCurveKeepsItsPeak() {
+    for (String range : new String[] {"{x,0.001,1000}", "{x,0,Infinity}"}) {
+      // one line, in logarithms or in values, whose highest value is 1/2
+      String lines = "Cases(LogLogPlot(x/(1+x^2)," + range + "),Line(p_):>p,Infinity)";
+      check("Length(" + lines + ")", "1");
+      check("Abs(Max(First(" + lines + ")[[All,2]])-Log(1/2))<0.01||Abs(Max(First(" + lines
+          + ")[[All,2]])-1/2)<0.01", "True");
+    }
+  }
+
+  @Test
+  public void aParameterRunsToInfinity() {
+    // from (-Pi/2, 0) through (0, 1) to (Pi/2, 0)
+    String points = "First(Cases(ParametricPlot({ArcTan(t),1/(1+t^2)},{t,-Infinity,Infinity},"
+        + "PlotRange->All),Line(p_):>p,Infinity))";
+    check("Max(Map(Abs(#[[2]]-Cos(#[[1]])^2)&," + points + "))<10^(-9)", "True");
+    check("Chop(First(" + points + ")+{Pi/2,0},0.0001)", "{0,0}");
+    check("Chop(Last(" + points + ")-{Pi/2,0},0.0001)", "{0,0}");
+    // a parameter has no axis
+    check("Cases(ParametricPlot({ArcTan(t),1/(1+t^2)},{t,-Infinity,Infinity}),"
+        + "HoldPattern(Ticks->_List),Infinity)", "{Ticks->{Automatic,Automatic}}");
+    check("Head(ParametricPlot({ArcTan(u),v/(1+u^2)},{u,-Infinity,Infinity},{v,1,2}))",
+        "Graphics");
+  }
+
+  @Test
+  public void aCurveWhichTurnsForeverHasNoChords() {
+    String smallest = "Min(Map(Norm,Flatten(Cases(";
+    String circle = smallest + "ParametricPlot({Cos(t),Sin(t)},{t,0,Infinity})";
+    check(circle + ",Line(p_):>(Most(p)+Rest(p))/2,Infinity),1)))>0.98", "True");
+    // the circle is measured by itself, not by the larger curve beside it
+    String both = smallest + "ParametricPlot({{Cos(t),Sin(t)},{t,5+t^2}},{t,-Infinity,3})";
+    check(both + ",Line(p_):>(Most(p)+Rest(p))/2,Infinity),1)))>0.98", "True");
+    check("Max(Abs(points(ParametricPlot3D({Cos(t),Sin(t),t},{t,-Infinity,Infinity},"
+        + "PlotPoints->50))[[All,3]]))<20", "True");
+    String polar = smallest + "PolarPlot(1+1/(1+t),{t,-1/2,Infinity})";
+    check(polar + ",Line(p_):>(Most(p)+Rest(p))/2,Infinity),1)))>0.98", "True");
+    check("Min(Map(Norm(Take(#,2))&,points(ParametricPlot3D({Cos(t),Sin(t),t/(5+t)},"
+        + "{t,0,Infinity}))))>0.98", "True");
+    check("Length(points(ParametricPlot3D({Cos(t),Sin(t),t/(5+t)},{t,0,Infinity},"
+        + "PlotPoints->Automatic)))", "1200");
+  }
+
+  @Test
+  public void anAngleRunsToInfinity() {
+    // the radius of every point belongs to its angle up to whole turns
+    check("Max(Map(Abs(Sin(-10*Log(Norm(#))-ArcTan(#[[1]],#[[2]])))&,"
+        + "First(Cases(PolarPlot(Exp(-t/10),{t,0,Infinity},PlotRange->All),"
+        + "Line(p_):>p,Infinity))[[1;;100]]))<10^(-9)", "True");
+  }
+
+  @Test
+  public void aSurfaceOfInfiniteParametersReachesItsLimits() {
+    String plot = "ParametricPlot3D({ArcTan(u),ArcTan(v),u*v/(1+u^2+v^2)},"
+        + "{u,-Infinity,Infinity},{v,-Infinity,Infinity}";
+    check("Chop(Max(points(" + plot + "))[[All,1]])-Pi/2,0.0001)", "0");
+    // the region function is given the parameters behind the coordinates
+    check("Round(Min(points(" + plot + ",RegionFunction->(#4>5&)))[[All,1]]),0.01)", "1.37");
+  }
+
+  @Test
+  public void theOriginOfTheAxesIsACoordinate() {
+    check("Round(option(Plot(ArcTan(x),{x,-Infinity,Infinity},AxesOrigin->{5,0}),AxesOrigin),"
+        + "0.01)", "{4.14,0.0}");
+  }
 }

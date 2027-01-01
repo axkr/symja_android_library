@@ -399,7 +399,7 @@ public class DensityPlot extends ListPlot {
   }
 
   @Override
-  protected boolean infiniteRanges() {
-    return true;
+  protected int infiniteRangeOffset() {
+    return 0;
   }
 }

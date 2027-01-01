@@ -49,10 +49,4 @@ public class LogLinearPlot extends Plot {
   public int[] expectedArgSize(IAST ast) {
     return IFunctionEvaluator.ARGS_2_INFINITY;
   }
-
-  @Override
-  protected boolean infiniteRanges() {
-    // the axis of the variable is logarithmic
-    return false;
-  }
 }

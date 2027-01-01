@@ -1,7 +1,9 @@
 package org.matheclipse.core.builtin.graphics;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.function.DoubleFunction;
 import java.util.function.UnaryOperator;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -22,14 +24,47 @@ import org.matheclipse.core.interfaces.ISymbol;
  * that a curve is sampled there as on an ordinary axis. The call is rewritten to a plot over the finite range of
  * <code>s</code>, in which the function and the options take the coordinate <code>x</code> they are
  * written for, and the axes of the picture are labelled with the values of <code>x</code>.
+ *
+ * <p>
+ * On the logarithmic axis of a <code>LogLinearPlot</code> it is <code>Log10(x)</code> which stands at
+ * <code>s</code>, so that the axis runs over all powers of 10. The variable of a
+ * <code>ParametricPlot</code> is a parameter, which has no axis: its range is only sampled at the
+ * positions <code>s</code>.
  */
 public final class InfiniteRange {
 
   /** Where infinity stands on the axis: so close to 10 that the function has reached its limit. */
   private static final double END = 10.0 - 1.0e-5;
 
+  /** The power of 10 which stands for infinity: its square and its cube are still finite. */
+  private static final double LOG_INFINITY = 100.0;
+
   /** The smallest distance of two labelled ticks, as a part of the length of the axis. */
   private static final double TICK_DISTANCE = 0.08;
+
+  /** The points a curve with an infinite parameter is sampled at, if the call gives no number. */
+  static final int CURVE_POINTS = 1200;
+
+  /** The parameter up to which a curve is sampled about as densely as over a finite range. */
+  private static final double CORE = 10.0;
+
+  /** The cosine of the turn, 10 degrees, above which the samples don't follow a curve any more. */
+  private static final double TURN = Math.cos(Math.toRadians(10.0));
+
+  /** The part of the size of a curve below which a step is too short for its turn to be seen. */
+  private static final double SHORT_STEP = 0.02;
+
+  /** A plot which takes no infinite range. */
+  public static final int UNSUPPORTED = -1;
+
+  /**
+   * The number of arguments of the <code>RegionFunction</code> which come before the variables: the
+   * coordinates, if the variables are parameters, or 0 if they are the coordinates.
+   */
+  private final int offset;
+
+  /** Whether the axes of the variables are logarithmic. */
+  private final boolean logarithmic;
 
   /** The call over finite ranges. */
   private final IAST call;
@@ -40,7 +75,9 @@ public final class InfiniteRange {
   /** The positions of the two ends of each range on its axis, <code>null</code> if it is finite. */
   private final List<double[]> ends = new ArrayList<>();
 
-  private InfiniteRange(IAST call) {
+  private InfiniteRange(IAST call, int offset) {
+    this.offset = offset;
+    this.logarithmic = call.head() == S.LogLinearPlot || call.head() == S.LogLogPlot;
     List<IAST> iterators = new ArrayList<>();
     boolean infinite = false;
     for (int i = 2; i < call.size(); i++) {
@@ -69,6 +106,9 @@ public final class InfiniteRange {
         infinite &= ends.get(k) == null || iterator.rest().isFree(variables.get(k));
       }
     }
+    if (infinite && offset > 0 && iterators.size() == 1) {
+      ends.set(0, followedEnds(call, ends.get(0)));
+    }
     this.call = infinite ? rewrite(call, iterators) : null;
   }
 
@@ -76,14 +116,19 @@ public final class InfiniteRange {
    * Read the ranges behind the first argument of a plot.
    *
    * @param call the plot with evaluated arguments
+   * @param offset the number of arguments of the plot's <code>RegionFunction</code> which come
+   *        before the variables of the ranges, or {@link #UNSUPPORTED}
    * @return <code>null</code> if no range is infinite
    */
-  public static InfiniteRange of(IAST call) {
+  public static InfiniteRange of(IAST call, int offset) {
+    if (offset == UNSUPPORTED) {
+      return null;
+    }
     for (int i = 2; i < call.size(); i++) {
       IExpr arg = call.get(i);
       if (arg.isList3() && arg.first().isSymbol()
           && (isInfinite(arg.second()) || isInfinite(((IAST) arg).arg3()))) {
-        InfiniteRange range = new InfiniteRange(call);
+        InfiniteRange range = new InfiniteRange(call, offset);
         return range.call == null ? null : range;
       }
     }
@@ -100,21 +145,166 @@ public final class InfiniteRange {
   }
 
   /** Where a coordinate stands on the axis; <code>NaN</code> if it is no real number. */
-  private static double position(IExpr coordinate) {
+  private double position(IExpr coordinate) {
     if (isInfinite(coordinate)) {
-      return coordinate.isInfinity() ? END : -END;
+      return logarithmic && coordinate.isNegativeInfinity() ? Double.NaN
+          : position(coordinate.isInfinity() ? Double.POSITIVE_INFINITY : Double.NEGATIVE_INFINITY);
     }
-    return position(coordinate.evalfNaN());
+    return position(logarithmic ? Math.log10(coordinate.evalfNaN()) : coordinate.evalfNaN());
   }
 
-  private static double position(double x) {
+  /** Where the number <code>x</code>, the logarithm on a logarithmic axis, stands. */
+  private double position(double x) {
+    if (logarithmic) {
+      x = Math.max(-LOG_INFINITY, Math.min(LOG_INFINITY, x));
+    }
     // not through x^2, which overflows
-    return Math.max(-END, Math.min(END, 10.0 * (x / (5.0 + Math.hypot(5.0, x)))));
+    return Math.max(-END, Math.min(END, parameterPosition(x)));
+  }
+
+  /** The ends of the parameter range between which the samples follow the curves of a plot. */
+  private double[] followedEnds(IAST plot, double[] range) {
+    EvalEngine engine = EvalEngine.get();
+    int points = defaultOr(plot, S.PlotPoints).toIntDefault(CURVE_POINTS);
+    return followedEnds(range[0], range[1], points, t -> {
+      List<double[]> result = new ArrayList<>();
+      appendPoints(engine.evalQuiet(F.N(F.subst(plot.arg1(), variables.get(0), F.num(t)))),
+          result);
+      return result;
+    });
+  }
+
+  /** The points, lists of <code>offset</code> real numbers, in the value of a plot's functions. */
+  private void appendPoints(IExpr value, List<double[]> points) {
+    if (value.isList() && value.argSize() == offset
+        && ((IAST) value).forAll(coordinate -> coordinate.isReal())) {
+      double[] point = new double[offset];
+      for (int i = 0; i < offset; i++) {
+        point[i] = ((IAST) value).get(i + 1).evalfNaN();
+      }
+      points.add(point);
+    } else if (value.isAST()) {
+      for (IExpr arg : (IAST) value) {
+        appendPoints(arg, points);
+      }
+    }
+  }
+
+  /**
+   * The ends of an infinite parameter range between which the samples follow the curves. The
+   * distance of the parameters grows without bound towards infinity, so that the samples of a curve
+   * which goes on turning, like a circle, are joined by chords across it from some parameter on.
+   * The range ends there.
+   *
+   * @param from the position of the one end
+   * @param to the position of the other end
+   * @param steps the number of steps the range is sampled in
+   * @param curves the points of the curves at a parameter
+   * @return the positions of the two ends, unchanged where the curves don't turn
+   */
+  static double[] followedEnds(double from, double to, int steps,
+      DoubleFunction<List<double[]>> curves) {
+    double low = Math.min(from, to);
+    double high = Math.max(from, to);
+    double step = (high - low) / Math.max(1, steps);
+    double core = parameterPosition(CORE);
+    double[] size = sizes(Math.max(low, -core), Math.min(high, core), curves);
+    if (size.length == 0) {
+      size = sizes(low, high, curves);
+    }
+    double first = low == -END ? followed(Math.min(high, -core), low, -step, size, curves) : low;
+    double last = high == END ? followed(Math.max(low, core), high, step, size, curves) : high;
+    return from < to ? new double[] {first, last} : new double[] {last, first};
+  }
+
+  /** The largest extent of each curve between two positions, empty if they have no point there. */
+  private static double[] sizes(double low, double high, DoubleFunction<List<double[]>> curves) {
+    final int samples = 50;
+    List<double[]> min = new ArrayList<>();
+    List<double[]> max = new ArrayList<>();
+    for (int i = 0; i <= samples && low < high; i++) {
+      List<double[]> points = curves.apply(parameterAt(low + i * (high - low) / samples));
+      for (int curve = 0; curve < points.size(); curve++) {
+        double[] point = points.get(curve);
+        if (curve == min.size()) {
+          min.add(point.clone());
+          max.add(point.clone());
+        }
+        for (int k = 0; k < point.length; k++) {
+          min.get(curve)[k] = fmin(min.get(curve)[k], point[k]);
+          max.get(curve)[k] = -fmin(-max.get(curve)[k], -point[k]);
+        }
+      }
+    }
+    double[] sizes = new double[min.size()];
+    for (int curve = 0; curve < sizes.length; curve++) {
+      for (int k = 0; k < min.get(curve).length; k++) {
+        sizes[curve] = -fmin(-sizes[curve], min.get(curve)[k] - max.get(curve)[k]);
+      }
+    }
+    return sizes;
+  }
+
+  /** The smaller one of two numbers, or the one which is a number. */
+  private static double fmin(double a, double b) {
+    return Double.isNaN(a) ? b : Double.isNaN(b) ? a : Math.min(a, b);
+  }
+
+  /** The position up to which the samples from <code>start</code> towards an end follow the curves. */
+  private static double followed(double start, double end, double step, double[] size,
+      DoubleFunction<List<double[]>> curves) {
+    EvalEngine engine = EvalEngine.get();
+    List<double[]> beforeLast = List.of();
+    List<double[]> last = List.of();
+    int turns = 0;
+    for (int i = 0; Math.abs(i * step) < Math.abs(end - start); i++) {
+      engine.checkTimeLimit();
+      List<double[]> next = curves.apply(parameterAt(start + i * step));
+      boolean turned = false;
+      if (beforeLast.size() == next.size() && last.size() == next.size()
+          && next.size() <= size.length) {
+        for (int k = 0; k < next.size() && !turned; k++) {
+          turned = isTurn(beforeLast.get(k), last.get(k), next.get(k), SHORT_STEP * size[k]);
+        }
+      }
+      turns = turned ? turns + 1 : 0;
+      // a single turn is a corner or a jump of the curve
+      if (turns == 3) {
+        // a range which begins that far out would be left without samples to draw it from
+        return i < 10 && Math.abs(start) > parameterPosition(CORE) ? end : start + i * step;
+      }
+      beforeLast = last;
+      last = next;
+    }
+    return end;
+  }
+
+  private static boolean isTurn(double[] a, double[] b, double[] c, double shortStep) {
+    double ab = 0.0;
+    double bc = 0.0;
+    double dot = 0.0;
+    for (int k = 0; k < a.length; k++) {
+      ab += (b[k] - a[k]) * (b[k] - a[k]);
+      bc += (c[k] - b[k]) * (c[k] - b[k]);
+      dot += (b[k] - a[k]) * (c[k] - b[k]);
+    }
+    return Math.sqrt(Math.max(ab, bc)) > shortStep && dot < TURN * Math.sqrt(ab * bc);
+  }
+
+  /** Where a parameter stands on its squeezed range, infinity included. */
+  static double parameterPosition(double x) {
+    return Double.isInfinite(x) ? Math.copySign(END, x) : 10.0 * (x / (5.0 + Math.hypot(5.0, x)));
+  }
+
+  /** The parameter which stands at the position <code>s</code>. */
+  static double parameterAt(double s) {
+    return 100.0 * s / (100.0 - s * s);
   }
 
   /** The coordinate which stands at the position <code>s</code> of the axis. */
-  private static IExpr coordinate(IExpr s) {
-    return F.Times(F.C100, s, F.Power(F.Subtract(F.C100, F.Sqr(s)), F.CN1));
+  private IExpr coordinate(IExpr s) {
+    IExpr x = F.Times(F.C100, s, F.Power(F.Subtract(F.C100, F.Sqr(s)), F.CN1));
+    return logarithmic ? F.Power(F.C10, x) : x;
   }
 
   /** The variables replaced by the coordinates which stand at their positions. */
@@ -134,16 +324,24 @@ public final class InfiniteRange {
    */
   private IExpr ofPositions(IExpr function) {
     IASTAppendable call = F.ast(function);
+    for (int k = 1; k <= offset; k++) {
+      call.append(F.Slot(k));
+    }
     for (int k = 0; k < variables.size(); k++) {
-      IExpr slot = F.Slot(k + 1);
+      IExpr slot = F.Slot(offset + k + 1);
       call.append(ends.get(k) == null ? slot : coordinate(slot));
     }
-    call.append(F.SlotSequence(variables.size() + 1));
+    call.append(F.SlotSequence(offset + variables.size() + 1));
     return F.Function(call);
   }
 
   private IAST rewrite(IAST plot, List<IAST> iterators) {
-    IASTAppendable result = F.ast(plot.head(), plot.argSize() + 1);
+    // the positions on a logarithmic axis are drawn on a linear one
+    ISymbol head = plot.topHead();
+    if (logarithmic) {
+      head = head == S.LogLogPlot ? S.LogPlot : S.Plot;
+    }
+    IASTAppendable result = F.ast(head, plot.argSize() + 1);
     result.append(withCoordinates(plot.arg1()));
     for (int k = 0; k < iterators.size(); k++) {
       double[] range = ends.get(k);
@@ -155,6 +353,19 @@ public final class InfiniteRange {
     }
     if (plot.head() == S.Plot3D) {
       appendMesh(result, plot);
+    }
+    if (logarithmic) {
+      appendChangedOptions(result, plot);
+      if (GraphicsOptions.optionValue(result, S.AxesOrigin, S.Automatic).isAutomatic()) {
+        // a logarithmic axis has no 0, the other axis stands at its lower end
+        double[] range = ends.get(0);
+        setOption(result, S.AxesOrigin,
+            F.list(F.num(Math.min(range[0], range[1])), S.Automatic));
+      }
+    }
+    if (plot.head() == S.ParametricPlot3D && iterators.size() == 1
+        && defaultOr(plot, S.PlotPoints).isAutomatic()) {
+      setOption(result, S.PlotPoints, F.ZZ(CURVE_POINTS));
     }
     return result;
   }
@@ -174,7 +385,7 @@ public final class InfiniteRange {
       changed = isFunction(value) ? ofPositions(value) : value;
     } else if (name == S.ColorFunction) {
       // only the unscaled colour function of a curve or a surface is given the coordinates
-      boolean ofCoordinates = (plot.head() == S.Plot || plot.head() == S.Plot3D)
+      boolean ofCoordinates = plot.head() != S.ContourPlot && plot.head() != S.DensityPlot
           && GraphicsOptions.optionValue(plot, S.ColorFunctionScaling, S.True).isFalse();
       changed = ofCoordinates && isFunction(value) ? ofPositions(value) : value;
     } else if (name == S.MeshFunctions) {
@@ -182,14 +393,16 @@ public final class InfiniteRange {
           : isFunction(value) ? ofPositions(value) : value;
     } else if (name == S.Mesh) {
       if (GraphicsOptions.optionValue(plot, S.MeshFunctions, S.Automatic).isAutomatic()) {
-        changed = perAxis(value, InfiniteRange::listOfPositions);
+        changed = perAxis(value, this::listOfPositions);
       }
     } else if (name == S.Exclusions) {
       changed = withCoordinates(value);
     } else if (name == S.EvaluationMonitor) {
       changed = withCoordinates(value);
-    } else if (name == S.PlotRange) {
-      changed = perAxis(value, InfiniteRange::listOfPositions);
+    } else if (name == S.PlotRange && offset == 0) {
+      changed = perAxis(value, this::listOfPositions);
+    } else if (name == S.AxesOrigin && offset == 0) {
+      changed = perAxis(value, x -> listOfPositions(F.list(x)).first());
     }
     return changed == value ? option : ((IAST) option).setAtCopy(2, changed);
   }
@@ -217,7 +430,7 @@ public final class InfiniteRange {
    * A list of coordinates <code>x</code>, or of entries <code>{x, ...}</code> like a labelled tick,
    * with the positions in place of the coordinates; anything else as it is.
    */
-  private static IExpr listOfPositions(IExpr list) {
+  private IExpr listOfPositions(IExpr list) {
     if (!list.isList()) {
       return list;
     }
@@ -247,17 +460,43 @@ public final class InfiniteRange {
       atZero |= both;
     }
     if (atZero) {
-      for (int i = result.argSize(); i > ends.size() + 1; i--) {
-        if (result.get(i).isRuleAST() && result.get(i).first() == S.Mesh) {
-          result.remove(i);
-        }
-      }
-      result.append(F.Rule(S.Mesh, mesh));
+      setOption(result, S.Mesh, mesh);
     }
+  }
+
+  /** Put an option into the call in the place of the one it may have. */
+  private void setOption(IASTAppendable result, ISymbol name, IExpr value) {
+    for (int i = result.argSize(); i > ends.size() + 1; i--) {
+      if (result.get(i).isRuleAST() && result.get(i).first() == name) {
+        result.remove(i);
+      }
+    }
+    result.append(F.Rule(name, value));
   }
 
   /** The number of mesh lines of a surface in the direction of a finite range. */
   private static final int AUTOMATIC_MESH = 15;
+
+  /**
+   * The options of a logarithmic plot which SetOptions has changed, and the call doesn't name, in
+   * the call of the plot which draws it.
+   */
+  private static void appendChangedOptions(IASTAppendable result, IAST plot) {
+    EvalEngine engine = EvalEngine.get();
+    IExpr options = engine.evaluate(F.Options(plot.topHead()));
+    IExpr defaults = engine.evaluate(F.Options(result.topHead()));
+    if (options.isList() && defaults.isList()) {
+      for (IExpr option : (IAST) options) {
+        if (option.isRuleAST() && option.first().isSymbol()) {
+          ISymbol name = (ISymbol) option.first();
+          if (GraphicsOptions.optionValue(plot, name, F.NIL).isNIL() && !option.second()
+              .equals(GraphicsOptions.optionValue((IAST) defaults, name, option.second()))) {
+            result.append(option);
+          }
+        }
+      }
+    }
+  }
 
   /** The option of the call, or else the one of the function, which SetOptions may have changed. */
   private static IExpr defaultOr(IAST plot, ISymbol option) {
@@ -290,7 +529,8 @@ public final class InfiniteRange {
             F.subst(result, F.Rule(EvalEngine.get().evaluate(coordinate), variable));
       }
     }
-    return withTicks(result);
+    // a parameter has no axis
+    return offset > 0 ? result : withTicks(result);
   }
 
   private IExpr withTicks(IExpr picture) {
@@ -378,9 +618,21 @@ public final class InfiniteRange {
     IASTAppendable ticks = F.ListAlloc();
     for (IExpr value : tickValues(ends.get(k))) {
       IExpr position = F.num(position(value));
-      ticks.append(labels ? F.list(position, value) : position);
+      ticks.append(labels ? F.list(position, label(value)) : position);
     }
     return ticks;
+  }
+
+  /** The label of a tick: a power of 10 with more than three zeros is written as a power. */
+  private IExpr label(IExpr value) {
+    if (logarithmic && !value.isZero() && !value.isInfinity()) {
+      int exponent = (int) Math.round(Math.log10(value.evalfNaN()));
+      if (Math.abs(exponent) > 3) {
+        return F.binaryAST2(S.Superscript, F.C10, F.ZZ(exponent));
+      }
+      return exponent < 0 ? F.stringx("0." + "0".repeat(-exponent - 1) + "1") : value;
+    }
+    return value;
   }
 
   /**
@@ -389,36 +641,42 @@ public final class InfiniteRange {
    *
    * @param range the positions of the two ends
    */
-  private static List<IExpr> tickValues(double[] range) {
+  private List<IExpr> tickValues(double[] range) {
     double low = Math.min(range[0], range[1]);
     double high = Math.max(range[0], range[1]);
-    double distance = TICK_DISTANCE * (high - low);
+    // the powers of 10 are wider than the numbers
+    double distance = (logarithmic ? 0.1 : TICK_DISTANCE) * (high - low);
     List<IExpr> values = new ArrayList<>();
     List<Double> taken = new ArrayList<>();
-    if (low == -END) {
-      values.add(F.CNInfinity);
+    if (low == position(Double.NEGATIVE_INFINITY)) {
+      values.add(logarithmic ? F.C0 : F.CNInfinity);
       taken.add(low);
     }
-    if (high == END) {
+    if (high == position(Double.POSITIVE_INFINITY)) {
       values.add(F.CInfinity);
       taken.add(high);
     }
-    addTick(values, taken, F.C0, low, high, distance);
+    addTick(values, taken, logarithmic ? F.C1 : F.C0, low, high, distance);
     // beyond 10^7 the positions are not told from the end of the axis
     for (int exponent = -1; exponent <= 7; exponent++) {
       for (int digit : new int[] {1, 2, 5}) {
         for (int sign = 1; sign >= -1; sign -= 2) {
+          if (logarithmic && (exponent < 0 || exponent > 1)) {
+            // the labels are whole powers of 10
+            continue;
+          }
           IExpr value = exponent < 0 ? F.QQ(sign * digit, 10)
               : F.ZZ(sign * digit * Math.round(Math.pow(10.0, exponent)));
-          addTick(values, taken, value, low, high, distance);
+          addTick(values, taken, logarithmic ? F.Power(F.C10, value).eval() : value, low, high,
+              distance);
         }
       }
     }
-    values.sort((a, b) -> Double.compare(position(a), position(b)));
+    values.sort(Comparator.comparingDouble(this::position));
     return values;
   }
 
-  private static void addTick(List<IExpr> values, List<Double> taken, IExpr value, double low,
+  private void addTick(List<IExpr> values, List<Double> taken, IExpr value, double low,
       double high, double distance) {
     double position = position(value);
     if (position < low || position > high) {

@@ -135,10 +135,29 @@ public class RasterImageTest {
   /** The bitmap holds one pixel per cell: switching to it must not cost resolution. */
   @Test
   public void testBitmapKeepsEveryCell() {
+    String svg = render("ArrayPlot[Table[Mod[i*j, 7], {i, 199}, {j, 199}]]");
+    assertTrue(svg.contains("viewBox=\"1 1 199 199\""), "the cells inside the margin are shown");
+    BufferedImage image = decode(dataUri(svg));
+    // the cells and a margin of one cell around them
+    assertEquals(201, image.getWidth());
+    assertEquals(201, image.getHeight());
+  }
+
+  /**
+   * A rasterizer takes the colour of a pixel at the edge of the bitmap from beyond the edge, so the
+   * cells at the border are repeated there.
+   */
+  @Test
+  public void testBitmapRepeatsItsBorder() {
     BufferedImage image =
-        decode(dataUri(render("ArrayPlot[Table[Mod[i*j, 7], {i, 199}, {j, 199}]]")));
-    assertEquals(199, image.getWidth());
-    assertEquals(199, image.getHeight());
+        decode(dataUri(render("DensityPlot[x + 5*y, {x, -3, 3}, {y, -2, 2}]")));
+    int last = image.getWidth() - 1;
+    for (int i = 0; i <= last; i++) {
+      assertEquals(image.getRGB(i, 1), image.getRGB(i, 0), "top " + i);
+      assertEquals(image.getRGB(i, last - 1), image.getRGB(i, last), "bottom " + i);
+      assertEquals(image.getRGB(1, i), image.getRGB(0, i), "left " + i);
+      assertEquals(image.getRGB(last - 1, i), image.getRGB(last, i), "right " + i);
+    }
   }
 
   /**

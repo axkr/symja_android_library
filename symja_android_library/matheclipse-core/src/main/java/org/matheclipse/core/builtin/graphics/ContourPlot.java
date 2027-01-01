@@ -1483,7 +1483,7 @@ public class ContourPlot extends ListPlot {
   }
 
   @Override
-  protected boolean infiniteRanges() {
-    return true;
+  protected int infiniteRangeOffset() {
+    return 0;
   }
 }

@@ -43,6 +43,12 @@ These three functions double the samples in each direction up to two times while
 >> SphericalPlot3D(1+Sin(4*p)*Sin(6*t)/8, {t, 0, Pi}, {p, 0, 2*Pi}, PlotPoints->20, Mesh->None, ColorFunction->Function({x,y,z,t,p,r}, Hue(r))) 
 ```
 
+A bound of a range can be infinite. The axis then squeezes the range into a finite length and is labelled with the coordinates; options such as `Ticks`, `RegionFunction` or `PlotRange` take the coordinates, too:
+
+```
+>> Plot3D(x/(1+x^2+y^2), {x, -Infinity, Infinity}, {y, -Infinity, Infinity}) 
+```
+
 ### Related terms 
 [JSForm](JSForm.md) [Manipulate](Manipulate.md) [ParametricPlot](ParametricPlot.md) [Plot](Plot.md)
 

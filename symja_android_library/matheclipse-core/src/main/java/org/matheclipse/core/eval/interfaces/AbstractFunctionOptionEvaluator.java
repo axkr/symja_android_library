@@ -95,13 +95,16 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
   }
 
   /**
-   * Whether a range <code>{x, -Infinity, Infinity}</code> or one with a single infinite bound is
-   * plotted on an axis which squeezes it into a finite length.
+   * The number of arguments of the <code>RegionFunction</code> which come before the variables, if
+   * a range <code>{x, -Infinity, Infinity}</code> or one with a single infinite bound is plotted:
+   * 0 if the variables are coordinates, whose axes squeeze the range into a finite length, or the
+   * number of the coordinates if the variables are parameters.
    *
+   * @return <code>InfiniteRange.UNSUPPORTED</code> if the call takes no such range
    * @see org.matheclipse.core.builtin.graphics.InfiniteRange
    */
-  protected boolean infiniteRanges() {
-    return false;
+  protected int infiniteRangeOffset() {
+    return org.matheclipse.core.builtin.graphics.InfiniteRange.UNSUPPORTED;
   }
 
   /**
@@ -247,9 +250,12 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
           samplesQuietly() ? Errors.enterQuiet(SINGULARITY_MESSAGES) : null;
       try {
         org.matheclipse.core.builtin.graphics.InfiniteRange infinite =
-            infiniteRanges() ? org.matheclipse.core.builtin.graphics.InfiniteRange.of(call) : null;
+            org.matheclipse.core.builtin.graphics.InfiniteRange.of(call, infiniteRangeOffset());
         if (infinite != null) {
-          return infinite.labelled(body.apply(infinite.call()));
+          // the positions on a logarithmic axis are drawn by the plot with a linear one
+          IAST finite = infinite.call();
+          return infinite.labelled(
+              finite.head().equals(call.head()) ? body.apply(finite) : engine.evaluate(finite));
         }
         int regionOffset = dependentRangeOffset();
         if (regionOffset != org.matheclipse.core.builtin.graphics.DependentRange.UNSUPPORTED) {

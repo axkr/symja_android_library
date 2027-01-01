@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.image.BufferedImage;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.ExprEvaluator;
+import org.matheclipse.core.graphics.SVGGraphics;
+import org.matheclipse.core.interfaces.IAST;
 
 /** The picture which is made from an SVG drawing. */
 class SVG2BufferedImageTest {
@@ -57,5 +61,41 @@ class SVG2BufferedImageTest {
     }
     assertTrue(smooth > 30, "smoothed pixels: " + smooth);
     assertEquals(0, picture.getRGB(39, 29));
+  }
+
+  /** The pixels at the edge of a grid of cells have the colour of the cells there. */
+  @Test
+  void edgeOfARasterHasItsOwnColour() {
+    EvalEngine engine = new EvalEngine(true);
+    EvalEngine.set(engine);
+    engine.init();
+    IAST plot = (IAST) new ExprEvaluator(engine, false, (short) 100)
+        .eval("DensityPlot(x+5*y,{x,-3,3},{y,-2,2},Frame->False)");
+    // in most sizes the edges of the grid run through pixels
+    for (int size = 300; size < 312; size++) {
+      BufferedImage picture =
+          SVG2BufferedImage.createBufferedImage(new SVGGraphics(size, size).toSVG(plot, true));
+      int width = picture.getWidth();
+      int height = picture.getHeight();
+      for (int i = height / 4; i < 3 * height / 4; i++) {
+        sameColourAtTheEdge(picture, i, 0, 0, 1);
+        sameColourAtTheEdge(picture, i, height - 1, 0, -1);
+        sameColourAtTheEdge(picture, 0, i, 1, 0);
+        sameColourAtTheEdge(picture, width - 1, i, -1, 0);
+      }
+    }
+  }
+
+  /** Compare the first painted pixel on the way into the picture with one which is further in. */
+  private static void sameColourAtTheEdge(BufferedImage picture, int x, int y, int dx, int dy) {
+    while (picture.getRGB(x, y) >>> 24 < 64) {
+      x += dx;
+      y += dy;
+    }
+    int edge = picture.getRGB(x, y);
+    int inside = picture.getRGB(x + 2 * dx, y + 2 * dy);
+    for (int shift = 0; shift <= 16; shift += 8) {
+      assertEquals(inside >> shift & 0xFF, edge >> shift & 0xFF, 12, "at " + x + "," + y);
+    }
   }
 }

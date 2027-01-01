@@ -51,6 +51,12 @@ A spring having 16 turns:
 ```
 
 
+A spiral which runs into the origin, over an infinite range:
+
+```
+>> PolarPlot(Exp(-t/10), {t, 0, Infinity})
+```
+
 ### Related terms 
 [JSForm](JSForm.md), [Manipulate](Manipulate.md), [ParametricPlot](ParametricPlot.md) [Plot](Plot.md), [Plot3D](Plot3D.md)
 

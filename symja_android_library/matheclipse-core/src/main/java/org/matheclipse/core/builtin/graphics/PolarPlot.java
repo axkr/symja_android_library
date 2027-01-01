@@ -210,6 +210,10 @@ public class PolarPlot extends Plot {
     return out;
   }
 
+  private static boolean isAngle(IExpr bound) {
+    return bound instanceof INum || bound.isInfinity() || bound.isNegativeInfinity();
+  }
+
   /**
    * The curves as lists of polylines.
    *
@@ -231,11 +235,15 @@ public class PolarPlot extends Plot {
         engine);
     final IExpr tMin = engine.evalN(thetaRange.isPresent() ? thetaRange.arg1() : rangeList.arg2());
     final IExpr tMax = engine.evalN(thetaRange.isPresent() ? thetaRange.arg2() : rangeList.arg3());
-    if ((!(tMin instanceof INum)) || (!(tMax instanceof INum)) || tMin.equals(tMax)) {
+    final boolean infinite = tMin.isInfinity() || tMin.isNegativeInfinity() || tMax.isInfinity()
+        || tMax.isNegativeInfinity();
+    if (!isAngle(tMin) || !isAngle(tMax) || tMin.equals(tMax)) {
       return Errors.printMessage(ast.topHead(), "plld", F.List(theta, rangeList), engine);
     }
-    double tMinD = ((INum) tMin).getRealPart();
-    double tMaxD = ((INum) tMax).getRealPart();
+    double tMinD = infinite ? InfiniteRange.parameterPosition(tMin.evalfNaN())
+        : ((INum) tMin).getRealPart();
+    double tMaxD = infinite ? InfiniteRange.parameterPosition(tMax.evalfNaN())
+        : ((INum) tMax).getRealPart();
     if (tMaxD < tMinD) {
       double temp = tMinD;
       tMinD = tMaxD;
@@ -256,6 +264,24 @@ public class PolarPlot extends Plot {
     final IExpr targetUnits = GraphicsOptions.optionValue(ast, S.TargetUnits, S.Automatic);
     final RegionFunctionFilter region = RegionFunctionFilter.of(regionFunction, engine);
     final IAST samplePoint = F.List(F.Rule(theta, F.num((tMinD + tMaxD) / 2.0)));
+    if (infinite) {
+      final List<UnaryNumerical> radii = new ArrayList<>();
+      for (IExpr radius : list) {
+        radii.add(new UnaryNumerical(QuantityFunctions.quantityPlotFunction(radius, samplePoint,
+            targetUnits, engine), theta, Double.NaN, engine));
+      }
+      plotPoints = plotPoints < 0 ? InfiniteRange.CURVE_POINTS : plotPoints;
+      final double[] ends = InfiniteRange.followedEnds(tMinD, tMaxD, plotPoints, angle -> {
+        List<double[]> points = new ArrayList<>();
+        for (UnaryNumerical radius : radii) {
+          double r = radius.applyAsDouble(angle);
+          points.add(new double[] {r * Math.cos(angle), r * Math.sin(angle)});
+        }
+        return points;
+      });
+      tMinD = ends[0];
+      tMaxD = ends[1];
+    }
     boolean hasPole = false;
     for (int i = 1; i < size; i++) {
       // a quantity valued radius is plotted by its magnitude
@@ -278,6 +304,11 @@ public class PolarPlot extends Plot {
           return region.accepts(r * Math.cos(th), r * Math.sin(th), th, r) ? r : Double.NaN;
         };
       }
+      if (infinite) {
+        // an infinite range is sampled at the positions of its squeezed angles
+        final DoubleUnaryOperator ofAngle = sampled;
+        sampled = position -> ofAngle.applyAsDouble(InfiniteRange.parameterAt(position));
+      }
       data = org.matheclipse.core.sympy.plotting.Plot.computePlot(sampled, data, tMinD, tMaxD,
           "Linear", plotPoints, maxRecursion, false);
 
@@ -286,7 +317,9 @@ public class PolarPlot extends Plot {
         // region or a pole keeps a single colour instead of being read as several curves
         IASTAppendable segments = F.ListAlloc(4);
         IASTAppendable linePoints = F.ListAlloc(data[0].length);
-        double[] xData = data[0]; // Theta
+        double[] xData = infinite // Theta
+            ? Arrays.stream(data[0]).map(InfiniteRange::parameterAt).toArray()
+            : data[0];
         double[] yData = data[1]; // Radius (r)
         // the drawn points of the current polyline as {x, y, theta}, weighted when it ends
         final List<double[]> run = new ArrayList<double[]>();
@@ -326,7 +359,7 @@ public class PolarPlot extends Plot {
             double x = r * Math.cos(th);
             double y = r * Math.sin(th);
             linePoints.append(graphicsOptions.point(x, y));
-            run.add(new double[] {x, y, th});
+            run.add(new double[] {x, y, data[0][k]});
           } else {
             // the curve is broken where it has no value rather than jumped across, which is what
             // leaves a gap where a RegionFunction ends instead of a chord across it
@@ -375,8 +408,8 @@ public class PolarPlot extends Plot {
   }
 
   @Override
-  protected boolean infiniteRanges() {
-    // the variable is an angle, which has no axis
-    return false;
+  protected int infiniteRangeOffset() {
+    // the variable is also the drawn angle, so the range is squeezed where it is sampled
+    return InfiniteRange.UNSUPPORTED;
   }
 }

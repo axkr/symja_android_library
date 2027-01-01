@@ -22,6 +22,12 @@ With `JSForm` you can display the generated JavaScript form of the `ParametricPl
 >> ParametricPlot({Sin(t), Cos(t^2)}, {t, 0, 2*Pi}) // JSForm
 ```
 
+A bound of the range can be infinite. A curve which goes on turning forever is drawn up to where the sampled points can't follow it any more:
+
+```
+>> ParametricPlot({Cos(t), Sin(t)}/(1+t/3), {t, 0, Infinity}) 
+```
+
 ### Related terms 
 [JSForm](JSForm.md), [Manipulate](Manipulate.md), [Plot](Plot.md), [PolarPlot](PolarPlot.md), 
  [Plot3D](Plot3D.md)

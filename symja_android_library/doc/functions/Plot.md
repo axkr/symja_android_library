@@ -22,6 +22,12 @@ With `JSForm` you can display the generated JavaScript form of the `Manipulate` 
 >> Plot(Sin(x)*Cos(1 + x), {x, 0, 2*Pi}) // JSForm
 ```
 
+A bound of the range can be infinite. The axis then squeezes the range into a finite length and is labelled with the coordinates:
+
+```
+>> Plot(Sin(x)/(1+x), {x, 0, Infinity}) 
+```
+
 ### Related terms 
 [JSForm](JSForm.md) [Manipulate](Manipulate.md) [ParametricPlot](ParametricPlot.md) [Plot3D](Plot3D.md)
 

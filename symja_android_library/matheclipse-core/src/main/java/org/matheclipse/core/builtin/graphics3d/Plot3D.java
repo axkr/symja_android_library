@@ -978,7 +978,7 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
   }
 
   @Override
-  protected boolean infiniteRanges() {
-    return true;
+  protected int infiniteRangeOffset() {
+    return 0;
   }
 }

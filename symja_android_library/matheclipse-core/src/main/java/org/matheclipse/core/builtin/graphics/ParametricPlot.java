@@ -1092,8 +1092,8 @@ public class ParametricPlot extends Plot {
   }
 
   @Override
-  protected boolean infiniteRanges() {
-    // the variable is a parameter, which has no axis
-    return false;
+  protected int infiniteRangeOffset() {
+    // RegionFunction(x, y, u, v)
+    return 2;
   }
 }

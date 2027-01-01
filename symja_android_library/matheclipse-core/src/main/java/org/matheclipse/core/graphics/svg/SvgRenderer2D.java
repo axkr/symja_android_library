@@ -950,13 +950,20 @@ public final class SvgRenderer2D {
     int width = Math.max(1, cols / colStep);
     int height = Math.max(1, rows / rowStep);
 
-    int[] argb = new int[width * height];
-    for (int y = 0; y < height; y++) {
+    // The bitmap has a margin of one cell which repeats the cells at its border, and only the part
+    // inside the margin is shown. Where the edge of a bitmap runs through a pixel, a rasterizer
+    // takes the colour of that pixel from beyond the edge, which without the margin is the cell at
+    // the opposite side.
+    int paddedWidth = width + 2;
+    int paddedHeight = height + 2;
+    int[] argb = new int[paddedWidth * paddedHeight];
+    for (int y = 0; y < paddedHeight; y++) {
       // the cells are given bottom row first, a bitmap is written top row first
-      Color[] row = prim.cells[rows - 1 - y * rowStep];
-      int at = y * width;
-      for (int x = 0; x < width; x++) {
-        int c = x * colStep;
+      int fromTop = Math.max(0, Math.min(height - 1, y - 1));
+      Color[] row = prim.cells[rows - 1 - fromTop * rowStep];
+      int at = y * paddedWidth;
+      for (int x = 0; x < paddedWidth; x++) {
+        int c = Math.max(0, Math.min(width - 1, x - 1)) * colStep;
         Color color = c < row.length ? row[c] : null;
         argb[at + x] = color == null ? 0 : color.getRGB();
       }
@@ -972,17 +979,22 @@ public final class SvgRenderer2D {
       return;
     }
 
-    parent.with(tag("image") //
+    ContainerTag<?> cells = tag("svg") //
         .attr("x", fmt(Math.min(xa, xb))) //
         .attr("y", fmt(Math.min(ya, yb))) //
         .attr("width", fmt(boxWidth)) //
         .attr("height", fmt(boxHeight)) //
+        .attr("viewBox", "1 1 " + width + " " + height) //
+        .attr("preserveAspectRatio", "none");
+    parent.with(cells.with(tag("image") //
+        .attr("width", String.valueOf(paddedWidth)) //
+        .attr("height", String.valueOf(paddedHeight)) //
         // the cells are square in data coordinates, not on screen, so the image is stretched to
         // the box; a grid of values keeps its cell edges, while a sampled field is smoothed so the
         // reader sees the function rather than the sampling grid
         .attr("preserveAspectRatio", "none") //
         .attr("image-rendering", prim.smooth ? "auto" : "pixelated") //
-        .attr("href", PngEncoder.dataUri(argb, width, height)));
+        .attr("href", PngEncoder.dataUri(argb, paddedWidth, paddedHeight))));
   }
 
   private void emitRasterRun(ContainerTag<?> group, double x0, double y0, double cellW,

@@ -449,5 +449,10 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
     GraphicsOptions.OptionSet options = Plot3DTools.surfacePlot();
     setOptions(newSymbol, options.keys(), options.values());
   }
+
+  @Override
+  protected int infiniteRangeOffset() {
+    // RegionFunction(x, y, z, u, v)
+    return 3;
+  }
 }
-// CPD-ON

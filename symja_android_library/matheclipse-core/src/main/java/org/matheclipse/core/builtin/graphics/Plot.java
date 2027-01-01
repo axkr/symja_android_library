@@ -490,11 +490,11 @@ public class Plot extends ListPlot {
               GraphicsUtil.setYRange(y, y, yMinMax);
             }
           }
-          GraphicsUtil.automaticPlotRange2D(function, data[1], automaticMinMax);
+          automaticYRange(function, data[1], logarithmicY(graphicsOptions), automaticMinMax);
         } else {
-          GraphicsUtil.automaticPlotRange2D(//
+          automaticYRange(//
               graphicsOptions.plotRange().isAutomatic() ? function : null, //
-              data[1], yMinMax);
+              data[1], logarithmicY(graphicsOptions), yMinMax);
         }
       }
     }
@@ -602,6 +602,24 @@ public class Plot extends ListPlot {
    */
   protected boolean logarithmicY(GraphicsOptions graphicsOptions) {
     return isLogScale(graphicsOptions.yScale());
+  }
+
+  /**
+   * Widen <code>yMinMax</code> by the automatic range of the values, which is measured on the scale
+   * of the axis they are drawn on.
+   */
+  private static void automaticYRange(IExpr function, double[] values, boolean logarithmic,
+      double[] yMinMax) {
+    if (!logarithmic) {
+      GraphicsUtil.automaticPlotRange2D(function, values, yMinMax);
+      return;
+    }
+    double[] range = new double[] {Double.MAX_VALUE, -Double.MAX_VALUE};
+    GraphicsUtil.automaticPlotRange2D(null,
+        java.util.Arrays.stream(values).filter(y -> y > 0.0).map(Math::log).toArray(), range);
+    if (range[0] <= range[1]) {
+      GraphicsUtil.setYRange(Math.exp(range[0]), Math.exp(range[1]), yMinMax);
+    }
   }
 
   /** Whether a <code>PlotRange</code> asks for every value on the vertical axis: All or Full. */
@@ -829,7 +847,7 @@ public class Plot extends ListPlot {
   }
 
   @Override
-  protected boolean infiniteRanges() {
-    return true;
+  protected int infiniteRangeOffset() {
+    return 0;
   }
 }
