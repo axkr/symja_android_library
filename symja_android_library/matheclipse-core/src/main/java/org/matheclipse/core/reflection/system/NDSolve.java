@@ -7351,6 +7351,17 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     private double fLevel = 0.0;
     /**
+     * The time until which the condition of a late event counts as false although it holds, or
+     * <code>NaN</code>. A zero just after the start or after an event would count as the event
+     * there. No {@link #fLevel} helps if the condition holds clearly so soon: a function like
+     * <code>Min(1/2-off(t), s(t))</code> never gets larger than <code>1/2</code>.
+     */
+    private double fQuietUntil = Double.NaN;
+    /** The length of that time. */
+    private double fQuietTime = 0.0;
+    /** The end of the last such time, or <code>NaN</code>. */
+    private double fQuietEnd = Double.NaN;
+    /**
      * The largest absolute value of the terms in the comparisons of a late event until now, but at
      * most 1: a rounding error of a small quantity is small, too.
      */
@@ -7808,16 +7819,47 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     /**
      * The value for {@link #fLevel} where the function of the event has this value. A zero just
      * after the state would count as the event there, so the level is above the values until then.
+     * If these are large, {@link #fQuietUntil} is set instead.
      */
     private double level(double value, ODEStateAndDerivative state) {
+      fQuietUntil = Double.NaN;
       if (!fIsLate || !(2.0 * value < LARGEST_LEVEL)) {
         return 0.0;
       }
       updateScale(state);
       final double smallest = SMALLEST_LEVEL * fScale;
       final double next = value(justAfter(state));
-      return Math.max(value >= -smallest ? Math.max(smallest, 2.0 * value) : 0.0,
-          next > 0.0 && next < HUGE_VALUE ? 4.0 * next : 0.0);
+      final double least = value >= -smallest ? Math.max(smallest, 2.0 * value) : 0.0;
+      if (!(next > 0.0 && next < HUGE_VALUE)) {
+        return least;
+      }
+      if (4.0 * next <= LARGEST_LEVEL * fScale) {
+        return Math.max(least, 4.0 * next);
+      }
+      keepQuiet(state.getTime());
+      return least;
+    }
+
+    /**
+     * Let the condition count as false for a short time, which ends later than another zero counts
+     * as the same event. If the event comes back right after that, the discrete variables contradict
+     * each other for a while, whatever values they have. Then the time grows, so that the
+     * integration doesn't stop there.
+     */
+    private void keepQuiet(double t) {
+      final double same = SAME_CROSSING * fSettings.timeSize(t);
+      final double elapsed = fForward ? t - fQuietEnd : fQuietEnd - t;
+      if (!(elapsed < -1.5 * same)) {
+        fQuietTime = Math.max(2.0 * same,
+            elapsed <= 4.0 * fQuietTime ? 4.0 * fQuietTime : 0.0);
+        fQuietEnd = fForward ? t + fQuietTime : t - fQuietTime;
+      }
+      fQuietUntil = fQuietEnd;
+    }
+
+    /** Whether the condition of the event counts as false at a time, see {@link #fQuietUntil}. */
+    private boolean isQuiet(double t) {
+      return fForward ? t < fQuietUntil : t > fQuietUntil;
     }
 
     /** The state at the end of the time in which another zero counts as the same event. */
@@ -7885,7 +7927,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           fLevel = Math.max(fLevel, Math.min(4.0 * lastLevel, LARGEST_LEVEL * fScale));
         }
         if (fIsSignKnown) {
-          final boolean isFalse = value < fLevel && value(justAfter(newState)) < fLevel;
+          final boolean isFalse = isQuiet(newState.getTime())
+              || value < fLevel && value(justAfter(newState)) < fLevel;
           // the opposite sign has to stay after another event while the condition still holds
           fIsNegated = fIsPositive ? isFalse : fIsNegated && !isFalse;
         }
@@ -7901,7 +7944,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     @Override
     public double g(ODEStateAndDerivative state) {
-      final double value = signedValue(state) - fLevel;
+      final double difference = signedValue(state) - fLevel;
+      final double value =
+          difference > 0.0 && isQuiet(state.getTime()) ? -difference : difference;
       if (!fIsSignKnown && value != 0.0) {
         fIsSignKnown = true;
         fIsPositive = value > 0.0;

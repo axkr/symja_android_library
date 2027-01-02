@@ -98,6 +98,31 @@ public class SystemModelSwitchTest extends ModelicaTestCase {
     checkValues("Coil", "l.i", "5/2", "0.976056");
   }
 
+  /**
+   * At the start each value of <code>a</code> contradicts its equation, later only
+   * <code>true</code> fulfils it. The value of <code>z</code> which shows this is zero at the start
+   * and large just after it.
+   */
+  @Test
+  public void testContradictionAtStart() {
+    load("""
+        model Late
+          Real x(start = 0, fixed = true), z; Boolean a(start = false);
+        equation
+          der(x) = 1; a = z > 0; z = if a then 2*time - 1 else 1e10*x;
+        end Late;
+        model Early
+          Real x(start = 0, fixed = true), z; Boolean a(start = true);
+        equation
+          der(x) = z; a = z > 0; z = if a then 2*time - 1 else 1e10*time;
+        end Early;
+        """);
+    checkValues("Late", "a,z", "3/4", "True, 1/2");
+    checkValues("Late", "a,z", "2", "True, 3");
+    checkValues("Early", "a,z,x", "3/4", "True, 1/2, -3/16");
+    checkValues("Early", "a,z,x", "2", "True, 3, 2");
+  }
+
   /** Two thyristors take the current over from each other. */
   @Test
   public void testThyristors() {
