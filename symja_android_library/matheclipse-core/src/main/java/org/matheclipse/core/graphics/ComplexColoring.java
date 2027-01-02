@@ -2,6 +2,7 @@ package org.matheclipse.core.graphics;
 
 import java.awt.Color;
 import java.util.Arrays;
+import org.matheclipse.core.convert.RGBColor;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -395,7 +396,7 @@ public final class ComplexColoring {
   /** The hue of the phase: red on the positive real axis, running counterclockwise. */
   private static float[] hueColor(double fre, double fim) {
     double hue = argOf(fre, fim) / (2.0 * Math.PI);
-    int packed = Color.HSBtoRGB((float) hue, (float) BASE_SATURATION, 1.0f);
+    int packed = RGBColor.HSBtoRGB((float) hue, (float) BASE_SATURATION, 1.0f);
     return new float[] {((packed >> 16) & 0xFF) / 255.0f, ((packed >> 8) & 0xFF) / 255.0f,
         (packed & 0xFF) / 255.0f};
   }

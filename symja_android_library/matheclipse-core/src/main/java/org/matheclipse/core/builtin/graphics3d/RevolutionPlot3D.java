@@ -278,8 +278,7 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     }
 
     boolean shaded = MeshPatches.paints(options);
-    if (shaded) {
-      // the shades take the place of the colour function
+    if (MeshPatches.hidesColors(options)) {
       colors = null;
     }
     final Plot3DTools.SurfaceColors coloring = colors == null ? null

@@ -8,6 +8,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.graphics.GraphicsComplexBuilder;
+import org.matheclipse.core.graphics.GraphicsOptions;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -82,6 +83,20 @@ final class MeshPatches implements Plot3DTools.CellFaces {
   }
 
   /**
+   * Whether the shades cover the whole surface, so that no colour of a <code>ColorFunction</code>
+   * is seen. A patch whose shade is <code>Automatic</code> or has no colour, like
+   * <code>Opacity(0.5)</code>, keeps the colours of the function.
+   */
+  static boolean hidesColors(IExpr[] options) {
+    return paints(options) && !keepsColors(options[Plot3DTools.X_MESH_SHADING]);
+  }
+
+  private static boolean keepsColors(IExpr shade) {
+    return shade.isNonEmptyList() ? ((IAST) shade).exists(MeshPatches::keepsColors)
+        : shade.isAutomatic() || GraphicsOptions.isColorlessStyle(shade);
+  }
+
+  /**
    * The patches of a surface over two parameters which <code>MeshShading</code>
    * {@link #paints(IExpr[]) paints}. The default mesh follows the parameters.
    *
@@ -136,7 +151,7 @@ final class MeshPatches implements Plot3DTools.CellFaces {
       engine.checkTimeLimit();
       patches.add(patches.face(face));
     }
-    patches.draw(options[Plot3DTools.X_MESH_STYLE]);
+    patches.draw(options);
   }
 
   /**
@@ -155,7 +170,7 @@ final class MeshPatches implements Plot3DTools.CellFaces {
     for (int p = 1; p <= count; p++) {
       patches.trace(patches.face(builder.polygon(p)));
     }
-    patches.draw(meshStyle);
+    patches.draw(meshStyle, false);
   }
 
   /** The patches of a graph whose samples are all vertices of <code>builder</code> in one row. */
@@ -393,7 +408,7 @@ final class MeshPatches implements Plot3DTools.CellFaces {
     }
     double[] point = between(builder.coordinatesOf(a), builder.coordinatesOf(b), t);
     return builder.addVertex(point[0], point[1], point[2], normal,
-        builder.colorOf(t < 0.5 ? a : b));
+        between(builder.colorOf(a), builder.colorOf(b), t));
   }
 
   private static double[] between(double[] a, double[] b, double t) {
@@ -402,6 +417,16 @@ final class MeshPatches implements Plot3DTools.CellFaces {
     }
     return new double[] {a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]),
         a[2] + t * (b[2] - a[2])};
+  }
+
+  /** The colour at the fraction <code>t</code> of the way between two vertices. */
+  private static IExpr between(IExpr a, IExpr b, double t) {
+    if (a == null || b == null || a.equals(b)) {
+      return a == null ? b : a;
+    }
+    final IExpr color =
+        GraphicsOptions.toColorExpr(F.binaryAST2(S.Blend, F.List(a, b), F.num(t)), F.NIL);
+    return color.isPresent() ? color : a;
   }
 
   /** Add a face to the group of its shade; <code>None</code> leaves the patch open. */
@@ -422,11 +447,24 @@ final class MeshPatches implements Plot3DTools.CellFaces {
   }
 
   /** Write the patches and the mesh lines between them into the <code>GraphicsComplex</code>. */
-  void draw(IExpr meshStyle) {
+  void draw(IExpr[] options) {
+    draw(options[Plot3DTools.X_MESH_STYLE],
+        Plot3DTools.hasColorFunction(options) && !hidesColors(options));
+  }
+
+  /** @param withColors whether the vertices have colours */
+  private void draw(IExpr meshStyle, boolean withColors) {
     for (Map.Entry<IExpr, IASTAppendable> group : groups.entrySet()) {
-      IExpr polygon = F.Polygon(group.getValue());
-      builder.addPrimitive(group.getKey() == S.Automatic ? F.list(polygon)
-          : F.List(group.getKey(), polygon));
+      final IExpr shade = group.getKey();
+      if (shade == S.Automatic) {
+        builder.addPrimitive(F.list(F.Polygon(group.getValue())));
+      } else {
+        // the colour of a patch takes the place of the colours at its vertices
+        builder.addPrimitive(F.List(shade,
+            withColors && !keepsColors(shade)
+                ? F.binaryAST2(S.Polygon, group.getValue(), F.Rule(S.VertexColors, S.None))
+                : F.Polygon(group.getValue())));
+      }
     }
     IASTAppendable curves = F.ListAlloc();
     for (IASTAppendable[] function : segments) {

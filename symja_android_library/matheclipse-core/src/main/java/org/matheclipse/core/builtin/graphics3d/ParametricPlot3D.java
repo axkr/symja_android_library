@@ -99,10 +99,9 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       List<Supplier<IExpr>> surfaces = new ArrayList<>();
       for (int i = 0; i < functions.size(); i++) {
         PlotWrapper each = PlotWrapper.of(functions.get(i));
-        // the shades of MeshShading take the place of the colour function
         boolean shaded = MeshPatches.paints(options);
-        GraphicsComplexBuilder builder =
-            new GraphicsComplexBuilder(true, colorBuilder != null && !shaded);
+        GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true,
+            colorBuilder != null && !MeshPatches.hidesColors(options));
         final boolean plain = !shaded && !Plot3DTools.hasColorFunction(options);
         Plot3DTools.applyStyle(builder,
             overRegion && plain ? Plot3DTools.regionSurfaceStyle(i, plotStyle)
@@ -383,7 +382,7 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
     PlotColorFunction colorMap = colorBuilder
         .ranges(box[0], box[1], box[2], box[3], box[4], box[5], uMin, end[0], vMin, end[1]).build();
     IExpr[][] colors = null;
-    if (colorMap != null && !shaded) {
+    if (colorMap != null && !MeshPatches.hidesColors(options)) {
       colors = new IExpr[uCount][vCount];
       for (int i = 0; i < uCount; i++) {
         for (int j = 0; j < vCount; j++) {

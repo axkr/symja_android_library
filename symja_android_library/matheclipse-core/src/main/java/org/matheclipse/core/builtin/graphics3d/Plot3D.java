@@ -404,10 +404,10 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       jumps.changeLips(graph::limited);
     }
 
-    // the shades of MeshShading take the place of the colour function
     final boolean shaded = MeshPatches.paints(options);
+    final boolean vertexColors = colors != null && !MeshPatches.hidesColors(options);
     GraphicsComplexBuilder builder =
-        Plot3DTools.surfaceBuilder(index, colors != null && !shaded, !shaded, options);
+        Plot3DTools.surfaceBuilder(index, vertexColors, !shaded, options);
     // explicit mesh functions draw the mesh in place of the sampling grid's lines, not beside them
     final IExpr meshFunctions = Plot3DTools
         .coordinateMeshFunctions(options[Plot3DTools.X_MESH_FUNCTIONS], options[X_MESH]);
@@ -440,9 +440,9 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     List<IExpr> caps = List.of();
     final boolean isCut = HeightClip.isNeeded(builder, range);
     if (isCut) {
-      builder = Plot3DTools.surfaceBuilder(index, colors != null && !shaded, !shaded, options);
+      builder = Plot3DTools.surfaceBuilder(index, vertexColors, !shaded, options);
       final HeightClip clip = new HeightClip(whole, builder, graph.height, range, graph.xStep,
-          graph.yStep, shaded ? null : colorMap, engine);
+          graph.yStep, vertexColors ? colorMap : null, engine);
       outline = clip.pairs(outline);
       lips = clip.pairs(lips);
       caps = clip.caps(options[Plot3DTools.X_CLIPPING_STYLE], Plot3DTools.ownLights(options));

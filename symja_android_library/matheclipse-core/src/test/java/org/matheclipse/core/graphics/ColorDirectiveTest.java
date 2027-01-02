@@ -9,6 +9,7 @@ import java.awt.Color;
 import java.util.Locale;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.convert.RGBColor;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
@@ -257,5 +258,19 @@ public class ColorDirectiveTest {
   public void testColorRulesIgnoreARightHandSideWhichIsNoColour() {
     EvalEngine engine = EvalEngine.get();
     assertNull(GraphicsOptions.colorRule((IAST) eval("{1 -> \"red\"}"), F.C1, engine));
+  }
+
+  /** A hue which rounding moved just below 0 or 1 is red like the 0, not black. */
+  @Test
+  public void testAHueBesideAFullTurnIsRed() {
+    for (double hue : new double[] {0.0, -7.0e-18, -1.0e-12, -2.9e-8, 1.0 - 1.0e-9, 1.0, -1.0, 5.0,
+        3.0 - 1.0e-9}) {
+      final IAST colour = F.Hue(F.num(hue));
+      assertEquals(Color.RED, ColorUtil.parse(colour), "hue " + hue);
+      assertEquals(Color.RED.getRGB(), RGBColor.hueToRGB(colour).getRGB(), "hue " + hue);
+    }
+    // the other hues go round the circle
+    assertEquals(Color.BLUE, ColorUtil.parse(eval("Hue(-1/3)")));
+    assertEquals(Color.GREEN, ColorUtil.parse(eval("Hue(4/3)")));
   }
 }

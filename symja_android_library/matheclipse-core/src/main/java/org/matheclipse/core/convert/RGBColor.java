@@ -580,6 +580,10 @@ public final class RGBColor implements Serializable {
       fr = fg = fb = brightness;
     } else {
       float H = (hue - (float) Math.floor(hue)) * 6;
+      if (H >= 6) {
+        // a hue closer below an integer than a float can tell is a full turn
+        H = 0;
+      }
       int I = (int) Math.floor(H);
       float F = H - I;
       float M = brightness * (1 - saturation);

@@ -726,7 +726,10 @@ public final class PrimitiveCollector3D {
     IAST vertexColors = optionList(ast, S.VertexColors);
     IAST vertexNormals = optionList(ast, S.VertexNormals);
 
-    MeshBuilder mesh = new MeshBuilder(context, vertexColors, vertexNormals);
+    // VertexColors -> None keeps the colours of the complex away from these faces
+    final IExpr colorOption = option(ast, S.VertexColors);
+    MeshBuilder mesh = new MeshBuilder(context, vertexColors, vertexNormals,
+        colorOption == null || !colorOption.isNone());
     IExpr data = ast.arg1();
     for (IExpr face : faces(data, context)) {
       mesh.addFace(face);
@@ -1805,6 +1808,8 @@ public final class PrimitiveCollector3D {
     private final ComplexContext context;
     private final IAST localColors;
     private final IAST localNormals;
+    /** Whether a vertex without a colour of its own takes the one of the complex. */
+    private final boolean complexColors;
     /** Complex vertex index to mesh vertex index, so shared vertices stay shared. */
     private final Map<Integer, Integer> byComplexIndex = new HashMap<>();
     /** Rounded coordinate key to mesh vertex index, used when there is no complex to index into. */
@@ -1815,7 +1820,9 @@ public final class PrimitiveCollector3D {
     /** See {@link #isMirrored()}, <code>null</code> before it is known. */
     private Boolean mirrored = null;
 
-    MeshBuilder(ComplexContext context, IAST localColors, IAST localNormals) {
+    MeshBuilder(ComplexContext context, IAST localColors, IAST localNormals,
+        boolean complexColors) {
+      this.complexColors = complexColors;
       this.context = context;
       this.localColors = localColors;
       this.localNormals = localNormals;
@@ -2017,7 +2024,7 @@ public final class PrimitiveCollector3D {
       Color color = null;
       if (localColors != null && position + 1 < localColors.size()) {
         color = ColorUtil.parse(localColors.get(position + 1));
-      } else if (context != null && context.vertexColors != null && complexIndex > 0
+      } else if (complexColors && context != null && context.vertexColors != null && complexIndex > 0
           && complexIndex < context.vertexColors.size()) {
         color = ColorUtil.parse(context.vertexColors.get(complexIndex));
       }

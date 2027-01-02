@@ -931,7 +931,7 @@ public final class Plot3DTools {
     }
     final CutCells cutCells = addSurface(builder, grid, wrapU, wrapV, colors, coloring, true,
         S.None, null, unmasked, inside, edge, jumps, patches);
-    patches.draw(options[X_MESH_STYLE]);
+    patches.draw(options);
     return cutCells;
   }
 

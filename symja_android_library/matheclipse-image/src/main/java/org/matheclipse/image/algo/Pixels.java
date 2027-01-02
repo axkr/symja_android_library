@@ -2,6 +2,7 @@ package org.matheclipse.image.algo;
 
 import java.awt.image.BufferedImage;
 import java.awt.image.WritableRaster;
+import org.matheclipse.core.convert.RGBColor;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
@@ -681,11 +682,11 @@ public final class Pixels {
   private static int argbOf(Samples samples, int x, int y, double scale, boolean hsb,
       boolean cmyk) {
     if (hsb) {
-      // Color.HSBtoRGB wants 0.0 ... 1.0, so the samples are read on their own scale
+      // HSBtoRGB wants 0.0 ... 1.0, so the samples are read on their own scale
       float hue = (float) (samples.at(0, x, y).evalfNaN() * scale / 255.0);
       float saturation = (float) (samples.at(1, x, y).evalfNaN() * scale / 255.0);
       float brightness = (float) (samples.at(2, x, y).evalfNaN() * scale / 255.0);
-      return java.awt.Color.HSBtoRGB(hue, saturation, brightness) | 0xFF000000;
+      return RGBColor.HSBtoRGB(hue, saturation, brightness);
     }
     if (cmyk && samples.channels() == 4) {
       double cyan = samples.at(0, x, y).evalfNaN() * scale / 255.0;

@@ -9,9 +9,12 @@ import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.junit.jupiter.api.Tag;
 import org.matheclipse.core.system.TestTags;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
  * {@code RegionPlot3D}: the surface of the solid where a condition holds, closed where it meets
@@ -548,5 +551,76 @@ public class RegionPlot3DTest {
         assertEquals(style[1], lines.toString().replace('[', '{').replace(']', '}'), input);
       }
     }
+  }
+
+  /** The function is 1 on the curved faces only up to rounding, so its hue is often just below 0. */
+  @Test
+  public void testColorFunctionWithAHueNearZero() throws Exception {
+    final IExpr plot = evaluator.eval("RegionPlot3D(x*y*z>=1,{x,-4,4},{y,-4,4},{z,-4,4},"
+        + "PlotPoints->9,ColorFunction->Function({x,y,z},Hue((x*y*z-1)/80)),"
+        + "ColorFunctionScaling->False)");
+    final JsonNode scene =
+        new ObjectMapper().readTree(WebGLGraphics3D.generateJSON((IAST) plot));
+    int vertices = 0;
+    for (JsonNode element : scene.get("elements")) {
+      final JsonNode colors = element.get("vertexColors");
+      if (colors == null || !"Polygon".equals(element.get("type").asText())) {
+        continue;
+      }
+      for (int i = 0; i + 2 < colors.size(); i += 3) {
+        // a full hue has one channel at its maximum
+        assertEquals(1.0, Math.max(colors.get(i).asDouble(),
+            Math.max(colors.get(i + 1).asDouble(), colors.get(i + 2).asDouble())), 1e-6);
+        vertices++;
+      }
+    }
+    assertTrue(vertices > 100);
+  }
+
+  /**
+   * A patch whose shade is <code>Automatic</code> shows the colours of the
+   * <code>ColorFunction</code>, and a patch with a colour shows that colour only.
+   */
+  @Test
+  public void testMeshShadingBesideAColorFunction() throws Exception {
+    final String colors = ",ColorFunction->(RGBColor((#1+2)/4,0,0)&),ColorFunctionScaling->False";
+    for (String plot : new String[] {
+        "RegionPlot3D(x+y*z<1/7" + CUBE + ",Mesh->3,MeshShading->{{{Automatic,Blue}}}",
+        "RegionPlot3D(x+y*z<1/7" + CUBE
+            + ",Mesh->3,MeshFunctions->{#2&},MeshShading->{Blue,Automatic}",
+        "Plot3D(x+y,{x,-1,1},{y,-1,1},PlotPoints->6,Mesh->3,MeshShading->{{Automatic,Blue}}",
+        "Plot3D(1/(x*y),{x,-1,1},{y,-1,1},PlotPoints->9,Mesh->3,MeshShading->{{Automatic,Blue}}",
+        "ParametricPlot3D({x,y,x*y},{x,-1,1},{y,-1,1},PlotPoints->6,Mesh->3,"
+            + "MeshShading->{{Automatic,Blue}}",
+        "SphericalPlot3D(1,{x,0,3},{y,0,6},PlotPoints->9,Mesh->3,MeshShading->{{Automatic,Blue}}",
+        "RevolutionPlot3D(x^2,{x,0,1},PlotPoints->9,Mesh->3,MeshShading->{{Automatic,Blue}}"}) {
+      final JsonNode scene = new ObjectMapper()
+          .readTree(WebGLGraphics3D.generateJSON((IAST) evaluator.eval(plot + colors + ")")));
+      int colored = 0;
+      int blue = 0;
+      for (JsonNode element : scene.get("elements")) {
+        if (!"Polygon".equals(element.get("type").asText())) {
+          continue;
+        }
+        final JsonNode vertexColors = element.get("vertexColors");
+        if (vertexColors == null) {
+          blue += element.get("color").asInt() == 255 ? 1 : 0;
+          continue;
+        }
+        final JsonNode points = element.get("points");
+        for (int i = 0; i < points.size(); i += 3) {
+          // also where a mesh line cuts a face
+          assertEquals((points.get(i).asDouble() + 2) / 4, vertexColors.get(i).asDouble(), 0.01,
+              plot);
+          assertEquals(0.0, vertexColors.get(i + 2).asDouble(), 0.0, plot);
+          colored++;
+        }
+      }
+      assertTrue(colored > 10, plot + " shows the function at " + colored + " vertices");
+      assertEquals(1, blue, plot);
+    }
+    // without an Automatic shade no colour of the function is left
+    assertEquals("True", eval("FreeQ(Plot3D(x+y,{x,-1,1},{y,-1,1},PlotPoints->6,Mesh->3,"
+        + "MeshShading->{{Red,Blue}}" + colors + "),VertexColors->_List)"));
   }
 }

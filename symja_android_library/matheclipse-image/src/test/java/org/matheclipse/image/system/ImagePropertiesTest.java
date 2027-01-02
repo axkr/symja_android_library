@@ -1,6 +1,7 @@
 package org.matheclipse.image.system;
 
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.expression.F;
 
 /** <code>ImageQ</code> and the functions that describe an image rather than change it. */
 public class ImagePropertiesTest extends AbstractTestCase {
@@ -163,5 +164,15 @@ public class ImagePropertiesTest extends AbstractTestCase {
   public void anUnknownPropertyDoesNotEvaluate() {
     check("ImageMeasurements(Image({{0.0,1.0}}),\"NoSuchProperty\")", //
         "ImageMeasurements(Image(Dimensions: 2,1 Transparency: 1),NoSuchProperty)");
+  }
+
+  /** A hue which rounding moved just below 0 is red, not black. */
+  @Test
+  public void aHueJustBelowZeroIsRed() {
+    final java.awt.image.BufferedImage image = org.matheclipse.image.algo.Pixels.toBufferedImage(
+        F.List(F.List(F.List(F.num(-1.0e-9), F.C1, F.C1), F.List(F.num(1.0 / 3.0), F.C1, F.C1))),
+        "HSB");
+    org.junit.jupiter.api.Assertions.assertEquals(0xFFFF0000, image.getRGB(0, 0));
+    org.junit.jupiter.api.Assertions.assertEquals(0xFF00FF00, image.getRGB(1, 0));
   }
 }

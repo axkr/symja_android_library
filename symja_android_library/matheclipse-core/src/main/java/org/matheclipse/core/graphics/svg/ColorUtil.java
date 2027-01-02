@@ -2,6 +2,7 @@ package org.matheclipse.core.graphics.svg;
 
 import java.awt.Color;
 import java.util.Locale;
+import org.matheclipse.core.convert.RGBColor;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -291,7 +292,7 @@ public final class ColorUtil {
     float s = ast.argSize() >= 2 ? fclamp(dbl(ast.arg2(), 1)) : 1.0f;
     float b = ast.argSize() >= 3 ? fclamp(dbl(ast.arg3(), 1)) : 1.0f;
     double a = ast.argSize() >= 4 ? clamp01(dbl(ast.arg4(), 1.0)) : 1.0;
-    Color c = Color.getHSBColor(h, s, b);
+    Color c = new Color(RGBColor.HSBtoRGB(h, s, b));
     return new Color(c.getRed(), c.getGreen(), c.getBlue(), (int) Math.round(a * 255));
   }
 

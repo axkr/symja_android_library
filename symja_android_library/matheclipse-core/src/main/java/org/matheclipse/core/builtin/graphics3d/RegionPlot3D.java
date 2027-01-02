@@ -282,7 +282,6 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     // the lights of the plot go into the style of the surface as well
     IExpr lighting = options[Plot3DTools.X_LIGHTING];
     boolean ownLights = lighting != null && lighting.isList();
-    // the shades of MeshShading take the place of the colour function
     final boolean shaded = MeshPatches.paints(options);
     IExpr style = Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE], !shaded,
         Plot3DTools.ownLights(options) && !shaded);
@@ -296,7 +295,7 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     addMesh(builder, axis, shaded, options, engine);
     // a ColorFunction of x, y and z colours the surface at its vertices, in place of the colour
     // of the style
-    PlotColorFunction colors = shaded ? null : Plot3DTools
+    PlotColorFunction colors = MeshPatches.hidesColors(options) ? null : Plot3DTools
         .plotColors(PlotColorFunction.Family.SURFACE_3D, options, S.RegionPlot3D, engine)
         .sink(PlotColorFunction.Sink.DIRECTIVE)
         .ranges(min[0], max[0], min[1], max[1], min[2], max[2]).build();
