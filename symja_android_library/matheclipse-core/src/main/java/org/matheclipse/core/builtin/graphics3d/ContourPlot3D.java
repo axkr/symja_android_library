@@ -413,9 +413,17 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * The mesh of a contour surface: the curves in which planes perpendicular to the x, y and z axis
-   * cut it. The curves of one axis form one {@code Line} of coordinate lists after the style of
-   * that axis, the styles of a {@code MeshStyle} list being taken in turn.
+   * The <code>MeshFunctions</code> of a surface whose mesh lines are cut by planes across the x, y
+   * and z axis, see {@link #addMesh}.
+   */
+  static IAST axisMeshFunctions() {
+    return F.List(F.Function(F.Slot1), F.Function(F.Slot2), F.Function(F.Slot3));
+  }
+
+  /**
+   * The mesh of a contour surface or of a solid: the curves in which planes perpendicular to the x,
+   * y and z axis cut it. The curves of one axis form one {@code Line} of coordinate lists after the
+   * style of that axis, the styles of a {@code MeshStyle} list being taken in turn.
    *
    * <p>
    * {@code Mesh -> n} cuts each axis at n evenly spaced positions strictly inside the plotted
@@ -423,7 +431,7 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
    * {@code Automatic} is the number of lines which the other surface plots have, {@code All} cuts
    * at every sample.
    */
-  private static void addMesh(GraphicsComplexBuilder builder, double[][] axis, IExpr meshOption,
+  static void addMesh(GraphicsComplexBuilder builder, double[][] axis, IExpr meshOption,
       IExpr meshStyle) {
     if (meshOption == null || meshStyle == null || meshStyle.isNone() || meshStyle.isFalse()) {
       return;
@@ -636,8 +644,7 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
         Plot3DTools.frameExtras(Plot3DTools.surfaceExtras(Plot3DTools.base3D()).add(S.Automatic,
             S.Contours, S.ContourStyle, S.RegionBoundaryStyle));
     // the mesh lines are cut by planes across the x, y and z axis
-    options.override(S.MeshFunctions, F.List(F.Function(F.Slot1), F.Function(F.Slot2),
-        F.Function(F.Slot3)));
+    options.override(S.MeshFunctions, axisMeshFunctions());
     setOptions(newSymbol, options.keys(), options.values());
   }
 }

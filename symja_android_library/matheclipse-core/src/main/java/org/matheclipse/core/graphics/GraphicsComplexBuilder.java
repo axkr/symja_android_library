@@ -74,11 +74,18 @@ public class GraphicsComplexBuilder {
     if (polygonIndices.argSize() > 0) {
       allPrimitives.append(F.Polygon(polygonIndices));
     }
-    for (int i = 1; i <= otherPrimitives.argSize(); i++) {
-      allPrimitives.append(otherPrimitives.get(i));
+    if (styles.has(S.Opacity, true)) {
+      // the lines on a translucent surface don't take its opacity
+      final IASTAppendable lines = F.ListAlloc(otherPrimitives.argSize());
+      for (IExpr primitive : otherPrimitives) {
+        (isLine(primitive) ? lines : allPrimitives).append(primitive);
+      }
+      lines.append(1, allPrimitives);
+      gc.append(lines);
+    } else {
+      allPrimitives.appendArgs(otherPrimitives);
+      gc.append(allPrimitives);
     }
-
-    gc.append(allPrimitives);
 
     if (useNormals && normals.argSize() > 0) {
       gc.append(F.Rule(S.VertexNormals, normals));
@@ -90,6 +97,13 @@ public class GraphicsComplexBuilder {
     }
 
     return gc;
+  }
+
+  /** Whether <code>primitive</code> is a <code>Line</code>, alone or last in a list of styles. */
+  private static boolean isLine(IExpr primitive) {
+    return primitive.isAST(S.Line)
+        || (primitive.isList() && primitive.argSize() > 0
+            && ((IAST) primitive).last().isAST(S.Line));
   }
 
   public GraphicsComplexBuilder(boolean useNormals, boolean useColors) {
@@ -254,6 +268,9 @@ public class GraphicsComplexBuilder {
     return otherPrimitives;
   }
 
+  /** The relative distance from a plane up to which a point counts as being in it. */
+  private static final double PLANE_TOLERANCE = 1.0e-8;
+
   /**
    * The curves in which the plane {@code coordinate[axis] == value} cuts the polygons added so far,
    * each as a list of coordinate triples.
@@ -261,7 +278,8 @@ public class GraphicsComplexBuilder {
    * <p>
    * A polygon edge whose ends lie on different sides of the plane is cut at the point found by
    * linear interpolation; an edge is identified by its two vertex numbers, so the polygons on
-   * either side of it share the cut point and the pieces join into curves.
+   * either side of it share the cut point and the pieces join into curves. A point which is in the
+   * plane up to rounding counts as one behind it, so a face in the plane is not cut across.
    *
    * @param axis {@code 0}, {@code 1} or {@code 2} for the x, y or z coordinate
    * @return the curves, each with at least two points
@@ -271,6 +289,11 @@ public class GraphicsComplexBuilder {
     Map<Long, double[]> points = new HashMap<>();
     Map<Long, List<Long>> neighbours = new LinkedHashMap<>();
     long[] cut = new long[2];
+    double largest = Math.abs(value);
+    for (double[] point : coordinates) {
+      largest = Math.max(largest, Math.abs(point[axis]));
+    }
+    final double before = -PLANE_TOLERANCE * largest;
     for (int p = 1; p <= polygonIndices.argSize(); p++) {
       IAST polygon = (IAST) polygonIndices.get(p);
       int corners = polygon.argSize();
@@ -282,12 +305,12 @@ public class GraphicsComplexBuilder {
         double[] pb = coordinates.get(b - 1);
         double da = pa[axis] - value;
         double db = pb[axis] - value;
-        if ((da < 0.0) == (db < 0.0)) {
+        if ((da < before) == (db < before)) {
           continue;
         }
         long key = ((long) Math.min(a, b) << 32) | Math.max(a, b);
         if (!points.containsKey(key)) {
-          double t = da / (da - db);
+          double t = Math.max(0.0, Math.min(1.0, da / (da - db)));
           points.put(key, new double[] {pa[0] + t * (pb[0] - pa[0]), pa[1] + t * (pb[1] - pa[1]),
               pa[2] + t * (pb[2] - pa[2])});
         }

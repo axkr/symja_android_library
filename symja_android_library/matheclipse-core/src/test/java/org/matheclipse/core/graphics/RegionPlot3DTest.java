@@ -217,4 +217,117 @@ public class RegionPlot3DTest {
         eval("EvaluationData(RegionPlot3D({x<0,x+y},{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->4))"
             + "[\"MessagesText\"]"));
   }
+
+  private static final String CUBE = ",{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->7";
+
+  @Test
+  public void testMeshLinesByDefault() {
+    final String flat = "x+y/3+z/5<1/7" + CUBE;
+    final String lines = "Length(Cases(RegionPlot3D(" + flat + "%),_Line,Infinity))";
+    // one group of lines for each axis and the edges where the box cuts the solid
+    assertEquals("4", eval(lines.replace("%", "")));
+    assertEquals("1", eval(lines.replace("%", ",Mesh->None")));
+    assertEquals("3", eval(lines.replace("%", ",BoundaryStyle->None")));
+    assertEquals("0", eval(lines.replace("%", ",Mesh->None,BoundaryStyle->None")));
+    assertEquals("True", eval("RegionPlot3D(" + flat + ",Mesh->Automatic)===RegionPlot3D("
+        + flat + ")"));
+  }
+
+  /** A side of the solid in the plane of a mesh line is not scribbled over. */
+  @Test
+  public void testSideInAMeshPlane() {
+    // the planes of the default mesh lie at multiples of 1/8, the side is off by rounding
+    for (String condition : new String[] {"x<1/4", "x+y/7<1/4+y/7", "y/3+x<y/3-5/8",
+        "Sqrt(2)*x<Sqrt(2)*3/8"}) {
+      evaluator.eval("p=RegionPlot3D(" + condition + CUBE + ",Mesh->{15,0,0},"
+          + "BoundaryStyle->None,MeshStyle->Red)");
+      evaluator.eval("l=Join@@Cases(p,Line(a_):>If(NumberQ(a[[1,1]]),{a},a),Infinity)");
+      // each curve is one way around the square of side 2
+      assertEquals("True", eval("Length(l)>0&&Max(Map(Total(Map(Norm,Differences(#)))&,l))<8.01"),
+          condition);
+    }
+  }
+
+  @Test
+  public void testMeshFunctionsAndShading() {
+    final String radius = CUBE + ",Mesh->3,MeshFunctions->{Function({x,y,z},Norm({x,y,z}))}";
+    evaluator.eval("p=RegionPlot3D(x*y*z>=-1/8" + radius
+        + ",MeshShading->{Directive(Yellow,Opacity(0.4)),FaceForm(Cyan,Red)})");
+    assertEquals("{Directive(RGBColor(1,1,0),Opacity(0.4)),"
+        + "FaceForm(RGBColor(0,1,1),RGBColor(1,0,0))}",
+        eval("Sort(Cases(p,{s_,Polygon(_)}:>s,Infinity))"));
+    // the patches of the two shades share points on the levels only
+    evaluator.eval("v=First(Cases(p,GraphicsComplex(w_,__):>w,Infinity));"
+        + "f=Cases(p,{_,Polygon(l_)}:>Union(Flatten(l)),Infinity)");
+    assertEquals("3", eval(
+        "Length(Split(Sort(Map(Norm(v[[#]])&,Intersection(f[[1]],f[[2]]))),#2-#1<0.1&))"));
+    // the levels are drawn without shades too, each curve on a sphere
+    evaluator.eval("p=RegionPlot3D(x*y*z>=-1/8" + radius + ",BoundaryStyle->None);"
+        + "l=Cases(p,Line(a_,___):>Flatten(a),Infinity);v=p[[1,1,1]]");
+    assertEquals("True", eval("Length(l)>2&&"
+        + "Max(Map(Function(c,Max(Map(Norm,v[[c]]))-Min(Map(Norm,v[[c]]))),l))<0.1"));
+    assertEquals("1", eval("Length(Cases(RegionPlot3D(x*y*z>=-1/8" + CUBE
+        + ",MeshFunctions->None),_Line,Infinity))"));
+    // the default mesh takes a matrix of shades
+    assertEquals("{RGBColor(0,0,1),RGBColor(1,0,0)}", eval("Union(Cases(RegionPlot3D(x<1/5" + CUBE
+        + ",MeshShading->{{{Red}},{{Blue}}}),{s_,Polygon(_)}:>s,Infinity))"));
+  }
+
+  @Test
+  public void testRegionInsteadOfTheCondition() {
+    evaluator.eval("p=RegionPlot3D(Sphere({1,2,3},2))");
+    assertEquals("{Sphere({1,2,3},2)}", eval("Cases(p,_Sphere,Infinity)"));
+    assertEquals("{False}", eval("Cases(p,(Axes->a_):>a,Infinity)"));
+    assertEquals("0", eval("Length(Cases(p,_Line,Infinity))"));
+    // the user's options beat these defaults, also in a list
+    for (String options : new String[] {"Axes->True,PlotStyle->Red", "{Axes->True,PlotStyle->Red}"}) {
+      evaluator.eval("p=RegionPlot3D(Ball()," + options + ")");
+      assertEquals("{{True},1}", eval("{Cases(p,(Axes->a_):>a,Infinity),"
+          + "Count(p,RGBColor(1,0,0),Infinity)}"));
+    }
+    assertEquals("{Cone({{0,0,0},{0,0,2}},1),Cuboid({2,0,0})}",
+        eval("Cases(RegionPlot3D({Cone({{0,0,0},{0,0,2}},1),Cuboid({2,0,0})}),"
+            + "_Cone|_Cuboid,Infinity)"));
+  }
+
+  @Test
+  public void testRegionGivenByACondition() {
+    // every point is on the surface of the ball or on the one of the cube cut out of it
+    evaluator.eval("p=RegionPlot3D(RegionDifference(Ball(),Cuboid({0,0,0},{2,2,2})),"
+        + "PlotPoints->20)");
+    evaluator.eval("v=First(Cases(p,GraphicsComplex(w_,__):>w,Infinity))");
+    assertEquals("True", eval("Max(Map(Min(Abs(Norm(#)-1),Abs(#))&,v))<0.06"));
+    assertEquals("True", eval("Max(Map(Min,v))<0.06"));
+    // the surface where an equation holds has no volume
+    evaluator.eval("p=RegionPlot3D(ImplicitRegion(x^2+y^2+z^2==4,{x,y,z}),PlotPoints->20)");
+    assertEquals("True", eval("v=First(Cases(p,GraphicsComplex(w_,__):>w,Infinity));"
+        + "Length(v)>500&&Max(Abs(Map(Norm,v)-2))<0.02"));
+  }
+
+  @Test
+  public void testNoRegionOfSpace() {
+    for (String region : new String[] {"Disk({0,0})", "x<1", "notaregion"}) {
+      assertEquals("{RegionPlot3D::reg: " + region
+          + " is not a correctly specified region.}",
+          eval("EvaluationData(RegionPlot3D(" + region + "))[\"MessagesText\"]"));
+    }
+    assertEquals("RegionPlot3D(x<1,{x,0,1})", eval("RegionPlot3D(x<1,{x,0,1})"));
+  }
+
+  /** The lines on a translucent solid are not in the scope of its opacity. */
+  @Test
+  public void testLinesOnATranslucentSolid() {
+    evaluator.eval("p=RegionPlot3D(x+y<1/3" + CUBE + ",PlotStyle->Opacity(0.5))");
+    assertEquals("{1,{}}", eval("c=First(Cases(p,GraphicsComplex(_,c_,___):>c,Infinity));"
+        + "{Count(c,_Opacity,Infinity),Cases(c,l_List/;MemberQ(l,_Opacity|_Directive)"
+        + "&&!FreeQ(l,_Line):>l,{0,Infinity})}"));
+    assertEquals("4", eval("Length(Cases(c,_Line,Infinity))"));
+  }
+
+  /** The bounding box of a region takes the place of the three ranges. */
+  @Test
+  public void testRangesFromARegion() {
+    assertEquals("True", eval("RegionPlot3D(x*y<z,Element({x,y,z},Ball({0,0,0},2)),PlotPoints->6)"
+        + "===RegionPlot3D(x*y<z,{x,-2,2},{y,-2,2},{z,-2,2},PlotPoints->6)"));
+  }
 }

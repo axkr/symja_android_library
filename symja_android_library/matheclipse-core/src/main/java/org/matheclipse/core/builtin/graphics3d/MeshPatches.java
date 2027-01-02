@@ -113,9 +113,25 @@ final class MeshPatches implements Plot3DTools.CellFaces {
    */
   static void paintGraph(GraphicsComplexBuilder builder, int nx, int ny, IExpr[] options,
       EvalEngine engine) {
-    IAST functions = functions(options, F.List(F.Function(F.Slot1), F.Function(F.Slot2)));
-    MeshPatches patches = ofGraph(builder, functions, options[Plot3DTools.X_MESH_SHADING],
-        mesh(options, nx, ny), engine);
+    paint(builder, functions(options, F.List(F.Function(F.Slot1), F.Function(F.Slot2))),
+        mesh(options, nx, ny), options, engine);
+  }
+
+  /**
+   * Paint the faces <code>builder</code> already holds, any surface in space which
+   * <code>MeshShading</code> {@link #paints(IExpr[]) paints}. The mesh functions are given the point.
+   */
+  static void paintSurface(GraphicsComplexBuilder builder, IExpr[] options, EvalEngine engine) {
+    final IExpr lines = F.ZZ(AUTOMATIC_LINES);
+    final IExpr mesh = options[Plot3DTools.X_MESH];
+    paint(builder, functions(options, ContourPlot3D.axisMeshFunctions()),
+        mesh.isAutomatic() ? F.List(lines, lines, lines) : mesh, options, engine);
+  }
+
+  private static void paint(GraphicsComplexBuilder builder, IAST functions, IExpr mesh,
+      IExpr[] options, EvalEngine engine) {
+    MeshPatches patches =
+        ofGraph(builder, functions, options[Plot3DTools.X_MESH_SHADING], mesh, engine);
     for (int[] face : builder.removePolygons()) {
       engine.checkTimeLimit();
       patches.add(patches.face(face));
@@ -125,7 +141,7 @@ final class MeshPatches implements Plot3DTools.CellFaces {
 
   /**
    * Draw the lines of the mesh functions on the faces which <code>builder</code> already holds, the
-   * surface of a function of <code>x, y</code>.
+   * surface of a function of <code>x, y</code> or any other one in space.
    */
   static void traceGraph(GraphicsComplexBuilder builder, IExpr meshFunctions, IExpr mesh,
       IExpr meshStyle, EvalEngine engine) {

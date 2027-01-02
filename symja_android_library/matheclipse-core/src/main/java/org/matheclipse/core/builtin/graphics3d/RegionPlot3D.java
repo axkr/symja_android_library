@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin.graphics3d;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.graphics.PlotEndpoints;
+import org.matheclipse.core.builtin.graphics.RegionDomain;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -19,6 +20,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
+ * <code>RegionPlot3D(region)</code> - a region of space, and
  * <code>RegionPlot3D(pred, {x, xmin, xmax}, {y, ymin, ymax}, {z, zmin, zmax})</code> - the solid
  * where the condition <code>pred</code> holds, drawn as its surface.
  *
@@ -41,6 +43,9 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] options, final EvalEngine engine,
       IAST originalAST) {
+    if (argSize == 1) {
+      return plotRegions(ast, options, engine, originalAST);
+    }
     if (PlotEndpoints.degenerate(S.RegionPlot3D, ast, 2, 4, true, engine)) {
       return F.NIL;
     }
@@ -55,9 +60,7 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    int points = Math.max(2, Math.min(
-        Plot3DTools.plotPoints(options[Plot3DTools.X_PLOT_POINTS], DEFAULT_PLOT_POINTS)[0],
-        MAX_PLOT_POINTS));
+    int points = plotPoints(options);
     // several conditions are several solids, each in a colour of its own
     IAST conditions = ast.arg1().isList() ? (IAST) ast.arg1() : F.list(ast.arg1());
     options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, conditions.argSize());
@@ -94,6 +97,102 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     return optionsInAList(result);
   }
 
+  /** How far the box of a sampled region reaches beyond its bounds, as a part of their length. */
+  private static final double REGION_MARGIN = 0.02;
+
+  /**
+   * <code>RegionPlot3D(region)</code> and <code>RegionPlot3D({region1, region2, ...})</code>: smooth
+   * surfaces without mesh lines in a box without axes.
+   */
+  @AllowNIL
+  private static IExpr plotRegions(IAST ast, IExpr[] options, EvalEngine engine,
+      IAST originalAST) {
+    final IExpr argument = PlotWrapper.stripFirstArgument(ast).arg1();
+    final IAST regions = argument.isList() ? (IAST) argument : F.list(argument);
+    final IExpr plotStyle = Plot3DTools.plotStyle(options, regions.argSize());
+    final IASTAppendable content = F.ListAlloc(regions.argSize());
+    for (int i = 1; i <= regions.argSize(); i++) {
+      IExpr region = regions.get(i);
+      if (region.isAST(S.Region) && region.argSize() >= 1) {
+        region = region.first();
+      }
+      if (!engine.evaluate(F.unaryAST1(S.RegionEmbeddingDimension, region)).equals(F.C3)) {
+        // `1` is not a correctly specified region.
+        return Errors.printMessage(S.RegionPlot3D, "reg", F.list(region), engine);
+      }
+      final IExpr style = Plot3DTools.surfaceStyle(i - 1,
+          plotStyle.isNone() ? S.Automatic : plotStyle, true, Plot3DTools.ownLights(options));
+      final IExpr drawn = isPrimitive(region) ? F.List(style, F.EdgeForm(S.None), region)
+          : sampledRegion(region, style, options, engine);
+      if (drawn.isNIL()) {
+        return F.NIL;
+      }
+      content.append(drawn);
+    }
+    final IExpr lighting = Plot3DTools.plotLighting(content, Plot3DTools.ownLights(options));
+    return optionsInAList(Plot3DTools.graphics3D(content, originalAST, 1, new IExpr[] {
+        F.Rule(S.Axes, S.False), F.Rule(S.BoxRatios, S.Automatic), F.Rule(S.Lighting, lighting)}));
+  }
+
+  /** Whether the region is a primitive of <code>Graphics3D</code>, which is drawn as it is. */
+  private static boolean isPrimitive(IExpr region) {
+    return region.isAST(S.Sphere) || region.isAST(S.Ball) || region.isAST(S.Cylinder)
+        || region.isAST(S.Cone) || region.isAST(S.Cuboid) || region.isAST(S.Cube)
+        || region.isAST(S.Tetrahedron) || region.isAST(S.Octahedron)
+        || region.isAST(S.Dodecahedron) || region.isAST(S.Icosahedron) || region.isAST(S.Polygon)
+        || region.isAST(S.Triangle) || region.isAST(S.Line) || region.isAST(S.Point);
+  }
+
+  /**
+   * The surface of a region which is known by its condition: the boundary of a solid, or the points
+   * where an equation holds.
+   *
+   * @return {@link F#NIL} if the region has no bounds or no such condition
+   */
+  @AllowNIL
+  private static IExpr sampledRegion(IExpr region, IExpr style, IExpr[] options,
+      EvalEngine engine) {
+    final ISymbol[] vars = {F.Dummy("x"), F.Dummy("y"), F.Dummy("z")};
+    final IAST names = F.List(vars[0], vars[1], vars[2]);
+    final RegionDomain domain = RegionDomain.of(F.Element(names, region), 3, engine);
+    if (domain == null) {
+      return F.NIL;
+    }
+    final double[] min = new double[3];
+    final double[] max = new double[3];
+    final IAST ranges = domain.withRanges(F.binaryAST2(S.RegionPlot3D, region, names));
+    for (int c = 0; c < 3; c++) {
+      final IAST range = (IAST) ranges.get(c + 2);
+      final double low = range.arg2().evalf();
+      final double high = range.arg3().evalf();
+      final double margin = REGION_MARGIN * (high > low ? high - low : 1.0);
+      min[c] = low - margin;
+      max[c] = high + margin;
+    }
+    final int points = plotPoints(options);
+    final IExpr condition = domain.membership();
+    if (!condition.isEqual()) {
+      return boundary(condition, vars, min, max, style, points, engine);
+    }
+    final double[][][] samples = MarchingCubes.sample(
+        F.Subtract(condition.first(), condition.second()), vars, min, max,
+        options[Plot3DTools.X_EVALUATION_MONITOR], points, engine, null);
+    if (samples == null) {
+      return F.NIL;
+    }
+    final GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
+    MarchingCubes.marchingCubes(builder, samples, 0.0, min, max, points);
+    builder.setStyle(style, F.EdgeForm(S.None));
+    return builder.build();
+  }
+
+  /** The number of samples per axis. */
+  private static int plotPoints(IExpr[] options) {
+    return Math.max(2, Math.min(
+        Plot3DTools.plotPoints(options[Plot3DTools.X_PLOT_POINTS], DEFAULT_PLOT_POINTS)[0],
+        MAX_PLOT_POINTS));
+  }
+
   /**
    * The closed surface of condition number <code>index</code>.
    *
@@ -108,17 +207,22 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     // the lights of the plot go into the style of the surface as well
     IExpr lighting = options[Plot3DTools.X_LIGHTING];
     boolean ownLights = lighting != null && lighting.isList();
-    IExpr style = Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE], true,
-        Plot3DTools.ownLights(options));
+    // the shades of MeshShading take the place of the colour function
+    final boolean shaded = MeshPatches.paints(options);
+    IExpr style = Plot3DTools.surfaceStyle(index, options[Plot3DTools.X_PLOT_STYLE], !shaded,
+        Plot3DTools.ownLights(options) && !shaded);
     if (ownLights) {
       style = ((IAST) style).appendAtClone(1, F.Rule(S.Lighting, lighting));
     }
 
     GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
     addBoundary(builder, field, samples, min, max, region);
+    // the edges where the box cuts the solid
+    ContourPlot3D.addRim(builder, options[Plot3DTools.X_BOUNDARY_STYLE]);
+    addMesh(builder, samples.length, min, max, shaded, options, engine);
     // a ColorFunction of x, y and z colours the surface at its vertices, in place of the colour
     // of the style
-    PlotColorFunction colors = Plot3DTools
+    PlotColorFunction colors = shaded ? null : Plot3DTools
         .plotColors(PlotColorFunction.Family.SURFACE_3D, options, S.RegionPlot3D, engine)
         .sink(PlotColorFunction.Sink.DIRECTIVE)
         .ranges(min[0], max[0], min[1], max[1], min[2], max[2]).build();
@@ -140,6 +244,28 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The mesh of a solid: the lines in which planes across the axes cut its surface, or the levels of
+   * the <code>MeshFunctions</code> given, and the patches between them in the shades of
+   * <code>MeshShading</code>.
+   *
+   * @param points the number of samples per axis
+   */
+  private static void addMesh(GraphicsComplexBuilder builder, int points, double[] min,
+      double[] max, boolean shaded, IExpr[] options, EvalEngine engine) {
+    final IExpr mesh = options[Plot3DTools.X_MESH];
+    final IExpr functions = options[Plot3DTools.X_MESH_FUNCTIONS];
+    if (shaded) {
+      MeshPatches.paintSurface(builder, options, engine);
+    } else if (functions.isAutomatic() || functions.equals(ContourPlot3D.axisMeshFunctions())) {
+      ContourPlot3D.addMesh(builder,
+          ContourPlot3D.axis(min, max, new int[] {points, points, points}), mesh,
+          options[Plot3DTools.X_MESH_STYLE]);
+    } else if (!functions.isNone()) {
+      MeshPatches.traceGraph(builder, functions, mesh, options[Plot3DTools.X_MESH_STYLE], engine);
+    }
+  }
+
+  /**
    * The boundary of a region in space.
    *
    * @param condition the condition for a point of the <code>vars</code> to lie in the region
@@ -149,6 +275,13 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
   @AllowNIL
   static IExpr boundary(IExpr condition, ISymbol[] vars, double[] min, double[] max, IExpr style,
       EvalEngine engine) {
+    return boundary(condition, vars, min, max, style, DEFAULT_PLOT_POINTS, engine);
+  }
+
+  /** The same with <code>points</code> samples per axis. */
+  @AllowNIL
+  private static IExpr boundary(IExpr condition, ISymbol[] vars, double[] min, double[] max,
+      IExpr style, int points, EvalEngine engine) {
     final RegionField condition3D =
         RegionField.of(engine.evaluate(condition), RegionField.variables(vars), engine);
     if (condition3D == null) {
@@ -156,7 +289,7 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     }
     final RegionField field = condition3D.inBox(min, max);
     final double[][][] samples =
-        MarchingCubes.sample(field::value, min, max, S.None, DEFAULT_PLOT_POINTS, engine, null);
+        MarchingCubes.sample(field::value, min, max, S.None, points, engine, null);
     final GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
     addBoundary(builder, field, samples, min, max, null);
     builder.setStyle(style, F.EdgeForm(S.None));
@@ -241,12 +374,24 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return new int[] {4, Integer.MAX_VALUE};
+    if (RegionDomain.isRangeOf(ast)) {
+      // Element({x, y, z}, region) takes the place of the three ranges
+      return new int[] {2, Integer.MAX_VALUE};
+    }
+    // a region takes the place of the condition and the three ranges
+    final boolean isRegion = ast.argSize() >= 1
+        && (ast.argSize() == 1 || ast.arg2().isRuleAST() || ast.arg2().isListOfRules(true));
+    return new int[] {isRegion ? 1 : 4, Integer.MAX_VALUE};
   }
 
   @Override
   public int status() {
     return ImplementationStatus.EXPERIMENTAL;
+  }
+
+  @Override
+  protected int regionVariables() {
+    return 3;
   }
 
   @Override
@@ -275,6 +420,7 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
   public void setUp(final ISymbol newSymbol) {
     GraphicsOptions.OptionSet options =
         Plot3DTools.frameExtras(Plot3DTools.surfaceExtras(Plot3DTools.base3D()));
+    options.override(S.MeshFunctions, ContourPlot3D.axisMeshFunctions());
     setOptions(newSymbol, options.keys(), options.values());
   }
 }

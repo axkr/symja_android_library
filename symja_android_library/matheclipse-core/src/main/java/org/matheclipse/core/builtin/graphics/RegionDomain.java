@@ -185,10 +185,15 @@ public final class RegionDomain {
   /**
    * The <code>call</code> as a plot over the bounding box with a <code>RegionFunction</code>.
    *
-   * @param offset the number of arguments of the <code>RegionFunction</code> before the variables
+   * @param offset the number of arguments of the <code>RegionFunction</code> before the variables,
+   *        or {@link DependentRange#PREDICATE} for the plot of a predicate, which is drawn in the
+   *        whole box
    */
   public IAST rewrite(IAST call, int offset) {
     final IAST ranges = withRanges(call);
+    if (offset == DependentRange.PREDICATE) {
+      return ranges;
+    }
     final IASTAppendable result = F.ast(call.head(), ranges.argSize() + 1);
     IExpr given = F.NIL;
     for (int i = 1; i < ranges.size(); i++) {

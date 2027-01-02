@@ -2461,10 +2461,9 @@ public final class Plot3DTools {
     if (originalAST == null) {
       return graphic;
     }
-    for (int i = argSize + 1; i <= originalAST.argSize(); i++) {
-      IExpr arg = originalAST.get(i);
-      if (arg.isRuleAST() && ((IAST) arg).arg1() == S.PlotLegends) {
-        IExpr legends = ((IAST) arg).arg2();
+    for (IExpr rule : givenOptions(originalAST, argSize)) {
+      if (rule.first() == S.PlotLegends) {
+        IExpr legends = rule.second();
         if (!legends.isNone()) {
           return F.Legended(graphic, legends);
         }
@@ -2499,16 +2498,26 @@ public final class Plot3DTools {
     if (originalAST == null) {
       return;
     }
-    for (int i = argSize + 1; i <= originalAST.argSize(); i++) {
-      IExpr arg = originalAST.get(i);
-      if (!arg.isRuleAST()) {
-        continue;
-      }
-      IExpr key = ((IAST) arg).arg1();
+    for (IExpr rule : givenOptions(originalAST, argSize)) {
+      IExpr key = rule.first();
       if (isGraphics3DOption(key)) {
-        result.append(resolveAxesLabel(key, (IAST) arg, autoAxesLabels));
+        result.append(resolveAxesLabel(key, (IAST) rule, autoAxesLabels));
       }
     }
+  }
+
+  /** The rules after the first <code>argSize</code> arguments of a call, also those in lists. */
+  private static IAST givenOptions(IAST call, int argSize) {
+    final IASTAppendable rules = F.ListAlloc(call.argSize());
+    for (int i = argSize + 1; i <= call.argSize(); i++) {
+      final IExpr arg = call.get(i);
+      if (arg.isRuleAST()) {
+        rules.append(arg);
+      } else if (arg.isListOfRules(true)) {
+        rules.appendArgs((IAST) arg);
+      }
+    }
+    return rules;
   }
 
   /**

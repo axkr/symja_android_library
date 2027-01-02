@@ -6,7 +6,29 @@ RegionPlot3D(pred, {x, xmin, xmax}, {y, ymin, ymax}, {z, zmin, zmax})
 
 > draws the solid where the condition `pred` holds, as its surface.
 
-`pred` is made of comparisons like `x*y*z < 1`, `And`, `Or` and `Not`, or any other expression which is `True` or `False` at a point of space. A point where the condition cannot be decided, such as `Sqrt(x) < 1` at a negative `x`, is not in the solid; in `x < 0 || Sqrt(x) < 1` it is, because the other part holds. Where the solid meets the plot box, its surface is closed by a flat cap. `PlotStyle`, `Lighting`, `PlotPoints` and the other `Graphics3D` options are supported.
+```
+RegionPlot3D(pred, Element({x, y, z}, region))
+```
+
+> uses the bounding box of `region` as the three ranges.
+
+```
+RegionPlot3D(region)
+```
+
+> draws a region of space like `Sphere()` or `ImplicitRegion(x^2 + y^2 < z && z < 1, {x, y, z})`.
+
+```
+RegionPlot3D({region1, region2, ...})
+```
+
+> draws several regions, each in its own colour.
+
+`pred` is made of comparisons like `x*y*z < 1`, `And`, `Or` and `Not`, or any other expression which is `True` or `False` at a point of space. A point where the condition cannot be decided, such as `Sqrt(x) < 1` at a negative `x`, is not in the solid; in `x < 0 || Sqrt(x) < 1` it is, because the other part holds. Where the solid meets the plot box, its surface is closed by a flat cap. The edges of these caps are drawn in the `BoundaryStyle`, black by default.
+
+By default the surface has mesh lines across the `x`, `y` and `z` axis: `Mesh -> n` draws `n` of them for each axis and `Mesh -> None` none. `MeshFunctions` draws the levels of other functions of `x, y, z`, and `MeshShading` paints the patches between the lines. A plot of a region has no mesh lines and no axes unless `Axes -> True` is given; a region which isn't a primitive of `Graphics3D` must have bounds which `RegionBounds` can find.
+
+`PlotStyle`, `Lighting`, `PlotPoints` and the other `Graphics3D` options are supported.
 
 ### Examples
 
@@ -18,6 +40,12 @@ RegionPlot3D(pred, {x, xmin, xmax}, {y, ymin, ymax}, {z, zmin, zmax})
 
 ```
 >> RegionPlot3D(x < 0 || Sqrt(x) < 1/2, {x, -1, 1}, {y, -1, 1}, {z, -1, 1})
+
+>> RegionPlot3D(Sphere())
+
+>> RegionPlot3D(RegionDifference(Ball(), Cuboid()), PlotStyle -> Cyan)
+
+>> RegionPlot3D(x + y*z < 1, {x, -2, 2}, {y, -2, 2}, {z, -2, 2}, Mesh -> 5, MeshFunctions -> {Norm({#1, #2, #3}) &}, MeshShading -> {Yellow, Blue})
 ```
 
 ### Related terms
@@ -29,4 +57,4 @@ RegionPlot3D(pred, {x, xmin, xmax}, {y, ymin, ymax}, {z, zmin, zmax})
 
 ### Github
 
-* [Implementation of RegionPlot3D](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/graphics3d/RegionPlot3D.java#L31)
+* [Implementation of RegionPlot3D](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/graphics3d/RegionPlot3D.java#L33)
