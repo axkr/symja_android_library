@@ -149,28 +149,32 @@ Models of Symja, and `.mo` files which are read completely. The components are l
 
 They have no heat ports, supports and kinds of initialization (`initType`); the ones of the imported library do.
 
-422 of the 489 examples of the version 4.2 in `Blocks`, `Clocked`, `ComplexBlocks`, `Electrical`, `Magnetic`, `Math`,
-`Mechanics`, `StateGraph`, `Thermal` and `Utilities` can be simulated within 45 seconds each, among them all of
-`Mechanics.MultiBody`, with ideal diodes and thyristors, friction which sticks, `delay`, clocks and expandable
-connectors. Most of the other examples need more time or find no values for the start, such as machines at an
-inverter.
+The version 4.2 has 489 examples in `Blocks`, `Clocked`, `ComplexBlocks`, `Electrical`, `Magnetic`, `Math`,
+`Mechanics`, `StateGraph`, `Thermal` and `Utilities`, and 44 in `Fluid` and `Media`. 505 of them were compared with
+OpenModelica. 490 of these run to the end within 90 seconds, most of them within a few seconds, among them all of
+`Mechanics.MultiBody` but one: with ideal diodes and thyristors, friction which sticks, `delay`, clocks and expandable
+connectors, electric machines, tanks, valves, pumps, a drum boiler, a heating system, refrigerants and moist air.
 
-38 of the 44 examples in `Fluid` and `Media` can be simulated within 60 seconds, such as tanks, valves, pumps, a drum
-boiler, a heating system, refrigerants and moist air. Longer take pipes which are divided into many segments, such as
-`HeatExchangerSimulation` and `BranchingDynamicPipes`, and the batch plant with water of two phases.
+435 of the 505 examples have the same results. Most of the others differ by the tolerances of the two integrations,
+where a solution is chaotic, or where the equations don't determine a value, such as the angle of a complex number
+which is zero. In `CCCV_StackRC` OpenModelica 1.24 doesn't follow the table of the cell voltage, and in
+`AmplifierWithOpAmpDetailed` its output voltage of the amplifier doesn't follow its own derivative.
 
-Of 423 examples of both groups which were compared with OpenModelica 383 have the same results. Most of the others
-differ by the tolerances of the two integrations, where a solution is chaotic, or where the equations don't determine
-a value. In `CCCV_StackRC` OpenModelica 1.24 doesn't follow the table of the cell voltage.
+These examples stop before the end:
 
-7 of the 423 examples stop before the end:
-
-- `AmplifierWithOpAmpDetailed`, `SmoothStep`, `IMC_Transformer`, `PolyphaseRectifier` and `ComparisonQuasiStatic` need
-  more steps than `NDSolve` makes.
+- `PolyphaseRectifier`, `ThyristorBridge2mPulse_DC_Drive`, `ComparisonPullInStroke` and `ComparisonQuasiStatic` need more
+  steps than `NDSolve` makes. They are very stiff. A larger tolerance, such as `Method->{"DASSL", "Tolerance"->0.000001}`, takes fewer steps.
 - `IMC_InverterDrive` reaches a position of its ideal switches in which the currents of three inductors depend on each
   other. The number of the states can't change during a simulation. For the same reason `Nand` and `CascodeCircuit` of
   `Spice3` can't be simulated: the capacitances of their transistors are calculated during the simulation and are 0.
 - `RevoluteConstraint` reaches angles which don't determine the rotation.
+- In the quasi-static `SMPM_FieldWeakening` a value gets zero, where its absolute value has no derivative.
+
+`LogicalSample` and `ControlledMixingUnit` of `Clocked` can't be simulated: `edge` in the conditions for the ticks of a
+clock which depend on each other, and a discretized inverse model.
+
+Others take longer, such as `CauerLowPassSC`, `LightningSegmentedTransmissionLine` and `HBridge_DC_Drive`, pipes which are divided into many segments, such as `HeatExchangerSimulation` and `BranchingDynamicPipes`, and the
+batch plant with water of two phases.
 
 Not possible are:
 
@@ -220,11 +224,12 @@ Things to know:
   which it gets there have to be constants, or the algorithm only uses and sets Integer and Boolean variables: its
   statements are then executed whenever one of these variables changes. The statements can use the last value.
   The element `b[k]` which gets a value may depend on a variable `k`.
-- `edge` and `change` may be conditions of a `when` equation, also in a list or with `or` between them, but not
-  with other conditions. An equation `b = edge(u)` gives other events their time, while `b` itself is always
-  false in the result of a simulation. A discrete variable whose
-  equation contains its own last value `pre(x)`, also by way of other variables, keeps its value until the equation
-  gives another one. Such a variable is checked just behind the other events at the same time.
+- `edge` and `change` may be conditions of a `when` equation, also in a list, with `or` between them, or with other
+  conditions, such as `change(n) and b` or `sample(0, 1) and change(n)`. Such a condition may not be followed by
+  `elsewhen`. With `or`, the other conditions have to depend on Integer and Boolean variables only. An equation `b =
+  edge(u)` gives other events their time, while `b` itself is always false in the result of a simulation. A discrete
+  variable whose equation contains its own last value `pre(x)`, also by way of other variables, keeps its value until
+  the equation gives another one. Such a variable is checked just behind the other events at the same time.
 - A subscript which changes during the simulation, `v[i]`, is a `Piecewise` expression with a branch for each element.
 - The tolerance of the annotation `experiment` is the goal of the integration. The steps of a stiff system only
   reach `10^-8`; a smaller one which is given with `Method` counts for them, too.

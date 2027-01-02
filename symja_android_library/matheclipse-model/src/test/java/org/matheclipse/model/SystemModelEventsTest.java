@@ -407,4 +407,156 @@ public class SystemModelEventsTest extends ModelicaTestCase {
     check("sim(\"ParameterValues\")", "{k->3,a->7.0,c[1]->1.0,c[2]->0.5,l->2}");
     check("Union(sim(\"RawData\", \"n\")[[1, All, 2]])", "{4,7}");
   }
+
+  /**
+   * <code>change(x)</code> and <code>edge(b)</code> together with other conditions. The numbers
+   * were calculated with OpenModelica.
+   */
+  @Test
+  public void testChangeWithOtherConditions() {
+    load("model Counts Integer n(start = 0, fixed = true); Real x(start = 0, fixed = true); "
+        + "Boolean b = sin(6*time) > 0; Boolean late = time > 2.3; "
+        + "Integer up(start = 0, fixed = true); Integer sum(start = 0, fixed = true); "
+        + "Integer both(start = 0, fixed = true); Integer list(start = 0, fixed = true); "
+        + "Integer rise(start = 0, fixed = true); Integer low(start = 0, fixed = true); "
+        + "equation der(x) = 1; when sample(0.25, 0.25) then n = pre(n)+1; end when; "
+        + "when change(n) and b then up = pre(up)+1; end when; "
+        + "when change(n) and x > 1 then sum = pre(sum)+n; end when; "
+        + "when late or (change(b) and pre(n) > 2) then both = pre(both)+1; end when; "
+        + "when {change(n) and b, late, n > 3} then list = pre(list)+1; end when; "
+        + "when edge(b) and n > 2 then rise = pre(rise)+n; end when; "
+        + "when not b and change(n) and not late then low = n; end when; end Counts;");
+    evaluator.eval("sim = SystemModelSimulate(\"Counts\", 3)");
+    String times = ", {0.1,0.3,0.6,0.8,1.1,1.3,1.6,1.8,2.1,2.4,2.6,2.9})";
+    check("sim(\"up\"" + times, "{0,1,2,2,2,3,4,4,4,5,6,6}");
+    check("sim(\"sum\"" + times, "{0,0,0,0,0,5,11,18,26,35,45,56}");
+    check("sim(\"both\"" + times, "{0,0,0,0,1,1,2,2,3,4,4,4}");
+    check("sim(\"list\"" + times, "{0,1,2,2,3,4,5,5,5,7,8,8}");
+    check("sim(\"rise\"" + times, "{0,0,0,0,4,4,4,4,12,12,12,12}");
+    check("sim(\"low\"" + times, "{0,0,0,3,4,4,4,7,8,8,8,8}");
+  }
+
+  /** An equation keeps its last value until such a condition holds. */
+  @Test
+  public void testLastValueUntilAChange() {
+    load("model Keeps Integer n(start = 0, fixed = true); Boolean b = sin(6*time) > 0; "
+        + "Boolean q(start = false, fixed = true); Integer m(start = 0, fixed = true); equation "
+        + "when sample(0.25, 0.25) then n = pre(n)+1; end when; "
+        + "q = if edge(b) and n > 2 then true elseif change(n) and n > 5 then false else pre(q); "
+        + "m = if edge(b) and n > 2 then 7 else pre(m); end Keeps;");
+    evaluator.eval("sim = SystemModelSimulate(\"Keeps\", 3)");
+    String times = ", {0.1,0.3,0.6,0.8,1.1,1.3,1.6,1.8,2.1,2.4,2.6,2.9})";
+    check("Boole(sim(\"q\"" + times + ")", "{0,0,0,0,1,1,0,0,1,0,0,0}");
+    check("sim(\"m\"" + times, "{0,0,0,0,7,7,7,7,7,7,7,7}");
+  }
+
+  /** The state only gets another value if the other condition holds. */
+  @Test
+  public void testReinitWithOtherCondition() {
+    load("model Back Integer n(start = 0, fixed = true); Boolean b = sin(6*time) > 0; "
+        + "Real x(start = 0, fixed = true); equation der(x) = 1; "
+        + "when sample(0.25, 0.25) then n = pre(n)+1; end when; "
+        + "when change(n) and b then reinit(x, 0); end when; end Back;");
+    check("Round(100*SystemModelSimulate(\"Back\", 3)[\"x\", "
+        + "{0.1,0.3,0.6,0.8,1.1,1.3,1.6,1.8,2.1,2.4,2.6,2.9}])", //
+        "{10,5,10,30,60,5,10,30,60,15,10,40}");
+  }
+
+  @Test
+  public void testChangeInABranch() {
+    load("model Branches Integer n(start = 0, fixed = true); Integer c(start = 0, fixed = true); "
+        + "equation when sample(0.25, 0.25) then n = pre(n)+1; end when; "
+        + "when change(n) and n > 2 then c = 1; elsewhen time > 2 then c = 2; end when; "
+        + "end Branches;");
+    checkError("an event of Branches contains edge or change as a part of another condition, and "
+        + "another branch or terminate", "Branches");
+  }
+
+  /** Two conditions with further ones at the same time, of which only the second one holds. */
+  @Test
+  public void testConditionsAtTheSameTime() {
+    load("model Pairs Integer n(start = 0, fixed = true); "
+        + "Integer m(start = 0, fixed = true); Boolean late = time > 0.9; "
+        + "Boolean b = sin(5*time + 0.3) > 0; "
+        + "Integer either(start = 0, fixed = true); Integer list(start = 0, fixed = true); "
+        + "Integer last(start = 0, fixed = true); "
+        + "equation when sample(0.25, 0.25) then n = pre(n)+1; end when; "
+        + "when sample(0.5, 0.5) then m = pre(m)+1; end when; "
+        + "when change(n) and not late or change(m) and late then either = pre(either)+1; end "
+        + "when; "
+        + "when {change(n) and not late, change(m) and late} then list = pre(list)+m; end "
+        + "when; "
+        + "last = if change(n) and b and n < 9 or change(m) and late then n else pre(last); "
+        + "end Pairs;");
+    evaluator.eval("sim = SystemModelSimulate(\"Pairs\", 3)");
+    String times = ", {0.1,0.3,0.6,0.8,1.1,1.3,1.6,1.8,2.1,2.4,2.6,2.9})";
+    check("sim(\"either\"" + times, "{0,1,2,3,4,4,5,5,6,6,7,7}");
+    check("sim(\"list\"" + times, "{0,0,1,2,4,4,7,7,11,11,16,16}");
+    check("sim(\"last\"" + times, "{0,1,2,2,4,5,6,7,8,8,10,10}");
+  }
+
+  /** <code>pre(b)</code> is the value before the event, also with a further condition. */
+  @Test
+  public void testValueBeforeWithOtherCondition() {
+    load("model Before Integer n(start = 0, fixed = true); Real x(start = 0, fixed = true); "
+        + "Boolean g = x > 0.4 and x < 1.7; Boolean b = sin(5*time + 0.3) > 0; "
+        + "Integer rise(start = 0, fixed = true); Integer fall(start = 0, fixed = true); "
+        + "Integer both(start = 0, fixed = true); Integer guard(start = 0, fixed = true); "
+        + "equation der(x) = 1; when sample(0.25, 0.25) then n = pre(n)+1; end when; "
+        + "when edge(g) and n > 0 then rise = pre(rise) + (if pre(g) then 1 else 10) + (if g "
+        + "then 100 else 1000); end when; "
+        + "when not g and pre(g) and n > 1 then fall = pre(fall) + (if pre(g) then 1 else 10) "
+        + "+ (if g then 100 else 1000); end when; "
+        + "when change(b) and n > 2 then both = pre(both) + (if pre(b) then 1 else 10) + (if b "
+        + "then 100 else 1000); end when; "
+        + "when edge(g) and not pre(g) and n > 0 then guard = pre(guard)+1; end when; "
+        + "end Before;");
+    evaluator.eval("sim = SystemModelSimulate(\"Before\", 3)");
+    String times = ", {0.1,0.3,0.6,0.8,1.1,1.3,1.6,1.8,2.1,2.4,2.6,2.9})";
+    check("sim(\"rise\"" + times, "{0,0,110,110,110,110,110,110,110,110,110,110}");
+    check("sim(\"fall\"" + times, "{0,0,0,0,0,0,0,1001,1001,1001,1001,1001}");
+    check("sim(\"both\"" + times, "{0,0,0,0,0,110,110,110,1111,1111,1221,1221}");
+    check("sim(\"guard\"" + times, "{0,0,1,1,1,1,1,1,1,1,1,1}");
+  }
+
+  /** A sample and a change at the same time, and <code>sample</code> in a value. */
+  @Test
+  public void testSampleWithChange() {
+    load("model Samples Integer n(start = 0, fixed = true); Boolean late = time > 0.9; "
+        + "Integer both(start = 0, fixed = true); Integer more(start = 0, fixed = true); "
+        + "Integer last(start = 0, fixed = true); Integer value(start = 0, fixed = true); "
+        + "equation when sample(0.25, 0.25) then n = pre(n)+1; end when; "
+        + "when sample(0.5, 0.5) and change(n) then both = pre(both)+1; end when; "
+        + "when change(n) and (sample(0.5, 0.5) or sample(0.75, 1)) and late then more = n; "
+        + "end when; "
+        + "last = if sample(0.5, 0.5) and change(n) and n > 3 then n else pre(last); "
+        + "when change(n) then value = pre(value) + (if sample(0.5, 0.5) then 1 else 100); end "
+        + "when; "
+        + "end Samples;");
+    evaluator.eval("sim = SystemModelSimulate(\"Samples\", 3)");
+    String times = ", {0.1,0.3,0.6,0.8,1.1,1.3,1.6,1.8,2.1,2.4,2.6,2.9})";
+    check("sim(\"both\"" + times, "{0,0,1,1,2,2,3,3,4,4,5,5}");
+    check("sim(\"more\"" + times, "{0,0,0,0,4,4,6,7,8,8,10,11}");
+    check("sim(\"last\"" + times, "{0,0,0,0,4,4,6,6,8,8,10,10}");
+    check("sim(\"value\"" + times, "{0,100,101,201,202,302,303,403,404,504,505,605}");
+  }
+
+  /** <code>edge(b)</code> with another condition as a part of <code>or</code>. */
+  @Test
+  public void testEdgesInAlternatives() {
+    load("model Edges Integer n(start = 0, fixed = true); "
+        + "Boolean p = time > 1.05; Boolean q = time > 1.05; Boolean r = time > 2.15; "
+        + "Integer one(start = 0, fixed = true); Integer two(start = 0, fixed = true); Integer "
+        + "same(start = 0, fixed = true); "
+        + "equation when sample(0.25, 0.25) then n = pre(n)+1; end when; "
+        + "when edge(p) and n > 2 or edge(r) then one = pre(one)+n; end when; "
+        + "when edge(p) and n > 9 or edge(r) and n > 3 then two = pre(two)+n; end when; "
+        + "when edge(p) and edge(q) or edge(r) and n > 2 then same = pre(same)+n; end when; "
+        + "end Edges;");
+    evaluator.eval("sim = SystemModelSimulate(\"Edges\", 3)");
+    String times = ", {0.1,0.3,0.6,0.8,1.1,1.3,1.6,1.8,2.1,2.4,2.6,2.9})";
+    check("sim(\"one\"" + times, "{0,0,0,0,4,4,4,4,4,12,12,12}");
+    check("sim(\"two\"" + times, "{0,0,0,0,0,0,0,0,0,8,8,8}");
+    check("sim(\"same\"" + times, "{0,0,0,0,4,4,4,4,4,12,12,12}");
+  }
 }

@@ -383,4 +383,36 @@ public class NDSolveMethodsTest extends ExprEvaluatorTestCase {
         + "-(1/2*(Log(1/2)-1)+0.153))<10^-6", //
         "True");
   }
+
+  /**
+   * The steps near the slowly varying solution of a very stiff system are long, and the values
+   * between them are as exact as the ones at their ends.
+   */
+  @Test
+  public void testLongStepsOfAVeryStiffSystem() {
+    for (String rate : new String[] {"10^4", "10^6", "10^8"}) {
+      check("n=0;s=NDSolveValue({y'(t)==-" + rate + "*(y(t)-Cos(t))-Sin(t),y(0)==1},y,{t,0,10}, "
+          + "Method->\"BDF\",EvaluationMonitor:>(n++)); "
+          + "{Max(Table(Abs(s(x)-Cos(x)),{x,0.0,10.0,0.013}))<5*10^-8,n<2000}", //
+          "{True,True}");
+    }
+    // a fast transient at the start, and to the left
+    check("s=NDSolveValue({y'(t)==10^6*(y(t)-Cos(t)),y(0)==0},y,{t,0,-3},Method->\"BDF\"); "
+        + "Chop({s(-2.0)-Cos(2.0),s(-2.9)-Cos(2.9)},2*10^-6)", //
+        "{0,0}");
+    // an event within a long step
+    check("NDSolveValue({y'(t)==-Sin(t)-1000*(y(t)-Cos(t))^3-10^9*(y(t)-Cos(t)),y(0)==1, "
+        + "WhenEvent(y(t)==0,e=t)},y,{t,0,2},Method->\"BDF\"); Chop(e-Pi/2,10^-8)", //
+        "0");
+  }
+
+  /** The derivatives with respect to the variables are approximated by differences. */
+  @Test
+  public void testStiffSystemWithANumericFunction() {
+    check("g(a_?NumericQ,b_?NumericQ):=10^7*(a-b^2); "
+        + "n=0;s=NDSolveValue({u'(t)==-g(u(t),v(t)),v'(t)==-v(t),u(0)==1,v(0)==1},{u,v},{t,0,2}, "
+        + "Method->\"BDF\",EvaluationMonitor:>(n++)); "
+        + "{Chop(s[[1]][1.5]-Exp(-3.0),10^-6),Chop(s[[2]][1.5]-Exp(-1.5),10^-7),n<2000}", //
+        "{0,0,True}");
+  }
 }

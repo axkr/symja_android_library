@@ -258,9 +258,9 @@ final class NDSolveOneStep {
 
   /** The exact flow of the system linearised at the start of the step. */
   private static final class LocallyExact extends StepMap {
-    private final RosenbrockIntegrator.Jacobian fJacobian;
+    private final StiffIntegrator.Jacobian fJacobian;
 
-    LocallyExact(RosenbrockIntegrator.Jacobian jacobian) {
+    LocallyExact(StiffIntegrator.Jacobian jacobian) {
       super(2);
       fJacobian = jacobian;
     }

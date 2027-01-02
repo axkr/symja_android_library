@@ -106,6 +106,12 @@ final class FlatModel {
    */
   static final ISymbol LATCH = F.Dummy("latch");
 
+  /**
+   * The head <code>guarded(event, condition)</code> of the condition of an event which only changes
+   * something if the second argument is true at its time.
+   */
+  static final ISymbol GUARDED = F.Dummy("guarded");
+
   /** The head of a value of a modifier which isn't read yet, with its number. */
   private static final ISymbol DEFERRED = F.Dummy("deferred");
 
@@ -3574,12 +3580,30 @@ final class FlatModel {
       if (part.isFalse()) {
         continue;
       }
+      if (part.isAST(GUARDED, 3)) {
+        // the second argument may have got a value
+        IExpr guard = engine.evaluate(valuesBefore(part.second()));
+        if (!guard.isFalse()) {
+          triggers.append(guard.isTrue() ? part.first()
+              : F.binaryAST2(GUARDED, part.first(), guard));
+        }
+        continue;
+      }
       List<IExpr> instants = new ArrayList<>();
-      addInstants(instants, part);
-      if (instants.stream().allMatch(Objects::nonNull)) {
+      List<IExpr> others = new ArrayList<>();
+      addInstants(instants, others, part);
+      if (others.isEmpty()) {
         instants.forEach(triggers::append);
       } else if (part.isFree(x -> instant(x) != null, false)) {
         triggers.append(part);
+      } else if (!instants.isEmpty() && others.stream().allMatch(this::isDiscrete)) {
+        // while another part is true, the whole condition can't become true
+        IExpr other = F.ast(others.toArray(new IExpr[others.size()]), S.Or).oneIdentity0();
+        triggers.append(other);
+        IExpr guard = F.Not(F.unaryAST1(PRE, other));
+        instants.forEach(x -> triggers.append(x.isAST(GUARDED, 3)
+            ? F.binaryAST2(GUARDED, x.first(), F.And(x.second(), guard))
+            : F.binaryAST2(GUARDED, x, guard)));
       } else {
         throw unsupported("the condition of an event of " + name
             + " contains edge or change as a part of another condition");
@@ -3618,34 +3642,98 @@ final class FlatModel {
     }, false);
   }
 
-  private void addInstants(List<IExpr> instants, IExpr condition) {
+  /**
+   * The value before an event, without the instants <code>edge(b)</code> and <code>change(x)</code>
+   * in it: these are false before it.
+   */
+  private IExpr valuesBefore(IExpr condition) {
+    return F.subst(condition, x -> {
+      if (!x.isAST(PRE, 2) || !hasInstant(x.first())) {
+        return F.NIL;
+      }
+      IExpr value = engine.evaluate(withoutPre(x.first()));
+      return value.isTrue() || value.isFalse() ? value : F.unaryAST1(PRE, value);
+    });
+  }
+
+  /** Whether a condition only depends on Integer and Boolean variables and on values before. */
+  private boolean isDiscrete(IExpr condition) {
+    return !hasInstant(condition) && F.subst(condition,
+        x -> byValue.containsKey(x)
+            && (byValue.get(x).isInteger() || byValue.get(x).isBoolean()) ? F.C0 : F.NIL)
+        .isFree(time);
+  }
+
+  /** Split a condition into the ones which are true at an instant, and the others. */
+  private void addInstants(List<IExpr> instants, List<IExpr> others, IExpr condition) {
     if (condition.isOr()) {
-      ((IAST) condition).forEach(x -> addInstants(instants, x));
+      ((IAST) condition).forEach(x -> addInstants(instants, others, x));
+      return;
+    }
+    if (condition.isAnd()) {
+      // edge(b) is a product itself
+      IExpr product = engine.evaluate(((IAST) condition).map(this::decided));
+      if (product.isFalse()) {
+        return;
+      }
+      if (!product.isAnd()) {
+        addInstants(instants, others, product);
+        return;
+      }
+      condition = product;
+      IAST and = (IAST) condition;
+      int or = and.indexOf(x -> x.isOr() && hasInstant(x));
+      if (or > 0) {
+        for (IExpr choice : (IAST) and.get(or)) {
+          IASTAppendable part = F.ast(S.And, and.argSize() + 2);
+          for (int i = 1; i < and.size(); i++) {
+            IExpr x = i == or ? choice : and.get(i);
+            if (x.isAnd()) {
+              part.appendArgs((IAST) x);
+            } else {
+              part.append(x);
+            }
+          }
+          addInstants(instants, others, part);
+        }
+        return;
+      }
+    }
+    IExpr instant = condition.isAST(SAMPLE) ? condition : instant(condition);
+    if (instant == null) {
+      others.add(condition);
     } else {
-      instants.add(condition.isAST(SAMPLE) ? condition : instant(condition));
+      instants.add(instant);
     }
   }
 
   /**
    * The condition which becomes true at the instant when <code>b and not pre(b)</code>, <code>not b
-   * and pre(b)</code> or <code>n <> pre(n)</code> holds.
+   * and pre(b)</code> or <code>n <> pre(n)</code> holds. With a further condition it is
+   * {@link #GUARDED} by it.
    *
    * @return <code>null</code> for another expression
    */
   private IExpr instant(IExpr expr) {
     if (expr.isAnd()) {
       IAST and = (IAST) expr;
+      for (int i = 1; i <= and.argSize(); i++) {
+        IExpr changed = and.get(i).isAST(S.Unequal, 3) ? instant(and.get(i)) : null;
+        if (changed != null) {
+          return F.binaryAST2(GUARDED, changed, and.splice(i).oneIdentity1());
+        }
+      }
       for (IExpr x : and) {
         // the value before the event is the opposite one
         IExpr before = x.isNot() ? x.first() : x;
         if (before.isAST(PRE, 2)) {
           IExpr now = x.isNot() ? before.first() : engine.evaluate(F.Not(before.first()));
-          if (and.exists(y -> y.equals(now) || !x.isNot() && engine.evaluate(y).equals(now))) {
-            if (and.argSize() > 2) {
-              throw unsupported("the condition of an event of " + name
-                  + " contains edge or change as a part of another condition");
-            }
-            return now;
+          Predicate<IExpr> isNow =
+              y -> y.equals(now) || !x.isNot() && engine.evaluate(y).equals(now);
+          if (and.exists(isNow)) {
+            IAST others = and.removeIf(y -> y == x || isNow.test(y));
+            return others.isEmpty() ? now
+                : F.binaryAST2(GUARDED, now, others.oneIdentity1());
           }
         }
       }
@@ -4031,7 +4119,7 @@ final class FlatModel {
 
   /**
    * Add an event of a variable which happens when one of the Integer and Boolean variables in its
-   * value changes.
+   * value changes, and at the times of the samples in it.
    *
    * @return <code>false</code> if the value also depends on other variables or on the time
    */
@@ -4054,6 +4142,8 @@ final class FlatModel {
     }
     IASTAppendable triggers = F.ListAlloc();
     inputs.forEach(x -> triggers.append(F.unaryAST1(CHANGE, x)));
+    // the value may also change at the times of a sample
+    Simulation.samples(newValue).forEach(triggers::append);
     reactions.add(List.of(new Reaction(triggers.argSize() == 1 ? triggers.arg1() : triggers,
         List.of(relation(valueOf(variable), newValue)), List.of(), false)));
     return true;
@@ -4097,7 +4187,7 @@ final class FlatModel {
     }
     IExpr triggers = triggers(condition.oneIdentity0());
     boolean isInstant = triggers.isList() || !triggers.isFree(x -> x.isAST(CHANGE), false)
-        || !triggers.isFree(SAMPLE);
+        || !triggers.isFree(SAMPLE) || !triggers.isFree(GUARDED);
     reactions.add(List.of(new Reaction(isInstant ? triggers : F.unaryAST1(LATCH, triggers),
         List.of(relation(valueOf(variable), value)), List.of(), false)));
   }

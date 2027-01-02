@@ -789,4 +789,21 @@ public class NDSolveTest extends ExprEvaluatorTestCase {
         + "n(1.0005), {t, 0, 2}, DiscreteVariables->{n})", //
         "1000.0");
   }
+
+  /**
+   * A pulse is much shorter than the distance of two looks at the function. Its end is known from the
+   * start time, which another event sets.
+   */
+  @Test
+  public void testShortPulses() {
+    for (String width : new String[] {"0.00001", "0.000001"}) {
+      String pulse = "Piecewise({{False, t-a(t) < 0.0054}, {True, t-a(t) < 0.0054+" + width
+          + "}}, False)";
+      checkApprox("f = NDSolveValue({x'(t)==m(t), m(0)==0, a(0)==0, x(0)==0, "
+          + "WhenEvent(Mod(t,0.01)==0, a(t)->t, \"Alternative\"->{2,0,0,{},{}}), "
+          + "WhenEvent(" + pulse + "&&m(t)<=1/2, m(t)->1, \"Alternative\"->{0,0,1,{},{}}), "
+          + "WhenEvent(Not(" + pulse + ")&&m(t)>1/2, m(t)->0, \"Alternative\"->{1,0,1,{},{}})}, "
+          + "x, {t, 0, 2}, DiscreteVariables->{m,a}); f(0.1)/" + width, 10.0, 1.0e-3);
+    }
+  }
 }

@@ -422,7 +422,11 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     checkError("only possible in the events of Edge1", "Edge1");
     load("model Edge2 Boolean b = time > 1; Integer c(start = 0, fixed = true); equation "
         + "when edge(b) and time > 0.5 then c = 1; end when; end Edge2;");
-    checkError("contains edge or change as a part of another condition", "Edge2");
+    checkValues("Edge2", "c", "0.9", "0");
+    checkValues("Edge2", "c", "1.1", "1");
+    load("model Edge4 Boolean b = time > 1; Real x = time; Integer c(start = 0, fixed = true); "
+        + "equation when x > 2 or (edge(b) and x > 0.5) then c = 1; end when; end Edge4;");
+    checkError("contains edge or change as a part of another condition", "Edge4");
     load("model Edge3 Real x = time; Integer c(start = 0, fixed = true); equation "
         + "when change(x) then c = 1; end when; end Edge3;");
     checkError("with change of a real variable: x", "Edge3");

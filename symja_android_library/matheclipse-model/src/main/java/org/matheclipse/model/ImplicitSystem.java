@@ -1044,8 +1044,21 @@ final class ImplicitSystem {
      */
     private double[][] slopes(double[] x, double[] numbers, double[] now, double least) {
       double[][] slopes = new double[left.length][open.length];
+      if (isLinear) {
+        // large values would leave rounding errors where the slope is zero
+        double[] atZero = differences(x, new double[open.length]);
+        for (int k = 0; k < open.length; k++) {
+          double[] moved = new double[open.length];
+          moved[k] = 1.0;
+          double[] next = differences(x, moved);
+          for (int i = 0; i < left.length; i++) {
+            slopes[i][k] = next[i] - atZero[i];
+          }
+        }
+        return slopes;
+      }
       for (int k = 0; k < open.length; k++) {
-        double h = isLinear ? 1.0 : 1.0e-7 * Math.max(least, Math.abs(numbers[k]));
+        double h = 1.0e-7 * Math.max(least, Math.abs(numbers[k]));
         double[] moved = numbers.clone();
         moved[k] += h;
         double[] next = differences(x, moved);
@@ -1089,8 +1102,8 @@ final class ImplicitSystem {
           }
           now = differences(x, numbers);
           if (isLinear) {
-            // the error of the slopes counts as much as the way from the guess was long
-            double[] rest = size > SHORT_WAY ? solve(slopes, now) : null;
+            // the slopes have errors, and a rate which depends on the guess has no exact slopes
+            double[] rest = solve(slopes, now);
             if (rest != null) {
               for (int k = 0; k < numbers.length; k++) {
                 numbers[k] -= rest[k];
@@ -1128,9 +1141,6 @@ final class ImplicitSystem {
       }
       return false;
     }
-
-    /** A step of a linear block, relative to its values, whose rounding errors don't matter. */
-    private static final double SHORT_WAY = 1.0e-6;
 
     /** The part of a step which the next one with the same slopes may be. */
     private static final double FAST = 0.2;

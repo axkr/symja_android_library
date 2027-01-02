@@ -442,7 +442,7 @@ final class NDSolveLines {
 
   /** The differences on a grid of evenly spaced points. */
   private final class Grid
-      implements OrdinaryDifferentialEquation, RosenbrockIntegrator.Jacobian {
+      implements OrdinaryDifferentialEquation, StiffIntegrator.Jacobian {
     /** The largest distance of two points one of which the rate at the other depends on. */
     private static final int REACH = 14;
 

@@ -223,4 +223,97 @@ public class SystemModelSwitchTest extends ModelicaTestCase {
         + "d({\"x\",\"n\",\"s\"}, 0.5), d({\"n\",\"s\"}, 0.4)}", //
         "{{0.0,0.5},{0.5,1,20.0},{0,-1.0}}");
   }
+
+  /** A diode, and a pendulum whose equations are solved numerically. */
+  private static final String NUMERIC = """
+      partial model DiodeAndPendulum
+        Real s, u, i, x(start = 0, fixed = true);
+        Real p(start = 1, fixed = true), q(start = 0), v(start = 0, fixed = true), l, w;
+      equation
+        u = s*(if s < 0 then 1 else 1e-5);
+        i = s*(if s < 0 then 1e-5 else 1);
+        der(x) = i;
+        der(p) = v;
+        der(v) = -l*p;
+        der(q) = w;
+        p^2 + q^2 = 1;
+        der(w) = -l*q - 1;
+      end DiodeAndPendulum;
+      """;
+
+  /** The sample at the start changes a comparison, before the diode gets its state. */
+  @Test
+  public void testComparisonAfterASampleAtTheStart() {
+    load(NUMERIC);
+    load("""
+        model Sampled
+          extends DiodeAndPendulum;
+          Real y(start = 0, fixed = true), z;
+        equation
+          when {initial(), sample(1, 1)} then
+            y = 0.5 + 0.25*time;
+          end when;
+          z = mod(time, 1);
+          u + 2*i + x = if y > z then 3 else -3;
+        end Sampled;
+        """);
+    checkValue("SystemModelSimulate(\"Sampled\", 1)[\"x\", 2/5]", "3*(1-Exp(-0.4/2.00001))");
+  }
+
+  /** The condition of a value which nothing else needs is no event, though it changes often. */
+  @Test
+  public void testAngleOfRoundingErrors() {
+    load(NUMERIC);
+    load("""
+        model Angles
+          extends DiodeAndPendulum;
+          Real re[3], im[3], a[3];
+        equation
+          u + 2*i + x = 3*sin(6*time);
+          for k in 1:3 loop
+            re[k] = (u + 2*i)*cos(k) - (3*sin(6*time) - x)*cos(k);
+            im[k] = (u + 2*i)*sin(k) - (3*sin(6*time) - x)*sin(k);
+            a[k] = if re[k] == 0 and im[k] == 0 then 0 else 1 + atan2(im[k], re[k]);
+          end for;
+        end Angles;
+        """);
+    check("d = SystemModelSimulate(\"Angles\", 3); d(\"SimulationInterval\")", "{0.0,3.0}");
+  }
+
+  /** Nothing else needs <code>y</code>, but its sign decides about its own value. */
+  @Test
+  public void testResultDecidesAboutItself() {
+    load(NUMERIC);
+    load("""
+        model Itself
+          extends DiodeAndPendulum;
+          Real y(start = -1);
+        equation
+          u + 2*i + x = 3;
+          y = 2*sin(time) - 1 + (if y > 0 then 1 else 0);
+        end Itself;
+        """);
+    checkValue("SystemModelSimulate(\"Itself\", 1)[\"y\", 1/5]", "2*Sin(0.2)-1");
+    checkValue("SystemModelSimulate(\"Itself\", 1)[\"y\", 3/5]", "2*Sin(0.6)");
+  }
+
+  /** The name of a variable doesn't matter: a condition which holds at the start is no event. */
+  @Test
+  public void testVariableNamedMode() {
+    load("""
+        model Named
+          Real x(start = 1, fixed = true);
+          Integer mode(start = 0, fixed = true), other(start = 0, fixed = true);
+        equation
+          der(x) = -x;
+          when x > 0.5 then
+            mode = pre(mode) + 1;
+          end when;
+          when x > 0.5 then
+            other = pre(other) + 1;
+          end when;
+        end Named;
+        """);
+    checkValues("Named", "mode,other", "1/2", "0, 0");
+  }
 }

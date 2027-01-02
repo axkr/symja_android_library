@@ -1457,7 +1457,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    * The partial derivatives of the right hand sides of a {@link FirstOrderSystem}, found
    * symbolically once and evaluated numerically at every step of the stiff integrator.
    */
-  private static final class SymbolicJacobian implements RosenbrockIntegrator.Jacobian {
+  private static final class SymbolicJacobian implements StiffIntegrator.Jacobian {
     private final EvalEngine fEngine;
     private final FirstOrderSystem fSystem;
     /** The symbols which stand for the state components in the derivatives. */
@@ -5289,7 +5289,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   /**
    * Integrate a system whose right hand side is smooth. Unless an explicit method was named, a
    * {@link StiffnessMonitor} watches the explicit steps, and once they are bounded by stability
-   * rather than accuracy the {@link RosenbrockIntegrator} goes on from the last of them.
+   * rather than accuracy a {@link StiffIntegrator} goes on from the last of them.
    *
    * @param end receives the state the integration ended in at index 0, or <code>null</code> there
    *        if the stepping gave up before <code>target</code>; may be <code>null</code>
@@ -5370,8 +5370,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     stiffCapable = stiffCapable && system.curve == null;
     boolean stiff = stiffCapable && method.stiffMethod && !method.stiffnessSwitching;
     AbstractIntegrator integrator =
-        stiff ? method.createStiffIntegrator(system, target, engine)
+        stiff ? method.createStiffIntegrator(system, target, true, engine)
             : method.createIntegrator(system, engine);
+    boolean iterates = true;
     StiffnessMonitor monitor = !stiff && stiffCapable && method.switchesToStiff() //
         ? new StiffnessMonitor(ode, target)
         : null;
@@ -5457,9 +5458,17 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           start = method.restart(recorder.lastState);
         }
         evaluations += integrator.getEvaluations();
-        integrator = method.createStiffIntegrator(system, target, engine);
+        integrator = method.createStiffIntegrator(system, target, true, engine);
         stiff = true;
         monitor = null;
+        continue;
+      } catch (RadauIntegrator.NoConvergence nc) {
+        model.finish(recorder.lastState);
+        whole = join(whole, model);
+        start = method.restart(recorder.lastState);
+        evaluations += integrator.getEvaluations();
+        iterates = false;
+        integrator = method.createStiffIntegrator(system, target, false, engine);
         continue;
       } catch (MathRuntimeException mre) {
         final ODEState reachedState = recorder.lastState != null ? recorder.lastState : start;
@@ -5476,7 +5485,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           shorterSteps++;
           start = method.restart(reachedState);
           evaluations += integrator.getEvaluations();
-          integrator = stiff ? method.createStiffIntegrator(system, target, engine)
+          integrator = stiff ? method.createStiffIntegrator(system, target, iterates, engine)
               : method.createIntegrator(system, engine);
           ((AdaptiveStepsizeIntegrator) integrator)
               .setInitialStepSize(Math.min(shorter, method.maxStep));
@@ -5487,7 +5496,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           // no explicit step leads away from the start; the stiff integrator evaluates the
           // derivatives only within its small first steps
           evaluations += integrator.getEvaluations();
-          integrator = method.createStiffIntegrator(system, target, engine);
+          integrator = method.createStiffIntegrator(system, target, true, engine);
           stiff = true;
           monitor = null;
           shorterSteps = 0;
@@ -5874,7 +5883,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   /**
    * The Jacobian of a system, <code>null</code> if it can't be found symbolically.
    */
-  static RosenbrockIntegrator.Jacobian jacobian(FirstOrderSystem system, EvalEngine engine) {
+  static StiffIntegrator.Jacobian jacobian(FirstOrderSystem system, EvalEngine engine) {
     return SymbolicJacobian.create(system, engine);
   }
 
@@ -6601,7 +6610,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
 
     /**
-     * Build the linearly implicit integrator for a stiff system.
+     * Build the integrator for a stiff system.
      *
      * <p>
      * Without <code>AccuracyGoal</code> and <code>PrecisionGoal</code> its tolerances are no tighter
@@ -6611,19 +6620,24 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      *
      * @param system the system to integrate
      * @param target the time to integrate to, which scales the smallest step
+     * @param iterates whether the steps may solve their equations with an iteration, which takes
+     *        fewer steps for a very stiff system
      * @param engine the evaluation engine, whose time limit every step checks
      */
-    RosenbrockIntegrator createStiffIntegrator(FirstOrderSystem system, double target,
-        EvalEngine engine) {
+    StiffIntegrator createStiffIntegrator(FirstOrderSystem system, double target,
+        boolean iterates, EvalEngine engine) {
       double tightest =
           !Double.isNaN(stiffTolerance) ? stiffTolerance : goalsGiven ? 0.0 : STIFF_TOLERANCE;
       double absolute = Math.max(absoluteTolerance, tightest);
       double relative = Math.max(relativeTolerance, tightest);
       double stiffMinStep = STIFF_MIN_STEP * shortRangeFactor
           * Math.max(1.0, Math.max(Math.abs(system.t0), Math.abs(target)));
-      RosenbrockIntegrator integrator = new RosenbrockIntegrator(stiffMinStep, maxStep, absolute,
-          relative, SymbolicJacobian.create(system, engine), engine::checkTimeLimit,
-          repeatsSteps ? history : null);
+      final StiffIntegrator.Jacobian jacobian = SymbolicJacobian.create(system, engine);
+      final StiffIntegrator integrator = repeatsSteps || !iterates
+          ? new RosenbrockIntegrator(stiffMinStep, maxStep, absolute, relative, jacobian,
+              engine::checkTimeLimit, repeatsSteps ? history : null)
+          : new RadauIntegrator(stiffMinStep, maxStep, absolute, relative, jacobian,
+              engine::checkTimeLimit);
       if (system.derivatives != null && system.layout == null) {
         final boolean[] constant = new boolean[system.derivatives.length];
         for (int i = 0; i < constant.length; i++) {
@@ -6842,6 +6856,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       final double[] a = {min, f.value(min)};
       final double[] b = {max, f.value(max)};
+      if (a[1] * b[1] > 0.0) {
+        // one of the values is a rounding error, whose sign isn't the one which the integrator saw:
+        // the function doesn't cross zero in this interval
+        return new Interval(min, a[1], max, b[1]);
+      }
       if (!(a[1] * b[1] < 0.0)) {
         return super.solveInterval(maxEval, f, min, max, startValue);
       }
@@ -7324,6 +7343,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      * of them.
      */
     private final java.util.List<MachineExpression> fParts;
+    /**
+     * Those of these functions which are linear in the time between two events, such as
+     * <code>t - t0(t) - 0.1</code> with a discrete <code>t0</code>: their next zero is known, however
+     * short the time until another one is.
+     */
+    private final java.util.List<MachineExpression> fTimedParts;
 
     /** The number of looks at the function instead of one, if a part changes its sign. */
     private static final int CLOSER_LOOKS = 16;
@@ -7447,8 +7472,14 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         }
       }
       this.fCheckInterval = interval;
-      this.fParts = !isEquation && !fIsDiscrete && system.layout == null ? parts(condition)
-          : java.util.Collections.emptyList();
+      final java.util.Set<IExpr> comparisons = !isEquation && !fIsDiscrete && system.layout == null
+          ? comparisons(condition)
+          : java.util.Collections.emptySet();
+      final boolean isSingle = comparisons.size() < 2;
+      this.fParts = isSingle ? java.util.Collections.emptyList()
+          : machineExpressions(comparisons.stream());
+      this.fTimedParts = isSingle ? java.util.Collections.emptyList()
+          : machineExpressions(comparisons.stream().filter(this::isLinearInTime));
     }
 
     /** Translate the new values which the rules in an action give to the state. */
@@ -7480,14 +7511,18 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       return fEngine.evalN(F.subst(expr, rules));
     }
 
-    /** The differences of the sides of the comparisons in a condition, if there are several. */
-    private java.util.List<MachineExpression> parts(IExpr condition) {
-      final java.util.Set<IExpr> comparisons = comparisons(condition);
-      if (comparisons.size() < 2) {
-        return java.util.Collections.emptyList();
-      }
-      return comparisons.stream().map(x -> fSettings.machineExpression(x, fSystem, fEngine))
+    private java.util.List<MachineExpression> machineExpressions(
+        java.util.stream.Stream<IExpr> expressions) {
+      return expressions.map(x -> fSettings.machineExpression(x, fSystem, fEngine))
           .filter(java.util.Objects::nonNull).toList();
+    }
+
+    /** Whether a function only depends on the time and on discrete variables, linear in the time. */
+    private boolean isLinearInTime(IExpr expr) {
+      final ISymbol time = F.Dummy("time");
+      final IExpr marked = F.subst(expr,
+          x -> x.equals(fSystem.timeVar) ? time : fSystem.isDiscrete(x) ? F.C1 : F.NIL);
+      return fEngine.evaluate(marked).isPolynomialOfMaxDegree(time, 1);
     }
 
     /** The differences of the sides of the comparisons which depend on continuous functions. */
@@ -7511,6 +7546,19 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       final double[] now = point(state);
       final double[] next = point(shifted(state, fForward ? fCheckInterval : -fCheckInterval));
+      final double step = 4.0 * SAME_CROSSING * fSettings.timeSize(state.getTime());
+      double first = Double.POSITIVE_INFINITY;
+      for (MachineExpression part : fTimedParts) {
+        final double before = part.value(now);
+        final double after = part.value(next);
+        if (before * after < 0.0) {
+          // an event may be located just before the zero, which is ahead again then
+          first = Math.min(first, fCheckInterval * before / (before - after) + step);
+        }
+      }
+      if (first < fCheckInterval / CLOSER_LOOKS) {
+        return first;
+      }
       for (MachineExpression part : fParts) {
         final double before = part.value(now);
         final double after = part.value(next);
