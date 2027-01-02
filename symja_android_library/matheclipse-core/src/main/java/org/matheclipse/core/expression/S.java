@@ -4383,6 +4383,16 @@ public class S {
       S.initFinalSymbol("CalendarType", ID.CalendarType);
 
   /**
+   * CalibratedSystemModel(x) - TODO describe `CalibratedSystemModel`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/CalibratedSystemModel.md">CalibratedSystemModel
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol CalibratedSystemModel =
+      S.initFinalSymbol("CalibratedSystemModel", ID.CalibratedSystemModel);
+
+  /**
    * Callout(x) - TODO describe `Callout`.
    * 
    * @see <a href=
@@ -6754,6 +6764,16 @@ public class S {
       S.initFinalSymbol("ControlActive", ID.ControlActive);
 
   /**
+   * ControllabilityGramian(x) - TODO describe `ControllabilityGramian`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ControllabilityGramian.md">ControllabilityGramian
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ControllabilityGramian =
+      S.initFinalSymbol("ControllabilityGramian", ID.ControllabilityGramian);
+
+  /**
    * ControllabilityMatrix(x) - TODO describe `ControllabilityMatrix`.
    * 
    * @see <a href=
@@ -6762,6 +6782,16 @@ public class S {
    */
   public final static IBuiltInSymbol ControllabilityMatrix =
       S.initFinalSymbol("ControllabilityMatrix", ID.ControllabilityMatrix);
+
+  /**
+   * ControllableDecomposition(x) - TODO describe `ControllableDecomposition`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ControllableDecomposition.md">ControllableDecomposition
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ControllableDecomposition =
+      S.initFinalSymbol("ControllableDecomposition", ID.ControllableDecomposition);
 
   /**
    * ControllableModelQ(x) - TODO describe `ControllableModelQ`.
@@ -9129,6 +9159,26 @@ public class S {
    */
   public final static IBuiltInSymbol DiscreteLimit =
       S.initFinalSymbol("DiscreteLimit", ID.DiscreteLimit);
+
+  /**
+   * DiscreteLQEstimatorGains(x) - TODO describe `DiscreteLQEstimatorGains`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/DiscreteLQEstimatorGains.md">DiscreteLQEstimatorGains
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol DiscreteLQEstimatorGains =
+      S.initFinalSymbol("DiscreteLQEstimatorGains", ID.DiscreteLQEstimatorGains);
+
+  /**
+   * DiscreteLQRegulatorGains(x) - TODO describe `DiscreteLQRegulatorGains`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/DiscreteLQRegulatorGains.md">DiscreteLQRegulatorGains
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol DiscreteLQRegulatorGains =
+      S.initFinalSymbol("DiscreteLQRegulatorGains", ID.DiscreteLQRegulatorGains);
 
   /**
    * DiscreteLyapunovSolve(x) - TODO describe `DiscreteLyapunovSolve`.
@@ -12689,6 +12739,16 @@ public class S {
    *      documentation</a>
    */
   public final static IBuiltInSymbol Fit = S.initFinalSymbol("Fit", ID.Fit);
+
+  /**
+   * FitRegularization(x) - TODO describe `FitRegularization`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/FitRegularization.md">FitRegularization
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol FitRegularization =
+      S.initFinalSymbol("FitRegularization", ID.FitRegularization);
 
   /**
    * FittedModel( ) - `FittedModel` holds the model generated with `LinearModelFit`
@@ -16838,6 +16898,16 @@ public class S {
       S.initFinalSymbol("Interleaving", ID.Interleaving);
 
   /**
+   * InternallyBalancedDecomposition(x) - TODO describe `InternallyBalancedDecomposition`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/InternallyBalancedDecomposition.md">InternallyBalancedDecomposition
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol InternallyBalancedDecomposition =
+      S.initFinalSymbol("InternallyBalancedDecomposition", ID.InternallyBalancedDecomposition);
+
+  /**
    * InterpolatingFunction(data-list) - get the representation for the given `data-list` as
    * piecewise `InterpolatingPolynomial`s.
    * 
@@ -17773,6 +17843,16 @@ public class S {
    */
   public final static IBuiltInSymbol JordanDecomposition =
       S.initFinalSymbol("JordanDecomposition", ID.JordanDecomposition);
+
+  /**
+   * JordanModelDecomposition(x) - TODO describe `JordanModelDecomposition`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/JordanModelDecomposition.md">JordanModelDecomposition
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol JordanModelDecomposition =
+      S.initFinalSymbol("JordanModelDecomposition", ID.JordanModelDecomposition);
 
   /**
    * JordanReduce(x) - TODO describe `JordanReduce`.
@@ -20236,6 +20316,16 @@ public class S {
       S.initFinalSymbol("LowpassFilter", ID.LowpassFilter);
 
   /**
+   * LQEstimatorGains(x) - TODO describe `LQEstimatorGains`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/LQEstimatorGains.md">LQEstimatorGains
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol LQEstimatorGains =
+      S.initFinalSymbol("LQEstimatorGains", ID.LQEstimatorGains);
+
+  /**
    * LQGRegulator(x) - TODO describe `LQGRegulator`.
    * 
    * @see <a href=
@@ -20244,6 +20334,16 @@ public class S {
    */
   public final static IBuiltInSymbol LQGRegulator =
       S.initFinalSymbol("LQGRegulator", ID.LQGRegulator);
+
+  /**
+   * LQOutputRegulatorGains(x) - TODO describe `LQOutputRegulatorGains`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/LQOutputRegulatorGains.md">LQOutputRegulatorGains
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol LQOutputRegulatorGains =
+      S.initFinalSymbol("LQOutputRegulatorGains", ID.LQOutputRegulatorGains);
 
   /**
    * LQRegulatorGains(x) - TODO describe `LQRegulatorGains`.
@@ -21493,6 +21593,16 @@ public class S {
 
   public final static IBuiltInSymbol MinimalPolynomial =
       S.initFinalSymbol("MinimalPolynomial", ID.MinimalPolynomial);
+
+  /**
+   * MinimalStateSpaceModel(x) - TODO describe `MinimalStateSpaceModel`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/MinimalStateSpaceModel.md">MinimalStateSpaceModel
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol MinimalStateSpaceModel =
+      S.initFinalSymbol("MinimalStateSpaceModel", ID.MinimalStateSpaceModel);
 
   /**
    * Minimize(unary-function, variable) - returns the minimum of the unary function for the given
@@ -23125,6 +23235,16 @@ public class S {
       S.initFinalSymbol("NormalsFunction", ID.NormalsFunction);
 
   /**
+   * NormFunction(x) - TODO describe `NormFunction`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/NormFunction.md">NormFunction
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol NormFunction =
+      S.initFinalSymbol("NormFunction", ID.NormFunction);
+
+  /**
    * Not(expr) - Logical Not function (negation). Returns `True` if the statement is `False`.
    * Returns `False` if the `expr` is `True`
    * 
@@ -24084,6 +24204,16 @@ public class S {
   public final static IBuiltInSymbol O = S.initFinalSymbol("O", ID.O);
 
   /**
+   * ObservabilityGramian(x) - TODO describe `ObservabilityGramian`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ObservabilityGramian.md">ObservabilityGramian
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ObservabilityGramian =
+      S.initFinalSymbol("ObservabilityGramian", ID.ObservabilityGramian);
+
+  /**
    * ObservabilityMatrix(x) - TODO describe `ObservabilityMatrix`.
    * 
    * @see <a href=
@@ -24092,6 +24222,16 @@ public class S {
    */
   public final static IBuiltInSymbol ObservabilityMatrix =
       S.initFinalSymbol("ObservabilityMatrix", ID.ObservabilityMatrix);
+
+  /**
+   * ObservableDecomposition(x) - TODO describe `ObservableDecomposition`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ObservableDecomposition.md">ObservableDecomposition
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ObservableDecomposition =
+      S.initFinalSymbol("ObservableDecomposition", ID.ObservableDecomposition);
 
   /**
    * ObservableModelQ(x) - TODO describe `ObservableModelQ`.
@@ -30149,6 +30289,16 @@ public class S {
   // public final static IBuiltInSymbol SiderealTime =
   // S.initFinalSymbol("SiderealTime", ID.SiderealTime);
 
+  /**
+   * SingularValuePlot(x) - TODO describe `SingularValuePlot`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SingularValuePlot.md">SingularValuePlot
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SingularValuePlot =
+      S.initFinalSymbol("SingularValuePlot", ID.SingularValuePlot);
+
   public final static IBuiltInSymbol Sinh = S.initFinalSymbol("Sinh", ID.Sinh);
 
   /**
@@ -30965,6 +31115,16 @@ public class S {
   public final static IBuiltInSymbol SSSTriangle = S.initFinalSymbol("SSSTriangle", ID.SSSTriangle);
 
   /**
+   * StabilityMargins(x) - TODO describe `StabilityMargins`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/StabilityMargins.md">StabilityMargins
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol StabilityMargins =
+      S.initFinalSymbol("StabilityMargins", ID.StabilityMargins);
+
+  /**
    * StableDistribution(x) - TODO describe `StableDistribution`.
    * 
    * @see <a href=
@@ -31248,6 +31408,26 @@ public class S {
       S.initFinalSymbol("StateFeedbackGains", ID.StateFeedbackGains);
 
   /**
+   * StateOutputEstimator(x) - TODO describe `StateOutputEstimator`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/StateOutputEstimator.md">StateOutputEstimator
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol StateOutputEstimator =
+      S.initFinalSymbol("StateOutputEstimator", ID.StateOutputEstimator);
+
+  /**
+   * StateResponse(x) - TODO describe `StateResponse`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/StateResponse.md">StateResponse
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol StateResponse =
+      S.initFinalSymbol("StateResponse", ID.StateResponse);
+
+  /**
    * StateSpaceModel(x) - TODO describe `StateSpaceModel`.
    * 
    * @see <a href=
@@ -31256,6 +31436,16 @@ public class S {
    */
   public final static IBuiltInSymbol StateSpaceModel =
       S.initFinalSymbol("StateSpaceModel", ID.StateSpaceModel);
+
+  /**
+   * StateSpaceTransform(x) - TODO describe `StateSpaceTransform`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/StateSpaceTransform.md">StateSpaceTransform
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol StateSpaceTransform =
+      S.initFinalSymbol("StateSpaceTransform", ID.StateSpaceTransform);
 
   public final static IBuiltInSymbol StaticsVisible =
       S.initFinalSymbol("StaticsVisible", ID.StaticsVisible);
@@ -32738,6 +32928,16 @@ public class S {
       S.initFinalSymbol("SystemsModelDelay", ID.SystemsModelDelay);
 
   /**
+   * SystemsModelDelete(x) - TODO describe `SystemsModelDelete`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelDelete.md">SystemsModelDelete
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelDelete =
+      S.initFinalSymbol("SystemsModelDelete", ID.SystemsModelDelete);
+
+  /**
    * SystemsModelDimensions(x) - TODO describe `SystemsModelDimensions`.
    * 
    * @see <a href=
@@ -32746,6 +32946,16 @@ public class S {
    */
   public final static IBuiltInSymbol SystemsModelDimensions =
       S.initFinalSymbol("SystemsModelDimensions", ID.SystemsModelDimensions);
+
+  /**
+   * SystemsModelExtract(x) - TODO describe `SystemsModelExtract`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelExtract.md">SystemsModelExtract
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelExtract =
+      S.initFinalSymbol("SystemsModelExtract", ID.SystemsModelExtract);
 
   /**
    * SystemsModelFeedbackConnect(x) - TODO describe `SystemsModelFeedbackConnect`.
@@ -34169,6 +34379,36 @@ public class S {
       S.initFinalSymbol("TraditionalForm", ID.TraditionalForm);
 
   /**
+   * TransferFunctionCancel(x) - TODO describe `TransferFunctionCancel`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/TransferFunctionCancel.md">TransferFunctionCancel
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol TransferFunctionCancel =
+      S.initFinalSymbol("TransferFunctionCancel", ID.TransferFunctionCancel);
+
+  /**
+   * TransferFunctionExpand(x) - TODO describe `TransferFunctionExpand`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/TransferFunctionExpand.md">TransferFunctionExpand
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol TransferFunctionExpand =
+      S.initFinalSymbol("TransferFunctionExpand", ID.TransferFunctionExpand);
+
+  /**
+   * TransferFunctionFactor(x) - TODO describe `TransferFunctionFactor`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/TransferFunctionFactor.md">TransferFunctionFactor
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol TransferFunctionFactor =
+      S.initFinalSymbol("TransferFunctionFactor", ID.TransferFunctionFactor);
+
+  /**
    * TransferFunctionModel(x) - TODO describe `TransferFunctionModel`.
    * 
    * @see <a href=
@@ -35406,6 +35646,16 @@ public class S {
       S.initFinalSymbol("ValenceErrorHandling", ID.ValenceErrorHandling);
 
   /**
+   * ValidationSet(x) - TODO describe `ValidationSet`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ValidationSet.md">ValidationSet
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ValidationSet =
+      S.initFinalSymbol("ValidationSet", ID.ValidationSet);
+
+  /**
    * ValueDimensions(x) - TODO describe `ValueDimensions`.
    * 
    * @see <a href=
@@ -35483,6 +35733,16 @@ public class S {
    */
   public final static IBuiltInSymbol VarianceEquivalenceTest =
       S.initFinalSymbol("VarianceEquivalenceTest", ID.VarianceEquivalenceTest);
+
+  /**
+   * VarianceEstimatorFunction(x) - TODO describe `VarianceEstimatorFunction`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/VarianceEstimatorFunction.md">VarianceEstimatorFunction
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol VarianceEstimatorFunction =
+      S.initFinalSymbol("VarianceEstimatorFunction", ID.VarianceEstimatorFunction);
 
   /**
    * VarianceGammaDistribution(x) - TODO describe `VarianceGammaDistribution`.
