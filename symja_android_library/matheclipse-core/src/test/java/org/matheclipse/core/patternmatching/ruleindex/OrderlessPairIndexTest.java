@@ -3,6 +3,7 @@ package org.matheclipse.core.patternmatching.ruleindex;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -18,6 +19,7 @@ import org.matheclipse.core.interfaces.IExpr;
  * has something to verify, and polynomial expressions which never rewrite anything but walk
  * thousands of argument pairs - that is the work the index removes.
  */
+@Isolated("counts what the JVM does")
 public class OrderlessPairIndexTest {
 
   /** Probes which rewrite <code>Plus</code> or <code>Times</code> argument pairs. */

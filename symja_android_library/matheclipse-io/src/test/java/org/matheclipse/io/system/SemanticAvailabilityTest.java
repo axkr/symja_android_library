@@ -9,6 +9,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 
 /**
@@ -16,6 +17,7 @@ import org.matheclipse.core.basic.Config;
  * {@link org.matheclipse.io.IOInit#init()}, and <code>Import</code> and <code>Export</code> read
  * and write its formats.
  */
+@Isolated("sets Config.FILESYSTEM_ENABLED")
 public class SemanticAvailabilityTest extends AbstractTestCase {
 
   @TempDir

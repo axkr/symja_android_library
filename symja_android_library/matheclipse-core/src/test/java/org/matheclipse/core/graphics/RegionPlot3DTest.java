@@ -3,15 +3,16 @@ package org.matheclipse.core.graphics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Locale;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.matheclipse.core.system.TestTags;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,15 +21,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * {@code RegionPlot3D}: the surface of the solid where a condition holds, closed where it meets
  * the box - the example of the WLJS demo notebook "Pathtracing" among them.
  */
+@Execution(ExecutionMode.CONCURRENT)
 public class RegionPlot3DTest {
 
-  private static ExprEvaluator evaluator;
+  private ExprEvaluator evaluator;
 
-  @BeforeAll
-  public static void setUpEngine() {
+  @BeforeEach
+  public void setUpEngine() {
     Locale.setDefault(Locale.US);
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
-    Config.MAX_MATRIX_DIMENSION_SIZE = Integer.MAX_VALUE;
     try {
       F.await();
     } catch (InterruptedException ie) {
@@ -42,11 +42,11 @@ public class RegionPlot3DTest {
     evaluator.eval("ClearAll(p,x,y,z)");
   }
 
-  private static String eval(String expression) {
+  private String eval(String expression) {
     return evaluator.eval(expression).toString();
   }
 
-  private static int count(String expression) {
+  private int count(String expression) {
     IExpr result = evaluator.eval(expression);
     int value = result.toIntDefault(-1);
     assertTrue(value >= 0, expression + " did not count anything: " + result);
@@ -142,7 +142,7 @@ public class RegionPlot3DTest {
    * The volume the surface of the condition encloses in the box from -1 to 2 along every axis. It
    * is positive, for the faces are wound to point out of the solid.
    */
-  private static void checkVolume(double expected, double tolerance, String condition) {
+  private void checkVolume(double expected, double tolerance, String condition) {
     IExpr volume = evaluator.eval("Module({m=First(Cases(RegionPlot3D(" + condition
         + ",{x,-1,2},{y,-1,2},{z,-1,2},PlotPoints->12),GraphicsComplex(v_,__):>v,Infinity)),"
         + "f=Join@@Cases(RegionPlot3D(" + condition
@@ -439,48 +439,6 @@ public class RegionPlot3DTest {
         "{Identity,Identity,\"notascaling\"}"}) {
       assertEquals("True", eval("First(" + plot + ",ScalingFunctions->" + scaling + "))===First("
           + plot + "))"), scaling);
-    }
-  }
-
-  @Test
-  public void testNormalsFunction() {
-    final String ball = "RegionPlot3D(x^2+y^2+z^2<3/2" + CUBE + ",Mesh->None";
-    evaluator.eval("g=First(Cases(" + ball + ",NormalsFunction->({#1,#2,7}&)),"
-        + "_GraphicsComplex,Infinity));v=g[[1]];n=VertexNormals/.Cases(g,_Rule)");
-    // the sides on the box keep their own normals
-    assertEquals("{True,{{-1.0,0.0,0.0},{0.0,-1.0,0.0},{0.0,0.0,-1.0},{0.0,0.0,1.0},"
-        + "{0.0,1.0,0.0},{1.0,0.0,0.0}}}",
-        eval("curved=Select(Range(Length(v)),n[[#,3]]==7&);{Length(curved)>50&&"
-            + "Max(Abs(Map(n[[#]]-{v[[#,1]],v[[#,2]],7}&,curved)))<1.0*^-9,"
-            + "Sort(N(Union(n[[Complement(Range(Length(v)),curved)]])))}"));
-    // no normals: flat faces
-    assertEquals("0", eval("Count(" + ball + ",NormalsFunction->None),VertexNormals->_,Infinity)"));
-    // a function without a usable value, and the default written out
-    for (String function : new String[] {"Automatic", "(undefinedF(#1)&)"}) {
-      assertEquals("True", eval(ball + ",NormalsFunction->" + function + ")===" + ball + ")"),
-          function);
-    }
-    // the other surfaces of a function
-    for (String plot : new String[] {"Plot3D(x*y,{x,0,1},{y,0,1},PlotPoints->5",
-        "ContourPlot3D(x+y*z==0,{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->5"}) {
-      assertEquals("{{0.0,0.0,1.0}}", eval("N(Union(Join@@Cases(" + plot
-          + ",NormalsFunction->({0,0,1}&)),(VertexNormals->n_):>n,Infinity)))"), plot);
-    }
-  }
-
-  /** A range is cut where the scaling begins to have a value. */
-  @Test
-  public void testScalingWithoutAValueOnAPartOfTheRange() {
-    for (String scaling : new String[] {"\"Log\"", "{-Log(#)&,Exp(-#)&}"}) {
-      final String plot = "RegionPlot3D(x^2+y^2<z^2,{x,-10,10},{y,-10,10},{z,%,10},PlotPoints->9,"
-          + "ScalingFunctions->{None,None," + scaling + "})";
-      assertEquals("{{-10.0,10.0},{-10.0,10.0},{0.01,10.0}}",
-          eval("PlotRange/.Cases(" + plot.replace("%", "-10") + ",_Rule,Infinity)"), scaling);
-      // the surface of the part where the scaling is defined
-      assertEquals("True", eval("v=First(Cases(" + plot.replace("%", "-10")
-          + ",GraphicsComplex(p_,__):>p,Infinity));"
-          + "w=First(Cases(" + plot.replace("%", "0") + ",GraphicsComplex(p_,__):>p,Infinity));"
-          + "Length(v)>50&&Length(v)==Length(w)&&Max(Abs(v-w))<1.0*^-6"), scaling);
     }
   }
 

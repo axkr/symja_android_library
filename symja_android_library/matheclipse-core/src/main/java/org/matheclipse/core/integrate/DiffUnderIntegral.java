@@ -537,6 +537,17 @@ public final class DiffUnderIntegral {
         && !e.isFree(parameter, true), true);
   }
 
+  /**
+   * Test if <code>f</code> has the derivative of a built-in function without a known one, like
+   * <code>Abs'(x-a)</code>: no rule integrates a product with it.
+   */
+  private static boolean hasUnknownDerivative(IExpr f, IExpr x) {
+    return f.has(e -> {
+      final IAST[] derivative = e.isDerivativeAST1();
+      return derivative != null && derivative[1].arg1().isBuiltInSymbol() && !e.isFree(x, true);
+    }, true);
+  }
+
   /** One pass of the rule, differentiating by the given parameter. */
   private static IExpr byParameter(IExpr f, IExpr x, IExpr lower, IExpr upper, IExpr parameter,
       IAST parameters, EvalEngine engine) {
@@ -545,7 +556,8 @@ public final class DiffUnderIntegral {
       return F.NIL;
     }
     IExpr derivative = engine.evaluate(F.D(f, parameter));
-    if (derivative.isZero() || !derivative.isFree(S.Indeterminate)) {
+    if (derivative.isZero() || !derivative.isFree(S.Indeterminate)
+        || hasUnknownDerivative(derivative, x)) {
       return F.NIL;
     }
     IASTAppendable conditions = F.ListAlloc();

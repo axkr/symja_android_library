@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
@@ -30,6 +31,7 @@ import org.matheclipse.parser.client.operator.Operator;
  * {@link ParserConfig#PARSER_USE_LOWERCASE_SYMBOLS}, which several test classes flip at runtime.
  * Both properties are asserted here rather than assumed.
  */
+@Isolated("changes the parser settings of the JVM")
 public class ExprOperatorTest {
 
   /**

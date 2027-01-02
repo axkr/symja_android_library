@@ -1,6 +1,7 @@
 package org.matheclipse.core.integrate;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 
 /**
@@ -8,6 +9,7 @@ import org.matheclipse.core.basic.Config;
  * wired into the {@code Integrate} Automatic cascade as a post-Rubi fallback and reachable directly
  * via {@code Integrate[f, x, Method -> "Chebyshev"]}.
  */
+@Isolated("switches integration algorithms of the JVM")
 public class IntegrateChebyshevTest extends AbstractIntegrateCorpusTest {
 
   /**

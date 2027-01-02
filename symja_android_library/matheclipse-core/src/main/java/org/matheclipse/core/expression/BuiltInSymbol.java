@@ -308,7 +308,7 @@ public class BuiltInSymbol extends Symbol implements IBuiltInSymbol {
   @Override
   public void clearValue(IExpr resetValue) {
     if (isDollarSymbol()) {
-      EvalEngine.incEpoch();
+      EvalEngine.get().engineStateChanged();
       if (resetValue == null) {
         EvalEngine.get().removeDollarValue(this);
       } else {
@@ -323,7 +323,7 @@ public class BuiltInSymbol extends Symbol implements IBuiltInSymbol {
   @Override
   public final void assignValue(final IExpr value, boolean setDelayed) {
     if (isDollarSymbol()) {
-      EvalEngine.incEpoch();
+      EvalEngine.get().engineStateChanged();
       EvalEngine.get().setDollarValue(this, value);
     } else {
       super.assignValue(value, setDelayed);
@@ -392,6 +392,11 @@ public class BuiltInSymbol extends Symbol implements IBuiltInSymbol {
       return;
     }
     loadDeferredRules();
+  }
+
+  @Override
+  protected final boolean isLoadingRules() {
+    return fDeferredRulesClass != null && fDeferredRulesLoader == Thread.currentThread();
   }
 
   /**

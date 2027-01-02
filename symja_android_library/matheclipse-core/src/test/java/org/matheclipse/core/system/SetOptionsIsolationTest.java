@@ -1,11 +1,13 @@
 package org.matheclipse.core.system;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 /**
  * <code>SetOptions</code> of a built-in function changes the calls of the user, and not the ones
  * other built-in functions make of it.
  */
+@Isolated("<code>SetOptions</code> of a built-in function holds for the JVM")
 public class SetOptionsIsolationTest extends ExprEvaluatorTestCase {
 
   /** Checks an input after <code>SetOptions(head, option)</code> and restores the options. */
@@ -183,5 +185,13 @@ public class SetOptionsIsolationTest extends ExprEvaluatorTestCase {
         "30261000");
     check("Sum(isoG(k),{k,1,11000})", //
         "30261000");
+  }
+
+  @Test
+  public void testFrameLabelOfDensityPlot() {
+    check("SetOptions(DensityPlot, FrameLabel -> Automatic); "
+        + "l = FrameLabel /. Options(DensityPlot(s*r, {r, 0, 3}, {s, -1, 1})); "
+        + "SetOptions(DensityPlot, FrameLabel -> None); l", //
+        "{{s,None},{r,None}}");
   }
 }

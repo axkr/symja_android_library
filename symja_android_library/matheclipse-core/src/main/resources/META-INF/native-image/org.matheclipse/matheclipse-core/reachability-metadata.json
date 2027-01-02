@@ -195,6 +195,15 @@
       ]
     },
     {
+      "type": "org.matheclipse.external.apfloat.spi.CompactBuilderFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "org.apfloat.internal.LongBuilderFactory",
       "methods": [
         {

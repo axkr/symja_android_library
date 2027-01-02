@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.ortools.graph.GraphReference;
 import org.matheclipse.ortools.testutil.OutputCapture;
 
@@ -19,6 +20,7 @@ import org.matheclipse.ortools.testutil.OutputCapture;
  * <code>LinearAssignmentAPI</code>) and checks their printed results against values computed
  * independently from the sample data (see {@link GraphReference}).
  */
+@Isolated("captures System.out")
 public class GraphSamplesTest {
 
   // The 4x4 worker/task cost matrix of the assignment samples.

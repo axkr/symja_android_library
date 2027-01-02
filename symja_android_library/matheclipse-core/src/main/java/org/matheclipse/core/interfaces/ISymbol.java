@@ -862,7 +862,7 @@ public interface ISymbol extends IExpr {
    * The epoch at which the own value of this symbol last changed without invalidating every fixed
    * point of the evaluation loop, or <code>0</code>.
    *
-   * @see org.matheclipse.core.eval.EvalEngine#incValueEpoch()
+   * @see org.matheclipse.core.eval.EvalEngine#incValueEpoch(org.matheclipse.core.eval.EvalEngine.DefinitionEpochs)
    */
   default long getValueEpoch() {
     return 0L;

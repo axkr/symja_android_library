@@ -79,6 +79,24 @@ public class Context implements Serializable {
 
   private transient Class<?> javaClass = null;
 
+  /** See {@link #getEpochs()}. */
+  private transient EvalEngine.DefinitionEpochs epochs = null;
+
+  /** Create the <code>Global`</code> context of one engine and of the copies which work for it. */
+  static Context engineContext() {
+    Context context = new Context(GLOBAL_CONTEXT_NAME);
+    context.epochs = new EvalEngine.DefinitionEpochs();
+    return context;
+  }
+
+  /**
+   * Where the changes of the symbols of this context are noted if only one engine and its copies
+   * see them; <code>null</code> for a context which all engines share.
+   */
+  public EvalEngine.DefinitionEpochs getEpochs() {
+    return epochs;
+  }
+
   public static final String GLOBAL_CONTEXT_NAME = "Global`";
 
   /** constructor for serialization */
@@ -103,6 +121,7 @@ public class Context implements Serializable {
       return SYSTEM;
     }
     Context result = new Context(contextName, parentContext, new HashMap<>(symbolTable));
+    result.epochs = epochs;
     if (temporarySymbols != null) {
       for (ISymbol symbol : temporarySymbols.values()) {
         result.putTemporary(symbol);

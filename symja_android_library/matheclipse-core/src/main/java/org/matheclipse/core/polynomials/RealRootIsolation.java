@@ -95,6 +95,11 @@ public final class RealRootIsolation {
     while (coefficients[low].signum() == 0) {
       low++;
     }
+    if (low > 1) {
+      // 0 is a multiple root. An interval which begins there shows no sign change, and halving it
+      // did not end
+      return null;
+    }
     BigInteger[] p = new BigInteger[degree - low + 1];
     System.arraycopy(coefficients, low, p, 0, p.length);
 

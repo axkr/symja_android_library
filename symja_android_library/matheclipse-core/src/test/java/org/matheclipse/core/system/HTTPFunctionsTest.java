@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -19,6 +20,7 @@ import com.sun.net.httpserver.HttpServer;
  * <code>HTTPRequest</code>, <code>HTTPResponse</code> and <code>URLRead</code>; the requests go to
  * a server on the loopback address, so that no test depends on the internet.
  */
+@Isolated("switches the file access of the JVM on")
 public class HTTPFunctionsTest extends ExprEvaluatorTestCase {
 
   private final boolean fileSystemEnabled = Config.FILESYSTEM_ENABLED;

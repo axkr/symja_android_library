@@ -5,18 +5,23 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Locale;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.system.TestTags;
 
 /**
  * Plots over a range with an infinite bound. The coordinate <code>x</code> stands at
  * <code>10*x/(5+Sqrt(25+x^2))</code> on the axis, which ends at 10.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class InfiniteRangeTest {
 
   private static final String LABELS = "{-Infinity,-20,-10,-5,-2,0,2,5,10,20,Infinity}";
@@ -26,7 +31,6 @@ public class InfiniteRangeTest {
   @BeforeEach
   public void setUp() throws InterruptedException {
     Locale.setDefault(Locale.US);
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
     F.await();
     EvalEngine engine = new EvalEngine(true);
     EvalEngine.set(engine);

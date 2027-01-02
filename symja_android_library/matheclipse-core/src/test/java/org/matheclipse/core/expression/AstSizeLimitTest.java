@@ -9,6 +9,7 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
@@ -19,6 +20,7 @@ import org.matheclipse.core.interfaces.IExpr;
  * {@link Config#MAX_AST_SIZE} is the number of arguments an expression may have: a list in an array
  * and a persistent list can be filled up to it in every way, but not beyond it.
  */
+@Isolated("changes a size limit of the JVM")
 class AstSizeLimitTest {
 
   private static final int LIMIT = 2000;

@@ -3,6 +3,7 @@ package org.matheclipse.core.integrate;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.system.TestTags;
 
 /**
@@ -10,6 +11,7 @@ import org.matheclipse.core.system.TestTags;
  * {@code Integrate} Automatic cascade as a post-Rubi fallback and reachable via
  * {@code Integrate[f, x, Method -> "RischNorman"]}.
  */
+@Isolated("switches integration algorithms of the JVM")
 public class IntegrateRischNormanTest extends AbstractIntegrateCorpusTest {
 
   @Test

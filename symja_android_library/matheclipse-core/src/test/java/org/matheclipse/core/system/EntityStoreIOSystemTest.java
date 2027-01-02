@@ -4,12 +4,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 
 /**
  * User entity stores, file, stream and environment functions, random dates, Interpreter,
  * FormulaLookup, XML import and the Mathieu groups.
  */
+@Isolated("switches the file access of the JVM on")
 public class EntityStoreIOSystemTest extends ExprEvaluatorTestCase {
 
   private static final String TOOLS = "tools = EntityStore(\"tool\" -> <|" //

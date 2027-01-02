@@ -8,6 +8,7 @@ import static org.matheclipse.ortools.linearsolver.samples.LinearSolverSamplesTe
 import static org.matheclipse.ortools.linearsolver.samples.LinearSolverSamplesTest.maximizeInteger;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.ortools.testutil.OutputCapture;
 
 /**
@@ -15,6 +16,7 @@ import org.matheclipse.ortools.testutil.OutputCapture;
  * independent reference computations of the linear solver samples test (the model builder samples
  * solve the same models as the corresponding MPSolver samples).
  */
+@Isolated("captures System.out")
 public class ModelBuilderSamplesTest {
 
   private static final double TOLERANCE = 1e-6;

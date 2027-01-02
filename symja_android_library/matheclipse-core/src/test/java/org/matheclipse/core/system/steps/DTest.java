@@ -4,11 +4,13 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.basic.ToggleFeature;
 import org.matheclipse.core.eval.steps.StepLevel;
 import org.matheclipse.core.system.ExprEvaluatorTestCase;
 
+@Isolated("changes the parser settings of the JVM")
 public class DTest extends ExprEvaluatorTestCase {
 
   @Override

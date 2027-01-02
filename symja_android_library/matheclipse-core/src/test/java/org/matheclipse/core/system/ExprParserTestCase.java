@@ -2,6 +2,7 @@ package org.matheclipse.core.system;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.form.output.OutputFormFactory;
@@ -11,6 +12,7 @@ import org.matheclipse.core.parser.ExprParserFactory;
 import org.matheclipse.parser.client.ParserConfig;
 
 /** */
+@Isolated("changes the parser settings of the JVM")
 public class ExprParserTestCase extends ExprEvaluatorTestCase {
 
   /** Read an input in script mode and join the expressions it holds with " | ". */

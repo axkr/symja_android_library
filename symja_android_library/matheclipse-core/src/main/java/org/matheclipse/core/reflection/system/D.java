@@ -227,6 +227,12 @@ import com.google.common.math.LongMath;
  * </pre>
  */
 public class D extends AbstractFunctionOptionEvaluator {
+
+  @Override
+  public boolean isResultRemembered() {
+    return true;
+  }
+
   private static final IStringX FUNCTION_RULE_STR = F.$str("FunctionRule");
 
   public D() {}

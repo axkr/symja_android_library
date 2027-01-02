@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.parser.client.ParserConfig;
@@ -22,6 +23,7 @@ import org.matheclipse.parser.client.ParserConfig;
  * When this test fails, the question to ask is "did I mean to change this input?" - not "how do I
  * make it green?". Regenerate with {@link ParserCorpusGenerator} only after reading the diff.
  */
+@Isolated("changes the parser settings of the JVM")
 public class ParserGoldenTest {
 
   /** How many differing entries are quoted per mode before the report is truncated. */

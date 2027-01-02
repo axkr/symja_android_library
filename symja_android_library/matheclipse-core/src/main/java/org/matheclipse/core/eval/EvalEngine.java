@@ -81,6 +81,7 @@ import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.OptionsPattern;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.RepeatedPattern;
+import org.matheclipse.core.expression.Symbol;
 import org.matheclipse.core.expression.UniformFlags;
 import org.matheclipse.core.integrate.rubi.UtilityFunctionCtors;
 import org.matheclipse.core.interfaces.Attribute;
@@ -244,19 +245,33 @@ import jakarta.annotation.Nonnull;
 @NotThreadSafe
 public class EvalEngine implements Serializable {
   /**
-   * The SYSTEM-WIDE epoch tick. Shared across all threads to ensure a unified timeline.
+   * The times of the last changes of the definitions which a group of engines can see, on the scale
+   * of {@link #EPOCH_CLOCK}. The times only grow.
    */
-  private static final AtomicLong SYSTEM_EPOCH = new AtomicLong(1L);
+  public static final class DefinitionEpochs {
+    /** The last change of any kind. */
+    private final AtomicLong last = new AtomicLong(1L);
+
+    /**
+     * The last change which can make any expression evaluate differently: a rule, an attribute, a
+     * system setting, the value of a built-in symbol, or the own value of a symbol which a
+     * condition has read. {@link #last} also moves for the own value of an ordinary variable (see
+     * {@link EvalEngine#incValueEpoch(DefinitionEpochs)}), but such a change only matters to an
+     * expression in which the variable occurs, so a fixed point stamped since the last hard change
+     * stays one if none of its symbols has a newer value, see
+     * {@link EvalEngine#isFixedPoint(IAST, boolean)}.
+     */
+    private final AtomicLong hard = new AtomicLong(1L);
+  }
 
   /**
-   * The value of {@link #SYSTEM_EPOCH} after the last change which can make any expression evaluate
-   * differently: a rule, an attribute, a system setting, the value of a built-in symbol, or the own
-   * value of a symbol which a condition has read. The epoch also moves for the own value of an
-   * ordinary variable (see {@link #incValueEpoch()}), but such a change only matters to an
-   * expression in which the variable occurs, so a fixed point stamped since the last hard change
-   * stays one if none of its symbols has a newer value, see {@link #isFixedPoint(IAST, boolean)}.
+   * The changes of the symbols which all engines share, those of <code>System`</code> and of the
+   * packages, and of the settings of the system.
    */
-  private static final AtomicLong HARD_EPOCH = new AtomicLong(1L);
+  private static final DefinitionEpochs SHARED_EPOCHS = new DefinitionEpochs();
+
+  /** All changes, those of the <code>Global`</code> symbols of every engine included. */
+  private static final DefinitionEpochs ALL_EPOCHS = new DefinitionEpochs();
 
   /**
    * The number of threads which run {@link #withDeferredEpoch(Runnable)}. While it is zero
@@ -272,11 +287,37 @@ public class EvalEngine implements Serializable {
 
   /**
    * A fixed point stamp is the epoch shifted left by this, with the numeric modes in which the
-   * expression is a fixed point and {@link #STAMP_VARIABLES_KNOWN} in the low bits. The numeric
-   * mode belongs to one engine, the epoch to all of them, so the mode is recorded in the stamp
+   * expression is a fixed point and {@link #STAMP_VARIABLES_KNOWN} in the low bits, and above them
+   * the engine which wrote it, {@link #STAMP_ENGINE_MASK}. The numeric mode is recorded in the stamp
    * instead of moving the epoch whenever an engine switches it.
    */
-  private static final int STAMP_EPOCH_SHIFT = 3;
+  private static final int STAMP_EPOCH_SHIFT = 19;
+
+  /** The bits of a fixed point stamp which name the engine that wrote it. */
+  private static final long STAMP_ENGINE_MASK = 0xFFFFL << 3;
+
+  /**
+   * Orders the changes of definitions, which move {@link DefinitionEpochs}, and the changes of the
+   * state of an engine, which move only its {@link #fStateEpoch}.
+   */
+  private static final AtomicLong EPOCH_CLOCK = new AtomicLong(1L);
+
+  private static final AtomicInteger STAMP_ENGINE_COUNTER = new AtomicInteger();
+
+  /**
+   * Identifies this engine in the fixed point stamps it writes. An expression can be shared by
+   * several engines, like the constants of {@link F}, and what is a fixed point under the
+   * assumptions of one engine may evaluate to something else in another one.
+   */
+  private transient final long fStampEngine =
+      ((long) STAMP_ENGINE_COUNTER.incrementAndGet() << 3) & STAMP_ENGINE_MASK;
+
+  /**
+   * The epoch of the last change of the state of this engine which can make an expression evaluate
+   * to something else, such as new assumptions or another working precision, see
+   * {@link #engineStateChanged()}.
+   */
+  private transient long fStateEpoch = 0L;
 
   /**
    * The bindings for which the condition of a rule (keyed by its right-hand side) failed during the
@@ -583,7 +624,7 @@ public class EvalEngine implements Serializable {
   private static void restoreBlockVariable(ISymbol symbol, IExpr oldValue, EvalEngine engine) {
     if (symbol.isDollarSymbol() && symbol instanceof IBuiltInSymbol) {
       IBuiltInSymbol dollarSymbol = (IBuiltInSymbol) symbol;
-      incEpoch();
+      engine.engineStateChanged();
       if (oldValue == null) {
         engine.removeDollarValue(dollarSymbol);
       } else {
@@ -896,6 +937,15 @@ public class EvalEngine implements Serializable {
    * <a href="https://en.wikipedia.org/wiki/Memoization">Wikipedia - Memoization</a>
    */
   private transient Cache<Object, IExpr> globalASTCache;
+
+  /**
+   * The results of the functions with {@link IFunctionEvaluator#isResultRemembered()}. Apart from
+   * {@link #globalASTCache}, whose fewer and more expensive results they would push out.
+   */
+  private transient Cache<RememberedKey, IExpr> fRememberedResults;
+
+  /** Counts the messages, the suppressed ones included. */
+  private transient int fMessageCount = 0;
   // CacheBuilder.newBuilder().maximumSize(500).build();
 
   private transient static Cache<IAST, INumber> doublePrecisionCache;
@@ -1156,6 +1206,12 @@ public class EvalEngine implements Serializable {
    * {@link Config#SHARED_JVM} every engine has its own; the copies of this engine share the map.
    */
   private transient StoredOptions fBuiltinOptions;
+
+  /** The changes of the <code>Global`</code> symbols of this engine and of its copies. */
+  private transient DefinitionEpochs fOwnEpochs = new DefinitionEpochs();
+
+  /** Did this engine evaluate a symbol of another engine? See {@link #usesContext(Context)}. */
+  private transient boolean fForeignSymbols = false;
 
   /**
    * The objects which feature modules keep for this session, by their type. The copies of this
@@ -1621,6 +1677,9 @@ public class EvalEngine implements Serializable {
     if (globalASTCache != null) {
       globalASTCache.invalidateAll();
     }
+    if (fRememberedResults != null) {
+      fRememberedResults.invalidateAll();
+    }
     if (doublePrecisionCache != null) {
       doublePrecisionCache.invalidateAll();
     }
@@ -1633,13 +1692,24 @@ public class EvalEngine implements Serializable {
   }
 
   /**
-   * Increment the global epoch counter by 1. This method can be called to indicate that a
-   * significant update has occurred in the system, which may affect the validity of cached results
-   * or trigger certain actions that depend on the epoch value. By incrementing the epoch, you can
-   * ensure that any components or caches that rely on the epoch value will be aware of the update
-   * and can respond accordingly.
+   * A definition or a setting changed which every engine can see, so no result which was found
+   * before the change counts as final any more, see {@link #isFixedPoint(IAST, boolean)}.
    */
   public final static void incEpoch() {
+    incEpoch(null);
+  }
+
+  /**
+   * A definition changed: no result which an engine that can see it found before counts as final
+   * any more. The <code>Global`</code> symbols of an engine are its own, so a change of one of them
+   * leaves the fixed points of the other engines valid. Otherwise a session which makes definitions
+   * would keep the others evaluating their stored expressions again, level by level, and a deep one
+   * could exceed the recursion limit.
+   *
+   * @param epochs the engines which see the definition, {@link Context#getEpochs()};
+   *        <code>null</code> for all engines
+   */
+  public final static void incEpoch(final DefinitionEpochs epochs) {
     if (EPOCH_DEFERRING_THREADS.get() > 0) {
       final boolean[] deferral = EPOCH_DEFERRAL.get();
       if (deferral != null) {
@@ -1647,8 +1717,56 @@ public class EvalEngine implements Serializable {
         return;
       }
     }
-    final long epoch = SYSTEM_EPOCH.incrementAndGet();
-    HARD_EPOCH.accumulateAndGet(epoch, Math::max);
+    final long epoch = incValueEpoch(epochs);
+    (epochs == null ? SHARED_EPOCHS : epochs).hard.accumulateAndGet(epoch, Math::max);
+    ALL_EPOCHS.hard.accumulateAndGet(epoch, Math::max);
+  }
+
+  /**
+   * The state of this engine changed in a way which can make an expression evaluate to something
+   * else: its assumptions, its working precision, the value it keeps for a <code>$</code> variable.
+   * Unlike {@link #incEpoch()} this leaves the fixed points of other engines valid. With a move of
+   * the global epoch every session of a server evaluated its stored expressions again whenever
+   * another session changed its assumptions or its precision.
+   */
+  public final void engineStateChanged() {
+    fStateEpoch = EPOCH_CLOCK.incrementAndGet();
+  }
+
+  /** The changes of the symbols which only this engine and its copies see. */
+  public final DefinitionEpochs getOwnEpochs() {
+    return fOwnEpochs;
+  }
+
+  /** The epoch of the last change which concerns this engine. */
+  private long currentEpoch() {
+    return Math.max(definitionEpoch(), fStateEpoch);
+  }
+
+  /** The epoch of the last change of a definition or a value which this engine can see. */
+  private long definitionEpoch() {
+    return fForeignSymbols ? ALL_EPOCHS.last.get()
+        : Math.max(SHARED_EPOCHS.last.get(), fOwnEpochs.last.get());
+  }
+
+  /** Like {@link #definitionEpoch()} for {@link DefinitionEpochs#hard}. */
+  private long hardDefinitionEpoch() {
+    return fForeignSymbols ? ALL_EPOCHS.hard.get()
+        : Math.max(SHARED_EPOCHS.hard.get(), fOwnEpochs.hard.get());
+  }
+
+  /**
+   * This engine evaluates a symbol of the context <code>context</code>. An expression can be handed
+   * from one engine to another, with the <code>Global`</code> symbols of the first one in it. From
+   * then on the changes of all engines concern this one.
+   */
+  public final void usesContext(final Context context) {
+    if (!fForeignSymbols && context != null) {
+      final DefinitionEpochs epochs = context.getEpochs();
+      if (epochs != null && epochs != fOwnEpochs) {
+        fForeignSymbols = true;
+      }
+    }
   }
 
   /**
@@ -1682,7 +1800,7 @@ public class EvalEngine implements Serializable {
   }
 
   /**
-   * Move the global epoch for a new own value of a variable, and answer the new epoch, which the
+   * Move the epoch for a new own value of a variable, and answer the new epoch, which the
    * variable keeps as the time of its change. Unlike {@link #incEpoch()} this leaves the fixed
    * points in which the variable does not occur valid.
    * <p>
@@ -1690,17 +1808,22 @@ public class EvalEngine implements Serializable {
    * variable can decide whether a rule applies to an expression which does not contain it, as
    * <code>f[x_] := x /; flag</code> decides for <code>f[1]</code>.
    *
+   * @param epochs the engines which see the variable, {@link Context#getEpochs()};
+   *        <code>null</code> for all engines
    * @return the epoch of the change
    * @see org.matheclipse.core.expression.Symbol#assignValue(IExpr, boolean)
    */
-  public final static long incValueEpoch() {
-    return SYSTEM_EPOCH.incrementAndGet();
+  public final static long incValueEpoch(final DefinitionEpochs epochs) {
+    final long epoch = EPOCH_CLOCK.incrementAndGet();
+    (epochs == null ? SHARED_EPOCHS : epochs).last.accumulateAndGet(epoch, Math::max);
+    ALL_EPOCHS.last.accumulateAndGet(epoch, Math::max);
+    return epoch;
   }
 
   /**
    * <code>true</code> while a condition, a pattern test or a right-hand side with a condition is
    * evaluated, i.e. code whose result decides whether an expression evaluates at all. A variable
-   * read in there gives up the cheap invalidation of {@link #incValueEpoch()} for good.
+   * read in there gives up the cheap invalidation of {@link #incValueEpoch(DefinitionEpochs)} for good.
    */
   public final boolean isConditionScope() {
     return fConditionDepth > 0;
@@ -2103,6 +2226,8 @@ public class EvalEngine implements Serializable {
     engine.fAnswer = fAnswer;
     engine.fAssumptions = fAssumptions;
     engine.fContextPath = fContextPath.copy();
+    engine.fOwnEpochs = fOwnEpochs;
+    engine.fForeignSymbols = fForeignSymbols;
     engine.fBuiltinOptions = fBuiltinOptions;
     engine.fSessionObjects = fSessionObjects;
     engine.fLibraryFunction = fLibraryFunction;
@@ -2995,6 +3120,97 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * The key of a result in {@link #fRememberedResults} which a built-in function with
+   * {@link IFunctionEvaluator#isResultRemembered()} found in the modes <code>modes</code>, after the
+   * last change of a definition.
+   */
+  private record RememberedKey(Object cacheKey, int modes, long definitions) {
+  }
+
+  /**
+   * Evaluate a call of a built-in function with {@link IFunctionEvaluator#isResultRemembered()}. The
+   * algorithms ask for the same derivative or common denominator again and again in the course of
+   * one input. A result is not remembered if a message was printed, which the next call would miss,
+   * and neither is a call which stays unevaluated: a limit of the nesting depth may have stopped it.
+   *
+   * @param ast the call with its evaluated arguments
+   * @param function evaluates the call
+   */
+  private @AllowNIL IExpr evaluateRemembered(final IAST ast, final Supplier<IExpr> function) {
+    if (fNumericMode || fEvalLHSMode || fTraceMode || fTraceStack != null
+        || (sBuiltinOptions && hasOwnOptions())) {
+      return function.get();
+    }
+    final RememberedKey key =
+        new RememberedKey(cacheKey(ast), modeFlags(), hardDefinitionEpoch());
+    final IExpr remembered = fRememberedResults.getIfPresent(key);
+    if (remembered != null) {
+      return remembered;
+    }
+    final int messages = fMessageCount;
+    final IExpr result = function.get();
+    if (result.isPresent() && messages == fMessageCount) {
+      fRememberedResults.put(key, result);
+    }
+    return result;
+  }
+
+  /**
+   * The key of a part of a problem in {@link #fRememberedResults}.
+   *
+   * @param state what the result depends on apart from the call
+   */
+  private record PartKey(Object cacheKey, Object state) {
+  }
+
+  /**
+   * Evaluate a call which stands for a part of a larger problem, without messages. The algorithm
+   * splits the problem again and again into the same parts, so the result is remembered until the
+   * end of the input. A part which stays unsolved is tried again only where the evaluation is nested
+   * less deeply, because a limit of the nesting depth may have stopped it.
+   *
+   * @param call the part
+   * @param state what the result depends on apart from the call, the assumptions, the definitions
+   *        and the evaluation modes
+   * @param isSolved tests a result
+   * @param isRemembered tests if a result may be used for the same part in another place
+   */
+  public IExpr evalPartQuiet(final IAST call, final Object state, final Predicate<IExpr> isSolved,
+      final Predicate<IExpr> isRemembered) {
+    if (fNumericMode || fTraceMode || fTraceStack != null || (sBuiltinOptions && hasOwnOptions())) {
+      return evalQuiet(call);
+    }
+    final Object cacheKey = cacheKey(call);
+    final int modes = modeFlags();
+    final RememberedKey solved =
+        new RememberedKey(new PartKey(cacheKey, state), modes, hardDefinitionEpoch());
+    IExpr result = fRememberedResults.getIfPresent(solved);
+    if (result != null) {
+      return result;
+    }
+    final RememberedKey unsolved = new RememberedKey(
+        new PartKey(cacheKey, new UnsolvedState(state)), modes, hardDefinitionEpoch());
+    final IExpr depth = fRememberedResults.getIfPresent(unsolved);
+    if (depth != null && depth.first().toIntDefault() <= fRecursionCounter) {
+      return depth.second();
+    }
+    final int recursionCounter = fRecursionCounter;
+    result = evalQuiet(call);
+    if (isRemembered.test(result)) {
+      if (isSolved.test(result)) {
+        fRememberedResults.put(solved, result);
+      } else {
+        fRememberedResults.put(unsolved, F.pair(F.ZZ(recursionCounter), result));
+      }
+    }
+    return result;
+  }
+
+  /** Marks the key of a part which stayed unsolved; the value has the nesting depth, too. */
+  private record UnsolvedState(Object state) {
+  }
+
+  /**
    * @param symbol
    * @param ast
    * @return <code>F.NIL</code> if no evaluation happened
@@ -3049,11 +3265,12 @@ public class EvalEngine implements Serializable {
       // before they are checked and the plot is made
       final boolean localIterators = functionEvaluator instanceof AbstractFunctionOptionEvaluator
           && ((AbstractFunctionOptionEvaluator) functionEvaluator).localIterators();
-      OptionsResult options = localIterators ? null : checkBuiltinArguments(ast, functionEvaluator);
+      final OptionsResult options =
+          localIterators ? null : checkBuiltinArguments(ast, functionEvaluator);
       if (options == null && !localIterators) {
         return F.NIL;
       }
-      IAST newAST = localIterators ? ast : options.result;
+      final IAST newAST = localIterators ? ast : options.result;
       try {
         if (functionEvaluator instanceof AbstractFunctionOptionEvaluator) {
           AbstractFunctionOptionEvaluator optionsEvaluator =
@@ -3063,7 +3280,12 @@ public class EvalEngine implements Serializable {
             return localOptions == null ? F.NIL
                 : optionsEvaluator.evaluate(localOptions.result, localOptions.argSize,
                     localOptions.options, this, call);
-          }) : optionsEvaluator.evaluate(newAST, options.argSize, options.options, this, ast);
+          })
+              : functionEvaluator.isResultRemembered()
+                  ? evaluateRemembered(ast,
+                      () -> optionsEvaluator.evaluate(newAST, options.argSize, options.options,
+                          this, ast))
+                  : optionsEvaluator.evaluate(newAST, options.argSize, options.options, this, ast);
           if (result.isPresent()) {
             return result;
           }
@@ -3102,7 +3324,9 @@ public class EvalEngine implements Serializable {
             try {
               if (Double.isNaN(opaquePrecision)) {
                 result = fNumericMode ? functionEvaluator.numericEval(newAST, this)
-                    : functionEvaluator.evaluate(newAST, this);
+                    : functionEvaluator.isResultRemembered()
+                        ? evaluateRemembered(newAST, () -> functionEvaluator.evaluate(newAST, this))
+                        : functionEvaluator.evaluate(newAST, this);
               } else {
                 fSignificanceSuspended++;
                 try {
@@ -4552,19 +4776,23 @@ public class EvalEngine implements Serializable {
       return false;
     }
     if ((stamp & (fNumericMode ? STAMP_NUMERIC_MODE : STAMP_SYMBOLIC_MODE)) == 0L
-        || fEvalLHSMode || !Config.EVAL_EPOCH_CACHE) {
+        || (stamp & STAMP_ENGINE_MASK) != fStampEngine || fEvalLHSMode
+        || !Config.EVAL_EPOCH_CACHE) {
       return false;
     }
     final long stampEpoch = stamp >>> STAMP_EPOCH_SHIFT;
-    final long epoch = SYSTEM_EPOCH.get();
+    if (stampEpoch < fStateEpoch) {
+      return false;
+    }
+    final long epoch = definitionEpoch();
     if (stampEpoch < epoch) {
       // Only new values of variables since the stamp? Then only an expression which contains one
       // of them can evaluate differently. Reading a list of rules held in a variable after a loop
       // counter or a Module local changed used to evaluate every rule again.
-      if (stampEpoch < HARD_EPOCH.get() || !valuesUnchangedSince(ast, stampEpoch, null)) {
+      if (stampEpoch < hardDefinitionEpoch() || !valuesUnchangedSince(ast, stampEpoch, null)) {
         return false;
       }
-      ast.setEvalEpoch((epoch << STAMP_EPOCH_SHIFT)
+      ast.setEvalEpoch((epoch << STAMP_EPOCH_SHIFT) | fStampEngine
           | (stamp & (STAMP_NUMERIC_MODE | STAMP_SYMBOLIC_MODE))
           | (ast.getEvalEpoch() & STAMP_VARIABLES_KNOWN));
     }
@@ -4572,6 +4800,13 @@ public class EvalEngine implements Serializable {
       validateFixedPoint(ast, entry);
     }
     return true;
+  }
+
+  /** Did this engine stamp <code>ast</code> and nothing at all change since? */
+  private boolean isStampedSinceLastChange(final IAST ast) {
+    final long stamp = ast.getEvalEpoch();
+    return (stamp & STAMP_ENGINE_MASK) == fStampEngine
+        && (stamp >>> STAMP_EPOCH_SHIFT) >= currentEpoch();
   }
 
   /**
@@ -4625,7 +4860,7 @@ public class EvalEngine implements Serializable {
         // the variables of a replaced value may stay among them, which does no harm
         final VariableCollector collector = new VariableCollector();
         collector.addAll(variables);
-        if (valuesUnchangedSince(rules, SYSTEM_EPOCH.get(), collector) && !collector.overflow) {
+        if (valuesUnchangedSince(rules, currentEpoch(), collector) && !collector.overflow) {
           assoc.setStampedVariables(
               java.util.Arrays.copyOf(collector.variables, collector.size));
           assoc.setEvalEpoch(assoc.getEvalEpoch() | STAMP_VARIABLES_KNOWN);
@@ -4677,7 +4912,7 @@ public class EvalEngine implements Serializable {
    *
    * @param enclosing collects the variables of <code>ast</code> if the answer is <code>true</code>,
    *        may be <code>null</code>
-   * @see #incValueEpoch()
+   * @see #incValueEpoch(DefinitionEpochs)
    */
   private static boolean valuesUnchangedSince(IAST ast, final long epoch,
       final VariableCollector enclosing) {
@@ -4796,12 +5031,15 @@ public class EvalEngine implements Serializable {
       // top level becomes this expression. No stamp, so both get to evaluate.
       return;
     }
-    final long epoch = SYSTEM_EPOCH.get();
+    if (!fForeignSymbols && ast.head() instanceof Symbol) {
+      // the rules and attributes of a head are used without evaluating the head
+      usesContext(((Symbol) ast.head()).getContext());
+    }
+    final long current = (currentEpoch() << STAMP_EPOCH_SHIFT) | fStampEngine;
     final long mode = fNumericMode ? STAMP_NUMERIC_MODE : STAMP_SYMBOLIC_MODE;
     final long stamp = ast.getEvalEpoch();
     // a fixed point in the other mode too, if that was found in this epoch
-    ast.setEvalEpoch((stamp >>> STAMP_EPOCH_SHIFT) == epoch ? stamp | mode
-        : (epoch << STAMP_EPOCH_SHIFT) | mode);
+    ast.setEvalEpoch((stamp & -(1L << 3)) == current ? stamp | mode : current | mode);
   }
 
   /**
@@ -5182,7 +5420,7 @@ public class EvalEngine implements Serializable {
       if (oldDigitPrecision <= ParserConfig.MACHINE_PRECISION - 1 && expr.isAST()) {
         INumber cache = doublePrecisionCache.getIfPresent(expr);
         if (cache != null//
-            && ((((IAST) expr).getEvalEpoch() >>> STAMP_EPOCH_SHIFT) >= SYSTEM_EPOCH.get() //
+            && (isStampedSinceLastChange((IAST) expr) //
                 || expr.isNumericConstant())) {
           return cache;
         }
@@ -6673,24 +6911,24 @@ public class EvalEngine implements Serializable {
   private @AllowNIL IExpr evalWithUsedOptions(Set<ISymbol> used, Supplier<IExpr> algorithm) {
     final Set<ISymbol> outer = fUsedOptions;
     fUsedOptions = used;
-    incEpoch();
+    engineStateChanged();
     try {
       return algorithm.get();
     } finally {
       fUsedOptions = outer;
-      incEpoch();
+      engineStateChanged();
     }
   }
 
   private @AllowNIL IExpr evalAsLibraryFunction(ISymbol symbol, Supplier<IExpr> algorithm) {
     final ISymbol outer = fLibraryFunction;
     fLibraryFunction = symbol;
-    incEpoch();
+    engineStateChanged();
     try {
       return algorithm.get();
     } finally {
       fLibraryFunction = outer;
-      incEpoch();
+      engineStateChanged();
     }
   }
 
@@ -6712,7 +6950,7 @@ public class EvalEngine implements Serializable {
   public void removeBuiltinOptions(ISymbol symbol) {
     if (builtinOptions().fOptions.remove(symbol) != null) {
       builtinOptions().update();
-      incEpoch();
+      builtinOptionsChanged();
     }
   }
 
@@ -6728,7 +6966,11 @@ public class EvalEngine implements Serializable {
     builtinOptions().fOptions.put(symbol, options);
     builtinOptions().update();
     sBuiltinOptions = true;
-    incEpoch();
+    builtinOptionsChanged();
+  }
+
+  private void builtinOptionsChanged() {
+    incEpoch(Config.SHARED_JVM ? fOwnEpochs : null);
   }
 
   public @AllowNIL IExpr getDollarValue(IBuiltInSymbol dollarSymbol) {
@@ -7254,11 +7496,16 @@ public class EvalEngine implements Serializable {
     fDollarSymbolMap = null;
     fContextPathStack = new ArrayDeque<ContextPath>();
     fContextPath = ContextPath.initialContext();
+    fOwnEpochs = fContextPath.getGlobalContext().getEpochs();
+    fForeignSymbols = false;
+    // what was evaluated before may contain symbols of the old context
+    engineStateChanged();
     fBuiltinOptions = new StoredOptions();
     fSessionObjects = new java.util.concurrent.ConcurrentHashMap<Class<?>, Object>(4);
     f$Input = "";
     f$InputFileName = "";
     globalASTCache.invalidateAll();
+    fRememberedResults.invalidateAll();
     // doublePrecisionCache.invalidateAll();
     globalObjectCache.invalidateAll();
     rememberMap = new IdentityHashMap<Object, IExpr>();
@@ -7292,6 +7539,7 @@ public class EvalEngine implements Serializable {
     rubiASTCache = null;
     fOptionsStack = new OptionsStack();
     globalASTCache = CacheBuilder.newBuilder().maximumSize(500).build();
+    fRememberedResults = CacheBuilder.newBuilder().concurrencyLevel(1).maximumSize(1000).build();
     doublePrecisionCache = CacheBuilder.newBuilder().maximumSize(500).build();
     globalObjectCache = CacheBuilder.newBuilder().maximumSize(500).build();
   }
@@ -7550,7 +7798,7 @@ public class EvalEngine implements Serializable {
    *
    * <p>
    * Unlike {@link #setTogetherMode(boolean)} this does <b>not</b> bump
-   * {@link EvalEngine#SYSTEM_EPOCH}: the mode does not change what a given expression evaluates to,
+   * {@link DefinitionEpochs}: the mode does not change what a given expression evaluates to,
    * only which expression {@link IExpr#multiply(IExpr)} builds, so no cached evaluation result can
    * become stale. Callers must restore the previous value in a <code>finally</code> block.
    *
@@ -7799,7 +8047,7 @@ public class EvalEngine implements Serializable {
     FixedPrecisionApfloatHelper oldHelper = fApfloatHelper;
     try {
       fApfloatHelper = new ApfloatFastHelper(precision + 1);
-      incEpoch();
+      engineStateChanged();
       IASTMutable promoted = ast.copy();
       for (int i = 1; i < promoted.size(); i++) {
         IExpr arg = promoted.get(i);
@@ -7833,7 +8081,7 @@ public class EvalEngine implements Serializable {
       Errors.rethrowsInterruptException(rex);
     } finally {
       fApfloatHelper = oldHelper;
-      incEpoch();
+      engineStateChanged();
     }
     return F.NIL;
   }
@@ -8190,7 +8438,7 @@ public class EvalEngine implements Serializable {
     if (!unchanged) {
       // an assumptions object may have been changed in place, so only "none before and after"
       // keeps the fixed point stamps
-      EvalEngine.incEpoch();
+      engineStateChanged();
     }
   }
 
@@ -8421,6 +8669,7 @@ public class EvalEngine implements Serializable {
   }
 
   public void setMessageShortcut(final String messageShortcut) {
+    fMessageCount++;
     fMessageShortcut = messageShortcut;
   }
 
@@ -8455,7 +8704,6 @@ public class EvalEngine implements Serializable {
   final public void setNumericMode(final boolean numericMode, long precision, int figures) {
     setNumericMode(numericMode);
     // if (numericMode != fNumericMode) {
-    // EvalEngine.SYSTEM_EPOCH.incrementAndGet();
     // }
     // fNumericMode = numericMode;
     setNumericPrecision(precision);
@@ -8472,7 +8720,7 @@ public class EvalEngine implements Serializable {
     if (oldPrecision != getNumericPrecision()) {
       // setting the precision it already has changes no result; numeric evaluation does that on
       // every call
-      EvalEngine.incEpoch();
+      engineStateChanged();
     }
     return fApfloatHelper;
   }
@@ -8767,7 +9015,7 @@ public class EvalEngine implements Serializable {
   public void setTogetherMode(boolean togetherMode) {
     if (fTogetherMode != togetherMode) {
       fTogetherMode = togetherMode;
-      EvalEngine.incEpoch();
+      engineStateChanged();
     }
   }
 

@@ -40,6 +40,17 @@ public interface ICompiledFunction {
   double evalDouble(double arg, EvalEngine engine);
 
   /**
+   * Evaluate a compiled function of real arguments with one or more real results.
+   *
+   * @param args the argument values
+   * @param results gets the computed values, {@link Double#NaN} for one which isn't a real number
+   * @param engine the evaluation engine
+   * @return <code>false</code> if the compiled code didn't give as many values as
+   *         <code>results</code> has elements
+   */
+  boolean evalDouble(double[] args, double[] results, EvalEngine engine);
+
+  /**
    * The uncompiled expression this function was compiled from, for the fall-back path and for error
    * messages.
    */

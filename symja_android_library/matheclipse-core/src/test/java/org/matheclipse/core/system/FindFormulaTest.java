@@ -1,9 +1,7 @@
 package org.matheclipse.core.system;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 
 /** Tests for FindFormula function */
@@ -35,14 +33,6 @@ public class FindFormulaTest extends ExprEvaluatorTestCase {
   @Override
   public void setUp() {
     super.setUp();
-    Config.SHORTEN_STRING_LENGTH = 1024;
-    Config.MAX_AST_SIZE = 1000000;
     EvalEngine.get().setIterationLimit(50000);
-  }
-
-  @AfterEach
-  public void tearDown() throws Exception {
-    // super.tearDown();
-    Config.SHORTEN_STRING_LENGTH = 80;
   }
 }

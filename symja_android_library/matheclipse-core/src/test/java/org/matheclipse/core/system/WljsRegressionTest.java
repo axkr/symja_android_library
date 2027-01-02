@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
@@ -36,6 +37,7 @@ import org.matheclipse.parser.client.SyntaxError;
  * would switch every later class to Wolfram Language syntax.
  */
 @Tag("wolfram-language-syntax")
+@Isolated("changes settings of the JVM")
 public class WljsRegressionTest extends ExprEvaluatorTestCase {
 
   /**

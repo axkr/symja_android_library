@@ -2,6 +2,7 @@ package org.matheclipse.core.system;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.interfaces.IExpr;
 import edu.jas.kern.JASConfig;
 
@@ -16,6 +17,7 @@ import edu.jas.kern.JASConfig;
  * expected output on the default path therefore cannot make this test pass silently, and the test
  * needs no maintenance when unrelated normalization changes.
  */
+@Isolated("changes settings of the JVM")
 public class SparseGcdTest extends ExprEvaluatorTestCase {
 
   private static final String[] EXPRESSIONS = { //

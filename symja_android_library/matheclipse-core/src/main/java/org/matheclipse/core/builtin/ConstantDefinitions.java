@@ -311,7 +311,7 @@ public class ConstantDefinitions {
 
     @Override
     public IExpr evaluateSet(IExpr rightHandSide, boolean setDelayed, final EvalEngine engine) {
-      EvalEngine.incEpoch();
+      engine.engineStateChanged();
       engine.setDollarValue(S.$MessageList, rightHandSide);
       return rightHandSide;
     }
@@ -466,7 +466,7 @@ public class ConstantDefinitions {
       ContextPath contextPath = engine.getContextPath();
       String name = ContextPath.resolveContextName(rightHandSide.toString(), engine);
       contextPath.setCurrentContext(contextPath.getContext(name));
-      EvalEngine.incEpoch();
+      EvalEngine.incEpoch(engine.getOwnEpochs());
       return rightHandSide;
     }
   }
@@ -510,7 +510,7 @@ public class ConstantDefinitions {
         }
       }
       contextPath.setPath(contexts);
-      EvalEngine.incEpoch();
+      EvalEngine.incEpoch(engine.getOwnEpochs());
       return rightHandSide;
     }
   }

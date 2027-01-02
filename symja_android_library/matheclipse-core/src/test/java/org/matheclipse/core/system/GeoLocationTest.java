@@ -9,6 +9,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.data.GeoLocations;
 import org.matheclipse.core.expression.S;
@@ -20,6 +21,7 @@ import org.matheclipse.core.interfaces.IExpr;
  * assigned location wins, then the <code>symja.geolocation</code> setting, then the time zone - and
  * the last two only in a kernel on the user's own machine.
  */
+@Isolated("switches the file access of the JVM on")
 public class GeoLocationTest extends ExprEvaluatorTestCase {
 
   private final boolean fileSystemEnabled = Config.FILESYSTEM_ENABLED;

@@ -4,12 +4,14 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 
 /**
  * <code>InterpolatingFunctionCoordinates</code>, <code>InterpolatingFunctionGrid</code>,
  * <code>InterpolatingFunctionValuesOnGrid</code> and <code>RunThrough</code>.
  */
+@Isolated("changes a size limit of the JVM")
 public class InterpolatingFunctionGridTest extends ExprEvaluatorTestCase {
 
   private static final String ACCESSORS = "{InterpolatingFunctionCoordinates(ipf), "

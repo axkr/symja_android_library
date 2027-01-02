@@ -6,13 +6,17 @@ import org.apfloat.Apint;
 import org.apfloat.FixedPrecisionApfloatHelper;
 
 /**
- * The zeros of the Airy functions Ai(<i>x</i>) and Bi(<i>x</i>), which lie on the negative
- * real axis.<p>
+ * The Airy functions Ai(<i>x</i>) and Bi(<i>x</i>) of a positive argument, and their zeros, which
+ * lie on the negative real axis.<p>
+ *
+ * The functions of a moderate positive argument are the sum of the Maclaurin series, whose terms
+ * have a quotient of two small integers and the third power of <i>x</i>.<p>
  *
  * A zero is started from its asymptotic approximation and refined with Newton's method.
  * The second derivative of the functions, <i>x</i> times the function, is zero there as well: a step
  * triples the number of correct digits, and the working precision is raised with it.
  *
+ * @see <a href="https://dlmf.nist.gov/9.4">DLMF 9.4</a>
  * @see <a href="https://dlmf.nist.gov/9.9">DLMF 9.9</a>
  */
 
@@ -62,6 +66,100 @@ public class ApfloatAiryMath
         checkIndex(k);
         // b(k) = -T(3/8 pi (4k - 3))
         return newton(true, k, 3, precision);
+    }
+
+    /**
+     * Whether {@link #airy(Apfloat, boolean, boolean, long)} is the fast way to a value with the given precision. The
+     * terms of the asymptotic expansion get small enough for a larger argument.
+     *
+     * @param x The argument.
+     * @param precision The precision of the result.
+     *
+     * @return If the argument is positive and of moderate size.
+     */
+
+    public static boolean isSeriesArgument(Apfloat x, long precision)
+    {
+        return x.signum() > 0 && x.scale() < 10 && phase(x) <= 3.0 * precision && precision <= 1000;
+    }
+
+    /**
+     * An Airy function or its derivative of a positive argument from the Maclaurin series.
+     *
+     * @param x The argument.
+     * @param bi If it is the function Bi(<i>x</i>) and not Ai(<i>x</i>).
+     * @param derivative If it is the derivative.
+     * @param precision The precision of the result.
+     *
+     * @return The value.
+     *
+     * @throws IllegalArgumentException If <i>x</i> isn't positive.
+     *
+     * @see <a href="https://dlmf.nist.gov/9.4#E1">DLMF 9.4.1</a>
+     */
+
+    public static Apfloat airy(Apfloat x, boolean bi, boolean derivative, long precision)
+        throws IllegalArgumentException, ApfloatRuntimeException
+    {
+        if (x.signum() <= 0)
+        {
+            throw new IllegalArgumentException("Positive argument expected");
+        }
+        // Ai is the difference of two sums of the size exp(ζ) and has the size exp(-ζ)
+        long workingPrecision = precision + 15 + (bi ? 0 : (long) Math.ceil(2.0 * phase(x) / Math.log(10.0)));
+        FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
+        x = x.precision(workingPrecision);
+        Apfloat cube = h.multiply(h.multiply(x, x), x),
+                termF = new Apfloat(1, workingPrecision),
+                // the terms of the derivatives are divided by x at the end
+                termG = x,
+                f = (derivative ? Apfloat.ZERO : termF),
+                g = termG;
+        for (long k = 3; ; k += 3)
+        {
+            ApfloatHelperShim.checkInterrupted();
+            termF = h.divide(h.multiply(termF, cube), new Apint((k - 1) * k));
+            termG = h.divide(h.multiply(termG, cube), new Apint(k * (k + 1)));
+            f = h.add(f, derivative ? h.multiply(termF, new Apint(k)) : termF);
+            g = h.add(g, derivative ? h.multiply(termG, new Apint(k + 1)) : termG);
+            if (termF.scale() < f.scale() - workingPrecision - 5 && termG.scale() < g.scale() - workingPrecision - 5)
+            {
+                break;
+            }
+        }
+        Apfloat[] atZero = airyAtZero(workingPrecision);
+        f = h.multiply(atZero[0], f);
+        g = h.multiply(atZero[1], g);
+        Apfloat value = (bi ? h.multiply(h.sqrt(new Apint(3)), h.add(f, g)) : h.subtract(f, g));
+        return (derivative ? h.divide(value, x) : value).precision(precision);
+    }
+
+    // ζ = 2/3 x^(3/2)
+    private static double phase(Apfloat x)
+    {
+        return 2.0 / 3.0 * Math.pow(x.doubleValue(), 1.5);
+    }
+
+    // Ai(0) and -Ai'(0) with the largest precision so far
+    private static volatile Apfloat[] atZero;
+
+    private static Apfloat[] airyAtZero(long precision)
+    {
+        Apfloat[] values = atZero;
+        if (values == null || values[0].precision() < precision)
+        {
+            FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(precision + 10);
+            Apint three = new Apint(3);
+            Apfloat root = h.cbrt(three),
+                    gamma = h.gamma(h.divide(new Apint(1), three)),
+                    // 3^(-2/3) / Γ(2/3), where Γ(1/3) Γ(2/3) = 2π / sqrt(3)
+                    first = h.divide(h.multiply(gamma, h.sqrt(three)), h.multiply(h.multiply(root, root), h.multiply(new Apint(2), h.pi()))),
+                    // 3^(-1/3) / Γ(1/3)
+                    second = h.divide(new Apint(1), h.multiply(root, gamma));
+            values = new Apfloat[] {first.precision(precision), second.precision(precision)};
+            atZero = values;
+        }
+        return values;
     }
 
     private static void checkIndex(long k)

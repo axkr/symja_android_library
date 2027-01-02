@@ -28,6 +28,9 @@ public final class BinaryNumerical implements BinaryOperator<IExpr>, BivariateFu
 
   final EvalEngine fEngine;
 
+  /** The function compiled to JVM bytecode, where this is possible and switched on. */
+  private final CompiledRealFunction fCompiled;
+
   public BinaryNumerical(final IExpr fn, final ISymbol v1, final ISymbol v2,
       final EvalEngine engine) {
     if (!v1.isVariable() || v1.isBuiltInSymbol()) {
@@ -42,6 +45,8 @@ public final class BinaryNumerical implements BinaryOperator<IExpr>, BivariateFu
     variable2 = v2;
     fun = AssignedSymbols.replaceIn(fn, F.list(v1, v2));
     fEngine = engine;
+    fCompiled = new CompiledRealFunction(F.list(fun), F.list(v1, v2),
+        CompiledRealFunction.WARM_UP, engine);
   }
 
   @Override
@@ -52,6 +57,10 @@ public final class BinaryNumerical implements BinaryOperator<IExpr>, BivariateFu
 
   @Override
   public double value(final double x, final double y) {
+    final double[] result = new double[1];
+    if (fCompiled.values(new double[] {x, y}, result)) {
+      return result[0];
+    }
     final INum xValue = F.num(x);
     final INum yValue = F.num(y);
     // substitution is more thread safe than direct value assigning to global variables

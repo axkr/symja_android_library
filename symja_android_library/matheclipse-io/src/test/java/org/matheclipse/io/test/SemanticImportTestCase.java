@@ -1,8 +1,10 @@
 package org.matheclipse.io.test;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 
+@Isolated("sets Config.FILESYSTEM_ENABLED")
 public class SemanticImportTestCase extends AbstractTestCase {
 
   /**

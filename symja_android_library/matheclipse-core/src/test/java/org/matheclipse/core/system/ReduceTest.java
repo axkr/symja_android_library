@@ -2551,4 +2551,31 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     check("Reduce(C(1)^2==4&&k(1)==3,{C(1),k(1)},GeneratedParameters->k)", //
         "(C(1)==-2&&k(1)==3)||(C(1)==2&&k(1)==3)");
   }
+
+  @Test
+  public void testQuotientOfRadicalsCancels() {
+    // the quotient is a polynomial, whichever root of x is taken
+    check("Reduce((x^(3/2)+x+Sqrt(x)+1)/(1+Sqrt(x))>3,x,Reals)", //
+        "x>2");
+    check("Reduce((x^(5/3)+x^(2/3))/x^(2/3)<4,x,Reals)", //
+        "x>0&&x<3");
+    // here the root stays
+    check("Reduce((x-1)/(Sqrt(x)-1)>2,x,Reals)", //
+        "x>1");
+    check("Reduce((x-1)/(x^(1/3)-1)>3,x,Reals)", //
+        "x>1");
+  }
+
+  @Test
+  public void testInequalityDecidedByTheRange() {
+    check("Reduce(Sin(x)+2>0,x,Reals)", //
+        "True");
+    check("Reduce(x^2+Cos(x)^2+1>0,x,Reals)", //
+        "True");
+    check("Reduce(1/(1+E^x)<1,x,Reals)", //
+        "True");
+    // both signs occur
+    check("Reduce(E^x+Sin(x)<-1/2,x,Reals)", //
+        "E^x+Sin(x)<-1/2");
+  }
 }

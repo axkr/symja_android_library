@@ -8,9 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Color;
 import java.util.List;
 import java.util.Locale;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
@@ -28,18 +29,17 @@ import org.matheclipse.core.interfaces.IExpr;
  * a half turn from that one - rather than exact colours, because the constants the schemes are
  * built from were chosen by eye and are expected to be retuned.
  */
+@Execution(ExecutionMode.CONCURRENT)
 public class ComplexColoringTest {
 
   /** The function of the reference picture: zeros at {@code +-I}, poles at {@code +-1}. */
   private static final String RATIONAL = "(z^2 + 1)/(z^2 - 1), {z, -2 - 2*I, 2 + 2*I}";
 
-  private static ExprEvaluator evaluator;
+  private ExprEvaluator evaluator;
 
-  @BeforeAll
-  public static void setUpEngine() {
+  @BeforeEach
+  public void setUpEngine() {
     Locale.setDefault(Locale.US);
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
-    Config.MAX_MATRIX_DIMENSION_SIZE = Integer.MAX_VALUE;
     try {
       F.await();
     } catch (InterruptedException ie) {
@@ -57,7 +57,7 @@ public class ComplexColoringTest {
   }
 
   /** The cells of the single raster a {@code ComplexPlot} draws. */
-  private static Color[][] cells(String input) {
+  private Color[][] cells(String input) {
     IExpr result = evaluator.eval(input);
     assertTrue(result instanceof IAST, () -> input + " did not evaluate to a picture: " + result);
     PrimitiveCollector collector = new PrimitiveCollector(360);
@@ -70,12 +70,12 @@ public class ComplexColoringTest {
     throw new AssertionError("no raster in " + input);
   }
 
-  private static String plot(String scheme) {
+  private String plot(String scheme) {
     return "ComplexPlot(" + RATIONAL + ", ColorFunction -> " + scheme + ", PlotPoints -> 40)";
   }
 
   /** How many cells of the two pictures differ, as a fraction of the whole. */
-  private static double difference(Color[][] a, Color[][] b) {
+  private double difference(Color[][] a, Color[][] b) {
     assertEquals(a.length, b.length, "the two pictures must have the same shape");
     int differing = 0;
     int total = 0;
@@ -90,7 +90,7 @@ public class ComplexColoringTest {
     return differing / (double) total;
   }
 
-  private static Color darkest(Color[][] cells) {
+  private Color darkest(Color[][] cells) {
     Color darkest = Color.WHITE;
     for (Color[] row : cells) {
       for (Color cell : row) {
@@ -102,12 +102,12 @@ public class ComplexColoringTest {
     return darkest;
   }
 
-  private static int brightness(Color c) {
+  private int brightness(Color c) {
     return Math.max(c.getRed(), Math.max(c.getGreen(), c.getBlue()));
   }
 
   /** The colours of a {@code ComplexPlot3D} surface, in the order the vertices were sampled. */
-  private static IAST surfaceColors(String input) {
+  private IAST surfaceColors(String input) {
     IExpr colors = evaluator.eval("Cases(" + input + ", _RGBColor, Infinity)");
     assertTrue(colors.isList() && colors.size() > 1, () -> "no vertex colours in " + input);
     return (IAST) colors;
@@ -227,7 +227,7 @@ public class ComplexColoringTest {
     }
   }
 
-  private static java.util.List<Color> allCells(Color[][] cells) {
+  private java.util.List<Color> allCells(Color[][] cells) {
     java.util.List<Color> all = new java.util.ArrayList<>();
     for (Color[] row : cells) {
       java.util.Collections.addAll(all, row);
@@ -372,7 +372,7 @@ public class ComplexColoringTest {
     }
   }
 
-  private static int transparentCells(String plot) {
+  private int transparentCells(String plot) {
     IExpr count =
         evaluator.eval("Count(Cases(" + plot + ",_RGBColor,Infinity),RGBColor(0,0,0,0))");
     return count.toIntDefault(-1);

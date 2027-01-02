@@ -3,6 +3,7 @@ package org.matheclipse.core.builtin.graphics3d;
 import org.matheclipse.core.builtin.graphics.PlotEndpoints;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -445,10 +446,41 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
     return max > min ? (value - min) / (max - min) : 0.5;
   }
 
+  /**
+   * The coordinates in machine precision, without evaluating the list symbolically.
+   *
+   * @return <code>null</code> if a coordinate has no finite value
+   */
+  private static double[] machinePoint(IAST coordinates, IAST rules) {
+    final Function<IExpr, IExpr> parameters = x -> {
+      for (int i = 1; i < rules.size(); i++) {
+        if (x.equals(rules.get(i).first())) {
+          return rules.get(i).second();
+        }
+      }
+      return F.NIL;
+    };
+    final double[] point = new double[3];
+    for (int i = 0; i < point.length; i++) {
+      point[i] = coordinates.get(i + 1).evalfNaN(parameters);
+      if (!Double.isFinite(point[i])) {
+        return null;
+      }
+    }
+    return point;
+  }
+
   /** Evaluate the parametrisation at one parameter value. */
   static double[] evaluatePoint(IExpr func, EvalEngine engine, IAST rules, IExpr monitor) {
     Plot3DTools.monitor(monitor, engine);
     try {
+      if (func.isList() && func.argSize() >= 3) {
+        final double[] point = engine.withQuietMode(() -> machinePoint((IAST) func, rules));
+        if (point != null) {
+          return point;
+        }
+        // a coordinate may be the real value of an expression with complex parts
+      }
       IExpr result = engine.evalQuiet(F.subst(func, rules));
       if (!result.isList() || ((IAST) result).argSize() < 3) {
         return null;

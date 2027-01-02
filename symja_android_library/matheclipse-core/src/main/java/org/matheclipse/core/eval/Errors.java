@@ -2173,7 +2173,7 @@ public class Errors {
     if (messageList.isList()) {
       // Block[{$MessageList = {}}, ...] collects the names of the messages generated inside;
       // a changed value invalidates what was cached for the old one
-      EvalEngine.incEpoch();
+      engine.engineStateChanged();
       engine.setDollarValue(S.$MessageList, ((IAST) messageList).appendClone(messageEntry));
     }
   }

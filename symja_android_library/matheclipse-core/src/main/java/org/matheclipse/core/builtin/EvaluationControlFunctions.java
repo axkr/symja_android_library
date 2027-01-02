@@ -458,7 +458,7 @@ public final class EvaluationControlFunctions {
 
     @Override
     public IExpr evaluateSet(IExpr rightHandSide, boolean setDelayed, final EvalEngine engine) {
-      EvalEngine.incEpoch();
+      engine.engineStateChanged();
       engine.setDollarValue(S.$DisplayFunction, rightHandSide);
       return rightHandSide;
     }

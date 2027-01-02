@@ -421,7 +421,8 @@ final class ScalarFunctions {
         : x.get(0));
     listable(S.Im, 1, 1, (c, x) -> x.get(0).element() == ElementType.COMPLEX
         ? Operand.real(call("$.getImaginary()", x.get(0)))
-        : Operand.integer("0L"));
+        : Operand.integer(x.get(0).type().isInteger() ? "0L"
+            : call("CompiledMath.imaginaryPart($)", x.get(0))));
     listable(S.Arg, 1, 1, (c, x) -> x.get(0).element() == ElementType.COMPLEX
         ? Operand.real(call("$.getArgument()", x.get(0)))
         : Operand.real("(" + finite(x.get(0)) + " < 0 ? Math.PI : 0.0)"));

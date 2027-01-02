@@ -24,6 +24,10 @@
 	</licenses>
 
 
+	<properties>
+		<symja.test.parallel>${symja.test.parallelTier}</symja.test.parallel>
+	</properties>
+
 	<dependencies>
 
 		<dependency>

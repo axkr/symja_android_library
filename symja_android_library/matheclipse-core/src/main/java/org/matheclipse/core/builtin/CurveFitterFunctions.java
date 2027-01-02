@@ -38,6 +38,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.FittedModelExpr;
 import org.matheclipse.core.expression.data.GeneralizedFittedModelExpr;
 import org.matheclipse.core.expression.data.NonlinearFittedModelExpr;
+import org.matheclipse.core.generic.CompiledRealFunction;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
@@ -1045,6 +1046,15 @@ public class CurveFitterFunctions {
       final IASTAppendable rules = F.ListAlloc(n + parameters);
       variables.forEach(v -> rules.append(F.Rule(v, S.Null)));
       symbols.forEach(p -> rules.append(F.Rule(p, S.Null)));
+      // the model and its derivatives compiled to one function, where this is possible
+      final IASTAppendable sampled = F.ListAlloc(parameters + 1);
+      sampled.append(fitFunction);
+      sampled.appendArgs(gradient);
+      final IASTAppendable sampledVariables = F.ListAlloc(n + parameters);
+      sampledVariables.appendArgs(variables);
+      sampledVariables.appendArgs(symbols);
+      final CompiledRealFunction compiled = new CompiledRealFunction(sampled, sampledVariables,
+          CompiledRealFunction.WARM_UP, engine);
       // the constraints g <= 0 which are no bounds add the residuals weight*Max(0, g)
       final int penalties = constraints == null ? 0 : constraints.othersSize();
       final double[] target = new double[rows.length + penalties];
@@ -1068,6 +1078,9 @@ public class CurveFitterFunctions {
         for (int j = 0; j < parameters; j++) {
           ((IASTMutable) rules.get(n + j + 1)).set(2, F.num(point[j]));
         }
+        final double[] arguments = new double[n + parameters];
+        System.arraycopy(point, 0, arguments, n, parameters);
+        final double[] results = new double[1 + parameters];
         double[] values = new double[rows.length + penalties];
         double[][] jacobian = new double[rows.length + penalties][parameters];
         if (penalties > 0) {
@@ -1078,9 +1091,15 @@ public class CurveFitterFunctions {
           for (int k = 0; k < n; k++) {
             ((IASTMutable) rules.get(k + 1)).set(2, F.num(rows[i][k]));
           }
-          values[i] = engine.evalDouble(F.subst(fitFunction, rules));
-          for (int j = 0; j < parameters; j++) {
-            jacobian[i][j] = F.subst(gradient.get(j + 1), rules).evalfNaN();
+          System.arraycopy(rows[i], 0, arguments, 0, n);
+          if (compiled.values(arguments, results)) {
+            values[i] = results[0];
+            System.arraycopy(results, 1, jacobian[i], 0, parameters);
+          } else {
+            values[i] = engine.evalDouble(F.subst(fitFunction, rules));
+            for (int j = 0; j < parameters; j++) {
+              jacobian[i][j] = F.subst(gradient.get(j + 1), rules).evalfNaN();
+            }
           }
           for (int j = 0; j < parameters; j++) {
             if (!Double.isFinite(jacobian[i][j])) {

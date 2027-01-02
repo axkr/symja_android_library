@@ -18,6 +18,7 @@ import org.matheclipse.core.integrate.RationalIntegration;
 import org.matheclipse.core.integrate.SurdRationalization;
 import org.matheclipse.core.interfaces.IExpr;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.parallel.Isolated;
 
 /**
  * Tests for the native integration algorithm stages ({@link IntegralTable},
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.Tag;
  * {@link org.matheclipse.core.integrate.RischNorman}) which are called from <code>Integrate</code>
  * in addition to the Rubi rules.
  */
+@Isolated("switches integration algorithms of the JVM")
 public class IntegrateAlgorithmsTest extends ExprEvaluatorTestCase {
 
   @Override

@@ -134,7 +134,7 @@ public class Symbol implements ISymbol, Serializable {
 
   /**
    * The epoch of the last change of {@link #fValue} which did not invalidate every fixed point, see
-   * {@link EvalEngine#incValueEpoch()}.
+   * {@link EvalEngine#incValueEpoch(EvalEngine.DefinitionEpochs)}.
    */
   private transient long fValueEpoch = 0L;
 
@@ -183,6 +183,11 @@ public class Symbol implements ISymbol, Serializable {
    */
   protected void ensureRulesLoaded() {
     // no deferred rules for a user defined symbol
+  }
+
+  /** Does the current thread install the deferred rules, see {@link #ensureRulesLoaded()}? */
+  protected boolean isLoadingRules() {
+    return false;
   }
 
   /**
@@ -329,7 +334,7 @@ public class Symbol implements ISymbol, Serializable {
       throw new RuleCreationError(this);
     }
     fAttributes |= attributes;
-    EvalEngine.incEpoch();
+    EvalEngine.incEpoch(epochs());
     EvalEngine engine = EvalEngine.get();
     engine.addModifiedVariable(this);
   }
@@ -337,7 +342,7 @@ public class Symbol implements ISymbol, Serializable {
   /** {@inheritDoc} */
   @Override
   public final ISymbol addEvalFlags(int flags) {
-    EvalEngine.incEpoch();
+    EvalEngine.incEpoch(epochs());
     fEvalFlags |= flags;
     return this;
   }
@@ -392,6 +397,23 @@ public class Symbol implements ISymbol, Serializable {
     }
   }
 
+  /**
+   * Give a symbol which was just created its first value, as <code>Module</code> does with a local
+   * variable. No expression contains the symbol yet, so unlike {@link #assignValue(IExpr, boolean)}
+   * this is no change of a definition, and the results found before stay valid. The conditions of
+   * many rules are evaluated in a <code>Module</code>: otherwise every test of such a rule would
+   * invalidate all of them.
+   */
+  public final void initValue(IExpr value, boolean setDelayed) {
+    fValue = value;
+    fEvalFlags |= DIRTY_FLAG_ASSIGNED_VALUE;
+    if (setDelayed) {
+      fEvalFlags |= SETDELAYED_FLAG_ASSIGNED_VALUE;
+    }
+    // for the later changes
+    markReadInCondition();
+  }
+
   /** {@inheritDoc} */
   @Override
   public final void clear(EvalEngine engine) {
@@ -404,7 +426,7 @@ public class Symbol implements ISymbol, Serializable {
       fRulesData.clear();
       // the rules are gone, see rulesChanged()
       if (upRules) {
-        EvalEngine.incEpoch();
+        EvalEngine.incEpoch(epochs());
       } else {
         rulesChanged();
       }
@@ -427,7 +449,7 @@ public class Symbol implements ISymbol, Serializable {
     fAttributes = NOATTRIBUTE;
     fRulesData = null;
     // attributes and rules are gone, see clear(EvalEngine)
-    EvalEngine.incEpoch();
+    EvalEngine.incEpoch(epochs());
     // the value last, see clear(EvalEngine)
     clearValue(null);
   }
@@ -442,7 +464,7 @@ public class Symbol implements ISymbol, Serializable {
       fContext.retainTemporary(this);
     }
     fAttributes &= ~attributes;
-    EvalEngine.incEpoch();
+    EvalEngine.incEpoch(epochs());
     EvalEngine engine = EvalEngine.get();
     engine.addModifiedVariable(this);
   }
@@ -552,18 +574,27 @@ public class Symbol implements ISymbol, Serializable {
     return true;
   }
 
+  /** The engines which see a change of this symbol, <code>null</code> for all engines. */
+  private EvalEngine.DefinitionEpochs epochs() {
+    if (fContext == Context.DUMMY) {
+      // a helper of the running evaluation
+      return EvalEngine.get().getOwnEpochs();
+    }
+    return fContext == null ? null : fContext.getEpochs();
+  }
+
   /**
    * Record a new value: invalidate every fixed point if a condition may depend on this symbol or if
    * it is not an ordinary variable, otherwise only the fixed points in which it occurs.
    *
-   * @see EvalEngine#incValueEpoch()
+   * @see EvalEngine#incValueEpoch(EvalEngine.DefinitionEpochs)
    */
   private void valueChanged() {
     markReadInCondition();
     if ((fEvalFlags & VALUE_READ_IN_CONDITION) != 0 || getClass() != Symbol.class) {
-      EvalEngine.incEpoch();
+      EvalEngine.incEpoch(epochs());
     } else {
-      fValueEpoch = EvalEngine.incValueEpoch();
+      fValueEpoch = EvalEngine.incValueEpoch(epochs());
     }
   }
 
@@ -587,11 +618,15 @@ public class Symbol implements ISymbol, Serializable {
    * @see #valueChanged()
    */
   private void rulesChanged() {
+    if (isLoadingRules()) {
+      // an expression which needs these rules would have loaded them when it was evaluated
+      return;
+    }
     markRulesReadInCondition(EvalEngine.get());
     if ((fEvalFlags & RULES_READ_IN_CONDITION) != 0 || getClass() != Symbol.class) {
-      EvalEngine.incEpoch();
+      EvalEngine.incEpoch(epochs());
     } else {
-      fValueEpoch = EvalEngine.incValueEpoch();
+      fValueEpoch = EvalEngine.incValueEpoch(epochs());
     }
   }
 
@@ -621,7 +656,7 @@ public class Symbol implements ISymbol, Serializable {
     final int outerMarks = ((fEvalFlags & VALUE_READ_IN_CONDITION) != 0 ? 1 : 0)
         | ((fEvalFlags & RULES_READ_IN_CONDITION) != 0 ? 2 : 0);
     if (outerMarks != 0) {
-      EvalEngine.incEpoch();
+      EvalEngine.incEpoch(epochs());
       fEvalFlags &= ~(VALUE_READ_IN_CONDITION | RULES_READ_IN_CONDITION);
     }
     return outerMarks;
@@ -924,6 +959,7 @@ public class Symbol implements ISymbol, Serializable {
   /** {@inheritDoc} */
   @Override
   public IExpr evaluate(EvalEngine engine) {
+    engine.usesContext(fContext);
     if (engine.isConditionScope()) {
       fEvalFlags |= VALUE_READ_IN_CONDITION;
     }
@@ -1451,7 +1487,7 @@ public class Symbol implements ISymbol, Serializable {
     }
     if (leftHandSide.isAST(S.Options, 2)) {
       // the options are read for the rules of other symbols too, OptionsPattern(f)
-      EvalEngine.incEpoch();
+      EvalEngine.incEpoch(epochs());
     } else {
       rulesChanged();
     }
@@ -1522,7 +1558,7 @@ public class Symbol implements ISymbol, Serializable {
       newRulesData(NO_SIZES);
     }
     // an up-value is used by expressions with other heads, held ones among them
-    EvalEngine.incEpoch();
+    EvalEngine.incEpoch(epochs());
     return fRulesData.putUpRule(setSymbol, equalRule, leftHandSide, rightHandSide);
   }
 
@@ -1695,7 +1731,7 @@ public class Symbol implements ISymbol, Serializable {
       return true;
     } else if (fRulesData != null) {
       if (usedByOtherExpressions(fRulesData) || leftHandSide.isAST(S.Options, 2)) {
-        EvalEngine.incEpoch();
+        EvalEngine.incEpoch(epochs());
       } else {
         rulesChanged();
       }
@@ -1717,7 +1753,7 @@ public class Symbol implements ISymbol, Serializable {
     fAttributes = attributes;
     if (changed) {
       // Block maps a dummy symbol to a global one with the same attributes again and again
-      EvalEngine.incEpoch();
+      EvalEngine.incEpoch(epochs());
     }
     EvalEngine engine = EvalEngine.get();
     engine.addModifiedVariable(this);
@@ -1754,7 +1790,7 @@ public class Symbol implements ISymbol, Serializable {
     fRulesData = rd;
     if (definitionsChanged) {
       if (upRules) {
-        EvalEngine.incEpoch();
+        EvalEngine.incEpoch(epochs());
       } else {
         rulesChanged();
       }

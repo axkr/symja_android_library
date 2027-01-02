@@ -2,6 +2,7 @@ package org.matheclipse.core.integrate;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.system.TestTags;
 
@@ -10,6 +11,7 @@ import org.matheclipse.core.system.TestTags;
  * the Gaussian -> Erf family), wired into the {@code Integrate} Automatic cascade as a post-Rubi
  * fallback and reachable via {@code Integrate[f, x, Method -> "RischTranscendental"]}.
  */
+@Isolated("switches integration algorithms of the JVM")
 public class IntegrateTranscendentalRischTest extends AbstractIntegrateCorpusTest {
 
   @Test

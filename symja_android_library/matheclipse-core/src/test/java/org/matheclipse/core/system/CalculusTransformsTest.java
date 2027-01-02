@@ -1,9 +1,11 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Tests for the tier 2.3 calculus functions: Fourier and Mellin transforms, ListZTransform, DiscreteConvolve, CaputoD, FractionalD, MaxLimit, MinLimit, SumConvergence, the asymptotic comparisons, ArcCurvature, FrenetSerretSystem, FindMaxValue and ParametricNDSolve. */
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class CalculusTransformsTest extends ExprEvaluatorTestCase {
 
   @Tag(TestTags.SLOW)

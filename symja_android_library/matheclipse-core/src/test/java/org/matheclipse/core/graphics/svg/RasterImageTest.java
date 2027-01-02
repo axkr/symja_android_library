@@ -13,7 +13,6 @@ import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
@@ -40,9 +39,6 @@ public class RasterImageTest {
   @BeforeAll
   public static void setUpEngine() {
     Locale.setDefault(Locale.US);
-    // a raster of one cell per data point is a large expression by construction
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
-    Config.MAX_MATRIX_DIMENSION_SIZE = Integer.MAX_VALUE;
     try {
       F.await();
     } catch (InterruptedException ie) {

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.interfaces.IExpr;
@@ -14,6 +15,7 @@ import org.matheclipse.core.system.ExprEvaluatorTestCase;
 
 
 @Execution(ExecutionMode.SAME_THREAD)
+@Isolated("changes the parser settings of the JVM")
 public class ExprParserStepsTestCase extends ExprEvaluatorTestCase {
   EvalEngine engine;
   ExprParser parser;

@@ -6,9 +6,11 @@ import static org.matheclipse.ortools.testutil.OutputCapture.assertFind;
 
 import java.util.regex.Matcher;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.ortools.testutil.OutputCapture;
 
 /** Runs the knapsack sample and checks its result against an independent dynamic program. */
+@Isolated("captures System.out")
 public class KnapsackSamplesTest {
 
   private static final long[] VALUES = {360, 83, 59, 130, 431, 67, 230, 52, 93, 125, 670, 892, 600,

@@ -8209,7 +8209,12 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (options != null) {
       call.appendArgs(options.reduceRecursionRules());
     }
-    return engine.evalQuiet(call);
+    if (!call.isFree(S.C)) {
+      // the numbers of the constants depend on the whole problem
+      return engine.evalQuiet(call);
+    }
+    return engine.evalPartQuiet(call, MONOTONE_DEPTH.get()[0], x -> x.isFree(S.Reduce),
+        x -> x.isFree(S.C));
   }
 
   /**
@@ -12460,6 +12465,9 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (new VariablesSet(f).size() != 1) {
       return F.NIL;
     }
+    if (!isDecidableByRange(headID, f, variable, engine)) {
+      return F.NIL;
+    }
     ISymbol rangeVariable = F.Dummy("range");
     IExpr range = TimeLimits.evaluateOrNil(F.FunctionRange(f, variable, rangeVariable),
         FUNCTION_RANGE_MILLIS);
@@ -12494,11 +12502,81 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     return F.NIL;
   }
 
+  /** Where {@link #isDecidableByRange} looks at the sign of a function. */
+  private static final double[] SIGN_SAMPLES = {0.41, -0.37, 1.3, -1.1, 3.7, -2.9, 12.3, -11.9};
+
+  /** The smallest absolute value which is no rounding error of a sample. */
+  private static final double MIN_SIGN_SAMPLE = 1.0e-6;
+
+  /**
+   * Whether the range of values can decide <code>f REL 0</code> at all. The range takes long to
+   * find, and nothing follows from it if the relation holds for one argument and not for another
+   * one, or if <code>f</code> has a pole and isn't defined for every real argument.
+   */
+  private static boolean isDecidableByRange(int headID, IExpr f, IExpr variable,
+      EvalEngine engine) {
+    boolean mayBeFalse = !hasPole(f, variable);
+    boolean mayBeTrue = isTotalRealFunction(f, variable);
+    for (double x : SIGN_SAMPLES) {
+      if (!mayBeFalse && !mayBeTrue) {
+        return false;
+      }
+      final Complex value = engine.evalQuiet(F.N(F.subst(f, variable, F.num(x)))).evalfcNaN();
+      if (value.isFinite() && F.isZero(value.getImaginary())
+          && Math.abs(value.getReal()) > MIN_SIGN_SAMPLE) {
+        final boolean holds =
+            (headID == ID.Greater || headID == ID.GreaterEqual) == (value.getReal() > 0.0);
+        if (holds) {
+          mayBeFalse = false;
+        } else {
+          mayBeTrue = false;
+        }
+      }
+    }
+    return mayBeFalse || mayBeTrue;
+  }
+
+  /**
+   * Whether a root of the variable doesn't cancel in <code>f</code>, which then is no rational
+   * function. A rational function keeps its value if a root <code>u^(1/q)</code> is replaced by
+   * another one of the <code>q</code> roots of <code>u</code> in all places:
+   * <code>(x^(3/2)+x+Sqrt(x)+1)/(1+Sqrt(x))</code> is <code>1+x</code> with
+   * <code>-Sqrt(x)</code>, too. This is tested at one point, which is much faster than
+   * {@link AlgebraUtil#numeratorDenominator(IAST, boolean, EvalEngine)} with nested roots.
+   *
+   * @return <code>false</code> also if it isn't known
+   */
+  private static boolean dependsOnRootOf(IExpr f, IExpr variable, EvalEngine engine) {
+    final IExpr[] radicand = {F.NIL};
+    // a root which isn't nested
+    f.has(x -> {
+      if (x.isPower() && x.exponent().isFraction() && !x.base().isFree(variable, true)
+          && isRationalFunctionOf(x.base(), variable)) {
+        radicand[0] = x.base();
+        return true;
+      }
+      return false;
+    }, true);
+    if (radicand[0].isNIL()) {
+      return false;
+    }
+    // u^(p/q) changes by the factor exp(2*Pi*I*p/q)
+    final IExpr conjugated = F.subst(f,
+        x -> x.isPower() && x.exponent().isFraction() && x.base().equals(radicand[0])
+            ? F.Times(F.Exp(F.Times(F.C2, S.Pi, F.CI, x.exponent())), x)
+            : F.NIL);
+    final INum point = F.num(0.7390851332);
+    final Complex value = engine.evalQuiet(F.N(F.subst(f, variable, point))).evalfcNaN();
+    final Complex other = engine.evalQuiet(F.N(F.subst(conjugated, variable, point))).evalfcNaN();
+    return value.isFinite() && other.isFinite()
+        && value.subtract(other).norm() > 1.0e-6 * Math.max(1.0, value.norm());
+  }
+
   /**
    * Test whether <code>f</code> is a quotient of two polynomials in <code>variable</code>.
    */
   private static boolean isRationalFunction(IExpr f, IExpr variable, EvalEngine engine) {
-    if (!f.isAST()) {
+    if (!f.isAST() || dependsOnRootOf(f, variable, engine)) {
       return false;
     }
     IExpr[] parts = AlgebraUtil.numeratorDenominator((IAST) f, true, engine);
@@ -12733,7 +12811,7 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     IExpr numerator = f;
     IExpr denominator = F.C1;
     if (!f.isPolynomial(variable)) {
-      if (!f.isAST()) {
+      if (!f.isAST() || dependsOnRootOf(f, variable, engine)) {
         return F.NIL;
       }
       IExpr[] parts = AlgebraUtil.numeratorDenominator((IAST) f, true, engine);

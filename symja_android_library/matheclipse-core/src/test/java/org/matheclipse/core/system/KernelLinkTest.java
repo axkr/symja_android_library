@@ -11,6 +11,7 @@ import java.io.PipedOutputStream;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -28,6 +29,7 @@ import org.matheclipse.core.io.link.LinkRegistry;
  * of pipes instead of a process with a pair of standard streams, which is the same conversation
  * without the spawn.
  */
+@ResourceLock(TestResources.OS_ACCESS)
 public class KernelLinkTest {
 
   /** One kernel serving a link, and the link to it. */

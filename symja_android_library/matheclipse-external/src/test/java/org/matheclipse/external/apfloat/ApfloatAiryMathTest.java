@@ -72,4 +72,46 @@ public class ApfloatAiryMathTest {
     assertTrue(ApfloatMath.abs(b.subtract(new Apfloat("-281078366640.050369176293079406e-3")))
         .compareTo(new Apfloat("1e-20")) < 0, b.toString());
   }
+
+  private static void assertNear(Apfloat expected, Apfloat actual, int digits, String message) {
+    Apfloat error = ApfloatMath.abs(expected.subtract(actual));
+    assertTrue(error.signum() == 0
+        || error.scale() <= expected.scale() - digits, message + ": " + expected + " " + actual);
+  }
+
+  @Test
+  public void testSeriesOfPositiveArgument() {
+    for (String x : new String[] {"0.001", "0.5", "2.75", "7.5"}) {
+      Apfloat argument = new Apfloat(x, 40);
+      assertNear(ApfloatMath.airyAi(argument), ApfloatAiryMath.airy(argument, false, false, 40),
+          37, "Ai " + x);
+      assertNear(ApfloatMath.airyAiPrime(argument),
+          ApfloatAiryMath.airy(argument, false, true, 40), 37, "Ai' " + x);
+      assertNear(ApfloatMath.airyBi(argument), ApfloatAiryMath.airy(argument, true, false, 40),
+          37, "Bi " + x);
+      assertNear(ApfloatMath.airyBiPrime(argument),
+          ApfloatAiryMath.airy(argument, true, true, 40), 37, "Bi' " + x);
+    }
+  }
+
+  @Test
+  public void testWronskianOfSeries() {
+    // Ai(x)*Bi'(x)-Ai'(x)*Bi(x) is 1/Pi
+    for (int precision : new int[] {20, 60, 200}) {
+      Apfloat expected = ApfloatMath.inverseRoot(ApfloatMath.pi(precision), 1);
+      for (String x : new String[] {"1e-30", "0.3", "1", "4.2", "11.9", "19.25"}) {
+        Apfloat argument = new Apfloat(x, precision);
+        assertTrue(ApfloatAiryMath.isSeriesArgument(argument, precision));
+        Apfloat ai = ApfloatAiryMath.airy(argument, false, false, precision);
+        Apfloat aiPrime = ApfloatAiryMath.airy(argument, false, true, precision);
+        Apfloat bi = ApfloatAiryMath.airy(argument, true, false, precision);
+        Apfloat biPrime = ApfloatAiryMath.airy(argument, true, true, precision);
+        assertEquals(precision, ai.precision());
+        assertNear(expected, ai.multiply(biPrime).subtract(aiPrime.multiply(bi)), precision - 2,
+            x + " with " + precision + " digits");
+      }
+    }
+    assertTrue(!ApfloatAiryMath.isSeriesArgument(new Apfloat("1000", 30), 30));
+    assertTrue(!ApfloatAiryMath.isSeriesArgument(new Apfloat("-2", 30), 30));
+  }
 }

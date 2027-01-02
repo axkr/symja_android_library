@@ -782,6 +782,10 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     }
     final IExpr x = ast.arg2().makeList().arg1();
     final IAST system = ast.arg1().isAnd() ? (IAST) ast.arg1() : ast.arg1().makeList();
+    if (isNearIdentity(system, x)) {
+      // no interval without a root is found
+      return general.get();
+    }
     final IExpr searched = TimeLimits.callOrNil(engine, () -> engine.withQuietMode(() -> {
       final boolean onlyPositive = !isRealForNegativeNumbers(system, x);
       IExpr last = F.NIL;
@@ -813,6 +817,27 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     // The set of solutions may not be complete: a bounded part of the real line was searched.
     Errors.printMessage(S.Solve, "incr", F.CEmptyList, engine);
     return searched;
+  }
+
+  /**
+   * Whether the sides of every equation have the same value at a few points, as in
+   * <code>2.25*Cos(x)^2+2.25*Sin(x)^2==2.25</code>.
+   */
+  private static boolean isNearIdentity(IAST system, IExpr x) {
+    for (double point : new double[] {0.3, -1.7, 2.9, 4.6}) {
+      final IAST solution = F.list(F.Rule(x, F.num(point)));
+      if (!system.forAll(equation -> equation.isEqual() && equation.argSize() == 2
+          && isSameValue(F.subst(equation.first(), solution).evalfNaN(),
+              F.subst(equation.second(), solution).evalfNaN()))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Whether two numbers differ by rounding errors only. */
+  private static boolean isSameValue(double a, double b) {
+    return Math.abs(a - b) <= 1.0e-13 * Math.max(1.0, Math.abs(a));
   }
 
   /** Whether the sides of the equations have a real value at one of a few negative numbers. */

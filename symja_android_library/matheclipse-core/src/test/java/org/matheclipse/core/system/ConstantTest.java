@@ -3,14 +3,15 @@ package org.matheclipse.core.system;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.PrintStream;
 import java.io.StringWriter;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.util.WriterOutputStream;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /** Tests for SparseArray functions */
+@Isolated("changes settings of the JVM")
 public class ConstantTest extends ExprEvaluatorTestCase {
 
   @Test
@@ -173,8 +174,6 @@ public class ConstantTest extends ExprEvaluatorTestCase {
   public void setUp() {
     Config.BUILTIN_PROTECTED = ISymbol.PROTECTED;
     super.setUp();
-    Config.SHORTEN_STRING_LENGTH = 1024;
-    Config.MAX_AST_SIZE = 1000000;
     // // dummy eval
     // try {
     // fScriptEngine.eval("");
@@ -183,11 +182,5 @@ public class ConstantTest extends ExprEvaluatorTestCase {
     EvalEngine engine = EvalEngine.get();// (EvalEngine) fScriptEngine.get("EVAL_ENGINE");
     engine.setIterationLimit(50000);
     engine.setRecursionLimit(256);
-  }
-
-  @AfterEach
-  public void tearDown() throws Exception {
-    // super.tearDown();
-    Config.SHORTEN_STRING_LENGTH = 80;
   }
 }

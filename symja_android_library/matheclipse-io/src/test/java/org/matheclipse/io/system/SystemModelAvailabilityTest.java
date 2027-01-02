@@ -12,6 +12,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -22,6 +23,7 @@ import org.matheclipse.core.expression.S;
  * {@link org.matheclipse.io.IOInit#init()}, and <code>Import</code> and <code>Export</code> read
  * and write <code>.mo</code> files with them.
  */
+@Isolated("sets Config.FILESYSTEM_ENABLED")
 public class SystemModelAvailabilityTest extends AbstractTestCase {
 
   @TempDir

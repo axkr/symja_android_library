@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -21,6 +22,7 @@ import org.matheclipse.core.expression.F;
  * {@code matheclipse-parser/src/test/resources/data/wma-reference-inputs.md} for the cell that
  * produces the reference output.
  */
+@Isolated("changes the parser settings of the JVM")
 public class WmaConformanceTest {
 
   static {

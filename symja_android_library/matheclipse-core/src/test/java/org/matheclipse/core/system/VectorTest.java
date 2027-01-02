@@ -1,7 +1,6 @@
 package org.matheclipse.core.system;
 
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 
 /** Tests for vector comparing functions */
@@ -123,7 +122,6 @@ public class VectorTest extends ExprEvaluatorTestCase {
   @Override
   public void setUp() {
     super.setUp();
-    Config.MAX_AST_SIZE = 1000000;
     EvalEngine.get().setIterationLimit(50000);
   }
 

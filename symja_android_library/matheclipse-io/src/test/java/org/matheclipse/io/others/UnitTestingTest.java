@@ -3,12 +3,14 @@ package org.matheclipse.io.others;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.io.system.AbstractTestCase;
 
 /**
  * Tests for <code>VerificationTest</code> and <code>TestReport</code>.
  */
+@Isolated("sets Config.FILESYSTEM_ENABLED")
 public class UnitTestingTest extends AbstractTestCase {
 
   @Test

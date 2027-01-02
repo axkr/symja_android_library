@@ -17,6 +17,9 @@ public class MultiVariateNumerical implements MultivariateFunction {
   final IAST fVariableList;
   final ArrayList<ISymbol> fDummyVariables;
 
+  /** The function compiled to JVM bytecode, where this is possible and switched on. */
+  private final CompiledRealFunction fCompiled;
+
   public MultiVariateNumerical(final IExpr function, final IAST variablesList) {
     variablesList.exists(x -> {
       if (!x.isVariable() || x.isBuiltInSymbol()) {
@@ -33,7 +36,10 @@ public class MultiVariateNumerical implements MultivariateFunction {
       dummyVariables.add(F.Dummy("$" + variable.toString()));
     }
     fDummyVariables = dummyVariables;
-    fFunction = F.subst(AssignedSymbols.replaceIn(function, variablesList), x -> {
+    final IExpr sampled = AssignedSymbols.replaceIn(function, variablesList);
+    fCompiled = new CompiledRealFunction(F.list(sampled), variablesList,
+        CompiledRealFunction.WARM_UP, EvalEngine.get());
+    fFunction = F.subst(sampled, x -> {
       int indexOf = variablesList.indexOf(x);
       if (indexOf > 0) {
         return fDummyVariables.get(indexOf - 1);
@@ -44,6 +50,10 @@ public class MultiVariateNumerical implements MultivariateFunction {
 
   @Override
   public double value(double[] point) {
+    final double[] result = new double[1];
+    if (fCompiled.values(point, result)) {
+      return result[0];
+    }
     try {
       for (int i = 0; i < fDummyVariables.size(); i++) {
         fDummyVariables.get(i).assignValue(F.num(point[i]));

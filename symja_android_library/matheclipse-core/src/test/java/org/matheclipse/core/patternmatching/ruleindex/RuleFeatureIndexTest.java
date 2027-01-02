@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -19,6 +20,7 @@ import org.matheclipse.core.system.TestTags;
  * {@code Integrate} answer most textbook integrals long before the rule scan.
  */
 @Tag(TestTags.SLOW)
+@Isolated("counts what the JVM does")
 public class RuleFeatureIndexTest {
 
   /**

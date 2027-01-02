@@ -7,12 +7,14 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.image.ImageInit;
 
 /** Reading binary files with the <code>Import</code> of <code>matheclipse-core</code>. */
+@Isolated("sets Config.FILESYSTEM_ENABLED")
 public class ImageImportTest {
 
   @TempDir

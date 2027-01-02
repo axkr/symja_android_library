@@ -30,7 +30,7 @@ public final class ContextPath implements Iterable<Context> {
     // don't put RUBI on the context path
     cp.fContextMap.put(Context.RUBI.getContextName(), Context.RUBI);
     // fContextMap.put(Context.DUMMY.getContextName(), Context.DUMMY);
-    Context global = new Context(Context.GLOBAL_CONTEXT_NAME);
+    Context global = Context.engineContext();
     cp.path.add(global);
     cp.fContextMap.put(Context.GLOBAL_CONTEXT_NAME, global);
     cp.fContext = global;

@@ -43,5 +43,12 @@ public final class TestTags {
    */
   public static final String CORPUS = "corpus";
 
+  /**
+   * The {@code @Order} of a class whose longest method takes a second or more in the concurrent run.
+   * These classes start first. One which starts last keeps a single core busy, while the others
+   * wait for the {@code @Isolated} classes.
+   */
+  public static final int LONG_RUNNING_FIRST = 1;
+
   private TestTags() {}
 }

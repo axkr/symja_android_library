@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -13,6 +14,7 @@ import org.matheclipse.core.interfaces.IExpr;
  * The allocation census must be silent when it is switched off and must tell the two kinds of
  * growth apart when it is on.
  */
+@Isolated("counts what the JVM does")
 class AstAllocationStatsTest {
 
   @BeforeAll

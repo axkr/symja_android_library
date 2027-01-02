@@ -184,6 +184,11 @@ public class Algebra {
   private static class Apart extends AbstractFunctionEvaluator {
 
     @Override
+    public boolean isResultRemembered() {
+      return true;
+    }
+
+    @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.argSize() >= 2 && ast.last().isRuleAST()) {
         // the options with their default values change nothing; other settings are not
@@ -2057,6 +2062,11 @@ public class Algebra {
    * </pre>
    */
   public static class ExpandAll extends AbstractExpandEvaluator {
+
+    @Override
+    public boolean isResultRemembered() {
+      return true;
+    }
     @Override
     public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
@@ -8237,6 +8247,11 @@ public class Algebra {
    * </pre>
    */
   public static class Together extends AbstractFunctionEvaluator {
+
+    @Override
+    public boolean isResultRemembered() {
+      return true;
+    }
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {

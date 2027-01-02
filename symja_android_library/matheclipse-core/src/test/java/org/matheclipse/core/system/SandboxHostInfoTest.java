@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 
@@ -17,6 +18,7 @@ import org.matheclipse.core.eval.EvalEngine;
  * memory of the process. <code>Environment("DB_PASSWORD")</code> would otherwise read a server's
  * secrets.
  */
+@Isolated("switches the file access of the JVM on")
 public class SandboxHostInfoTest extends ExprEvaluatorTestCase {
 
   /** The host facts, each tested for the type of value it has when it is visible. */

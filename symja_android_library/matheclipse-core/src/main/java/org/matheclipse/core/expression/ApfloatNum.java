@@ -33,6 +33,7 @@ import org.matheclipse.external.apfloat.ApcomplexTrigMath;
 import org.matheclipse.external.apfloat.ApfloatTrigMath;
 import org.matheclipse.external.apfloat.ApcomplexZetaMath;
 import org.matheclipse.external.apfloat.ApfloatAccuracy;
+import org.matheclipse.external.apfloat.ApfloatAiryMath;
 import org.matheclipse.external.apfloat.ApfloatExceptions;
 import org.matheclipse.external.apfloat.ApfloatFastHelper;
 import org.matheclipse.external.apfloat.ApfloatFunctions;
@@ -1106,8 +1107,13 @@ public class ApfloatNum implements INum {
    *
    * @return {@link F#NIL} if no digit of the value is left
    */
-  private IExpr airy(UnaryOperator<Apfloat> function, UnaryOperator<Apfloat> helperFunction) {
+  private IExpr airy(UnaryOperator<Apfloat> function, UnaryOperator<Apfloat> helperFunction,
+      boolean bi, boolean derivative) {
     try {
+      final long digits = Math.min(h().precision(), fApfloat.precision());
+      if (ApfloatAiryMath.isSeriesArgument(fApfloat, digits)) {
+        return valueOf(ApfloatAiryMath.airy(fApfloat, bi, derivative, digits));
+      }
       if (fApfloat.signum() >= 0 || fApfloat.scale() <= 0) {
         return valueOf(helperFunction.apply(fApfloat));
       }
@@ -1123,22 +1129,22 @@ public class ApfloatNum implements INum {
 
   @Override
   public IExpr airyAi() {
-    return airy(ApfloatMath::airyAi, x -> h().airyAi(x));
+    return airy(ApfloatMath::airyAi, x -> h().airyAi(x), false, false);
   }
 
   @Override
   public IExpr airyAiPrime() {
-    return airy(ApfloatMath::airyAiPrime, x -> h().airyAiPrime(x));
+    return airy(ApfloatMath::airyAiPrime, x -> h().airyAiPrime(x), false, true);
   }
 
   @Override
   public IExpr airyBi() {
-    return airy(ApfloatMath::airyBi, x -> h().airyBi(x));
+    return airy(ApfloatMath::airyBi, x -> h().airyBi(x), true, false);
   }
 
   @Override
   public IExpr airyBiPrime() {
-    return airy(ApfloatMath::airyBiPrime, x -> h().airyBiPrime(x));
+    return airy(ApfloatMath::airyBiPrime, x -> h().airyBiPrime(x), true, true);
   }
 
   @Override

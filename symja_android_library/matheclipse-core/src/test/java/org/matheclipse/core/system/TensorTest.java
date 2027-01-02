@@ -856,7 +856,6 @@ public class TensorTest extends ExprEvaluatorTestCase {
   @Override
   public void setUp() {
     super.setUp();
-    Config.MAX_AST_SIZE = 1000000;
     EvalEngine.get().setIterationLimit(50000);
   }
 

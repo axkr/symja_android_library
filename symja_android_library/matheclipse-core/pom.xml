@@ -20,6 +20,8 @@
 		</license>
 	</licenses>
 	<properties>
+		<symja.test.parallel>${symja.test.parallelTier}</symja.test.parallel>
+		<argLine>${symja.test.shortRunOptions}</argLine>
 		<!-- Duplicate code blocks (CPD, see maven-pmd-plugin below) tolerated in this module.
 		Lower it when duplicates are removed; a build with more duplicates fails. -->
 		<cpd.maxAllowedViolations>0</cpd.maxAllowedViolations>
@@ -275,6 +277,10 @@
 							<excludes combine.self="override" />
 							<groups combine.self="override" />
 							<excludedGroups combine.self="override" />
+							<!-- no symbol table before the test class has set the flag -->
+							<properties combine.self="override">
+								<configurationParameters>junit.jupiter.execution.parallel.enabled = false</configurationParameters>
+							</properties>
 						</configuration>
 					</execution>
 					<execution>

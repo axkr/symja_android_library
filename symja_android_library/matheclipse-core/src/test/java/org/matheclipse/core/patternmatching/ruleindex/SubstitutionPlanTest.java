@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -22,6 +23,7 @@ import org.matheclipse.core.system.TestTags;
  * plan switched off, so that a plan which is <em>consistently</em> wrong in both the check and the
  * result would still be caught by the comparison of the final answers.
  */
+@Isolated("changes settings of the JVM")
 public class SubstitutionPlanTest {
 
   /**

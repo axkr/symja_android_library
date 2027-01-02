@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.expression.B2;
 import org.matheclipse.core.expression.F;
@@ -13,6 +14,7 @@ import org.matheclipse.core.form.tex.TeXFormFactory;
 import org.matheclipse.core.system.ExprEvaluatorTestCase;
 
 @Execution(ExecutionMode.SAME_THREAD)
+@Isolated("changes the parser settings of the JVM")
 public class TeXFormStepsTest extends ExprEvaluatorTestCase {
 
   @Override

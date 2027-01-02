@@ -2,6 +2,7 @@ package org.matheclipse.core.expression;
 
 import java.util.HashMap;
 import java.util.Map;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.RuleCreationError;
 import org.matheclipse.core.interfaces.IExpr;
@@ -114,6 +115,19 @@ public final class FormalSymbol extends Symbol {
   @Override
   public IExpr assignedValue() {
     return null;
+  }
+
+  /** A formal symbol has neither a value nor rules, so it evaluates to itself. */
+  @Override
+  @AllowNIL
+  public IExpr evaluate(EvalEngine engine) {
+    return F.NIL;
+  }
+
+  /** A scope gives a formal symbol no local value, so it changes no result. */
+  @Override
+  public int beginLocalScope() {
+    return 0;
   }
 
   /**

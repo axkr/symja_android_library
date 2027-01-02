@@ -13,7 +13,9 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.JASConversionException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
@@ -236,6 +238,12 @@ public class Root extends AbstractFunctionEvaluator {
           return sparseRoot(ast, terms, engine);
         }
       }
+      if (arg1.isFunction()) {
+        IExpr numericRoot = rootOfApproximatePolynomial(ast, engine);
+        if (numericRoot.isPresent()) {
+          return numericRoot;
+        }
+      }
       // a polynomial of a high degree is not searched for factors with roots in radicals: the
       // factorization takes much longer than the root is worth
       IExpr radical = isHighDegreePolynomial(ast) ? F.NIL
@@ -418,6 +426,41 @@ public class Root extends AbstractFunctionEvaluator {
     // integer check in evaluate(IAST, EvalEngine) would no longer match. The exact coefficients of
     // the polynomial f are kept, too: the root is approximated from the exact polynomial.
     newSymbol.setAttributes(Attribute.NHOLDALL, Attribute.READPROTECTED);
+  }
+
+  /**
+   * The {@code k}-th root of a polynomial with an approximate coefficient, a number. Such a
+   * polynomial has no exact factors to search for: {@code Root} at the numbers which a plot or a
+   * sampling substitutes for a parameter factored a polynomial over the rationals at every point.
+   *
+   * @return {@link F#NIL} if the coefficients are exact, if the degree is at most 2, if there is a
+   *         multiple root, or if a coefficient has more than machine precision and the engine isn't in numeric mode, which
+   *         names the precision of the result
+   */
+  private static @AllowNIL IExpr rootOfApproximatePolynomial(final IAST ast, EvalEngine engine) {
+    final IExpr body = ast.arg1().first();
+    if (body.isFree(IExpr::isInexactNumber, true)) {
+      return F.NIL;
+    }
+    final IExpr[] coefficients = polynomialCoefficients(body);
+    if (coefficients == null || coefficients.length <= 3) {
+      return F.NIL;
+    }
+    boolean approximate = false;
+    for (IExpr coefficient : coefficients) {
+      if (!coefficient.isNumber()) {
+        return F.NIL;
+      }
+      if (coefficient.isInexactNumber()) {
+        if (!engine.isNumericMode()
+            && !(coefficient instanceof Num || coefficient instanceof ComplexNum)) {
+          return F.NIL;
+        }
+        approximate = true;
+      }
+    }
+    // the factors separate a multiple root, which the numeric root finder gives as a cluster
+    return approximate && exactRealRoots(coefficients) != null ? numericRoot(ast, engine) : F.NIL;
   }
 
   /**

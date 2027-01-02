@@ -15,11 +15,13 @@ import org.matheclipse.core.basic.Config;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.parallel.Isolated;
 
 /**
  * <code>URLExecute</code> against a server on the loopback address, so that no test depends on the
  * internet.
  */
+@Isolated("switches the file access of the JVM on")
 public class URLExecuteTest extends ExprEvaluatorTestCase {
 
   private final boolean fileSystemEnabled = Config.FILESYSTEM_ENABLED;

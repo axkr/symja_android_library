@@ -3461,7 +3461,7 @@ public final class Programming {
       engine.setOutPrintStream(new PrintStream(outBytes, true, StandardCharsets.UTF_8));
       engine.setErrorPrintStream(new PrintStream(errorBytes, true, StandardCharsets.UTF_8));
       engine.setDollarValue(S.$MessageList, F.CEmptyList);
-      EvalEngine.incEpoch();
+      engine.engineStateChanged();
       // no java.lang.management on Android or with Config.DISABLE_JMX: Timing is then wall time
       final ThreadMXBean threads = Config.DISABLE_JMX ? null : ManagementFactory.getThreadMXBean();
       final boolean cpuTime = threads != null && threads.isCurrentThreadCpuTimeSupported();
@@ -3495,7 +3495,7 @@ public final class Programming {
         engine.setErrorPrintStream(errorStream);
         messages = engine.getDollarValue(S.$MessageList);
         engine.setDollarValue(S.$MessageList, messageList);
-        EvalEngine.incEpoch();
+        engine.engineStateChanged();
       }
       final double absoluteTiming = (System.nanoTime() - start) / 1.0e9;
       final double timing =
@@ -4356,7 +4356,8 @@ public final class Programming {
    * The symbol which stands for a local variable of <code>Module</code>. It lives in the context of
    * <code>original</code>, or in a context of this engine if that one is shared by all engines.
    */
-  private static ISymbol moduleSymbol(ISymbol original, String suffix, EvalEngine engine) {
+  private static org.matheclipse.core.expression.Symbol moduleSymbol(ISymbol original,
+      String suffix, EvalEngine engine) {
     org.matheclipse.core.expression.Context context = original.getContext();
     if (context == org.matheclipse.core.expression.Context.DUMMY || isSharedContext(context)) {
       context = engine.getContext();
@@ -4368,7 +4369,8 @@ public final class Programming {
     while (context.get(name) != null) {
       name = original.getSymbolName() + EvalEngine.uniqueName("$");
     }
-    ISymbol symbol = org.matheclipse.core.expression.Symbol.temporary(name, context);
+    org.matheclipse.core.expression.Symbol symbol =
+        org.matheclipse.core.expression.Symbol.temporary(name, context);
     context.putTemporary(symbol);
     return symbol;
   }
@@ -4446,7 +4448,7 @@ public final class Programming {
   public static boolean rememberModuleVariables(IAST variablesList, final String varAppend,
       final java.util.Map<ISymbol, IExpr> variablesMap, final EvalEngine engine) {
     ISymbol oldSymbol;
-    ISymbol newSymbol;
+    org.matheclipse.core.expression.Symbol newSymbol;
     final java.util.Set<ISymbol> localVarsMap = new java.util.HashSet<>();
     for (int i = 1; i < variablesList.size(); i++) {
       IExpr varExpr = variablesList.get(i);
@@ -4481,9 +4483,9 @@ public final class Programming {
           variablesMap.put(oldSymbol, newSymbol);
           if (setFun.isAST(S.SetDelayed)) {
             // {x := value}: the value is evaluated each time the variable is read
-            newSymbol.assignValue(setFun.arg2(), true);
+            newSymbol.initValue(setFun.arg2(), true);
           } else {
-            newSymbol.assignValue(engine.evaluate(setFun.arg2()));
+            newSymbol.initValue(engine.evaluate(setFun.arg2()), false);
           }
         } else {
           // Local variable specification `1` contains `2` which is not a symbol or an assignment to

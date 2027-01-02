@@ -842,7 +842,11 @@ public class Assumptions extends AbstractAssumptions {
       add(expr);
       passBoundsOn();
     } finally {
-      EvalEngine.incEpoch();
+      // assumptions which aren't in force change no result
+      final EvalEngine engine = EvalEngine.get();
+      if (engine.getAssumptions() == this) {
+        engine.engineStateChanged();
+      }
     }
     return this;
   }

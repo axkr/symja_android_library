@@ -2,6 +2,7 @@ package org.matheclipse.core.system;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.io.Extension;
 
@@ -10,6 +11,7 @@ import org.matheclipse.core.io.Extension;
  * unmodified (SymjaTests, <code>org.matheclipse.junit.packages</code>). The inputs are made up for
  * these tests.
  */
+@Isolated("switches the file access of the JVM on")
 public class PackageSupportTest extends ExprEvaluatorTestCase {
 
   @Test

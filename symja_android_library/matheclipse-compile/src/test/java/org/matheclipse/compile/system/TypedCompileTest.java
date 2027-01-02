@@ -91,6 +91,14 @@ public class TypedCompileTest extends AbstractTestCase {
     typed(X, "Sinc(x) + LogisticSigmoid(x) + Erf(x) + Erfc(x) + Gamma(x)", "3.", "3.99961");
     typed(Z, "{Re(z), Im(z), Abs(z), Arg(z)}", "3 + 4*I", "{3.0,4.0,5.0,0.927295}");
     typed(Z, "Exp(z)*Conjugate(z)", "I*1.", "0.841471+I*(-0.540302)");
+    typed(X, "{Im(x), Im(Sqrt(x))}", "4.", "{0,0}");
+  }
+
+  @Test
+  public void testImaginaryPartOfARealArgument() {
+    // Sqrt(x) has no value of the type real: the call is evaluated without the compiled code
+    check("Compile({{x, _Real}}, Im(Sqrt(x)))[-4.]", "2.0");
+    check("Compile({{x, _Real}}, Im(Log(x)))[-1.]", "3.14159");
   }
 
   @Test

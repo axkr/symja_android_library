@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
  * functions, the normal form of trigonometric functions with a shift by a multiple of Pi, and the
  * sign and the constant cases of Resultant.
  */
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class SquaresResultantTransformTest extends ExprEvaluatorTestCase {
 
   @Test

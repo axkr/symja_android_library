@@ -904,23 +904,18 @@ public class Config {
   public static boolean PACKAGE_MODE = true;
 
   /**
-   * Let {@link org.matheclipse.core.generic.UnaryNumerical} compile the sampled function to JVM
-   * bytecode when an {@link org.matheclipse.core.compile.IExprCompiler} is installed, i.e. when the
+   * Let the numerical algorithms compile the functions they sample to JVM bytecode, see
+   * {@link org.matheclipse.core.generic.CompiledRealFunction}, when an
+   * {@link org.matheclipse.core.compile.IExprCompiler} is installed, i.e. when the
    * <code>matheclipse-compile</code> module is on the classpath.
    *
    * <p>
-   * A numerical integration samples its integrand ten-thousands of times, so this is where
-   * compiling pays. It is <b>off by default</b> on purpose: the compiled and the interpreted path
-   * differ in real ways at the edges - <code>Abs</code> of a complex intermediate,
-   * <code>Indeterminate</code> versus <code>NaN</code>, integer overflow - and the compiled path is
-   * only ever a fast path, never the authority. <code>UnaryNumerical</code> falls back to
-   * interpreted evaluation whenever the compiled code produces no real value, and stops using it
-   * for that instance once the two disagree.
-   *
-   * <p>
-   * Flip this only with numbers in hand; see COMPILE_MODULE_PLAN.md section 4.2.
+   * The compiled code is only a fast path for functions which are sampled many times, never the
+   * authority: where it gives no finite real value - a complex intermediate result, an overflow, a
+   * pole - the function is evaluated at this point as without it. Set this to <code>false</code> to
+   * evaluate every sample.
    */
-  public static boolean COMPILE_NUMERIC_FUNCTIONS = false;
+  public static boolean COMPILE_NUMERIC_FUNCTIONS = true;
 
   public static Consumer<IExpr> PRINT_OUT = x -> {
   };

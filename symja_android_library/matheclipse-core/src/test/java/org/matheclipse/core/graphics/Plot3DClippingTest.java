@@ -3,10 +3,12 @@ package org.matheclipse.core.graphics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Locale;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
@@ -17,17 +19,18 @@ import org.matheclipse.core.interfaces.IExpr;
  * Where <code>Plot3D</code> cuts a surface which leaves the plot range, how
  * <code>ClippingStyle</code> covers the openings, and where <code>Exclusions</code> open it.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class Plot3DClippingTest {
 
   /** Odd in <code>x</code> and in <code>y</code>, with a pole on both axes. */
   private static final String POLES = "Plot3D(1/(x*y),{x,-2,2},{y,-2,2},PlotPoints->20";
 
-  private static ExprEvaluator evaluator;
+  private ExprEvaluator evaluator;
 
-  @BeforeAll
-  public static void setUpEngine() {
+  @BeforeEach
+  public void setUpEngine() {
     Locale.setDefault(Locale.US);
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
     try {
       F.await();
     } catch (InterruptedException ie) {
@@ -46,13 +49,13 @@ public class Plot3DClippingTest {
     evaluator.eval("zvalues(c_):=Flatten(Map(#[[All,3]]&,facelist(c)))");
   }
 
-  private static double number(String input) {
+  private double number(String input) {
     final IExpr value = evaluator.eval(input);
     assertTrue(value.isReal(), input + " is no number");
     return value.evalf();
   }
 
-  private static void holds(String input) {
+  private void holds(String input) {
     assertEquals("True", evaluator.eval(input).toString(), input);
   }
 

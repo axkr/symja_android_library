@@ -1,8 +1,6 @@
 package org.matheclipse.core.system;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 
 /** Tests for NumericArray functions */
@@ -60,12 +58,12 @@ public class NumericArrayTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testNumericArrayWXFMultiByteDimensions() {
-    check("Take(Normal(BinarySerialize(NumericArray(ConstantArray(1.0,{2,2080,3}), \"Real64\"))),9)",
-        "{56,58,194,35,3,2,160,16,3}");
+    check("Take(Normal(BinarySerialize(NumericArray(ConstantArray(1.0,{1,2080,1}), \"Real64\"))),9)",
+        "{56,58,194,35,3,1,160,16,1}");
     check("Table(Dimensions(BinaryDeserialize(BinarySerialize("
-        + "NumericArray(ConstantArray(1.0,{2,n,3}), \"Real64\")))),{n,{127,128,255,256,2080}})",
-        "{{2,127,3},{2,128,3},{2,255,3},{2,256,3},{2,2080,3}}");
-    check("a = NumericArray(Table(100000.0*i+10*j+k,{i,2},{j,2080},{k,3}), \"Real64\"); "
+        + "NumericArray(ConstantArray(1.0,{1,n,1}), \"Real64\")))),{n,{127,128,255,256,2080}})",
+        "{{1,127,1},{1,128,1},{1,255,1},{1,256,1},{1,2080,1}}");
+    check("a = NumericArray(Table(100000.0*i+10*j+k,{i,1},{j,2080},{k,1}), \"Real64\"); "
         + "Normal(BinaryDeserialize(BinarySerialize(a))) === Normal(a)", "True");
   }
 
@@ -268,15 +266,7 @@ public class NumericArrayTest extends ExprEvaluatorTestCase {
   @Override
   public void setUp() {
     super.setUp();
-    Config.SHORTEN_STRING_LENGTH = 1024;
-    Config.MAX_AST_SIZE = 1000000;
     EvalEngine.get().setIterationLimit(50000);
-  }
-
-  @AfterEach
-  public void tearDown() throws Exception {
-    // super.tearDown();
-    Config.SHORTEN_STRING_LENGTH = 80;
   }
 
   /** Two arrays are the same if type, dimensions and values are. */

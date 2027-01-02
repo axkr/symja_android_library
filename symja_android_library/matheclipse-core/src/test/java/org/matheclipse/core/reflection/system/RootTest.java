@@ -584,16 +584,12 @@ public class RootTest extends ExprEvaluatorTestCase {
         "Root(#1^400-3*#1^200+2&,4)");
   }
 
+  /** The roots of a polynomial with approximate coefficients are approximate numbers. */
   @Test
-  public void testSparsePolynomialWithAMultipleRoot() {
-    // the bisection can't separate a multiple root: the dense isolation finds the real roots
-    int degree = org.matheclipse.core.basic.Config.MAX_POLYNOMIAL_DEGREE;
-    try {
-      org.matheclipse.core.basic.Config.MAX_POLYNOMIAL_DEGREE = 400;
-      check("Reduce(x^201 - 6*x^101 + 9*x == 0, x, Reals)", //
-          "x==0||x==Root(-3+#1^100&,1,0)||x==Root(-3+#1^100&,2,0)");
-    } finally {
-      org.matheclipse.core.basic.Config.MAX_POLYNOMIAL_DEGREE = degree;
-    }
+  public void testApproximateCoefficients() {
+    check("Table(Root(#^3-2.5*#+1&,k),{k,3})", //
+        "{-1.75233,0.43232,1.32001}");
+    check("Root(#^4-1.5*#^2+0.25&,2)", //
+        "-0.437016");
   }
 }

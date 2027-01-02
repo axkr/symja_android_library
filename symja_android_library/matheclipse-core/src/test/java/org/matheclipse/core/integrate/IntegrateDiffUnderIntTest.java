@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
@@ -18,6 +19,7 @@ import org.matheclipse.core.interfaces.IExpr;
  * The stage is driven directly rather than through <code>Integrate</code>, so that a case which
  * some other stage of the cascade can also do still tells us whether this one is right.
  */
+@Isolated("switches integration algorithms of the JVM")
 public class IntegrateDiffUnderIntTest {
 
   private ExprEvaluator evaluator;

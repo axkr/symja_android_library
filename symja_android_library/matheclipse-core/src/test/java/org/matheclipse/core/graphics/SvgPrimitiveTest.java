@@ -11,7 +11,6 @@ import java.util.Locale;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
@@ -37,11 +36,6 @@ public class SvgPrimitiveTest {
   @BeforeAll
   public static void setUpEngine() {
     Locale.setDefault(Locale.US);
-    // Other test classes lower these shared limits; a density style plot legitimately builds a
-    // large expression (one rectangle per cell), so the ceiling has to be restored here rather
-    // than inherited from whichever test ran last.
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
-    Config.MAX_MATRIX_DIMENSION_SIZE = Integer.MAX_VALUE;
     try {
       F.await();
     } catch (InterruptedException ie) {

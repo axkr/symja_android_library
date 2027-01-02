@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.ortools.constraintsolver.Assignment;
 import org.matheclipse.ortools.routing.Dimension;
 import org.matheclipse.ortools.routing.FirstSolutionStrategy;
@@ -35,6 +36,7 @@ import org.matheclipse.ortools.util.Duration;
  * and checks the feasibility of the printed routes, the consistency of the printed costs and the
  * objective against exact optima (small TSPs) or the values of the OR-Tools guide.
  */
+@Isolated("captures System.out")
 public class RoutingSamplesTest {
 
   private static final List<Integer> DEPOT = Collections.singletonList(0);

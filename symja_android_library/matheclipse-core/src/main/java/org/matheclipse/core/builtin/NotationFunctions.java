@@ -84,7 +84,7 @@ public final class NotationFunctions {
 
     @Override
     public IExpr evaluateSet(IExpr rightHandSide, boolean setDelayed, final EvalEngine engine) {
-      EvalEngine.incEpoch();
+      engine.engineStateChanged();
       engine.setDollarValue(S.$DefaultFont, rightHandSide);
       return rightHandSide;
     }

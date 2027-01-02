@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.RuleCreationError;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -20,6 +21,7 @@ import org.matheclipse.core.interfaces.ISymbol;
  * <code>System`</code> or <code>Rubi`</code> context is one JVM-wide instance which every
  * {@link EvalEngine} shares, so the rejected call changed the symbol for every other thread.
  */
+@Isolated("changes the attributes of Sin for all engines")
 public class SymbolAttributesTest {
 
   @BeforeEach

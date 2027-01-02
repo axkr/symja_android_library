@@ -6,10 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.net.InetAddress;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 
 /** Which addresses a kernel that is not the user's own may read. Nothing here opens a connection. */
+@Isolated("switches the file access of the JVM on")
 public class WebFetchTest {
 
   private static boolean isPublic(String literal) throws IOException {

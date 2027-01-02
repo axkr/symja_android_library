@@ -451,6 +451,15 @@ public interface IFunctionEvaluator extends IEvaluator {
         F.List(ast, F.ZZ(ast.argSize()), F.ZZ(expected)), engine);
   }
 
+  /**
+   * Whether the engine may remember the result of a call until the end of the input. Only for a
+   * function which is expensive, and whose result depends on nothing but its evaluated arguments,
+   * the assumptions, the definitions and the evaluation modes.
+   */
+  default boolean isResultRemembered() {
+    return false;
+  }
+
   /** {@inheritDoc} */
   @Override
   default int status() {

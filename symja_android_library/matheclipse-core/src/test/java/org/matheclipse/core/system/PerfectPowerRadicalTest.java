@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Test;
  * Integrals with the root of a perfect power, like <code>((x^2+2)^3)^(1/3)</code>, which is the
  * function without the root times a factor that is constant between its jumps.
  */
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class PerfectPowerRadicalTest extends ExprEvaluatorTestCase {
 
   /** The derivative of the antiderivative at two points, and whether the integral is solved. */

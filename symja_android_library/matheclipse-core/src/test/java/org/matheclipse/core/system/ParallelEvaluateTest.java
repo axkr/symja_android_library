@@ -13,6 +13,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
@@ -21,6 +22,7 @@ import org.matheclipse.core.io.link.KernelLinkServer;
 import org.matheclipse.parser.client.ParserConfig;
 
 /** <code>ParallelEvaluate</code> and <code>DistributeDefinitions</code> with kernels in processes. */
+@ResourceLock(TestResources.OS_ACCESS)
 public class ParallelEvaluateTest extends ExprEvaluatorTestCase {
 
   /** A kernel which is driven over its standard input and output. */

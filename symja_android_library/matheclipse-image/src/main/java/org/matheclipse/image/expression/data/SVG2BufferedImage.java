@@ -25,6 +25,9 @@ public class SVG2BufferedImage {
   /** The most samples a picture is drawn with, which bounds the memory it takes. */
   private static final long MAX_SAMPLES = 64_000_000L;
 
+  /** The SVG library keeps the fonts of all drawings in one map without synchronization. */
+  private static final Object RENDER_LOCK = new Object();
+
   /**
    * Converts an SVG string into a BufferedImage.
    *
@@ -81,7 +84,9 @@ public class SVG2BufferedImage {
       g2d.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
       g2d.scale(samples, samples);
 
-      doc.render(null, g2d);
+      synchronized (RENDER_LOCK) {
+        doc.render(null, g2d);
+      }
     } finally {
       g2d.dispose();
     }

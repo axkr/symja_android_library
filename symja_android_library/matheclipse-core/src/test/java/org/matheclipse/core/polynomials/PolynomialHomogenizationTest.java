@@ -2,6 +2,7 @@ package org.matheclipse.core.polynomials;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.eval.EvalAttributes;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -20,6 +21,7 @@ import org.matheclipse.core.system.ExprEvaluatorTestCase;
  * "https://www.research.ed.ac.uk/portal/files/413486/Solving_Symbolic_Equations_%20with_PRESS.pdf">Solving
  * Symbolic Equations with PRESS</a>
  */
+@Isolated("expects names with a counter of the JVM")
 public class PolynomialHomogenizationTest extends ExprEvaluatorTestCase {
 
   public static final IBuiltInSymbol Homogenization =

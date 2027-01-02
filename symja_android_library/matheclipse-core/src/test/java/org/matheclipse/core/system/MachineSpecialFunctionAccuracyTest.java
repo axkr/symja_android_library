@@ -1,6 +1,7 @@
 package org.matheclipse.core.system;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.expression.DMath;
 
@@ -8,6 +9,7 @@ import org.matheclipse.core.expression.DMath;
  * Machine values of special functions which are rounded correctly. <code>SetPrecision(x, 20)</code>
  * shows the binary value of a machine number <code>x</code>, so a wrong last bit is visible.
  */
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class MachineSpecialFunctionAccuracyTest extends ExprEvaluatorTestCase {
 
   @Test

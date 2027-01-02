@@ -1,6 +1,8 @@
 package org.matheclipse.core.compile;
 
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.expression.F;
+import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 
@@ -37,19 +39,33 @@ public interface IExprCompiler {
   }
 
   /**
-   * Compile <code>function</code> of the single real <code>variable</code>.
+   * Compile one or more functions of the same real <code>variables</code> to one function.
    *
    * <p>
    * Compilation fails routinely - for an unsupported head, a symbolic subexpression, or a Java
    * compiler error - so callers must always keep a non-compiled path. Failures are reported through
    * {@link org.matheclipse.core.eval.Errors} and are not thrown.
    *
+   * @param functions the expression to compile, or a list of expressions
+   * @param variables the list of the arguments of the compiled function
+   * @param engine the evaluation engine
+   * @return the compiled function, or <code>null</code> if the expression cannot be compiled
+   * @see org.matheclipse.core.generic.CompiledRealFunction
+   */
+  ICompiledFunction compileReal(IExpr functions, IAST variables, EvalEngine engine);
+
+  /**
+   * Compile <code>function</code> of the single real <code>variable</code>, see
+   * {@link #compileReal(IExpr, IAST, EvalEngine)}.
+   *
    * @param function the expression to compile
    * @param variable the single argument of the compiled function
    * @param engine the evaluation engine
    * @return the compiled function, or <code>null</code> if the expression cannot be compiled
    */
-  ICompiledFunction compileReal(IExpr function, ISymbol variable, EvalEngine engine);
+  default ICompiledFunction compileReal(IExpr function, ISymbol variable, EvalEngine engine) {
+    return compileReal(function, F.list(variable), engine);
+  }
 }
 
 /**

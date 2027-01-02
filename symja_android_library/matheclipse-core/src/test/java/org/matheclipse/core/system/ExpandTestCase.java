@@ -19,6 +19,7 @@ import static org.matheclipse.core.expression.S.y;
 import static org.matheclipse.core.expression.S.z;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.EvalEngine;
@@ -27,6 +28,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 
+@Isolated("changes a size limit of the JVM")
 public class ExpandTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testExpand() {

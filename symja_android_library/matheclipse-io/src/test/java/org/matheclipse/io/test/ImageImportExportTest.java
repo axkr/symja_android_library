@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -26,6 +27,7 @@ import org.matheclipse.io.IOInit;
  * nested matrix of pixel values and now evaluates to an <code>Image</code> object.
  * <code>ImageData</code> recovers the old value.
  */
+@Isolated("sets Config.FILESYSTEM_ENABLED")
 public class ImageImportExportTest {
 
   @BeforeAll

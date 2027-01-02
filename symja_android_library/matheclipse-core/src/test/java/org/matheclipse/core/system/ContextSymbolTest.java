@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 
 /**
@@ -21,6 +22,7 @@ import org.matheclipse.core.basic.Config;
  * <code>Internal`Kernel`x</code> in a package became a bare <code>x</code> in whatever context
  * happened to be current.
  */
+@Isolated("switches the file access of the JVM on")
 public class ContextSymbolTest extends ExprEvaluatorTestCase {
 
   @Test

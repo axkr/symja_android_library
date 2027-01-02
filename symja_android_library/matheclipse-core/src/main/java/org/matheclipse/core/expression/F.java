@@ -97,6 +97,7 @@ import org.matheclipse.core.parser.ExprParserFactory;
 import org.matheclipse.core.patternmatching.IPatternMap;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.visit.VisitorLevelSpecification;
+import org.matheclipse.external.apfloat.spi.CompactBuilderFactory;
 import org.matheclipse.external.apfloat.ApfloatTolerance;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.parser.client.SyntaxError;
@@ -5888,7 +5889,8 @@ public class F extends S {
     long memoryThreshold = Math.max(maxMemoryBlockSize >> 10, 65536);
     int blockSize = Util.round2down((int) Math.min(memoryThreshold, java.lang.Integer.MAX_VALUE));
     ApfloatContext ctx = ApfloatContext.getContext();
-    ctx.setProperty(ApfloatContext.BUILDER_FACTORY, "org.apfloat.internal.LongBuilderFactory");
+    // the same class as in the resource apfloat.properties
+    ctx.setBuilderFactory(new CompactBuilderFactory());
     ctx.setProperty(ApfloatContext.CACHE_L1_SIZE, "8192");
     ctx.setProperty(ApfloatContext.CACHE_L2_SIZE, "262144");
     ctx.setProperty(ApfloatContext.CACHE_BURST, "32");

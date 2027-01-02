@@ -274,4 +274,16 @@ public class AlgebraicNumberTest extends ExprEvaluatorTestCase {
     check("RootReduce(1/(1+Sqrt(2)))", //
         "-1+Sqrt(2)");
   }
+
+  /** A common field of three radicals, which are written as polynomials in one root. */
+  @Test
+  public void testToNumberFieldOfSeveralRadicals() {
+    check("Chop(N(ToNumberField({2^(1/3),Sqrt(3),I})))", //
+        "{1.25992,1.73205,I*1.0}");
+    check("RootReduce(2^(1/3)+Sqrt(3)+I)", //
+        "Root(4624-3264*#1-960*#1^2-2848*#1^3+1680*#1^4+1344*#1^5-424*#1^6+96*#1^8-8*#1^9-\n" //
+            + "12*#1^10+#1^12&,12,0)");
+    check("ToNumberField(Sqrt(2)+Sqrt(3)+Sqrt(7))", //
+        "AlgebraicNumber(Root(400-1728*#1^2+536*#1^4-48*#1^6+#1^8&,8,0),{0,1,0,0,0,0,0,0})");
+  }
 }

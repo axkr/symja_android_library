@@ -37,6 +37,10 @@ import xml.etree.ElementTree as ET
 # test methods over half a second moved to the slow tier: 11328 tests in 120s, slowest
 # single test 1.2s.
 #
+# The test classes of the larger modules run concurrently in one JVM, one thread per core. The time
+# of a method is its wall-clock time next to the other threads, and the total is the sum over all
+# threads, not the duration of the build.
+#
 # MAX_METHOD_SECONDS is the one-second rule with room for runner noise: a test near the
 # limit locally must not fail the build for someone else. It still catches the tests that
 # actually matter - the ones tagged @Tag(TestTags.SLOW) run 20-90s here.

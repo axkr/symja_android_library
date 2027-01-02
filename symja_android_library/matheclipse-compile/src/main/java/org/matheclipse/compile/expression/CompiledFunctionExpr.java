@@ -10,6 +10,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IDataExpr;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -207,6 +208,30 @@ public class CompiledFunctionExpr implements IDataExpr<Class<?>>, ICompiledFunct
   public double evalDouble(double arg, EvalEngine engine) {
     IExpr result = evaluate(F.unaryAST1(this, F.num(arg)), engine);
     return result.isPresent() ? result.evalfNaN() : Double.NaN;
+  }
+
+  @Override
+  public boolean evalDouble(double[] args, double[] results, EvalEngine engine) {
+    final IASTAppendable call = F.ast(this, args.length);
+    for (double arg : args) {
+      call.append(F.num(arg));
+    }
+    final IExpr result = evaluate(call, engine);
+    if (!result.isList()) {
+      if (results.length != 1 || result.isNIL()) {
+        return false;
+      }
+      results[0] = result.evalfNaN();
+      return true;
+    }
+    final IAST values = (IAST) result;
+    if (values.argSize() != results.length) {
+      return false;
+    }
+    for (int i = 0; i < results.length; i++) {
+      results[i] = values.get(i + 1).evalfNaN();
+    }
+    return true;
   }
 
   public int getAttributes() {

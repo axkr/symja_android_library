@@ -3,6 +3,7 @@ package org.matheclipse.core.integrate;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.system.TestTags;
 
 /**
@@ -10,6 +11,7 @@ import org.matheclipse.core.system.TestTags;
  * ({@link DerivativeDivides}), now wired into the {@code Integrate} Automatic cascade ahead of the
  * Rubi rules.
  */
+@Isolated("switches integration algorithms of the JVM")
 public class IntegrateDerivativeDividesTest extends AbstractIntegrateCorpusTest {
 
   /**

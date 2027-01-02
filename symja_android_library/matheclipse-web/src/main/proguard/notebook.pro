@@ -141,6 +141,7 @@
 
 # Service implementations (META-INF/services of the jar set).
 -keep class org.apfloat.internal.*BuilderFactory { <init>(); }
+-keep class org.matheclipse.external.apfloat.spi.CompactBuilderFactory { <init>(); }
 -keep class com.fasterxml.jackson.core.JsonFactory { <init>(); }
 -keep class com.fasterxml.jackson.databind.ObjectMapper { <init>(); }
 

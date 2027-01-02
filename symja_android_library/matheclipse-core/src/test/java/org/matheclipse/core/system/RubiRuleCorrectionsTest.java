@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
  * right-hand side, a function name which belongs to a neighbouring rule, or a missing condition.
  * Each antiderivative was checked by differentiating it numerically.
  */
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class RubiRuleCorrectionsTest extends ExprEvaluatorTestCase {
 
   @Test

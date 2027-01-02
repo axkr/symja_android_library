@@ -9,9 +9,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
@@ -35,15 +36,14 @@ import org.matheclipse.core.interfaces.IExpr;
  * parameters it declares and discards the rest, so a caller may write {@code Function({x, y}, ...)}
  * for a plot that supplies three coordinates.
  */
+@Execution(ExecutionMode.CONCURRENT)
 public class RegionFunctionTest {
 
-  private static ExprEvaluator evaluator;
+  private ExprEvaluator evaluator;
 
-  @BeforeAll
-  public static void setUpEngine() {
+  @BeforeEach
+  public void setUpEngine() {
     Locale.setDefault(Locale.US);
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
-    Config.MAX_MATRIX_DIMENSION_SIZE = Integer.MAX_VALUE;
     try {
       F.await();
     } catch (InterruptedException ie) {
@@ -57,7 +57,7 @@ public class RegionFunctionTest {
     evaluator.eval("ClearAll(a,b,c,f,i,j,k,n,p,r,s,t,u,v,w,x,y,z)");
   }
 
-  private static int count(String expression) {
+  private int count(String expression) {
     IExpr result = evaluator.eval(expression);
     int value = result.toIntDefault(-1);
     assertTrue(value >= 0, expression + " did not count anything: " + result);
@@ -65,29 +65,29 @@ public class RegionFunctionTest {
   }
 
   /** The least and the greatest squared distance from the origin of a point of a polygon. */
-  private static String shadedRadii(String plot) {
+  private String shadedRadii(String plot) {
     return "With({g = " + plot + "}, MinMax(Map(#.# &, "
         + "First(Cases(g, GraphicsComplex(q_, ___) :> q, Infinity))"
         + "[[Union(Flatten(Cases(g, Polygon(l_) :> l, Infinity)))]])))";
   }
 
   /** How many separate polylines the graphic carries. */
-  private static int lines(String plot) {
+  private int lines(String plot) {
     return count("Length(Cases(" + plot + ",_Line,Infinity))");
   }
 
   /** How many points those polylines are drawn through, all of them together. */
-  private static int linePoints(String plot) {
+  private int linePoints(String plot) {
     return count("Total(Cases(" + plot + ",Line(l_):>Length(l),Infinity))");
   }
 
   /** How many vertices a {@code GraphicsComplex} was built from. */
-  private static int vertices(String plot) {
+  private int vertices(String plot) {
     return count("Total(Cases(" + plot + ",GraphicsComplex(v_,__):>Length(v),Infinity))");
   }
 
   /** How many corners the drawn polygons have, all of them together. */
-  private static int polygonPoints(String plot) {
+  private int polygonPoints(String plot) {
     return count("Total(Cases(" + plot + ",Polygon(l_):>Length(l),Infinity))");
   }
 
@@ -95,7 +95,7 @@ public class RegionFunctionTest {
    * How many raster cells were left unpainted: the cells of fully transparent colour. A raster's
    * cells are numbers, {r, g, b} or {r, g, b, a}.
    */
-  private static int transparentCells(String plot) {
+  private int transparentCells(String plot) {
     return count(
         "Count(Flatten(Cases(" + plot + ",Raster(d_,___):>d,Infinity),2)," + "{_,_,_,a_/;a==0})");
   }
@@ -364,7 +364,7 @@ public class RegionFunctionTest {
   }
 
   /** The sides of the polygons as pairs of points, and how many polygons each belongs to. */
-  private static Map<Set<IExpr>, Integer> polygonSides(IExpr graphic) {
+  private Map<Set<IExpr>, Integer> polygonSides(IExpr graphic) {
     Map<Set<IExpr>, Integer> sides = new HashMap<>();
     IAST points = (IAST) evaluator.getEvalEngine()
         .evaluate(F.First(F.Cases(graphic, F.$b(S.GraphicsComplex), F.CInfinity))).first();
@@ -387,7 +387,7 @@ public class RegionFunctionTest {
   }
 
   /** The segments of the lines as pairs of points, the points taken from the complex or given. */
-  private static Set<Set<IExpr>> lineSegments(IExpr graphic) {
+  private Set<Set<IExpr>> lineSegments(IExpr graphic) {
     Set<Set<IExpr>> segments = new HashSet<>();
     IAST points = (IAST) evaluator.getEvalEngine()
         .evaluate(F.First(F.Cases(graphic, F.$b(S.GraphicsComplex), F.CInfinity))).first();
@@ -488,7 +488,7 @@ public class RegionFunctionTest {
    * The polylines of a {@code Line} as {@code {x, y}} points: {@code points} are given as they are
    * or as vertex numbers of the complex with the coordinates {@code vertices}.
    */
-  private static void polylines(IAST points, IAST vertices, List<double[][]> result) {
+  private void polylines(IAST points, IAST vertices, List<double[][]> result) {
     if (points.arg1().isList() && points.arg1().first().isList()
         || points.arg1().isList() && points.arg1().first().isInteger()) {
       for (IExpr part : points) {
@@ -506,7 +506,7 @@ public class RegionFunctionTest {
   }
 
   /** The lines drawn in {@code Yellow}, which is the style the outline is asked for in. */
-  private static List<double[][]> yellowLines(String plot) {
+  private List<double[][]> yellowLines(String plot) {
     List<double[][]> result = new ArrayList<>();
     IExpr graphic = evaluator.eval(plot);
     IAST complexes = (IAST) evaluator.getEvalEngine()
@@ -631,7 +631,7 @@ public class RegionFunctionTest {
   // -----------------------------------------------------------------------------------------
 
   /** The value of an expression that evaluates to one real number. */
-  private static double number(String expression) {
+  private double number(String expression) {
     IExpr result = evaluator.eval(expression);
     double value = result.evalfNaN();
     assertTrue(Double.isFinite(value), expression + " is not a number: " + result);

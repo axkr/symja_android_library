@@ -2,8 +2,10 @@ package org.matheclipse.core.system;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 
+@Isolated("switches the file access of the JVM on")
 public class ParallelTableTest extends ExprEvaluatorTestCase {
 
   @Test

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.tasks.EventLoop;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 /**
  * Scheduled tasks and the pause that runs them.
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Tag;
  * is evaluated. Without that, a main loop written as <code>While[True, Pause[0.01]]</code> - which
  * is how the WLJS notebook's server is written - would spin forever and never do any of its work.
  */
+@ResourceLock(TestResources.OS_ACCESS)
 public class EventLoopTest extends ExprEvaluatorTestCase {
 
   @AfterEach

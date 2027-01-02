@@ -5,7 +5,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
@@ -15,6 +16,8 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.matheclipse.core.system.TestTags;
 
 /**
@@ -32,15 +35,15 @@ import org.matheclipse.core.system.TestTags;
  * asserted to be exact: an entry that starts working has to be removed, so the list cannot quietly
  * rot. It is the honest inventory of what is still unimplemented in 3D.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class Graphics3DOptionMatrixTest {
 
-  private static ExprEvaluator evaluator;
+  private ExprEvaluator evaluator;
 
-  @BeforeAll
-  public static void setUpEngine() {
+  @BeforeEach
+  public void setUpEngine() {
     Locale.setDefault(Locale.US);
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
-    Config.MAX_MATRIX_DIMENSION_SIZE = Integer.MAX_VALUE;
     Config.FILESYSTEM_ENABLED = false;
     try {
       F.await();
@@ -253,7 +256,7 @@ public class Graphics3DOptionMatrixTest {
     assertTrue(coarse.contains("{1.0,1.0,2.0}"), coarse);
   }
 
-  private static boolean isGraphics3D(IExpr expr) {
+  private boolean isGraphics3D(IExpr expr) {
     // PlotLegends returns Legended[Graphics3D[...], legend], which is the shape both renderers
     // read, so the graphic is the argument underneath the wrapper
     if (expr.isAST(S.Legended, 3)) {
@@ -262,7 +265,7 @@ public class Graphics3DOptionMatrixTest {
     return expr.isAST() && ((IAST) expr).topHead().toString().equals("Graphics3D");
   }
 
-  private static String head(IExpr expr) {
+  private String head(IExpr expr) {
     String s = expr.toString();
     return s.length() > 120 ? s.substring(0, 120) + "..." : s;
   }

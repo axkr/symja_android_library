@@ -5,11 +5,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.io.system.AbstractTestCase;
 
 /** Tests for string functions */
+@Isolated("sets Config.FILESYSTEM_ENABLED")
 public class ExportImportFunctionsTest extends AbstractTestCase {
 
 

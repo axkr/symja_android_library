@@ -10,6 +10,7 @@ import java.util.Random;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.AST2Expr;
 import org.matheclipse.core.eval.EvalEngine;
@@ -32,6 +33,7 @@ import org.matheclipse.parser.client.operator.Precedence;
  * a random value, to TeX. A conversion must not throw an unexpected exception.
  */
 @Tag("slow")
+@Isolated("sets Config.UNPROTECT_ALLOWED")
 public class TeXFuzzTest {
 
   /** A fixed seed, so that a failure can be repeated. */

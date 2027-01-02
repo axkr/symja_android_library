@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.io.net.SocketRegistry;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 /**
  * TCP sockets over the loopback interface.
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Tag;
  * Every test opens its server on port <code>0</code> and asks the socket which port it actually
  * got, so two runs at once cannot collide.
  */
+@ResourceLock(TestResources.OS_ACCESS)
 public class SocketFunctionsTest extends ExprEvaluatorTestCase {
 
   @AfterEach

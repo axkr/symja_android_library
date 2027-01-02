@@ -1,6 +1,7 @@
 package org.matheclipse.core.system;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.expression.DMath;
@@ -9,6 +10,7 @@ import org.matheclipse.core.expression.DMath;
  * Transcendental equations and extrema with inexact numbers: all real roots are found, or none are
  * given if there are infinitely many.
  */
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class InexactEquationRootsTest extends ExprEvaluatorTestCase {
 
   @Test

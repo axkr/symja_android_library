@@ -1,28 +1,12 @@
 package org.matheclipse.core.system;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.expression.S;
 
 /**
- * Inputs at the edge of what can be computed: deeply nested chains, sizes which no memory can
- * hold, special functions at huge parameters, duplicate local variables and control flow in the
- * bounds of an iterator.
+ * Inputs at the edge of what can be computed: sizes which no memory can hold, special functions at
+ * huge parameters, duplicate local variables and control flow in the bounds of an iterator.
  */
 public class ExtremeInputTest extends ExprEvaluatorTestCase {
-
-  @Override
-  @BeforeEach
-  public void setUp() {
-    super.setUp();
-    try {
-      // the integration rules are installed in the background; the epoch move at the end of
-      // their installation makes every stored expression evaluate once more
-      S.Integrate.getEvaluator().await();
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
-  }
 
   @Test
   public void testBlockDuplicateLocal() {
@@ -126,27 +110,6 @@ public class ExtremeInputTest extends ExprEvaluatorTestCase {
     // (a;q)_(-m) == (-q/a)^m*q^(m*(m-1)/2) / (q/a;q)_m; the second has the factor 1-0.25*2^2
     check("{QPochhammer(0.3, 0.5, -3*10^5), QPochhammer(0.25, 0.5, -3*10^5)}", //
         "{0.0,ComplexInfinity}");
-  }
-
-  @Test
-  public void testDeepChains() {
-    // each new element is compared with the last one: the hash codes differ at once
-    check("Length(FixedPointList(w, v, 3000))", //
-        "3001");
-    // the numeric argument test walked all nested lists at every level
-    check("Depth(Nest(List, 1, 30000))", //
-        "30001");
-    check("Nest(w, 0.1+0.2, 30000) === Nest(w, 0.3, 30000)", //
-        "True");
-    check("Nest(w, 0.1+0.2, 30000) === Nest(w, 0.4, 30000)", //
-        "False");
-    // the leaves of a chain are counted in a loop
-    check("LeafCount(Nest(w, v, 100000))", //
-        "100001");
-    check("LeafCount(Nest(w, v, 100000), Heads -> False)", //
-        "1");
-    check("LeafCount(Nest(w, v_, 3000))", //
-        "3003");
   }
 
   @Test

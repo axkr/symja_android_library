@@ -1,8 +1,10 @@
 package org.matheclipse.core.system;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.parser.client.ParserConfig;
 
+@Isolated("changes the parser settings of the JVM")
 public class ForceTimesOperatorTest extends ExprEvaluatorTestCase {
 
   @Test

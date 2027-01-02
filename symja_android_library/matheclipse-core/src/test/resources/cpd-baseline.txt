@@ -1,0 +1,3 @@
+# Known duplicated blocks for DuplicateCodeTest, one line per block: the files it
+# occurs in. Regenerate with -Dcpd.updateBaseline=true and keep
+# cpd.maxAllowedViolations in pom.xml at the number of lines below.

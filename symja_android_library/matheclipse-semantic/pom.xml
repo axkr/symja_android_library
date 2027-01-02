@@ -25,6 +25,7 @@
 	</licenses>
 
 	<properties>
+		<symja.test.parallel>${symja.test.parallelTier}</symja.test.parallel>
 		<rdf4j.version>5.3.3</rdf4j.version>
 	</properties>
 

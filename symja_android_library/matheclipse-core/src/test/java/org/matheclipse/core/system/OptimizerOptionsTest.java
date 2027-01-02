@@ -1,11 +1,13 @@
 package org.matheclipse.core.system;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 /**
  * The options and argument forms of the numerical optimizers and of <code>FindRoot</code>, rules as
  * arguments which are no options, and the bin specifications of <code>Histogram</code>.
  */
+@Isolated("<code>SetOptions</code> of a built-in function holds for the JVM")
 public class OptimizerOptionsTest extends ExprEvaluatorTestCase {
 
   @Test

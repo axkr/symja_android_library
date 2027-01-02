@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.ortools.sat.BoolVar;
 import org.matheclipse.ortools.sat.CpModel;
 import org.matheclipse.ortools.sat.IntVar;
@@ -29,6 +30,7 @@ import org.matheclipse.ortools.testutil.OutputCapture;
  * computed independently in the test (brute force, dynamic programming or a short argument), and
  * every printed solution is checked against the sample's model.
  */
+@Isolated("captures System.out")
 public class SatSamplesTest {
 
   private static final Pattern ASSIGNED =

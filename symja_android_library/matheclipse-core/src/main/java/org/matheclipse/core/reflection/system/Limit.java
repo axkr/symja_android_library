@@ -48,6 +48,11 @@ import org.matheclipse.core.series.LeadTerm;
 
 public final class Limit extends AbstractFunctionOptionEvaluator {
 
+  @Override
+  public boolean isResultRemembered() {
+    return true;
+  }
+
   /** Direction of limit computation */
   static enum Direction {
     /** Compute the limit approaching from larger real values. */

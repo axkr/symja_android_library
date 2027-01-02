@@ -4,9 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.PrintStream;
 import java.io.StringWriter;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.util.WriterOutputStream;
 import org.matheclipse.core.expression.F;
@@ -1757,16 +1755,7 @@ public class AssociationTest extends ExprEvaluatorTestCase {
   @Override
   public void setUp() {
     super.setUp();
-    Config.SHORTEN_STRING_LENGTH = 1024;
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
     EvalEngine.get().setIterationLimit(50000);
-  }
-
-  @AfterEach
-  public void tearDown() throws Exception {
-    // super.tearDown();
-    Config.MAX_AST_SIZE = 1000000;
-    Config.SHORTEN_STRING_LENGTH = 80;
   }
 
   /** KeyDrop takes Key off a key, which names a key that is a list; KeyTake keeps it. */

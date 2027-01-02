@@ -55,6 +55,13 @@ public class RealRootIsolationTest {
   }
 
   @Test
+  public void multipleRootAtZeroHasNoIsolation() {
+    // 2*x^4 - 5*x^2: halving the interval which begins at the double root 0 did not end
+    assertNull(RealRootIsolation.isolate(poly(0, 0, -5, 0, 2)));
+    assertNull(RealRootIsolation.realRoots(poly(0, 0, 0, 3, 2)));
+  }
+
+  @Test
   public void noRealRoot() {
     assertEquals(0, RealRootIsolation.realRoots(poly(1, 0, 1)).length);
     assertEquals(0, RealRootIsolation.realRoots(poly(5)).length);

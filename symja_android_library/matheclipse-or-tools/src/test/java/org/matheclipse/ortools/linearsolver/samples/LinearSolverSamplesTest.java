@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.ortools.init.OrToolsVersion;
 import org.matheclipse.ortools.testutil.OutputCapture;
 
@@ -19,6 +20,7 @@ import org.matheclipse.ortools.testutil.OutputCapture;
  * their runs must print the same optimum. The model builder samples are run by
  * <code>ModelBuilderSamplesTest</code>.
  */
+@Isolated("captures System.out")
 public class LinearSolverSamplesTest {
 
   private static final double TOLERANCE = 1e-6;

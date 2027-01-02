@@ -7,6 +7,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
@@ -17,6 +18,7 @@ import org.matheclipse.core.expression.S;
  * change what another one computes. If the JVM is one kernel, a definition may change a built-in
  * for all of the kernel.
  */
+@Isolated("changes settings of the JVM")
 public class SharedJvmTest extends ExprEvaluatorTestCase {
 
   @AfterEach

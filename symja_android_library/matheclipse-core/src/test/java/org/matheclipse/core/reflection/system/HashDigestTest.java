@@ -7,9 +7,11 @@ import org.matheclipse.core.basic.Config;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.system.ExprEvaluatorTestCase;
 
 /** The digest types and formats of <code>Hash</code>. */
+@Isolated("switches the file access of the JVM on")
 public class HashDigestTest extends ExprEvaluatorTestCase {
 
   /**

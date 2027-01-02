@@ -13,6 +13,7 @@ import java.util.Arrays;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
@@ -27,6 +28,7 @@ import org.matheclipse.io.convert.matlab.Mat5Symja;
 import org.matheclipse.core.io.ImageFormat;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
 
+@Isolated("sets Config.FILESYSTEM_ENABLED")
 public class ImportTest {
 
   @BeforeAll

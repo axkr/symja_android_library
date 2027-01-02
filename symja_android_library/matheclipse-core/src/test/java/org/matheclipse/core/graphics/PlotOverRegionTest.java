@@ -4,24 +4,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Locale;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IExpr;
 
 /** Plots of two variables over <code>Element({x, y}, region)</code> in place of two ranges. */
+@Execution(ExecutionMode.CONCURRENT)
 public class PlotOverRegionTest {
 
-  private static ExprEvaluator evaluator;
+  private ExprEvaluator evaluator;
 
-  @BeforeAll
-  public static void setUpEngine() {
+  @BeforeEach
+  public void setUpEngine() {
     Locale.setDefault(Locale.US);
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
-    Config.MAX_MATRIX_DIMENSION_SIZE = Integer.MAX_VALUE;
     try {
       F.await();
     } catch (InterruptedException ie) {
@@ -35,14 +35,14 @@ public class PlotOverRegionTest {
     evaluator.eval("ClearAll(u,v,w,x,y,z)");
   }
 
-  private static void assertSamePicture(String head, String expected, String actual) {
+  private void assertSamePicture(String head, String expected, String actual) {
     IExpr picture = evaluator.eval(actual);
     assertEquals(head, picture.head().toString(), actual);
     assertEquals(evaluator.eval(expected), picture, actual);
   }
 
   /** The surfaces have the same points, the style of a surface over a region is another one. */
-  private static void assertSamePoints(String expected, String actual) {
+  private void assertSamePoints(String expected, String actual) {
     final String points = "Cases(%s,GraphicsComplex(p_,___):>p,{0,Infinity})";
     final IExpr found = evaluator.eval(String.format(points, actual));
     assertEquals(1, found.argSize(), actual);
@@ -86,7 +86,7 @@ public class PlotOverRegionTest {
 
   private static final String BLUE = "RGBColor(0.368417,0.506779,0.709798)";
 
-  private static String style(String options) {
+  private String style(String options) {
     return evaluator.eval("ParametricPlot3D({u,v,u*v},Element({u,v},Rectangle())" + options
         + ")/.GraphicsComplex(_,primitives_,___):>GraphicsComplex({},primitives)").toString();
   }

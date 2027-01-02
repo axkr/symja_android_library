@@ -6,6 +6,7 @@ import static org.matheclipse.core.expression.F.CInfinity;
 import static org.matheclipse.core.expression.F.Sinc;
 import static org.matheclipse.core.expression.F.Times;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.EvalUtilities;
 import org.matheclipse.core.eval.util.SourceCodeProperties;
@@ -15,6 +16,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.parser.client.ParserConfig;
 
 /** */
+@Isolated("changes the parser settings of the JVM")
 public class JavaFormTestCase extends ExprEvaluatorTestCase {
 
   @Test

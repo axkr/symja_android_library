@@ -6,9 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Locale;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
@@ -16,23 +14,29 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.matheclipse.core.system.TestTags;
 
 /**
  * What a three dimensional picture shows: the automatic range of a parametric plot with a pole, and
  * the contents cut at the sides of an explicit {@code PlotRange}.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class PlotRange3DClippingTest {
 
   /** <code>x</code> has a pole along a hyperbola and no value between -1/2 and 1/6. */
   private static final String POLE = "ParametricPlot3D[{1/(u^2-v^2+2),u,v},{u,-2,2},{v,-2,2}";
 
-  private static ExprEvaluator evaluator;
+  private ExprEvaluator evaluator;
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
-  @BeforeAll
-  public static void setUpEngine() {
+  @BeforeEach
+  public void setUpEngine() {
     Locale.setDefault(Locale.US);
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
     try {
       F.await();
     } catch (InterruptedException ie) {
@@ -45,7 +49,7 @@ public class PlotRange3DClippingTest {
     evaluator = new ExprEvaluator(engine, false, (short) 100);
   }
 
-  private static JsonNode scene(String input) {
+  private JsonNode scene(String input) {
     IExpr graphic = evaluator.eval(input);
     assertTrue(graphic.isAST(), input + " did not evaluate to a graphic: " + graphic);
     try {
@@ -55,7 +59,7 @@ public class PlotRange3DClippingTest {
     }
   }
 
-  private static JsonNode element(JsonNode scene, String type) {
+  private JsonNode element(JsonNode scene, String type) {
     for (JsonNode element : scene.get("elements")) {
       if (element.get("type").asText().equals(type)) {
         return element;
@@ -64,15 +68,15 @@ public class PlotRange3DClippingTest {
     return null;
   }
 
-  private static double low(JsonNode scene, int axis) {
+  private double low(JsonNode scene, int axis) {
     return scene.get("plotRange").get(axis).get(0).asDouble();
   }
 
-  private static double high(JsonNode scene, int axis) {
+  private double high(JsonNode scene, int axis) {
     return scene.get("plotRange").get(axis).get(1).asDouble();
   }
 
-  private static double span(JsonNode scene, int axis) {
+  private double span(JsonNode scene, int axis) {
     return high(scene, axis) - low(scene, axis);
   }
 
@@ -297,7 +301,7 @@ public class PlotRange3DClippingTest {
   }
 
   /** The smallest and largest coordinate of the vertices of the polygons and lines of a scene. */
-  private static double[] extent(JsonNode scene, int axis) {
+  private double[] extent(JsonNode scene, int axis) {
     double[] extent = {Double.MAX_VALUE, -Double.MAX_VALUE};
     for (JsonNode element : scene.get("elements")) {
       if (element.has("polylines")) {
@@ -309,7 +313,7 @@ public class PlotRange3DClippingTest {
     return extent;
   }
 
-  private static void extend(double[] extent, JsonNode points, int axis) {
+  private void extend(double[] extent, JsonNode points, int axis) {
     for (int i = axis; i < points.size(); i += 3) {
       extent[0] = Math.min(extent[0], points.get(i).asDouble());
       extent[1] = Math.max(extent[1], points.get(i).asDouble());
@@ -352,7 +356,7 @@ public class PlotRange3DClippingTest {
     assertEquals(30.0, x[1], 0.1);
   }
 
-  private static boolean isReciprocal(JsonNode points) {
+  private boolean isReciprocal(JsonNode points) {
     for (int i = 0; i < points.size(); i += 3) {
       double u = points.get(i + 1).asDouble();
       if (Math.abs(points.get(i).asDouble() - 20 * u) > 1e-3) {
@@ -363,7 +367,7 @@ public class PlotRange3DClippingTest {
   }
 
   /** <code>1/(u^2-v^2+2)</code> has one sign on each side of the pole. */
-  private static void assertNoFaceThroughThePole(JsonNode polygon) {
+  private void assertNoFaceThroughThePole(JsonNode polygon) {
     JsonNode points = polygon.get("points");
     JsonNode indices = polygon.get("indices");
     for (int t = 0; t < indices.size(); t += 3) {
@@ -375,11 +379,11 @@ public class PlotRange3DClippingTest {
     }
   }
 
-  private static int faces(String input) {
+  private int faces(String input) {
     return svg(input).split("<polygon").length - 1;
   }
 
-  private static String svg(String input) {
+  private String svg(String input) {
     return SVGGraphics3D.toSVG((IAST) evaluator.eval(input));
   }
 }

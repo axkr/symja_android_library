@@ -6,12 +6,14 @@ import static org.matheclipse.ortools.testutil.OutputCapture.count;
 import static org.matheclipse.ortools.testutil.OutputCapture.numberAfter;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.ortools.testutil.OutputCapture;
 
 /**
  * Runs the samples of the original OR-Tools constraint solver (ported from
  * <code>ortools/constraint_solver/samples/java</code> of OR-Tools 10.0) and checks their output.
  */
+@Isolated("captures System.out")
 public class CpSamplesTest {
 
   /** The number of solutions of CP + IS + FUN = TRUE in base 10, counted by brute force. */

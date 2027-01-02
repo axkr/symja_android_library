@@ -3,9 +3,10 @@ package org.matheclipse.core.graphics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Locale;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.matheclipse.core.basic.Config;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
@@ -21,14 +22,14 @@ import org.matheclipse.core.interfaces.IExpr;
  * They are counted rather than compared, because the numbers say what the picture should look like
  * and a string comparison would not.
  */
+@Execution(ExecutionMode.CONCURRENT)
 public class Plot3DSamplingOptionsTest {
 
-  private static ExprEvaluator evaluator;
+  private ExprEvaluator evaluator;
 
-  @BeforeAll
-  public static void setUpEngine() {
+  @BeforeEach
+  public void setUpEngine() {
     Locale.setDefault(Locale.US);
-    Config.MAX_AST_SIZE = Integer.MAX_VALUE;
     try {
       F.await();
     } catch (InterruptedException ie) {
@@ -43,7 +44,7 @@ public class Plot3DSamplingOptionsTest {
   }
 
   /** How many vertices the surface was built from. */
-  private static int vertices(String plot) {
+  private int vertices(String plot) {
     IExpr count =
         evaluator.eval("Length(First(Cases(" + plot + ", _GraphicsComplex, Infinity))[[1]])");
     assertTrue(count.isInteger(), plot + " did not produce a GraphicsComplex: " + count);
@@ -51,12 +52,12 @@ public class Plot3DSamplingOptionsTest {
   }
 
   /** How many separate lines the graphic carries, mesh and boundary included. */
-  private static int lines(String plot) {
+  private int lines(String plot) {
     return evaluator.eval("Length(Cases(" + plot + ",_Line,Infinity))").toIntDefault(-1);
   }
 
   /** How many times the plotted function was evaluated. */
-  private static int samples(String plot) {
+  private int samples(String plot) {
     String monitored = plot.substring(0, plot.length() - 1) + ",EvaluationMonitor:>n++]";
     return evaluator.eval("Module({n=0}," + monitored + ";n)").toIntDefault(-1);
   }
@@ -156,7 +157,7 @@ public class Plot3DSamplingOptionsTest {
    * The largest difference of <code>measure(point)</code> within one face of a surface: the height
    * of the walls which join the two sides of a jump.
    */
-  private static double highestWall(String plot, String measure) {
+  private double highestWall(String plot, String measure) {
     return evaluator.eval("Module({g=First(Cases(" + plot + ", _GraphicsComplex, Infinity)),r},"
         + "r=Map(" + measure + ",g[[1]]);"
         + "Max(Map(Max(r[[#]])-Min(r[[#]])&,Join@@Cases(g,Polygon(f_,___):>f,Infinity))))").evalf();
@@ -211,7 +212,7 @@ public class Plot3DSamplingOptionsTest {
   }
 
   /** The area of the faces seen from above, which shows a missing cell. */
-  private static double areaFromAbove(String plot) {
+  private double areaFromAbove(String plot) {
     return evaluator.eval("Module({g=First(Cases(" + plot + ",_GraphicsComplex,Infinity)),p},"
         + "p=g[[1]];Total(Map(Abs(Total(Map("
         + "p[[#[[1]],1]]*p[[#[[2]],2]]-p[[#[[2]],1]]*p[[#[[1]],2]]&,"
@@ -265,7 +266,7 @@ public class Plot3DSamplingOptionsTest {
     assertTrue(highestWall(plot + ")", "Last") < 0.3, "the teeth are joined by walls");
   }
 
-  private static int meshSegments(String plot) {
+  private int meshSegments(String plot) {
     String withoutRim = plot.substring(0, plot.length() - 1) + ",BoundaryStyle->None]";
     // every mesh curve is a line of its own; a curve of k points is k - 1 segments
     return evaluator.eval("Total(Map(Length(#) - 1 &, Flatten(Cases(" + withoutRim
@@ -320,7 +321,7 @@ public class Plot3DSamplingOptionsTest {
   }
 
   /** The sum of the areas of all polygons, seen from above. */
-  private static double projectedArea(String plot) {
+  private double projectedArea(String plot) {
     evaluator.eval("cx=First(Cases(" + plot + ", _GraphicsComplex, Infinity))");
     return evaluator.eval("Module({p=cx[[1]],q=Join@@Cases(cx,Polygon(u_,___):>u,Infinity)}," //
         + "Total(Map(Function(c,Abs(Total(Map(Det(p[[#,{1,2}]])&,Partition(c,2,1,1))))/2),q)))")

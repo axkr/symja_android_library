@@ -143,6 +143,18 @@
 		     Run the other tiers with -Pslow-tests, -Pall-tests or -Prubi-corpus. -->
 		<symja.test.excludedGroups>slow,corpus</symja.test.excludedGroups>
 		<symja.test.groups></symja.test.groups>
+		<!-- Run the test classes of a module at the same time, one per CPU core. The methods of a class
+		stay one after the other, unless the class or a superclass like ExprEvaluatorTestCase has
+		@Execution(CONCURRENT). A module takes part with
+		<symja.test.parallel>${symja.test.parallelTier}</symja.test.parallel>; a class in it which
+		changes something the whole JVM shares needs @Isolated, see CONTRIBUTING.md. The profiles with
+		the slow tests and the corpus turn it off: their wall-clock budgets need a core each. -->
+		<symja.test.parallelTier>true</symja.test.parallelTier>
+		<symja.test.parallel>false</symja.test.parallel>
+		<!-- JVM options of a test run of some seconds: most methods run too seldom to pay back the
+		time the optimizing compiler takes for them, so it compiles only the hottest ones. For a run of
+		minutes (the other tiers) the defaults of the JVM are better. A module uses it as its argLine. -->
+		<symja.test.shortRunOptions>-XX:+UseParallelGC -XX:Tier4InvocationThreshold=50000 -XX:Tier4MinInvocationThreshold=6000 -XX:Tier4CompileThreshold=150000 -XX:Tier4BackEdgeThreshold=400000 -XX:-DoEscapeAnalysis -XX:InlineSmallCode=1000</symja.test.shortRunOptions>
 		<!-- The wall-clock budgets of a test JVM are scaled for the machine it
 		runs on, see
 		     org.matheclipse.core.basic.MachineProfile: "auto" measures the machine once per
@@ -734,6 +746,17 @@
 						<!-- Test tiers, see the symja.test.* properties. -->
 						<groups>${symja.test.groups}</groups>
 						<excludedGroups>${symja.test.excludedGroups}</excludedGroups>
+						<properties>
+							<configurationParameters>
+								junit.jupiter.execution.parallel.enabled = ${symja.test.parallel}
+								junit.jupiter.extensions.autodetection.enabled = ${symja.test.parallel}
+								junit.jupiter.execution.parallel.mode.default = same_thread
+								junit.jupiter.testclass.order.default = org.junit.jupiter.api.ClassOrderer$OrderAnnotation
+								junit.jupiter.execution.parallel.mode.classes.default = concurrent
+								junit.jupiter.execution.parallel.config.strategy = dynamic
+								junit.jupiter.execution.parallel.config.executor-service = WORKER_THREAD_POOL
+							</configurationParameters>
+						</properties>
 						<!-- a property of the pom reaches the test JVM only
 						through this -->
 						<systemPropertyVariables>
@@ -943,6 +966,8 @@
 			<properties>
 				<symja.test.excludedGroups></symja.test.excludedGroups>
 				<symja.test.groups>slow</symja.test.groups>
+				<symja.test.parallelTier>false</symja.test.parallelTier>
+				<symja.test.shortRunOptions></symja.test.shortRunOptions>
 				<surefire.timeout>7200</surefire.timeout>
 			</properties>
 		</profile>
@@ -953,6 +978,8 @@
 			<id>all-tests</id>
 			<properties>
 				<symja.test.excludedGroups>corpus</symja.test.excludedGroups>
+				<symja.test.parallelTier>false</symja.test.parallelTier>
+				<symja.test.shortRunOptions></symja.test.shortRunOptions>
 				<surefire.timeout>7200</surefire.timeout>
 			</properties>
 		</profile>
@@ -972,6 +999,8 @@
 			<properties>
 				<symja.test.excludedGroups></symja.test.excludedGroups>
 				<symja.test.groups>corpus</symja.test.groups>
+				<symja.test.parallelTier>false</symja.test.parallelTier>
+				<symja.test.shortRunOptions></symja.test.shortRunOptions>
 				<surefire.timeout>5400</surefire.timeout>
 			</properties>
 			<build>

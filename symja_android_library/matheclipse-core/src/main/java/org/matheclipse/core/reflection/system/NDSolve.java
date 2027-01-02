@@ -9035,18 +9035,19 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    * differential equation along the tangent closest to the one at the last evaluation.
    */
   private static final class ImplicitCurve {
-    /** The independent variable. */
-    private final ISymbol fTimeVar;
-    /** The symbols which stand for the values of the functions. */
-    private final ISymbol[] fValues;
-    /** The symbols which stand for the derivatives of the functions. */
-    private final ISymbol[] fDerivatives;
-    /** The algebraic equations, as expressions in {@link #fValues} which should be zero. */
-    private final IExpr[] fConstraints;
+    /** The number of functions. */
+    private final int fDimension;
+    /**
+     * The symbols which stand for the values of the functions, those for their derivatives and the
+     * independent variable, in the order of the numbers of a point.
+     */
+    private final ISymbol[] fVariables;
+    /** The algebraic equations, as expressions in the values which should be zero. */
+    private final PointFunction[] fConstraints;
     /** The partial derivatives of the constraints by the values. */
-    private final IExpr[][] fGradients;
+    private final PointFunction[][] fGradients;
     /** The differential equation, as an expression which should be zero. */
-    private final IExpr fSpeedEquation;
+    private final PointFunction fSpeedEquation;
 
     /** The direction the tangent is followed in, <code>1</code> or <code>-1</code>. */
     private double fSign = 1.0;
@@ -9054,13 +9055,48 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     double initialSpeed = 0.0;
 
     private ImplicitCurve(ISymbol timeVar, ISymbol[] values, ISymbol[] derivatives,
-        IExpr[] constraints, IExpr[][] gradients, IExpr speedEquation) {
-      this.fTimeVar = timeVar;
-      this.fValues = values;
-      this.fDerivatives = derivatives;
-      this.fConstraints = constraints;
-      this.fGradients = gradients;
-      this.fSpeedEquation = speedEquation;
+        IExpr[] constraints, IExpr[][] gradients, IExpr speedEquation, EvalEngine engine) {
+      final int n = values.length;
+      this.fDimension = n;
+      this.fVariables = java.util.Arrays.copyOf(values, 2 * n + 1);
+      System.arraycopy(derivatives, 0, fVariables, n, n);
+      fVariables[2 * n] = timeVar;
+      this.fConstraints = new PointFunction[constraints.length];
+      this.fGradients = new PointFunction[constraints.length][n];
+      for (int k = 0; k < constraints.length; k++) {
+        fConstraints[k] = new PointFunction(constraints[k], engine);
+        for (int j = 0; j < n; j++) {
+          fGradients[k][j] = new PointFunction(gradients[k][j], engine);
+        }
+      }
+      this.fSpeedEquation = new PointFunction(speedEquation, engine);
+    }
+
+    /**
+     * An expression in {@link #fVariables}, evaluated in machine number operations where it can be
+     * translated into them and has a finite real value, and by the evaluation engine elsewhere.
+     */
+    private final class PointFunction {
+      private final IExpr fExpr;
+      /** <code>null</code> if the expression couldn't be translated */
+      private final MachineExpression fMachine;
+
+      PointFunction(IExpr expr, EvalEngine engine) {
+        fExpr = expr;
+        fMachine = MachineExpression.compile(expr, fVariables, engine);
+      }
+
+      double value(double[] point, EvalEngine engine) {
+        final double value = fMachine != null ? fMachine.value(point) : Double.NaN;
+        if (!Double.isNaN(value)) {
+          return value;
+        }
+        IASTAppendable rules = F.ListAlloc(point.length);
+        for (int i = 0; i < point.length; i++) {
+          rules.append(F.Rule(fVariables[i], F.num(point[i])));
+        }
+        return engine.evalN(F.subst(fExpr, rules)).evalfNaN();
+      }
     }
 
     /**
@@ -9106,7 +9142,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           gradients[k][j] = engine.evaluate(F.D(constraints[k], values[j]));
         }
       }
-      return new ImplicitCurve(timeVar, values, highest, constraints, gradients, speedEquation);
+      return new ImplicitCurve(timeVar, values, highest, constraints, gradients, speedEquation,
+          engine);
     }
 
     /**
@@ -9154,6 +9191,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      *        receives the new one
      */
     double[] derivatives(double t, double[] state, double[] speed, EvalEngine engine) {
+      // the machine number evaluation doesn't reach the evaluation engine
+      engine.checkTimeLimit();
       double[] tangent = tangent(t, state, engine);
       speed[0] = speed(t, state, tangent, speed[0], engine);
       double[] result = new double[tangent.length];
@@ -9163,21 +9202,19 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       return result;
     }
 
-    private IASTAppendable valueRules(double t, double[] state) {
-      IASTAppendable rules = F.ListAlloc(2 * state.length + 1);
-      for (int j = 0; j < state.length; j++) {
-        rules.append(F.Rule(fValues[j], F.num(state[j])));
-      }
-      rules.append(F.Rule(fTimeVar, F.num(t)));
-      return rules;
+    /** The numbers for {@link #fVariables}, with derivatives of zero. */
+    private double[] point(double t, double[] state) {
+      double[] point = java.util.Arrays.copyOf(state, 2 * fDimension + 1);
+      java.util.Arrays.fill(point, fDimension, 2 * fDimension, 0.0);
+      point[2 * fDimension] = t;
+      return point;
     }
 
-    private double[][] jacobian(IAST rules, EvalEngine engine) {
-      final int n = fValues.length;
-      double[][] jacobian = new double[n - 1][n];
-      for (int k = 0; k < n - 1; k++) {
-        for (int j = 0; j < n; j++) {
-          jacobian[k][j] = engine.evalN(F.subst(fGradients[k][j], rules)).evalfNaN();
+    private double[][] jacobian(double[] point, EvalEngine engine) {
+      double[][] jacobian = new double[fGradients.length][fDimension];
+      for (int k = 0; k < jacobian.length; k++) {
+        for (int j = 0; j < fDimension; j++) {
+          jacobian[k][j] = fGradients[k][j].value(point, engine);
         }
       }
       return jacobian;
@@ -9185,8 +9222,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     /** The generalized cross product of the gradients of the constraints. */
     private double[] tangent(double t, double[] state, EvalEngine engine) {
-      final int n = fValues.length;
-      double[][] jacobian = jacobian(valueRules(t, state), engine);
+      final int n = fDimension;
+      double[][] jacobian = jacobian(point(t, state), engine);
       double[] tangent = new double[n];
       double[][] square = new double[n][];
       for (int k = 0; k < n - 1; k++) {
@@ -9209,19 +9246,20 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private double speed(double t, double[] state, double[] tangent, double guess,
         EvalEngine engine) {
       double c = guess;
-      double residual = speedResidual(t, state, tangent, c, engine);
+      final double[] point = point(t, state);
+      double residual = speedResidual(point, tangent, c, engine);
       for (int iteration = 0; iteration < 50; iteration++) {
         if (residual == 0.0) {
           return c;
         }
         final double h = 1.0e-7 * Math.max(1.0, Math.abs(c));
-        final double slope = (speedResidual(t, state, tangent, c + h, engine) - residual) / h;
+        final double slope = (speedResidual(point, tangent, c + h, engine) - residual) / h;
         final double step = residual / slope;
         if (!Double.isFinite(step)) {
           break;
         }
         c -= step;
-        residual = speedResidual(t, state, tangent, c, engine);
+        residual = speedResidual(point, tangent, c, engine);
         if (Math.abs(step) <= 1.0e-14 * Math.max(1.0, Math.abs(c))) {
           return c;
         }
@@ -9230,13 +9268,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           org.hipparchus.exception.LocalizedCoreFormats.CONVERGENCE_FAILED);
     }
 
-    private double speedResidual(double t, double[] state, double[] tangent, double c,
-        EvalEngine engine) {
-      IASTAppendable rules = valueRules(t, state);
+    /** @param point receives the derivatives <code>c*sign*tangent</code> */
+    private double speedResidual(double[] point, double[] tangent, double c, EvalEngine engine) {
       for (int j = 0; j < tangent.length; j++) {
-        rules.append(F.Rule(fDerivatives[j], F.num(c * fSign * tangent[j])));
+        point[fDimension + j] = c * fSign * tangent[j];
       }
-      return engine.evalN(F.subst(fSpeedEquation, rules)).evalfNaN();
+      return fSpeedEquation.value(point, engine);
     }
 
     /**
@@ -9252,11 +9289,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         scale = Math.max(scale, Math.abs(value));
       }
       for (int iteration = 0; iteration < 20; iteration++) {
-        IAST rules = valueRules(0.0, state);
+        final double[] point = point(0.0, state);
         double[] residual = new double[m];
         double norm = 0.0;
         for (int k = 0; k < m; k++) {
-          residual[k] = engine.evalN(F.subst(fConstraints[k], rules)).evalfNaN();
+          residual[k] = fConstraints[k].value(point, engine);
           norm = Math.max(norm, Math.abs(residual[k]));
         }
         if (!Double.isFinite(norm)) {
@@ -9266,7 +9303,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           return true;
         }
         org.hipparchus.linear.RealMatrix jacobian =
-            new org.hipparchus.linear.Array2DRowRealMatrix(jacobian(rules, engine), false);
+            new org.hipparchus.linear.Array2DRowRealMatrix(jacobian(point, engine), false);
         try {
           double[] multipliers = new org.hipparchus.linear.LUDecomposition(
               jacobian.multiplyTransposed(jacobian)).getSolver()

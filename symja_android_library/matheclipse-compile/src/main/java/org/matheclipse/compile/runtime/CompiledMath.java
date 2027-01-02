@@ -43,6 +43,17 @@ public final class CompiledMath {
     return z;
   }
 
+  /**
+   * The imaginary part of a number of the type real. A value like <code>Sqrt(-1.0)</code>, which is
+   * not a number here, has another one.
+   *
+   * @throws ArithmeticException if <code>x</code> is infinite or not a number
+   */
+  public static long imaginaryPart(double x) {
+    finite(x);
+    return 0L;
+  }
+
   public static Complex complex(double x) {
     return new Complex(x, 0.0);
   }

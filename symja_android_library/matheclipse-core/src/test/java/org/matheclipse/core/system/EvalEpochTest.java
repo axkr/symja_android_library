@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.EvalEpochValidation;
@@ -24,6 +25,7 @@ import org.matheclipse.core.interfaces.ISymbol;
  * is skipped the next time, until a definition changes. These tests are about the cases in which
  * the stamp must <b>not</b> be trusted, and about the ones in which it has to survive.
  */
+@Isolated("counts what the JVM does")
 public class EvalEpochTest extends ExprEvaluatorTestCase {
 
   /** A stamped expression which is changed in place is a new expression. */

@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.io.paclet.PacletRegistry;
 
@@ -24,6 +25,7 @@ import org.matheclipse.core.io.paclet.PacletRegistry;
  * context lives, the name reached <code>Get</code> as if it were a file name and nothing could be
  * loaded at all - which is what an application built out of packages does on its first line.
  */
+@Isolated("switches the file access of the JVM on")
 public class PacletTest extends ExprEvaluatorTestCase {
 
   @AfterEach

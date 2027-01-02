@@ -765,8 +765,17 @@ public class CompilerFunctions {
         InlineDefinitions.inline(ast.arg2(), compilationOptions, ast, engine));
   }
 
-  /** Compile the source of the generated class. */
+  /**
+   * Compile the source of the generated class.
+   *
+   * <p>
+   * A GraalVM native image has only the classes it was built with, and defining another one throws
+   * an {@link Error} there, which the callers don't catch. The function stays uncompiled instead.
+   */
   private static Class<?> load(String source) throws CompileException, ClassNotFoundException {
+    if ("runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"))) {
+      throw new ClassNotFoundException("A native image can't load a compiled class.");
+    }
     SimpleCompiler comp = new SimpleCompiler();
     comp.cook(source);
     return comp.getClassLoader().loadClass(GENERATED_PACKAGE + "." + GENERATED_CLASS);

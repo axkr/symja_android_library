@@ -7,8 +7,10 @@ import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 /** Test <code>org.matheclipse.core.eval.Console</code> app. */
+@Isolated("the console sets fields of Config")
 public class ConsoleTestCase  {
   Console console;
 

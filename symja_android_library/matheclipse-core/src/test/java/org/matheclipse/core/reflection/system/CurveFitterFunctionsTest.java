@@ -1,8 +1,11 @@
 package org.matheclipse.core.reflection.system;
 
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.system.ExprEvaluatorTestCase;
+import org.matheclipse.core.system.TestTags;
 
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class CurveFitterFunctionsTest extends ExprEvaluatorTestCase {
 
   @Test

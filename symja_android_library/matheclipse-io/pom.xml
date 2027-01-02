@@ -15,11 +15,12 @@
 	<description>The Symja io module</description>
 
 	<properties>
+		<symja.test.parallel>${symja.test.parallelTier}</symja.test.parallel>
 		<!-- The test JVM may use half of the memory, not the default quarter. The ArchUnit rules
 		import all classes of Symja, which needs a heap of about 3 GB: a quarter of 8 GB is too
 		little. A percentage, not -Xmx, so a larger machine keeps its larger heap for the Rubi
 		corpus. -DargLine=... on the command line replaces it. -->
-		<argLine>-XX:MaxRAMPercentage=50</argLine>
+		<argLine>-XX:MaxRAMPercentage=50 ${symja.test.shortRunOptions}</argLine>
 	</properties>
 
 	<licenses>
@@ -272,6 +273,10 @@
 							<excludes combine.self="override" />
 							<groups combine.self="override" />
 							<excludedGroups combine.self="override" />
+							<!-- no symbol table before the test class has set the flag -->
+							<properties combine.self="override">
+								<configurationParameters>junit.jupiter.execution.parallel.enabled = false</configurationParameters>
+							</properties>
 						</configuration>
 					</execution>
 					<execution>

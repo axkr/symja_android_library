@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.expression.F;
@@ -26,6 +27,7 @@ import org.matheclipse.core.interfaces.IExpr;
  * output files. It is skipped unless <code>docExampleOut</code> is set, so it costs nothing in a
  * normal build.
  */
+@Isolated("changes settings of the JVM")
 public class DocExampleSmokeTest {
 
   @BeforeEach

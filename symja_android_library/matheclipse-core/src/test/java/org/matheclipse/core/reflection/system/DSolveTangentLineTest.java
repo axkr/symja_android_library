@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.system.ExprEvaluatorTestCase;
 import org.junit.jupiter.api.Tag;
@@ -9,6 +10,7 @@ import org.matheclipse.core.system.TestTags;
  * A first order initial value problem whose solution through the point is the tangent line there,
  * a solution which the general solution doesn't contain or which no method finds.
  */
+@Order(TestTags.LONG_RUNNING_FIRST)
 public class DSolveTangentLineTest extends ExprEvaluatorTestCase {
 
   @Test

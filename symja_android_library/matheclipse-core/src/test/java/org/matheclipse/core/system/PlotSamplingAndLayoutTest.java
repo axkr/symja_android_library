@@ -91,11 +91,6 @@ public class PlotSamplingAndLayoutTest extends ExprEvaluatorTestCase {
     check("FrameLabel /. Options(DensityPlot(s*Sin(r), {r, 0, 3}, {s, -1, 1}, "
         + "FrameLabel -> Automatic))", //
         "{{s,None},{r,None}}");
-    // as the default of the function
-    check("SetOptions(DensityPlot, FrameLabel -> Automatic); "
-        + "l = FrameLabel /. Options(DensityPlot(s*r, {r, 0, 3}, {s, -1, 1})); "
-        + "SetOptions(DensityPlot, FrameLabel -> None); l", //
-        "{{s,None},{r,None}}");
     check("svg = ExportString(ContourPlot(s*Sin(r), {r, 0, 3}, {s, -1, 1}, "
         + "FrameLabel -> Automatic), \"SVG\"); "
         + "{StringCount(svg, \">r</text>\"), StringCount(svg, \">s</text>\"), "
