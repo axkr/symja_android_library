@@ -177,17 +177,52 @@ public final class MinimumNormNewton {
         largestValue = Math.max(largestValue, Math.abs(x[i]));
       }
       if (largestStep <= STEP_TOLERANCE * largestValue) {
-        double[] left = values(all, equations, machine, variables, x, engine);
-        for (int j = 0; j < m; j++) {
-          if (!(Math.abs(left[j]) <= RESIDUAL_TOLERANCE * largestValue
-              * Math.max(1.0, rowScale[j]))) {
-            return null;
-          }
-        }
-        return x;
+        double[] scale = new double[n];
+        Arrays.fill(scale, 1.0);
+        return holds(uses, equations, machine, variables, x, scale, STEP_TOLERANCE * largestValue,
+            engine) ? x : null;
       }
     }
     return null;
+  }
+
+  /**
+   * Whether the equations hold up to rounding errors. The slopes are measured with a part of each
+   * value: for a time constant of some microseconds, a greater step would show a slope which is
+   * steep enough to hide a wrong solution.
+   *
+   * @param stepError the error of the values, relative to their <code>scale</code>
+   */
+  private static boolean holds(int[][] uses, IExpr[] equations, MachineExpression[] machine,
+      IExpr[] variables, double[] x, double[] scale, double stepError, EvalEngine engine) {
+    int[] all = IntStream.range(0, equations.length).toArray();
+    double[] left = valuesOrNull(all, equations, machine, variables, x, engine);
+    if (left == null) {
+      return false;
+    }
+    double[] allowed = new double[left.length];
+    Arrays.fill(allowed, RESIDUAL_TOLERANCE);
+    boolean isSmall = true;
+    for (int j = 0; j < left.length; j++) {
+      isSmall &= Math.abs(left[j]) <= allowed[j];
+    }
+    for (int i = 0; i < x.length && !isSmall; i++) {
+      engine.checkTimeLimit();
+      double h = 1.0e-6 * (x[i] == 0.0 ? scale[i] : Math.abs(x[i]));
+      double[] slopes = slopes(i, h, uses, equations, machine, variables, x, left, engine);
+      for (int k = 0; k < uses[i].length; k++) {
+        double slope = Math.abs(slopes[k]);
+        int j = uses[i][k];
+        allowed[j] = Math.max(allowed[j], RESIDUAL_TOLERANCE * slope * Math.abs(x[i])
+            + stepError * slope * scale[i]);
+      }
+    }
+    for (int j = 0; j < left.length; j++) {
+      if (!(Math.abs(left[j]) <= allowed[j])) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static final int MAX_DAMPED_STEPS = 60;
@@ -212,17 +247,27 @@ public final class MinimumNormNewton {
   public static double[] solveDamped(IExpr[] equations, IExpr[] variables, double[] start,
       double[] scale, boolean isNearer, EvalEngine engine) {
     MachineExpression[] machine = compiled(equations, variables, engine);
-    double[] x = start.clone();
-    final int n = x.length;
     int[] all = IntStream.range(0, equations.length).toArray();
-    double[] residual = valuesOrNull(all, equations, machine, variables, x, engine);
+    double[] residual = valuesOrNull(all, equations, machine, variables, start, engine);
     if (residual == null) {
       return null;
     }
     int[][] uses = equationsWith(equations, variables);
-    if (all.length == n && n > MAX_DENSE) {
-      return solveSparse(uses, equations, machine, variables, x, residual, scale, isNearer, engine);
-    }
+    double[] x = all.length == start.length && all.length > MAX_DENSE
+        ? solveSparse(uses, equations, machine, variables, start, residual, scale, isNearer, engine)
+        : solveDense(uses, equations, machine, variables, start, residual, scale, isNearer, engine);
+    return x != null
+        && holds(uses, equations, machine, variables, x, scale, STEP_TOLERANCE, engine) ? x : null;
+  }
+
+  /** Newton's method with the singular values of the slopes in each step. */
+  private static double[] solveDense(int[][] uses, IExpr[] equations, MachineExpression[] machine,
+      IExpr[] variables, double[] start, double[] startResidual, double[] scale, boolean isNearer,
+      EvalEngine engine) {
+    int[] all = IntStream.range(0, equations.length).toArray();
+    final int n = start.length;
+    double[] x = start.clone();
+    double[] residual = startResidual;
     double damping = isNearer ? DAMPING : MIN_DAMPING;
     for (int step = 0; step < (isNearer ? MAX_DAMPED_STEPS : MAX_STEPS); step++) {
       Linear linear = Linear.of(
@@ -326,7 +371,7 @@ public final class MinimumNormNewton {
       IExpr[] variables, double[] start, double[] startResidual, double[] scale, boolean isNearer,
       EvalEngine engine) {
     int[] all = IntStream.range(0, equations.length).toArray();
-    double[] x = start;
+    double[] x = start.clone();
     double[] residual = startResidual;
     for (int step = 0; step < MAX_DAMPED_STEPS; step++) {
       Linear linear = Linear.of(
@@ -538,20 +583,41 @@ public final class MinimumNormNewton {
     for (int i = 0; i < x.length; i++) {
       engine.checkTimeLimit();
       double h = 1.0e-6 * Math.max(scale[i], Math.abs(x[i]));
-      double[] next = x.clone();
-      next[i] = x[i] + h;
-      double[] above = valuesOrNull(uses[i], equations, machine, variables, next, engine);
-      next[i] = x[i] - h;
-      double[] below = valuesOrNull(uses[i], equations, machine, variables, next, engine);
-      // the equations may have no value on one side
-      double width = above == null || below == null ? h : 2.0 * h;
+      double[] slopes = slopes(i, h, uses, equations, machine, variables, x, residual, engine);
       for (int k = 0; k < uses[i].length; k++) {
-        int j = uses[i][k];
-        jacobian[j][i] = ((above == null ? residual[j] : above[k])
-            - (below == null ? residual[j] : below[k])) / width * scale[i];
+        jacobian[uses[i][k]][i] = slopes[k] * scale[i];
       }
     }
     return jacobian;
+  }
+
+  /**
+   * The slopes of the equations with a variable, measured with a step <code>h</code> to both sides,
+   * or to one of them if the equations have no value on the other one.
+   *
+   * @param residual the values of all equations at <code>x</code>
+   */
+  private static double[] slopes(int variable, double h, int[][] uses, IExpr[] equations,
+      MachineExpression[] machine, IExpr[] variables, double[] x, double[] residual,
+      EvalEngine engine) {
+    double[] above = valuesNear(variable, h, uses, equations, machine, variables, x, engine);
+    double[] below = valuesNear(variable, -h, uses, equations, machine, variables, x, engine);
+    double width = above == null || below == null ? h : 2.0 * h;
+    double[] slopes = new double[uses[variable].length];
+    for (int k = 0; k < slopes.length; k++) {
+      int j = uses[variable][k];
+      slopes[k] = ((above == null ? residual[j] : above[k])
+          - (below == null ? residual[j] : below[k])) / width;
+    }
+    return slopes;
+  }
+
+  /** The values of the equations with a variable after a step <code>h</code> of it, or null. */
+  private static double[] valuesNear(int variable, double h, int[][] uses, IExpr[] equations,
+      MachineExpression[] machine, IExpr[] variables, double[] x, EvalEngine engine) {
+    double[] next = x.clone();
+    next[variable] += h;
+    return valuesOrNull(uses[variable], equations, machine, variables, next, engine);
   }
 
   /** The values of some of the equations, <code>null</code> if one of them has none. */

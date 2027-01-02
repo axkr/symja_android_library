@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.DoubleUnaryOperator;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.util.MachineExpression;
@@ -149,6 +150,45 @@ final class StartValues {
     return true;
   }
 
+  /** The distance of a solution, relative to the start values, which needs a second search. */
+  private static final double FAR = 1000.0;
+
+  /** The greatest step from a start value other than zero, relative to this value. */
+  private static double distance(double[] start, double[] solved, boolean[] isStart) {
+    return IntStream.range(0, start.length).filter(i -> isStart[i] && start[i] != 0.0)
+        .mapToDouble(i -> Math.abs(solved[i] / start[i] - 1.0)).max().orElse(0.0);
+  }
+
+  /**
+   * The solution which a search with the size of the start values finds. Large steps lead to a
+   * solution far away, such as two equal time constants of an impulse, which then is zero.
+   *
+   * @param isStart whether a value in <code>start</code> is given
+   * @param solved the known solution or <code>null</code>; one near the start values is kept
+   * @return the nearer one of the two solutions, <code>null</code> if there is none
+   */
+  static double[] nearer(IExpr[] equations, IExpr[] unknown, double[] start, boolean[] isStart,
+      double[] solved, EvalEngine engine) {
+    for (int k = 0; k < 3
+        && (solved == null || distance(start, solved, isStart) > FAR); k++) {
+      double[] first = start.clone();
+      if (k > 0) {
+        improve(equations, unknown, first, isStart, k == 2, engine);
+      }
+      double[] size = new double[first.length];
+      for (int i = 0; i < size.length; i++) {
+        size[i] =
+            isStart[i] && first[i] != 0.0 ? Math.abs(first[i]) : Math.max(1.0, Math.abs(first[i]));
+      }
+      double[] nearer = MinimumNormNewton.solveDamped(equations, unknown, first, size, true, engine);
+      if (nearer != null && (solved == null
+          || distance(start, nearer, isStart) < distance(start, solved, isStart))) {
+        solved = nearer;
+      }
+    }
+    return solved;
+  }
+
   /** Solve some equations for as many variables, near their values. */
   private boolean solveBlock(int[] rows, int[] columns) {
     if (rows.length == 1 && solveSingle(rows[0], columns[0], true)) {
@@ -192,6 +232,9 @@ final class StartValues {
       if (solved == null) {
         solved = MinimumNormNewton.solveDamped(block, unknown, first, size, true, engine);
       }
+    }
+    if (rows.length > 1) {
+      solved = nearer(block, unknown, near, isStart, solved, engine);
     }
     for (int k = 0; solved != null && k < columns.length; k++) {
       values[columns[k]] = solved[k];

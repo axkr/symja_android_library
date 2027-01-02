@@ -2837,7 +2837,8 @@ final class ModelicaParser {
     if (count == 2) {
       IExpr y = arguments.get(1);
       return switch (name) {
-        case "atan2" -> F.ArcTan(y, x);
+        // the angle of the zero vector is 0
+        case "atan2" -> F.If(F.And(F.Equal(x, F.C0), F.Equal(y, F.C0)), F.C0, F.ArcTan(y, x));
         case "max" -> F.binaryAST2(ModelicaArrays.greatest(List.of(x, y)), x, y);
         case "min" -> F.binaryAST2(ModelicaArrays.least(List.of(x, y)), x, y);
         case "mod" -> F.Mod(x, y);

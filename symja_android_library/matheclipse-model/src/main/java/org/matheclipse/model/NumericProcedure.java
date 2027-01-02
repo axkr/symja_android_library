@@ -1131,6 +1131,14 @@ final class NumericProcedure {
           + "|([A-Za-z_]\\w*|'(?:[^'\\\\]|\\\\.)*')|(\"(?:[^\"\\\\]|\\\\.)*\")"
           + "|(<=|>=|==|<>|\\.[-+*/^]|[-+*/^<>()\\[\\]{},;:=.]))");
 
+  /** The relative difference up to which two numbers are the same one with rounding errors. */
+  private static final double ROUNDING = 0x1p-45;
+
+  private static boolean isSame(double x, double y) {
+    return x == y || Math.abs(x - y) <= ROUNDING * Math.max(Math.abs(x), Math.abs(y))
+        && !Double.isInfinite(x) && !Double.isInfinite(y);
+  }
+
   private static final List<String> RELATIONS = List.of("<=", ">=", "==", "<>", "<", ">");
 
   /** Reads an expression and translates it. */
@@ -1289,6 +1297,11 @@ final class NumericProcedure {
       return relation();
     }
 
+    /**
+     * A comparison of two values. Numbers which only differ by rounding errors are equal: an
+     * argument on the limit of a region, like the enthalpy on the bubble line, was calculated in
+     * another way than the limit in the function.
+     */
     private Node relation() {
       Node first = sum();
       if (!RELATIONS.contains(peek())) {
@@ -1310,13 +1323,14 @@ final class NumericProcedure {
         if (x.isNaN() || y.isNaN()) {
           throw new NoValueException();
         }
+        boolean isSame = isSame(x, y);
         return switch (operator) {
-          case "<=" -> x <= y;
-          case ">=" -> x >= y;
-          case "==" -> x.doubleValue() == y.doubleValue();
-          case "<>" -> x.doubleValue() != y.doubleValue();
-          case "<" -> x < y;
-          default -> x > y;
+          case "<=" -> isSame || x < y;
+          case ">=" -> isSame || x > y;
+          case "==" -> isSame;
+          case "<>" -> !isSame;
+          case "<" -> !isSame && x < y;
+          default -> !isSame && x > y;
         };
       };
     }

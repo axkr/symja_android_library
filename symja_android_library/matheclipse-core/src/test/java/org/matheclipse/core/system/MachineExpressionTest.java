@@ -94,6 +94,40 @@ public class MachineExpressionTest extends ExprEvaluatorTestCase {
         new double[] {3.0}, new double[] {1.0}, true, EvalEngine.get()));
   }
 
+  /** The slopes of two time constants are so steep that a wrong solution seems to be near one. */
+  @Test
+  public void testSmallSolution() {
+    ISymbol[] x = {F.Dummy("x"), F.Dummy("y")};
+    IExpr[] equations = new IExpr[2];
+    for (int i = 0; i < 2; i++) {
+      IExpr time = F.num(i == 0 ? -1.0e-5 : -3.0e-5);
+      equations[i] = F.Plus(F.Exp(F.Divide(time, x[0])), F.Negate(F.Exp(F.Divide(time, x[1]))),
+          F.num(i == 0 ? -0.2 : -0.1));
+    }
+    double[] start = {1.0e-6, 1.0e-6};
+    assertNull(MinimumNormNewton.solveDamped(equations, x, start, new double[] {1.0, 1.0}, true,
+        EvalEngine.get()));
+    double[] solution =
+        MinimumNormNewton.solveDamped(equations, x, start, start, true, EvalEngine.get());
+    assertEquals(0.2, Math.exp(-1.0e-5 / solution[0]) - Math.exp(-1.0e-5 / solution[1]), 1.0e-10);
+    assertEquals(0.1, Math.exp(-3.0e-5 / solution[0]) - Math.exp(-3.0e-5 / solution[1]), 1.0e-10);
+  }
+
+  /** The equations have no value on one side of the solution. */
+  @Test
+  public void testSolutionAtEdge() {
+    ISymbol[] x = {F.Dummy("x"), F.Dummy("y")};
+    IExpr sum = F.Plus(x[0], x[1]);
+    IExpr[] equations = {F.Times(F.num(1.0e7), F.Plus(sum, F.num(-2.1e5))),
+        F.Plus(F.Times(F.num(1.0e7), F.Subtract(x[0], x[1])),
+            F.Sqrt(F.Subtract(F.num(2.1e5), sum)))};
+    for (boolean isNearer : new boolean[] {true, false}) {
+      double[] solution = MinimumNormNewton.solveDamped(equations, x, new double[] {1.0, 1.0},
+          new double[] {1.0, 1.0}, isNearer, EvalEngine.get());
+      assertArrayEquals(new double[] {1.05e5, 1.05e5}, solution, 1.0e-6);
+    }
+  }
+
   /** The sum of a list times a factor, whose call only needs the numbers which change. */
   private static final class ScaledTotal extends AbstractCoreFunctionEvaluator
       implements MachineFunction {

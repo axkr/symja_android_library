@@ -656,4 +656,18 @@ public class SystemModelStructureTest extends ModelicaTestCase {
     check("StringContainsQ(ExportString(SystemModel(\"Stops\"), \"MO\"), \"Ends\")", "False");
     check("SystemModelSimulate(\"Stops.End\", 1)[\"SimulationInterval\"]", "{0.0,0.5}");
   }
+
+  /** A small factor of a variable isn't divided by, where another equation gives the variable. */
+  @Test
+  public void testSmallFactors() {
+    load("""
+        model Leak
+          Real ur, ui, vr, vi, pr, pi, qr, qi, sr, si;
+        equation
+          100 - ur = 1e-5*pr; -ui = 1e-5*pi; ur - vr = -2e9*pi; ui - vi = 2e9*pr;
+          vr = 2e-5*qr; vi = 2e-5*qi; pr + sr = 0; pi + si = 0; sr + qr = 0; si + qi = 0;
+        end Leak;
+        """);
+    checkValues("Leak", "ur,vi,qi,si", "1", "100, 0, 0, 0");
+  }
 }

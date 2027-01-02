@@ -202,4 +202,53 @@ public class SystemModelClockTest extends ModelicaTestCase {
         """);
     checkValues("Uses", "z,c.y", "1/2", "1/4, 1");
   }
+
+  /** A change at the start, by the first sample, triggers the other events at the start. */
+  @Test
+  public void testSampleTriggersAtStart() {
+    load("""
+        model Trigger
+          Integer n(start = 0, fixed = true); Boolean c, d; Real y(start = 0, fixed = true);
+        equation
+          when sample(0, 1) then n = pre(n) + 1; end when;
+          c = d; c = change(n); when d then y = 5 + time; end when;
+        end Trigger;
+        """);
+    checkValues("Trigger", "n,y", "1/2", "1, 5");
+    checkValues("Trigger", "n,y", "3/2", "2, 6");
+  }
+
+  /** The first branch wins, also if another event at the start makes its condition true. */
+  @Test
+  public void testFirstBranchAtStart() {
+    load("""
+        model Branches
+          Integer n(start = 0, fixed = true), m(start = 0, fixed = true); Boolean b(start = false, fixed = true);
+        equation
+          when sample(0, 1) then b = not pre(b); end when;
+          when b then n = pre(n) + 1; elsewhen sample(0, 0.5) then n = pre(n) + 10; end when;
+          when n >= 5 then m = pre(m) + 1; end when;
+        end Branches;
+        """);
+    checkValues("Branches", "n,m", "1/4", "1, 0");
+    checkValues("Branches", "n,m", "3/4", "11, 1");
+    checkValues("Branches", "n,m", "5/4", "21, 1");
+    checkValues("Branches", "n,m", "9/4", "32, 1");
+  }
+
+  /** The derivative in a condition follows from a discrete variable or another state. */
+  @Test
+  public void testConditionOfDerivative() {
+    load("""
+        model Rates
+          Real x(start = 0, fixed = true), y(start = 0, fixed = true), z(start = 0, fixed = true);
+          Real w(start = 1, fixed = true); discrete Real u(start = 1, fixed = true);
+        equation
+          der(x) = u; der(y) = if der(x) > 0.5 then 1 else 0; der(w) = -w;
+          der(z) = if der(w) > -0.5 then 1 else 0;
+          when sample(1, 1) then u = -pre(u); end when;
+        end Rates;
+        """);
+    checkValues("Rates", "y,z", "5/2", "3/2, 5/2 - Log(2)");
+  }
 }

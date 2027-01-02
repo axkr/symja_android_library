@@ -379,6 +379,24 @@ public class SystemModelImplicitTest extends ModelicaTestCase {
     checkValues("Root", "x,v", "1", "25/4, 5/2");
   }
 
+  /**
+   * Linear equations give the derivative <code>r</code>, whose start value isn't needed. They are
+   * integrated with more digits than equations which are solved for numbers.
+   */
+  @Test
+  public void testStartOfLinearDerivative() {
+    load("""
+        model Linear
+          Real x(start = 1, fixed = true), y(start = 0, fixed = true), r(start = 0);
+        equation
+          r = der(x); 0.5*r = -2*y; der(y) - x = 0;
+        end Linear;
+        """);
+    checkValues("Linear", "x,r", "1", "Cos(2), -2*Sin(2)");
+    double x = evaluator.eval("SystemModelSimulate(\"Linear\", 3)[\"x\", 3]").evalf();
+    assertEquals(Math.cos(6.0), x, 1.0e-11);
+  }
+
   /** The value at the start is the solution on the side of the start value. */
   @Test
   public void testSignOfStartValue() {
@@ -425,7 +443,7 @@ public class SystemModelImplicitTest extends ModelicaTestCase {
         end Decay;
         """);
     double exact = valueWithGoals(",PrecisionGoal->10,AccuracyGoal->10");
-    assertEquals(exact, valueWithGoals(""), 1.0e-8);
+    assertEquals(exact, valueWithGoals(""), 1.0e-10);
     assertEquals(exact, valueWithGoals(",PrecisionGoal->10"), 1.0e-8);
     double error = Math.abs(valueWithGoals(",PrecisionGoal->3") - exact);
     assertTrue(error > 1.0e-7 && error < 1.0e-4, "error " + error);
@@ -434,5 +452,49 @@ public class SystemModelImplicitTest extends ModelicaTestCase {
   private double valueWithGoals(String goals) {
     return evaluator.eval(
         "SystemModelSimulate(\"Decay\", 3, Method->{\"NDSolve\"" + goals + "})[\"x\", 1]").evalf();
+  }
+
+  /** Parameters which an initial equation determines are parameters of the result. */
+  @Test
+  public void testParametersFromInitialEquations() {
+    load("""
+        model Solved
+          parameter Real a(fixed = false, start = 1);
+          Real y = a*time;
+        initial equation
+          a*a = 2;
+        end Solved;
+        model SolvedRate
+          parameter Real a(fixed = false, start = 1);
+          parameter Real b = 2*a;
+          Real x(start = 0, fixed = true);
+        initial equation
+          a*a = 2;
+        equation
+          der(x) = b;
+        end SolvedRate;
+        """);
+    checkValues("Solved", "y,a", "1/2", "Sqrt(2)/2, Sqrt(2)");
+    checkValues("SolvedRate", "x,a,b", "1/2", "Sqrt(2), Sqrt(2), 2*Sqrt(2)");
+    check("$q=SystemModelSimulate(\"SolvedRate\", {\"x\"}, 1);", "Null");
+    check("{$q(\"VariableNames\"), $q(\"ParameterNames\")}", "{{x},{a,b}}");
+    check("Abs($q(\"a\") - Sqrt(2)) < 10^(-6)", "True");
+  }
+
+  /** The tolerance of a model can't be reached with the steps of a stiff system. */
+  @Test
+  public void testStiffWithSmallTolerance() {
+    load("""
+        model Stiff
+          Real x(start = 0, fixed = true), y(start = 0, fixed = true);
+        equation
+          der(x) = -1e5*(x - sin(50*time)); der(y) = 100*(x - y);
+          annotation(experiment(StopTime = 4, Tolerance = 1e-12));
+        end Stiff;
+        """);
+    check("$q=SystemModelSimulate(\"Stiff\");", "Null");
+    // the solution after the transients is the imaginary part of c*E^(50*I*t)
+    check("Max(Abs($q({\"x\", \"y\"}, 4) - Im({1, 1/(1 + 50*I/100)}"
+        + "*E^(200*I)/(1 + 50*I/10^5)))) < 10^(-6)", "True");
   }
 }

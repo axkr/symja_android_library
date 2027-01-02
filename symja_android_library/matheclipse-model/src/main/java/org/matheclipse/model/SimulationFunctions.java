@@ -210,6 +210,8 @@ final class SimulationFunctions {
       double given = Double.parseDouble(model.experiment().get("Tolerance"));
       if (given < limit) {
         tolerance[0] = F.num(given);
+        // it is meant for an integration whose order grows with the accuracy
+        options.append(Simulation.stiffGoal());
       }
     }
     if (tolerance[0].isPresent()) {

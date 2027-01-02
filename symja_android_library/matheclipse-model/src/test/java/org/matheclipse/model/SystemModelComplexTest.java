@@ -185,4 +185,16 @@ public class SystemModelComplexTest extends ModelicaTestCase {
     checkValues("P.Values", "x,y", "1", "3.8509090, 3.0270418");
     checkValues("P.Unknown", "y", "1", "2.1718995");
   }
+
+  @Test
+  public void testAngleOfZero() {
+    load("""
+        model Angle
+          Real x = if time < 1 then 0 else 1, a = atan2(x*time, x);
+          Real b = Modelica.ComplexMath.arg(Complex(x, x*time));
+        end Angle;
+        """);
+    checkValues("Angle", "a,b", "1/2", "0, 0");
+    checkValues("Angle", "a,b", "2", "ArcTan(2), ArcTan(2)");
+  }
 }

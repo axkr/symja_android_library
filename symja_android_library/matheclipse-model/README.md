@@ -152,13 +152,25 @@ They have no heat ports, supports and kinds of initialization (`initType`); the 
 422 of the 489 examples of the version 4.2 in `Blocks`, `Clocked`, `ComplexBlocks`, `Electrical`, `Magnetic`, `Math`,
 `Mechanics`, `StateGraph`, `Thermal` and `Utilities` can be simulated within 45 seconds each, among them all of
 `Mechanics.MultiBody`, with ideal diodes and thyristors, friction which sticks, `delay`, clocks and expandable
-connectors. 16 of the 422 stop before the end, such as rectifiers with a drive. Of 306 which were compared with
-OpenModelica 258 have the same results. Most of the other examples need more time or find no values for the start, such
-as machines at an inverter.
+connectors. Most of the other examples need more time or find no values for the start, such as machines at an
+inverter.
 
 38 of the 44 examples in `Fluid` and `Media` can be simulated within 60 seconds, such as tanks, valves, pumps, a drum
 boiler, a heating system, refrigerants and moist air. Longer take pipes which are divided into many segments, such as
 `HeatExchangerSimulation` and `BranchingDynamicPipes`, and the batch plant with water of two phases.
+
+Of 423 examples of both groups which were compared with OpenModelica 383 have the same results. Most of the others
+differ by the tolerances of the two integrations, where a solution is chaotic, or where the equations don't determine
+a value. In `CCCV_StackRC` OpenModelica 1.24 doesn't follow the table of the cell voltage.
+
+7 of the 423 examples stop before the end:
+
+- `AmplifierWithOpAmpDetailed`, `SmoothStep`, `IMC_Transformer`, `PolyphaseRectifier` and `ComparisonQuasiStatic` need
+  more steps than `NDSolve` makes.
+- `IMC_InverterDrive` reaches a position of its ideal switches in which the currents of three inductors depend on each
+  other. The number of the states can't change during a simulation. For the same reason `Nand` and `CascodeCircuit` of
+  `Spice3` can't be simulated: the capacitances of their transistors are calculated during the simulation and are 0.
+- `RevoluteConstraint` reaches angles which don't determine the rotation.
 
 Not possible are:
 
@@ -177,8 +189,13 @@ Things to know:
 - An element of an expandable connector exists if it is connected or used in an equation. An element which
   isn't declared gets the type of the variable or connector to which it is connected. A `flow` variable can't be
   such an element. An array `s[:]` in an expandable connector has the elements which are connected.
-- Two flows with `semiLinear` which meet in one place don't determine the temperature there while nothing flows. It is then
-  the one upstream, as for a flow in the positive direction. If three or more flows meet, the value at the flow zero has no meaning.
+- Flows with `semiLinear` which meet in one place don't determine the temperature there while nothing flows. If two meet,
+  it is then the one upstream, as for a flow in the positive direction. If three or more meet, it is the mean value of
+  what the others would bring. Other tools may keep the last value or the start value.
+- The angle of the complex number 0 is 0, and so is `atan2(0, 0)`. For a negative real number it is `pi`; other tools
+  may show `-pi` if the imaginary part is a rounding error.
+- In a function which is computed with numbers, `<`, `<=`, `==` and the others take two values as equal which
+  only differ by a rounding error.
 - The size of an array, the range of a loop, the condition of a component and the one of an `if` equation whose
   branches have different numbers of equations are calculated before the simulation. The equations are made for
   the values of the parameters in them, also of the ones in `"ParameterValues"`. They are the same for all
@@ -209,6 +226,8 @@ Things to know:
   equation contains its own last value `pre(x)`, also by way of other variables, keeps its value until the equation
   gives another one. Such a variable is checked just behind the other events at the same time.
 - A subscript which changes during the simulation, `v[i]`, is a `Piecewise` expression with a branch for each element.
+- The tolerance of the annotation `experiment` is the goal of the integration. The steps of a stiff system only
+  reach `10^-8`; a smaller one which is given with `Method` counts for them, too.
 - Values at the start which `initial equation` or `fixed = false` parameters need are searched near the start
   values. If the equations have several solutions, this may be another one than in other tools. If there is
   no solution near them, the search is repeated from other values, such as 1, -1 and 0.

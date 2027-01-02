@@ -687,8 +687,23 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     /** The most Newton steps for the values of the algebraic functions. */
     private static final int MAX_NEWTON_STEPS = 50;
 
+    /** The same if they are shortened. */
+    private static final int MAX_DAMPED_STEPS = 100;
+
     /** The largest Newton step relative to the largest value which is still taken as converged. */
     private static final double NEWTON_TOLERANCE = 1.0e-10;
+
+    /** The largest relative step which may come from rounding errors. */
+    private static final double ROUNDING_LIMIT = 1.0e-6;
+
+    /**
+     * The same for the first solution. The steps of the integration get tiny if the values are less
+     * exact than this, and the equations may be solved in another way as long as it didn't begin.
+     */
+    private static final double START_ROUNDING_LIMIT = 1.0e-8;
+
+    /** The number of such steps after which a smaller one isn't expected. */
+    private static final int MAX_SMALL_STEPS = 8;
 
     /** The guess for an algebraic function at the initial point without a condition of its own. */
     private static final double INITIAL_GUESS = 1.0;
@@ -1106,33 +1121,74 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     /**
      * Replace the values of the algebraic functions in <code>state</code> by the solution of
-     * their equations at <code>t</code>, found by Newton's method from the values there.
+     * their equations at <code>t</code>, found by Newton's method from the values there. Where a
+     * limiter makes the equations flat on both sides of a steep part, its steps jump from one side
+     * to the other; shorter steps are used if it doesn't converge.
      *
      * @throws MathRuntimeException if the equations can't be solved there, where the derivative
      *         of an equation by its function vanishes or Newton's method doesn't converge
      */
     void solve(double t, double[] state) {
-      final int m = fComponents.length;
       final int n = fVariables.length;
       double[] point = java.util.Arrays.copyOf(state, n + 1);
       point[n] = t;
+      double[] solved;
+      try {
+        solved = newton(point.clone(), false);
+      } catch (MathRuntimeException mre) {
+        // a step went to where the equations are flat or have no value
+        solved = null;
+      }
+      if (solved == null) {
+        solved = newton(point, true);
+      }
+      if (solved == null) {
+        throw new MathIllegalStateException(LocalizedCoreFormats.CONVERGENCE_FAILED);
+      }
+      fIsSolved = true;
+      for (int component : fComponents) {
+        state[component] = solved[component];
+      }
+    }
+
+    /** Whether there was a solution before. */
+    private boolean fIsSolved = false;
+
+    /**
+     * Newton's method.
+     *
+     * @param point the state and the time to start from, which is changed
+     * @param isDamped whether a step is shortened until it comes nearer to the solution
+     * @return <code>null</code> if it doesn't converge
+     */
+    private double[] newton(double[] point, boolean isDamped) {
+      final int m = fComponents.length;
       // the largest step of the last iteration relative to the values
       double lastStep = Double.POSITIVE_INFINITY;
       boolean isSolved = false;
-      for (int step = 0; step < MAX_NEWTON_STEPS; step++) {
-        IAST[] rules = new IAST[] {F.NIL};
-        double[] residual = new double[m];
-        for (int j = 0; j < m; j++) {
-          residual[j] = value(fMachineValues[j], fValues[j], point, rules);
+      int smallSteps = 0;
+      for (int step = 0; step < (isDamped ? MAX_DAMPED_STEPS : MAX_NEWTON_STEPS); step++) {
+        if (isDamped) {
+          fEngine.checkTimeLimit();
         }
-        double[] delta = linearSolve(jacobian(point, rules), residual);
+        IAST[] rules = new IAST[] {F.NIL};
+        double[][] jacobian = jacobian(point, rules);
+        double[] delta = linearSolve(jacobian, residual(point, rules));
+        if (isDamped) {
+          point = shortened(point, jacobian, delta);
+          if (point == null) {
+            return null;
+          }
+        }
         final double previousStep = lastStep;
         lastStep = 0.0;
         double largestStep = 0.0;
         double largestValue = 1.0;
         for (int k = 0; k < m; k++) {
           int i = fComponents[k];
-          point[i] -= delta[k];
+          if (!isDamped) {
+            point[i] -= delta[k];
+          }
           lastStep = Math.max(lastStep, Math.abs(delta[k]) / Math.max(1.0, Math.abs(point[i])));
           largestStep = Math.max(largestStep, Math.abs(delta[k]));
           largestValue = Math.max(largestValue, Math.abs(point[i]));
@@ -1143,14 +1199,58 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           // the last steps only change rounding errors
           break;
         }
+        final double limit = fIsSolved ? ROUNDING_LIMIT : START_ROUNDING_LIMIT;
+        smallSteps = lastStep <= limit ? smallSteps + 1 : 0;
+        if (smallSteps >= MAX_SMALL_STEPS) {
+          // near the solution each step is much smaller than the one before; these are the rounding
+          // errors where the slopes of a circuit with switches differ by many orders of magnitude
+          return point;
+        }
       }
-      if (!isSolved) {
-        // rounding may keep the last digits moving, but no more than that
-        throw new MathIllegalStateException(LocalizedCoreFormats.CONVERGENCE_FAILED);
+      // rounding may keep the last digits moving, but no more than that
+      return isSolved ? point : null;
+    }
+
+    private double[] residual(double[] point, IAST[] rules) {
+      double[] residual = new double[fComponents.length];
+      for (int j = 0; j < residual.length; j++) {
+        residual[j] = value(fMachineValues[j], fValues[j], point, rules);
       }
-      for (int k = 0; k < m; k++) {
-        state[fComponents[k]] = point[fComponents[k]];
+      return residual;
+    }
+
+    /**
+     * The point after the longest part <code>1, 1/2, 1/4, ...</code> of a Newton step which makes
+     * the next step with the same slopes smaller.
+     *
+     * @return <code>null</code> if there is none
+     */
+    private double[] shortened(double[] point, double[][] jacobian, double[] delta) {
+      final double size = size(delta, point);
+      for (double part = 1.0; part >= 0x1p-50; part *= 0.5) {
+        double[] next = point.clone();
+        for (int k = 0; k < delta.length; k++) {
+          next[fComponents[k]] -= part * delta[k];
+        }
+        if (size <= NEWTON_TOLERANCE) {
+          return next;
+        }
+        double[] left = residual(next, new IAST[] {F.NIL});
+        if (java.util.Arrays.stream(left).allMatch(Double::isFinite)
+            && size(linearSolve(jacobian, left), point) <= (1.0 - 0.25 * part) * size) {
+          return next;
+        }
       }
+      return null;
+    }
+
+    /** The largest part of a step relative to the values of the algebraic functions. */
+    private double size(double[] delta, double[] point) {
+      double size = 0.0;
+      for (int k = 0; k < delta.length; k++) {
+        size = Math.max(size, Math.abs(delta[k]) / Math.max(1.0, Math.abs(point[fComponents[k]])));
+      }
+      return size;
     }
 
     /**
@@ -1234,6 +1334,21 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       for (int k = 0; k < m; k++) {
         stateDot[fComponents[k]] = solved[k];
+      }
+    }
+
+    /** Whether the equations leave some of the functions open at a state. */
+    boolean isUndetermined(double t, double[] state) {
+      if (!fIsOpen) {
+        return false;
+      }
+      double[] point = java.util.Arrays.copyOf(state, state.length + 1);
+      point[state.length] = t;
+      try {
+        regularSolve(jacobian(point, new IAST[] {F.NIL}), new double[fComponents.length]);
+        return false;
+      } catch (MathRuntimeException mre) {
+        return true;
       }
     }
 
@@ -3478,6 +3593,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       java.util.Arrays.fill(derivatives, F.C0);
     } else {
       IExpr[] rhs = new IExpr[numberOfFunctions];
+      useKnownDerivatives(reduced, highest, engine);
       IExpr[][] coefficients = linearCoefficients(reduced, highest, engine);
       int[] pivots = coefficients == null ? null : pivots(coefficients);
       if (pivots != null) {
@@ -5976,6 +6092,13 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     boolean goalsGiven = false;
 
     /**
+     * The tightest tolerance of the stiff integrator where the explicit one has given goals: a
+     * sub-option of the callers which solve a part of the system numerically. {@link Double#NaN}
+     * without it.
+     */
+    double stiffTolerance = Double.NaN;
+
+    /**
      * Whether the explicit integration switches to the stiff integrator once its steps are bounded
      * by stability rather than by accuracy: the default when no method was named, or when
      * <code>"StiffnessSwitching"</code> was.
@@ -6307,6 +6430,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
             }
             discontinuityProcessing = !rhs.isFalse();
             break;
+          case "StiffGoal":
+            stiffTolerance = digitsToTolerance(rhs);
+            break;
           case "DifferenceOrder":
             differenceOrder = rhs.isAutomatic() ? 0 : rhs.toIntDefault();
             if (differenceOrder < 0) {
@@ -6489,8 +6615,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     RosenbrockIntegrator createStiffIntegrator(FirstOrderSystem system, double target,
         EvalEngine engine) {
-      double absolute = goalsGiven ? absoluteTolerance : Math.max(absoluteTolerance, STIFF_TOLERANCE);
-      double relative = goalsGiven ? relativeTolerance : Math.max(relativeTolerance, STIFF_TOLERANCE);
+      double tightest =
+          !Double.isNaN(stiffTolerance) ? stiffTolerance : goalsGiven ? 0.0 : STIFF_TOLERANCE;
+      double absolute = Math.max(absoluteTolerance, tightest);
+      double relative = Math.max(relativeTolerance, tightest);
       double stiffMinStep = STIFF_MIN_STEP * shortRangeFactor
           * Math.max(1.0, Math.max(Math.abs(system.t0), Math.abs(target)));
       RosenbrockIntegrator integrator = new RosenbrockIntegrator(stiffMinStep, maxStep, absolute,
@@ -8176,6 +8304,35 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       if (failure[0] != null) {
         throw failure[0];
       }
+      determine(before, newState);
+    }
+
+    /**
+     * Give the algebraic functions which the equations leave open at an event, but not just after
+     * it, their values after it: the temperature where several flows meet, once they begin to flow.
+     */
+    private void determine(ODEStateAndDerivative before, double[] newState) {
+      final double t = before.getTime();
+      final AlgebraicConstraints constraints = fSystem.constraints;
+      if (constraints == null || !constraints.isUndetermined(t, newState)) {
+        return;
+      }
+      final double h = (fForward ? SAME_CROSSING : -SAME_CROSSING) * fSettings.timeSize(t);
+      try {
+        final double[] next = shifted(
+            new ODEStateAndDerivative(t, newState, ratesAfter(before, newState)), h)
+                .getPrimaryState().clone();
+        constraints.solve(t + h, next);
+        for (int i = 0; i < next.length; i++) {
+          if (!constraints.contains(i)) {
+            next[i] = newState[i];
+          }
+        }
+        constraints.solve(t, next);
+        System.arraycopy(next, 0, newState, 0, next.length);
+      } catch (MathRuntimeException mre) {
+        // the functions keep their values
+      }
     }
 
     /**
@@ -8631,7 +8788,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           coefficients[j][k] = F.C0;
           continue;
         }
-        IExpr coefficient = engine.evaluate(F.D(reduced[j], highest[k]));
+        // the slope of If(x'(t)>1,1,0) is 0, too
+        IExpr coefficient = isInSum(reduced[j], highest[k])
+            ? engine.evaluate(F.D(reduced[j], highest[k]))
+            : F.NIL;
         if (!coefficient.isNumericFunction(true)) {
           return null;
         }
@@ -8639,6 +8799,63 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
     }
     return coefficients;
+  }
+
+  /** Whether <code>symbol</code> is only in sums and products, not in a condition or a function. */
+  private static boolean isInSum(IExpr expr, ISymbol symbol) {
+    return expr.equals(symbol) || expr.isFree(symbol)
+        || (expr.isPlus() || expr.isTimes() || expr.isAST(S.Subtract, 3))
+            && ((IAST) expr).forAll(x -> isInSum(x, symbol));
+  }
+
+  /**
+   * Where a highest derivative is in a condition or a function, like <code>x'(t)</code> in
+   * <code>y'(t)==If(x'(t)>1,1,0)</code>, replace it by its value if another equation like
+   * <code>x'(t)==-x(t)</code> gives it.
+   *
+   * @param reduced the equations, as expressions which should be zero, with the highest derivatives
+   *        replaced by the symbols <code>highest</code>
+   */
+  private static void useKnownDerivatives(IExpr[] reduced, ISymbol[] highest, EvalEngine engine) {
+    final int n = highest.length;
+    boolean isChanged = true;
+    while (isChanged) {
+      isChanged = false;
+      for (int k = 0; k < n; k++) {
+        final ISymbol symbol = highest[k];
+        if (java.util.Arrays.stream(reduced).allMatch(x -> isInSum(x, symbol))) {
+          continue;
+        }
+        IExpr value = F.NIL;
+        for (int j = 0; j < n && value.isNIL(); j++) {
+          value = onlyDerivative(reduced[j], symbol, highest, engine);
+        }
+        for (int j = 0; j < n && value.isPresent(); j++) {
+          if (!isInSum(reduced[j], symbol)) {
+            reduced[j] = F.subst(reduced[j], F.Rule(symbol, value));
+            isChanged = true;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * The value of a highest derivative which is the only one in an equation, with a number as its
+   * factor.
+   */
+  private static @AllowNIL IExpr onlyDerivative(IExpr reduced, ISymbol symbol, ISymbol[] highest,
+      EvalEngine engine) {
+    if (reduced.isFree(symbol) || !isInSum(reduced, symbol)
+        || java.util.Arrays.stream(highest).anyMatch(x -> x != symbol && !reduced.isFree(x))) {
+      return F.NIL;
+    }
+    IExpr factor = engine.evaluate(F.D(reduced, symbol));
+    if (!factor.isNumericFunction(true) || factor.isZero()) {
+      return F.NIL;
+    }
+    IExpr rest = F.subst(reduced, F.Rule(symbol, F.C0));
+    return engine.evaluate(F.Divide(F.Negate(rest), factor));
   }
 
   /**

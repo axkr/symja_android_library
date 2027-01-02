@@ -59,6 +59,10 @@ public class StepTimesOutputModel extends DenseOutputModel {
 
   @Override
   public void append(DenseOutputModel model) {
+    if (size > 1) {
+      // the other model has to begin at the end of the step which was looked up last
+      super.getInterpolatedState(getFinalTime());
+    }
     super.append(model);
     if (model instanceof StepTimesOutputModel) {
       double[] other = ((StepTimesOutputModel) model).getTimes();

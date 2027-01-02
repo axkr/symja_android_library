@@ -547,8 +547,12 @@ final class FlatModel {
           : F.Greater(equation.rhs(), F.C1D2);
       UnaryOperator<IExpr> definition =
           x -> F.subst(F.subst(x, isTrue, condition), equation.lhs(), equation.rhs());
-      equations.replaceAll(e -> e.lhs().equals(equation.lhs()) ? e
-          : new Relation(definition.apply(e.lhs()), definition.apply(e.rhs())));
+      Relation own = equations.get(i);
+      equations.replaceAll(e -> e == own ? e
+          // a connection may give another variable this value from the left
+          : e.lhs().equals(equation.lhs())
+              ? byValue.containsKey(e.rhs()) ? new Relation(e.rhs(), equation.rhs()) : e
+              : new Relation(definition.apply(e.lhs()), definition.apply(e.rhs())));
       reactions.replaceAll(
           branches -> branches.stream().map(r -> Simulation.map(r, definition)).toList());
       hasInstants |= isInstant;

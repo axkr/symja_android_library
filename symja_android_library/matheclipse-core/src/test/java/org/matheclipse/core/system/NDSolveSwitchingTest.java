@@ -580,4 +580,50 @@ public class NDSolveSwitchingTest extends ExprEvaluatorTestCase {
         + "}, {a, b, d}, {t, 0, 2}, DiscreteVariables->{a, b, d})[1.5])", //
         "{1.0,0.0,1.0}");
   }
+
+  /** The output of a limiter with a large gain, which is flat on both sides, is reversed. */
+  @Test
+  public void testAlgebraicLimiter() {
+    checkValue("Through(NDSolveValue({0==x(t)+(-5+1000*x(t)+u(t)"
+        + "-Min(15,Max(-15,-15000*(-5+1000*x(t)+u(t)))))/2000,x(0)==0,u'(t)==0,u(0)==0,"
+        + "WhenEvent(t>=1/10,u(t)->10),WhenEvent(t>=1/5,u(t)->0)},{x,u},{t,0,0.3})[0.15])", //
+        "{-15001/2000*5/(1+15001/2),10}");
+    checkValue("NDSolveValue({0==x(t)+(-5+1000*x(t)+u(t)"
+        + "-Min(15,Max(-15,-15000*(-5+1000*x(t)+u(t)))))/2000,x(0)==0,u'(t)==0,u(0)==0,"
+        + "WhenEvent(t>=1/10,u(t)->10),WhenEvent(t>=1/5,u(t)->0)},x(0.25),{t,0,0.3})", //
+        "15001/2000*5/(1+15001/2)");
+  }
+
+  /** The rounding errors of large terms keep the value of a small one moving. */
+  @Test
+  public void testAlgebraicValueOfSmallTerm() {
+    check("Round(100*NDSolveValue({0==7*(p(t)+1.0*10^-6*(z(t)+Tanh(z(t))))-q(t),p'(t)==-p(t),"
+        + "q'(t)==-q(t)+1.0*10^-4,p(0)==300,q(0)==2100,z(0)==0},{z(1),z(5)},{t,0,5}))", //
+        "{803,1319}");
+    // p(t) and q(t) are known: z+Tanh(z)==100/7*(1-E^(-t))
+    check("Round(100*(z/.FindRoot(z+Tanh(z)==100/7*(1-E^(-{1,5}[[#]])),{z,10})))&/@{1,2}", //
+        "{803,1319}");
+  }
+
+  /** A derivative in a condition is replaced by its right side, so that the condition changes. */
+  @Test
+  public void testConditionOfDerivative() {
+    checkValue("NDSolveValue({x'(t)==-x(t),y'(t)==If(x'(t)>-1/2,1,0),x(0)==1,y(0)==0},"
+        + "{y(1/5),y(1),y(2)},{t,0,2})", //
+        "{0,1-Log(2),2-Log(2)}");
+    checkValue("NDSolveValue({y'(t)==Piecewise({{1,x''(t)>-1/2}},0),2*x''(t)+2*x(t)==0,x(0)==1,"
+        + "x'(0)==0,y(0)==0},y(2),{t,0,2})", //
+        "2-Pi/3");
+    checkValue("NDSolveValue({w'(t)==-w(t),x'(t)==If(w'(t)<-1/2,1,0),y'(t)==If(x'(t)>1/2,0,1),"
+        + "w(0)==1,x(0)==0,y(0)==0},{x(2),y(2)},{t,0,2})", //
+        "{Log(2),2-Log(2)}");
+  }
+
+  /** Neither branch of the condition agrees with the derivative in it. */
+  @Test
+  public void testContradictingConditionOfDerivative() {
+    check("Quiet(Head(NDSolve({x'(t)+y'(t)==-x(t),y'(t)==If(x'(t)>-1/2,1,0),x(0)==0,y(0)==0},"
+        + "{x,y},{t,0,1})))", //
+        "NDSolve");
+  }
 }

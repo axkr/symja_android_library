@@ -208,4 +208,31 @@ public class SystemModelNumericFunctionTest extends ModelicaTestCase {
     checkValues("Errors.M", "y,z", "1/2", "1/2, 3/2");
     checkValues("Errors.M", "y,z", "2", "20, 6");
   }
+
+  /** Two calculations of the same value differ by a rounding error. */
+  @Test
+  public void testComparisonWithRounding() {
+    load("""
+        function region
+          input Real p, x;
+          output Integer r;
+        protected
+          Real low = 0, high = p + 1, limit;
+        algorithm
+          while high - low > 1e-15*(1 + p) loop
+            limit := (low + high)/2;
+            if limit*limit > p then high := limit; else low := limit; end if;
+          end while;
+          r := if x < limit then 1 elseif x > limit then 3 else 2;
+        end region;
+        model Region
+          Real p(start = 1, fixed = true), x = sqrt(p); Integer below, at, above;
+        equation
+          der(p) = 1; at = region(p, x*(1 + 5e-15));
+          below = region(p, x*(1 - 1e-9)); above = region(p, x*(1 + 1e-9));
+        end Region;
+        """);
+    checkValues("Region", "below,at,above", "1/2", "1, 2, 3");
+    checkValues("Region", "below,at,above", "2", "1, 2, 3");
+  }
 }
