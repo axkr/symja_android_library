@@ -534,12 +534,12 @@ public class TeXConverterTestCase  {
 
   public void check(String strEval, String strResult) {
     IExpr expr = texConverter.parse(strEval);
-    assertEquals(expr.toString(), strResult);
+    assertEquals(strResult, expr.toString());
   }
 
   public void checkFullForm(String strEval, String strResult) {
     IExpr expr = texConverter.parse(strEval);
-    assertEquals(expr.fullFormString(), strResult);
+    assertEquals(strResult, expr.fullFormString());
   }
 
   public void checkEval(String strEval, String strResult) {
@@ -547,7 +547,7 @@ public class TeXConverterTestCase  {
     EvalEngine.setReset(engine);
     IExpr expr = texConverter.parse(strEval);
     expr = engine.evaluate(expr);
-    assertEquals(expr.toString(), strResult);
+    assertEquals(strResult, expr.toString());
   }
 
   /** The JUnit setup method */
@@ -556,7 +556,7 @@ public class TeXConverterTestCase  {
     try {
       // F.initSymbols();
       F.await();
-      EvalEngine.get().setRelaxedSyntax(true);
+      EvalEngine.set(new EvalEngine(true));
       texConverter = new TeXParser();
     } catch (Exception e) {
       e.printStackTrace();
