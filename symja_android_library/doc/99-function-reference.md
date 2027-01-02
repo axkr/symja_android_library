@@ -1602,6 +1602,7 @@ Functions in alphabetical order:
 * &#x2705; [ParametricNDSolve](functions/ParametricNDSolve.md)
 * &#x2611; [ParametricNDSolveValue](functions/ParametricNDSolveValue.md)
 * &#x1F9EA; [ParametricPlot](functions/ParametricPlot.md)
+* &#x2611; [ParametricPlot3D](functions/ParametricPlot3D.md)
 * [Parenthesis](functions/Parenthesis.md)
 * &#x2705; [ParetoDistribution](functions/ParetoDistribution.md)
 * &#x2705; [Part](functions/Part.md)

@@ -141,31 +141,72 @@ public final class RegionDomain {
   }
 
   /**
-   * The <code>RegionFunction</code> of a plot which hands the coordinates over first: a point has to
-   * lie in the region and to satisfy the <code>RegionFunction</code> given.
-   *
-   * @param given the value of the option, or {@link F#NIL}
+   * Whether the region is its bounding box: each part of its condition bounds one variable by
+   * numbers.
    */
-  public IExpr regionFunction(IExpr given) {
-    return DependentRange.regionFunction(membership(), variables, 0, given);
+  private boolean isBox() {
+    if (membership.isAnd()) {
+      return ((IAST) membership).forAll(this::isBoundOfVariable);
+    }
+    return membership.isTrue() || isBoundOfVariable(membership);
+  }
+
+  /** Whether <code>condition</code> is like <code>0 <= x</code> or <code>0 <= x <= 1</code>. */
+  private boolean isBoundOfVariable(IExpr condition) {
+    if (!condition.isAST(S.LessEqual) && !condition.isAST(S.Less)
+        && !condition.isAST(S.GreaterEqual) && !condition.isAST(S.Greater)) {
+      return false;
+    }
+    int count = 0;
+    for (IExpr arg : (IAST) condition) {
+      if (arg.isVariable()) {
+        count++;
+      } else if (!arg.isNumericFunction(true)) {
+        return false;
+      }
+    }
+    return count == 1;
+  }
+
+  /**
+   * The <code>RegionFunction</code> of a plot: a point has to lie in the region and to satisfy the
+   * <code>RegionFunction</code> given. A region which is its bounding box adds no condition, because
+   * the rounded coordinates of the last samples can lie outside of it.
+   *
+   * @param offset the number of arguments which the plot hands over before the variables
+   * @param given the value of the option, or {@link F#NIL}
+   * @return <code>given</code> if the region adds no condition
+   */
+  public IExpr regionFunction(int offset, IExpr given) {
+    return isBox() ? given
+        : DependentRange.regionFunction(membership(), variables, offset, given);
   }
 
   /**
    * The <code>call</code> as a plot over the bounding box with a <code>RegionFunction</code>.
+   *
+   * @param offset the number of arguments of the <code>RegionFunction</code> before the variables
    */
-  public IAST rewrite(IAST call) {
+  public IAST rewrite(IAST call, int offset) {
     final IAST ranges = withRanges(call);
     final IASTAppendable result = F.ast(call.head(), ranges.argSize() + 1);
     IExpr given = F.NIL;
     for (int i = 1; i < ranges.size(); i++) {
       final IExpr arg = ranges.get(i);
-      if (arg.isRuleAST() && arg.first() == S.RegionFunction) {
-        given = given.orElse(arg.second());
-      } else {
-        result.append(arg);
+      // the options can be in a list
+      final boolean optionList = i > variables.length + 1 && arg.isListOfRules(true);
+      for (IExpr option : optionList ? (IAST) arg : F.list(arg)) {
+        if (option.isRuleAST() && option.first() == S.RegionFunction) {
+          given = given.orElse(option.second());
+        } else {
+          result.append(option);
+        }
       }
     }
-    result.append(F.Rule(S.RegionFunction, regionFunction(given)));
+    final IExpr region = regionFunction(offset, given);
+    if (region.isPresent()) {
+      result.append(F.Rule(S.RegionFunction, region));
+    }
     return result;
   }
 }

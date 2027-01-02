@@ -874,6 +874,11 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
   }
 
   @Override
+  protected int regionVariables() {
+    return 2;
+  }
+
+  @Override
   protected int dependentRangeOffset() {
     return 0;
   }

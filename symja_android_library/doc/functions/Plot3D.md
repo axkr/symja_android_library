@@ -61,6 +61,12 @@ A bound of a range can be infinite. The axis then squeezes the range into a fini
 >> Plot3D(x/(1+x^2+y^2), {x, -Infinity, Infinity}, {y, -Infinity, Infinity}) 
 ```
 
+`Element({x, y}, region)` takes the place of the two ranges. The surface is drawn over the region, and ends at its edge. This also works in `ParametricPlot3D`, `ParametricPlot`, `DensityPlot` and `ContourPlot`:
+
+```
+>> Plot3D(x^2-y, Element({x, y}, Disk({0, 0}, 2))) 
+```
+
 ### Related terms 
 [JSForm](JSForm.md) [Manipulate](Manipulate.md) [ParametricPlot](ParametricPlot.md) [Plot](Plot.md)
 

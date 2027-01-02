@@ -28,6 +28,12 @@ A bound of the range can be infinite. A curve which goes on turning forever is d
 >> ParametricPlot({Cos(t), Sin(t)}/(1+t/3), {t, 0, Infinity}) 
 ```
 
+With two parameters the plot fills a part of the plane. The parameters have two ranges, or are the points of a region:
+
+```
+>> ParametricPlot({u+v, u*v}, Element({u, v}, Disk())) 
+```
+
 ### Related terms 
 [JSForm](JSForm.md), [Manipulate](Manipulate.md), [Plot](Plot.md), [PolarPlot](PolarPlot.md), 
  [Plot3D](Plot3D.md)

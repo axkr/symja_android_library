@@ -40,14 +40,6 @@ public class ContourPlot extends ListPlot {
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] options, final EvalEngine engine,
       IAST originalAST) {
-    if (RegionDomain.isRangeOf(ast)) {
-      // over the bounding box of the region, restricted to the region by a region function
-      final RegionDomain domain = RegionDomain.of(ast.arg2(), 2, engine);
-      // Range specification `1` is not of the form {x, xmin, xmax}.
-      return domain == null
-          ? Errors.printMessage(S.ContourPlot, "pllim", F.list(ast.arg2()), engine)
-          : domain.rewrite(originalAST);
-    }
     if (PlotEndpoints.degenerate(S.ContourPlot, ast, 2, 3, false, engine)) {
       return F.NIL;
     }
@@ -1407,6 +1399,12 @@ public class ContourPlot extends ListPlot {
   public int[] expectedArgSize(IAST ast) {
     // Element({x, y}, region) takes the place of the two ranges
     return RegionDomain.isRangeOf(ast) ? IFunctionEvaluator.ARGS_2_2 : IFunctionEvaluator.ARGS_3_3;
+  }
+
+  @Override
+  protected int regionVariables() {
+    // the plot of a function only
+    return getClass() == ContourPlot.class ? 2 : 0;
   }
 
   @Override

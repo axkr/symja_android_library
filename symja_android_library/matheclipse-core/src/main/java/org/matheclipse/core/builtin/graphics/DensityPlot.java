@@ -351,7 +351,14 @@ public class DensityPlot extends ListPlot {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return IFunctionEvaluator.ARGS_3_3;
+    // Element({x, y}, region) takes the place of the two ranges
+    return RegionDomain.isRangeOf(ast) ? IFunctionEvaluator.ARGS_2_2 : IFunctionEvaluator.ARGS_3_3;
+  }
+
+  @Override
+  protected int regionVariables() {
+    // the plot of a function only
+    return getClass() == DensityPlot.class ? 2 : 0;
   }
 
   @Override

@@ -1078,6 +1078,11 @@ public class ParametricPlot extends Plot {
   private static final IExpr DEFAULT_REGION_OPACITY = F.num(0.3);
 
   @Override
+  protected int regionVariables() {
+    return 2;
+  }
+
+  @Override
   protected int dependentRangeOffset() {
     return 2;
   }

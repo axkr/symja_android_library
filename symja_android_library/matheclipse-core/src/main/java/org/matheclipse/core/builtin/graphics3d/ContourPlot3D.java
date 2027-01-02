@@ -50,7 +50,7 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
         return Errors.printMessage(S.ContourPlot3D, "pllim", F.list(ast.arg2()), engine);
       }
       options[Plot3DTools.X_REGION_FUNCTION] =
-          domain.regionFunction(options[Plot3DTools.X_REGION_FUNCTION]);
+          domain.regionFunction(0, options[Plot3DTools.X_REGION_FUNCTION]);
       return plot(domain.withRanges(ast), argSize + 2, options, engine,
           domain.withRanges(originalAST), domain);
     }

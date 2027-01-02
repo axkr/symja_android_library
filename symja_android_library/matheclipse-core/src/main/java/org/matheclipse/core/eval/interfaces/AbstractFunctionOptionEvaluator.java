@@ -95,6 +95,18 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
   }
 
   /**
+   * The number of variables of a range <code>Element({x, y}, region)</code> which the call takes in
+   * place of its iterators: it is run over the bounding box of the region with a
+   * <code>RegionFunction</code>, whose variables are at the position {@link #dependentRangeOffset()}
+   * says.
+   *
+   * @return 0 if the call takes no such range, or handles it itself
+   */
+  protected int regionVariables() {
+    return 0;
+  }
+
+  /**
    * The number of arguments of the <code>RegionFunction</code> which come before the variables, if
    * a range <code>{x, -Infinity, Infinity}</code> or one with a single infinite bound is plotted:
    * 0 if the variables are coordinates, whose axes squeeze the range into a finite length, or the
@@ -232,8 +244,19 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
       IExpr first = held.argSize() > 0 ? held.arg1() : F.NIL;
       boolean holdFirst = samplesFirstArgument() && first.isPresent() && !first.isSymbol()
           && !first.isAST(S.Evaluate);
+      org.matheclipse.core.builtin.graphics.RegionDomain region = null;
+      if (regionVariables() > 0
+          && org.matheclipse.core.builtin.graphics.RegionDomain.isRangeOf(held)) {
+        region = org.matheclipse.core.builtin.graphics.RegionDomain.of(held.arg2(),
+            regionVariables(), engine);
+        if (region == null) {
+          // Range specification `1` is not of the form {x, xmin, xmax}.
+          return Errors.printMessage(held.topHead(), "pllim", F.list(held.arg2()), engine);
+        }
+      }
       if (holdFirst && symbolicFirstArgumentMillis() > 0L) {
-        first = symbolicValue(first, held, variables, symbolicFirstArgumentMillis(), engine);
+        first = symbolicValue(first, region == null ? held : region.withRanges(held), variables,
+            symbolicFirstArgumentMillis(), engine);
       }
       IASTAppendable list = F.ListAlloc(held.argSize());
       list.appendArgs(held);
@@ -244,11 +267,12 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
       if (!arguments.isList()) {
         return F.NIL;
       }
-      IASTAppendable call = F.ast(held.head(), arguments.argSize() + 1);
+      IASTAppendable evaluated = F.ast(held.head(), arguments.argSize() + 1);
       if (holdFirst) {
-        call.append(first);
+        evaluated.append(first);
       }
-      call.appendArgs((IAST) arguments);
+      evaluated.appendArgs((IAST) arguments);
+      IAST call = region == null ? evaluated : region.rewrite(evaluated, dependentRangeOffset());
       IExpr previous = HELD_FIRST_ARGUMENT.get();
       HELD_FIRST_ARGUMENT.set(held.argSize() > 0 ? held.arg1() : null);
       final Errors.CheckScope quiet =
