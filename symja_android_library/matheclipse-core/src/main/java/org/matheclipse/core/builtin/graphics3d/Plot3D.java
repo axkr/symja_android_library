@@ -1,12 +1,18 @@
 package org.matheclipse.core.builtin.graphics3d;
 
 import org.matheclipse.core.builtin.graphics.PlotEndpoints;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoubleUnaryOperator;
+import java.util.function.Supplier;
+import java.util.stream.DoubleStream;
+import java.util.stream.Stream;
 import org.matheclipse.core.builtin.QuantityFunctions;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
-import org.matheclipse.core.eval.GraphicsUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -109,6 +115,9 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
           Plot3DTools.plotColors(PlotColorFunction.Family.SURFACE_3D, options, S.Plot3D, engine);
 
       final IASTAppendable surfaces = F.ListAlloc(functions.argSize());
+      final List<Supplier<IExpr>> sampled = new ArrayList<>(functions.argSize());
+      // the lowest and the highest end of all surfaces
+      final double[] heights = {Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
       final IExpr targetUnits =
           GraphicsOptions.optionValue(originalAST, S.TargetUnits, S.Automatic);
       final IAST samplePoint = F.List(F.Rule(xVar, F.num((xMinD + xMaxD) / 2.0)),
@@ -118,8 +127,12 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
         // a quantity valued function is plotted by its magnitude
         IExpr plotted = QuantityFunctions.quantityPlotFunction(((IAST) functions).get(f),
             samplePoint, targetUnits, engine);
-        IExpr surface = buildSurface(plotted, f - 1, xVar, yVar, xMinD, xMaxD, yMinD, yMaxD, nx, ny,
-            options, colorBuilder, engine);
+        sampled.add(sampleSurface(plotted, f - 1, xVar, yVar, xMinD, xMaxD, yMinD, yMaxD, nx, ny,
+            options, colorBuilder, heights, engine));
+      }
+      // each surface is cut at the range of all of them
+      for (int f = 1; f <= sampled.size(); f++) {
+        IExpr surface = sampled.get(f - 1).get();
         if (surface.isPresent()) {
           surfaces.append(curves.decorate(f, surface));
         }
@@ -147,9 +160,17 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     }
   }
 
-  private static IExpr buildSurface(IExpr function, int index, ISymbol xVar, ISymbol yVar,
-      double xMinD, double xMaxD, double yMinD, double yMaxD, int nx, int ny, final IExpr[] options,
-      PlotColorFunction.Builder colorBuilder, EvalEngine engine) {
+  /**
+   * Sample the graph of one function.
+   *
+   * @param common the lowest and the highest end of all graphs of the plot, which this one extends
+   * @return draws the graph, once all of them are sampled; it gives {@code F.NIL} when the function
+   *         has no value
+   */
+  private static Supplier<IExpr> sampleSurface(IExpr function, int index, ISymbol xVar,
+      ISymbol yVar, double xMinD, double xMaxD, double yMinD, double yMaxD, int nx, int ny,
+      final IExpr[] options, PlotColorFunction.Builder colorBuilder, double[] common,
+      EvalEngine engine) {
     // nx, ny and the steps below are not final: MaxRecursion replaces the grid with a finer one
     double xStep = (xMaxD - xMinD) / (nx - 1);
     double yStep = (yMaxD - yMinD) / (ny - 1);
@@ -183,6 +204,18 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
+    final DoubleBinaryOperator height = (x, y) -> value(hbn, x, y);
+    final double dx = xStep;
+    final double dy = yStep;
+
+    // the surface ends on both sides of an excluded curve, and a sample on it belongs to one side
+    final ExcludedCurves excluded = ExcludedCurves.of(options[Plot3DTools.X_EXCLUSIONS], xVar, yVar,
+        xMinD, dx, yMinD, dy, nx, ny, engine);
+    if (excluded != null) {
+      excluded.moveSamples(z, height);
+    }
+    moveOffPoles(z, height, xMinD, dx, yMinD, dy);
+
     // where the function has no value itself: the cells between such a sample and the others are
     // cut where the values end
     final boolean[][] noValue = new boolean[nx][ny];
@@ -194,120 +227,166 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
-    // an Exclusions curve runs through the surface and takes the samples on it with it, the same
-    // way a value that is not a number is left out
-    applyExclusions(z, xMinD, xStep, yMinD, yStep, nx, ny, xVar, yVar,
-        options[Plot3DTools.X_EXCLUSIONS], engine);
-
-    // Exclusions -> Automatic: where neighbouring samples jump the function is discontinuous - a
-    // branch cut, a step - and the surface is left open there rather than stitched across it.
-    boolean[][] cut = null;
-    // the samples as they were before a jump took any of them, and the grid lines a jump crosses:
-    // what the cells along the cut are redrawn from further down
-    double[][] full = null;
-    boolean[][] jumpU = new boolean[nx][ny];
-    boolean[][] jumpV = new boolean[nx][ny];
-    if (options[Plot3DTools.X_EXCLUSIONS] == S.Automatic) {
-      full = new double[nx][];
-      for (int i = 0; i < nx; i++) {
-        full[i] = z[i].clone();
-      }
-      final double x0 = xMinD;
-      final double y0 = yMinD;
-      final double dx = xStep;
-      final double dy = yStep;
-      cut = detectJumps(z, nx, ny, jumpU, jumpV, (i, j, t, alongV) -> value(hbn,
-          x0 + (alongV ? i : i + t) * dx, y0 + (alongV ? j + t : j) * dy));
-      for (int i = 0; i < nx; i++) {
-        for (int j = 0; j < ny; j++) {
-          if (cut[i][j]) {
-            z[i][j] = Double.NaN;
-          }
-        }
-      }
-    }
-
-    // The RegionFunction is answered per sample but the values are kept: a cell the edge of the
-    // region runs through is cut along that edge rather than dropped, and cutting it interpolates
-    // across the cell, so it needs the height at every corner. What the region decides is which
-    // samples are part of the picture, which is what the visible band is then measured over.
     RegionFunctionFilter region =
         RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
-    boolean[][] inside = applyRegionFunction(z, xMinD, xStep, yMinD, yStep, nx, ny, region, engine);
+    // until the range is known the surface has its own heights
+    final VisibleRange.Heights[] range = new VisibleRange.Heights[1];
+    final Plot3DTools.SurfaceSampler sampler = new Plot3DTools.SurfaceSampler() {
+      @Override
+      public double[] point(double x, double y) {
+        final double value = height.applyAsDouble(x, y);
+        return Double.isFinite(value)
+            ? new double[] {x, y, range[0] == null ? value : range[0].limit(value)} : null;
+      }
 
-    int finiteCount = 0;
+      @Override
+      public boolean inside(double[] point, double x, double y) {
+        return region == null || region.accepts(point[0], point[1], point[2]);
+      }
+    };
+
+    // the samples, region or no region, so that a cell the boundary crosses is still a cell
+    final double[][][] samples = new double[nx][ny][];
     for (int i = 0; i < nx; i++) {
       for (int j = 0; j < ny; j++) {
-        if (inside[i][j]) {
-          finiteCount++;
+        if (Double.isFinite(z[i][j])) {
+          samples[i][j] = new double[] {xMinD + i * dx, yMinD + j * dy, z[i][j]};
         }
       }
     }
-    if (finiteCount == 0) {
-      return F.NIL;
+    // the surface is left open at the excluded curves, and with Exclusions -> Automatic where
+    // neighbouring samples jump - at a branch cut, a step - rather than stitched across
+    final SurfaceJumps opened =
+        new SurfaceJumps(nx, ny, sampler, xMinD, dx, yMinD, dy, region != null || domainEdge);
+    if (excluded != null) {
+      excluded.open(opened, samples, height);
+    } else if (options[Plot3DTools.X_EXCLUSIONS] == S.Automatic) {
+      boolean[][] jumpU = new boolean[nx][ny];
+      boolean[][] jumpV = new boolean[nx][ny];
+      detectJumps(z, nx, ny, jumpU, jumpV, (i, j, t, alongV) -> height
+          .applyAsDouble(xMinD + (alongV ? i : i + t) * dx, yMinD + (alongV ? j + t : j) * dy));
+      locateJumps(opened, samples, jumpU, jumpV, height);
+      opened.trimEnds(samples, null);
     }
+    final SurfaceJumps jumps = opened.isEmpty() ? null : opened;
 
+    // What the region decides is which samples are part of the picture, which is what the visible
+    // heights are then measured over.
+    final boolean[][] inside = new boolean[nx][ny];
+    final double[][][] shown = new double[nx][ny][];
+    for (int i = 0; i < nx; i++) {
+      for (int j = 0; j < ny; j++) {
+        inside[i][j] = samples[i][j] != null && sampler.inside(samples[i][j], 0.0, 0.0);
+        shown[i][j] = inside[i][j] ? samples[i][j] : null;
+      }
+    }
     final DomainEdge domain = domainEdge
         ? new DomainEdge(hbn, region, z, inside, noValue, xMinD, xStep, yMinD, yStep, engine)
         : null;
 
     // a function with a pole would otherwise stretch the box over its whole range and flatten
-    // everything else into the floor, so the visible band is narrowed to the body of the data
-    final int edgeCount = domain == null ? 0 : domain.count;
-    double[] valid = new double[finiteCount + edgeCount];
-    int v = 0;
-    for (int i = 0; i < nx; i++) {
-      for (int j = 0; j < ny; j++) {
-        if (inside[i][j]) {
-          valid[v++] = z[i][j];
-        }
-      }
-    }
-    if (edgeCount > 0) {
+    // everything else into the floor
+    final DoubleStream.Builder others = DoubleStream.builder();
+    if (domain != null) {
       // the rim of a hemisphere lies lower than each of its samples
-      for (double[][][] lines : domain.points) {
-        for (double[][] row : lines) {
-          for (double[] point : row) {
-            if (point != null) {
-              valid[v++] = point[2];
-            }
-          }
-        }
-      }
+      Stream.of(domain.points).flatMap(Arrays::stream).flatMap(Arrays::stream)
+          .filter(Objects::nonNull).forEach(point -> others.add(point[2]));
     }
-    double[] range = GraphicsUtil.automaticPlotRange3D(valid);
-    double zMin = range[1] > range[0] ? range[0] : -1.0;
-    double zMax = range[1] > range[0] ? range[1] : 1.0;
-    // the colouring is built here, where the drawn extent of every axis is finally known
-    PlotColorFunction colorMap =
-        colorBuilder.ranges(xMinD, xMaxD, yMinD, yMaxD, zMin, zMax).build();
+    if (jumps != null) {
+      // the top of a saw tooth lies higher
+      jumps.settledLips().stream().filter(lip -> sampler.inside(lip, 0.0, 0.0))
+          .forEach(lip -> others.add(lip[2]));
+    }
+    final VisibleRange.Heights own = visibleHeights(options[X_PLOT_RANGE], shown, (i, j) -> {
+      final double[] point = sampler.point(xMinD + i * dx, yMinD + j * dy);
+      return point != null && sampler.inside(point, 0.0, 0.0) ? point : null;
+    }, others.build().toArray());
+    if (own == null) {
+      return () -> F.NIL;
+    }
+    common[0] = Math.min(common[0], own.low());
+    common[1] = Math.max(common[1], own.high());
+    return () -> {
+      range[0] = own.cutAt(common);
+      if (!(range[0].high() > range[0].low())) {
+        // a flat surface
+        range[0] = new VisibleRange.Heights(own.low(), own.high(), false, false);
+      }
+      return drawSurface(new Graph(samples, inside, noValue, domain, jumps, region, height,
+          range[0], xMinD, xMaxD, dx, yMinD, yMaxD, dy), index, options, colorBuilder, engine);
+    };
+  }
 
-    boolean clipToNothing = options[Plot3DTools.X_CLIPPING_STYLE].isNone();
-    double[][][] grid = new double[nx][ny][];
-    // the same points, region or no region, so that a cell the boundary crosses is still a cell
-    double[][][] unmasked = region == null && edgeCount == 0 ? null : new double[nx][ny][];
-    IExpr[][] colors = colorMap == null ? null : new IExpr[nx][ny];
+  /**
+   * The sampled graph of a function.
+   *
+   * @param samples the points of the surface in and outside the region, <code>null</code> where the
+   *        function has no value
+   * @param inside which samples belong to the region
+   * @param noValue where the function has no value
+   * @param domain where its values end, or <code>null</code>
+   * @param jumps where the surface is left open, or <code>null</code>
+   * @param region the <code>RegionFunction</code>, or <code>null</code>
+   * @param height the function
+   * @param range the heights which are shown
+   * @param xStep the distance of two samples
+   */
+  private record Graph(double[][][] samples, boolean[][] inside, boolean[][] noValue,
+      DomainEdge domain, SurfaceJumps jumps, RegionFunctionFilter region,
+      DoubleBinaryOperator height, VisibleRange.Heights range, double xMin, double xMax,
+      double xStep, double yMin, double yMax, double yStep) {
+
+    double[] limited(double[] point) {
+      return new double[] {point[0], point[1], range.limit(point[2])};
+    }
+  }
+
+  /**
+   * The heights which are shown of a surface: those of <code>PlotRange</code>, or the ones the
+   * surface itself suggests.
+   *
+   * @return <code>null</code> if there is no sample
+   */
+  private static VisibleRange.Heights visibleHeights(IExpr plotRange, double[][][] samples,
+      VisibleRange.Surface surface, double[] others) {
+    IExpr vertical = plotRange.isList3() ? ((IAST) plotRange).arg3() : plotRange;
+    final double number = vertical.isList() ? Double.NaN : Math.abs(vertical.evalfNaN());
+    final double[] pair = Double.isFinite(number) ? new double[] {-number, number}
+        : Plot3DTools.finitePair(vertical);
+    final VisibleRange.Heights heights = VisibleRange.heights(samples, surface, others,
+        vertical == S.All || vertical == S.Full);
+    return heights != null && pair != null && pair[0] < pair[1]
+        ? VisibleRange.Heights.given(pair[0], pair[1]) : heights;
+  }
+
+  private static IExpr drawSurface(Graph graph, int index, IExpr[] options,
+      PlotColorFunction.Builder colorBuilder, EvalEngine engine) {
+    final int nx = graph.samples.length;
+    final int ny = graph.samples[0].length;
+    final double[][][] samples = graph.samples;
+    final boolean[][] inside = graph.inside;
+    final VisibleRange.Heights range = graph.range;
+    final SurfaceJumps jumps = graph.jumps;
+    // the colouring is built here, where the drawn extent of every axis is finally known
+    final PlotColorFunction colorMap = colorBuilder.ranges(graph.xMin, graph.xMax, graph.yMin,
+        graph.yMax, range.low(), range.high()).build();
+
+    final double[][][] grid = new double[nx][ny][];
+    final int edgeCount = graph.domain == null ? 0 : graph.domain.count;
+    final double[][][] unmasked =
+        graph.region == null && edgeCount == 0 ? null : new double[nx][ny][];
+    final IExpr[][] colors = colorMap == null ? null : new IExpr[nx][ny];
     for (int i = 0; i < nx; i++) {
-      double x = xMinD + i * xStep;
       for (int j = 0; j < ny; j++) {
-        double y = yMinD + j * yStep;
-        double value = z[i][j];
-        if (!Double.isFinite(value)) {
+        if (samples[i][j] == null) {
           // leave a hole where the function has no value rather than a wall at the top of the box
-          if (edgeCount > 0 && noValue[i][j]) {
-            unmasked[i][j] = new double[] {x, y, Double.NaN};
+          if (edgeCount > 0 && graph.noValue[i][j]) {
+            unmasked[i][j] = new double[] {graph.xMin + i * graph.xStep,
+                graph.yMin + j * graph.yStep, Double.NaN};
           }
           continue;
         }
-        // a sample beyond the visible band is pinned to it, which is what keeps a steep but finite
-        // slope from escaping the box; a sample that is not finite at all is dropped above.
-        // ClippingStyle -> None asks for what lies beyond the band to be left out instead, so the
-        // surface is open where it leaves the box rather than capped flat against it
-        if (clipToNothing && (value < zMin || value > zMax)) {
-          continue;
-        }
-        double clamped = Math.max(zMin, Math.min(zMax, value));
-        double[] point = new double[] {x, y, clamped};
+        final double[] point = graph.limited(samples[i][j]);
         if (unmasked != null) {
           unmasked[i][j] = point;
         }
@@ -316,9 +395,12 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
         }
         if (colors != null) {
           // the scaling is the colouring's own business now: it is handed the point as it is
-          colors[i][j] = colorMap.color(x, y, clamped);
+          colors[i][j] = colorMap.color(point[0], point[1], range.clamp(point[2]));
         }
       }
+    }
+    if (jumps != null) {
+      jumps.changeLips(graph::limited);
     }
 
     // the shades of MeshShading take the place of the colour function
@@ -326,105 +408,78 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     GraphicsComplexBuilder builder =
         Plot3DTools.surfaceBuilder(index, colors != null && !shaded, !shaded, options);
     // explicit mesh functions draw the mesh in place of the sampling grid's lines, not beside them
-    IExpr meshFunctions = options[Plot3DTools.X_MESH_FUNCTIONS];
-    meshFunctions = Plot3DTools.coordinateMeshFunctions(meshFunctions, options[X_MESH]);
-    boolean byFunctions = meshFunctions != S.Automatic && !meshFunctions.isNone();
-    final Plot3DTools.RegionEdge regionEdge = regionEdge(unmasked, region, zMin, zMax);
-    final double low = zMin;
-    final double high = zMax;
-    final double[][][] corners = unmasked;
-    final Plot3DTools.RegionEdge edge = edgeCount == 0 ? regionEdge : (i1, j1, i2, j2) -> {
-      if (!noValue[i2][j2]) {
-        return regionEdge == null || corners[i2][j2] == null ? null
-            : regionEdge.crossing(i1, j1, i2, j2);
-      }
-      final double[] point = domain.crossing(i1, j1, i2, j2);
-      if (point == null || clipToNothing && (point[2] < low || point[2] > high)) {
-        return null;
-      }
-      return new double[] {point[0], point[1], Math.max(low, Math.min(high, point[2]))};
-    };
+    final IExpr meshFunctions = Plot3DTools
+        .coordinateMeshFunctions(options[Plot3DTools.X_MESH_FUNCTIONS], options[X_MESH]);
+    final boolean byFunctions = meshFunctions != S.Automatic && !meshFunctions.isNone();
+    final Plot3DTools.RegionEdge regionEdge = regionEdge(unmasked, graph.region, graph.height);
+    final Plot3DTools.RegionEdge edge = regionEdge == null && edgeCount == 0 ? null
+        : (i1, j1, i2, j2) -> {
+          final double[] point;
+          if (edgeCount > 0 && graph.noValue[i2][j2]) {
+            point = graph.domain.crossing(i1, j1, i2, j2);
+          } else {
+            point = regionEdge == null ? null : regionEdge.crossing(i1, j1, i2, j2);
+          }
+          return point == null ? null : graph.limited(point);
+        };
+    final GraphicsComplexBuilder whole = builder;
+    final Plot3DTools.SurfaceColors coloring = colorMap == null ? null
+        : (point, i, j) -> colorMap.color(point[0], point[1], range.clamp(point[2]));
     final Plot3DTools.CutCells cutCells = Plot3DTools.addSurface(builder, grid, false, false,
-        colors, true, byFunctions || shaded ? S.None : options[X_MESH],
-        options[Plot3DTools.X_MESH_STYLE],
-        unmasked, inside, edge);
-    // the lines of the mesh functions, and the rim of the surface, belong to the complex as
-    // Mathematica writes them; Automatic draws the rim. The exclusion lines below stay outside
-    if (!shaded) {
+        colors, coloring, true, byFunctions || shaded ? S.None : options[X_MESH],
+        options[Plot3DTools.X_MESH_STYLE], unmasked, inside, edge, jumps,
+        (i, j, vertices, positions) -> whole.addPolygon(vertices));
+    final IExpr boundaryStyle = options[Plot3DTools.X_BOUNDARY_STYLE];
+    // Automatic draws the rim
+    IAST outline = Plot3DTools.drawsBoundary(boundaryStyle, true)
+        ? Plot3DTools.boundarySegments(builder, grid, jumps, cutCells) : F.CEmptyList;
+    IAST lips = jumps == null ? F.CEmptyList : jumps.rim();
+
+    // what lies beyond the visible heights is cut away, and the openings are covered
+    List<IExpr> caps = List.of();
+    final boolean isCut = HeightClip.isNeeded(builder, range);
+    if (isCut) {
+      builder = Plot3DTools.surfaceBuilder(index, colors != null && !shaded, !shaded, options);
+      final HeightClip clip = new HeightClip(whole, builder, graph.height, range, graph.xStep,
+          graph.yStep, shaded ? null : colorMap, engine);
+      outline = clip.pairs(outline);
+      lips = clip.pairs(lips);
+      caps = clip.caps(options[Plot3DTools.X_CLIPPING_STYLE], Plot3DTools.ownLights(options));
+    }
+
+    // the lines of the mesh functions, and the rim of the surface, belong to the complex. The
+    // exclusion lines below stay outside
+    if (shaded) {
+      MeshPatches.paintGraph(builder, nx, ny, options, engine);
+    } else if (byFunctions && (isCut || jumps != null)) {
+      // the samples don't tell where the surface ends
+      MeshPatches.traceGraph(builder, meshFunctions, options[X_MESH],
+          options[Plot3DTools.X_MESH_STYLE], engine);
+    } else {
       Plot3DTools.addMeshSegments(builder,
           Plot3DTools.meshFunctionCurves(builder, grid, meshFunctions, options[X_MESH], engine),
           options[Plot3DTools.X_MESH_STYLE]);
     }
-    // A masked grid can only drop whole cells, which leaves the two lips of a cut as staircases a
-    // cell apart. The cells along the cut are drawn here instead, each sheet up to where the jump
-    // really is, so the lips are as smooth as the cut.
-    IAST smoothRim = F.NIL;
-    SurfaceJumps jumps = null;
-    double[][][] outline = grid;
-    if (cut != null && region == null) {
-      double[][][] whole = new double[nx][ny][];
-      for (int i = 0; i < nx; i++) {
-        for (int j = 0; j < ny; j++) {
-          double value = full[i][j];
-          if (grid[i][j] != null) {
-            whole[i][j] = grid[i][j];
-          } else if (cut[i][j] && Double.isFinite(value)
-              && !(clipToNothing && (value < zMin || value > zMax))) {
-            whole[i][j] = new double[] {xMinD + i * xStep, yMinD + j * yStep,
-                Math.max(zMin, Math.min(zMax, value))};
-          }
-        }
-      }
-      jumps = locateJumps(whole, jumpU, jumpV, hbn, zMin, zMax);
-      jumps.trimEnds(whole, null);
-      for (int i = 0; i + 1 < nx; i++) {
-        for (int j = 0; j + 1 < ny; j++) {
-          // the other cells are drawn already
-          if (cut[i][j] || cut[i + 1][j] || cut[i][j + 1] || cut[i + 1][j + 1]
-              || jumps.opens(i, j)) {
-            jumps.drawCell(i, j, whole,
-                (at, normal) -> {
-                  final double[] point = at.point();
-                  return builder.addVertex(point[0], point[1], point[2], normal,
-                      colorMap == null ? null : colorMap.color(point[0], point[1], point[2]));
-                },
-                (ci, cj, vertices, positions) -> builder.addPolygon(vertices));
-          }
-        }
-      }
-      smoothRim = Plot3DTools.segments(builder, jumps.rim());
-      // the outline is the rim of the plot, not the lips of the cut
-      outline = whole;
-    }
-    if (shaded) {
-      // with the cells along a cut in place, which are a part of the surface as well
-      MeshPatches.paintGraph(builder, nx, ny, options, engine);
-    }
-    IExpr complex =
-        Plot3DTools.withBoundary(builder, outline, options[Plot3DTools.X_BOUNDARY_STYLE], true,
-            jumps, cutCells);
-
-    if (complex.isNIL()) {
-      return complex;
-    }
+    Plot3DTools.addLines(builder, outline, Plot3DTools.boundaryDirective(boundaryStyle));
+    final IExpr complex = builder.build();
 
     // the exclusion lines are kept outside the GraphicsComplex so that they carry their own
     // colour rather than being shaded along with the surface they lie on
-    IASTAppendable decorated = F.ListAlloc(6);
-    decorated.append(complex);
+    final IASTAppendable decorated = F.ListAlloc(6);
+    if (complex.isPresent()) {
+      decorated.append(complex);
+    }
+    decorated.appendAll(caps);
 
     // ExclusionsStyle -> {surfaces, curves}: the edges the surface was opened along, in the style
     // the curves are given
-    IExpr exclusionsStyle =
-        options[Plot3DTools.indexOf(Plot3DTools.surfacePlot(), S.ExclusionsStyle)];
-    if (cut != null && exclusionsStyle.isList2() && !exclusionsStyle.second().isNone()) {
-      IAST rim = smoothRim.isPresent() ? smoothRim : exclusionRim(grid, cut, nx, ny);
-      if (rim.argSize() > 0) {
-        decorated.append(exclusionsStyle.second());
-        decorated.append(rim);
-      }
+    final IExpr exclusionsStyle = options[Plot3DTools.X_EXCLUSIONS_STYLE];
+    if (lips.argSize() > 0 && exclusionsStyle.isList2() && !exclusionsStyle.second().isNone()) {
+      decorated.append(exclusionsStyle.second());
+      decorated.append(Plot3DTools.segments(builder, lips));
     }
-    return decorated.argSize() == 1 ? complex : decorated;
+    return decorated.argSize() == 0 ? F.NIL
+        : decorated.argSize() == 1 ? decorated.first() : decorated;
   }
 
   /**
@@ -541,7 +596,8 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     double at(int i, int j, double t, boolean alongV);
   }
 
-  private static double value(BinaryNumerical function, double x, double y) {
+  /** {@link Double#NaN} where the function has no value. */
+  static double value(BinaryNumerical function, double x, double y) {
     try {
       return function.value(x, y);
     } catch (RuntimeException rex) {
@@ -551,32 +607,26 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /** Place the jumps which {@link #detectJumps} found on their grid lines. */
-  private static SurfaceJumps locateJumps(double[][][] whole, boolean[][] jumpU, boolean[][] jumpV,
-      BinaryNumerical function, double zMin, double zMax) {
-    final int nx = whole.length;
-    final int ny = whole[0].length;
-    final SurfaceJumps jumps = new SurfaceJumps(nx, ny);
-    for (int i = 0; i < nx; i++) {
-      for (int j = 0; j < ny; j++) {
-        if (jumpU[i][j] && whole[i][j] != null && whole[i + 1][j] != null) {
-          jumps.setAlongU(i, j, locate(whole[i][j], whole[i + 1][j], function, zMin, zMax));
+  private static void locateJumps(SurfaceJumps jumps, double[][][] samples, boolean[][] jumpU,
+      boolean[][] jumpV, DoubleBinaryOperator height) {
+    for (int i = 0; i < samples.length; i++) {
+      for (int j = 0; j < samples[0].length; j++) {
+        if (jumpU[i][j]) {
+          jumps.setAlongU(i, j, locate(samples[i][j], samples[i + 1][j], height));
         }
-        if (jumpV[i][j] && whole[i][j] != null && whole[i][j + 1] != null) {
-          jumps.setAlongV(i, j, locate(whole[i][j], whole[i][j + 1], function, zMin, zMax));
+        if (jumpV[i][j]) {
+          jumps.setAlongV(i, j, locate(samples[i][j], samples[i][j + 1], height));
         }
       }
     }
-    return jumps;
   }
 
-  private static SurfaceJumps.Jump locate(double[] a, double[] b, BinaryNumerical function,
-      double zMin, double zMax) {
+  private static SurfaceJumps.Jump locate(double[] a, double[] b, DoubleBinaryOperator height) {
     return SurfaceJumps.locate(t -> {
       final double x = a[0] + t * (b[0] - a[0]);
       final double y = a[1] + t * (b[1] - a[1]);
-      final double value = value(function, x, y);
-      return Double.isFinite(value)
-          ? new double[] {x, y, Math.max(zMin, Math.min(zMax, value))} : null;
+      final double value = height.applyAsDouble(x, y);
+      return Double.isFinite(value) ? new double[] {x, y, value} : null;
     }, a, b, 0.0);
   }
 
@@ -601,16 +651,15 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * The samples on the far side of a jump: neighbouring values that differ by more than 30% of the
+   * The grid lines which a jump crosses: neighbouring values that differ by more than 30% of the
    * spread of the data (from its 5th to its 95th percentile) and by more than the differences next
    * to them along the same line, see {@link #isJump}.
    *
    * @param jumpU set where the jump lies between sample {@code (i, j)} and {@code (i + 1, j)}
    * @param jumpV set where it lies between {@code (i, j)} and {@code (i, j + 1)}
    */
-  private static boolean[][] detectJumps(double[][] z, int nx, int ny, boolean[][] jumpU,
+  private static void detectJumps(double[][] z, int nx, int ny, boolean[][] jumpU,
       boolean[][] jumpV, LineValue line) {
-    boolean[][] cut = new boolean[nx][ny];
     int count = 0;
     for (int i = 0; i < nx; i++) {
       for (int j = 0; j < ny; j++) {
@@ -620,7 +669,7 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       }
     }
     if (count < 16) {
-      return cut;
+      return;
     }
     double[] finite = new double[count];
     int k = 0;
@@ -634,7 +683,7 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     java.util.Arrays.sort(finite);
     double spread = finite[(int) (0.95 * (count - 1))] - finite[(int) (0.05 * (count - 1))];
     if (!(spread > 0.0)) {
-      return cut;
+      return;
     }
     double threshold = 0.3 * spread;
     for (int i = 0; i + 1 < nx; i++) {
@@ -646,7 +695,6 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
             Math.max(difference(z, i - 1, j, i, j, nx, ny),
                 difference(z, i + 1, j, i + 2, j, nx, ny)),
             threshold, z[i][j], z[i + 1][j], t -> line.at(fi, fj, t, false))) {
-          cut[i + 1][j] = true;
           jumpU[i][j] = true;
         }
       }
@@ -660,12 +708,10 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
             Math.max(difference(z, i, j - 1, i, j, nx, ny),
                 difference(z, i, j + 1, i, j + 2, nx, ny)),
             threshold, z[i][j], z[i][j + 1], t -> line.at(fi, fj, t, true))) {
-          cut[i][j + 1] = true;
           jumpV[i][j] = true;
         }
       }
     }
-    return cut;
   }
 
   /** The absolute difference of two samples; 0 where either is missing or off the grid. */
@@ -675,44 +721,6 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     }
     double d = Math.abs(z[i2][j2] - z[i1][j1]);
     return Double.isFinite(d) ? d : 0.0;
-  }
-
-  /**
-   * The edges of the grid that border a cell opened by {@link #detectJumps}: the lines the surface
-   * was cut along.
-   */
-  private static IAST exclusionRim(double[][][] grid, boolean[][] cut, int nx, int ny) {
-    IASTAppendable lines = F.ListAlloc();
-    for (int i = 0; i < nx; i++) {
-      for (int j = 0; j < ny; j++) {
-        if (grid[i][j] == null) {
-          continue;
-        }
-        if (i + 1 < nx && grid[i + 1][j] != null
-            && (openedCell(grid, cut, i, j - 1, nx, ny) || openedCell(grid, cut, i, j, nx, ny))) {
-          lines.append(segment(grid[i][j], grid[i + 1][j]));
-        }
-        if (j + 1 < ny && grid[i][j + 1] != null
-            && (openedCell(grid, cut, i - 1, j, nx, ny) || openedCell(grid, cut, i, j, nx, ny))) {
-          lines.append(segment(grid[i][j], grid[i][j + 1]));
-        }
-      }
-    }
-    return lines;
-  }
-
-  /** Whether the cell with lower corner (i, j) is missing a corner that a jump removed. */
-  private static boolean openedCell(double[][][] grid, boolean[][] cut, int i, int j, int nx,
-      int ny) {
-    if (i < 0 || j < 0 || i + 1 >= nx || j + 1 >= ny) {
-      return false;
-    }
-    return cut[i][j] || cut[i + 1][j] || cut[i][j + 1] || cut[i + 1][j + 1];
-  }
-
-  private static IAST segment(double[] p, double[] q) {
-    return F.Line(F.List(F.List(F.num(p[0]), F.num(p[1]), F.num(p[2])),
-        F.List(F.num(q[0]), F.num(q[1]), F.num(q[2]))));
   }
 
   /** An upper bound on refinement, so a large MaxRecursion cannot build a mesh nothing renders. */
@@ -792,25 +800,31 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     return Math.abs(actual - (a + b) / 2.0) <= tolerance;
   }
 
+  /** How far beside a pole the function is looked at, as a part of the distance of two samples. */
+  private static final double BESIDE_A_POLE = 1.0e-6;
+
   /**
-   * Punches out every sample the {@code RegionFunction} does not accept.
-   *
-   * <p>
-   * The predicate is given the point as {@code region[x, y, z]} and anything but {@code True}
-   * leaves a hole, which is the same thing that happens where the function has no value, so the
-   * surface simply stops at the edge of the region.
+   * A sample on a pole, or at a single point where the function isn't defined, takes the value
+   * right beside it. The function has values on both sides there, other than where its values end.
    */
-  private static boolean[][] applyRegionFunction(double[][] z, double xMin, double xStep,
-      double yMin, double yStep, int nx, int ny, RegionFunctionFilter region, EvalEngine engine) {
-    boolean[][] inside = new boolean[nx][ny];
-    for (int i = 0; i < nx; i++) {
-      double x = xMin + i * xStep;
-      for (int j = 0; j < ny; j++) {
-        inside[i][j] = Double.isFinite(z[i][j])
-            && (region == null || region.accepts(x, yMin + j * yStep, z[i][j]));
+  private static void moveOffPoles(double[][] z, DoubleBinaryOperator height, double xMin,
+      double xStep, double yMin, double yStep) {
+    for (int i = 0; i < z.length; i++) {
+      for (int j = 0; j < z[i].length; j++) {
+        if (Double.isFinite(z[i][j])) {
+          continue;
+        }
+        final double x = xMin + i * xStep;
+        final double y = yMin + j * yStep;
+        final double besideX = BESIDE_A_POLE * xStep;
+        final double besideY = 0.618 * BESIDE_A_POLE * yStep;
+        final double after = height.applyAsDouble(x + besideX, y + besideY);
+        if (Double.isFinite(after)
+            && Double.isFinite(height.applyAsDouble(x - besideX, y - besideY))) {
+          z[i][j] = after;
+        }
       }
     }
-    return inside;
   }
 
   /**
@@ -818,13 +832,11 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
    *
    * <p>
    * The predicate answers yes or no and nothing else, so the crossing is found by halving the grid
-   * line rather than by interpolating a value. The height along it is interpolated between the two
-   * samples: the boundary is already being followed to first order inside one cell, and evaluating
-   * the plotted function again at every step of every bisection would cost more than the whole
-   * sampling did.
+   * line rather than by interpolating a value. Where the function has no value the height is the one
+   * between the two samples.
    */
   private static Plot3DTools.RegionEdge regionEdge(double[][][] unmasked,
-      RegionFunctionFilter region, double zMin, double zMax) {
+      RegionFunctionFilter region, DoubleBinaryOperator height) {
     if (unmasked == null || region == null) {
       return null;
     }
@@ -834,98 +846,21 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       if (from == null || to == null) {
         return null;
       }
-      double[] at = RegionClip.crossing((px, py) -> {
-        double t = Math.abs(to[0] - from[0]) > Math.abs(to[1] - from[1])
+      final DoubleBinaryOperator onSurface = (px, py) -> {
+        final double value = height.applyAsDouble(px, py);
+        if (Double.isFinite(value)) {
+          return value;
+        }
+        final double t = Math.abs(to[0] - from[0]) > Math.abs(to[1] - from[1])
             ? (px - from[0]) / (to[0] - from[0])
             : (py - from[1]) / (to[1] - from[1]);
-        return region.accepts(px, py, from[2] + t * (to[2] - from[2]));
-      }, from[0], from[1], to[0], to[1]);
-      double t = Math.abs(to[0] - from[0]) > Math.abs(to[1] - from[1])
-          ? (at[0] - from[0]) / (to[0] - from[0])
-          : (at[1] - from[1]) / (to[1] - from[1]);
-      double height = Math.max(zMin, Math.min(zMax, from[2] + t * (to[2] - from[2])));
-      return new double[] {at[0], at[1], height};
+        return from[2] + t * (to[2] - from[2]);
+      };
+      final double[] at = RegionClip.crossing(
+          (px, py) -> region.accepts(px, py, onSurface.applyAsDouble(px, py)), from[0], from[1],
+          to[0], to[1]);
+      return new double[] {at[0], at[1], onSurface.applyAsDouble(at[0], at[1])};
     };
-  }
-
-  /**
-   * Cuts the surface along the curves {@code Exclusions} names.
-   *
-   * <p>
-   * An exclusion is an equation in the plot variables, such as {@code x == 0}. The grid almost
-   * never lands exactly on such a curve, so what is looked for is the crossing: where the two sides
-   * of the equation swap over between one sample and the next, both samples are dropped and the
-   * surface is left open along the curve rather than being stitched across it.
-   *
-   * <p>
-   * {@code Automatic} means the curves are found by sampling alone, which is what dropping every
-   * value that is not a number already does.
-   */
-  private static void applyExclusions(double[][] z, double xMin, double xStep, double yMin,
-      double yStep, int nx, int ny, ISymbol xVar, ISymbol yVar, IExpr exclusions,
-      EvalEngine engine) {
-    if (exclusions.isNone() || exclusions == S.Automatic || !exclusions.isPresent()) {
-      return;
-    }
-    IAST list = exclusions.isList() ? (IAST) exclusions : F.list(exclusions);
-    for (int k = 1; k < list.size(); k++) {
-      IExpr difference = asDifference(list.get(k));
-      if (difference.isNIL()) {
-        continue;
-      }
-      double[][] sign = new double[nx][ny];
-      for (int i = 0; i < nx; i++) {
-        double x = xMin + i * xStep;
-        for (int j = 0; j < ny; j++) {
-          double y = yMin + j * yStep;
-          IExpr value = engine
-              .evalN(F.subst(difference, F.List(F.Rule(xVar, F.num(x)), F.Rule(yVar, F.num(y)))));
-          sign[i][j] = value.isNumber() ? value.evalfNaN() : Double.NaN;
-        }
-      }
-      boolean[][] cut = new boolean[nx][ny];
-      for (int i = 0; i < nx; i++) {
-        for (int j = 0; j < ny; j++) {
-          if (crosses(sign, i, j, i + 1, j, nx, ny) || crosses(sign, i, j, i, j + 1, nx, ny)) {
-            cut[i][j] = true;
-          }
-        }
-      }
-      for (int i = 0; i < nx; i++) {
-        for (int j = 0; j < ny; j++) {
-          if (cut[i][j]) {
-            z[i][j] = Double.NaN;
-          }
-        }
-      }
-    }
-  }
-
-  private static boolean crosses(double[][] sign, int i1, int j1, int i2, int j2, int nx, int ny) {
-    if (i2 >= nx || j2 >= ny) {
-      return false;
-    }
-    double a = sign[i1][j1];
-    double b = sign[i2][j2];
-    if (!Double.isFinite(a) || !Double.isFinite(b)) {
-      return false;
-    }
-    return a == 0.0 || b == 0.0 || (a < 0.0) != (b < 0.0);
-  }
-
-  /** An exclusion as an expression that is zero on the excluded curve. */
-  private static IExpr asDifference(IExpr exclusion) {
-    if (exclusion.isEqual() && ((IAST) exclusion).argSize() == 2) {
-      return F.Subtract(((IAST) exclusion).arg1(), ((IAST) exclusion).arg2());
-    }
-    if (exclusion.isAST(S.Unequal, 3)) {
-      return F.Subtract(((IAST) exclusion).arg1(), ((IAST) exclusion).arg2());
-    }
-    return exclusion.isNumber() ? F.NIL : exclusion;
-  }
-
-  private static double scale(double value, double min, double max) {
-    return max > min ? (value - min) / (max - min) : 0.5;
   }
 
   @Override

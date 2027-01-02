@@ -22,8 +22,6 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
-import org.matheclipse.core.interfaces.IInteger;
-import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
 
 public class DiscretePlot3D extends AbstractFunctionOptionEvaluator {
@@ -179,8 +177,12 @@ public class DiscretePlot3D extends AbstractFunctionOptionEvaluator {
     }
 
     try {
-      List<INumber> iValues = parseIterator(iRange, engine);
-      List<INumber> jValues = jRange.isList() ? parseIterator(jRange, engine) : null;
+      List<IExpr> iValues = iteratorValues((IAST) iRange, engine);
+      List<IExpr> jValues =
+          iValues != null && jRange.isList() ? iteratorValues((IAST) jRange, engine) : null;
+      if (iValues == null || jValues == null && jRange.isList()) {
+        return F.NIL;
+      }
 
       if (Double.isNaN(extentX)) {
         extentX = extentFractionX * sampleSpacing(iValues) / 2.0;
@@ -353,7 +355,9 @@ public class DiscretePlot3D extends AbstractFunctionOptionEvaluator {
             new IExpr[] {F.Rule(S.BoxRatios, F.List(F.C1, F.C1, F.num(0.5))),
                 F.Rule(S.ScalingFunctions, engine.evaluate(options[4])),
                 F.Rule(S.PlotRange, engine.evaluate(options[1])),
-                F.Rule(S.Axes, engine.evaluate(options[5]))}),
+                F.Rule(S.Axes, engine.evaluate(options[5])),
+                // the sides of a bar are shades of its colour
+                F.Rule(S.Lighting, Plot3DTools.PLOT_LIGHTING)}),
         S.All, S.All);
   }
 
@@ -362,17 +366,17 @@ public class DiscretePlot3D extends AbstractFunctionOptionEvaluator {
    * <code>j</code> values, or a point <code>{x, y, z}</code> for each <code>i</code> value without
    * a <code>j</code> iterator.
    */
-  private static List<PlotData> sample(IExpr f, IExpr iRange, List<INumber> iValues, IExpr jRange,
-      List<INumber> jValues, RegionFunctionFilter region, IExpr color, IExpr monitor,
+  private static List<PlotData> sample(IExpr f, IExpr iRange, List<IExpr> iValues, IExpr jRange,
+      List<IExpr> jValues, RegionFunctionFilter region, IExpr color, IExpr monitor,
       EvalEngine engine) {
     ISymbol iVar = (ISymbol) ((IAST) iRange).arg1();
     List<PlotData> data = new ArrayList<>();
     // the iterators are assigned in a Block, because the function arrives unevaluated
-    for (INumber iv : iValues) {
+    for (IExpr iv : iValues) {
       IAST iSet = F.Set(iVar, iv);
       if (jValues != null) {
         ISymbol jVar = (ISymbol) ((IAST) jRange).arg1();
-        for (INumber jv : jValues) {
+        for (IExpr jv : jValues) {
           Plot3DTools.monitor(monitor, engine);
           IExpr result =
               engine.evalN(engine.evalQuiet(F.Block(F.List(iSet, F.Set(jVar, jv)), f)));
@@ -439,7 +443,7 @@ public class DiscretePlot3D extends AbstractFunctionOptionEvaluator {
    * The smallest gap rather than the average one, so that an unevenly sampled row still has bars
    * that do not overlap.
    */
-  private static double sampleSpacing(List<INumber> values) {
+  private static double sampleSpacing(List<IExpr> values) {
     if (values == null || values.size() < 2) {
       return 1.0;
     }
@@ -522,61 +526,28 @@ public class DiscretePlot3D extends AbstractFunctionOptionEvaluator {
     }
   }
 
-  private List<INumber> parseIterator(IExpr iter, EvalEngine engine) {
-    List<INumber> values = new ArrayList<>();
-    if (!iter.isList()) {
-      return values;
+  /**
+   * The values which an iterator <code>{i, ...}</code> runs over, exact ones like
+   * <code>Pi/12</code> as they are.
+   *
+   * @return <code>null</code> after printing a message if the iterator has no numeric value
+   */
+  private static List<IExpr> iteratorValues(IAST iterator, EvalEngine engine) {
+    final IExpr table = S.Table.of(engine, iterator.arg1(), iterator);
+    if (!table.isList()) {
+      // Table has told what is wrong with the iterator
+      return null;
     }
-    IAST list = (IAST) iter;
-
-    if (list.argSize() == 2) {
-      IExpr arg2 = engine.evaluate(list.arg2());
-      if (arg2.isList()) {
-        IAST valList = (IAST) arg2;
-        for (int k = 1; k < valList.size(); k++) {
-          IExpr v = engine.evaluate(valList.get(k));
-          if (v instanceof INumber) {
-            values.add((INumber) v);
-          }
-        }
-      } else {
-        IInteger v = F.C1;
-        if (arg2 instanceof INumber) {
-          INumber max = (INumber) arg2;
-          while (v.lessThan(max).isTrue() || v.equals(max)) {
-            values.add(v);
-            v = v.inc();
-          }
-        }
+    final List<IExpr> values = new ArrayList<>(table.argSize());
+    for (IExpr value : (IAST) table) {
+      if (value.isNumericFunction() && Double.isFinite(value.evalfNaN())) {
+        values.add(value);
       }
-    } else if (list.argSize() >= 3) {
-      IExpr arg2 = engine.evaluate(list.arg2());
-      IExpr arg3 = engine.evaluate(list.arg3());
-      if (arg2 instanceof INumber && arg3 instanceof INumber) {
-        INumber min = (INumber) arg2;
-        INumber max = (INumber) arg3;
-        INumber step = F.C1;
-
-        if (list.argSize() >= 4) {
-          IExpr arg4 = engine.evaluate(list.arg4());
-          if (arg4 instanceof INumber) {
-            step = (INumber) arg4;
-          }
-        }
-
-        INumber v = min;
-        if (step.isNegative()) {
-          while (max.lessThan(v).isTrue() || v.equals(max)) {
-            values.add(v);
-            v = v.plus(step);
-          }
-        } else {
-          while (v.lessThan(max).isTrue() || v.equals(max)) {
-            values.add(v);
-            v = v.plus(step);
-          }
-        }
-      }
+    }
+    if (values.isEmpty()) {
+      // The iterator `1` should correspond to a nonempty set of numbers.
+      Errors.printMessage(S.DiscretePlot3D, "eitr", F.list(iterator), engine);
+      return null;
     }
     return values;
   }

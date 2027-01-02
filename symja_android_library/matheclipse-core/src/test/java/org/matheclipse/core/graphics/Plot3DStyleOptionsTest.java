@@ -89,6 +89,25 @@ public class Plot3DStyleOptionsTest {
     assertEquals(S.Graphics3D, head("DiscretePlot3D[i+j,{i,1,3},{j,1,3},ExtentSize->All]"));
   }
 
+  /** An iterator runs over exact values like multiples of <code>Pi</code> as well as numbers. */
+  @Test
+  public void discretePlot3DRunsOverExactValues() {
+    String bars = "DiscretePlot3D[{Sin[a],Cos[a*b]},{a,0,Pi,Pi/4},{b,Sqrt[2],3*Sqrt[2],Sqrt[2]},"
+        + "ExtentSize->Full]";
+    // the sine is zero at both ends, where it has no bar
+    assertTrue(count(bars, "_Cuboid") >= 24, "bars: " + count(bars, "_Cuboid"));
+    assertEquals(4, count("DiscretePlot3D[a*b,{a,{1,E,Pi,5}},{b,1},ExtentSize->Full]", "_Cuboid"));
+  }
+
+  /** The sides of a bar are shades of its colour, which the coloured default lights would tint. */
+  @Test
+  public void discretePlot3DIsLitByWhiteLights() {
+    String bars = "DiscretePlot3D[i+j,{i,1,3},{j,1,3},ExtentSize->Full";
+    assertEquals(1, count(bars + "]", "HoldPattern[Lighting->\"Neutral\"]"));
+    assertEquals(0,
+        count(bars + ",Lighting->{{\"Ambient\",White}}]", "HoldPattern[Lighting->\"Neutral\"]"));
+  }
+
   @Test
   public void discretePlot3DMarksAndJoinsItsValues() {
     assertTrue(count("DiscretePlot3D[i+j,{i,1,3},{j,1,3}]", "_Point") > 0,

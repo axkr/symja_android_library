@@ -462,7 +462,7 @@ public class JSONBuilder {
     // Sin(x) with the relaxed Symja syntax - because both servlets set
     // Config.MATHML_TRIG_LOWERCASE to false. KaTeX is not used here: it reads LaTeX, not
     // MathML. It renders the LaTeX of the documentation pages and of Markdown cells.
-    MathMLUtilities mathMLUtil = new MathMLUtilities(engine, false, false);
+    MathMLUtilities mathMLUtil = new MathMLUtilities(engine, false, false).setInteractive(true);
     StringBuilderWriter stw = new StringBuilderWriter();
     if (outExpr != S.Null && !mathMLUtil.toMathML(outExpr, stw, true, true)) {
       return createJSONError("Max. output size exceeded " + Config.MAX_OUTPUT_SIZE);

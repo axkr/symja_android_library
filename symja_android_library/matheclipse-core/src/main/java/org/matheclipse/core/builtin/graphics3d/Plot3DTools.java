@@ -729,7 +729,7 @@ public final class Plot3DTools {
    * Every point on it is a vertex the surface already added, so asking the builder for it answers
    * the vertex it has and adds nothing.
    */
-  private static IASTAppendable boundarySegments(GraphicsComplexBuilder builder,
+  static IASTAppendable boundarySegments(GraphicsComplexBuilder builder,
       double[][][] grid, SurfaceJumps jumps, CutCells cuts) {
     final boolean[][] cutCells = cuts == null ? null : cuts.drawn();
     int nx = grid.length;
@@ -922,7 +922,7 @@ public final class Plot3DTools {
   }
 
   /** Add lines given as pairs of vertex numbers, in a group of their own which scopes the style. */
-  private static void addLines(GraphicsComplexBuilder builder, IAST segments, IExpr style) {
+  static void addLines(GraphicsComplexBuilder builder, IAST segments, IExpr style) {
     if (segments.argSize() > 0) {
       builder.addPrimitive(
           F.List(style, F.binaryAST2(S.Line, segments, F.Rule(S.VertexColors, S.None))));

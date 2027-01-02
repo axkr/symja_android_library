@@ -114,28 +114,56 @@ final class MeshPatches implements Plot3DTools.CellFaces {
   static void paintGraph(GraphicsComplexBuilder builder, int nx, int ny, IExpr[] options,
       EvalEngine engine) {
     IAST functions = functions(options, F.List(F.Function(F.Slot1), F.Function(F.Slot2)));
-    int count = builder.vertexCount();
-    // one row with every vertex of the surface
-    double[][][] points = new double[1][count][];
+    MeshPatches patches = ofGraph(builder, functions, options[Plot3DTools.X_MESH_SHADING],
+        mesh(options, nx, ny), engine);
+    for (int[] face : builder.removePolygons()) {
+      engine.checkTimeLimit();
+      patches.add(patches.face(face));
+    }
+    patches.draw(options[Plot3DTools.X_MESH_STYLE]);
+  }
+
+  /**
+   * Draw the lines of the mesh functions on the faces which <code>builder</code> already holds, the
+   * surface of a function of <code>x, y</code>.
+   */
+  static void traceGraph(GraphicsComplexBuilder builder, IExpr meshFunctions, IExpr mesh,
+      IExpr meshStyle, EvalEngine engine) {
+    if (mesh.isNone()) {
+      return;
+    }
+    MeshPatches patches = ofGraph(builder,
+        meshFunctions.isList() ? (IAST) meshFunctions : F.list(meshFunctions), F.CEmptyList, mesh,
+        engine);
+    int count = builder.polygonCount();
+    for (int p = 1; p <= count; p++) {
+      patches.trace(patches.face(builder.polygon(p)));
+    }
+    patches.draw(meshStyle);
+  }
+
+  /** The patches of a graph whose samples are all vertices of <code>builder</code> in one row. */
+  private static MeshPatches ofGraph(GraphicsComplexBuilder builder, IAST functions,
+      IExpr shading, IExpr mesh, EvalEngine engine) {
+    double[][][] points = new double[1][builder.vertexCount()][];
     Arrays.setAll(points[0], v -> builder.coordinatesOf(v + 1));
     double[][][] samples = new double[functions.argSize()][][];
     for (int k = 0; k < samples.length; k++) {
       samples[k] =
           Plot3DTools.meshFunctionValues(points, functions.get(k + 1), null, null, null, engine);
     }
-    MeshPatches patches = new MeshPatches(builder, options[Plot3DTools.X_MESH_SHADING], samples,
-        mesh(options, nx, ny));
-    for (int[] face : builder.removePolygons()) {
-      engine.checkTimeLimit();
-      double[][] values = new double[face.length][samples.length];
-      for (int c = 0; c < face.length; c++) {
-        for (int k = 0; k < samples.length; k++) {
-          values[c][k] = samples[k][0][face[c] - 1];
-        }
+    return new MeshPatches(builder, shading, samples, mesh);
+  }
+
+  /** A face of a graph. */
+  private Face face(int[] vertices) {
+    double[][] values = new double[vertices.length][samples.length];
+    for (int c = 0; c < vertices.length; c++) {
+      for (int k = 0; k < samples.length; k++) {
+        values[c][k] = samples[k][0][vertices[c] - 1];
       }
-      patches.add(new Face(face, values));
     }
-    patches.draw(options[Plot3DTools.X_MESH_STYLE]);
+    return new Face(vertices, values);
   }
 
   private static IAST functions(IExpr[] options, IAST defaultFunctions) {
@@ -182,12 +210,20 @@ final class MeshPatches implements Plot3DTools.CellFaces {
   }
 
   private void add(Face face) {
+    if (trace(face)) {
+      split(face, 0, 0, shading);
+    } else {
+      // no band to tell: the face keeps the style of the surface
+      append(S.Automatic, face.vertices);
+    }
+  }
+
+  /** The mesh lines in a face; <code>false</code> if a mesh function has no value on it. */
+  private boolean trace(Face face) {
     for (double[] corner : face.values) {
       for (double value : corner) {
         if (!Double.isFinite(value)) {
-          // no band to tell: the face keeps the style of the surface
-          append(S.Automatic, face.vertices);
-          return;
+          return false;
         }
       }
     }
@@ -196,7 +232,7 @@ final class MeshPatches implements Plot3DTools.CellFaces {
         trace(face, k, level);
       }
     }
-    split(face, 0, 0, shading);
+    return true;
   }
 
   /** How often the outline of the face changes from one side of the level to the other. */

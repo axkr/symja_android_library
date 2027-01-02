@@ -579,6 +579,7 @@ Functions in alphabetical order:
 * &#x2611; [DiscreteLimit](functions/DiscreteLimit.md)
 * &#x2705; [DiscreteLyapunovSolve](functions/DiscreteLyapunovSolve.md)
 * &#x1F9EA; [DiscretePlot](functions/DiscretePlot.md)
+* &#x1F9EA; [DiscretePlot3D](functions/DiscretePlot3D.md)
 * &#x2611; [DiscreteRatio](functions/DiscreteRatio.md)
 * &#x2611; [DiscreteRiccatiSolve](functions/DiscreteRiccatiSolve.md)
 * &#x2611; [DiscreteShift](functions/DiscreteShift.md)

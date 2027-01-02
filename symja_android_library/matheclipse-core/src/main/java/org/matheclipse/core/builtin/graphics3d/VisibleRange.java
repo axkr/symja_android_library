@@ -260,6 +260,95 @@ final class VisibleRange {
         F.List(F.num(box[4]), F.num(box[5])));
   }
 
+  /** How many times the distance of the quartiles a value has to lie beyond them to be cut. */
+  private static final double FAR_AWAY = 10.0;
+
+  /**
+   * The heights between which the graph of a function of two variables is shown.
+   *
+   * @param low the lower end
+   * @param high the upper end
+   * @param cutsLow whether the surface goes on below the lower end
+   * @param cutsHigh whether it goes on above the upper end
+   */
+  record Heights(double low, double high, boolean cutsLow, boolean cutsHigh) {
+
+    /** The heights which the <code>PlotRange</code> of the call gives. */
+    static Heights given(double low, double high) {
+      return new Heights(low, high, true, true);
+    }
+
+    /** These heights, with the ends of <code>common</code> where the surface is cut. */
+    Heights cutAt(double[] common) {
+      return new Heights(cutsLow ? common[0] : low, cutsHigh ? common[1] : high, cutsLow,
+          cutsHigh);
+    }
+
+    /**
+     * A height as it is used for the surface before it is cut: where it isn't cut it ends at the
+     * range, and where it is cut it stays close enough to tell the direction of the surface.
+     */
+    double limit(double z) {
+      final double beyond = CLOSE_ENOUGH * (high - low);
+      return Math.max(cutsLow ? low - beyond : low, Math.min(cutsHigh ? high + beyond : high, z));
+    }
+
+    double clamp(double z) {
+      return Math.max(low, Math.min(high, z));
+    }
+  }
+
+  private static final double CLOSE_ENOUGH = 100.0;
+
+  /**
+   * The heights which are shown of a graph: all of them, unless the function has a pole or has
+   * values which lie very far from most of the others. Seven eighths of the samples are always
+   * shown to either side.
+   *
+   * @param grid the samples, <code>null</code> where there is none
+   * @param others more heights of the surface
+   * @param all whether all heights are shown in any case
+   * @return <code>null</code> without samples
+   */
+  static Heights heights(double[][][] grid, Surface surface, double[] others, boolean all) {
+    double[] values = new double[grid.length * grid[0].length + others.length];
+    int count = 0;
+    for (double[][] row : grid) {
+      for (double[] p : row) {
+        if (p != null) {
+          values[count++] = p[2];
+        }
+      }
+    }
+    if (count == 0) {
+      return null;
+    }
+    final double lowest = Arrays.stream(values, 0, count).min().getAsDouble();
+    final double highest = Arrays.stream(values, 0, count).max().getAsDouble();
+    for (double other : others) {
+      values[count++] = other;
+    }
+    values = Arrays.copyOf(values, count);
+    Arrays.sort(values);
+    double low = values[0];
+    double high = values[count - 1];
+    final double q1 = values[count / 4];
+    final double q3 = values[count - 1 - count / 4];
+    final double spread = q3 - q1;
+    if (!all && count > MIN_SAMPLES
+        && spread > 10.0 * Math.ulp(Math.max(Math.abs(q1), Math.abs(q3)))) {
+      final double median = values[count / 2];
+      final double lowEnd = Math.min(q1 - REACH * spread, values[count / 8]);
+      final double highEnd = Math.max(q3 + REACH * spread, values[count - 1 - count / 8]);
+      final boolean cutsLow = low < lowEnd && (q1 - low > FAR_AWAY * spread
+          || isAtPole(grid, surface, 2, lowest, median, spread));
+      final boolean cutsHigh = high > highEnd && (high - q3 > FAR_AWAY * spread
+          || isAtPole(grid, surface, 2, highest, median, spread));
+      return new Heights(cutsLow ? lowEnd : low, cutsHigh ? highEnd : high, cutsLow, cutsHigh);
+    }
+    return new Heights(low, high, false, false);
+  }
+
   private void cutPoles(double[][][] grid, Surface surface, int axis, double[] extent) {
     int count = 0;
     for (double[][] row : grid) {

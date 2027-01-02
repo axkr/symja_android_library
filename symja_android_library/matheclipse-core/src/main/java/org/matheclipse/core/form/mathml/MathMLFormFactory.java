@@ -1549,12 +1549,8 @@ public class MathMLFormFactory extends AbstractMathMLFormFactory {
   }
 
   /**
-   * <code>Graphics3D[...]</code> inside a layout, drawn by the static three dimensional renderer.
-   *
-   * <p>
-   * The interactive WebGL canvas the front end shows for a whole result cannot be nested inside
-   * typeset output, so a scene that sits in a cell is drawn as a still picture instead of being
-   * left out.
+   * <code>Graphics3D[...]</code> inside a list or a layout: a still picture, or the box which the
+   * front end shows for a whole result, if the page {@link #setInteractive runs scripts}.
    */
   private static final class Graphics3DInline extends AbstractConverter {
 
@@ -1565,7 +1561,9 @@ public class MathMLFormFactory extends AbstractMathMLFormFactory {
       }
       String svg;
       try {
-        svg = org.matheclipse.core.graphics.SVGGraphics3D.toSVG(f);
+        svg = fFactory.fInteractive
+            ? org.matheclipse.core.graphics.WebGLGraphics3D.generateHTMLSnippet(f)
+            : org.matheclipse.core.graphics.SVGGraphics3D.toSVG(f);
       } catch (RuntimeException rex) {
         return false;
       }
@@ -2145,6 +2143,17 @@ public class MathMLFormFactory extends AbstractMathMLFormFactory {
    * Installed while converting the argument of a number form wrapper; <code>null</code> otherwise.
    */
   NumberFormatter fNumberFormatter = null;
+
+  /** Whether the output is shown on a page which draws WebGL graphics. */
+  private boolean fInteractive = false;
+
+  /**
+   * @param interactive <code>true</code> if the output is shown on a page which runs the scripts in
+   *        it and has the WebGL renderer, so that three dimensional graphics can be turned
+   */
+  public void setInteractive(boolean interactive) {
+    fInteractive = interactive;
+  }
 
   /** Constructor */
   public MathMLFormFactory() {

@@ -3,7 +3,10 @@ package org.matheclipse.core.builtin.graphics3d;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.DoubleFunction;
+import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 import org.matheclipse.core.graphics.RegionClip;
 import org.matheclipse.core.graphics.webgl.PrimitiveCollector3D;
 import org.matheclipse.core.eval.EvalEngine;
@@ -51,11 +54,19 @@ final class SurfaceJumps {
   private final Jump[][] alongV;
   /** The lips of the cuts as pairs of vertex numbers. */
   private final IASTAppendable rim = F.ListAlloc();
-  /** The surface at a place in the grid, <code>null</code> if it isn't known between the samples. */
+  /** The surface at a place in the grid. */
   private final GridSurface surface;
+  /** Where two curves meet on which the surface is opened, by the cell; <code>null</code> if none do. */
+  private double[][][] meetings = null;
 
-  SurfaceJumps(int rows, int cols) {
-    this(rows, cols, null);
+  /**
+   * A surface over two parameters without a jump so far.
+   *
+   * @param region whether only a part of the surface is drawn
+   */
+  SurfaceJumps(int rows, int cols, Plot3DTools.SurfaceSampler sampler, double u0, double uStep,
+      double v0, double vStep, boolean region) {
+    this(rows, cols, new GridSurface(sampler, u0, uStep, v0, vStep, region, 0.0));
   }
 
   private SurfaceJumps(int rows, int cols, GridSurface surface) {
@@ -397,6 +408,43 @@ final class SurfaceJumps {
   }
 
   /**
+   * Two curves on which the surface is opened meet in the cell with the lower corner
+   * <code>(i, j)</code>, at the place <code>(iAt, jAt)</code> in the grid.
+   */
+  void setMeeting(int i, int j, double iAt, double jAt) {
+    if (meetings == null) {
+      meetings = new double[alongU.length][alongU[0].length][];
+    }
+    meetings[i][j] = new double[] {iAt, jAt};
+  }
+
+  boolean isEmpty() {
+    return all().isEmpty();
+  }
+
+  private List<Jump> all() {
+    return Stream.of(alongU, alongV).flatMap(Arrays::stream).flatMap(Arrays::stream)
+        .filter(Objects::nonNull).toList();
+  }
+
+  /** The points next to the jumps at which the surface tends to a point on both sides. */
+  List<double[]> settledLips() {
+    return all().stream().filter(Jump::settled).flatMap(jump -> Stream.of(jump.before, jump.after))
+        .toList();
+  }
+
+  /** Change the points next to the jumps. */
+  void changeLips(UnaryOperator<double[]> change) {
+    for (Jump[][] jumps : new Jump[][][] {alongU, alongV}) {
+      for (Jump[] row : jumps) {
+        Arrays.setAll(row, j -> row[j] == null ? null
+            : new Jump(change.apply(row[j].before), change.apply(row[j].after), row[j].lo,
+                row[j].hi, row[j].settled));
+      }
+    }
+  }
+
+  /**
    * The point of the surface at the jump between sample <code>(i, j)</code> and its neighbour
    * <code>(i + di, j + dj)</code>, on the side of <code>(i, j)</code>; <code>null</code> without a
    * jump.
@@ -435,7 +483,7 @@ final class SurfaceJumps {
     final double t = di + dj > 0 ? jump.lo : 1.0 - jump.hi;
     final OutlinePoint lip =
         new OutlinePoint(lip(i, j, di, dj), 0.0, i + t * di, j + t * dj, 0);
-    return surface == null || surface.inside(lip.point, lip.i, lip.j) ? lip
+    return surface.inside(lip.point, lip.i, lip.j) ? lip
         : edgeBetween(new OutlinePoint(sample, 0.0, i, j, 0), lip, true);
   }
 
@@ -454,6 +502,9 @@ final class SurfaceJumps {
   IAST rim() {
     return rim;
   }
+
+  /** How far beside the place where two curves meet the surface is looked at. */
+  private static final double TOWARDS_A_CORNER = 1.0e-6;
 
   /** The outline goes on along the jump. */
   private static final int CUT = -1;
@@ -573,10 +624,27 @@ final class SurfaceJumps {
             sheet.add(corner(k));
           }
           sheet.add(lip(k, true, CUT));
+          final OutlinePoint meeting = count == 4 ? meeting(k) : null;
+          if (meeting != null) {
+            sheet.add(meeting);
+          }
           sheets.add(sheet);
         }
       }
       return sheets;
+    }
+
+    /** The surface where two curves meet in the cell, on the side of a corner. */
+    private OutlinePoint meeting(int k) {
+      final double[] at = meetings == null ? null : meetings[i][j];
+      if (at == null) {
+        return null;
+      }
+      final OutlinePoint corner = corner(k);
+      final double iAt = at[0] + TOWARDS_A_CORNER * (corner.i - at[0]);
+      final double jAt = at[1] + TOWARDS_A_CORNER * (corner.j - at[1]);
+      final double[] point = surface.point(iAt, jAt);
+      return point == null ? null : new OutlinePoint(point, k + 0.5, iAt, jAt, CUT);
     }
 
     /** The parts of the sheets which lie in the region. */

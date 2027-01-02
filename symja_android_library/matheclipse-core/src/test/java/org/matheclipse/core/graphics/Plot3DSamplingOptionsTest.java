@@ -103,12 +103,18 @@ public class Plot3DSamplingOptionsTest {
   public void exclusionsCutAlongTheCurveTheyName() {
     String base = "Plot3D[x*y,{x,-2,2},{y,-2,2},PlotPoints->21";
     int whole = vertices(base + "]");
-    int oneCut = vertices(base + ",Exclusions->{x==0}]");
-    int twoCuts = vertices(base + ",Exclusions->{x==0,y==0}]");
-    assertTrue(oneCut < whole, "the seam removes a column of samples");
-    assertTrue(twoCuts < oneCut, "a second curve removes a row as well");
+    // both lips have the same vertices here, as the surface itself doesn't jump
+    assertEquals(whole, vertices(base + ",Exclusions->{x==0}]"));
     assertEquals(whole, vertices(base + ",Exclusions->None]"), "None cuts nothing");
-    assertTrue(vertices(base + ",Exclusions->{x-y}]") < whole,
+    for (String exclusions : new String[] {"{x==0}", "{x-y}", "{x==0.3,y==0}"}) {
+      assertEquals(16.0,
+          projectedArea(base + ",Exclusions->" + exclusions + "]"), 1e-3, "no cell is missing");
+    }
+    // the cut gives each side the vertices of its own lip
+    String step = base.replace("x*y", "Sign[x-0.3]");
+    assertTrue(highestWall(step + ",Exclusions->None]", "Last") == 2.0);
+    assertEquals(0.0, highestWall(step + ",Exclusions->{x==0.3}]", "Last"), 1e-9);
+    assertEquals(0.0, highestWall(step + ",Exclusions->{x-0.3}]", "Last"), 1e-9,
         "an expression that is zero on the curve works as well as an equation");
   }
 
@@ -133,10 +139,12 @@ public class Plot3DSamplingOptionsTest {
   @Test
   public void clippingStyleDecidesWhatHappensAtTheBox() {
     String base = "Plot3D[1/(x*y),{x,-2,2},{y,-2,2},PlotPoints->21";
-    int capped = vertices(base + "]");
-    assertTrue(vertices(base + ",ClippingStyle->None]") < capped,
-        "the samples beyond the box are dropped rather than pinned to it");
-    assertEquals(capped, vertices(base + ",ClippingStyle->Automatic]"));
+    int capped = evaluator.eval("Count(" + base + "],_GraphicsComplex,Infinity)").toIntDefault();
+    assertEquals(3, capped, "the surface and the caps at the bottom and at the top");
+    assertEquals(1, evaluator.eval("Count(" + base + ",ClippingStyle->None],_GraphicsComplex,"
+        + "Infinity)").toIntDefault());
+    assertTrue(evaluator.eval("SameQ(" + base + "]," + base + ",ClippingStyle->Automatic])")
+        .isTrue());
   }
 
   /**

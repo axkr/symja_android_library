@@ -28,6 +28,9 @@ public class MathMLUtilities {
   /** Print MathML header in output */
   boolean fMathMLHeader;
 
+  /** Whether the output is shown on a page which draws WebGL graphics. */
+  private boolean fInteractive = false;
+
   static {
     // initialize the global available symbols
     F.initSymja();
@@ -66,6 +69,12 @@ public class MathMLUtilities {
     // fParser = new Parser(relaxedSyntax);
     fMSIE = mathMLTagPrefix;
     fMathMLHeader = mathMLHeader;
+  }
+
+  /** See {@link MathMLFormFactory#setInteractive(boolean)}. */
+  public MathMLUtilities setInteractive(boolean interactive) {
+    fInteractive = interactive;
+    return this;
   }
 
   /**
@@ -130,6 +139,7 @@ public class MathMLUtilities {
         MathMLFormFactory mathMLFactory = new MathMLFormFactory(fMSIE ? "m:" : "",
             fEvalEngine.isRelaxedSyntax(), plusReversed, null,
             fEvalEngine.getSignificantFigures() - 1, fEvalEngine.getSignificantFigures() + 1);
+        mathMLFactory.setInteractive(fInteractive);
 
         if (mathMLFactory.convert(buf, objectExpression, Integer.MIN_VALUE, false)) {
           if (fMSIE) {

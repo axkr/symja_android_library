@@ -249,6 +249,11 @@ public class GraphicsComplexBuilder {
     otherPrimitives.append(primitive);
   }
 
+  /** The primitives and directives added with {@link #addPrimitive}. */
+  public IAST primitives() {
+    return otherPrimitives;
+  }
+
   /**
    * The curves in which the plane {@code coordinate[axis] == value} cuts the polygons added so far,
    * each as a list of coordinate triples.

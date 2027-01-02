@@ -37,6 +37,18 @@ The surface is left open where the function jumps. `ExclusionsStyle->{None, styl
 
 The same options work in `SphericalPlot3D`, `RevolutionPlot3D` and `ParametricPlot3D`.
 
+`Exclusions->{x==0, y==0}` opens the surface along the curves given by equations, or by expressions which are zero on the curve.
+
+At a pole only the heights near most of the values are shown. The surface is cut where it leaves this range, and the openings are covered by flat grey caps. `ClippingStyle` gives the style of the caps, or a list with the styles at the bottom and at the top; `ClippingStyle->None` leaves the surface open. `PlotRange->{zmin, zmax}` sets the heights, and `PlotRange->All` shows everything:
+
+```
+>> Plot3D(1/(x*y), {x, -2, 2}, {y, -2, 2}, Exclusions->{x==0, y==0}) 
+```
+
+```
+>> Plot3D(1/(x^2+y^2), {x, -2, 2}, {y, -2, 2}, PlotRange->{0, 3}, ClippingStyle->Red) 
+```
+
 These three functions double the samples in each direction up to two times while the surface is visibly curved between them. `MaxRecursion->n` sets the number of doublings, and with `MaxRecursion->0` the surface is drawn with the `PlotPoints` as given:
 
 ```
@@ -63,4 +75,4 @@ A bound of a range can be infinite. The axis then squeezes the range into a fini
 
 ### Github
 
-* [Implementation of Plot3D](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/graphics3d/Plot3D.java#L29) 
+* [Implementation of Plot3D](https://github.com/axkr/symja_android_library/blob/master/symja_android_library/matheclipse-core/src/main/java/org/matheclipse/core/builtin/graphics3d/Plot3D.java#L36) 
