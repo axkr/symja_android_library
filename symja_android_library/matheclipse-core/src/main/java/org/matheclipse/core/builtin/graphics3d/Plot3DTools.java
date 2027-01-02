@@ -1156,6 +1156,16 @@ public final class Plot3DTools {
         GraphicsOptions.plotStyleColorExpr(index, F.NIL));
   }
 
+  /**
+   * The style of surface number {@code index} of a plot over a region: its default colour has neither
+   * a highlight nor lights of its own, and the cycle starts at blue.
+   */
+  static IExpr regionSurfaceStyle(int index, IExpr plotStyle) {
+    // the cycle of the surfaces with its first two colours exchanged
+    return styleWithColor(explicitStyle(index, plotStyle),
+        surfaceColor(index < 2 ? 1 - index : index, S.Automatic));
+  }
+
   /** The style of point set number {@code index}: its default colour is that of a chart's marker. */
   public static IExpr pointStyle(int index, IExpr plotStyle) {
     return styleWithColor(explicitStyle(index, plotStyle), chartStyle(index, S.Automatic));

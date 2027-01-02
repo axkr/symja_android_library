@@ -16,7 +16,7 @@ ParametricPlot3D({fx, fy, fz}, {u, umin, umax}, {v, vmin, vmax})
 ParametricPlot3D({fx, fy, fz}, Element({u, v}, region))
 ```
 
-> draws the surface for the parameters in the two-dimensional `region`.
+> draws the surface for the parameters in the two-dimensional `region`. It is blue and has no mesh lines, unless `PlotStyle` or `Mesh` ask for something else.
 
 A list of points draws several curves or surfaces. The options `Mesh`, `Exclusions`, `ClippingStyle` and `MaxRecursion` work as in [Plot3D](Plot3D.md). `RegionFunction` restricts the surface to the points for which a function of `x`, `y`, `z`, `u` and `v` is `True`, in addition to a region.
 

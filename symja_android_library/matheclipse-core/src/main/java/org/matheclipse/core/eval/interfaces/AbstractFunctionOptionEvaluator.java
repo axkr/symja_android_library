@@ -217,10 +217,10 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
   }
 
   /**
-   * The first argument of the call being evaluated as the call wrote it, before it was evaluated
-   * symbolically; see {@link #heldFirstArgument()}.
+   * The call being evaluated as it was written, before its arguments were evaluated; see
+   * {@link #heldFirstArgument()} and {@link #isOverRegion()}.
    */
-  private static final ThreadLocal<IExpr> HELD_FIRST_ARGUMENT = new ThreadLocal<>();
+  private static final ThreadLocal<IAST> HELD_CALL = new ThreadLocal<>();
 
   /**
    * The first argument of the call this thread evaluates, as the call wrote it: a function that
@@ -231,8 +231,19 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
    * @return the written first argument, or {@link F#NIL} outside such a call
    */
   protected static @org.matheclipse.core.annotation.AllowNIL IExpr heldFirstArgument() {
-    IExpr held = HELD_FIRST_ARGUMENT.get();
-    return held == null ? F.NIL : held;
+    IAST held = HELD_CALL.get();
+    return held == null || held.argSize() == 0 ? F.NIL : held.arg1();
+  }
+
+  /**
+   * Whether the call this thread evaluates was written with <code>Element({x, y}, region)</code> in
+   * place of its iterators, see {@link #regionVariables()}. Read it at the start of
+   * {@link #evaluate(IAST, int, IExpr[], EvalEngine, IAST)}, as {@link #heldFirstArgument()}.
+   */
+  protected final boolean isOverRegion() {
+    IAST held = HELD_CALL.get();
+    return held != null && regionVariables() > 0
+        && org.matheclipse.core.builtin.graphics.RegionDomain.isRangeOf(held);
   }
 
   private IExpr evaluateLocalVariables(IAST held, EvalEngine engine,
@@ -273,8 +284,8 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
       }
       evaluated.appendArgs((IAST) arguments);
       IAST call = region == null ? evaluated : region.rewrite(evaluated, dependentRangeOffset());
-      IExpr previous = HELD_FIRST_ARGUMENT.get();
-      HELD_FIRST_ARGUMENT.set(held.argSize() > 0 ? held.arg1() : null);
+      IAST previous = HELD_CALL.get();
+      HELD_CALL.set(held);
       final Errors.CheckScope quiet =
           samplesQuietly() ? Errors.enterQuiet(SINGULARITY_MESSAGES) : null;
       try {
@@ -297,7 +308,7 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
         if (quiet != null) {
           Errors.exitCheck(quiet);
         }
-        HELD_FIRST_ARGUMENT.set(previous);
+        HELD_CALL.set(previous);
       }
     }, variables);
   }

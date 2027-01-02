@@ -36,6 +36,12 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] options, final EvalEngine engine,
       IAST originalAST) {
+    final boolean overRegion = isOverRegion();
+    if (overRegion && options[Plot3DTools.X_MESH].isAutomatic()
+        && options[Plot3DTools.X_MESH_FUNCTIONS].isAutomatic() && !MeshPatches.paints(options)) {
+      // the lines of the two parameters belong to a surface over two ranges
+      options[Plot3DTools.X_MESH] = S.None;
+    }
     if (PlotEndpoints.degenerate(S.ParametricPlot3D, ast, 2, 3, false, engine)) {
       return F.NIL;
     }
@@ -95,9 +101,12 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
         boolean shaded = MeshPatches.paints(options);
         GraphicsComplexBuilder builder =
             new GraphicsComplexBuilder(true, colorBuilder != null && !shaded);
-        Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(i, plotStyle,
-            !shaded && !Plot3DTools.hasColorFunction(options),
-            Plot3DTools.ownLights(options) && !each.hasStyle()), meshOption);
+        final boolean plain = !shaded && !Plot3DTools.hasColorFunction(options);
+        Plot3DTools.applyStyle(builder,
+            overRegion && plain ? Plot3DTools.regionSurfaceStyle(i, plotStyle)
+                : Plot3DTools.surfaceStyle(i, plotStyle, plain,
+                    Plot3DTools.ownLights(options) && !each.hasStyle()),
+            meshOption);
         if (each.hasStyle()) {
           builder.setStyle(each.style);
         }
