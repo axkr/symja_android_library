@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.graphics.AxisScaling;
@@ -15,6 +16,7 @@ import org.matheclipse.core.graphics.IntervalMarkerType;
 import org.matheclipse.core.graphics.PlotWrapper;
 import org.matheclipse.core.graphics.UncertainValue;
 import org.matheclipse.core.graphics.svg.ColorUtil;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
@@ -716,15 +718,16 @@ public final class PrimitiveCollector3D {
    * <p>
    * When the polygons come from a {@code GraphicsComplex} the original vertex indices are kept, so
    * the {@code VertexNormals} and {@code VertexColors} that go with them stay aligned and shared
-   * vertices stay shared. Raw coordinate polygons are welded on their coordinates instead, because
-   * a surface written as independent quads would otherwise be shaded facet by facet.
+   * vertices stay shared. Raw coordinate polygons are welded on their coordinates instead, and the
+   * colours and normals given for several of them may be a list for each polygon. Polygons without
+   * normals are shaded facet by facet.
    */
   private void emitPolygon(IAST ast, Style3D style, ComplexContext context, Transform3D transform) {
     if (ast.argSize() < 1) {
       return;
     }
-    IAST vertexColors = optionList(ast, S.VertexColors);
-    IAST vertexNormals = optionList(ast, S.VertexNormals);
+    IAST vertexColors = perVertex(optionList(ast, S.VertexColors));
+    IAST vertexNormals = perVertex(optionList(ast, S.VertexNormals));
 
     // VertexColors -> None keeps the colours of the complex away from these faces
     final IExpr colorOption = option(ast, S.VertexColors);
@@ -2140,6 +2143,21 @@ public final class PrimitiveCollector3D {
       }
     }
     return null;
+  }
+
+  /** The values for the vertices in one row, where each polygon has a list of them. */
+  private static IAST perVertex(IAST values) {
+    if (values == null || !values.first().isNonEmptyList() || !values.first().first().isList()
+        && ColorUtil.parse(values.first().first()) == null) {
+      return values;
+    }
+    final IASTAppendable row = F.ListAlloc(values.argSize());
+    for (IExpr polygon : values) {
+      if (polygon.isList()) {
+        row.appendArgs((IAST) polygon);
+      }
+    }
+    return row;
   }
 
   static IAST optionList(IAST ast, org.matheclipse.core.interfaces.ISymbol name) {

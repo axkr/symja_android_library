@@ -236,7 +236,7 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
         : colorBuilder.ranges(box[0], box[1], box[2], box[3], box[4], box[5]).build();
 
     // 2. Register them with the builder
-    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(false, colorMap != null);
+    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colorMap != null);
     Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(index, plotStyleOpt,
         colorMap == null, lighting.isAutomatic()), meshOpt);
     List<PointXYZ> points = new ArrayList<>(samples.size());
@@ -254,8 +254,14 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
 
     // 4. Construct Polygons
     for (Triangle t : triangles) {
-      builder.addPolygon(t.p1, t.p2, t.p3); // Triangulator retains builder indices
+      // Triangulator retains builder indices; counter-clockwise, so that the front is above
+      if ((t.b.x - t.a.x) * (t.c.y - t.a.y) >= (t.b.y - t.a.y) * (t.c.x - t.a.x)) {
+        builder.addPolygon(t.p1, t.p2, t.p3);
+      } else {
+        builder.addPolygon(t.p1, t.p3, t.p2);
+      }
     }
+    builder.averageNormals();
     // a count or a list of levels for each direction is drawn at levels of x and of y
     IExpr meshFunctions = Plot3DTools.coordinateMeshFunctions(meshFunctionsOpt, meshOpt);
     if (meshFunctions != S.Automatic && !meshFunctions.isNone()) {

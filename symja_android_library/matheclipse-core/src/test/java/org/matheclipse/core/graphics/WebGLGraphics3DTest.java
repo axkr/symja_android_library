@@ -1082,4 +1082,64 @@ public class WebGLGraphics3DTest {
           input + " must not outline every facet");
     }
   }
+
+  /**
+   * Polygons without normals are flat in the browser as well. The script must not average the faces
+   * around a shared vertex, which gives a smooth surface and takes the effect from
+   * <code>NormalsFunction -> None</code>.
+   */
+  @Test
+  public void aSurfaceWithoutNormalsShowsItsFlatFaces() {
+    JsonNode flat = element(scene("RegionPlot3D[x^2+y^2+z^2<1,{x,-2,2},{y,-2,2},{z,-2,2},"
+        + "PlotPoints->9,NormalsFunction->None,Mesh->None]"), "Polygon");
+    assertTrue(flat.get("vertexNormals") == null);
+    String script = WebGLGraphics3D.rendererScript();
+    int from = script.indexOf("function buildPolygon(el)");
+    String polygon = script.substring(from, script.indexOf("\n    }\n", from));
+    int split = polygon.indexOf("geometry = geometry.toNonIndexed()");
+    assertTrue(split > 0, "the faces share their vertices");
+    assertTrue(polygon.indexOf("geometry.computeVertexNormals()") > split);
+  }
+
+  /** The triangles between scattered points form a smooth surface like the cells of a grid. */
+  @Test
+  public void aSurfaceOverScatteredPointsIsSmooth() {
+    // the corners of a square pyramid and its top
+    JsonNode normals = element(scene("ListPlot3D[{{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0},{0,0,1}},"
+        + "Mesh->None,BoundaryStyle->None]"), "Polygon").get("vertexNormals");
+    assertNotNull(normals);
+    assertEquals(15, normals.size());
+    boolean top = false;
+    for (int i = 0; i < 15; i += 3) {
+      double x = normals.get(i).asDouble();
+      double y = normals.get(i + 1).asDouble();
+      double z = normals.get(i + 2).asDouble();
+      assertEquals(1.0, Math.sqrt(x * x + y * y + z * z), 1e-9);
+      assertTrue(z > 0.5);
+      top |= Math.abs(x) < 1e-9 && Math.abs(y) < 1e-9;
+    }
+    assertTrue(top, "the faces around the top share its normal");
+  }
+
+  /** A curved slice is smooth and a plane is flat, also where several planes meet. */
+  @Test
+  public void aCurvedSliceIsSmooth() {
+    for (String plot : new String[] {"SliceDensityPlot3D", "SliceContourPlot3D"}) {
+      String ranges = ",{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->9]";
+      JsonNode sphere = element(scene(plot + "[x+y*z,x^2+y^2+z^2==0.8" + ranges), "Polygon");
+      JsonNode points = sphere.get("points");
+      JsonNode normals = sphere.get("vertexNormals");
+      assertNotNull(normals, plot);
+      assertEquals(points.size(), normals.size());
+      for (int i = 0; i < points.size(); i += 3) {
+        double[] p = {points.get(i).asDouble(), points.get(i + 1).asDouble(),
+            points.get(i + 2).asDouble()};
+        double[] n = {normals.get(i).asDouble(), normals.get(i + 1).asDouble(),
+            normals.get(i + 2).asDouble()};
+        assertTrue(Math.abs(Vec3.dot(p, n)) > 0.97 * Vec3.length(p) * Vec3.length(n), plot);
+      }
+      assertTrue(element(scene(plot + "[x+y*z,\"CenterPlanes\"" + ranges), "Polygon")
+          .get("vertexNormals") == null, plot);
+    }
+  }
 }

@@ -290,6 +290,43 @@ public class GraphicsComplexBuilder {
     }
   }
 
+  /** Whether the surface is written with normals. */
+  public boolean hasNormals() {
+    return useNormals && !withoutNormals;
+  }
+
+  /**
+   * Give each vertex the mean direction of the polygons around it, weighted by their areas. For a
+   * surface which is known by its polygons only.
+   */
+  public void averageNormals() {
+    if (!useNormals) {
+      return;
+    }
+    final double[][] sums = new double[vertexCount()][3];
+    for (int p = 1; p <= polygonCount(); p++) {
+      final int[] face = polygon(p);
+      final double[] origin = coordinatesOf(face[0]);
+      for (int k = 1; k + 1 < face.length; k++) {
+        final double[] n = Vec3.cross(Vec3.subtract(coordinatesOf(face[k]), origin),
+            Vec3.subtract(coordinatesOf(face[k + 1]), origin));
+        for (int v : face) {
+          for (int c = 0; c < 3; c++) {
+            sums[v - 1][c] += n[c];
+          }
+        }
+      }
+    }
+    for (int v = 0; v < sums.length; v++) {
+      final double[] n = sums[v];
+      final double length = Vec3.length(n);
+      if (length > 0.0) {
+        normals.set(v + 1,
+            F.List(F.num(n[0] / length), F.num(n[1] / length), F.num(n[2] / length)));
+      }
+    }
+  }
+
   /** Write the surface without normals. */
   public void removeNormals() {
     withoutNormals = true;
@@ -549,6 +586,8 @@ public class GraphicsComplexBuilder {
    */
   public IExpr openEdgeLine() {
     List<int[]> loops = openEdgeLoops();
+    final double[] size = sizeOf(coordinates);
+    loops.removeIf(loop -> isPoint(loop, size));
     if (loops.isEmpty()) {
       return F.NIL;
     }
@@ -557,6 +596,42 @@ public class GraphicsComplexBuilder {
       lines.append(F.mapRange(0, loop.length, k -> F.ZZ(loop[k])));
     }
     return F.Line(lines.argSize() == 1 ? lines.arg1() : lines);
+  }
+
+  /** The size of a rim, as a part of the size of the surface, which is seen as a dot. */
+  private static final double POINT_SIZE = 1.0e-3;
+
+  /**
+   * Whether a closed curve is nothing but a point, where a solid touches the box for example.
+   *
+   * @param size the size of the surface along each axis
+   */
+  private boolean isPoint(int[] loop, double[] size) {
+    if (loop[0] != loop[loop.length - 1]) {
+      return false;
+    }
+    final double[] curve = sizeOf(Arrays.stream(loop).mapToObj(this::coordinatesOf).toList());
+    for (int axis = 0; axis < 3; axis++) {
+      if (curve[axis] > POINT_SIZE * size[axis]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The size of the box around some points along each axis. */
+  private static double[] sizeOf(List<double[]> points) {
+    final double[] size = new double[3];
+    for (int axis = 0; axis < 3; axis++) {
+      double min = Double.POSITIVE_INFINITY;
+      double max = Double.NEGATIVE_INFINITY;
+      for (double[] p : points) {
+        min = Math.min(min, p[axis]);
+        max = Math.max(max, p[axis]);
+      }
+      size[axis] = max - min;
+    }
+    return size;
   }
 
   /**

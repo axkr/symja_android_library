@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin.graphics3d;
 
+import java.util.function.Consumer;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.graphics.RegionDomain;
 import org.matheclipse.core.eval.Errors;
@@ -409,9 +410,20 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
    */
   static IExpr surface(double[][][] grid, double[][] axis, double value, IExpr style,
       IExpr meshOption, IExpr meshStyle, IExpr boundaryStyle) {
+    return surface(builder -> MarchingCubes.marchingCubes(builder, grid, value, axis), axis, style,
+        meshOption, meshStyle, boundaryStyle);
+  }
+
+  /**
+   * The <code>GraphicsComplex</code> of a surface; {@link F#NIL} if it has no faces.
+   *
+   * @param faces adds the faces of the surface
+   */
+  static IExpr surface(Consumer<GraphicsComplexBuilder> faces, double[][] axis, IExpr style,
+      IExpr meshOption, IExpr meshStyle, IExpr boundaryStyle) {
     GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
     Plot3DTools.applyStyle(builder, style, meshOption);
-    MarchingCubes.marchingCubes(builder, grid, value, axis);
+    faces.accept(builder);
     addMesh(builder, axis, meshOption, meshStyle);
     addRim(builder, boundaryStyle);
     return builder.build();

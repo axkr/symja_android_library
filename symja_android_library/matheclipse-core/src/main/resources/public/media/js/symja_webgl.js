@@ -289,6 +289,9 @@
             // far better than normals averaged from the triangles
             geometry.setAttribute('normal', new THREE.Float32BufferAttribute(el.vertexNormals, 3));
         } else {
+            // a surface without normals shows its flat faces, so they must not share their vertices:
+            // the normals would be averaged over the faces around each of them
+            if (geometry.getIndex()) { geometry = geometry.toNonIndexed(); }
             geometry.computeVertexNormals();
         }
         var material = surfaceMaterial(el);

@@ -623,4 +623,14 @@ public class RegionPlot3DTest {
     assertEquals("True", eval("FreeQ(Plot3D(x+y,{x,-1,1},{y,-1,1},PlotPoints->6,Mesh->3,"
         + "MeshShading->{{Red,Blue}}" + colors + "),VertexColors->_List)"));
   }
+
+  /** Where a solid only touches the box there is no edge, which was drawn as a dot. */
+  @Test
+  public void testNoEdgeWhereASolidTouchesTheBox() {
+    assertEquals("True", eval("FreeQ(RegionPlot3D(x^2+y^2+z^2<1,{x,-1,1},{y,-1,1},{z,-1,1},"
+        + "Mesh->None),_Line)"));
+    // the box cuts this ball in six circles, which both sides of an edge draw
+    assertEquals("False", eval("FreeQ(RegionPlot3D(x^2+y^2+z^2<1.1,{x,-1,1},{y,-1,1},{z,-1,1},"
+        + "Mesh->None),_Line)"));
+  }
 }

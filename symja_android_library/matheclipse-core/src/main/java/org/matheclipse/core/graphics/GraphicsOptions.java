@@ -25,6 +25,7 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.reflection.system.ColorData;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -238,13 +239,32 @@ public class GraphicsOptions {
   }
 
   /**
-   * The default for the plots of a scalar field - ContourPlot, DensityPlot and their list forms -
-   * as its own plots are coloured: dark purple for the lowest values through magenta, coral and
-   * orange to pale yellow for the highest.
+   * The default for the plots of a scalar field - ContourPlot, DensityPlot and their list forms:
+   * dark purple for the lowest values through magenta, coral and orange to pale yellow for the
+   * highest. These are evenly spaced colours of the gradient <code>"WL14DefaultDensityGradient"</code>
+   * of <code>ColorData</code>.
    */
-  private static final double[][] FIELD_COLORS = { //
-      {0.387, 0.071, 0.397}, {0.657, 0.099, 0.379}, {0.832, 0.126, 0.363}, {0.914, 0.310, 0.362},
-      {0.974, 0.463, 0.360}, {1.000, 0.604, 0.377}, {1.000, 0.755, 0.513}, {1.000, 0.902, 0.654}};
+  private static final double[][] FIELD_COLORS =
+      rgbSamples(ColorData.themeGradient("WL14DefaultDensityGradient"), 8);
+
+  /**
+   * The red, green and blue channels of the colours which a gradient blends and of
+   * <code>steps - 1</code> colours between each two of them.
+   *
+   * @param colours are <code>LABColor</code>s
+   */
+  private static double[][] rgbSamples(IAST colours, int steps) {
+    final double[][] samples = new double[(colours.argSize() - 1) * steps + 1][];
+    for (int i = 0; i < samples.length; i++) {
+      final IAST from = (IAST) colours.get(i / steps + 1);
+      final IAST to = (IAST) colours.get(Math.min(i / steps + 2, colours.argSize()));
+      final double t = (double) (i % steps) / steps;
+      samples[i] = ColorUtil.rgbChannels(F.mapRange(0, 3, c -> F.num(
+          (1.0 - t) * from.get(c + 1).evalf() + t * to.get(c + 1).evalf())).setAtCopy(0,
+              S.LABColor));
+    }
+    return samples;
+  }
 
   /** The default colour of a scalar field's value <code>t</code>, scaled to 0..1. */
   public static IAST getFieldColor(double t) {

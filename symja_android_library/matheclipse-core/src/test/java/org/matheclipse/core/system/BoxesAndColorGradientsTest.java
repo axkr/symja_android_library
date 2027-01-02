@@ -186,4 +186,18 @@ public class BoxesAndColorGradientsTest extends ExprEvaluatorTestCase {
         + " {\"|u|\", \"₂F₁(p,q;r;s)\", \"³√w\"})", //
         "3");
   }
+
+  /** The default colours of a field are the ones of the default density gradient. */
+  @Test
+  public void testDefaultFieldColors() {
+    String gradient = "{{0.54,0.06,0.39},{0.81,0.11,0.37},{0.93,0.39,0.36},"
+        + "{1.0,0.62,0.39},{1.0,0.86,0.61}}";
+    check("Round(List @@@ DeleteDuplicates(Cases(ContourPlot(x, {x, 0, 1}, {y, 0, 1}, "
+        + "Contours -> {0.2, 0.4, 0.6, 0.8}), _RGBColor, Infinity)), 0.01)", //
+        gradient);
+    check("b = Cases(DensityPlot(x, {x, 0, 1}, {y, 0, 1}, PlotLegends -> Automatic), "
+        + "Blend(c_, _) :> c, Infinity, Heads -> True); "
+        + "Round(Map(List @@ Blend(First(b), #) &, {0.1, 0.3, 0.5, 0.7, 0.9}), 0.01)", //
+        gradient);
+  }
 }

@@ -486,7 +486,12 @@ public final class VolumePlots {
           double[] p = builder.coordinatesOf(corners[c]);
           double v = values[corners[c] - 1];
           defined &= Double.isFinite(v);
-          triangle[c] = new double[] {p[0], p[1], p[2], v};
+          if (builder.hasNormals()) {
+            double[] normal = builder.normalOf(corners[c]);
+            triangle[c] = new double[] {p[0], p[1], p[2], v, normal[0], normal[1], normal[2]};
+          } else {
+            triangle[c] = new double[] {p[0], p[1], p[2], v};
+          }
         }
         if (!defined) {
           continue;
@@ -517,6 +522,7 @@ public final class VolumePlots {
         }
         double mid = (edges[b] + edges[b + 1]) / 2.0;
         IASTAppendable list = F.ListAlloc(polygons.size());
+        IASTAppendable normals = F.ListAlloc(polygons.size());
         double[] centroid = new double[3];
         for (double[][] polygon : polygons) {
           IASTAppendable points = F.ListAlloc(polygon.length);
@@ -524,12 +530,18 @@ public final class VolumePlots {
             points.append(F.List(F.num(p[0]), F.num(p[1]), F.num(p[2])));
           }
           list.append(points);
+          if (builder.hasNormals()) {
+            normals.append(F.mapRange(0, polygon.length, k -> F.List(F.num(polygon[k][4]),
+                F.num(polygon[k][5]), F.num(polygon[k][6]))));
+          }
           centroid[0] += polygon[0][0] / polygons.size();
           centroid[1] += polygon[0][1] / polygons.size();
           centroid[2] += polygon[0][2] / polygons.size();
         }
         content.append(F.List(colors.color(centroid[0], centroid[1], centroid[2], mid),
-            F.Polygon(list)));
+            builder.hasNormals()
+                ? F.binaryAST2(S.Polygon, list, F.Rule(S.VertexNormals, normals))
+                : F.Polygon(list)));
       }
       IExpr contourStyle = GraphicsOptions.optionValue(ast, S.ContourStyle, S.Automatic);
       if (!contourStyle.isNone() && !contourStyle.isFalse()) {
@@ -627,8 +639,8 @@ public final class VolumePlots {
 
   /**
    * The part of a polygon whose values are at least (<code>above</code>) or at most
-   * <code>level</code>; the corners are <code>{x, y, z, value}</code> and new corners are put where
-   * the value, linear along an edge, crosses the level.
+   * <code>level</code>; the corners are <code>{x, y, z, value, ...}</code> and new corners are put
+   * where the value, linear along an edge, crosses the level.
    */
   static List<double[]> clip(List<double[]> polygon, double level, boolean above) {
     List<double[]> out = new ArrayList<>();
@@ -643,8 +655,12 @@ public final class VolumePlots {
       }
       if (aIn != bIn) {
         double t = (level - a[3]) / (b[3] - a[3]);
-        out.add(new double[] {a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]),
-            a[2] + t * (b[2] - a[2]), level});
+        final double[] c = new double[a.length];
+        for (int k = 0; k < c.length; k++) {
+          c[k] = a[k] + t * (b[k] - a[k]);
+        }
+        c[3] = level;
+        out.add(c);
       }
     }
     return out;
@@ -673,14 +689,31 @@ public final class VolumePlots {
   private static GraphicsComplexBuilder sliceSurfaces(IAST ast, Box box, EvalEngine engine) {
     int points = Plot3DTools.plotPoints(GraphicsOptions.optionValue(ast, S.PlotPoints,
         S.Automatic), SLICE_POINTS, MAX_SLICE_POINTS)[0];
-    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(false, false);
+    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
     if (!addSurfaces(builder, ast.arg2(), box, points, engine) || builder.polygonCount() == 0) {
       // Slice specification `1` should be a named slice, equation, surface or volume region or
       // list of slices.
       Errors.printMessage(ast.topHead(), "slice", F.list(ast.arg2()), engine);
       return null;
     }
+    if (isPlanes(ast.arg2(), box)) {
+      // planes are flat, and where they meet they share their vertices
+      builder.removeNormals();
+    }
     return builder;
+  }
+
+  /** Whether the slices, which {@link #addSurfaces} has added, are planes across the axes only. */
+  private static boolean isPlanes(IExpr spec, Box box) {
+    if (spec.isString() || spec.isList2() && spec.first().isString()) {
+      return true;
+    }
+    if (spec.isList()) {
+      return ((IAST) spec).forAll(item -> isPlanes(item, box));
+    }
+    final IExpr g = levelFunction(spec, box);
+    final int axis = g.isPresent() ? axisPlane(g, box) : -1;
+    return axis >= 0 && Double.isFinite(planeConstant(g, box, axis));
   }
 
   private static boolean addSurfaces(GraphicsComplexBuilder builder, IExpr spec, Box box,
@@ -853,13 +886,16 @@ public final class VolumePlots {
     int b = axis == 2 ? 1 : 2;
     int n = Math.max(2, points);
     int[][] index = new int[n][n];
+    // in the direction of the front of the triangles
+    final double[] normal = new double[3];
+    normal[axis] = axis == 1 ? -1.0 : 1.0;
     for (int i = 0; i < n; i++) {
       for (int j = 0; j < n; j++) {
         double[] p = new double[3];
         p[axis] = c;
         p[a] = box.min[a] + (box.max[a] - box.min[a]) * i / (n - 1);
         p[b] = box.min[b] + (box.max[b] - box.min[b]) * j / (n - 1);
-        index[i][j] = builder.addVertex(p[0], p[1], p[2], null, null);
+        index[i][j] = builder.addVertex(p[0], p[1], p[2], normal, null);
       }
     }
     for (int i = 0; i < n - 1; i++) {

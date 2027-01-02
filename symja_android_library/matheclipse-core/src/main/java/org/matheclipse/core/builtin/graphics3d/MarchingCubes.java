@@ -92,9 +92,7 @@ public final class MarchingCubes {
 
   /**
    * Marching cubes over a grid whose sample coordinates are given per axis,
-   * <code>axis[c].length</code> samples along axis <code>c</code>. The distance between the second
-   * and the third sample is the step of the gradients, so a first and a last layer of zero width -
-   * which <code>RegionPlot3D</code> lays on the faces of the box to close its surfaces - is allowed.
+   * <code>axis[c].length</code> samples along axis <code>c</code> at any distances.
    */
   public static void marchingCubes(GraphicsComplexBuilder builder, double[][][] grid,
       double contour, double[][] axis) {
@@ -107,16 +105,14 @@ public final class MarchingCubes {
    *
    * @param function the sampled function, or <code>null</code> to interpolate the samples only
    * @param solid whether the surface bounds the solid where the samples are below
-   *        <code>contour</code>: its faces and normals then point out of that part, not into it
+   *        <code>contour</code>: its faces and normals then point out of that part, not into it. The
+   *        first and the last layer, which may have no width, lie on the faces of the box and close
+   *        the surface.
    */
   static void marchingCubes(GraphicsComplexBuilder builder, double[][][] grid, double contour,
       double[][] axis, ToDoubleFunction<double[]> function, boolean solid) {
     final double side = solid ? -1.0 : 1.0;
     final Map<List<Double>, Double> crossings = function == null ? null : new HashMap<>();
-    double[] step = new double[3];
-    for (int c = 0; c < 3; c++) {
-      step[c] = axis[c].length > 2 ? axis[c][2] - axis[c][1] : axis[c][1] - axis[c][0];
-    }
 
     for (int i = 0; i < axis[0].length - 1; i++) {
       for (int j = 0; j < axis[1].length - 1; j++) {
@@ -155,8 +151,8 @@ public final class MarchingCubes {
             }
             double[][] corners = new double[3][];
             for (int v = 0; v < 3; v++) {
-              corners[v] = interpolateEdge(contour, corner, edges[e + v], i, j, k, axis[0], axis[1],
-                  axis[2], grid, step[0], step[1], step[2], function, crossings, solid);
+              corners[v] = interpolateEdge(contour, corner, edges[e + v], i, j, k, axis, grid,
+                  function, crossings, solid);
             }
             // a flat side of a solid on the box meets the rest of the surface in a sharp edge
             final int part = solid ? boxSide(corners, axis) : 0;
@@ -253,9 +249,11 @@ public final class MarchingCubes {
    * what lets a coarse grid still shade as a smooth surface.
    */
   private static double[] interpolateEdge(double target, double[] val, int edge, int i, int j,
-      int k, double[] xVals, double[] yVals, double[] zVals, double[][][] grid, double dx,
-      double dy, double dz, ToDoubleFunction<double[]> function,
+      int k, double[][] axis, double[][][] grid, ToDoubleFunction<double[]> function,
       Map<List<Double>, Double> crossings, boolean solid) {
+    final double[] xVals = axis[0];
+    final double[] yVals = axis[1];
+    final double[] zVals = axis[2];
     // the same numbering the triangle table is written against, taken from it rather than
     // repeated here, because a private copy that drifts from the table shreds the surface
     int[][] edgeToVertices = MarchingCubesTables.EDGE_VERTICES;
@@ -290,8 +288,8 @@ public final class MarchingCubes {
       t = swap ? 1.0 - at : at;
     }
 
-    double[] n1 = gradient(grid, i + o1[0], j + o1[1], k + o1[2], dx, dy, dz, solid);
-    double[] n2 = gradient(grid, i + o2[0], j + o2[1], k + o2[2], dx, dy, dz, solid);
+    double[] n1 = gradient(grid, i + o1[0], j + o1[1], k + o1[2], axis, solid);
+    double[] n2 = gradient(grid, i + o2[0], j + o2[1], k + o2[2], axis, solid);
     // At the rim of a flat side of a solid the sample inside may belong to the flat side; the one
     // outside belongs to the surface which ends there.
     final double weight = solid && (isEnd(x1, x2, xVals) || isEnd(y1, y2, yVals)
@@ -372,16 +370,26 @@ public final class MarchingCubes {
    * A central difference gradient of the sampled field, one sided at the edges of the grid. The
    * outermost layer around a <code>solid</code> only closes its surface and has no samples.
    */
-  private static double[] gradient(double[][][] grid, int i, int j, int k, double dx, double dy,
-      double dz, boolean solid) {
+  private static double[] gradient(double[][][] grid, int i, int j, int k, double[][] axis,
+      boolean solid) {
     final int layer = solid ? 1 : 0;
-    double gx = difference(value(grid, i + 1, j, k, layer), value(grid, i - 1, j, k, layer),
-        value(grid, i, j, k, layer), dx);
-    double gy = difference(value(grid, i, j + 1, k, layer), value(grid, i, j - 1, k, layer),
-        value(grid, i, j, k, layer), dy);
-    double gz = difference(value(grid, i, j, k + 1, layer), value(grid, i, j, k - 1, layer),
-        value(grid, i, j, k, layer), dz);
-    return new double[] {gx, gy, gz};
+    final int[] at = {i, j, k};
+    final double center = value(grid, i, j, k, layer);
+    final double[] gradient = new double[3];
+    for (int c = 0; c < 3; c++) {
+      final int x = c == 0 ? 1 : 0;
+      final int y = c == 1 ? 1 : 0;
+      final int z = c == 2 ? 1 : 0;
+      final double forward = value(grid, i + x, j + y, k + z, layer);
+      final double backward = value(grid, i - x, j - y, k - z, layer);
+      final boolean ahead = Double.isFinite(forward);
+      final boolean behind = Double.isFinite(backward);
+      if ((ahead && behind) || ((ahead || behind) && Double.isFinite(center))) {
+        final double step = axis[c][ahead ? at[c] + 1 : at[c]] - axis[c][behind ? at[c] - 1 : at[c]];
+        gradient[c] = ((ahead ? forward : center) - (behind ? backward : center)) / step;
+      }
+    }
+    return gradient;
   }
 
   private static double value(double[][][] grid, int i, int j, int k, int layer) {
@@ -390,18 +398,5 @@ public final class MarchingCubes {
       return Double.NaN;
     }
     return grid[i][j][k];
-  }
-
-  private static double difference(double forward, double backward, double center, double step) {
-    if (Double.isFinite(forward) && Double.isFinite(backward)) {
-      return (forward - backward) / (2 * step);
-    }
-    if (Double.isFinite(forward) && Double.isFinite(center)) {
-      return (forward - center) / step;
-    }
-    if (Double.isFinite(backward) && Double.isFinite(center)) {
-      return (center - backward) / step;
-    }
-    return 0.0;
   }
 }

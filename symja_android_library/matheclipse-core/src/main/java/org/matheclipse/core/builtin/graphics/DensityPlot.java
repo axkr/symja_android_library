@@ -301,11 +301,7 @@ public class DensityPlot extends ListPlot {
     if (colorFunction.isString() || (colorFunction != S.Automatic && colorFunction.isPresent())) {
       return colorFunction;
     }
-    IASTAppendable colors = F.ListAlloc(9);
-    for (int i = 0; i <= 8; i++) {
-      colors.append(GraphicsOptions.getFieldColor(i / 8.0));
-    }
-    return F.Function(F.binaryAST2(S.Blend, colors, F.Slot1));
+    return F.Function(F.binaryAST2(S.Blend, GraphicsOptions.fieldGradientColors(), F.Slot1));
   }
 
   /**
