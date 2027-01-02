@@ -81,6 +81,7 @@ public class RevolutionPlot3D extends AbstractFunctionOptionEvaluator {
     IASTAppendable graphicsList = F.ListAlloc(functions.size());
     final VisibleRange visible = new VisibleRange(options);
     options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.size());
+    Plot3DTools.applyTheme(options);
     List<Supplier<IExpr>> surfaces = new ArrayList<>();
     for (int k = 0; k < functions.size(); k++) {
       surfaces.add(buildSurface(functions.get(k), k, tVar, t, thetaVar, theta, axis, samples,

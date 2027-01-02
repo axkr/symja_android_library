@@ -309,6 +309,58 @@ public class WebGLGraphics3DTest {
     }
   }
 
+  /** The labels of the z axis which have a place on it, in the order of the places. */
+  private static String zLabels(JsonNode scene) {
+    final java.util.TreeMap<Double, String> labels = new java.util.TreeMap<>();
+    for (JsonNode tick : scene.get("ticks").get(2)) {
+      if (!tick.get("label").asText().isEmpty()) {
+        labels.put(tick.get("position").asDouble(), tick.get("label").asText());
+      }
+    }
+    return String.join(" ", labels.values());
+  }
+
+  @Test
+  public void otherScalingsLabelTheDataValues() {
+    final String plot = "RegionPlot3D[x^2+y^2<z^2,{x,-10,10},{y,-10,10},PlotPoints->5,";
+    JsonNode scene = scene(plot.replace("PlotPoints", "{z,-10,10},PlotPoints")
+        + "ScalingFunctions->{None,None,\"SignedLog\"}]");
+    assertEquals("SignedLog", scene.get("scaling").get(2).asText());
+    assertEquals("-10 -5 -1 -0.5 0 0.5 1 5 10", zLabels(scene));
+    // the axis runs downwards
+    scene = scene(plot.replace("PlotPoints", "{z,0,10},PlotPoints")
+        + "ScalingFunctions->{None,None,{-Log[#]&,Exp[-#]&}}]");
+    assertEquals("Function", scene.get("scaling").get(2).asText());
+    assertEquals("10 5 1 0.5 0.1 0.05 0.01", zLabels(scene));
+  }
+
+  /** A scaling may be written as a symbol in place of its name. */
+  @Test
+  public void scalingGivenAsASymbol() {
+    final String points = "Graphics3D[{Point[{1,1,1}],Point[{1,1,100}]},ScalingFunctions->";
+    for (String name : new String[] {"Log", "Reverse"}) {
+      final String scaled = scene(points + "{None,None,\"" + name + "\"}]").toString();
+      assertEquals(name, scene(points + name + "]").get("scaling").get(2).asText());
+      assertEquals(scaled, scene(points + name + "]").toString());
+      assertEquals(scaled, scene(points + "{None,None," + name + "}]").toString());
+    }
+  }
+
+  /** The normals belong to the surface as it is shown, after the scaling. */
+  @Test
+  public void normalsFollowTheScaling() {
+    // on a logarithmic axis this is the plane u=(x+y)/Log(10)
+    JsonNode scene = scene("Plot3D[Exp[x+y],{x,0,2},{y,0,2},PlotPoints->30,"
+        + "ScalingFunctions->{\"Identity\",\"Identity\",\"Log\"}]");
+    JsonNode normals = element(scene, "Polygon").get("vertexNormals");
+    final double slope = 1.0 / Math.log(10.0);
+    final double length = Math.sqrt(1.0 + 2.0 * slope * slope);
+    for (int i = 0; i < normals.size(); i += 3) {
+      assertEquals(-slope / length, normals.get(i).asDouble(), 0.05);
+      assertEquals(1.0 / length, normals.get(i + 2).asDouble(), 0.05);
+    }
+  }
+
   // --------------------------------------------------------------- primitives
 
   @Test

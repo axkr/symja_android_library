@@ -236,6 +236,26 @@ public class PlotRange3DClippingTest {
         scene(SURFACES[1] + "ScalingFunctions->\"Reverse\",PlotRange->{-1/2,1}]"), "Point"));
   }
 
+  /** The end which a decreasing function doesn't have is the upper one of the axis. */
+  @Test
+  public void aDecreasingScalingIsCutAtItsRange() {
+    for (String surface : new String[] {
+        "Graphics3D[{Polygon[{{0,0,1},{1,0,1},{0,1,100}}],Point[{0,0,2}]},",
+        "Graphics3D[Line[{{0,0,1},{1,0,100}}],"}) {
+      for (String from : new String[] {"-1", "0"}) {
+        final String plot = surface + "ScalingFunctions->{None,None,{-Log[#]&,Exp[-#]&}},"
+            + "PlotRangePadding->None,PlotRange->{All,All,{" + from + ",10}}]";
+        JsonNode scene = scene(plot);
+        assertTrue(scene.get("elements").size() > 0, plot + " is empty");
+        assertEquals(-Math.log(10.0), low(scene, 2), 1e-9, plot);
+        assertEquals(0.0, high(scene, 2), 1e-9, plot);
+        double[] z = extent(scene, 2);
+        assertEquals(-Math.log(10.0), z[0], 1e-5, plot);
+        assertEquals(0.0, z[1], 1e-5, plot);
+      }
+    }
+  }
+
   /** The box of a logarithmic axis stands at the logarithms, as its contents do. */
   @Test
   public void aLogarithmicAxisIsCutAtItsRange() {

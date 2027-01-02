@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin.graphics3d;
 
+import java.util.function.ToDoubleFunction;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.graphics.PlotEndpoints;
 import org.matheclipse.core.builtin.graphics.RegionDomain;
@@ -9,6 +10,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.graphics.AxisScaling;
 import org.matheclipse.core.graphics.GraphicsComplexBuilder;
 import org.matheclipse.core.graphics.GraphicsOptions;
 import org.matheclipse.core.graphics.PlotColorFunction;
@@ -32,8 +34,11 @@ import org.matheclipse.core.interfaces.ISymbol;
  */
 public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
 
-  /** Samples per axis by default; the cost is cubic. */
-  private static final int DEFAULT_PLOT_POINTS = 30;
+  /**
+   * Samples per axis by default; the cost is cubic. The number is odd, so that the middle of the
+   * range is a sample: the tips of a double cone around it meet there.
+   */
+  private static final int DEFAULT_PLOT_POINTS = 31;
 
   /** An upper bound, because a cubic grid gets out of hand quickly. */
   private static final int MAX_PLOT_POINTS = 80;
@@ -60,29 +65,60 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
+    // The surface is found in the space after the scaling of the axes, where the samples and the
+    // mesh are evenly spaced. An end where a scaling is infinite moves inwards.
+    final AxisScaling[] scaling = AxisScaling.ofOption(options[Plot3DTools.X_SCALING_FUNCTIONS]);
+    final double[] low = new double[3];
+    final double[] high = new double[3];
+    for (int c = 0; c < 3; c++) {
+      final double[] range = scaling[c].finiteRange(min[c], max[c]);
+      if (range == null) {
+        scaling[c] = AxisScaling.IDENTITY;
+        originalAST = withoutScaling(originalAST, c);
+      } else {
+        min[c] = range[0];
+        max[c] = range[1];
+      }
+      final double from = scaling[c].apply(min[c]);
+      final double to = scaling[c].apply(max[c]);
+      low[c] = Math.min(from, to);
+      high[c] = Math.max(from, to);
+    }
+
     int points = plotPoints(options);
+    final RegionFunctionFilter region =
+        RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
     // several conditions are several solids, each in a colour of its own
     IAST conditions = ast.arg1().isList() ? (IAST) ast.arg1() : F.list(ast.arg1());
     options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, conditions.argSize());
     if (options[Plot3DTools.X_PLOT_STYLE].isNone()) {
       options[Plot3DTools.X_PLOT_STYLE] = S.Automatic;
     }
+    applyTheme(options);
     IASTAppendable solids = F.ListAlloc(conditions.argSize());
     for (int i = 1; i <= conditions.argSize(); i++) {
       IExpr condition = conditions.get(i);
-      RegionField field = RegionField.of(condition, RegionField.variables(vars), engine);
-      double[][][] samples = null;
-      if (field != null) {
-        field = field.inBox(min, max);
-        samples = MarchingCubes.sample(field::value, min, max,
-            options[Plot3DTools.X_EVALUATION_MONITOR], points, engine,
-            RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine));
-      }
+      final RegionField condition3D =
+          RegionField.of(condition, RegionField.variables(vars), engine);
+      final RegionField field = condition3D == null ? null : condition3D.inBox(min, max);
+      final GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
+      builder.setScaling(scaling);
+      final ToDoubleFunction<double[]> value = scaled -> {
+        final double[] at = builder.unscaled(scaled);
+        final double v = field.value(at);
+        return region == null || region.accepts(at[0], at[1], at[2], v) ? v : Double.NaN;
+      };
+      final double[][][] samples = field == null ? null
+          : MarchingCubes.sample(value, low, high, options[Plot3DTools.X_EVALUATION_MONITOR],
+              points, engine, null);
       if (field == null || !field.isDecided()) {
         // f(x, y, z) with an undefined f is no condition
         return Errors.printMessage(S.RegionPlot3D, "boolf", F.list(condition), engine);
       }
-      IExpr solid = solid(field, samples, i - 1, min, max, options, engine);
+      addBoundary(builder, value, samples, low, high);
+      IExpr solid =
+          solid(builder, i - 1, ContourPlot3D.axis(low, high, new int[] {points, points, points}),
+              min, max, options, engine);
       if (solid.isPresent()) {
         solids.append(solid);
       }
@@ -97,6 +133,19 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     return optionsInAList(result);
   }
 
+  /** The call with <code>None</code> as the scaling of one axis, on which it has no value. */
+  private static IAST withoutScaling(IAST call, int axis) {
+    return (IAST) F.subst(call, x -> {
+      if (!x.isRuleAST() || x.first() != S.ScalingFunctions) {
+        return F.NIL;
+      }
+      final IExpr option = x.second();
+      final IAST axes = option.isList() && option.argSize() >= 3 ? (IAST) option
+          : F.List(S.None, S.None, option);
+      return F.Rule(S.ScalingFunctions, axes.setAtCopy(axis + 1, S.None));
+    });
+  }
+
   /** How far the box of a sampled region reaches beyond its bounds, as a part of their length. */
   private static final double REGION_MARGIN = 0.02;
 
@@ -109,7 +158,11 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
       IAST originalAST) {
     final IExpr argument = PlotWrapper.stripFirstArgument(ast).arg1();
     final IAST regions = argument.isList() ? (IAST) argument : F.list(argument);
-    final IExpr plotStyle = Plot3DTools.plotStyle(options, regions.argSize());
+    options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, regions.argSize());
+    if (options[Plot3DTools.X_PLOT_STYLE].isNone()) {
+      options[Plot3DTools.X_PLOT_STYLE] = S.Automatic;
+    }
+    applyTheme(options);
     final IASTAppendable content = F.ListAlloc(regions.argSize());
     for (int i = 1; i <= regions.argSize(); i++) {
       IExpr region = regions.get(i);
@@ -120,18 +173,40 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
         // `1` is not a correctly specified region.
         return Errors.printMessage(S.RegionPlot3D, "reg", F.list(region), engine);
       }
-      final IExpr style = Plot3DTools.surfaceStyle(i - 1,
-          plotStyle.isNone() ? S.Automatic : plotStyle, true, Plot3DTools.ownLights(options));
-      final IExpr drawn = isPrimitive(region) ? F.List(style, F.EdgeForm(S.None), region)
+      final IExpr style = Plot3DTools.surfaceStyle(i - 1, options[Plot3DTools.X_PLOT_STYLE], true,
+          Plot3DTools.ownLights(options));
+      // a primitive has no vertices which could take the normals of a function
+      IExpr drawn = isPrimitive(region) && options[Plot3DTools.X_NORMALS_FUNCTION].isAutomatic()
+          ? F.NIL
           : sampledRegion(region, style, options, engine);
+      if (drawn.isNIL() && isPrimitive(region)) {
+        drawn = F.List(style, F.EdgeForm(S.None), region);
+      }
       if (drawn.isNIL()) {
         return F.NIL;
       }
       content.append(drawn);
     }
-    final IExpr lighting = Plot3DTools.plotLighting(content, Plot3DTools.ownLights(options));
+    final IExpr lighting = Plot3DTools.plotLighting(content, options);
     return optionsInAList(Plot3DTools.graphics3D(content, originalAST, 1, new IExpr[] {
         F.Rule(S.Axes, S.False), F.Rule(S.BoxRatios, S.Automatic), F.Rule(S.Lighting, lighting)}));
+  }
+
+  /** {@link Plot3DTools#applyTheme} with the mesh lines which the theme draws on a solid. */
+  private static void applyTheme(IExpr[] options) {
+    Plot3DTools.applyTheme(options);
+    final PlotTheme3D theme = PlotTheme3D.of(options[Plot3DTools.X_PLOT_THEME]);
+    final IExpr mesh = options[Plot3DTools.X_MESH];
+    if (theme != null && theme.isMeshOfHeights() && hasAxisMesh(options) && !mesh.isList()
+        && Plot3DTools.showMesh(mesh)) {
+      options[Plot3DTools.X_MESH] = F.List(S.None, S.None, mesh);
+    }
+  }
+
+  /** Whether the mesh lines are the ones across the three axes. */
+  private static boolean hasAxisMesh(IExpr[] options) {
+    final IExpr functions = options[Plot3DTools.X_MESH_FUNCTIONS];
+    return functions.isAutomatic() || functions.equals(ContourPlot3D.axisMeshFunctions());
   }
 
   /** Whether the region is a primitive of <code>Graphics3D</code>, which is drawn as it is. */
@@ -172,7 +247,7 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     final int points = plotPoints(options);
     final IExpr condition = domain.membership();
     if (!condition.isEqual()) {
-      return boundary(condition, vars, min, max, style, points, engine);
+      return boundary(condition, vars, min, max, style, points, options, engine);
     }
     final double[][][] samples = MarchingCubes.sample(
         F.Subtract(condition.first(), condition.second()), vars, min, max,
@@ -182,6 +257,7 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     }
     final GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
     MarchingCubes.marchingCubes(builder, samples, 0.0, min, max, points);
+    Plot3DTools.applyNormalsFunction(builder, options, engine);
     builder.setStyle(style, F.EdgeForm(S.None));
     return builder.build();
   }
@@ -194,16 +270,15 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * The closed surface of condition number <code>index</code>.
+   * The closed surface of condition number <code>index</code> with its lines and colours.
    *
+   * @param builder holds the surface
+   * @param axis the coordinates of the samples on each axis after the scaling
    * @return {@link F#NIL} for an empty region
    */
   @AllowNIL
-  private static IExpr solid(RegionField field, double[][][] samples, int index, double[] min,
-      double[] max, IExpr[] options, EvalEngine engine) {
-    RegionFunctionFilter region =
-        RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
-
+  private static IExpr solid(GraphicsComplexBuilder builder, int index, double[][] axis,
+      double[] min, double[] max, IExpr[] options, EvalEngine engine) {
     // the lights of the plot go into the style of the surface as well
     IExpr lighting = options[Plot3DTools.X_LIGHTING];
     boolean ownLights = lighting != null && lighting.isList();
@@ -215,11 +290,10 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
       style = ((IAST) style).appendAtClone(1, F.Rule(S.Lighting, lighting));
     }
 
-    GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
-    addBoundary(builder, field, samples, min, max, region);
+    Plot3DTools.applyNormalsFunction(builder, options, engine);
     // the edges where the box cuts the solid
     ContourPlot3D.addRim(builder, options[Plot3DTools.X_BOUNDARY_STYLE]);
-    addMesh(builder, samples.length, min, max, shaded, options, engine);
+    addMesh(builder, axis, shaded, options, engine);
     // a ColorFunction of x, y and z colours the surface at its vertices, in place of the colour
     // of the style
     PlotColorFunction colors = shaded ? null : Plot3DTools
@@ -248,18 +322,16 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
    * the <code>MeshFunctions</code> given, and the patches between them in the shades of
    * <code>MeshShading</code>.
    *
-   * @param points the number of samples per axis
+   * @param axis the coordinates of the samples on each axis after the scaling
    */
-  private static void addMesh(GraphicsComplexBuilder builder, int points, double[] min,
-      double[] max, boolean shaded, IExpr[] options, EvalEngine engine) {
+  private static void addMesh(GraphicsComplexBuilder builder, double[][] axis, boolean shaded,
+      IExpr[] options, EvalEngine engine) {
     final IExpr mesh = options[Plot3DTools.X_MESH];
     final IExpr functions = options[Plot3DTools.X_MESH_FUNCTIONS];
     if (shaded) {
       MeshPatches.paintSurface(builder, options, engine);
-    } else if (functions.isAutomatic() || functions.equals(ContourPlot3D.axisMeshFunctions())) {
-      ContourPlot3D.addMesh(builder,
-          ContourPlot3D.axis(min, max, new int[] {points, points, points}), mesh,
-          options[Plot3DTools.X_MESH_STYLE]);
+    } else if (hasAxisMesh(options)) {
+      ContourPlot3D.addMesh(builder, axis, mesh, options[Plot3DTools.X_MESH_STYLE]);
     } else if (!functions.isNone()) {
       MeshPatches.traceGraph(builder, functions, mesh, options[Plot3DTools.X_MESH_STYLE], engine);
     }
@@ -275,13 +347,18 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
   @AllowNIL
   static IExpr boundary(IExpr condition, ISymbol[] vars, double[] min, double[] max, IExpr style,
       EvalEngine engine) {
-    return boundary(condition, vars, min, max, style, DEFAULT_PLOT_POINTS, engine);
+    return boundary(condition, vars, min, max, style, DEFAULT_PLOT_POINTS, null, engine);
   }
 
-  /** The same with <code>points</code> samples per axis. */
+  /**
+   * The same with <code>points</code> samples per axis.
+   *
+   * @param options the options of the plot with the <code>NormalsFunction</code> of the boundary, or
+   *        <code>null</code>
+   */
   @AllowNIL
   private static IExpr boundary(IExpr condition, ISymbol[] vars, double[] min, double[] max,
-      IExpr style, int points, EvalEngine engine) {
+      IExpr style, int points, IExpr[] options, EvalEngine engine) {
     final RegionField condition3D =
         RegionField.of(engine.evaluate(condition), RegionField.variables(vars), engine);
     if (condition3D == null) {
@@ -291,7 +368,10 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
     final double[][][] samples =
         MarchingCubes.sample(field::value, min, max, S.None, points, engine, null);
     final GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
-    addBoundary(builder, field, samples, min, max, null);
+    addBoundary(builder, field::value, samples, min, max);
+    if (options != null) {
+      Plot3DTools.applyNormalsFunction(builder, options, engine);
+    }
     builder.setStyle(style, F.EdgeForm(S.None));
     return builder.build();
   }
@@ -300,11 +380,11 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
    * Add the closed surface around the points where <code>field</code> is negative, which is closed
    * on the faces of the box, too.
    *
+   * @param field has no value, <code>NaN</code>, where a part of the box is left out
    * @param samples the field on a regular grid of the box
-   * @param region leaves out a part of the box, or <code>null</code>
    */
-  private static void addBoundary(GraphicsComplexBuilder builder, RegionField field,
-      double[][][] samples, double[] min, double[] max, RegionFunctionFilter region) {
+  private static void addBoundary(GraphicsComplexBuilder builder,
+      ToDoubleFunction<double[]> field, double[][][] samples, double[] min, double[] max) {
     final int points = samples.length;
     // the samples inside a layer of "outside" that lies on the faces of the box
     int n = points + 2;
@@ -339,10 +419,7 @@ public class RegionPlot3D extends AbstractFunctionOptionEvaluator {
       axis[c][n - 1] = max[c];
     }
 
-    MarchingCubes.marchingCubes(builder, grid, 0.0, axis, at -> {
-      double value = field.value(at);
-      return region == null || region.accepts(at[0], at[1], at[2], value) ? value : Double.NaN;
-    }, true);
+    MarchingCubes.marchingCubes(builder, grid, 0.0, axis, field, true);
   }
 
   /**

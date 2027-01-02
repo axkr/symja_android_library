@@ -330,4 +330,223 @@ public class RegionPlot3DTest {
     assertEquals("True", eval("RegionPlot3D(x*y<z,Element({x,y,z},Ball({0,0,0},2)),PlotPoints->6)"
         + "===RegionPlot3D(x*y<z,{x,-2,2},{y,-2,2},{z,-2,2},PlotPoints->6)"));
   }
+
+  @Test
+  public void testThemeMonochrome() {
+    evaluator.eval("p=RegionPlot3D({x+y<-1/3,x-y>1/2}" + CUBE + ",PlotTheme->\"Monochrome\")");
+    // grey surfaces, one white light, and the mesh lines of a plot without a theme
+    assertEquals("{}", eval("Cases(p,_RGBColor,Infinity)"));
+    assertEquals("{{Directional,GrayLevel(1),ImageScaled({1,1,6})}}",
+        eval("Lighting/.Cases(p,_Rule,Infinity)"));
+    assertEquals("True", eval("g=Cases(p,d_Directive:>Cases(d,_GrayLevel),Infinity);"
+        + "Length(g)==2&&g[[1]]=!=g[[2]]"));
+    assertEquals("8", eval("Length(Cases(p,_Line,Infinity))"));
+  }
+
+  @Test
+  public void testThemeBusiness() {
+    evaluator.eval("p=RegionPlot3D(x+y/3+z/5<1/7" + CUBE
+        + ",PlotTheme->\"Business\",BoundaryStyle->None)");
+    assertEquals("{Neutral}", eval("Cases(p,(Lighting->l_):>l,Infinity)"));
+    assertEquals("{{0.41,0.542,0.909}}", eval("Cases(p,RGBColor(c__):>Round({c},0.001),Infinity)"));
+    // the lines are the ones across the z axis, as many as without the theme
+    assertEquals("{1,15}", eval("h=Map(Round(#[[All,3]],1.0*^-6)&,"
+        + "Join@@Cases(p,Line(a_,___):>a,Infinity));{Max(Map(Length(Union(#))&,h)),"
+        + "Length(Union(Flatten(h)))}"));
+    // without mesh lines there are none
+    assertEquals("0", eval("Length(Cases(RegionPlot3D(x<1/7" + CUBE
+        + ",PlotTheme->\"Business\",BoundaryStyle->None,Mesh->None),_Line,Infinity))"));
+  }
+
+  /** What a call sets is stronger than the theme. */
+  @Test
+  public void testOptionsBesideATheme() {
+    final String plot = "RegionPlot3D(x<1/7" + CUBE + ",PlotTheme->\"Monochrome\",";
+    evaluator.eval("p=" + plot + "PlotStyle->Red,Lighting->\"Accent\")");
+    assertEquals("{{RGBColor(1,0,0)},{Accent}}", eval("{Union(Cases(p,_RGBColor,Infinity)),"
+        + "Cases(p,(Lighting->l_):>l,Infinity)}"));
+    // an opacity is no colour
+    evaluator.eval("p=" + plot + "PlotStyle->Opacity(0.5))");
+    assertEquals("{{},True,True}", eval("{Cases(p,_RGBColor,Infinity),!FreeQ(p,Opacity(0.5)),"
+        + "!FreeQ(p,GrayLevel(0.675))}"));
+    // the lights of a theme would falsify the colours of a function
+    assertEquals("True", eval("FreeQ(" + plot + "ColorFunction->Hue),\"Directional\")"));
+    // a name which is no theme, and no theme
+    for (String theme : new String[] {"Automatic", "\"notatheme\"", "None"}) {
+      assertEquals("True", eval("RegionPlot3D(x<1/7" + CUBE + ",PlotTheme->" + theme
+          + ")===RegionPlot3D(x<1/7" + CUBE + ")"), theme);
+    }
+  }
+
+  @Test
+  public void testThemeOfOtherSurfaces() {
+    for (String plot : new String[] {"Plot3D(x*y,{x,0,1},{y,0,1},PlotPoints->5",
+        "ParametricPlot3D({x,y,x*y},{x,0,1},{y,0,1},PlotPoints->5",
+        "SphericalPlot3D(1+x/9,{x,0,3},{y,0,6},PlotPoints->5",
+        "RevolutionPlot3D(x^2,{x,0,1},PlotPoints->5",
+        "ContourPlot3D(x+y*z,{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->5",
+        "ListPlot3D({{1,2,3},{2,1,4},{3,5,2}}"}) {
+      evaluator.eval("p=" + plot + ",PlotTheme->\"Monochrome\")");
+      assertEquals("{True,True}", eval("{!FreeQ(p,GrayLevel(0.675)),"
+          + "!FreeQ(p,Lighting->{{\"Directional\",__}})}"), plot);
+      assertEquals("True", eval("!FreeQ(" + plot + ",PlotTheme->\"Business\"),"
+          + "RGBColor(r_/;Abs(r-0.41)<0.001,_,_))"), plot);
+    }
+  }
+
+  /** The samples and the mesh are evenly spaced on the scaled axis, the result is not scaled. */
+  @Test
+  public void testScaledAxis() {
+    evaluator.eval("p=RegionPlot3D(x^2+y^2<z^2/4,{x,-8,8},{y,-8,8},{z,-8,8},PlotPoints->21,"
+        + "BoundaryStyle->None,ScalingFunctions->{None,None,\"SignedLog\"})");
+    evaluator.eval("v=p[[1,1,1]]");
+    // the vertices lie on the double cone or on a side of the box, also near its tip
+    assertEquals("True", eval("Max(Map(Min(Abs(Norm(Most(#))-Abs(#[[3]])/2),"
+        + "8-Abs(#[[3]]))&,v))<0.15"));
+    assertEquals("{-8.0,8.0}", eval("MinMax(v[[All,3]])"));
+    assertEquals("True", eval("Min(Map(Norm,v))<1.0*^-6"));
+    // 15 levels between the ends, the one at the tip is a point
+    evaluator.eval("h=Map(#[[All,3]]&,Join@@Cases(p,Line(a_,___):>a,Infinity));"
+        + "h=Map(First,Select(h,Max(#)-Min(#)<1.0*^-6&&Abs(First(#))<7.99&))");
+    assertEquals("{-7,-6,-5,-4,-3,-2,-1,1,2,3,4,5,6,7}", eval("h=8*Sign(h)*Log(1+Abs(h))/Log(9);"
+        + "If(Max(Abs(h-Round(h)))<1.0*^-5,Complement(Round(h),{0}))"));
+  }
+
+  /** A function and its inverse; the function has no value at one end of the range. */
+  @Test
+  public void testScalingByAPairOfFunctions() {
+    evaluator.eval("p=RegionPlot3D(x^2+y^2<z^2,{x,-10,10},{y,-10,10},{z,0,10},PlotPoints->21,"
+        + "ScalingFunctions->{None,None,{-Log(#)&,Exp(-#)&}})");
+    assertEquals("{{-10.0,10.0},{-10.0,10.0},{0.01,10.0}}",
+        eval("PlotRange/.Cases(p,_Rule,Infinity)"));
+    evaluator.eval("g=p[[1,1]];v=g[[1]];n=VertexNormals/.Cases(g,_Rule);"
+        + "t=Flatten(Cases(g,Polygon(l_,___):>l,Infinity),1)");
+    assertEquals("{0.01,10.0}", eval("Round(MinMax(v[[All,3]]),1.0*^-6)"));
+    // the faces and the normals still point out of the solid, though the axis runs backwards
+    assertEquals("True", eval("Total(Map(Det(v[[Take(#,3)]])&,Select(t,Length(#)==3&)))>0"));
+    assertEquals("True", eval("i=Select(Range(Length(v)),0.5<v[[#,3]]<9.9&);"
+        + "Length(i)>50&&Max(Map(n[[#,3]]&,i))<0&&"
+        + "Min(Map(n[[#]].{v[[#,1]],v[[#,2]],0}&,i))>0"));
+  }
+
+  @Test
+  public void testScalingsWithoutEffect() {
+    final String plot = "RegionPlot3D(x+y*z<1/3" + CUBE;
+    for (String scaling : new String[] {"None", "{None,None,None}", "Automatic",
+        "{Identity,Identity,\"notascaling\"}"}) {
+      assertEquals("True", eval("First(" + plot + ",ScalingFunctions->" + scaling + "))===First("
+          + plot + "))"), scaling);
+    }
+  }
+
+  @Test
+  public void testNormalsFunction() {
+    final String ball = "RegionPlot3D(x^2+y^2+z^2<3/2" + CUBE + ",Mesh->None";
+    evaluator.eval("g=First(Cases(" + ball + ",NormalsFunction->({#1,#2,7}&)),"
+        + "_GraphicsComplex,Infinity));v=g[[1]];n=VertexNormals/.Cases(g,_Rule)");
+    // the sides on the box keep their own normals
+    assertEquals("{True,{{-1.0,0.0,0.0},{0.0,-1.0,0.0},{0.0,0.0,-1.0},{0.0,0.0,1.0},"
+        + "{0.0,1.0,0.0},{1.0,0.0,0.0}}}",
+        eval("curved=Select(Range(Length(v)),n[[#,3]]==7&);{Length(curved)>50&&"
+            + "Max(Abs(Map(n[[#]]-{v[[#,1]],v[[#,2]],7}&,curved)))<1.0*^-9,"
+            + "Sort(N(Union(n[[Complement(Range(Length(v)),curved)]])))}"));
+    // no normals: flat faces
+    assertEquals("0", eval("Count(" + ball + ",NormalsFunction->None),VertexNormals->_,Infinity)"));
+    // a function without a usable value, and the default written out
+    for (String function : new String[] {"Automatic", "(undefinedF(#1)&)"}) {
+      assertEquals("True", eval(ball + ",NormalsFunction->" + function + ")===" + ball + ")"),
+          function);
+    }
+    // the other surfaces of a function
+    for (String plot : new String[] {"Plot3D(x*y,{x,0,1},{y,0,1},PlotPoints->5",
+        "ContourPlot3D(x+y*z==0,{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->5"}) {
+      assertEquals("{{0.0,0.0,1.0}}", eval("N(Union(Join@@Cases(" + plot
+          + ",NormalsFunction->({0,0,1}&)),(VertexNormals->n_):>n,Infinity)))"), plot);
+    }
+  }
+
+  /** A range is cut where the scaling begins to have a value. */
+  @Test
+  public void testScalingWithoutAValueOnAPartOfTheRange() {
+    for (String scaling : new String[] {"\"Log\"", "{-Log(#)&,Exp(-#)&}"}) {
+      final String plot = "RegionPlot3D(x^2+y^2<z^2,{x,-10,10},{y,-10,10},{z,%,10},PlotPoints->9,"
+          + "ScalingFunctions->{None,None," + scaling + "})";
+      assertEquals("{{-10.0,10.0},{-10.0,10.0},{0.01,10.0}}",
+          eval("PlotRange/.Cases(" + plot.replace("%", "-10") + ",_Rule,Infinity)"), scaling);
+      // the surface of the part where the scaling is defined
+      assertEquals("True", eval("v=First(Cases(" + plot.replace("%", "-10")
+          + ",GraphicsComplex(p_,__):>p,Infinity));"
+          + "w=First(Cases(" + plot.replace("%", "0") + ",GraphicsComplex(p_,__):>p,Infinity));"
+          + "Length(v)>50&&Length(v)==Length(w)&&Max(Abs(v-w))<1.0*^-6"), scaling);
+    }
+  }
+
+  /** An axis on which the scaling has no value at all isn't scaled. */
+  @Test
+  public void testScalingWithoutAValueOnTheRange() {
+    final String plot = "RegionPlot3D(x^2+y^2<z^2,{x,-9,9},{y,1,9},{z,-9,-1},PlotPoints->7";
+    for (String option : new String[] {"ScalingFunctions->{None,\"Log\",\"Log\"}",
+        "{ScalingFunctions->{None,\"Log\",\"Log\"}}"}) {
+      assertEquals("True", eval(plot + "," + option + ")===" + plot
+          + ",ScalingFunctions->{None,\"Log\",None})"), option);
+    }
+  }
+
+  @Test
+  public void testNormalsFunctionOfARegion() {
+    for (String region : new String[] {"ImplicitRegion(x^2+y^2+z^2<=1,{x,y,z})",
+        "ImplicitRegion(x^2+y^2+z^2==1,{x,y,z})", "Ball()", "Sphere()", "{Ball(),Cuboid()}"}) {
+      final String plot = "RegionPlot3D(" + region + ",PlotPoints->9,NormalsFunction->";
+      assertEquals("True", eval("p=" + plot + "None);!FreeQ(p,GraphicsComplex)&&"
+          + "FreeQ(p,VertexNormals)&&FreeQ(p,Ball|Sphere|Cuboid)"), region);
+      assertEquals("True", eval("MemberQ(N(Join@@Cases(" + plot
+          + "({0,0,7}&)),(VertexNormals->n_):>n,Infinity)),{0.0,0.0,7.0})"), region);
+      assertEquals("True", eval(plot + "Automatic)===RegionPlot3D(" + region + ",PlotPoints->9)"),
+          region);
+    }
+    // a primitive without a volume is drawn as it is
+    assertEquals("True", eval("!FreeQ(RegionPlot3D(Line({{0,0,0},{1,2,3}}),NormalsFunction->None),"
+        + "_Line)"));
+  }
+
+  /** The highlight of a theme would change the colours of a function or of MeshShading. */
+  @Test
+  public void testColorsBesideATheme() {
+    for (String plot : new String[] {"Plot3D(x*y,{x,0,1},{y,0,1},PlotPoints->5",
+        "ParametricPlot3D({x,y,x*y},{x,0,1},{y,0,1},PlotPoints->5",
+        "SphericalPlot3D(1+x/9,{x,0,3},{y,0,6},PlotPoints->5",
+        "ContourPlot3D(x+y*z,{x,-1,1},{y,-1,1},{z,-1,1},PlotPoints->5",
+        "ListPlot3D({{1,2,3},{2,1,4},{3,5,2}}", "RegionPlot3D(x+y*z<1/7" + CUBE}) {
+      for (String theme : new String[] {"Monochrome", "Business"}) {
+        final String themed = plot + ",PlotTheme->\"" + theme + "\"";
+        assertEquals("{False,True}", eval("{FreeQ(" + themed + "),Specularity),FreeQ(" + themed
+            + ",ColorFunction->Hue),Specularity)}"), themed);
+      }
+    }
+    assertEquals("True", eval("FreeQ(RegionPlot3D(x+y*z<1/7" + CUBE
+        + ",PlotTheme->\"Business\",MeshShading->{Red,Blue}),Specularity)"));
+  }
+
+  /** The lines which leave the style of a translucent surface keep their own one. */
+  @Test
+  public void testMeshStyleOnATranslucentSurface() {
+    for (String plot : new String[] {
+        "Plot3D(x*y,{x,0,1},{y,0,1},PlotPoints->5,MaxRecursion->0,BoundaryStyle->None",
+        "Plot3D(1/(x*y),{x,-1,1},{y,-1,1},PlotPoints->9,MaxRecursion->0,BoundaryStyle->None",
+        "SphericalPlot3D(1,{x,0,3},{y,0,6},PlotPoints->5,BoundaryStyle->None",
+        "ListPlot3D({{0,0,0},{1,0,1},{0,1,1},{1,1,0},{0.5,0.4,0.3}},Mesh->All,BoundaryStyle->None"}) {
+      for (String[] style : new String[][] {{"Red", "{16711680}"}, {"Automatic", "{3355443}"}}) {
+        final String input = plot + ",PlotStyle->Opacity(0.5),MeshStyle->" + style[0] + ")";
+        final java.util.TreeSet<String> lines = new java.util.TreeSet<>();
+        final java.util.regex.Matcher line = java.util.regex.Pattern
+            .compile("\"type\":\"Line\",\"color\":(\\d+),\"opacity\":1\\.0")
+            .matcher(WebGLGraphics3D.generateJSON((org.matheclipse.core.interfaces.IAST) evaluator
+                .eval(input)));
+        while (line.find()) {
+          lines.add(line.group(1));
+        }
+        assertEquals(style[1], lines.toString().replace('[', '{').replace(']', '}'), input);
+      }
+    }
+  }
 }

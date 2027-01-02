@@ -122,8 +122,9 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
     // ContourStyle is what styles the contour surfaces; PlotStyle only gets a say when no
     // ContourStyle was given, so that a plot written either way looks the same
     IExpr contourStyle = options[Plot3DTools.X_CONTOUR_STYLE];
-    IExpr styleSource =
-        contourStyle == S.Automatic ? options[Plot3DTools.X_PLOT_STYLE] : contourStyle;
+    Plot3DTools.applyTheme(options);
+    IExpr styleSource = contourStyle == S.Automatic ? options[Plot3DTools.X_PLOT_STYLE]
+        : Plot3DTools.themeStyle(options, contourStyle);
 
     // The colour function of a contour surface is given the point and the value there, at every
     // vertex of the surface; a level where it gives one colour everywhere is drawn in that colour.
@@ -151,6 +152,7 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
           MarchingCubes.marchingCubes(whole, grids[f], value, axis);
           clipToRegion(whole, builder, region, value, engine);
         }
+        Plot3DTools.applyNormalsFunction(builder, options, engine);
         if (levelColors != null) {
           final double level = value;
           style = Plot3DTools.colorVertices(builder, levelColors,
@@ -179,7 +181,7 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
     }
     // no level reached in the box leaves the box without a surface
     IExpr content = surfaces.argSize() > 0 ? surfaces : F.List(F.CEmptyList, F.CEmptyList);
-    IExpr[] defaults = Plot3DTools.cubeDefaults(min, max, lighting(content, ownLights));
+    IExpr[] defaults = Plot3DTools.cubeDefaults(min, max, lighting(content, ownLights, options));
     return Plot3DTools.graphics3D(content, originalAST, argSize, defaults);
   }
 
@@ -219,7 +221,10 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
    * lights.
    */
   @AllowNIL
-  static IExpr lighting(IExpr content, boolean ownLights) {
+  static IExpr lighting(IExpr content, boolean ownLights, IExpr[] options) {
+    if (!options[Plot3DTools.X_LIGHTING].isAutomatic()) {
+      return options[Plot3DTools.X_LIGHTING];
+    }
     final IExpr lighting = Plot3DTools.plotLighting(content, ownLights);
     return ownLights && !lighting.isAutomatic() ? F.NIL : lighting;
   }
@@ -437,7 +442,7 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
       return;
     }
     for (int c = 0; c < 3; c++) {
-      double[] positions = meshPositions(meshOption, c, axis[c]);
+      double[] positions = meshPositions(builder, meshOption, c, axis[c]);
       if (positions.length == 0) {
         continue;
       }
@@ -445,7 +450,8 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
       for (double position : positions) {
         for (java.util.List<double[]> curve : builder.planeSections(c, position)) {
           IASTAppendable line = F.ListAlloc(curve.size());
-          for (double[] point : curve) {
+          for (double[] scaled : curve) {
+            final double[] point = builder.unscaled(scaled);
             line.append(F.List(F.num(point[0]), F.num(point[1]), F.num(point[2])));
           }
           curves.append(line);
@@ -469,7 +475,8 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
   }
 
   /** The positions along axis {@code c} with the given {@code samples} where it is cut. */
-  private static double[] meshPositions(IExpr meshOption, int c, double[] samples) {
+  private static double[] meshPositions(GraphicsComplexBuilder builder, IExpr meshOption, int c,
+      double[] samples) {
     final double min = samples[0];
     final double max = samples[samples.length - 1];
     IExpr entry = meshOption;
@@ -483,7 +490,7 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
         double[] explicit = new double[list.argSize()];
         int n = 0;
         for (int i = 1; i <= list.argSize(); i++) {
-          double v = list.get(i).evalfNaN();
+          double v = builder.scaled(c, list.get(i).evalfNaN());
           if (Double.isFinite(v)) {
             explicit[n++] = v;
           }

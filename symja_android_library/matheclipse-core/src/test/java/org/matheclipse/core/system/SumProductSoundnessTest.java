@@ -74,6 +74,30 @@ public class SumProductSoundnessTest extends ExprEvaluatorTestCase {
         "Product((-2+k)^k,{k,1,n})");
   }
 
+  /** A factor far from the start of an infinite product is 0 or negative. */
+  @Test
+  public void testLateFactorsOfDivergentProducts() {
+    check("Product(((k - 20)^2)^k, {k, 1, Infinity})", //
+        "0");
+    check("Product(((k - 60)^2)^k, {k, 1, Infinity})", //
+        "0");
+    check("Product((k^2 - 51*k + 620)^(2*k), {k, 1, Infinity})", //
+        "0");
+    // 0^(20-k) has no value at k == 20
+    check("Product(((k - 20)^2)^(20 - k), {k, 1, Infinity})", //
+        "Product(((20-k)^2)^(20-k),{k,1,Infinity})");
+    // the factor k == 21 is negative, so the partial products tend to -Infinity
+    check("Product(((k - 41/2)*(k - 43/2))^k, {k, 1, Infinity})", //
+        "Product(((-43/2+k)*(-41/2+k))^k,{k,1,Infinity})");
+    // all factors are positive
+    check("Product((k^2 - 3*k + 5)^k, {k, 1, Infinity})", //
+        "Product((5-3*k+k^2)^k,{k,1,Infinity})");
+    check("Check(Product((k^2 - 3*k + 5)^k, {k, 1, Infinity}), divergent)", //
+        "divergent");
+    check("Product((k/(k + 1))^k, {k, 1, Infinity})", //
+        "0");
+  }
+
   @Test
   public void testBoundsLinearInASymbol() {
     check("Sum(Binomial(2*n, k)^2, {k, 0, 2*n}) /. n -> 2", //

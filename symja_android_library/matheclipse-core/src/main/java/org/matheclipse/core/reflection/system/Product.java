@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.ListFunctions;
+import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -320,7 +321,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
         return isFiniteFrom(base.first(), k, from, engine);
       }
       return isFiniteFrom(base, k, from, engine) && isFiniteFrom(exponent, k, from, engine)
-          && (exponent.isFree(k, true) && exponent.isNonNegativeResult()
+          && (isNonNegativeFrom(exponent, k, from, engine)
               || isNonZeroFrom(base, k, from, engine));
     }
     if (!f.isAST()) {
@@ -360,6 +361,23 @@ public class Product extends ListFunctions.Table implements ProductRules {
       default:
         return false;
     }
+  }
+
+  /**
+   * Whether <code>f</code> is free of <code>k</code> and not negative, or a polynomial of degree
+   * <code>1</code> which is positive for the integers from <code>from</code>.
+   */
+  private static boolean isNonNegativeFrom(IExpr f, IExpr k, IInteger from, EvalEngine engine) {
+    if (f.isFree(k, true)) {
+      return f.isNonNegativeResult();
+    }
+    if (!f.isPolynomial(F.list(k))) {
+      return false;
+    }
+    final IExpr coefficients = engine.evalQuiet(F.CoefficientList(f, k));
+    // 0^0 has no value
+    return coefficients.isList2() && coefficients.second().isPositiveResult()
+        && engine.evalQuiet(F.subst(f, k, from)).isPositiveResult();
   }
 
   /** Whether the finite <code>f</code> is known not to be 0 for the integers from <code>from</code>. */
@@ -2499,8 +2517,58 @@ public class Product extends ListFunctions.Table implements ProductRules {
     return !f.isFree(x -> x.isPower() && !x.base().isFree(k) && !x.exponent().isFree(k), true);
   }
 
-  /** The number of factors which are tested to be positive before the asymptotic behaviour. */
+  /**
+   * The number of factors after the last change of sign of their bases, which are tested to be
+   * positive before the asymptotic behaviour.
+   */
   private static final int POSITIVE_FACTORS = 10;
+
+  /** The most factors which are tested to be positive one by one. */
+  private static final int MAX_TESTED_FACTORS = 1000;
+
+  /**
+   * The number of indices from <code>from</code> on, after which the bases of an infinite product
+   * keep their signs: behind all real zeros and poles of the ones which are rational functions of
+   * <code>k</code>. Another base has to be known as positive.
+   *
+   * @param bases the factors, and the bases of the factors which are powers
+   * @return <code>-1</code> if it isn't known, or too large
+   */
+  private static int indicesBeforeLastSign(IAST bases, ISymbol k, IInteger from,
+      EvalEngine engine) {
+    double last = 0.0;
+    for (IExpr base : bases) {
+      if (base.isFree(k, true)) {
+        continue;
+      }
+      final IExpr fraction = engine.evalQuiet(F.Together(base));
+      for (IExpr part : new IExpr[] {engine.evalQuiet(F.Numerator(fraction)),
+          engine.evalQuiet(F.Denominator(fraction))}) {
+        final IExpr factors =
+            part.isPolynomial(F.list(k)) ? engine.evalQuiet(F.FactorSquareFreeList(part)) : F.NIL;
+        if (!factors.isList()) {
+          if (!isGreaterFrom(base, F.C0, k, from, engine)) {
+            return -1;
+          }
+          break;
+        }
+        for (IExpr factor : (IAST) factors) {
+          if (factor.first().isFree(k, true)) {
+            continue;
+          }
+          final double[] roots = RootsFunctions.isolatedRealRoots(factor.first(), k, engine);
+          if (roots == null) {
+            return -1;
+          }
+          if (roots.length > 0) {
+            last = Math.max(last, roots[roots.length - 1] - from.doubleValue());
+          }
+        }
+      }
+    }
+    // one more for the rounding of the root
+    return last < MAX_TESTED_FACTORS ? (int) Math.ceil(last) + 1 : -1;
+  }
 
   /**
    * The value of <code>Product(f, {k, from, Infinity})</code> which doesn't converge to a nonzero
@@ -2509,8 +2577,9 @@ public class Product extends ListFunctions.Table implements ProductRules {
    * <code>L != 0</code> or to an infinity, or if <code>k*Log(f)</code> does so, the partial products
    * tend to <code>0</code> for a negative value, and grow beyond every bound for a positive one.
    *
-   * @return <code>0</code>, {@link F#CInfinity} if the product diverges, or {@link F#NIL} if the
-   *         product may converge, or a factor isn't known to be positive
+   * @return <code>0</code>, also if a factor is <code>0</code>, {@link F#CInfinity} if the product
+   *         diverges, or {@link F#NIL} if the product may converge, or a factor isn't known to be
+   *         positive
    */
   private static @AllowNIL IExpr divergentPowerProduct(IExpr f, ISymbol k, IInteger from,
       EvalEngine engine) {
@@ -2524,9 +2593,31 @@ public class Product extends ListFunctions.Table implements ProductRules {
       }
     }
     final IASTAppendable logs = F.PlusAlloc(4);
+    final IASTAppendable bases = F.ListAlloc(4);
     for (IExpr factor : f.isTimes() ? (IAST) f : F.Times(f)) {
+      bases.append(factor.isPower() ? factor.base() : factor);
       logs.append(factor.isPower() ? F.Times(factor.exponent(), F.Log(factor.base()))
           : F.Log(factor));
+    }
+    final int changing = indicesBeforeLastSign(bases, k, from, engine);
+    if (changing < 0) {
+      return F.NIL;
+    }
+    boolean isPositive = true;
+    for (int i = POSITIVE_FACTORS; i < changing + POSITIVE_FACTORS; i++) {
+      engine.checkTimeLimit();
+      final IInteger index = from.add(i);
+      if (bases.exists(base -> engine.evalQuiet(F.subst(base, k, index)).isZero())) {
+        // each partial product from this index on is 0, unless there is a pole
+        return isFiniteFrom(f, k, from, engine) ? F.C0 : F.NIL;
+      }
+      // a power of a positive base is positive, without the calculation of a large number
+      isPositive = isPositive
+          && (bases.forAll(base -> engine.evalQuiet(F.subst(base, k, index)).isPositiveResult())
+              || engine.evalQuiet(F.subst(f, k, index)).isPositiveResult());
+    }
+    if (!isPositive) {
+      return F.NIL;
     }
     final IExpr log = engine.evalQuiet(logs.oneIdentity0());
     for (IExpr g : new IExpr[] {log, F.Times(k, log)}) {

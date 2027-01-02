@@ -162,7 +162,7 @@ final class MeshPatches implements Plot3DTools.CellFaces {
   private static MeshPatches ofGraph(GraphicsComplexBuilder builder, IAST functions,
       IExpr shading, IExpr mesh, EvalEngine engine) {
     double[][][] points = new double[1][builder.vertexCount()][];
-    Arrays.setAll(points[0], v -> builder.coordinatesOf(v + 1));
+    Arrays.setAll(points[0], v -> builder.unscaledCoordinatesOf(v + 1));
     double[][][] samples = new double[functions.argSize()][][];
     for (int k = 0; k < samples.length; k++) {
       samples[k] =

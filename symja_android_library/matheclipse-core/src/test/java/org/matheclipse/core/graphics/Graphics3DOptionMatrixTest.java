@@ -68,10 +68,10 @@ public class Graphics3DOptionMatrixTest {
           "FaceGrids->All", "ScalingFunctions->{\"Identity\",\"Identity\",\"Log\"}",
           "AxesEdge->{{-1,-1},{-1,-1},{-1,-1}}", "BoxStyle->Red", "AxesStyle->Blue",
           "LabelStyle->Red", "TicksStyle->Red", "SphericalRegion->True", "ViewAngle->0.5",
-          "ViewCenter->{0,0,0}", "ViewRange->All", "PlotTheme->\"Detailed\"",
+          "ViewCenter->{0,0,0}", "ViewRange->All", "PlotTheme->\"Monochrome\"",
           "PerformanceGoal->\"Speed\"", "WorkingPrecision->MachinePrecision", "MaxRecursion->1",
           "RegionFunction->Function[{x,y,z},x^2+y^2<0.5]", "BoundaryStyle->Red",
-          "NormalsFunction->Automatic", "PlotLegends->{\"a\"}", "Exclusions->{x==0}",
+          "NormalsFunction->None", "PlotLegends->{\"a\"}", "Exclusions->{x==0}",
           "MeshFunctions->{#3&}", "MeshShading->{Red,Blue}", "Filling->Bottom",
           "FillingStyle->Red", "PlotRangePadding->0.5"}, //
       // a function with a pole, so that there is something outside the plot range for
@@ -155,9 +155,6 @@ public class Graphics3DOptionMatrixTest {
    * as {@code "Head:Option"}.
    */
   private static final List<String> KNOWN_INERT = Arrays.asList( //
-      // normals always come from the sampled surface, which is what makes it look smooth; a
-      // NormalsFunction would have to replace them per vertex and the builder has no way in
-      "Plot3D:NormalsFunction", //
       // the default mesh runs in two directions, so its patches take a matrix of shades; a plain
       // list of colours paints the bands of explicit mesh functions
       "Plot3D:MeshShading", //
@@ -168,8 +165,7 @@ public class Graphics3DOptionMatrixTest {
       // the sampler is double precision throughout, so there is no higher precision to ask for
       "Plot3D:WorkingPrecision", //
       // both choose between speed and quality, and there is only one sampler to choose from
-      "Plot3D:PerformanceGoal", //
-      "Plot3D:PlotTheme" //
+      "Plot3D:PerformanceGoal" //
   );
 
   /** An option must not turn a graphic into something that is no longer a graphic. */

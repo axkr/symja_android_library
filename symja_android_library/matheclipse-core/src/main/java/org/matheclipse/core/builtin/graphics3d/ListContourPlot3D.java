@@ -67,8 +67,9 @@ public class ListContourPlot3D extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     IExpr contourStyle = options[X_CONTOUR_STYLE];
-    IExpr styleSource =
-        contourStyle == S.Automatic ? options[Plot3DTools.X_PLOT_STYLE] : contourStyle;
+    Plot3DTools.applyTheme(options);
+    IExpr styleSource = contourStyle == S.Automatic ? options[Plot3DTools.X_PLOT_STYLE]
+        : Plot3DTools.themeStyle(options, contourStyle);
     PlotColorFunction levelColors = Plot3DTools
         .plotColors(PlotColorFunction.Family.CONTOUR_3D, options, S.ListContourPlot3D, engine)
         .ranges(min[0], max[0], min[1], max[1], min[2], max[2], levels[0],
@@ -89,7 +90,7 @@ public class ListContourPlot3D extends AbstractFunctionOptionEvaluator {
       }
     }
     IExpr[] defaults = Plot3DTools.cubeDefaults(min, max,
-        ContourPlot3D.lighting(surfaces, ownLights));
+        ContourPlot3D.lighting(surfaces, ownLights, options));
     if (!dataRange) {
       // without a DataRange the box is fitted to the surfaces
       defaults[0] = F.Rule(S.PlotRange, S.All);

@@ -68,6 +68,7 @@ public class SphericalPlot3D extends AbstractFunctionOptionEvaluator {
     IASTAppendable graphicsList = F.ListAlloc(functions.argSize());
     final VisibleRange visible = new VisibleRange(options);
     options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.argSize());
+    Plot3DTools.applyTheme(options);
     List<Supplier<IExpr>> surfaces = new ArrayList<>();
     for (int k = 1; k <= functions.argSize(); k++) {
       surfaces.add(buildSurface(functions.get(k), k - 1, thetaVar, theta, phiVar, phi, samples,

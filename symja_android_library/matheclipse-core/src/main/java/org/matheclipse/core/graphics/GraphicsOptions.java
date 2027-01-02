@@ -420,6 +420,15 @@ public class GraphicsOptions {
   }
 
   /**
+   * The colour number <code>index</code> of a curve under a <code>PlotTheme</code>.
+   *
+   * @param theme the name of a theme with a colour cycle of its own
+   */
+  public static IAST themeColor(String theme, int index) {
+    return paletteColor(themePalette(theme), index);
+  }
+
+  /**
    * The colour cycle a <code>PlotTheme</code> name stands for.
    *
    * @return <code>null</code> for a theme that keeps the default colours
@@ -1009,6 +1018,12 @@ public class GraphicsOptions {
         || style.isAST(S.Dashing) || style.isAST(S.AbsoluteDashing) || style.isAST(S.PointSize)
         || style.isAST(S.AbsolutePointSize) || style.isAST(S.EdgeForm)
         || style.isAST(S.Specularity);
+  }
+
+  /** Whether <code>primitive</code> is no graphic but a style for the ones after it. */
+  static boolean isDirective(IExpr primitive) {
+    return !primitive.isList() && (primitive.isAST(S.Directive) || isColorExpr(primitive)
+        || isColorlessStyle(primitive));
   }
 
   /** Whether every part of a {@code Directive} is something a renderer can act on. */

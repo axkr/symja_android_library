@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.graphics.AxisScaling;
 import org.matheclipse.core.graphics.GraphicsOptions;
 import org.matheclipse.core.graphics.PlotRangePaddingSpec;
 import org.matheclipse.core.graphics.UncertainValue;
@@ -167,8 +168,9 @@ public final class GraphicsOptions3D {
   /** {@code SphericalRegion -> True} keeps the framing steady while the scene is rotated. */
   public boolean sphericalRegion = false;
 
-  /** Per axis scaling function name, one of {@code Identity}, {@code Log}, {@code Reverse}. */
-  private final String[] scaling = {"Identity", "Identity", "Identity"};
+  /** The scaling of each axis. */
+  private AxisScaling[] scaling =
+      {AxisScaling.IDENTITY, AxisScaling.IDENTITY, AxisScaling.IDENTITY};
 
   public Color labelColor = null;
   public double labelFontSize = 12.0;
@@ -371,7 +373,7 @@ public final class GraphicsOptions3D {
           break;
         }
         case ID.ScalingFunctions:
-          parseScaling(value);
+          scaling = AxisScaling.ofOption(value);
           break;
         case ID.Lighting:
           lighting = value;
@@ -573,23 +575,20 @@ public final class GraphicsOptions3D {
    */
   public void applyTickFunctions(double[][] ranges) {
     for (int i = 0; i < 3; i++) {
-      final boolean log = "Log".equals(scaling[i]);
-      final boolean reverse = "Reverse".equals(scaling[i]);
-      final double low = ranges[i][0];
-      final double high = ranges[i][1];
-      ticksSpec[i] = TickGenerator.forRange(ticksSpec[i],
-          log ? Math.pow(10, low) : reverse ? -high : low,
-          log ? Math.pow(10, high) : reverse ? -low : high);
+      final double from = scaling[i].invert(ranges[i][0]);
+      final double to = scaling[i].invert(ranges[i][1]);
+      ticksSpec[i] =
+          TickGenerator.forRange(ticksSpec[i], Math.min(from, to), Math.max(from, to));
     }
   }
 
-  /** The scaling function name of an axis: {@code Identity}, {@code Log} or {@code Reverse}. */
-  public String scaling(int axis) {
+  /** The scaling of an axis. */
+  public AxisScaling scaling(int axis) {
     return scaling[axis];
   }
 
-  /** The scaling function names of the three axes. */
-  public String[] scalings() {
+  /** The scalings of the three axes. */
+  public AxisScaling[] scalings() {
     return scaling.clone();
   }
 
@@ -776,7 +775,8 @@ public final class GraphicsOptions3D {
       return;
     }
     IAST list = (IAST) value;
-    if (list.argSize() >= 3 && list.arg1().isList()) {
+    if (list.argSize() >= 3) {
+      // an entry like All leaves its axis to the data
       for (int i = 0; i < 3; i++) {
         plotRange[i] = pair(list.get(i + 1));
       }
@@ -869,29 +869,6 @@ public final class GraphicsOptions3D {
     } else if ("Right".equalsIgnoreCase(name)) {
       viewPoint = new double[] {2, 0, 0};
     }
-  }
-
-  private void parseScaling(IExpr value) {
-    if (value.isList() && ((IAST) value).argSize() >= 3) {
-      IAST list = (IAST) value;
-      for (int i = 0; i < 3; i++) {
-        scaling[i] = scalerName(list.get(i + 1));
-      }
-      return;
-    }
-    // a single specification applies to the vertical axis, matching Plot3D's own reading
-    scaling[2] = scalerName(value);
-  }
-
-  private static String scalerName(IExpr expr) {
-    String s = unquote(expr.toString());
-    if ("Log".equalsIgnoreCase(s)) {
-      return "Log";
-    }
-    if ("Reverse".equalsIgnoreCase(s)) {
-      return "Reverse";
-    }
-    return "Identity";
   }
 
   /** The first colour in a style specification, which may be a bare directive or a list. */

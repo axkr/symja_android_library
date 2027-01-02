@@ -77,23 +77,19 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
     if (treatAsCoordinates || !listData.forAll(ListPlot3D::isCoordinateList)) {
       plotStyleOpt = Plot3DTools.plotStyle(options, 1);
     }
+    options[Plot3DTools.X_PLOT_STYLE] = plotStyleOpt;
+    Plot3DTools.applyTheme(options);
+    plotStyleOpt = options[Plot3DTools.X_PLOT_STYLE];
+    final IExpr lighting = options[Plot3DTools.X_LIGHTING];
     if (treatAsCoordinates) {
-      return processCoordinateList(listData, 0, boxRatiosOpt, plotRangeOpt, meshOpt, plotStyleOpt,
-          options[Plot3DTools.X_MESH_STYLE], originalAST, argSize,
-          RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine), Plot3DTools
-              .plotColors(PlotColorFunction.Family.SURFACE_3D, options, S.ListPlot3D, engine),
-          options[Plot3DTools.X_MESH_FUNCTIONS], options[Plot3DTools.X_BOUNDARY_STYLE], engine);
+      return processCoordinateList(listData, 0, options, originalAST, argSize, engine);
     } else if (listData.forAll(ListPlot3D::isCoordinateList)) {
       // several lists of {x, y, z} triples: one surface for each, in the styles of the datasets
       IASTAppendable surfaces = F.ListAlloc(listData.argSize());
       IExpr first = F.NIL;
       for (int i = 1; i < listData.size(); i++) {
-        IExpr surface = processCoordinateList((IAST) listData.get(i), i - 1, boxRatiosOpt,
-            plotRangeOpt, meshOpt, plotStyleOpt, options[Plot3DTools.X_MESH_STYLE], originalAST,
-            argSize, RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine),
-            Plot3DTools.plotColors(PlotColorFunction.Family.SURFACE_3D, options, S.ListPlot3D,
-                engine),
-            options[Plot3DTools.X_MESH_FUNCTIONS], options[Plot3DTools.X_BOUNDARY_STYLE], engine);
+        IExpr surface = processCoordinateList((IAST) listData.get(i), i - 1, options, originalAST,
+            argSize, engine);
         if (!surface.isAST(S.Graphics3D) || surface.argSize() == 0) {
           return F.NIL;
         }
@@ -121,7 +117,7 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
           listData = refined;
         }
         return processHeightMap(listData, dataRangeOpt, boxRatiosOpt, plotRangeOpt, meshOpt,
-            plotStyleOpt, options[Plot3DTools.X_MESH_STYLE], originalAST, argSize,
+            plotStyleOpt, options[Plot3DTools.X_MESH_STYLE], lighting, originalAST, argSize,
             RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine),
             options[Plot3DTools.X_BOUNDARY_STYLE], Plot3DTools
                 .plotColors(PlotColorFunction.Family.SURFACE_3D, options, S.ListPlot3D, engine),
@@ -181,11 +177,6 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
     return fine;
   }
 
-  /** Whether a call leaves the <code>Lighting</code> to the plot. */
-  private static boolean isAutomaticLighting(IAST originalAST) {
-    return GraphicsOptions.optionValue(originalAST, S.Lighting, S.Automatic).isAutomatic();
-  }
-
   /**
    * Processes a list of {x,y,z} coordinates using Delaunay Triangulation.
    *
@@ -197,11 +188,20 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
    * triangles, one line each. The outline of the surface is drawn unless
    * <code>BoundaryStyle -&gt; None</code>.
    */
-  private IExpr processCoordinateList(IAST data, int index, IExpr boxRatiosOpt,
-      IExpr plotRangeOpt,
-      IExpr meshOpt, IExpr plotStyleOpt, IExpr meshStyleOpt, IAST originalAST, int argSize,
-      RegionFunctionFilter region, PlotColorFunction.Builder colorBuilder,
-      IExpr meshFunctionsOpt, IExpr boundaryStyleOpt, EvalEngine engine) {
+  private IExpr processCoordinateList(IAST data, int index, IExpr[] options, IAST originalAST,
+      int argSize, EvalEngine engine) {
+    final IExpr boxRatiosOpt = options[Plot3DTools.X_BOX_RATIOS];
+    final IExpr plotRangeOpt = options[Plot3DTools.X_PLOT_RANGE];
+    final IExpr meshOpt = options[Plot3DTools.X_MESH];
+    final IExpr plotStyleOpt = options[Plot3DTools.X_PLOT_STYLE];
+    final IExpr meshStyleOpt = options[Plot3DTools.X_MESH_STYLE];
+    final IExpr lighting = options[Plot3DTools.X_LIGHTING];
+    final IExpr meshFunctionsOpt = options[Plot3DTools.X_MESH_FUNCTIONS];
+    final IExpr boundaryStyleOpt = options[Plot3DTools.X_BOUNDARY_STYLE];
+    final RegionFunctionFilter region =
+        RegionFunctionFilter.of(options[Plot3DTools.X_REGION_FUNCTION], engine);
+    final PlotColorFunction.Builder colorBuilder = Plot3DTools
+        .plotColors(PlotColorFunction.Family.SURFACE_3D, options, S.ListPlot3D, engine);
     int n = data.argSize();
     if (n < 3)
       return F.NIL; // Need at least 3 points for a surface
@@ -238,7 +238,7 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
     // 2. Register them with the builder
     GraphicsComplexBuilder builder = new GraphicsComplexBuilder(false, colorMap != null);
     Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(index, plotStyleOpt,
-        colorMap == null, isAutomaticLighting(originalAST)), meshOpt);
+        colorMap == null, lighting.isAutomatic()), meshOpt);
     List<PointXYZ> points = new ArrayList<>(samples.size());
     List<double[]> bars = new ArrayList<>();
     for (int i = 0; i < samples.size(); i++) {
@@ -281,7 +281,7 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
 
     return Plot3DTools.withVerticalPlotRange(Plot3DTools.graphics3D(graphicsComplex, originalAST,
         argSize,
-        surfaceDefaults(plotRangeOpt, boxRatiosOpt, graphicsComplex, isAutomaticLighting(originalAST))),
+        surfaceDefaults(plotRangeOpt, boxRatiosOpt, graphicsComplex, lighting)),
         S.All, S.All);
   }
 
@@ -294,14 +294,14 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
    * The default options of a surface: the <code>PlotRange</code>, the <code>BoxRatios</code> (flat
    * if not given as a list), axes and the plot lighting.
    *
-   * @param ownLights see {@link Plot3DTools#plotLighting(IExpr, boolean)}
+   * @param lighting the option <code>Lighting</code>
    */
   private static IExpr[] surfaceDefaults(IExpr plotRange, IExpr boxRatios, IExpr content,
-      boolean ownLights) {
+      IExpr lighting) {
     return new IExpr[] {F.Rule(S.PlotRange, plotRange),
         F.Rule(S.BoxRatios, boxRatios.isList() ? boxRatios : Plot3DTools.FLAT_BOX_RATIOS),
         F.Rule(S.Axes, S.True),
-        F.Rule(S.Lighting, Plot3DTools.plotLighting(content, ownLights))};
+        F.Rule(S.Lighting, lighting.isAutomatic() ? Plot3DTools.plotLighting(content, true) : lighting)};
   }
 
   /**
@@ -417,8 +417,8 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
    * Processes a rectangular array of z-values {{z11, z12...}, ...}
    */
   private IExpr processHeightMap(IAST heightData, IExpr dataRangeOpt, IExpr boxRatiosOpt,
-      IExpr plotRangeOpt, IExpr meshOpt, IExpr plotStyleOpt, IExpr meshStyleOpt, IAST originalAST,
-      int argSize, RegionFunctionFilter region, IExpr boundaryStyle,
+      IExpr plotRangeOpt, IExpr meshOpt, IExpr plotStyleOpt, IExpr meshStyleOpt, IExpr lighting,
+      IAST originalAST, int argSize, RegionFunctionFilter region, IExpr boundaryStyle,
       PlotColorFunction.Builder colorBuilder, IExpr meshFunctionsOpt, EvalEngine engine) {
     int rows = heightData.argSize();
     IExpr firstRow = heightData.arg1();
@@ -487,7 +487,7 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
     }
     GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colors != null);
     Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(0, plotStyleOpt,
-        colorMap == null, isAutomaticLighting(originalAST)), meshOpt);
+        colorMap == null, lighting.isAutomatic()), meshOpt);
     // a count or a list of levels for each direction is drawn at levels of x and of y, as the
     // explicit mesh functions are; they replace the lines along the grid of the data
     IExpr meshFunctions = Plot3DTools.coordinateMeshFunctions(meshFunctionsOpt, meshOpt);
@@ -508,7 +508,7 @@ public class ListPlot3D extends AbstractFunctionOptionEvaluator {
 
     return Plot3DTools.withVerticalPlotRange(Plot3DTools.graphics3D(graphicsComplex, originalAST,
         argSize,
-        surfaceDefaults(plotRangeOpt, boxRatiosOpt, graphicsComplex, isAutomaticLighting(originalAST))),
+        surfaceDefaults(plotRangeOpt, boxRatiosOpt, graphicsComplex, lighting)),
         S.All, S.All);
   }
 

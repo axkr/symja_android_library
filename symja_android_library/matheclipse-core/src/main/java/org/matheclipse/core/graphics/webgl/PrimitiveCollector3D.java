@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.graphics.AxisScaling;
 import org.matheclipse.core.graphics.GraphicsOptions;
 import org.matheclipse.core.graphics.IntervalMarkerType;
 import org.matheclipse.core.graphics.PlotWrapper;
@@ -66,7 +67,7 @@ public final class PrimitiveCollector3D {
   }
 
   private final ArrayNode elements;
-  private final String[] scaling;
+  private final AxisScaling[] scaling;
   /** Total number of vertices written, used to keep a pathological expression from exploding. */
   private int vertexBudget = 4_000_000;
 
@@ -93,7 +94,7 @@ public final class PrimitiveCollector3D {
   /** The tubes of {@code IntervalMarkers -> "Tubes"}, sized by {@link #finishIntervalMarkers()}. */
   private final List<ObjectNode> intervalTubes = new ArrayList<>();
 
-  public PrimitiveCollector3D(ArrayNode elements, String[] scaling) {
+  public PrimitiveCollector3D(ArrayNode elements, AxisScaling[] scaling) {
     this.elements = elements;
     this.scaling = scaling;
   }
@@ -811,33 +812,45 @@ public final class PrimitiveCollector3D {
    * scaling, which are the ones of the elements and of the box.
    *
    * @param range the <code>{min, max}</code> as it was given, or <code>null</code>
-   * @param type the scaling function of the axis
+   * @param scaling the scaling of the axis
    * @return the lower end first; an end which doesn't exist on the axis, like the one of a
-   *         logarithmic axis at 0, is infinite. <code>null</code> if the axis isn't limited
+   *         logarithmic axis at 0, is infinite. <code>null</code> if the axis isn't limited, or
+   *         neither end exists
    */
-  public static double[] scaledRange(double[] range, String type) {
+  public static double[] scaledRange(double[] range, AxisScaling scaling) {
     if (range == null || range.length != 2 || !(range[0] < range[1])) {
       return null;
     }
-    final double a = scale(range[0], type);
-    final double b = scale(range[1], type);
-    if (Double.isNaN(b)) {
+    final double a = scaling.apply(range[0]);
+    final double b = scaling.apply(range[1]);
+    if (Double.isNaN(a) && Double.isNaN(b)) {
       return null;
     }
-    return Double.isNaN(a) ? new double[] {Double.NEGATIVE_INFINITY, b}
-        : new double[] {Math.min(a, b), Math.max(a, b)};
+    if (Double.isNaN(a) || Double.isNaN(b)) {
+      // the missing end is the lower one of the axis if the start of an increasing function is
+      // missing, or the end of a decreasing one
+      final double known = Double.isNaN(a) ? b : a;
+      final boolean increasing = !(scaling.slope(Double.isNaN(a) ? range[1] : range[0]) < 0.0);
+      return Double.isNaN(a) == increasing ? new double[] {Double.NEGATIVE_INFINITY, known}
+          : new double[] {known, Double.POSITIVE_INFINITY};
+    }
+    return new double[] {Math.min(a, b), Math.max(a, b)};
   }
 
   /** How far outside a range something still belongs to it, as a part of the range. */
   private static final double RANGE_TOLERANCE = 1e-6;
 
   /**
-   * How far outside a {@link #scaledRange(double[], String) scaled range} something still belongs to
-   * it: a rounding error must not remove what lies on a side of the box.
+   * How far outside a {@link #scaledRange(double[], AxisScaling) scaled range} something still
+   * belongs to it: a rounding error must not remove what lies on a side of the box.
    */
   public static double tolerance(double[] range) {
-    return RANGE_TOLERANCE
-        * (Double.isInfinite(range[0]) ? Math.max(1.0, Math.abs(range[1])) : range[1] - range[0]);
+    final double length = range[1] - range[0];
+    if (Double.isFinite(length)) {
+      return RANGE_TOLERANCE * length;
+    }
+    final double end = Double.isInfinite(range[0]) ? range[1] : range[0];
+    return RANGE_TOLERANCE * (Double.isInfinite(end) ? 1.0 : Math.max(1.0, Math.abs(end)));
   }
 
   /** The point moved onto the sides of {@link #clipBox} which it misses by a rounding error. */
@@ -1626,8 +1639,8 @@ public final class PrimitiveCollector3D {
       if (u == null) {
         marker[i] = new double[] {centre[i], centre[i], centre[i]};
       } else {
-        double lo = scale(u.lo, scaling[i]);
-        double hi = scale(u.hi, scaling[i]);
+        double lo = scaling[i].apply(u.lo);
+        double hi = scaling[i].apply(u.hi);
         if (!Double.isFinite(lo) || !Double.isFinite(hi)) {
           lo = hi = centre[i];
         }
@@ -1779,17 +1792,7 @@ public final class PrimitiveCollector3D {
   }
 
   private double[] applyScaling(double[] v) {
-    return new double[] {scale(v[0], scaling[0]), scale(v[1], scaling[1]), scale(v[2], scaling[2])};
-  }
-
-  private static double scale(double value, String type) {
-    if ("Log".equals(type)) {
-      return value > 0 ? Math.log10(value) : Double.NaN;
-    }
-    if ("Reverse".equals(type)) {
-      return -value;
-    }
-    return value;
+    return new double[] {scaling[0].apply(v[0]), scaling[1].apply(v[1]), scaling[2].apply(v[2])};
   }
 
   /** Assembles an indexed triangle mesh out of polygon faces. */
@@ -1809,6 +1812,8 @@ public final class PrimitiveCollector3D {
     private boolean anyColor = false;
     private boolean anyNormal = false;
     private int localVertex = 0;
+    /** See {@link #isMirrored()}, <code>null</code> before it is known. */
+    private Boolean mirrored = null;
 
     MeshBuilder(ComplexContext context, IAST localColors, IAST localNormals) {
       this.context = context;
@@ -1824,6 +1829,16 @@ public final class PrimitiveCollector3D {
       return anyNormal;
     }
 
+    /** Whether the scaling turns the faces round, which have to fit to their normals. */
+    private boolean isMirrored() {
+      if (mirrored == null && !points.isEmpty()) {
+        final double[] p = points.get(0);
+        mirrored = !AxisScaling.isIdentity(scaling) && AxisScaling.isMirrored(scaling, new double[] {
+            scaling[0].invert(p[0]), scaling[1].invert(p[1]), scaling[2].invert(p[2])});
+      }
+      return mirrored != null && mirrored;
+    }
+
     void addFace(IExpr face) {
       if (!face.isList()) {
         return;
@@ -1835,6 +1850,9 @@ public final class PrimitiveCollector3D {
         if (index >= 0) {
           corners.add(index);
         }
+      }
+      if (isMirrored()) {
+        java.util.Collections.reverse(corners);
       }
       // fan triangulation, which is exact for the convex faces every plot builtin emits
       for (int i = 1; i + 1 < corners.size(); i++) {
@@ -1858,7 +1876,7 @@ public final class PrimitiveCollector3D {
         }
         int index = add(applyScaling(point));
         byComplexIndex.put(complexIndex, index);
-        attach(index, position, complexIndex);
+        attach(index, position, complexIndex, point);
         return index;
       }
       double[] point = GraphicsOptions3D.vector(entry);
@@ -1873,7 +1891,7 @@ public final class PrimitiveCollector3D {
       }
       int index = add(scaled);
       byCoordinate.put(key, index);
-      attach(index, position, -1);
+      attach(index, position, -1, point);
       return index;
     }
 
@@ -1990,8 +2008,12 @@ public final class PrimitiveCollector3D {
       normals.addAll(usedNormals);
     }
 
-    /** Attach the colour and normal that belong to a vertex, wherever they were specified. */
-    private void attach(int index, int position, int complexIndex) {
+    /**
+     * Attach the colour and normal that belong to a vertex, wherever they were specified.
+     *
+     * @param point the vertex before the scaling
+     */
+    private void attach(int index, int position, int complexIndex, double[] point) {
       Color color = null;
       if (localColors != null && position + 1 < localColors.size()) {
         color = ColorUtil.parse(localColors.get(position + 1));
@@ -2011,7 +2033,7 @@ public final class PrimitiveCollector3D {
         normal = GraphicsOptions3D.vector(context.vertexNormals.get(complexIndex));
       }
       if (normal != null) {
-        normals.set(index, normal);
+        normals.set(index, AxisScaling.scaledNormal(scaling, normal, point));
         anyNormal = true;
       }
     }

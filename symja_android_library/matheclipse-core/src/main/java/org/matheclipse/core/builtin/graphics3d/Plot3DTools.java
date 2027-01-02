@@ -248,7 +248,62 @@ public final class Plot3DTools {
 
   /** The <code>Lighting</code> of a plot with the common options of the surface plots. */
   static IExpr plotLighting(IExpr content, IExpr[] options) {
+    if (!options[X_LIGHTING].isAutomatic()) {
+      return options[X_LIGHTING];
+    }
     return plotLighting(content, ownLights(options) && !MeshPatches.paints(options));
+  }
+
+  /**
+   * Replace the options which a <code>PlotTheme</code> sets and the call does not: the
+   * <code>Lighting</code>, and the colour in <code>PlotStyle</code> of every surface whose style
+   * names none.
+   *
+   * @param options <code>PlotStyle</code> has one entry for each surface, see
+   *        {@link #plotStyle(IExpr[], int)}
+   */
+  static void applyTheme(IExpr[] options) {
+    options[X_PLOT_STYLE] = themeStyle(options, options[X_PLOT_STYLE]);
+    final PlotTheme3D theme = PlotTheme3D.of(options[X_PLOT_THEME]);
+    if (theme != null && options[X_LIGHTING].isAutomatic() && hasStyleColors(options)) {
+      options[X_LIGHTING] = theme.lighting;
+    }
+  }
+
+  /**
+   * Whether the colours of the surfaces are the ones of their styles. Lights and highlights of a
+   * theme would change the colours of a <code>ColorFunction</code> or of <code>MeshShading</code>.
+   */
+  private static boolean hasStyleColors(IExpr[] options) {
+    return !hasColorFunction(options) && !MeshPatches.paints(options);
+  }
+
+  /**
+   * The styles of the surfaces with the colours of the <code>PlotTheme</code> where
+   * <code>styles</code> names none.
+   *
+   * @param styles the style of all surfaces or a list with one for each
+   */
+  static IExpr themeStyle(IExpr[] options, IExpr styles) {
+    final PlotTheme3D theme = PlotTheme3D.of(options[X_PLOT_THEME]);
+    if (theme == null) {
+      return styles;
+    }
+    final boolean highlight = hasStyleColors(options);
+    final int size = styles.isNonEmptyList() ? styles.argSize() * SURFACE_COLORS.length
+        : SURFACE_COLORS.length;
+    return F.mapRange(0, size, i -> {
+      final IExpr explicit = explicitStyle(i, styles);
+      if (explicit.isPresent() && !GraphicsOptions.isColorlessStyle(explicit)) {
+        return explicit;
+      }
+      if (explicit.isList() || explicit.isAST(S.Directive)) {
+        final IASTAppendable style = theme.style(i, highlight).copyAppendable(explicit.argSize());
+        style.appendArgs((IAST) explicit);
+        return style;
+      }
+      return explicit.isPresent() ? F.Directive(theme.style(i, highlight), explicit) : theme.style(i, highlight);
+    });
   }
 
   /** Whether there are faces without lights and without vertex colours of their own. */
@@ -1222,14 +1277,18 @@ public final class Plot3DTools {
     if (!base.isAST(S.RGBColor, 4)) {
       return F.Directive(base, F.Opacity(F.num(CHART_FACE_OPACITY)));
     }
-    IAST color = (IAST) base;
-    IAST lightened = F.RGBColor(lighten(color.arg1().evalfNaN()), lighten(color.arg2().evalfNaN()),
-        lighten(color.arg3().evalfNaN()));
-    return F.Directive(lightened, F.Opacity(F.num(CHART_FACE_OPACITY)));
+    return F.Directive(lightened((IAST) base, CHART_FACE_LIGHTEN),
+        F.Opacity(F.num(CHART_FACE_OPACITY)));
   }
 
-  private static double lighten(double channel) {
-    return channel + CHART_FACE_LIGHTEN * (1.0 - channel);
+  /** An <code>RGBColor</code> moved by a part of the way to white. */
+  static IAST lightened(IAST color, double part) {
+    return F.RGBColor(lighten(color.arg1().evalfNaN(), part), lighten(color.arg2().evalfNaN(), part),
+        lighten(color.arg3().evalfNaN(), part));
+  }
+
+  private static double lighten(double channel, double part) {
+    return channel + part * (1.0 - channel);
   }
 
   private static IAST darker(org.matheclipse.core.convert.RGBColor color, double fraction) {
@@ -1432,6 +1491,37 @@ public final class Plot3DTools {
   }
 
   /**
+   * Give the vertices of a surface in space the normals of the option <code>NormalsFunction</code>,
+   * a function of <code>x, y, z</code>. <code>None</code> removes the normals, which shows the flat
+   * faces. The flat sides of a solid on the box keep their normals, and so does a point where the
+   * function gives no vector of three numbers.
+   */
+  static void applyNormalsFunction(GraphicsComplexBuilder builder, IExpr[] options,
+      EvalEngine engine) {
+    final IExpr function = options[X_NORMALS_FUNCTION];
+    if (function.isAutomatic()) {
+      return;
+    }
+    if (function.isNone()) {
+      builder.removeNormals();
+      return;
+    }
+    for (int v = 1; v <= builder.vertexCount(); v++) {
+      engine.checkTimeLimit();
+      if (builder.partOf(v) != 0) {
+        continue;
+      }
+      final double[] p = builder.unscaledCoordinatesOf(v);
+      final IExpr value =
+          engine.evalN(F.ternaryAST3(function, F.num(p[0]), F.num(p[1]), F.num(p[2])));
+      final double[] normal = value.isList3() ? finitePoint3D((IAST) value) : null;
+      if (normal != null) {
+        builder.setUnscaledNormal(v, normal);
+      }
+    }
+  }
+
+  /**
    * Colour the vertices of a surface by its {@code ColorFunction}.
    *
    * <p>
@@ -1455,7 +1545,7 @@ public final class Plot3DTools {
     boolean uniform = true;
     for (int v = 0; v < n; v++) {
       engine.checkTimeLimit();
-      vertexColors[v] = colors.color(tuple.apply(builder.coordinatesOf(v + 1)));
+      vertexColors[v] = colors.color(tuple.apply(builder.unscaledCoordinatesOf(v + 1)));
       uniform &= vertexColors[v].equals(vertexColors[0]);
     }
     if (uniform) {

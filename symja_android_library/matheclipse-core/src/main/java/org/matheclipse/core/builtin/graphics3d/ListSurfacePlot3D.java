@@ -68,6 +68,7 @@ public class ListSurfacePlot3D extends AbstractFunctionOptionEvaluator {
     if (builder.polygonCount() == 0) {
       return F.NIL;
     }
+    Plot3DTools.applyTheme(options);
     IExpr plotStyle = options[Plot3DTools.X_PLOT_STYLE];
     IExpr style = Plot3DTools.surfaceStyle(0, plotStyle, true, Plot3DTools.ownLights(options));
     double[] extent = extent(builder);

@@ -30,13 +30,19 @@ public class GraphicsComplexBuilder {
   private final Map<String, Integer> vertexMap;
   /** The coordinates of the vertices in the order they were added. */
   private final List<double[]> coordinates;
+  /** The part of the surface which each vertex belongs to, see {@link #addVertex}. */
+  private final List<Integer> parts = new ArrayList<>();
 
   private int vertexCounter;
   private final boolean useNormals;
+  /** See {@link #removeNormals()}. */
+  private boolean withoutNormals = false;
   private final boolean useColors;
   /** Whether a vertex has got a colour. */
   private boolean colored = false;
   private final IASTAppendable styles;
+  /** The scaling of the space which the vertices are given in, <code>null</code> for none. */
+  private AxisScaling[] scaling = null;
 
   /**
    * Defines styling primitives (e.g. RGBColor, EdgeForm) that should be prepended before the
@@ -49,6 +55,59 @@ public class GraphicsComplexBuilder {
   }
 
   /**
+   * The vertices, normals and polygons of this builder are given after a scaling of the axes, where
+   * the surface is smooth and its mesh is evenly spaced. {@link #build()} writes the coordinates
+   * before the scaling, which a <code>Graphics3D</code> with <code>ScalingFunctions</code> has.
+   */
+  public void setScaling(AxisScaling[] axisScaling) {
+    this.scaling = AxisScaling.isIdentity(axisScaling) ? null : axisScaling;
+  }
+
+  /** The coordinates before the scaling of a point given after it. */
+  public double[] unscaled(double[] point) {
+    return scaling == null ? point
+        : new double[] {scaling[0].invert(point[0]), scaling[1].invert(point[1]),
+            scaling[2].invert(point[2])};
+  }
+
+  /** The place of the coordinate <code>x</code> on an axis after the scaling. */
+  public double scaled(int axis, double x) {
+    return scaling == null ? x : scaling[axis].apply(x);
+  }
+
+  /** The coordinates of vertex {@code index}, counted from one, before the scaling. */
+  public double[] unscaledCoordinatesOf(int index) {
+    return unscaled(coordinatesOf(index));
+  }
+
+  /** Write the vertices, normals and polygons in the coordinates before the scaling. */
+  private void removeScaling() {
+    final int size = vertices.argSize();
+    final IASTAppendable points = F.ListAlloc(size);
+    final IASTAppendable directions = F.ListAlloc(size);
+    for (int i = 1; i <= size; i++) {
+      final double[] point = unscaledCoordinatesOf(i);
+      points.append(F.List(F.num(point[0]), F.num(point[1]), F.num(point[2])));
+      if (useNormals) {
+        final double[] n = AxisScaling.unscaledNormal(scaling, normalOf(i), point);
+        directions.append(F.List(F.num(n[0]), F.num(n[1]), F.num(n[2])));
+      }
+    }
+    if (AxisScaling.isMirrored(scaling, unscaledCoordinatesOf(1))) {
+      final IASTAppendable turned = F.ListAlloc(polygonIndices.argSize());
+      for (IExpr face : polygonIndices) {
+        turned.append(((IAST) face).reverse(F.ListAlloc(face.argSize())));
+      }
+      polygonIndices = turned;
+    }
+    vertices = points;
+    if (useNormals) {
+      normals = directions;
+    }
+    scaling = null;
+  }
+
+  /**
    * Assembles the final GraphicsComplex AST.
    * 
    * @return The AST expression or F.NIL if no vertices were added.
@@ -56,6 +115,9 @@ public class GraphicsComplexBuilder {
   public IExpr build() {
     if (vertices.argSize() == 0) {
       return F.NIL;
+    }
+    if (scaling != null) {
+      removeScaling();
     }
 
     IASTAppendable gc = F.ast(S.GraphicsComplex);
@@ -75,10 +137,17 @@ public class GraphicsComplexBuilder {
       allPrimitives.append(F.Polygon(polygonIndices));
     }
     if (styles.has(S.Opacity, true)) {
-      // the lines on a translucent surface don't take its opacity
+      // the lines on a translucent surface don't take its opacity; a directive holds for the lines
+      // and the other primitives after it
       final IASTAppendable lines = F.ListAlloc(otherPrimitives.argSize());
       for (IExpr primitive : otherPrimitives) {
-        (isLine(primitive) ? lines : allPrimitives).append(primitive);
+        final boolean isDirective = GraphicsOptions.isDirective(primitive);
+        if (isDirective || isLine(primitive)) {
+          lines.append(primitive);
+        }
+        if (isDirective || !isLine(primitive)) {
+          allPrimitives.append(primitive);
+        }
       }
       lines.append(1, allPrimitives);
       gc.append(lines);
@@ -87,7 +156,7 @@ public class GraphicsComplexBuilder {
       gc.append(allPrimitives);
     }
 
-    if (useNormals && normals.argSize() > 0) {
+    if (useNormals && !withoutNormals && normals.argSize() > 0) {
       gc.append(F.Rule(S.VertexNormals, normals));
     }
     if (vertexColorList.isPresent()) {
@@ -162,6 +231,7 @@ public class GraphicsComplexBuilder {
       vertexMap.put(key, vertexCounter++);
       vertices.append(F.List(F.num(x), F.num(y), F.num(z)));
       coordinates.add(new double[] {x, y, z});
+      parts.add(part);
 
       // the normal and colour lists are indexed by vertex number, so a vertex without one still
       // has to contribute an entry or everything after it refers to the wrong point
@@ -204,6 +274,25 @@ public class GraphicsComplexBuilder {
     }
     IAST normal = (IAST) normals.get(index);
     return new double[] {normal.arg1().evalf(), normal.arg2().evalf(), normal.arg3().evalf()};
+  }
+
+  /** The part of the surface which vertex {@code index}, counted from one, belongs to. */
+  public int partOf(int index) {
+    return parts.get(index - 1);
+  }
+
+  /** Replace the normal of vertex {@code index}, given before the scaling of the space. */
+  public void setUnscaledNormal(int index, double[] normal) {
+    if (useNormals) {
+      final double[] n = scaling == null ? normal
+          : AxisScaling.scaledNormal(scaling, normal, unscaledCoordinatesOf(index));
+      normals.set(index, F.List(F.num(n[0]), F.num(n[1]), F.num(n[2])));
+    }
+  }
+
+  /** Write the surface without normals. */
+  public void removeNormals() {
+    withoutNormals = true;
   }
 
   /** The colour of vertex {@code index}, counted from one, or {@code null} when there is none. */

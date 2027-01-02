@@ -123,6 +123,7 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       final IAST samplePoint = F.List(F.Rule(xVar, F.num((xMinD + xMaxD) / 2.0)),
           F.Rule(yVar, F.num((yMinD + yMaxD) / 2.0)));
       options[X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.argSize());
+      Plot3DTools.applyTheme(options);
       for (int f = 1; f <= functions.argSize(); f++) {
         // a quantity valued function is plotted by its magnitude
         IExpr plotted = QuantityFunctions.quantityPlotFunction(((IAST) functions).get(f),
@@ -446,6 +447,8 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
       lips = clip.pairs(lips);
       caps = clip.caps(options[Plot3DTools.X_CLIPPING_STYLE], Plot3DTools.ownLights(options));
     }
+
+    Plot3DTools.applyNormalsFunction(builder, options, engine);
 
     // the lines of the mesh functions, and the rim of the surface, belong to the complex. The
     // exclusion lines below stay outside

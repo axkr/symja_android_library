@@ -10,6 +10,7 @@ import java.util.Locale;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.graphics.AxisScaling;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 
@@ -171,6 +172,78 @@ public final class TickGenerator {
     }
     Collections.sort(ticks, (a, b) -> Double.compare(a.value, b.value));
     return ticks;
+  }
+
+  /** The least distance between two ticks of a scaled axis, as a part of its length. */
+  private static final double LEAST_TICK_DISTANCE = 0.05;
+
+  /**
+   * Ticks for an axis with any monotonic scaling: the evenly spaced numbers of {@link #linear}, or
+   * 0 and the numbers <code>1*10^k, 5*10^k</code> of both signs, whichever leave the smaller gap on
+   * the axis.
+   *
+   * @param min lower end of the visible range, before the scaling
+   * @param max upper end of the visible range, before the scaling
+   */
+  public static List<Tick> scaled(double min, double max, AxisScaling scaling) {
+    final double from = scaling.apply(min);
+    final double to = scaling.apply(max);
+    if (!Double.isFinite(from) || !Double.isFinite(to) || from == to || !(max > min)) {
+      return new ArrayList<>();
+    }
+    final List<Tick> candidates = new ArrayList<>();
+    candidates.add(new Tick(0.0, "0", true));
+    final double largest = Math.max(Math.abs(min), Math.abs(max));
+    final int highest = (int) Math.floor(Math.log10(largest) + 1e-9);
+    // the large ones first, which win where there is no room for all
+    for (int p = highest; p > highest - MAX_TICK_DECADES; p--) {
+      for (double mantissa : new double[] {5.0, 1.0}) {
+        final double value = mantissa * Math.pow(10, p);
+        final String label = trim(value);
+        candidates.add(new Tick(value, label, true));
+        candidates.add(new Tick(-value, "-" + label, true));
+      }
+    }
+    final List<Tick> decades = spread(candidates, min, max, scaling);
+    final List<Tick> even = spread(linear(min, max), min, max, scaling);
+    return largestGap(even, from, to, scaling) <= largestGap(decades, from, to, scaling) ? even
+        : decades;
+  }
+
+  /** How many powers of ten the ticks of a scaled axis reach down from the largest number. */
+  private static final int MAX_TICK_DECADES = 12;
+
+  /** The ticks in the range which keep their distance from the ones before them in the list. */
+  private static List<Tick> spread(List<Tick> candidates, double min, double max,
+      AxisScaling scaling) {
+    final double least =
+        LEAST_TICK_DISTANCE * Math.abs(scaling.apply(max) - scaling.apply(min));
+    final double tolerance = 1e-9 * (max - min);
+    final List<Tick> ticks = new ArrayList<>();
+    for (Tick tick : candidates) {
+      if (tick.value >= min - tolerance && tick.value <= max + tolerance) {
+        final double position = scaling.apply(tick.value);
+        if (Double.isFinite(position) && ticks.stream()
+            .allMatch(other -> Math.abs(scaling.apply(other.value) - position) >= least)) {
+          ticks.add(tick);
+        }
+      }
+    }
+    Collections.sort(ticks, (a, b) -> Double.compare(a.value, b.value));
+    return ticks;
+  }
+
+  /** The largest part of an axis without a tick. */
+  private static double largestGap(List<Tick> ticks, double from, double to,
+      AxisScaling scaling) {
+    double gap = 0.0;
+    double last = from;
+    for (Tick tick : ticks) {
+      final double position = scaling.apply(tick.value);
+      gap = Math.max(gap, Math.abs(position - last));
+      last = position;
+    }
+    return Math.max(gap, Math.abs(to - last));
   }
 
   /**

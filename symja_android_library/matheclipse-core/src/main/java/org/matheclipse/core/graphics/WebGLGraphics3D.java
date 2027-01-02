@@ -326,8 +326,9 @@ public class WebGLGraphics3D {
       if (range != null) {
         // an end which the axis doesn't have is left to the data
         double low = Double.isInfinite(range[0]) ? ranges[i][0] : range[0];
-        if (low < range[1]) {
-          ranges[i] = new double[] {low, range[1]};
+        double high = Double.isInfinite(range[1]) ? ranges[i][1] : range[1];
+        if (low < high) {
+          ranges[i] = new double[] {low, high};
         }
       }
     }
@@ -365,7 +366,7 @@ public class WebGLGraphics3D {
 
     ArrayNode scaling = root.putArray("scaling");
     for (int i = 0; i < 3; i++) {
-      scaling.add(options.scaling(i));
+      scaling.add(options.scaling(i).name());
     }
 
     ArrayNode axes = root.putArray("axes");
@@ -537,10 +538,13 @@ public class WebGLGraphics3D {
       if (!options.showTicks) {
         continue;
       }
-      boolean log = "Log".equals(options.scaling(axis));
-      boolean reverse = "Reverse".equals(options.scaling(axis));
+      final AxisScaling scaling = options.scaling(axis);
+      final boolean log = scaling == AxisScaling.LOG;
       double lo = ranges[axis][0];
       double hi = ranges[axis][1];
+      // the ends of the axis in the coordinates before the scaling
+      final double from = scaling.invert(lo);
+      final double to = scaling.invert(hi);
 
       List<TickGenerator.Tick> ticks;
       final IExpr spec = options.ticksSpec(axis);
@@ -550,23 +554,18 @@ public class WebGLGraphics3D {
       if (spec != null && spec.isList()) {
         ticks = TickGenerator.explicit(spec);
       } else if (log) {
-        ticks = TickGenerator.logarithmic(Math.pow(10, lo), Math.pow(10, hi));
-      } else if (reverse) {
-        ticks = TickGenerator.linear(-hi, -lo);
+        ticks = TickGenerator.logarithmic(from, to);
+      } else if (scaling.isIdentity() || scaling == AxisScaling.REVERSE) {
+        ticks = TickGenerator.linear(Math.min(from, to), Math.max(from, to));
       } else {
-        ticks = TickGenerator.linear(lo, hi);
+        ticks = TickGenerator.scaled(Math.min(from, to), Math.max(from, to), scaling);
       }
       if (ticks == null || ticks.size() > MAX_TICKS) {
         continue;
       }
       for (TickGenerator.Tick tick : ticks) {
-        double position = tick.value;
-        if (log) {
-          position = tick.value > 0 ? Math.log10(tick.value) : lo;
-        } else if (reverse) {
-          position = -tick.value;
-        }
-        if (position < lo - 1e-9 || position > hi + 1e-9) {
+        final double position = log && tick.value <= 0 ? lo : scaling.apply(tick.value);
+        if (!(position >= lo - 1e-9 && position <= hi + 1e-9)) {
           continue;
         }
         ObjectNode node = axisTicks.addObject();

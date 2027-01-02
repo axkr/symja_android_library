@@ -92,7 +92,9 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       PlotColorFunction.Builder colorBuilder = Plot3DTools.plotColors(
           PlotColorFunction.Family.PARAMETRIC_3D_UV, options, S.ParametricPlot3D, engine);
 
-      IExpr plotStyle = Plot3DTools.plotStyle(options, functions.size());
+      options[Plot3DTools.X_PLOT_STYLE] = Plot3DTools.plotStyle(options, functions.size());
+      Plot3DTools.applyTheme(options);
+      IExpr plotStyle = options[Plot3DTools.X_PLOT_STYLE];
       List<PlotWrapper> wrappers = new ArrayList<>();
       List<Supplier<IExpr>> surfaces = new ArrayList<>();
       for (int i = 0; i < functions.size(); i++) {

@@ -28,6 +28,10 @@ RegionPlot3D({region1, region2, ...})
 
 By default the surface has mesh lines across the `x`, `y` and `z` axis: `Mesh -> n` draws `n` of them for each axis and `Mesh -> None` none. `MeshFunctions` draws the levels of other functions of `x, y, z`, and `MeshShading` paints the patches between the lines. A plot of a region has no mesh lines and no axes unless `Axes -> True` is given; a region which isn't a primitive of `Graphics3D` must have bounds which `RegionBounds` can find.
 
+`ScalingFunctions -> {sx, sy, sz}` scales the axes. Each entry is `None`, `"Log"`, `"SignedLog"` (a logarithm to both sides of zero), `"Reverse"` or a pair `{f, g}` of a monotonic function and its inverse. An end of a range where the scaling is infinite, like the one of a logarithm at `0`, moves inwards by a small part of the range. A range which begins where the scaling has no value, like the negative numbers for a logarithm, is cut there, and an axis without any value is not scaled.
+
+`PlotTheme -> "Monochrome"` draws grey surfaces, `PlotTheme -> "Business"` blue ones with mesh lines only across the `z` axis. `NormalsFunction -> f` gives the curved surface the normals `f(x, y, z)`, and `NormalsFunction -> None` shows its flat faces.
+
 `PlotStyle`, `Lighting`, `PlotPoints` and the other `Graphics3D` options are supported.
 
 ### Examples
@@ -46,6 +50,10 @@ By default the surface has mesh lines across the `x`, `y` and `z` axis: `Mesh ->
 >> RegionPlot3D(RegionDifference(Ball(), Cuboid()), PlotStyle -> Cyan)
 
 >> RegionPlot3D(x + y*z < 1, {x, -2, 2}, {y, -2, 2}, {z, -2, 2}, Mesh -> 5, MeshFunctions -> {Norm({#1, #2, #3}) &}, MeshShading -> {Yellow, Blue})
+
+>> RegionPlot3D(1 < x^2 + y^2 - z^2 < 2, {x, -2, 2}, {y, -2, 2}, {z, -1, 1}, PlotTheme -> "Monochrome")
+
+>> RegionPlot3D(4*x^2 + y^2 < z^2, {x, -8, 8}, {y, -8, 8}, {z, -8, 8}, ScalingFunctions -> {None, None, "SignedLog"})
 ```
 
 ### Related terms
