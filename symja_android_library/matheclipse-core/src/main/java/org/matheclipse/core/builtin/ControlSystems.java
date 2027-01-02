@@ -47,7 +47,7 @@ public class ControlSystems {
   private static final int OUTPUT_INTERVALS = 1000;
 
   /** Frequencies sampled by a frequency-response plot. */
-  private static final int FREQUENCY_POINTS = 400;
+  static final int FREQUENCY_POINTS = 400;
 
   private static class Initializer {
     private static void init() {
@@ -77,6 +77,7 @@ public class ControlSystems {
       S.SystemsModelSimplify.setEvaluator(new SystemsModelSimplify());
       FilterKernels.initialize();
       ControlDesign.initialize();
+      TransferFunctionForms.initialize();
       StabilityMargins.initialize();
       NonlinearStateSpace.initialize();
       PIDTuning.initialize();
@@ -84,7 +85,7 @@ public class ControlSystems {
   }
 
   /** A transfer-function matrix: numerator, denominator and delay of every element. */
-  private static final class Model {
+  static final class Model {
     final IExpr[][] num;
     final IExpr[][] den;
     /** The delay <code>tau</code> of an element <code>E^(-tau*s)*num/den</code>. */
@@ -537,7 +538,7 @@ public class ControlSystems {
     return result;
   }
 
-  private static IAST matrix(IExpr[][] entries, int cols) {
+  static IAST matrix(IExpr[][] entries, int cols) {
     IASTAppendable result = F.ListAlloc(entries.length);
     for (IExpr[] row : entries) {
       IASTAppendable list = F.ListAlloc(cols);
@@ -550,7 +551,7 @@ public class ControlSystems {
   }
 
   /** The <code>n x n</code> identity matrix. */
-  private static IAST identity(int n) {
+  static IAST identity(int n) {
     IExpr[][] entries = zeros(n, n);
     for (int i = 0; i < n; i++) {
       entries[i][i] = F.C1;
@@ -911,7 +912,7 @@ public class ControlSystems {
   /**
    * The roots of a polynomial in <code>s</code>, repeated by multiplicity, or <code>null</code>.
    */
-  private static IAST roots(IExpr p, IExpr s, EvalEngine engine) {
+  static IAST roots(IExpr p, IExpr s, EvalEngine engine) {
     IASTAppendable result = F.ListAlloc();
     if (p.isFree(s)) {
       return result;
@@ -1043,9 +1044,13 @@ public class ControlSystems {
           return F.NIL;
         }
         if (!model.hasDelay()) {
-          IExpr exact = symbolicResponse(model, inputs, spec.first(), engine);
+          // the model starts at rest at the time t0
+          final IExpr t = spec.first();
+          final IExpr start = t0 == 0.0 ? F.C0 : spec.second();
+          IExpr exact = symbolicResponse(model, t0 == 0.0 ? inputs
+              : inputs.map(u -> engine.evaluate(F.subst(u, t, F.Plus(t, start)))), t, engine);
           if (exact.isPresent()) {
-            return exact;
+            return t0 == 0.0 ? exact : engine.evaluate(F.subst(exact, t, F.Subtract(t, start)));
           }
         }
         return simulatedResponse(model, inputs, (ISymbol) spec.first(), t0, t1, engine);
@@ -2020,7 +2025,7 @@ public class ControlSystems {
     }
   }
 
-  private static final class FrequencyResponsePlot extends AbstractFunctionEvaluator {
+  static final class FrequencyResponsePlot extends AbstractFunctionEvaluator {
     private final int kind;
 
     FrequencyResponsePlot(int kind) {
@@ -2106,7 +2111,7 @@ public class ControlSystems {
       return listPlot(S.ListLinePlot, curves, options, engine);
     }
 
-    private static IExpr listPlot(ISymbol head, IAST data, IAST options, EvalEngine engine) {
+    static IExpr listPlot(ISymbol head, IAST data, IAST options, EvalEngine engine) {
       IASTAppendable plot = F.ast(head);
       plot.append(data);
       plot.append(F.Rule(S.Joined, S.True));
@@ -2176,7 +2181,7 @@ public class ControlSystems {
    * from <code>0.001</code> when one lies at the origin, <code>{0.1, 10}</code> without any; a
    * sampled model up to its Nyquist frequency <code>Pi/T</code>.
    */
-  private static double[] automaticRange(java.util.List<NumericElement> elements) {
+  static double[] automaticRange(java.util.List<NumericElement> elements) {
     double low = Double.POSITIVE_INFINITY;
     double high = 0.0;
     boolean origin = false;

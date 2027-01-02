@@ -32257,7 +32257,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
             + "\"Sow\",\"Sum\",\"Tan\",\"Top\",\"URL\",\"Vee\",\"Xor\"}");
 
     check("Names(\"Int*\" )", //
-        "{Integer,IntegerDigits,IntegerExponent,IntegerLength,IntegerName,IntegerPart,IntegerPartitions,IntegerQ,IntegerReverse,Integers,IntegerString,Integrate,Interleaving,InterpolatingFunction,InterpolatingFunctionCoordinates,InterpolatingFunctionGrid,InterpolatingFunctionValuesOnGrid,InterpolatingPolynomial,Interpolation,InterpolationOrder,Interpretation,InterpretationBox,Interpreter,InterquartileRange,Interrupt,IntersectingQ,Intersection,Interval,IntervalComplement,IntervalData,IntervalIntersection,IntervalMarkers,IntervalMarkersStyle,IntervalMemberQ,IntervalSlider,IntervalUnion,Into}");
+        "{Integer,IntegerDigits,IntegerExponent,IntegerLength,IntegerName,IntegerPart,IntegerPartitions,IntegerQ,IntegerReverse,Integers,IntegerString,Integrate,Interleaving,InternallyBalancedDecomposition,InterpolatingFunction,InterpolatingFunctionCoordinates,InterpolatingFunctionGrid,InterpolatingFunctionValuesOnGrid,InterpolatingPolynomial,Interpolation,InterpolationOrder,Interpretation,InterpretationBox,Interpreter,InterquartileRange,Interrupt,IntersectingQ,Intersection,Interval,IntervalComplement,IntervalData,IntervalIntersection,IntervalMarkers,IntervalMarkersStyle,IntervalMemberQ,IntervalSlider,IntervalUnion,Into}");
     check("Names(\"Integer*\" )", //
         "{Integer,IntegerDigits,IntegerExponent,IntegerLength,IntegerName,IntegerPart,IntegerPartitions,IntegerQ,IntegerReverse,Integers,IntegerString}");
     check("Names(\"IntegerPart\" )", //

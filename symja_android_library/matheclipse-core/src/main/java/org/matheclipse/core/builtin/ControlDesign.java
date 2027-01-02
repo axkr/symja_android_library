@@ -7,6 +7,7 @@ import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import org.hipparchus.complex.Complex;
 import org.hipparchus.linear.Array2DRowRealMatrix;
+import org.hipparchus.linear.MatrixUtils;
 import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.linear.SingularValueDecomposition;
 import org.matheclipse.core.annotation.AllowNIL;
@@ -52,21 +53,27 @@ final class ControlDesign {
     S.KalmanEstimator.setEvaluator(new KalmanEstimator());
     S.EstimatorRegulator.setEvaluator(new EstimatorRegulator(false));
     S.LQGRegulator.setEvaluator(new EstimatorRegulator(true));
+    LQDesign.initialize();
+    StateSpaceStructure.initialize();
   }
+
+  /** The relative size of a singular value which is 0 except for rounding errors. */
+  private static final double SEPARATION = 1.0e-10;
 
   private static final String AUTOMATIC = "Automatic";
   private static final String ACKERMANN = "Ackermann";
   private static final String KNVD = "KNVD";
 
-  private static final String FEEDBACK_INPUTS = "FeedbackInputs";
-  private static final String EXOGENOUS_INPUTS = "ExogenousInputs";
-  private static final String MEASURED_OUTPUTS = "MeasuredOutputs";
+  static final String FEEDBACK_INPUTS = "FeedbackInputs";
+  static final String EXOGENOUS_INPUTS = "ExogenousInputs";
+  static final String MEASURED_OUTPUTS = "MeasuredOutputs";
   private static final String TRACKED_OUTPUTS = "TrackedOutputs";
   private static final String TRACKED_SIGNAL = "TrackedSignal";
-  private static final String FEEDBACK_GAINS = "FeedbackGains";
+  static final String REGULATED_OUTPUTS = "RegulatedOutputs";
+  static final String FEEDBACK_GAINS = "FeedbackGains";
 
   /** The reason why a design isn't possible. */
-  private static final class Failure extends Exception {
+  static class Failure extends Exception {
     private static final long serialVersionUID = 1L;
 
     Failure(String message) {
@@ -74,8 +81,17 @@ final class ControlDesign {
     }
   }
 
+  /** The equations of a descriptor model don't determine its states for given inputs. */
+  private static final class UndeterminedStates extends Failure {
+    private static final long serialVersionUID = 1L;
+
+    UndeterminedStates() {
+      super("the states of the model aren't determined by its inputs");
+    }
+  }
+
   /** The functions of this class: a {@link Failure} becomes a message. */
-  private abstract static class Design extends AbstractFunctionEvaluator {
+  abstract static class Design extends AbstractFunctionEvaluator {
     abstract @AllowNIL IExpr design(IAST ast, EvalEngine engine) throws Failure;
 
     @Override
@@ -96,7 +112,7 @@ final class ControlDesign {
 
   // ----------------------------------------------------------------------------- matrices
 
-  private static Block dot(EvalEngine engine, Block... factors) throws Failure {
+  static Block dot(EvalEngine engine, Block... factors) throws Failure {
     for (Block factor : factors) {
       if (factor.rows == 0 || factor.cols == 0) {
         Block product = factors[0];
@@ -110,7 +126,7 @@ final class ControlDesign {
     return block(LinearAlgebraUtil.dotTogether(engine, lists), "the product of the matrices");
   }
 
-  private static Block block(IExpr matrix, String name) throws Failure {
+  static Block block(IExpr matrix, String name) throws Failure {
     Block result = Block.of(matrix);
     if (result == null) {
       throw new Failure(name + " isn't a matrix");
@@ -118,11 +134,70 @@ final class ControlDesign {
     return result;
   }
 
-  private static Block minus(Block a, Block b, EvalEngine engine) {
+  static Block block(RealMatrix m) {
+    Block result = Block.zero(m.getRowDimension(), m.getColumnDimension());
+    for (int i = 0; i < result.rows; i++) {
+      for (int j = 0; j < result.cols; j++) {
+        result.e[i][j] = F.num(m.getEntry(i, j));
+      }
+    }
+    return result;
+  }
+
+  /**
+   * A product of inexact matrices, where an element which is very small compared with the terms it
+   * is the sum of becomes 0. The size of the other elements doesn't matter, because the states, the
+   * inputs and the outputs can have units of their own.
+   */
+  static Block withoutRoundingErrors(Block product, double limit, Block... factors) {
+    return isInexact(product) ? withoutRoundingErrors(product, limit, terms(factors)) : product;
+  }
+
+  /** The sizes of the terms of a product, <code>null</code> if they aren't machine numbers. */
+  private static RealMatrix terms(Block... factors) {
+    RealMatrix terms = null;
+    for (Block factor : factors) {
+      RealMatrix sizes = real(factor);
+      if (sizes == null) {
+        return null;
+      }
+      sizes = absolute(sizes);
+      terms = terms == null ? sizes : terms.multiply(sizes);
+    }
+    return terms;
+  }
+
+  private static Block withoutRoundingErrors(Block product, double limit, RealMatrix terms) {
+    RealMatrix numbers = terms == null ? null : real(product);
+    if (numbers == null) {
+      return product;
+    }
+    Block result = Block.zero(product.rows, product.cols);
+    for (int i = 0; i < product.rows; i++) {
+      for (int j = 0; j < product.cols; j++) {
+        result.e[i][j] = Math.abs(numbers.getEntry(i, j)) > limit * terms.getEntry(i, j)
+            ? product.e[i][j]
+            : F.C0;
+      }
+    }
+    return result;
+  }
+
+  static RealMatrix absolute(RealMatrix m) {
+    RealMatrix result = m.copy();
+    for (int i = 0; i < m.getRowDimension(); i++) {
+      for (int j = 0; j < m.getColumnDimension(); j++) {
+        result.setEntry(i, j, Math.abs(m.getEntry(i, j)));
+      }
+    }
+    return result;
+  }
+
+  static Block minus(Block a, Block b, EvalEngine engine) {
     return a.plus(b.negate(engine), engine);
   }
 
-  private static Block row(Block... blocks) {
+  static Block row(Block... blocks) {
     Block result = blocks[0];
     for (int i = 1; i < blocks.length; i++) {
       result = Block.join(result, blocks[i], Block.zero(0, result.cols),
@@ -131,12 +206,12 @@ final class ControlDesign {
     return result;
   }
 
-  private static Block column(Block... blocks) {
+  static Block column(Block... blocks) {
     Block[] transposed = Arrays.stream(blocks).map(Block::transpose).toArray(Block[]::new);
     return row(transposed).transpose();
   }
 
-  private static Block diagonal(Block a, Block b) {
+  static Block diagonal(Block a, Block b) {
     return Block.join(a, Block.zero(a.rows, b.cols), Block.zero(b.rows, a.cols), b);
   }
 
@@ -146,25 +221,25 @@ final class ControlDesign {
         : engine.evaluate(F.Simplify(x)));
   }
 
-  private static Block together(Block m, EvalEngine engine) {
+  static Block together(Block m, EvalEngine engine) {
     return m.map(x -> engine.evaluate(F.Together(x)));
   }
 
-  private static boolean any(Predicate<IExpr> predicate, Block... blocks) {
+  static boolean any(Predicate<IExpr> predicate, Block... blocks) {
     return Arrays.stream(blocks).anyMatch(b -> b != null && b.has(predicate));
   }
 
-  private static boolean isInexact(Block... blocks) {
+  static boolean isInexact(Block... blocks) {
     return any(IExpr::isInexactNumber, blocks);
   }
 
-  private static boolean isNumeric(Block... blocks) {
+  static boolean isNumeric(Block... blocks) {
     return Arrays.stream(blocks).allMatch(b -> b == null || Arrays.stream(b.e)
         .allMatch(row -> Arrays.stream(row).allMatch(x -> x.isNumericFunction(true))));
   }
 
   /** The matrix of real machine numbers, <code>null</code> if it has other elements. */
-  private static RealMatrix real(Block m) {
+  static RealMatrix real(Block m) {
     if (m.rows == 0 || m.cols == 0 || !isNumeric(m)) {
       return null;
     }
@@ -176,7 +251,7 @@ final class ControlDesign {
     return Double.isFinite(norm) ? result : null;
   }
 
-  private static boolean isSingular(Block m, EvalEngine engine) {
+  static boolean isSingular(Block m, EvalEngine engine) {
     if (isInexact(m)) {
       RealMatrix numbers = real(m);
       if (numbers != null) {
@@ -186,7 +261,7 @@ final class ControlDesign {
     return engine.evaluate(F.PossibleZeroQ(F.Det(m.toList()))).isTrue();
   }
 
-  private static Block inverse(Block m, String name, EvalEngine engine) throws Failure {
+  static Block inverse(Block m, String name, EvalEngine engine) throws Failure {
     if (isSingular(m, engine)) {
       throw new Failure(name + " is singular");
     }
@@ -199,22 +274,22 @@ final class ControlDesign {
     return result.isEmptyList() ? Block.zero(0, m.cols) : block(result, "the null space");
   }
 
-  private static int[] all(int count) {
+  static int[] all(int count) {
     return IntStream.rangeClosed(1, count).toArray();
   }
 
-  private static int[] without(int count, int[]... numbers) {
+  static int[] without(int count, int[]... numbers) {
     return IntStream.rangeClosed(1, count).filter(
         i -> Arrays.stream(numbers).noneMatch(list -> Arrays.stream(list).anyMatch(k -> k == i)))
         .toArray();
   }
 
-  private static IAST list(int[] numbers) {
+  static IAST list(int[] numbers) {
     return F.mapRange(0, numbers.length, i -> F.ZZ(numbers[i]));
   }
 
   /** A state-space model from its matrices; <code>e</code> may be <code>null</code>. */
-  private static IExpr model(Block a, Block b, Block c, Block d, Block e, IAST options) {
+  static IExpr model(Block a, Block b, Block c, Block d, Block e, IAST options) {
     final EvalEngine engine = EvalEngine.get();
     a = tidy(a, engine);
     b = tidy(b, engine);
@@ -235,10 +310,23 @@ final class ControlDesign {
     return result;
   }
 
+  /** The model for which the gains are determined: without its outputs, which they don't use. */
+  static IExpr designModel(Linear model, IAST options) {
+    if (model.e != null) {
+      return model(model.a, model.b, model.c, model.d, model.e, options);
+    }
+    final EvalEngine engine = EvalEngine.get();
+    IASTAppendable result = F.ast(S.StateSpaceModel);
+    result.append(
+        F.List(tidy(model.a, engine).toList(), tidy(model.b, engine).toList()));
+    result.appendArgs(options);
+    return result;
+  }
+
   // ------------------------------------------------------------------------------- models
 
   /** The matrices of a linear model; <code>e</code> is <code>null</code> for the identity. */
-  private static final class Linear {
+  static final class Linear {
     final Block a;
     final Block b;
     final Block c;
@@ -286,12 +374,16 @@ final class ControlDesign {
    * part <code>xs' = as.xs + bs.u</code>, whose states are <code>xs = ps.x</code>, and the fast part
    * <code>n.xf' = xf + bf.u</code> with a nilpotent matrix <code>n</code>.
    */
-  private static final class Parts {
+  static final class Parts {
     Block as;
     Block bs;
     Block ps;
     Block n;
     Block bf;
+    /** The states are <code>x = t.{xs, xf}</code>. */
+    Block t;
+    /** A number for which <code>shift*e - a</code> is regular, <code>null</code> if not needed. */
+    IExpr shift;
 
     static Parts of(Block a, Block b, Block e, EvalEngine engine) throws Failure {
       final int n = a.rows;
@@ -307,30 +399,48 @@ final class ControlDesign {
         parts.ps = Block.identity(n);
         parts.n = Block.zero(0, 0);
         parts.bf = Block.zero(0, b.cols);
+        parts.t = parts.ps;
         return parts;
       }
       // with r = Inverse(mu*e - a) both r.e and r.a = mu*r.e - 1 leave the same subspaces unchanged
-      Block r = null;
+      Block regular = null;
       IExpr mu = F.C0;
-      for (int k = 0; k <= 2 * n && r == null; k++) {
-        mu = F.ZZ(k % 2 == 0 ? -k / 2 : (k + 1) / 2);
-        final IExpr factor = mu;
+      double best = Double.POSITIVE_INFINITY;
+      for (int k = 0; k <= 2 * n && (regular == null || best > 1); k++) {
+        final IExpr factor = F.ZZ(k % 2 == 0 ? -k / 2 : (k + 1) / 2);
         Block pencil = minus(e.map(x -> engine.evaluate(F.Times(factor, x))), a, engine);
         if (!isSingular(pencil, engine)) {
-          r = inverse(pencil, "the pencil of the model", engine);
+          // for inexact numbers the pencil which is farthest from a singular one
+          RealMatrix numbers = isInexact(pencil) ? real(pencil) : null;
+          double condition = numbers == null ? 1 : PolePlacement.condition(numbers);
+          if (condition < best) {
+            best = condition;
+            regular = pencil;
+            mu = factor;
+          }
         }
       }
-      if (r == null) {
-        throw new Failure("the states of the model aren't determined by its inputs");
+      if (regular == null) {
+        throw new UndeterminedStates();
       }
+      Block r = inverse(regular, "the pencil of the model", engine);
       Block re = dot(engine, r, e);
       Block rb = dot(engine, r, b);
-      Block power = re;
-      for (int k = 1; k < n; k++) {
-        power = dot(engine, power, re);
+      // the vectors which a power of r.e maps to 0, and those which are images of each power
+      Block fast;
+      Block slow;
+      RealMatrix numbers = isInexact(re) ? real(re) : null;
+      if (numbers != null) {
+        fast = rows(generalizedNullSpace(numbers), n);
+        slow = rows(complement(generalizedNullSpace(numbers.transpose()), n), n);
+      } else {
+        Block power = re;
+        for (int k = 1; k < n; k++) {
+          power = dot(engine, power, re);
+        }
+        fast = nullSpace(power, engine);
+        slow = nullSpace(nullSpace(power.transpose(), engine), engine);
       }
-      Block fast = nullSpace(power, engine);
-      Block slow = nullSpace(nullSpace(power.transpose(), engine), engine);
       if (fast.rows + slow.rows != n) {
         throw new Failure("the slow and the fast part of the model can't be separated");
       }
@@ -339,24 +449,82 @@ final class ControlDesign {
       int[] slowRows = all(slow.rows);
       int[] fastRows = without(n, slowRows);
       Block transformed = dot(engine, inverse, re, t);
-      Block inputs = dot(engine, inverse, rb);
+      Block inputs = withoutRoundingErrors(dot(engine, inverse, rb), SEPARATION, inverse, r, b);
       final IExpr shift = mu;
       if (slow.rows > 0) {
-        Block es = inverse(transformed.rows(slowRows).columns(slowRows), "the slow part", engine);
+        Block ms = transformed.rows(slowRows).columns(slowRows);
+        Block es = inverse(ms, "the slow part", engine);
         parts.as = minus(Block.identity(slow.rows).map(x -> engine.evaluate(F.Times(shift, x))), es,
             engine);
-        parts.bs = dot(engine, es, inputs.rows(slowRows));
+        if (isInexact(es)) {
+          RealMatrix terms =
+              terms(es, inverse.rows(slowRows), r, e, t.columns(slowRows), es);
+          for (int i = 0; terms != null && i < slow.rows; i++) {
+            terms.addToEntry(i, i, Math.abs(shift.evalf()));
+          }
+          parts.as = withoutRoundingErrors(parts.as, SEPARATION, terms);
+        }
+        parts.bs = withoutRoundingErrors(dot(engine, es, inputs.rows(slowRows)), SEPARATION, es,
+            inverse.rows(slowRows), r, b);
       } else {
         parts.as = Block.zero(0, 0);
         parts.bs = Block.zero(0, b.cols);
       }
       parts.ps = inverse.rows(slowRows);
+      parts.t = t;
+      parts.shift = mu;
       Block nf = transformed.rows(fastRows).columns(fastRows);
       Block m = inverse(minus(nf.map(x -> engine.evaluate(F.Times(shift, x))),
           Block.identity(fast.rows), engine), "the fast part", engine);
-      parts.n = dot(engine, m, nf);
-      parts.bf = dot(engine, m, inputs.rows(fastRows));
+      Block fastRow = inverse.rows(fastRows);
+      parts.n = withoutRoundingErrors(dot(engine, m, nf), SEPARATION, m, fastRow, r, e,
+          t.columns(fastRows));
+      parts.bf = withoutRoundingErrors(dot(engine, m, inputs.rows(fastRows)), SEPARATION, m, fastRow,
+          r, b);
       return parts;
+    }
+
+    /**
+     * An orthonormal basis of the vectors which a power of <code>m</code> maps to 0,
+     * <code>null</code> if there are none. It grows by the vectors which <code>m</code> maps into it,
+     * because the small numbers of a power can't be told from its rounding errors.
+     */
+    private static RealMatrix generalizedNullSpace(RealMatrix m) {
+      final int n = m.getRowDimension();
+      final double limit = SEPARATION * new SingularValueDecomposition(m).getNorm();
+      RealMatrix basis = null;
+      int size = 0;
+      while (size < n) {
+        SingularValueDecomposition svd = new SingularValueDecomposition(
+            basis == null ? m : complementProjector(basis).multiply(m));
+        int rank = (int) Arrays.stream(svd.getSingularValues()).filter(x -> x > limit).count();
+        if (n - rank <= size) {
+          break;
+        }
+        size = n - rank;
+        basis = svd.getV().getSubMatrix(0, n - 1, rank, n - 1);
+      }
+      return basis;
+    }
+
+    /** An orthonormal basis of the vectors orthogonal to the columns of an orthonormal one. */
+    private static RealMatrix complement(RealMatrix basis, int n) {
+      if (basis == null) {
+        return MatrixUtils.createRealIdentityMatrix(n);
+      }
+      final int size = n - basis.getColumnDimension();
+      return size == 0 ? null
+          : new SingularValueDecomposition(complementProjector(basis)).getU().getSubMatrix(0, n - 1,
+              0, size - 1);
+    }
+
+    private static RealMatrix complementProjector(RealMatrix basis) {
+      return MatrixUtils.createRealIdentityMatrix(basis.getRowDimension())
+          .subtract(basis.multiplyTransposed(basis));
+    }
+
+    private static Block rows(RealMatrix basis, int n) {
+      return basis == null ? Block.zero(0, n) : block(basis.transpose());
     }
   }
 
@@ -365,7 +533,7 @@ final class ControlDesign {
    * <code>{model, numbers...}</code> or an association with the keys <code>"InputModel",
    * "FeedbackInputs", "ExogenousInputs", "MeasuredOutputs", "TrackedOutputs", "TrackedSignal"</code>.
    */
-  private static final class Plant {
+  static final class Plant {
     IExpr model;
     /** The model, or its linear approximation at the operating point. */
     Linear linear;
@@ -375,6 +543,7 @@ final class ControlDesign {
     int[] exogenous;
     int[] measured;
     int[] tracked;
+    int[] regulated;
     IExpr signal = S.Automatic;
 
     /** @param keys the roles of the elements of a list after the model */
@@ -389,7 +558,7 @@ final class ControlDesign {
           throw new Failure("the specification has no value for \"InputModel\"");
         }
         for (String key : new String[] {FEEDBACK_INPUTS, EXOGENOUS_INPUTS, MEASURED_OUTPUTS,
-            TRACKED_OUTPUTS, TRACKED_SIGNAL}) {
+            TRACKED_OUTPUTS, TRACKED_SIGNAL, REGULATED_OUTPUTS}) {
           IExpr value = association.getValue(F.stringx(key), () -> F.NIL);
           if (value.isPresent()) {
             roles.put(key, value);
@@ -423,6 +592,8 @@ final class ControlDesign {
       plant.exogenous = numbers(roles.getOrDefault(EXOGENOUS_INPUTS, S.None), inputs, "input");
       plant.measured = numbers(roles.getOrDefault(MEASURED_OUTPUTS, S.All), outputs, "output");
       plant.tracked = numbers(roles.getOrDefault(TRACKED_OUTPUTS, S.None), outputs, "output");
+      plant.regulated =
+          numbers(roles.getOrDefault(REGULATED_OUTPUTS, S.All), outputs, "output");
       plant.signal = roles.getOrDefault(TRACKED_SIGNAL, S.Automatic);
       return plant;
     }
@@ -569,7 +740,7 @@ final class ControlDesign {
     }
   }
 
-  private static IExpr poles(Linear model, EvalEngine engine) throws Failure {
+  static IExpr poles(Linear model, EvalEngine engine) throws Failure {
     Block a = Parts.of(model.a, model.b, model.e, engine).as;
     return a.rows == 0 ? F.CEmptyList : engine.evaluate(F.Eigenvalues(a.toList()));
   }
@@ -578,7 +749,7 @@ final class ControlDesign {
 
   /** A value which is computed when it is asked for. */
   @FunctionalInterface
-  private interface Property {
+  interface Property {
     IExpr value() throws Failure;
   }
 
@@ -586,7 +757,7 @@ final class ControlDesign {
    * The value for the arguments of a function after its first ones: nothing for the default property,
    * the name of a property, a list of names or <code>"Data"</code> for the object with all of them.
    */
-  private static IExpr property(IExpr name, Map<String, Property> properties) throws Failure {
+  static IExpr property(IExpr name, Map<String, Property> properties) throws Failure {
     if (name.isList()) {
       IASTAppendable result = F.ListAlloc(name.argSize());
       for (IExpr element : (IAST) name) {
@@ -613,7 +784,7 @@ final class ControlDesign {
   }
 
   /** The value of the option <code>Method</code> among the arguments from <code>from</code> on. */
-  private static String method(IAST ast, int from, String... names) throws Failure {
+  static String method(IAST ast, int from, String... names) throws Failure {
     for (int i = from; i < ast.size(); i++) {
       IExpr option = ast.get(i);
       if (option.isRuleAST() && option.first().equals(S.Method)) {
@@ -628,7 +799,7 @@ final class ControlDesign {
   }
 
   /** The number of arguments before the options. */
-  private static int positional(IAST ast) {
+  static int positional(IAST ast) {
     int count = ast.argSize();
     while (count > 0 && ast.get(count).isRuleAST()) {
       count--;
@@ -870,7 +1041,7 @@ final class ControlDesign {
    *
    * @param n the dimension of <code>q</code>, for which an empty matrix stands if it is 0
    */
-  private static Block[] weights(IExpr list, int n, int m, EvalEngine engine)
+  static Block[] weights(IExpr list, int n, int m, EvalEngine engine)
       throws Failure {
     if (!list.isList() || list.argSize() < 2 || list.argSize() > 3) {
       throw new Failure("not a list of two or three matrices: " + list);
@@ -887,12 +1058,12 @@ final class ControlDesign {
         throw new Failure("not a matrix with the dimensions " + dimensions[i][0] + " x "
             + dimensions[i][1] + ": " + matrix);
       }
-      result[i] = i < 2 ? symmetricPart(w, engine) : w;
+      result[i] = i < 2 ? symmetric(w, engine) : w;
     }
     return result;
   }
 
-  private static Block symmetricPart(Block m, EvalEngine engine) {
+  static Block symmetric(Block m, EvalEngine engine) {
     Block result = Block.zero(m.rows, m.cols);
     for (int i = 0; i < m.rows; i++) {
       for (int j = 0; j < m.cols; j++) {
@@ -912,7 +1083,7 @@ final class ControlDesign {
    * @param w the weights <code>q, r, p</code>; <code>p</code> may be <code>null</code>
    * @return the gains and the solution of the Riccati equation, which may be <code>null</code>
    */
-  private static Block[] optimalGains(Block a, Block b, Block[] w, boolean isDiscrete,
+  static Block[] optimalGains(Block a, Block b, Block[] w, boolean isDiscrete,
       EvalEngine engine) throws Failure {
     if (b.cols == 0) {
       throw new Failure("the model has no feedback inputs");
@@ -965,7 +1136,7 @@ final class ControlDesign {
     return new Block[] {tidy(k, engine), x};
   }
 
-  private static Block numbers(Block m, EvalEngine engine) {
+  static Block numbers(Block m, EvalEngine engine) {
     return m.map(x -> F.num(engine.evalN(x).evalf()));
   }
 
@@ -981,13 +1152,40 @@ final class ControlDesign {
   }
 
   /** Whether all the eigenvalues belong to decaying modes; true if they aren't numbers. */
-  private static boolean isStable(Block a, boolean isDiscrete, EvalEngine engine) {
+  static boolean isStable(Block a, boolean isDiscrete, EvalEngine engine) {
     RealMatrix numbers = real(a);
+    if (numbers == null) {
+      numbers = realForm(a);
+    }
     if (numbers == null) {
       return true;
     }
     Complex[] poles = DiscreteRiccatiSolver.eigenvalues(numbers);
     return poles == null || Arrays.stream(poles).noneMatch(z -> isUnstable(z, isDiscrete));
+  }
+
+  /**
+   * The matrix <code>{{re, -im}, {im, re}}</code> of a complex one, which has its eigenvalues and
+   * their conjugates, <code>null</code> if it has other elements than numbers.
+   */
+  private static RealMatrix realForm(Block m) {
+    if (m.rows == 0 || m.cols == 0 || !isNumeric(m)) {
+      return null;
+    }
+    double[][] result = new double[2 * m.rows][2 * m.cols];
+    for (int i = 0; i < m.rows; i++) {
+      for (int j = 0; j < m.cols; j++) {
+        Complex z = m.e[i][j].evalfc();
+        if (z == null || !Double.isFinite(z.getReal()) || !Double.isFinite(z.getImaginary())) {
+          return null;
+        }
+        result[i][j] = z.getReal();
+        result[i][m.cols + j] = -z.getImaginary();
+        result[m.rows + i][j] = z.getImaginary();
+        result[m.rows + i][m.cols + j] = z.getReal();
+      }
+    }
+    return MatrixUtils.createRealMatrix(result);
   }
 
   private static boolean isUnstable(Complex pole, boolean isDiscrete) {
@@ -1001,37 +1199,63 @@ final class ControlDesign {
    *        noise; <code>h</code> may be <code>null</code>
    * @return the gains of the estimator <code>x' = a.x + l.(y - c.x)</code> and those which correct
    *         the estimate by the present measurement, which are <code>null</code> for a
-   *         continuous-time model
+   *         continuous-time model. In a discrete-time model <code>h</code> is the covariance of the
+   *         process noise of a step and the measurement noise after it.
    */
-  private static Block[] noiseGains(Linear model, int[] measured, int[] noisy, Block[] w,
+  static Block[] noiseGains(Linear model, int[] measured, int[] noisy, Block[] w,
       boolean isDiscrete, EvalEngine engine) throws Failure {
     Block c = model.c.rows(measured);
     Block b = model.b.columns(noisy);
     Block d = model.d.rows(measured).columns(noisy);
-    Block h = w[2] == null ? Block.zero(noisy.length, measured.length) : w[2];
-    Block wd = dot(engine, w[0], d.transpose()).plus(h, engine);
-    Block q = noisy.length == 0 ? Block.zero(model.states(), model.states())
-        : dot(engine, b, w[0], b.transpose());
+    Block q = Block.zero(model.states(), model.states());
     Block r = w[1];
-    Block cross = null;
+    Block cross = Block.zero(model.states(), measured.length);
+    Block past = cross;
     if (noisy.length > 0) {
-      Block dh = dot(engine, d, h);
-      r = r.plus(dot(engine, d, w[0], d.transpose()), engine).plus(dh, engine)
-          .plus(dh.transpose(), engine);
-      cross = dot(engine, b, wd);
-      if (Arrays.stream(cross.e).allMatch(row -> Arrays.stream(row).allMatch(IExpr::isZero))) {
-        cross = null;
+      Block bw = dot(engine, b, w[0]);
+      q = dot(engine, bw, b.transpose());
+      cross = dot(engine, bw, d.transpose());
+      r = r.plus(dot(engine, d, w[0], d.transpose()), engine);
+      if (w[2] != null) {
+        Block bh = dot(engine, b, w[2]);
+        if (isDiscrete) {
+          past = bh;
+        } else {
+          Block dh = dot(engine, d, w[2]);
+          r = r.plus(dh, engine).plus(dh.transpose(), engine);
+          cross = cross.plus(bh, engine);
+        }
       }
     }
-    Block[] dual = optimalGains(model.a.transpose(), c.transpose(), new Block[] {q, r, cross},
-        isDiscrete, engine);
-    Block current = null;
-    if (isDiscrete) {
-      Block xc = dot(engine, dual[1], c.transpose());
-      current = dot(engine, xc, inverse(dot(engine, c, xc).plus(r, engine),
-          "the covariance of the measurements", engine));
-    }
+    return isDiscrete ? sampledNoiseGains(model.a, c, q, r, cross, past, engine)
+        : new Block[] {optimalGains(model.a.transpose(), c.transpose(),
+            new Block[] {q, r, nonZero(cross)}, false, engine)[0].transpose(), null};
+  }
+
+  /**
+   * The gains of {@link #noiseGains} for a discrete-time model.
+   *
+   * @param q the covariance of the noise of the states in a step
+   * @param r the covariance of the noise of the measurements
+   * @param cross the covariance of the noise of a step and the measurements before it
+   * @param past the covariance of the noise of a step and the measurements after it
+   */
+  static Block[] sampledNoiseGains(Block a, Block c, Block q, Block r, Block cross, Block past,
+      EvalEngine engine) throws Failure {
+    Block noise = dot(engine, c, past);
+    r = r.plus(noise, engine).plus(noise.transpose(), engine);
+    cross = cross.plus(dot(engine, a, past), engine);
+    Block[] dual = optimalGains(a.transpose(), c.transpose(), new Block[] {q, r, nonZero(cross)},
+        true, engine);
+    Block xc = dot(engine, dual[1], c.transpose());
+    Block current = dot(engine, xc.plus(past, engine),
+        inverse(dot(engine, c, xc).plus(r, engine), "the covariance of the measurements", engine));
     return new Block[] {dual[0].transpose(), current};
+  }
+
+  /** The matrix, or <code>null</code> if it is zero. */
+  static Block nonZero(Block m) {
+    return m.has(x -> !x.isZero()) ? m : null;
   }
 
   // ------------------------------------------------------------------------ the functions
@@ -1143,7 +1367,15 @@ final class ControlDesign {
       Block a = isControllability ? model.a : model.a.transpose();
       Block b = isControllability ? model.b : model.c.transpose();
       Block e = model.e == null || isControllability ? model.e : model.e.transpose();
-      Parts parts = Parts.of(a, b, e, engine);
+      Parts parts;
+      try {
+        parts = Parts.of(a, b, e, engine);
+      } catch (UndeterminedStates failure) {
+        if (isControllability) {
+          return S.False;
+        }
+        throw failure;
+      }
       boolean isSlow = part.isString("Slow");
       if (part.equals(S.All) || isSlow || part.isString("Fast")) {
         return F.booleSymbol((part.isString("Fast") || controls(parts.as, parts.bs, engine))
@@ -1389,7 +1621,7 @@ final class ControlDesign {
    * loop the poles <code>p1, ...</code>, <code>LQRegulatorGains(sys, {q, r})</code> minimizes the
    * integral or sum of <code>x.q.x + u.r.u</code>.
    */
-  private static final class StateFeedbackGains extends Design {
+  static final class StateFeedbackGains extends Design {
     private final boolean isOptimal;
 
     StateFeedbackGains(boolean isOptimal) {
@@ -1412,7 +1644,8 @@ final class ControlDesign {
           ? linearQuadratic(model, ast.arg2(), plant.isDiscrete, engine)
           : placed(model, (IAST) ast.arg2(), method(ast, count + 1, ACKERMANN, KNVD), engine);
       IExpr name = count == 3 ? ast.arg3() : F.stringx(FEEDBACK_GAINS);
-      return property(name, properties(plant, model, gains, engine));
+      return property(name, properties(plant, model, gains,
+          isOptimal ? "LinearQuadratic" : "PolePlacement", engine));
     }
 
     static Block linearQuadratic(Linear model, IExpr weights, boolean isDiscrete,
@@ -1428,8 +1661,8 @@ final class ControlDesign {
       return dot(engine, placePoles(parts.as, parts.bs, poles, method, engine), parts.ps);
     }
 
-    private Map<String, Property> properties(Plant plant, Linear model, Block gains,
-        EvalEngine engine) {
+    static Map<String, Property> properties(Plant plant, Linear model, Block gains,
+        String design, EvalEngine engine) {
       final int n = plant.linear.states();
       final Block kx = gains.columns(all(n));
       final Block kz = gains.columns(without(gains.cols, all(n)));
@@ -1445,7 +1678,8 @@ final class ControlDesign {
               engine);
         }
         if (!plant.isTracking()) {
-          return gainModel(kx.negate(engine), plant.options);
+          // the inputs are those of the closed loop and the states
+          return gainModel(row(Block.identity(kx.rows), kx.negate(engine)), plant.options);
         }
         // the inputs are the references, the tracked outputs and the states
         Block[] errors = plant.errors(engine);
@@ -1455,9 +1689,9 @@ final class ControlDesign {
             kz.negate(engine), row(Block.zero(kx.rows, 2 * q), kx.negate(engine)), null,
             plant.options);
       });
-      result.put("Design", () -> F.stringx(isOptimal ? "LinearQuadratic" : "PolePlacement"));
+      result.put("Design", () -> F.stringx(design));
       result.put("DesignModel",
-          () -> model(model.a, model.b, model.c, model.d, model.e, plant.options));
+          () -> designModel(model, plant.options));
       result.put(FEEDBACK_GAINS, () -> plant.isNonlinear()
           ? NonlinearStateSpace.feedbackLaw(plant.model, kx, plant.feedback, false, false, engine)
           : gains.toList());
@@ -1483,7 +1717,7 @@ final class ControlDesign {
     }
 
     /** With tracking the references take the place of the feedback inputs. */
-    private static IExpr closedLoop(Plant plant, Block kx, Block kz, EvalEngine engine)
+    static IExpr closedLoop(Plant plant, Block kx, Block kz, EvalEngine engine)
         throws Failure {
       if (plant.isNonlinear()) {
         return NonlinearStateSpace.stateFeedback((IAST) plant.model,
@@ -1554,7 +1788,7 @@ final class ControlDesign {
    * measurement noise has the covariance matrix <code>v</code>, and <code>h</code> are the
    * covariances between them.
    */
-  private static final class KalmanEstimator extends Design {
+  static final class KalmanEstimator extends Design {
     private static final String CURRENT = "CurrentEstimator";
     private static final String PREDICTION = "PredictionEstimator";
 
@@ -1570,23 +1804,38 @@ final class ControlDesign {
       int[] noisy = without(model.d.cols, known);
       Block[] w = weights(ast.arg2(), noisy.length, plant.measured.length, engine);
       Block[] gains = noiseGains(model, plant.measured, noisy, w, plant.isDiscrete, engine);
-      boolean isCurrent =
-          plant.isDiscrete && !method(ast, 3, CURRENT, PREDICTION).equals(PREDICTION);
-      Block l = gains[0];
-      Block c = model.c.rows(plant.measured);
-      Block d = model.d.rows(plant.measured).columns(known);
+      return estimator(model, plant.measured, known, gains[0],
+          plant.isDiscrete && isCurrent(ast) ? gains[1] : null, plant.options, engine);
+    }
+
+    /** Whether the method corrects the estimate by the present measurement, as it does by default. */
+    static boolean isCurrent(IAST ast) throws Failure {
+      return !method(ast, positional(ast) + 1, CURRENT, PREDICTION).equals(PREDICTION);
+    }
+
+    /**
+     * The model which estimates the states and the measured outputs of a model without a descriptor
+     * matrix from the known inputs and the measured outputs.
+     *
+     * @param l the gains for the estimate before the present measurement
+     * @param current the gains which correct it by this measurement, or <code>null</code>
+     */
+    static IExpr estimator(Linear model, int[] measured, int[] known, Block l, Block current,
+        IAST options, EvalEngine engine) throws Failure {
+      Block c = model.c.rows(measured);
+      Block d = model.d.rows(measured).columns(known);
       Block a = minus(model.a, dot(engine, l, c), engine);
       Block b = row(minus(model.b.columns(known), dot(engine, l, d), engine), l);
       // the estimates of the states before or after the correction by the present measurement
       Block cx = Block.identity(model.states());
       Block dx = Block.zero(cx.rows, b.cols);
-      if (isCurrent) {
-        cx = minus(cx, dot(engine, gains[1], c), engine);
-        dx = row(dot(engine, gains[1], d).negate(engine), gains[1]);
+      if (current != null) {
+        cx = minus(cx, dot(engine, current, c), engine);
+        dx = row(dot(engine, current, d).negate(engine), current);
       }
       Block cy = dot(engine, c, cx);
       Block dy = dot(engine, c, dx).plus(row(d, Block.zero(d.rows, l.cols)), engine);
-      return model(a, b, column(cx, cy), column(dx, dy), null, plant.options);
+      return model(a, b, column(cx, cy), column(dx, dy), null, options);
     }
 
     @Override

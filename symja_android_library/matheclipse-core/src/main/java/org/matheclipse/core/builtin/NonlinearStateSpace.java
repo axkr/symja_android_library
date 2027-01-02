@@ -864,7 +864,8 @@ final class NonlinearStateSpace {
    *
    * @param l the gains of the estimator
    * @param k the gains of the feedback
-   * @param name the name of the property of <code>EstimatorRegulator</code>
+   * @param name the name of the property of <code>EstimatorRegulator</code>, or
+   *        <code>"StateOutputEstimator"</code> for the estimates of the states and measured outputs
    * @return {@link F#NIL} if there is no such model
    */
   static @AllowNIL IExpr estimator(IExpr model, ControlSystems.Block l, ControlSystems.Block k,
@@ -911,6 +912,8 @@ final class NonlinearStateSpace {
           outputs, plant.x.joined(z), plant.u.withValues(loopValues), plant.options);
     } else {
       IAST output = name.equals("StateEstimatorModel") ? z.list()
+          : name.equals("StateOutputEstimator")
+              ? joined(z.list(), F.mapRange(0, measured.length, j -> g.get(measured[j])))
           : name.equals("ControllerModel")
               ? feedbackLaw(plant, z.symbols, k, feedback, true, engine)
               : law;
@@ -921,9 +924,202 @@ final class NonlinearStateSpace {
           .evaluate(plant.u.atValues(plant.x.atValues(plant.g.get(measured[j])))));
       Variables measurements =
           Arrays.stream(atPoint).allMatch(IExpr::isZero) ? y : y.withValues(atPoint);
-      result = new NonlinearModel(rates, output, z, u.joined(measurements), plant.options);
+      // the inputs and outputs are other ones than those which have the names of the model
+      IAST options = plant.options.select(
+          option -> !(option.isRuleAST() && option.first().equals(S.SystemsModelLabels)));
+      result = new NonlinearModel(rates, output, z, u.joined(measurements), options);
     }
     return isAffine(model) ? result.toAffine(engine) : result.toNonlinear();
+  }
+
+  // --------------------------------------------------------------------- other states
+
+  /** The model whose outputs are its states, for a model of this class. */
+  static IExpr withStatesAsOutputs(IExpr expr, EvalEngine engine) throws ControlDesign.Failure {
+    NonlinearModel model = NonlinearModel.of(expr, engine);
+    if (model == null) {
+      throw new ControlDesign.Failure("not a valid model: " + expr);
+    }
+    return new NonlinearModel(model.f, model.x.list(), model.x, model.u, model.options)
+        .toNonlinear();
+  }
+
+  /**
+   * The part of a model with the inputs, outputs and states with these numbers, which start at 1. The
+   * other inputs and states keep their operating values.
+   */
+  static @AllowNIL IExpr part(IExpr expr, int[] inputs, int[] outputs, int[] states,
+      EvalEngine engine) throws ControlDesign.Failure {
+    NonlinearModel model = NonlinearModel.of(expr, engine);
+    if (model == null) {
+      throw new ControlDesign.Failure("not a valid model: " + expr);
+    }
+    Variables x = model.x.select(states);
+    Variables u = model.u.select(inputs);
+    IExpr[] xs = withValues(model.x, x);
+    IExpr[] us = withValues(model.u, u);
+    IAST f = F.mapRange(0, states.length, i -> model.f.get(states[i]));
+    IAST g = F.mapRange(0, outputs.length, i -> model.g.get(outputs[i]));
+    NonlinearModel result =
+        new NonlinearModel(model.u.withSymbols(model.x.withSymbols(f, xs, engine), us, engine),
+            model.u.withSymbols(model.x.withSymbols(g, xs, engine), us, engine), x, u,
+            model.options);
+    return isAffine(expr) ? result.toAffine(engine) : result.toNonlinear();
+  }
+
+  /** The symbols of the variables which are kept and the operating values of the other ones. */
+  private static IExpr[] withValues(Variables all, Variables kept) {
+    IExpr[] result = new IExpr[all.size()];
+    Arrays.setAll(result, i -> Arrays.asList(kept.symbols).contains(all.symbols[i])
+        ? all.symbols[i]
+        : all.value(i));
+    return result;
+  }
+
+  /**
+   * The model for the states <code>z</code> with <code>x = p(z)</code> and <code>z = q(x)</code>, where
+   * one of both functions is enough. The derivatives of the states are transformed by the derivatives
+   * of these functions, the next states of a discrete-time model by <code>q</code> itself.
+   *
+   * @param p the rules <code>{x1->p1, ...}</code>, a matrix or <code>Automatic</code>
+   * @param q the rules <code>{z1->q1, ...}</code>, the names <code>{z1, ...}</code>, a matrix or
+   *        <code>Automatic</code>
+   * @return {@link F#NIL} if they aren't a transformation of the states
+   */
+  static @AllowNIL IExpr transform(IExpr expr, IExpr p, IExpr q, EvalEngine engine) {
+    NonlinearModel model = NonlinearModel.of(expr, engine);
+    if (model == null) {
+      return F.NIL;
+    }
+    final Variables x = model.x;
+    final int n = x.size();
+    Variables z = null;
+    IAST inner = F.NIL;
+    if (q.isMatrix(false) != null) {
+      z = Variables.numbered("z", n);
+      inner = linear(q, n, x, engine);
+    } else if (q.isList() && ((IAST) q).forAll(e -> e.isRuleAST())) {
+      z = Variables.of(((IAST) q).map(IExpr::first), "z");
+      inner = ((IAST) q).map(rule -> x.toSymbols(rule.second()));
+    } else if (q.isList()) {
+      z = Variables.of(q, "z");
+    } else if (p.isMatrix(false) != null) {
+      z = Variables.numbered("z", n);
+    }
+    if (z == null || z.size() != n || inner.isPresent() && inner.argSize() != n) {
+      return F.NIL;
+    }
+    final Variables names = z;
+    IAST outer = F.NIL;
+    if (p.isMatrix(false) != null) {
+      outer = linear(p, n, z, engine);
+    } else if (p.isList() && p.argSize() == n && ((IAST) p).forAll(e -> e.isRuleAST())) {
+      outer = F.mapRange(0, n, i -> {
+        int k = ((IAST) p).indexOf(rule -> rule.first().equals(x.names[i]));
+        return k > 0 ? names.toSymbols(((IAST) p).get(k).second()) : F.NIL;
+      });
+    } else if (p.equals(S.Automatic) && inner.isPresent()) {
+      outer = inverse(inner, x, z, engine);
+    }
+    if (outer.isNIL() || outer.argSize() != n || outer.exists(IExpr::isNIL)) {
+      return F.NIL;
+    }
+    IExpr[] states = outer.copyTo().toArray(IExpr[]::new);
+    IExpr rates;
+    if (ControlSystems.isDiscrete((IAST) expr)) {
+      IAST next = inner.isPresent() ? inner : inverse(outer, z, x, engine);
+      if (next.isNIL()) {
+        return F.NIL;
+      }
+      rates = x.withSymbols(next,
+          x.withSymbols(model.f, states, engine).copyTo().toArray(IExpr[]::new), engine);
+    } else if (inner.isPresent()) {
+      IAST q1 = inner;
+      rates = F.Dot(x.withSymbols(F.mapRange(1, n + 1, i -> gradient(q1.get(i), x, engine)),
+          states, engine), x.withSymbols(model.f, states, engine));
+    } else {
+      IAST p1 = outer;
+      rates = F.LinearSolve(F.mapRange(1, n + 1, i -> gradient(p1.get(i), names, engine)),
+          x.withSymbols(model.f, states, engine));
+    }
+    rates = engine.evaluate(rates);
+    if (!rates.isList() || rates.argSize() != n) {
+      return F.NIL;
+    }
+    IExpr[] point = operatingPoint(x, z, outer, inner, engine);
+    if (point == null) {
+      return F.NIL;
+    }
+    NonlinearModel result = new NonlinearModel(
+        ((IAST) rates).map(e -> engine.evaluate(F.Simplify(e))),
+        x.withSymbols(model.g, states, engine).map(e -> engine.evaluate(F.Simplify(e))),
+        z.withValues(point), model.u, StateSpaceStructure.withoutStateNames(model.options));
+    return isAffine(expr) ? result.toAffine(engine) : result.toNonlinear();
+  }
+
+  private static @AllowNIL IAST linear(IExpr matrix, int n, Variables v, EvalEngine engine) {
+    int[] dimensions = matrix.isMatrix(false);
+    IExpr result = dimensions[0] == n && dimensions[1] == n
+        ? engine.evaluate(F.Dot(matrix, v.list()))
+        : F.NIL;
+    return result.isList() ? (IAST) result : F.NIL;
+  }
+
+  /** <code>x</code> as a function of <code>z = q(x)</code>, if there is only one. */
+  private static @AllowNIL IAST inverse(IAST q, Variables x, Variables z, EvalEngine engine) {
+    IExpr solutions = engine.evaluate(
+        F.Solve(F.mapRange(1, q.size(), i -> F.Equal(q.get(i), z.symbols[i - 1])), x.list()));
+    if (!solutions.isList1() || !solutions.first().isList()
+        || solutions.first().argSize() != x.size()) {
+      return F.NIL;
+    }
+    IExpr result =
+        withoutConstants(engine.evaluate(F.ReplaceAll(x.list(), solutions.first())), engine);
+    return result.isList() && x.isFreeOf(result) && hasValue(result) ? (IAST) result : F.NIL;
+  }
+
+  /** One of the solutions which differ only in the constants <code>C(1), C(2), ...</code> */
+  private static IExpr withoutConstants(IExpr solutions, EvalEngine engine) {
+    return solutions.isFree(S.C) ? solutions
+        : engine.evaluate(F.ReplaceAll(solutions, F.Rule(F.unaryAST1(S.C, F.$b()), F.C0)));
+  }
+
+  private static boolean hasValue(IExpr expr) {
+    return expr.isFree(x -> x.isIndeterminate() || x.isDirectedInfinity()
+        || x.isAST(S.ConditionalExpression), true);
+  }
+
+  /**
+   * The values of <code>z</code> at the operating point, <code>null</code> if they aren't known. They
+   * are left out if the model has no operating values and the origin has no image, as for polar
+   * coordinates.
+   */
+  private static IExpr[] operatingPoint(Variables x, Variables z, IAST p, IAST q,
+      EvalEngine engine) {
+    IExpr[] zeros = new IExpr[z.size()];
+    if (!x.hasValues()) {
+      boolean isOrigin = (q.isPresent() ? q : p)
+          .forAll(e -> engine.evalQuiet(x.atValues(z.atValues(e))).isPossibleZero(false));
+      if (isOrigin) {
+        return zeros;
+      }
+    }
+    if (q.isPresent()) {
+      IAST values = q.map(e -> engine.evalQuiet(x.atValues(e)));
+      if (hasValue(values)) {
+        return values.copyTo().toArray(IExpr[]::new);
+      }
+    }
+    IExpr solutions = engine.evalQuiet(
+        F.Solve(F.mapRange(1, p.size(), i -> F.Equal(p.get(i), x.value(i - 1))), z.list()));
+    if (solutions.isList1()) {
+      IExpr values = withoutConstants(
+          engine.evaluate(F.ReplaceAll(z.list(), solutions.first())), engine);
+      if (values.isList() && z.isFreeOf(values) && hasValue(values)) {
+        return ((IAST) values).copyTo().toArray(IExpr[]::new);
+      }
+    }
+    return x.hasValues() ? null : zeros;
   }
 
   /**

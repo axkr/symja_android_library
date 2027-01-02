@@ -296,4 +296,21 @@ public class ControlDesignTest extends ExprEvaluatorTestCase {
     check("RiccatiSolve({{{0,0},{0,0}},{{1,0},{0,1}}},{{{4,0},{0,9}},{{1,0},{0,1}}})",
         "{{2,0},\n" + " {0,3}}");
   }
+
+  @Test
+  public void testModelsOfFeedbackDesign() {
+    // the controller u = v - k.x has the inputs v and x
+    check("StateFeedbackGains(StateSpaceModel({{{0,1},{-6,-1}},{{0},{2}},{{3,0}}}),{-3,-4},"
+        + "{\"FeedbackGains\",\"ControllerModel\",\"DesignModel\"})", //
+        "{{{3,3}},StateSpaceModel({{},{},{},{{1,-3,-3}}}),"
+            + "StateSpaceModel({{{0,1},{-6,-1}},{{\n0},{2}}})}");
+  }
+
+  @Test
+  public void testUndeterminedStatesAreNotControllable() {
+    // x1' = x2 is the only equation for both states
+    check("ControllableModelQ(StateSpaceModel({{{0,1},{0,0}},{{0},{1}},{{1,0}},{{0}},"
+        + "{{1,0},{0,0}}}))", //
+        "False");
+  }
 }
